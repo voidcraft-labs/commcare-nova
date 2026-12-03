@@ -1,6 +1,5 @@
 """The first chosen case's declared parent receives the visit update."""
 
-import json
 from datetime import date
 
 import pytest
@@ -87,40 +86,71 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
         assert OTHER not in applied.touched
 
 
-def republish_linked_form(authoring, base, app_id, menu, form, variant):
+def republish_linked_form(authoring, base, app_id, menu, form, question, journey):
     from corehq import privileges
-    from django.core.files.uploadedfile import SimpleUploadedFile
-    from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
-
+    from proof.editors import vellum
     from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import retain
 
     unit = authoring.state
+
+    def identities():
+        return [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+                for module in operations.held_app(unit, app_id).modules]
+
+    original = identities()
+    form_id = original[menu][1][form][0]
     with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
         with authoring.step("linked-write-reader"):
             credential = operations.seed_api_user(unit, "linked-write-reader@example.com", edit_locations=True)
-        def first_read():
+
+    def read(stage, **extra):
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             answers = retain.app_reads(authoring, app_id, credential)
             project, media = retain.project_data_reads(authoring, app_id, credential)
-            return retain.reading_input(answers, project, media, base, claims="full")
-
-        [read] = retain.run_bundle([{
-            "id": variant.id, "mode": "first-read", "input": first_read(),
-            "emitApplication": {"appId": app_id, "domain": unit.domain},
+        source = retain.reading_input(answers, project, media, base, claims="full")
+        [result] = retain.run_bundle([{
+            "id": f"linked-case-{journey}-{stage}", "mode": "first-read", "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
         }])
-        assert read["kind"] == "read", read
-        application = read["application"]
-        upload = operations.Upload(encode_multipart(BOUNDARY, {
-            "app_id": app_id, "app_name": application["name"],
-            "app_file": SimpleUploadedFile("app.json", json.dumps(application).encode(), "application/json"),
-        }), MULTIPART_CONTENT)
-        with authoring.step("linked-write-first-publish"):
-            result = operations.apply_upload(unit, upload)
-        assert result.status == 200 and result.response["success"], result
-        ops.builder_save(authoring, app_id, menu, form)
-        [again] = retain.run_bundle([{"id": variant.id, "mode": "first-read", "input": first_read()}])
-        assert again["kind"] == "read", again
+        assert result["kind"] == "read", result.get("findings")
+        return result["held"][0]["found"], result
+
+    source, _ = read("source")
+    visit = source["formOrder"][source["moduleOrder"][menu]][form]
+    [field_id] = [field for field in source["fieldOrder"][visit]
+                  if source["fields"][field]["id"] == question.rsplit("/", 1)[-1]]
+    edit = "Record the visit for the linked case"
+    _, edited = read("nova-edit", emitApplication={
+        "appId": app_id, "domain": unit.domain, "mutations": [{
+            "kind": "updateField", "uuid": field_id, "targetKind": source["fields"][field_id]["kind"],
+            "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
+        }],
+    })
+    application = edited["application"]
+    with authoring.step("linked-write-first-publish"):
+        result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+    assert result.status == 200 and result.response["success"], result
+    assert edit in ops.builder_save(authoring, app_id, menu, form).stored_source
+    assert identities() == original
+    published, _ = read("published")
+
+    def later_review():
+        title = "Record the scheduled visit for the linked case"
+        later = vellum.fresh_open_and_save(authoring.driver, unit, app_id, form_id, edit={
+            "way": "builder-model", "path": question, "label": title,
+        })
+        assert later.loaded and later.saved and not later.page_errors
+        _, reviewed = read("later-HQ-edit", expected=published, reviewChanges=True)
+        assert reviewed["review"]["kind"] == "changes", reviewed["review"]
+        assert reviewed["review"]["target"]["fields"][field_id]["label"] == {
+            "parts": [{"kind": "text", "text": title}],
+        }
+        assert identities() == original
+
+    return later_review
 
 
 @pytest.mark.parametrize(
@@ -132,12 +162,34 @@ def republish_linked_form(authoring, base, app_id, menu, form, variant):
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-user"),
         pytest.param(BASIC, "write-through-an-unfixed-parent", 0, 1, "household", "parent",
                      "members", "/data/members", "7", id="basic-parent"),
+        pytest.param(BASIC, "whole-number-through-the-user-link", 0, 1, "household", "user",
+                     "members", "/data/members", "7", id="basic-user-number"),
+        pytest.param(BASIC, "write-through-user-then-parent", 1, 0, "member", "user/parent",
+                     "status_note", "/data/status_note", "One visit", id="basic-user-parent"),
+        pytest.param(BASIC, "write-through-an-unfixed-host", 0, 1, "household", "host",
+                     "members", "/data/members", "7", id="basic-host"),
+        pytest.param(BASIC, "write-through-parent-user-host-user", 0, 1, "household", "parent/user/host/user",
+                     "members", "/data/members", "7", id="basic-long-path"),
+        pytest.param(BASE, "first-load-write-through-user-then-parent", 1, 0, "household", "user/parent",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-user-parent"),
+        pytest.param(BASE, "first-load-write-through-an-unfixed-host", 1, 0, "household", "host",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-host"),
+        pytest.param(BASE, "first-load-write-through-host-user-parent-host", 1, 0, "household", "host/user/parent/host",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-long-path"),
         pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "user",
                      "status_note", "/data/status_note", "One visit", id="basic-user"),
+        pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "visit-team/caregiver",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-named-connections"),
+        *(pytest.param(BASIC, "write-through-user-then-parent", 1, 0, "member", "user/parent", prop,
+                       "/data/status_note", "team-7", id=f"basic-linked-{prop}")
+          for prop in ("name", "owner_id", "external_id", "location_id", "hq_user_id")),
+        *(pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent", prop,
+                       "/data/visited_on", "2026-01-30", id=f"advanced-linked-{prop}")
+          for prop in ("name", "owner_id", "external_id", "location_id", "hq_user_id")),
     ],
 )
 def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
-    hq, core_runner, editor_driver, tmp_path, base, variant_name, menu, form_index,
+    hq, core_runner, editor_driver, tmp_path, request, base, variant_name, menu, form_index,
     origin_type, index, property_name, question, answer,
 ):
     """The saved action names the index. The restored case determines its destination."""
@@ -146,7 +198,20 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     origin = MEMBER if origin_type == "member" else HOUSEHOLD
 
     def seed(target_type, linked_id):
-        edge = "" if target_type is None else f'<{index} case_type="district">{linked_id}</{index}>'
+        # The route is an ordered walk through actual restored rows. A
+        # missing final edge leaves the intermediate case present.
+        hops = index.split("/")
+        intermediates = []
+        final_id, final_type = linked_id, target_type
+        edge = ""
+        for position in reversed(range(len(hops))):
+            name = hops[position]
+            label = "district" if position == len(hops) - 1 else final_type
+            edge = "" if final_type is None else f'<{name} case_type="{label}">{final_id}</{name}>'
+            if position:
+                final_id, final_type = f"linked-waypoint-{position}", "waypoint"
+                intermediates.append(_case(final_id, _create(final_type, "Waypoint")
+                                           + (f"<index>{edge}</index>" if edge else "")))
         if origin == MEMBER:
             blocks = [
                 _case(HOUSEHOLD, _create("household", "Selected household")),
@@ -160,7 +225,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                 _case(MEMBER, _create("member", "Selected member")
                       + f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
             ]
-        return [*blocks, _case(DISTRICT, _create(target_type or "district", "Linked case")),
+        return [*blocks, *intermediates, _case(DISTRICT, _create(target_type or "district", "Linked case")),
                 _case(OTHER, _create(target_type or "district", "Second candidate")), worker_record()]
 
     with hq_check(base.configuration) as (unit, _):
@@ -168,45 +233,72 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         app_id = base.build(authoring)
         for position in base.vellum:
             ops.builder_save(authoring, app_id, *position)
-        ops.set_json(authoring, app_id, variant.change["pointer"], variant.change["value"])
-        republish_linked_form(authoring, base, app_id, menu, form_index, variant)
-        visit = operations.held_app(unit, app_id).get_module(menu).get_form(form_index)
-        built = compare.build(unit, app_id, unit.record)
-        assert not built.errors, built.errors
+        pointer = variant.change["pointer"]
+        case_column = {"name": "name", "owner_id": "owner_id", "external_id": "external_id",
+                       "location_id": "location_id", "hq_user_id": "external_id"}.get(property_name)
+        pointer = pointer.rsplit("/", 1)[0] + "/" + "~1".join([*index.split("/"), property_name])
+        ops.set_json(authoring, app_id, pointer, variant.change["value"])
+        from proof.editors import pages
+        form_id = operations.held_app(unit, app_id).get_module(menu).get_form(form_index).unique_id
+        page = pages.ADVANCED_CASE_MANAGEMENT if base == BASE else pages.CASE_MANAGEMENT
+        saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
+        later_review = None
+        journey = request.node.callspec.id
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(authoring, base, app_id, menu, form_index, question, journey)
+                saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
+                assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
+            visit = operations.held_app(unit, app_id).get_module(menu).get_form(form_index)
+            built = compare.build(unit, app_id, unit.record)
+            assert not built.errors, built.errors
 
-        table = load_answer_table()
-        table["novaKinds"]["answer-for-index-write"] = [answer]
-        with admitted(core_runner, arrange(built.files, tmp_path / variant_name)) as application:
-            assert application["admitted"], application["problems"]
-            for target_type, linked_id in (("district", DISTRICT), ("district", OTHER), ("outreach", OTHER), (None, None)):
-                unrelated_id = OTHER if linked_id == DISTRICT else DISTRICT
-                blocks = seed(target_type, linked_id)
-                restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-                for block in blocks:
-                    restore.append(etree.fromstring(block.encode()))
-                walk = core_runner.session(
-                    application["app"], restore=etree.tostring(restore), answer_table=table,
-                    question_kinds={question: "answer-for-index-write"},
-                )
-                runs = [run for run in walk["runs"]
-                        if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
-                assert runs, walk
-                if target_type is None:
-                    assert all(run["end"] == "submission-refused" for run in runs), runs
-                    assert all(form_step(run)["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
-                               for run in runs), runs
-                    continue
-                assert all(run["end"] == "submitted" for run in runs), runs
-                submission, _ = unmarked_submission(runs[0])
-                root = etree.fromstring(submission)
-                (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
-                assert update.findtext(f"{CASE}{property_name}") == answer
-                assert not root.findall(f".//{CASE}case[@case_id='{unrelated_id}']")
-                initial = operations.process_case_blocks(unit, _submission(*blocks))
-                assert initial.refusal is None
-                applied = operations.process_case_blocks(
-                    unit, submission, cases=[entry.case for entry in initial.touched.values()],
-                )
-                assert applied.refusal is None
-                assert applied.touched[linked_id].case.case_json[property_name] == answer
-                assert unrelated_id not in applied.touched
+            table = load_answer_table()
+            table["novaKinds"]["answer-for-index-write"] = [answer]
+            with admitted(core_runner, arrange(built.files, tmp_path / variant_name / phase)) as application:
+                assert application["admitted"], application["problems"]
+                for target_type, linked_id in (("district", DISTRICT), ("district", OTHER), ("outreach", OTHER), (None, None)):
+                    unrelated_id = OTHER if linked_id == DISTRICT else DISTRICT
+                    blocks = seed(target_type, linked_id)
+                    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                    for block in blocks:
+                        restore.append(etree.fromstring(block.encode()))
+                    walk = core_runner.session(
+                        application["app"], restore=etree.tostring(restore), answer_table=table,
+                        question_kinds={question: "answer-for-index-write"},
+                    )
+                    runs = [run for run in walk["runs"]
+                            if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
+                    assert runs, walk
+                    if target_type is None:
+                        assert all(run["end"] == "submission-refused" for run in runs), runs
+                        assert all(form_step(run)["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
+                                   for run in runs), runs
+                        continue
+                    assert all(run["end"] == "submitted" for run in runs), runs
+                    submission, _ = unmarked_submission(runs[0])
+                    root = etree.fromstring(submission)
+                    (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
+                    wire_property = "case_name" if property_name == "name" else property_name
+                    assert update.findtext(f"{CASE}{wire_property}") == answer
+                    assert not root.findall(f".//{CASE}case[@case_id='{unrelated_id}']")
+                    initial = operations.process_case_blocks(unit, _submission(*blocks))
+                    assert initial.refusal is None
+                    applied = operations.process_case_blocks(
+                        unit, submission, cases=[entry.case for entry in initial.touched.values()],
+                    )
+                    assert applied.refusal is None
+                    case = applied.touched[linked_id].case
+                    if case_column:
+                        assert getattr(case, case_column) == answer
+                    if case_column is None or property_name == "hq_user_id":
+                        assert case.case_json[property_name] == answer
+                    assert unrelated_id not in applied.touched
+            from proof.editors.conftest import write_evidence
+            write_evidence(f"linked-case-update-{journey}-{phase}", {
+                "appId": app_id, "formId": visit.unique_id, "xmlns": visit.xmlns, "index": index,
+                "answer": answer, "property": property_name, "targetTypes": ["district", "outreach"],
+                "missingLink": "submission-refused",
+            })
+        later_review()

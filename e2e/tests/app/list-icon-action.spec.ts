@@ -37,3 +37,39 @@ test("a Results icon updates only the clicked record and returns to the list", {
 	});
 	await expect(first.getByText("ready", { exact: true })).toBeVisible();
 });
+
+test("a grouped Results body icon updates the group case through the header action", {
+	tag: "@seed:list-icon-action",
+}, async ({ page, scenario }) => {
+	const { listIconAction: fixture } = seedFor(scenario, "list-icon-action");
+	await page.route(`**/api/media/${fixture.assetId}`, (route) =>
+		route.fulfill({
+			contentType: "image/png",
+			body: Buffer.from(fixture.bytes, "base64"),
+		}),
+	);
+	await openBuilder(page, fixture.groupedRoute);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	const card = (name: string) =>
+		page.locator("main [data-case-tile-group]").filter({ hasText: name });
+	const members = card("Second visit").locator("[data-case-tile-group-rows]");
+	const second = members
+		.locator('[data-case-tile="results"]')
+		.filter({ hasText: "Second visit" });
+	const action = second.getByRole("button", {
+		name: "Record visit",
+		exact: true,
+	});
+	await expect(action).toBeEnabled();
+	await action.click();
+	await expect(
+		card("Group visit").getByText("visited", { exact: true }),
+	).toBeVisible();
+	await expect(members.getByText("ready", { exact: true })).toHaveCount(2);
+	await reloadBuilder(page);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await expect(
+		card("Group visit").getByText("visited", { exact: true }),
+	).toBeVisible();
+	await expect(members.getByText("ready", { exact: true })).toHaveCount(2);
+});

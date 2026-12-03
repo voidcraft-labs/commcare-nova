@@ -885,6 +885,64 @@ async function refresh(
 }
 
 describe("the refresh arm", () => {
+	it("binds a changed HQ definition during a missing inventory and recovers rows with their original identities", async () => {
+		const content = {
+			fields: ["code", "name"],
+			rows: [{ code: "north", name: "North" }],
+			rowDetails: [{ remoteId: "source-north" }],
+		};
+		const original = await createManaged("districts", content);
+		const source = { fields: ["code", "region"], rows: [] };
+		const origin = originFor(source);
+		await h.withTransaction(async (tx) =>
+			refreshManagedLookupTableInTransaction(tx, await authorized(tx), {
+				mode: "refresh",
+				tableId: original.id,
+				at: LATER,
+				olderReadYields: true,
+				content: source,
+				origin: {
+					...origin,
+					canonical: {
+						...origin.canonical,
+						rowCount: null,
+						source: {
+							inventory: "unavailable",
+							distribution: "global",
+							indexEvidence: "unobserved",
+						},
+					},
+				},
+			}),
+		);
+		const partial = await getLookupTableWindow(SCOPE, original.id);
+		expect(partial.rowsUnavailable).toBe(true);
+		const added = partial.columns.find((c) => c.wireName === "region");
+		if (!added) throw new Error("Missing the new source field");
+		expect(partial.hq?.goneColumnIds).toContain(columnId(original, "name"));
+		const stored = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select(["id", "values"])
+			.where("table_id", "=", original.id)
+			.execute();
+		expect(stored).toEqual([
+			{ id: original.rows[0].id, values: original.rows[0].values },
+		]);
+		await refresh(original.id, {
+			...source,
+			rows: [{ code: "north", region: "Tanga" }],
+			rowDetails: content.rowDetails,
+		});
+		const recovered = await getLookupTable(SCOPE, original.id);
+		expect(recovered.rows.map((row) => [row.id, row.values])).toEqual([
+			[
+				original.rows[0].id,
+				{ [columnId(original, "code")]: "north", [added.id]: "Tanga" },
+			],
+		]);
+	});
+
 	it("binds row attributes and repeated properties by owner and refreshes rows by source identity", async () => {
 		const content = {
 			fields: ["label"],

@@ -15,28 +15,42 @@ import type {
 	SearchInputGroup,
 	Uuid,
 } from "@/lib/domain";
+import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { RelationPath } from "@/lib/domain/expression/types";
-import { makeTranslationUnitId } from "@/lib/domain/localization";
+import {
+	type LanguageTag,
+	makeTranslationUnitId,
+	type TranslationUnitId,
+} from "@/lib/domain/localization";
 import { sameLookupRead } from "@/lib/domain/lookupRead";
 import {
 	DEFAULT_SEARCH_MODE_KIND,
 	isParentPathSearchProperty,
 	isSearchAddressClearComponent,
-	MAX_PARENT_PATH_SEARCH_DATE_LINKS,
+	isSearchAddressFieldName,
+	normalizeSharedSearchHeadingKeys,
 	type OrdinarySearchInputOptions,
 	SAVED_ADDRESS_WORKER_FIELDS,
 	type SavedSearchAddressDefault,
 	SEARCH_ADDRESS_PARTS,
+	SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN,
 	SEARCH_INPUT_NAME_PATTERN,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
+	SEARCH_LABEL_KEY_PATTERN,
 	type SearchAddressReceiver,
+	savedAddressStartingExpression,
 	savedSearchAddressDefaultSchema,
 	UNMATCHED_ADDRESS_TOPIC_PATTERN,
 } from "@/lib/domain/modules";
-import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import {
+	NO_ENTRIES,
+	ownRecordValue,
+	recordFromEntries,
+} from "@/lib/domain/records";
 import type { SearchRuntimeValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
 import {
+	searchInputGroupHintUnitId,
 	searchInputGroupLabelUnitId,
 	type TranslationUnitRole,
 } from "@/lib/domain/translationUnits";
@@ -51,7 +65,11 @@ import {
 	lookupReadNames,
 	lookupReadPath,
 } from "../../lookup/readPath";
-import { isReservedSearchInputName } from "../../suite/case-search/reservedInputNames";
+import { isBuiltInSearchSetting } from "../../suite/case-search/nativeFilters";
+import {
+	DEFAULT_FILTER_REQUEST_KEY,
+	isReservedSearchInputName,
+} from "../../suite/case-search/reservedInputNames";
 import { savedAddressDefaultWire } from "../../suite/case-search/savedAddressDefault";
 import { restoredCaseNameSearchNodeset } from "../../suite/case-search/searchPrompts";
 import {
@@ -61,6 +79,7 @@ import {
 } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { serializeWire } from "../../xpath/wire/serialize";
+import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import {
 	appCodes,
@@ -90,8 +109,8 @@ import {
 	unheldRefusal,
 } from "../heldText";
 import { interpolateHqXPath } from "../hqInterpolation";
-import { externalKey } from "../identity";
-import { isJsonObject, type JsonCursor } from "../jsonCursor";
+import { externalKey, externalKeyText } from "../identity";
+import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { manifestFindingOf } from "../languages";
 import { lookupNameRefusal, undiscoveredLookupName } from "../lookupNames";
 import { pendingPlaceholder } from "../pendingExpressions";
@@ -169,6 +188,14 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}prompt-key-outside-nova-s-name-grammar`,
 		"schema:CaseSearchProperty.name",
 	),
+	nameContainsApostrophe: refuse(
+		`${S}prompt-key-containing-an-apostrophe`,
+		"schema:CaseSearchProperty.name",
+	),
+	relatedDateRange: refuse(
+		`${S}date-range-matching-a-related-case-property`,
+		"schema:CaseSearchProperty.name",
+	),
 	nameReserved: refuse(
 		`${S}a-prompt-that-reaches-hq-as-its-own-key-named-as-a-config-keys`,
 		"schema:CaseSearchProperty.name",
@@ -203,6 +230,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	),
 	address: refuse(
 		`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
+		"schema:CaseSearchProperty.appearance",
+	),
+	addressLeadingDigit: refuse(
+		`${S}address-picker-name-begins-with-a-digit`,
 		"schema:CaseSearchProperty.appearance",
 	),
 	addressRequired: refuse(
@@ -305,11 +336,17 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}input-no-runtime-names`,
 		"schema:CaseSearchProperty.input_",
 	),
-	/** `input_: address`, which HQ's build writes as the prompt's `input` as it does an address
-	 *  appearance (`remote_requests.py::build_query_prompts`). */
+	addressDuplicateInput: drop(
+		`${S}address-picker-redundant-input`,
+		"schema:CaseSearchProperty.input_",
+	),
+	legacyAddressPicker: take(
+		`${S}legacy-address-input-kept-as-address-appearance`,
+		"schema:CaseSearchProperty.input_",
+	),
 	inputAddress: refuse(
-		`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-		"parser:QueryPromptParser/prompt@input",
+		`${S}legacy-address-input-without-address-appearance`,
+		"schema:CaseSearchProperty.input_",
 	),
 	itemsetRichLabel: take(
 		`${S}itemset-refs-to-item-attributes-attr-or-property-qualified`,
@@ -375,9 +412,8 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}allow-blank-value`,
 		"schema:CaseSearchProperty.allow_blank_value",
 	),
-	/** `allow_blank_value` on a hidden prompt: what Web Apps sends then turns on whether the
-	 *  computed value begins with a blank (`readPrompt`). */
-	allowBlankHidden: refuse(
+	/** Web Apps hides this saved checkbox with its prompt. */
+	allowBlankHidden: take(
 		`${S}allow-blank-value-on-a-hidden-prompt`,
 		"schema:CaseSearchProperty.allow_blank_value",
 	),
@@ -403,7 +439,11 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}address-receiver-on-an-unmatched-topic-without-a-component`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
-	addressReceiverDuplicate: refuse(
+	addressReceiverSingle: take(
+		`${S}address-receiver-single-choice-lookup-position`,
+		"schema:CaseSearchProperty.receiver_expression",
+	),
+	addressReceiverDuplicate: take(
 		`${S}address-receiver-shared-with-a-choice-field`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
@@ -421,10 +461,6 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	),
 	receiverOther: refuse(
 		`${S}receiver-expression-on-a-prompt-whose-editor-appearance-is`,
-		"schema:CaseSearchProperty.receiver_expression",
-	),
-	receiverSingleChoice: refuse(
-		`${S}address-receiver-single-choice-lookup-position`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
 	blankReceiver: drop(
@@ -451,12 +487,9 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	group: take(`${S}is-group-group-key`, "schema:CaseSearchProperty.is_group"),
 	groupName: take(`${S}is-group-group-key`, "schema:CaseSearchProperty.name"),
 	groupLabel: take(`${S}is-group-group-key`, "schema:CaseSearchProperty.label"),
+	groupHint: take(`${S}is-group-group-key`, "schema:CaseSearchProperty.hint"),
 	groupLayout: refuse(
 		`${S}search-group-layout-unreadable`,
-		"schema:CaseSearchProperty.group_key",
-	),
-	groupDisplayKey: refuse(
-		`${S}search-group-shares-its-display-key-with-a-field`,
 		"schema:CaseSearchProperty.group_key",
 	),
 	groupHeading: refuse(
@@ -469,6 +502,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	),
 	groupKey: take(
 		`${S}is-group-group-key`,
+		"schema:CaseSearchProperty.group_key",
+	),
+	unmatchedGroupKey: take(
+		`${S}field-key-without-a-search-heading`,
 		"schema:CaseSearchProperty.group_key",
 	),
 });
@@ -610,7 +647,7 @@ const RECEIVER_REFUSED_APPEARANCES = new Set([
 
 function receiverSelector(source: unknown): RegExpExecArray | null {
 	return typeof source === "string"
-		? /^([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*)$/.exec(
+		? /^([A-Za-z0-9_\u0080-\u{10FFFF}]+)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?$/u.exec(
 				source,
 			)
 		: null;
@@ -639,7 +676,7 @@ function canonicalAddressReceivers(
 			!canonical ||
 			!wire ||
 			!sources.has(wire[1]) ||
-			!addressPartsHeld([wire[2]]) ||
+			!knownAddressParts([wire[2]]) ||
 			prompt.peek("is_group") === true ||
 			prompt.peek("hidden") === true ||
 			editorAppearance(prompt) !== "" ||
@@ -658,14 +695,14 @@ function canonicalAddressReceivers(
 	return candidates;
 }
 
-function addressPartsHeld(parts: readonly string[]): boolean {
+function knownAddressParts(parts: readonly string[]): boolean {
 	return parts.every((part) =>
 		(SEARCH_ADDRESS_PARTS as readonly string[]).includes(part),
 	);
 }
 
 /** Web Apps updates every DOM field with the same receive selector together.
- * Only a group of plain text receivers can share it safely. */
+ * A shared selector that includes a choice has distinct worker behavior. */
 function addressReceiverDuplicates(
 	prompts: readonly JsonCursor[],
 	sourceNames: ReadonlySet<string>,
@@ -675,13 +712,12 @@ function addressReceiverDuplicates(
 		{ prompts: JsonCursor[]; hasChoice: boolean }
 	>();
 	for (const prompt of prompts) {
-		if (prompt.peek("is_group") === true || prompt.peek("hidden") === true)
-			continue;
+		if (prompt.peek("is_group") === true) continue;
 		const wire = receiverSelector(prompt.peek("receiver_expression"));
 		if (
 			!wire ||
 			!sourceNames.has(wire[1]) ||
-			!addressPartsHeld(wire[2].split("||"))
+			wire[2].split("||").some((part) => Object.hasOwn(Object.prototype, part))
 		)
 			continue;
 		const input = prompt.peek("input_");
@@ -726,7 +762,59 @@ function carriesWidget(prompt: JsonCursor): boolean {
  * what the settle needs. A prompt that raised a finding is read as far as the finding leaves it
  * (`PromptReading.refused`); a group's own entry, which is no field, has no reading.
  */
-/** Read physical heading rows separately from the fields that send answers. */
+/** Workers group fields by their saved key, independent of where the
+ * editor holds each heading. Keep the physical row order when they differ. */
+function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
+	const first = new Map<string, JsonCursor>();
+	for (const row of prompts) {
+		const key = row.peek("group_key");
+		if (
+			row.peek("is_group") === true &&
+			typeof key === "string" &&
+			key &&
+			!first.has(key)
+		)
+			first.set(key, row);
+	}
+	const last = new Map<string, JsonCursor>();
+	const members = new Map<JsonCursor, JsonCursor[]>();
+	const afterPrompt = new Map<JsonCursor, JsonCursor | null>();
+	const physicalFields = new Map<JsonCursor, JsonCursor[]>();
+	let previousField: JsonCursor | null = null;
+	let previousHeading: JsonCursor | undefined;
+	let differs = false;
+	for (const row of prompts) {
+		const key = row.peek("group_key");
+		if (row.peek("is_group") === true) {
+			if (typeof key === "string" && key) last.set(key, row);
+			afterPrompt.set(row, previousField);
+			previousHeading = row;
+			continue;
+		}
+		previousField = row;
+		if (previousHeading !== undefined) {
+			const rows = physicalFields.get(previousHeading);
+			if (rows === undefined) physicalFields.set(previousHeading, [row]);
+			else rows.push(row);
+		}
+		const heading =
+			typeof key === "string" ? (last.get(key) ?? first.get(key)) : undefined;
+		if (heading === undefined) {
+			if (typeof key === "string" && key && first.size) differs = true;
+			continue;
+		}
+		if (heading !== previousHeading) differs = true;
+		const rows = members.get(heading);
+		if (rows === undefined) members.set(heading, [row]);
+		else rows.push(row);
+	}
+	return {
+		members,
+		physicalFields,
+		afterPrompt: differs ? afterPrompt : undefined,
+	};
+}
+
 function readSearchGroups(
 	ctx: ReadContext,
 	module: DraftModule,
@@ -734,57 +822,113 @@ function readSearchGroups(
 	place: HqPlace,
 ) {
 	const groups: SearchInputGroup[] = [];
+	const placement = searchHeadingPlacement(prompts);
+	const headingAnchors = new Map<Uuid, JsonCursor | null>();
 	const fields = prompts.filter((row) => row.peek("is_group") !== true);
 	const fieldNames = new Set(fields.map((row) => row.peek("name")));
+	const sharedLabels = new Map<Uuid, string>();
 	const memberships = new Map<JsonCursor, Uuid>();
+	const groupKeys = new Map<Uuid, string>();
 	const headingRefusals = new Map<JsonCursor, Finding>();
-	const keys = new Set<string>();
+	const headingsByKey = new Map<string, { uuid: Uuid; index: number }>();
+	const savedHeadings = prompts.filter((row) => row.peek("is_group") === true);
+	const fixedKeys = new Set(
+		savedHeadings.flatMap((row) => {
+			const key = row.peek("group_key");
+			const labelKey = row.peek("name");
+			return typeof key === "string" &&
+				typeof labelKey === "string" &&
+				labelKey !== key
+				? [key, labelKey]
+				: [];
+		}),
+	);
+	// A heading's label and hint can share a locale key with another row's
+	// wording. Preserve the heading name wherever moving it would break this
+	// alias, including a heading that supplies another heading's caption.
+	const lookupKeys = new Set([
+		...fieldNames,
+		...savedHeadings.flatMap((row) => [
+			row.peek("group_key"),
+			row.peek("name"),
+		]),
+	]);
+	const fieldWordingKeys = new Set(
+		fields.flatMap((row) => {
+			const name = row.peek("name");
+			if (typeof name !== "string") return [];
+			const required = row.peek("required");
+			const validations = row.peek("validations");
+			return [
+				`${name}.hint`,
+				...(isJsonObject(required) && required.test
+					? [`${name}.required.text`]
+					: []),
+				...(Array.isArray(validations) && validations.length
+					? [`${name}.validation.0.text`]
+					: []),
+			];
+		}),
+	);
+	for (const row of savedHeadings) {
+		const name = row.peek("name");
+		if (
+			typeof name === "string" &&
+			(lookupKeys.has(`${name}.hint`) || fieldWordingKeys.has(name))
+		)
+			fixedKeys.add(name);
+	}
+	const codes = appCodes(ctx);
+	const headings = new Map(
+		savedHeadings.map((row, position) => {
+			const copy = promptText(
+				ctx,
+				row.peek("label"),
+				codes,
+				"search-input-group-label",
+			);
+			const label = sourceText(ctx, copy.texts);
+			const names = (placement.physicalFields.get(row) ?? []).flatMap(
+				(field) => {
+					const name = field.peek("name");
+					return typeof name === "string" ? [name] : [];
+				},
+			);
+			const identity = externalKey.searchInputGroup(
+				module.uniqueId,
+				names,
+				position,
+				{
+					key: String(row.peek("group_key") ?? ""),
+					label,
+				},
+			);
+			return [row, { copy, label, identity }] as const;
+		}),
+	);
+	const headingKeys = new Set(
+		[...headings.values()].map(({ identity }) => externalKeyText(identity)),
+	);
 	let refused = false;
 	for (const [index, row] of prompts.entries()) {
 		if (row.peek("is_group") !== true) continue;
 		const key = row.peek("group_key");
+		const labelKey = row.peek("name");
 		if (
 			typeof key !== "string" ||
-			!key ||
-			fields.length === 0 ||
-			keys.has(key) ||
-			row.peek("name") !== key
+			!SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(key) ||
+			typeof labelKey !== "string" ||
+			!SEARCH_LABEL_KEY_PATTERN.test(labelKey)
 		) {
 			row.refuseWhole(P.groupLayout, { name: String(key ?? "") });
 			refused = true;
 			continue;
 		}
-		keys.add(key);
-		const members: JsonCursor[] = [];
-		for (let next = index + 1; next < prompts.length; next++) {
-			const member = prompts[next];
-			if (member.peek("is_group") === true) break;
-			if (member.peek("group_key") !== key) {
-				refused = true;
-				continue;
-			}
-			members.push(member);
-		}
-		// HQ writes headings and prompt labels to the same locale table by
-		// their exact saved names. A populated heading can share a value with
-		// a field in any group, even without a stored translation override.
-		if (fieldNames.has(key) && members.length > 0) {
-			const detail = { name: key };
-			row.refuseWhole(P.groupDisplayKey, detail);
-			const finding = manifestFindingOf(P.groupDisplayKey, place, detail);
-			for (const member of members) headingRefusals.set(member, finding);
-			refused = true;
-			continue;
-		}
-		const codes = appCodes(ctx);
-		const copy = promptText(
-			ctx,
-			row.peek("label"),
-			codes,
-			"search-input-group-label",
-		);
-		const label = sourceText(ctx, copy.texts);
-		if (copy.held === undefined || !label) {
+		const members = placement.members.get(row) ?? [];
+		const heading = headings.get(row);
+		if (heading === undefined) continue;
+		const { copy, label, identity } = heading;
+		if (copy.held === undefined) {
 			const detail = { name: key };
 			row.refuseWhole(P.groupHeading, detail);
 			const finding = manifestFindingOf(P.groupHeading, place, detail);
@@ -792,14 +936,11 @@ function readSearchGroups(
 			refused = true;
 			continue;
 		}
-		const names = members.flatMap((member) => {
-			const name = member.peek("name");
-			return typeof name === "string" ? [name] : [];
-		});
 		const uuid = ctx.accounting.identity(
 			ctx.identities.claim(
-				externalKey.searchInputGroup(module.uniqueId, names, groups.length),
+				identity,
 				`${module.uniqueId}/search/groups/${index}`,
+				headingKeys,
 			),
 			place,
 			"schema:CaseSearchProperty.group_key",
@@ -808,17 +949,50 @@ function readSearchGroups(
 			refused = true;
 			continue;
 		}
+		groupKeys.set(uuid, key);
+		const anchor = placement.afterPrompt?.get(row);
+		if (anchor !== undefined) headingAnchors.set(uuid, anchor);
+		const firstHeading = headingsByKey.get(key);
+		if (firstHeading === undefined) headingsByKey.set(key, { uuid, index });
 		row.take("is_group", P.group, Boolean).value;
 		row.take("name", P.groupName, String).value;
 		row.take("group_key", P.groupKey, String).value;
 		row.take("label", P.groupLabel, languageMap).value;
-		ctx.translations.set(
+		const labelFallbacks = readGroupWording(
+			ctx,
+			row.peek("label"),
+			copy,
+			codes,
 			searchInputGroupLabelUnitId(uuid),
-			"text",
-			translatedTexts(ctx, copy.texts),
 		);
-		groups.push({ uuid, label });
-		if (key !== `group_header_${index}`) {
+		const hint = row.used("hint")
+			? promptText(ctx, row.peek("hint"), codes, "search-input-group-hint")
+			: undefined;
+		if (hint !== undefined) claimText(row, "hint", P.groupHint, hint);
+		const hintFallbacks =
+			hint?.held === undefined
+				? undefined
+				: readGroupWording(
+						ctx,
+						row.peek("hint"),
+						hint,
+						codes,
+						searchInputGroupHintUnitId(uuid),
+					);
+		groups.push({
+			uuid,
+			label,
+			...(fixedKeys.has(key) && { savedGroupKey: key }),
+			...(labelKey !== key && { savedLabelKey: labelKey }),
+			...(labelFallbacks !== undefined && { labelFallbacks }),
+			...(hint?.held !== undefined && { hint: sourceText(ctx, hint.texts) }),
+			...(hintFallbacks !== undefined && { hintFallbacks }),
+		});
+		if (!fixedKeys.has(key) && fieldNames.has(key)) sharedLabels.set(uuid, key);
+		else if (
+			!fixedKeys.has(key) &&
+			key !== `group_header_${firstHeading?.index ?? index}`
+		) {
 			for (const owningRow of [row, ...members])
 				sameState(
 					ctx,
@@ -835,21 +1009,75 @@ function readSearchGroups(
 		}
 		for (const member of members) memberships.set(member, uuid);
 	}
-	const grouped = prompts.some(
-		(row) => row.peek("is_group") === true || row.used("group_key"),
+	const grouped = prompts.some((row) => row.peek("is_group") === true);
+	const unmatchedGroupKeys = new Map(
+		fields.flatMap((row) => {
+			const key = row.peek("group_key");
+			return typeof key === "string" &&
+				SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(key) &&
+				!memberships.has(row) &&
+				!headingRefusals.has(row)
+				? [[row, key] as const]
+				: [];
+		}),
 	);
 	return {
-		groups,
+		groups: normalizeSharedSearchHeadingKeys(
+			groups.map((group) => {
+				const key = groupKeys.get(group.uuid);
+				const sharedHeadingKey =
+					key === undefined || fieldNames.has(key) || fixedKeys.has(key)
+						? undefined
+						: headingsByKey.get(key)?.uuid;
+				return sharedHeadingKey === undefined
+					? group
+					: { ...group, sharedHeadingKey };
+			}),
+		),
+		sharedLabels,
+		headingAnchors,
 		memberships,
+		unmatchedGroupKeys,
 		headingRefusals,
 		refused:
 			refused ||
 			(grouped &&
 				prompts.some(
-					(row) => row.peek("is_group") !== true && !memberships.has(row),
+					(row) =>
+						row.peek("is_group") !== true &&
+						!memberships.has(row) &&
+						!unmatchedGroupKeys.has(row),
 				)),
 		grouped,
 	};
+}
+
+function readGroupWording(
+	ctx: ReadContext,
+	value: unknown,
+	copy: PromptText,
+	codes: readonly string[],
+	unit: TranslationUnitId,
+): SearchInputGroup["labelFallbacks"] {
+	const stored = languageMap(value);
+	const tags = applicationReading(ctx)?.languages.tagOf;
+	const fallbacks: NonNullable<SearchInputGroup["labelFallbacks"]> = {};
+	const explicit = new Map<LanguageTag, string>();
+	const original = sourceCode(ctx);
+	for (const code of codes) {
+		const tag = tags?.get(code);
+		if (tag === undefined) continue;
+		const raw = ownRecordValue(stored, code);
+		if (raw === undefined || raw === "") {
+			fallbacks[tag] = raw === "" ? "blank" : "inherit";
+		} else if (code !== original) {
+			const text = copy.texts[code];
+			if (text !== undefined) explicit.set(tag, text);
+		}
+	}
+	ctx.translations.set(unit, "text", explicit);
+	for (const tag of explicit.keys()) ctx.translations.own(unit, tag);
+	return Object.keys(fallbacks).length > 0 ? fallbacks : undefined;
 }
 
 export function readSearchPrompts(
@@ -900,24 +1128,12 @@ export function readSearchPrompts(
 				if (isJsonObject(rule)) scan(rule.test, false);
 		}
 	}
-	const addressDefaults = readStoredAddressDefaults(
-		config,
-		prompts,
-		projectService,
-	);
+	const addressDefaults = readStoredAddressDefaults(prompts);
 	const sourceNames = new Set(
-		prompts
-			.filter((prompt) =>
-				canReadAddressPrompt(
-					prompt,
-					projectService,
-					addressDefaults.has(prompt),
-				),
-			)
-			.flatMap((prompt) => {
-				const name = prompt.peek("name");
-				return typeof name === "string" ? [name] : [];
-			}),
+		prompts.filter(canReadAddressPrompt).flatMap((prompt) => {
+			const name = prompt.peek("name");
+			return typeof name === "string" ? [name] : [];
+		}),
 	);
 	// A saved publisher can have a name Nova cannot hold. Its raw name
 	// still decides whether an otherwise inert receive topic can fire.
@@ -956,12 +1172,18 @@ export function readSearchPrompts(
 			occupiedNames.add(previous);
 		}
 	}
+	const liveCaptionKeys = new Set(
+		prompts.map((prompt) =>
+			prompt.peek(prompt.peek("is_group") === true ? "group_key" : "name"),
+		),
+	);
 	const out: PromptReading[] = [];
 	for (const prompt of prompts) {
 		if (prompt.peek("is_group") === true) continue;
 		const headingRefusal = groupReading.headingRefusals.get(prompt);
 		if (headingRefusal !== undefined)
 			ctx.accounting.cover({ json: prompt, key: "group_key" }, headingRefusal);
+		const savedGroupKey = groupReading.unmatchedGroupKeys.get(prompt);
 		const reading = readPrompt(
 			ctx,
 			module,
@@ -970,6 +1192,8 @@ export function readSearchPrompts(
 			defaultFilterNames,
 			groupReading.grouped && headingRefusal === undefined,
 			groupReading.memberships.get(prompt),
+			savedGroupKey,
+			liveCaptionKeys.has(`${prompt.peek("name")}.hint`),
 			suiteSources,
 			projectService,
 			addressDefaults.get(prompt),
@@ -980,13 +1204,17 @@ export function readSearchPrompts(
 			occupiedNames,
 			savedNames,
 		);
-		if (reading !== undefined) out.push(reading);
+		if (reading !== undefined)
+			out.push(
+				savedGroupKey === undefined
+					? reading
+					: { ...reading, input: { ...reading.input, savedGroupKey } },
+			);
 	}
 	const linkedPrompts = out.map((prompt): PromptReading => {
 		const input = prompt.input;
 		if (
 			input.kind === "address" ||
-			input.kind === "hidden" ||
 			input.addressReceiver?.kind !== "unsubscribed"
 		)
 			return prompt;
@@ -1003,52 +1231,44 @@ export function readSearchPrompts(
 				addressReceiver: {
 					kind: "address",
 					source: source.uuid,
-					parts: configured.fields.split("||") as Array<
-						(typeof SEARCH_ADDRESS_PARTS)[number]
-					>,
+					...(configured.suffix !== undefined && { suffix: configured.suffix }),
+					parts: configured.fields.split("||"),
 				},
 			},
 		};
 	});
+	const inputIds = new Map(
+		linkedPrompts.map((prompt) => [prompt.cursor, prompt.uuid]),
+	);
 	return {
 		prompts: linkedPrompts,
-		groups: groupReading.groups,
+		groups: groupReading.groups.map((group) => {
+			const name = groupReading.sharedLabels.get(group.uuid);
+			const field =
+				name === undefined
+					? undefined
+					: linkedPrompts.find(({ cursor }) => cursor.peek("name") === name);
+			const anchor = groupReading.headingAnchors.get(group.uuid);
+			const afterInput = anchor == null ? anchor : inputIds.get(anchor);
+			return {
+				...group,
+				...(field !== undefined && { sharedLabelWith: field.uuid }),
+				...(afterInput !== undefined && { afterInput }),
+			};
+		}),
 		groupRefused: groupReading.refused,
 	};
 }
 
-/** Core can seed the stored address in Formplayer. Keep it only on the
- * ordinary manual Search, where the worker submits no address answer. */
+/** Retain the representation already used by older imported apps when the
+ * spelling matches. Other values use the shared Search expression reader. */
 function readStoredAddressDefaults(
-	config: JsonCursor,
 	prompts: readonly JsonCursor[],
-	projectService: boolean,
 ): ReadonlyMap<JsonCursor, SavedSearchAddressDefault> {
 	const defaults = new Map<JsonCursor, SavedSearchAddressDefault>();
-	if (
-		projectService ||
-		config.peek("auto_launch") !== true ||
-		config.peek("default_search") === true ||
-		config.peek("inline_search") === true ||
-		config.peek("search_on_clear") === true
-	)
-		return defaults;
-	const receiverTopics = new Set<string>();
-	for (const prompt of prompts) {
-		const receiver = prompt.peek("receiver_expression");
-		if (typeof receiver === "string")
-			receiverTopics.add(receiver.split("-", 1)[0]);
-	}
 	for (const prompt of prompts) {
 		const stored = prompt.peek("default_value");
-		if (
-			typeof stored !== "string" ||
-			stored === "" ||
-			prompt.peek("exclude") === true ||
-			prompt.peek("group_key") ||
-			receiverTopics.has(String(prompt.peek("name"))) ||
-			!canReadAddressPrompt(prompt, projectService, true)
-		)
+		if (typeof stored !== "string" || !stored || !canReadAddressPrompt(prompt))
 			continue;
 		const parsed = readFormSyntax(stored);
 		if (!parsed.ok || !parsed.node) continue;
@@ -1086,24 +1306,26 @@ function storedAddressConcat(parts: readonly FormSyntax[]) {
 	}));
 }
 
-function canReadAddressPrompt(
-	prompt: JsonCursor,
-	projectService: boolean,
-	withStoredDefault: boolean,
-): boolean {
+/** The older field storage produced the same native query input. */
+function hasLegacyAddressInput(prompt: JsonCursor): boolean {
+	const appearance = prompt.peek("appearance");
+	return (
+		prompt.peek("input_") === "address" &&
+		(appearance === undefined || appearance === null || appearance === "")
+	);
+}
+
+function canReadAddressPrompt(prompt: JsonCursor): boolean {
 	const required = prompt.peek("required");
 	const validations = prompt.peek("validations");
 	const itemset = prompt.peek("itemset");
 	return (
-		!projectService &&
 		typeof prompt.peek("name") === "string" &&
-		/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(prompt.peek("name"))) &&
+		isSearchAddressFieldName(String(prompt.peek("name"))) &&
 		prompt.peek("is_group") !== true &&
-		prompt.peek("appearance") === "address" &&
-		!prompt.peek("input_") &&
-		(withStoredDefault || !prompt.peek("default_value")) &&
-		prompt.peek("hidden") !== true &&
-		prompt.peek("allow_blank_value") !== true &&
+		(prompt.peek("appearance") === "address" ||
+			hasLegacyAddressInput(prompt)) &&
+		(!prompt.peek("input_") || prompt.peek("input_") === "address") &&
 		!prompt.peek("receiver_expression") &&
 		(!isJsonObject(required) || !required.test) &&
 		(!Array.isArray(validations) || validations.length === 0) &&
@@ -1116,6 +1338,18 @@ const PARENT_PROMPT_CLAIMS = [
 	P.nestedParentName,
 	P.thirdParentName,
 ] as const;
+
+function relatedPromptKey(key: string) {
+	const parts = key.split("/");
+	const property = parts.pop();
+	const [first, ...rest] = parts;
+	return first &&
+		property &&
+		parts.every(isAdvancedCaseIndexIdentifier) &&
+		isParentPathSearchProperty(property)
+		? { property, first, rest, hops: parts.length }
+		: undefined;
+}
 
 /** A labeled text or date prompt carried by native parent links. */
 function parentPathPromptBinding(prompt: JsonCursor):
@@ -1134,54 +1368,44 @@ function parentPathPromptBinding(prompt: JsonCursor):
 	| undefined {
 	const key = prompt.peek("name");
 	if (typeof key !== "string") return undefined;
-	const parts = key.split("/");
-	const property = parts.pop();
+	const related = relatedPromptKey(key);
+	if (related === undefined || prompt.peek("exclude") === true)
+		return undefined;
+	const { property, first, rest, hops } = related;
 	const widget = prompt.peek("input_");
 	const nameClaim =
 		widget === "date"
-			? parts.length < 5
+			? hops < 5
 				? [
 						P.parentDateName,
 						P.nestedParentDateName,
 						P.thirdParentDateName,
 						P.fourthParentDateName,
-					][parts.length - 1]
-				: parts.length <= MAX_PARENT_PATH_SEARCH_DATE_LINKS
-					? P.fifthParentDateName
-					: undefined
-			: !widget
-				? PARENT_PROMPT_CLAIMS[parts.length - 1]
+					][hops - 1]
+				: P.fifthParentDateName
+			: !widget ||
+					widget === "select1" ||
+					widget === "select" ||
+					widget === "checkbox"
+				? PARENT_PROMPT_CLAIMS[Math.min(hops, PARENT_PROMPT_CLAIMS.length) - 1]
 				: undefined;
-	if (!property || !nameClaim || parts.some((part) => part !== "parent"))
-		return undefined;
-	const via: Extract<RelationPath, { kind: "ancestor" }> = {
-		kind: "ancestor",
-		via: [
-			{ identifier: "parent" },
-			...parts.slice(1).map(() => ({ identifier: "parent" })),
-		],
+	if (!nameClaim) return undefined;
+	return {
+		key,
+		property,
+		nameClaim,
+		via: {
+			kind: "ancestor",
+			via: [
+				{ identifier: first },
+				...rest.map((identifier) => ({ identifier })),
+			],
+		},
 	};
-	const required = prompt.peek("required");
-	const validations = prompt.peek("validations");
-	const itemset = prompt.peek("itemset");
-	return isParentPathSearchProperty(property) &&
-		prompt.peek("hidden") !== true &&
-		prompt.peek("exclude") !== true &&
-		prompt.peek("allow_blank_value") !== true &&
-		!prompt.peek("group_key") &&
-		!prompt.peek("appearance") &&
-		!prompt.peek("receiver_expression") &&
-		!prompt.peek("default_value") &&
-		(!isJsonObject(required) || !required.test) &&
-		(!Array.isArray(validations) || validations.length === 0) &&
-		(!isJsonObject(itemset) ||
-			Object.keys(itemset).every((key) => key === "doc_type"))
-		? { key, property, via, nameClaim }
-		: undefined;
 }
 
 function reserveParentPromptAlias(key: string, occupied: Set<string>): string {
-	const base = key.replaceAll("/", "_");
+	const base = key.replace(/[^A-Za-z0-9_-]/gu, "_");
 	let name = base;
 	for (let suffix = 2; occupied.has(name); suffix++) name = `${base}_${suffix}`;
 	occupied.add(name);
@@ -1196,6 +1420,8 @@ function readPrompt(
 	defaultFilterNames: ReadonlyMap<string, readonly string[]>,
 	grouped: boolean,
 	group: Uuid | undefined,
+	savedGroupKey: string | undefined,
+	keepHiddenHint: boolean,
 	suiteSources: ReadonlyMap<string, string>,
 	projectService: boolean,
 	storedAddressDefault: SavedSearchAddressDefault | undefined,
@@ -1208,6 +1434,7 @@ function readPrompt(
 ): PromptReading | undefined {
 	const stored = prompt.peek("name");
 	const name = typeof stored === "string" ? stored : "";
+	const exclude = prompt.peek("exclude") === true;
 	const named = { name: name };
 	// Each refusal is the one finding for its cause, at the key that holds it, and the reading
 	// goes on: every other key of the prompt is read as it would be, or, where the refusal leaves
@@ -1317,20 +1544,31 @@ function readPrompt(
 				texts: NO_ENTRIES,
 			};
 	const label = labelRead.texts;
-	const parentBinding =
-		!projectService && !grouped && sourceText(ctx, label).trim()
-			? parentPathPromptBinding(prompt)
-			: undefined;
+	const parentBinding = !projectService
+		? parentPathPromptBinding(prompt)
+		: undefined;
+	const settingsPrompt =
+		!projectService && !exclude && isBuiltInSearchSetting(name);
 	const hintMap = hintRead.texts;
 	const requiredMap = requiredRead.texts;
 	// A key CommCare HQ reads as part of the request (a setting, a tag, an unsearched key, an
 	// owner, project space or reverse-index filter, CSQL) never searches the property it names.
 	if (
 		projectService
-			? !isProjectSearchParameter(name)
-			: isReservedSearchInputName(name)
+			? !exclude && !isProjectSearchParameter(name)
+			: name === DEFAULT_FILTER_REQUEST_KEY ||
+				(!exclude && !settingsPrompt && isReservedSearchInputName(name))
 	)
 		refuseWith("name", P.nameReserved);
+	else if (
+		!projectService &&
+		!exclude &&
+		prompt.peek("input_") === "daterange" &&
+		relatedPromptKey(name)
+	)
+		refuseWith("name", P.relatedDateRange);
+	else if (parentBinding === undefined && name.includes("'"))
+		refuseWith("name", P.nameContainsApostrophe);
 	else if (parentBinding === undefined && !SEARCH_INPUT_NAME_PATTERN.test(name))
 		refuseWith("name", P.nameOutside);
 	else if (defaultFilterNames.has(name)) {
@@ -1340,53 +1578,40 @@ function readPrompt(
 		for (const pointer of defaultFilterNames.get(name) ?? [])
 			ctx.accounting.findingAt(P.nameShared, place, pointer, named);
 	}
-	if (grouped) {
-		if (group !== undefined) prompt.take("group_key", P.groupKey, String).value;
-		else if (prompt.used("group_key")) refuseWith("group_key", P.groupLayout);
-		else refuseWith("group_key", P.groupMissing);
-	}
-	const address = canReadAddressPrompt(
-		prompt,
-		projectService,
-		storedAddressDefault !== undefined,
-	);
+	if (grouped && savedGroupKey !== undefined)
+		prompt.take("group_key", P.unmatchedGroupKey, String).value;
+	else if (group !== undefined || savedGroupKey !== undefined)
+		prompt.take("group_key", P.groupKey, String).value;
+	else if (prompt.used("group_key")) refuseWith("group_key", P.groupLayout);
+	else if (grouped) refuseWith("group_key", P.groupMissing);
+	const address = canReadAddressPrompt(prompt);
 	const inputType = editorAppearance(prompt);
 	const sourceReceiver = prompt.peek("receiver_expression");
 	let addressReceiver: SearchAddressReceiver | undefined;
 	if (holds("receiver_expression")) {
 		const wire = receiverSelector(canonicalReceiver ?? sourceReceiver);
-		const clearingSelector =
-			typeof sourceReceiver === "string"
-				? /^([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*)(?:-([A-Za-z_][A-Za-z0-9_]*))?$/.exec(
-						sourceReceiver,
-					)
-				: null;
 		const parts = wire?.[2].split("||") ?? [];
 		const validSource = wire !== null && addressSources.has(wire[1]);
 		// A bare publisher name subscribes successfully in Web Apps, then
 		// the address message reaches a receiver with no component to split.
 		const bareTopic =
-			inputType === "" &&
-			!prompt.peek("input_") &&
 			typeof sourceReceiver === "string" &&
+			!sourceReceiver.includes("-") &&
 			addressSources.has(sourceReceiver);
-		if (
-			RECEIVER_REFUSED_APPEARANCES.has(inputType) ||
-			prompt.peek("hidden") === true
-		)
+		if (RECEIVER_REFUSED_APPEARANCES.has(inputType))
 			refuseWith("receiver_expression", P.receiverOther);
 		else if (
-			clearingSelector !== null &&
-			addressSources.has(clearingSelector[1]) &&
-			Object.hasOwn(Object.prototype, clearingSelector[2]) &&
+			wire !== null &&
+			addressSources.has(wire[1]) &&
+			Object.hasOwn(Object.prototype, wire[2]) &&
 			inputType === "" &&
 			!prompt.peek("input_")
 		) {
 			refuseWith("receiver_expression", P.addressReceiverReservedComponent);
 		} else if (
-			clearingSelector !== null &&
-			addressSources.has(clearingSelector[1]) &&
-			isSearchAddressClearComponent(clearingSelector[2]) &&
+			wire !== null &&
+			addressSources.has(wire[1]) &&
+			isSearchAddressClearComponent(wire[2]) &&
 			inputType === "" &&
 			!prompt.peek("input_")
 		) {
@@ -1395,21 +1620,17 @@ function readPrompt(
 			addressReceiver = {
 				kind: "address-clear",
 				source: ctx.input.resolver.uuidOf(
-					externalKey.searchInput(module.uniqueId, clearingSelector[1]),
+					externalKey.searchInput(module.uniqueId, wire[1]),
 				),
-				component: clearingSelector[2],
-				...(clearingSelector[3] !== undefined && {
-					suffix: clearingSelector[3],
+				component: wire[2],
+				...(wire[3] !== undefined && {
+					suffix: wire[3],
 				}),
 			};
 		} else if (bareTopic)
 			refuseWith("receiver_expression", P.addressReceiverNoComponent);
-		else if (validSource && prompt.peek("input_") === "select1")
-			refuseWith("receiver_expression", P.receiverSingleChoice);
 		else if (
 			wire === null &&
-			inputType === "" &&
-			!prompt.peek("input_") &&
 			typeof sourceReceiver === "string" &&
 			UNMATCHED_ADDRESS_TOPIC_PATTERN.test(sourceReceiver) &&
 			!savedPublisherNames.has(sourceReceiver)
@@ -1420,15 +1641,20 @@ function readPrompt(
 				String,
 			).value;
 			addressReceiver = { kind: "unsubscribed-topic", topic: sourceReceiver };
-		} else if (wire === null || (validSource && !addressPartsHeld(parts)))
+		} else if (
+			wire === null ||
+			(validSource &&
+				parts.some((part) => Object.hasOwn(Object.prototype, part)))
+		)
 			refuseWith("receiver_expression", P.receiver);
-		else if (receiverDuplicate)
-			refuseWith("receiver_expression", P.addressReceiverDuplicate);
 		else {
-			const claim =
-				canonicalReceiver === undefined
-					? P.addressReceiver
-					: P.addressReceiverSuffix;
+			const claim = receiverDuplicate
+				? P.addressReceiverDuplicate
+				: canonicalReceiver !== undefined
+					? P.addressReceiverSuffix
+					: validSource && prompt.peek("input_") === "select1"
+						? P.addressReceiverSingle
+						: P.addressReceiver;
 			prompt.take("receiver_expression", claim, String).value;
 			if (canonicalReceiver !== undefined)
 				sameState(
@@ -1441,11 +1667,11 @@ function readPrompt(
 				kind: "unsubscribed",
 				topic: wire[1],
 				fields: wire[2],
+				...(wire[3] !== undefined && { suffix: wire[3] }),
 			};
 		}
 	}
 	const hidden = prompt.peek("hidden") === true;
-	const exclude = prompt.peek("exclude") === true;
 	const checked = requires || prompt.used("validations");
 	const appearance = prompt.peek("appearance");
 	const input = prompt.peek("input_");
@@ -1462,23 +1688,16 @@ function readPrompt(
 	// is read as a Hidden Value, and each key whose meaning the refusal names (its checks, its
 	// widget, `exclude`) stands under the refusal's finding.
 	const widget = carriesWidget(prompt);
-	const hiddenArm = hidden && (exclude || projectService) && !widget;
+	const hiddenArm =
+		hidden && (exclude || projectService || settingsPrompt) && !widget;
 	let hiddenRefused = false;
 	let addressRefused: Finding | undefined;
-	// Web Apps draws "Include results where … is blank" under a shown prompt whose
-	// `allow_blank_value` is on (`query/item.html`) and sends its blank before the answer
-	// (`query.js::encodeValue`); Android draws none. A hidden prompt's row is hidden whole, so the
-	// box is never ticked, but Web Apps reads a starting value that begins with a blank as ticked
-	// (`query.js::decodeValue`) and sends that blank only where the prompt allows blank: what a
-	// hidden prompt sends then turns on what it computes, which only the run decides.
 	const allowsBlank = prompt.used("allow_blank_value");
-	if (allowsBlank && hidden)
-		refuseWith("allow_blank_value", P.allowBlankHidden);
 	// A shown `owner_id` prompt without `exclude` reaches HQ as the owner filter, which refuses any
 	// second value (`case_search/models.py::SearchCriteria._validate_multiple_terms`), so a ticked
 	// box beside an answer stops the search ("Multiple values are only supported for simple text
 	// and range searches"), while the box alone searches every owner.
-	else if (allowsBlank && !exclude && name === "owner_id")
+	if (allowsBlank && !address && !hidden && !exclude && name === "owner_id")
 		refuseWith("allow_blank_value", P.allowBlankOwner);
 	if (hidden && checked) {
 		hiddenRefused = true;
@@ -1497,7 +1716,11 @@ function readPrompt(
 	} else if (appearance === "address" && !inputOverAddress && !address)
 		addressRefused = refuseWith(
 			"appearance",
-			checked ? P.addressRequired : P.address,
+			checked
+				? P.addressRequired
+				: /^[0-9]/.test(name)
+					? P.addressLeadingDigit
+					: P.address,
 		);
 	const validations = prompt.peek("validations");
 	// An address field's checks are the address finding's, which names them: HQ's Case List page
@@ -1878,11 +2101,21 @@ function readPrompt(
 				}
 			}
 		} else if (input === "address") {
-			// HQ's build writes it as the prompt's `input`, as it does an address appearance: the
-			// address field's finding, once where the appearance already gave it.
-			if (addressRefused !== undefined)
+			if (address) {
+				const legacy = hasLegacyAddressInput(prompt);
+				if (legacy) prompt.take("input_", P.legacyAddressPicker, String).value;
+				else prompt.drop("input_", P.addressDuplicateInput);
+				sameState(
+					ctx,
+					(legacy ? P.legacyAddressPicker : P.addressDuplicateInput).entry,
+					`${prompt.pointer}/input_`,
+					"list-settings-respelled",
+				);
+			} else if (addressRefused !== undefined) {
 				cover(prompt, ["input_", "itemset"], addressRefused);
-			else cover(prompt, ["itemset"], refuseWith("input_", P.inputAddress));
+			} else {
+				cover(prompt, ["itemset"], refuseWith("input_", P.inputAddress));
+			}
 		} else if (input === undefined || input === null)
 			prompt.takeDefault("input_", P.text);
 		else if (input !== "")
@@ -1900,13 +2133,15 @@ function readPrompt(
 			cover(prompt, ["appearance"], widgetRefusal);
 		if (!refusedHere("appearance")) {
 			if (address) {
-				prompt.take("appearance", P.addressPicker, String).value;
-				ctx.accounting.claimEntry(
-					{ json: prompt, key: "appearance" },
-					P.addressPicker.entry,
-					"prompt-appearance:address",
-					place,
-				);
+				if (!hasLegacyAddressInput(prompt)) {
+					prompt.take("appearance", P.addressPicker, String).value;
+					ctx.accounting.claimEntry(
+						{ json: prompt, key: "appearance" },
+						P.addressPicker.entry,
+						"prompt-appearance:address",
+						place,
+					);
+				}
 				type = "address";
 			} else if (appearance === "barcode_scan" && type === "text") {
 				prompt.take("appearance", P.barcode, String).value;
@@ -1993,10 +2228,13 @@ function readPrompt(
 			).value;
 	}
 	const allowBlank =
-		!hidden &&
 		allowsBlank &&
 		!refusedHere("allow_blank_value") &&
-		prompt.take("allow_blank_value", P.allowBlank, Boolean).value === true;
+		prompt.take(
+			"allow_blank_value",
+			hidden ? P.allowBlankHidden : P.allowBlank,
+			Boolean,
+		).value === true;
 
 	// A text map spelled other than as the build shows it prints the same text, and the first
 	// publish writes it as shown.
@@ -2021,14 +2259,12 @@ function readPrompt(
 	};
 	claimText(prompt, "label", P.label, labelRead);
 	respelled(prompt, "label", P.label.entry, labelRead.held);
-	// A hidden prompt's hint is shown nowhere: Web Apps hides the prompt (`query.js`, `d-none`) and
-	// Android shows a prompt's label alone (`QueryRequestUiController.getLabel`). Nova's hidden
-	// field holds none, and the first publish writes none. A hint the gate admits no spelling of,
-	// or one holding a carriage return, whose rest a device reads as a line of the app strings
-	// HQ's build writes it into, is read as any prompt's is.
+	// The hidden row itself does not show its hint. Keep the text when the
+	// same locale key also supplies a caption elsewhere in the Search screen.
 	const storedHint = prompt.peek("hint");
 	if (
 		hidden &&
+		!keepHiddenHint &&
 		hintRead.held !== undefined &&
 		!(
 			isJsonObject(storedHint) &&
@@ -2211,7 +2447,7 @@ function readPrompt(
 		"text",
 		translatedTexts(ctx, label),
 	);
-	const hint = hidden ? "" : sourceText(ctx, hintMap);
+	const hint = hidden && !keepHiddenHint ? "" : sourceText(ctx, hintMap);
 	if (hint !== "")
 		ctx.translations.set(
 			makeTranslationUnitId("search-input", uuid, "hint"),
@@ -2253,12 +2489,27 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			kind: "hidden",
-			...(projectService && !exclude && { sendAnswer: true as const }),
+			...(hint !== "" && { hint }),
+			...(addressReceiver !== undefined && { addressReceiver }),
+			...(allowBlank && { allowBlank: true as const }),
+			...((projectService || settingsPrompt) &&
+				!exclude && { sendAnswer: true as const }),
 			...(defaultIndex !== undefined && {
 				value: pendingPlaceholder("value"),
 			}),
 		};
-	else if (type === "address")
+	else if (type === "address") {
+		const knownDefault = ctx.input.knownAddressDefaults?.get(uuid);
+		const retained =
+			storedAddressDefault === undefined
+				? undefined
+				: knownDefault &&
+						sameJson(
+							knownDefault,
+							savedAddressStartingExpression(storedAddressDefault),
+						)
+					? { default: knownDefault }
+					: { savedDefault: storedAddressDefault };
 		entry = {
 			kind: "address",
 			type,
@@ -2267,12 +2518,15 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			...(hint !== "" && { hint }),
+			...(allowBlank && { allowBlank: true as const }),
+			...(hidden && { hidden: true as const }),
 			...(exclude && { excludeFromRequest: true }),
-			...(storedAddressDefault !== undefined && {
-				savedDefault: storedAddressDefault,
+			...(defaultIndex !== undefined && {
+				default: pendingPlaceholder("value"),
 			}),
+			...retained,
 		};
-	else {
+	} else {
 		const widget = {
 			...common,
 			type,
@@ -2287,7 +2541,7 @@ function readPrompt(
 		// A refused field reads no property: it stands in the provisional document only so the
 		// expressions that read it bind.
 		entry = (
-			projectService
+			projectService || settingsPrompt
 				? { ...widget, kind: "parameter", sendAnswer: !exclude }
 				: exclude || refused
 					? {

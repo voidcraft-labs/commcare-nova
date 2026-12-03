@@ -76,6 +76,7 @@ import type {
 	CaseOperationProgram,
 	CaseQueryReading,
 	CaseRow,
+	CaseRowWithCalculated,
 	CaseStore,
 	SortKey as CaseStoreSortKey,
 	DeviceCaseDatabase,
@@ -148,13 +149,13 @@ import {
 	type FormType,
 	isCaptureFieldKind,
 	isParentUserWritePath,
-	isSearchAnswerInput,
 	type Module,
 	orderedCaseOperations,
 	organizationLevelsOf,
 	ownCaseOperationHasEffects,
 	type PersistableDoc,
 	parentUserWriteCaseTypes,
+	searchInputRequestKey,
 	searchInputRuntimeValueType,
 	suppliedCreationIssue,
 	TIME_SINCE_UNIT_DAYS,
@@ -278,6 +279,7 @@ function runtimeCalculatedColumns(
 	config: CaseListConfig | undefined,
 	locale?: CaseListOrderLocale,
 	scope: CaseListCalculationScope = "record",
+	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
 ) {
 	if (!config) return undefined;
 	const columns = config.columns.filter(
@@ -288,10 +290,19 @@ function runtimeCalculatedColumns(
 			!columnReadsDetailTabRow(config, column),
 	);
 	return [
-		...columns.map((column) => ({
-			...column,
-			expression: caseCalculation(column, locale),
-		})),
+		...columns.map((column) => {
+			const result = column.searchResultCalculation;
+			return result && resultSearchAnswers && scope === "completed-search"
+				? {
+						...column,
+						expression: caseCalculation(
+							{ ...column, expression: result.expression },
+							locale,
+						),
+						resultSearchAnswers,
+					}
+				: { ...column, expression: caseCalculation(column, locale) };
+		}),
 		...config.columns.flatMap((column) =>
 			(column.kind === "id-mapping" || column.kind === "image-map") &&
 			caseListColumnRuns(column, config)
@@ -434,13 +445,11 @@ function caseReadCore(
 		bindings: args.bindings,
 		lookupTableSchemas: args.lookupTableSchemas,
 		predicate,
-		knownInputs: args.caseListConfig?.searchInputs
-			.filter(isSearchAnswerInput)
-			.map((input) => ({
-				uuid: input.uuid,
-				name: input.name,
-				data_type: searchInputRuntimeValueType(input),
-			})),
+		knownInputs: args.caseListConfig?.searchInputs.map((input) => ({
+			uuid: input.uuid,
+			name: input.name,
+			data_type: searchInputRuntimeValueType(input),
+		})),
 		restoreScope: args.restoreScope,
 		deviceCasePatch: args.deviceCasePatch,
 		searchPopulation: args.searchPopulation,
@@ -561,7 +570,14 @@ async function emptyCaseResult(
  */
 export async function readCases(
 	store: Pick<CaseStore, "query" | "count" | "queryGrouped"> &
-		Partial<Pick<CaseStore, "querySearchResults" | "queryAutomaticSelection">>,
+		Partial<
+			Pick<
+				CaseStore,
+				| "querySearchResults"
+				| "queryAutomaticSelection"
+				| "queryAndroidCalloutMatches"
+			>
+		>,
 	args: {
 		appId: string;
 		caseType: string;
@@ -574,6 +590,10 @@ export async function readCases(
 		 *  pages it by groups, Android draws an ordinary list in sort order,
 		 *  paged and counted by cases. */
 		tileGrouping: "grouped" | "flat";
+		androidMatches?: {
+			readonly recordKey?: import("@/lib/case-store/store").AndroidCalloutRecordKey;
+			readonly values: ReadonlyMap<string, string>;
+		};
 		caseIds?: readonly string[];
 		caseTypeSchemas?: ReadonlyMap<string, CaseType>;
 		caseListConfig?: CaseListConfig;
@@ -583,6 +603,7 @@ export async function readCases(
 		order?: CaseStoreOrder;
 		parentCase?: ParentCaseSelection;
 		inputValues?: SearchInputValues;
+		resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
 		/** A search's `_xpath_query` rows, folded with what the device worked
 		 *  out (`searchCsqlRuntime.ts::foldSearchCsql`). Present, they stand
 		 *  for the search condition and the advanced inputs' predicates, and
@@ -619,20 +640,50 @@ export async function readCases(
 		 */
 		searchPopulation?: SearchPopulation;
 	},
-	retainSearchResult?:
-		| {
-				kind: "instance";
-				keep: (
-					instance: import("@/lib/case-store/store").SearchResultInstance,
-				) => Promise<string>;
-		  }
-		| {
-				kind: "detail";
-				keep: (offeredPrimaryIds: readonly string[]) => Promise<string>;
-		  },
+	retainSearchResult?: {
+		keepInstance?: (
+			instance: import("@/lib/case-store/store").SearchResultInstance,
+		) => Promise<string>;
+		keepDetail?: (
+			offeredPrimaryIds: readonly string[],
+			rows: readonly CaseRowWithCalculated[],
+		) => Promise<string>;
+	},
 ): Promise<LoadCasesResult> {
 	const composedQuery = runningCasePredicate(args);
 	const page = normalizeCaseListPage(args.page);
+	if (args.androidMatches !== undefined) {
+		if (!store.queryAndroidCalloutMatches)
+			throw new Error("This case store has no Android companion reader.");
+		const matched = await store.queryAndroidCalloutMatches(
+			{
+				...runningCaseSelectionQuery(args),
+				calculated: runtimeCalculatedColumns(
+					args.caseListConfig,
+					args.order?.locale,
+					args.searchPopulation?.request ? "completed-search" : "record",
+					args.resultSearchAnswers,
+				),
+				related: runtimeRelatedReads(args.caseListConfig, args.caseType),
+				limit: page?.limit,
+				offset: page?.offset,
+			},
+			args.androidMatches.recordKey,
+			args.androidMatches.values,
+		);
+		if (matched.totalCount === 0)
+			return {
+				kind: "empty",
+				constraintSource: composedQuery.constraintSource,
+			};
+		return {
+			kind: "rows",
+			rows: matched.rows,
+			totalCount: matched.totalCount,
+			...(page && { pageSize: page.limit, pageOffset: matched.offset }),
+			constraintSource: composedQuery.constraintSource,
+		};
+	}
 	// Grouping is a property of a BOUNDED running-list read. An unpaged
 	// caller (the form auto-selection candidate read) wants the complete
 	// candidate set and has no list to draw, so it stays on the flat path
@@ -671,8 +722,9 @@ export async function readCases(
 						),
 						calculated: runtimeCalculatedColumns(
 							args.caseListConfig,
-							undefined,
+							args.order?.locale,
 							"completed-search",
+							args.resultSearchAnswers,
 						),
 						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 					}),
@@ -686,32 +738,45 @@ export async function readCases(
 		const groupBy = grouping && {
 			indexIdentifier: grouping.identifier,
 			indexGroupKey: grouping.key,
+			indexTest: grouping.test,
+			indexPredicates: grouping.predicates,
 		};
-		const found = retainSearchResult
-			? await store.querySearchResults(
-					query,
-					groupBy,
-					retainSearchResult.kind === "instance" ? true : "offered-primary-ids",
-				)
-			: await store.querySearchResults(query, groupBy);
+		const capture = retainSearchResult?.keepInstance
+			? retainSearchResult.keepDetail
+				? ("instance-and-offered-primary-ids" as const)
+				: true
+			: retainSearchResult?.keepDetail
+				? ("offered-primary-ids" as const)
+				: undefined;
+		const found =
+			capture === undefined
+				? await store.querySearchResults(query, groupBy)
+				: await store.querySearchResults(query, groupBy, capture);
 		let resultReceipt: string | undefined;
-		if (retainSearchResult?.kind === "instance") {
+		let resultDetailReceipt: string | undefined;
+		if (retainSearchResult?.keepInstance) {
 			if (found.instance === undefined)
 				throw new Error("The bounded search did not capture its response.");
-			resultReceipt = await retainSearchResult.keep(found.instance);
+			resultReceipt = await retainSearchResult.keepInstance(found.instance);
 		}
-		if (retainSearchResult?.kind === "detail") {
+		if (retainSearchResult?.keepDetail) {
 			if (found.offeredPrimaryIds === undefined)
 				throw new Error(
 					"The bounded search did not identify its offered cases.",
 				);
 			if (found.offeredPrimaryIds.length > 0)
-				resultReceipt = await retainSearchResult.keep(found.offeredPrimaryIds);
+				resultDetailReceipt = await retainSearchResult.keepDetail(
+					found.offeredPrimaryIds,
+					found.rows,
+				);
 		}
 		const common = {
 			constraintSource: composedQuery.constraintSource,
 			searchMatchCount: found.primaryCount,
-			...(resultReceipt !== undefined && { resultReceipt }),
+			...((resultReceipt ?? resultDetailReceipt) !== undefined && {
+				resultReceipt: resultReceipt ?? resultDetailReceipt,
+			}),
+			...(resultDetailReceipt !== undefined && { resultDetailReceipt }),
 		};
 		if (!found.rows.length) {
 			// The empty state may explain what clearing a worker's answers
@@ -919,6 +984,10 @@ async function readGroupedCases(
 			related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 			indexIdentifier: grouping.identifier,
 			...(grouping.key !== undefined && { indexGroupKey: grouping.key }),
+			...(grouping.test !== undefined && { indexTest: grouping.test }),
+			...(grouping.predicates !== undefined && {
+				indexPredicates: grouping.predicates,
+			}),
 			groupOffset,
 			groupLimit: page.limit,
 		});
@@ -965,7 +1034,7 @@ async function readGroupedCases(
  * for future denser layouts without making the client the resource authority. */
 const CASE_LIST_PAGE_LIMIT_CEILING = 100;
 
-function normalizeCaseListPage(
+export function normalizeCaseListPage(
 	page: { readonly offset: number; readonly limit: number } | undefined,
 ): { readonly offset: number; readonly limit: number } | undefined {
 	if (page === undefined) return undefined;
@@ -1084,17 +1153,13 @@ function composeQueryPredicate(
 	let hasWorkerConstraint = parameters?.some((p) => p.readsAnswers) ?? false;
 	/* A field the request matches by its own key, or whose prompt a default
 	 * search left out of it, adds no clause of its own here. */
-	const sentKeys = new Set([
-		...(parameters?.map((p) => p.key) ?? []),
-		...unsentPrompts,
-	]);
+	const sentKeys = new Set(parameters?.map(({ key }) => key));
+	const unsentNames = new Set(unsentPrompts);
 	if (parentCase !== undefined) {
 		hasAuthoredConstraint = true;
 	}
 	const knownInputUuids = new Set(
-		caseListConfig?.searchInputs
-			.filter(isSearchAnswerInput)
-			.map((input) => input.uuid) ?? [],
+		caseListConfig?.searchInputs.map((input) => input.uuid) ?? [],
 	);
 	const emptyExpressionInputValues =
 		caseListConfig === undefined
@@ -1171,7 +1236,11 @@ function composeQueryPredicate(
 	if (inputValues !== undefined && answeredInputs.length > 0) {
 		const runtimeFilter = effectiveFilterForEmission(
 			composeRuntimeFilter(
-				answeredInputs.filter((input) => !sentKeys.has(input.name)),
+				answeredInputs.filter(
+					(input) =>
+						!sentKeys.has(searchInputRequestKey(input)) &&
+						!unsentNames.has(input.name),
+				),
 				inputValues,
 				caseType,
 				caseTypeSchemas,
@@ -2338,6 +2407,7 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
 	readonly reads: OpeningReadSet;
 	readonly createIds?: Readonly<Record<string, string>>;
@@ -2640,6 +2710,18 @@ function programSlot(slot: string): boolean {
 	);
 }
 
+function bindProgramChoices(
+	value: Expression,
+	options: ReturnType<typeof expressionFacts>["options"],
+) {
+	return mapExpressionAst(value, {
+		mapTerm: (term) =>
+			term.kind === "choice"
+				? { kind: "literal", value: choiceValue(term, options) }
+				: term,
+	});
+}
+
 /**
  * SQL executes a committed program without the form's option catalog. Resolve
  * static choice identities once, in that same committed snapshot, to the saved
@@ -2671,12 +2753,7 @@ function committedProgramForm(
 		{ entity: "form", uuid: formUuid },
 		(value, ref) => {
 			if (!programSlot(ref.slot) || !isExpression(value)) return value;
-			return mapExpressionAst(value, {
-				mapTerm: (term) =>
-					term.kind === "choice"
-						? { kind: "literal", value: choiceValue(term, options) }
-						: term,
-			});
+			return bindProgramChoices(value, options);
 		},
 	);
 	const operations = orderedCaseOperations(form).map((operation) => {
@@ -2753,7 +2830,18 @@ export function buildCaseOperationProgramFromDoc(args: {
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const ordinaryAction = committedSelection(form, record, mutation);
+	const firstMenuRows =
+		args.opening?.firstMenuSupplier || args.opening?.recordSelection
+			? args.opening.cases.rows
+			: args.testOpening?.firstMenuSupplier
+				? args.testOpening.reads.cases.rows
+				: undefined;
+	const ordinaryAction = committedSelection(
+		form,
+		record,
+		mutation,
+		firstMenuRows,
+	);
 	const sites = connectActivitySites(doc, formUuid);
 	const openingReads: OpeningReadSet | undefined = args.opening
 		? {
@@ -3016,8 +3104,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 						committedOperation.caseType !== actualType
 					? { ...committedOperation, caseType: actualType }
 					: committedOperation;
-		const route = boundOperation.writes?.find((write) =>
-			isParentUserWritePath(write.via),
+		const route = boundOperation.writes?.find(
+			(write) => !write.fromLinkedRecord && isParentUserWritePath(write.via),
 		);
 		const parentUserCaseTypes =
 			route &&
@@ -3181,6 +3269,17 @@ export function buildCaseOperationProgramFromDoc(args: {
 		throw new CaptureSubmissionRejectedError(
 			"This form needs one group to own its new cases. You can check this worker's groups and places, then open it again.",
 		);
+	const formFacts = formExpressionFacts(doc, formUuid);
+	const calculations = new Map<Uuid, Expression>();
+	for (const [id, field] of formFacts?.fields ?? []) {
+		if (field.hiddenValueSource !== "calculate") continue;
+		const calc = doc.fields[id];
+		if (calc?.kind === "hidden" && calc.calculate)
+			calculations.set(
+				id,
+				bindProgramChoices(calc.calculate, expressionFacts(doc).options),
+			);
+	}
 	const openingDatums = args.opening?.datums ?? args.testOpening?.datums;
 	const openingCreateIds =
 		args.opening?.caseCreateIds ?? args.testOpening?.createIds;
@@ -3219,18 +3318,19 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(args.workerPlaceIds === undefined
 				? {}
 				: { workerPlaceIds: args.workerPlaceIds }),
+			formFieldCalculations: calculations,
 			formFieldTypes: new Map(
-				[...(formExpressionFacts(doc, formUuid)?.fields ?? [])].map(
-					([uuid, field]) => [uuid, field.type],
-				),
+				[...(formFacts?.fields ?? [])].map(([uuid, field]) => [
+					uuid,
+					field.type,
+				]),
 			),
 			dayNumberEpoch: previewPlatformRules(args.device.platform).dayNumberEpoch,
 			formFieldHeld: new Map(
-				[...(formExpressionFacts(doc, formUuid)?.fields ?? [])].flatMap(
-					([uuid, field]) =>
-						typeof field.held === "string" && field.held !== "sequence"
-							? [[uuid, field.held] as const]
-							: [],
+				[...(formFacts?.fields ?? [])].flatMap(([uuid, field]) =>
+					typeof field.held === "string" && field.held !== "sequence"
+						? [[uuid, field.held] as const]
+						: [],
 				),
 			),
 			...(openingDatums && {
@@ -3258,6 +3358,7 @@ function committedSelection(
 	form: Form,
 	record: ReturnType<typeof formEntryRecord>,
 	mutation: SubmissionMutation,
+	firstMenuRows?: readonly { case_id: string; case_type: string }[],
 ): OrdinarySubmissionAction {
 	if (form.type === "survey") return { kind: "none" };
 	if (form.type === "registration") return { kind: "registration" };
@@ -3276,9 +3377,17 @@ function committedSelection(
 			"The submitted form no longer matches its menu. Reload the form and submit again.",
 		);
 	}
+	const selectedIds = new Set(mutation.caseIds);
 	return {
 		kind: form.type,
 		caseIds: mutation.caseIds,
+		...(firstMenuRows && {
+			firstMenuRecords: new Map(
+				firstMenuRows
+					.filter((row) => selectedIds.has(row.case_id))
+					.map((row) => [row.case_id, row.case_type]),
+			),
+		}),
 		caseType,
 		additionalCaseTypes: menu?.caseListConfig?.additionalCaseTypes,
 		selection:
@@ -3642,9 +3751,22 @@ export function schemaHealingCaseStore(
 ): CaseStore {
 	const heal = <T>(run: () => Promise<T>): Promise<T> =>
 		withSchemaHeal(args, run);
+	const createPreviewSelection = store.createPreviewSelection?.bind(store);
+	const queryAndroidCalloutMatches =
+		store.queryAndroidCalloutMatches?.bind(store);
 	return {
 		query: (a) => heal(() => store.query(a)),
+		...(queryAndroidCalloutMatches && {
+			queryAndroidCalloutMatches: (
+				...input: Parameters<typeof queryAndroidCalloutMatches>
+			) => heal(() => queryAndroidCalloutMatches(...input)),
+		}),
 		readFlatCloseSelection: (a) => heal(() => store.readFlatCloseSelection(a)),
+		...(createPreviewSelection && {
+			createPreviewSelection: (
+				...input: Parameters<typeof createPreviewSelection>
+			) => heal(() => createPreviewSelection(...input)),
+		}),
 		queryAutomaticSelection: (...args) =>
 			heal(() => store.queryAutomaticSelection(...args)),
 		// Un-healed: this raw restore read does not consult a case-type schema,

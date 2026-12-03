@@ -168,6 +168,24 @@ export const PLATFORM_CELLS: Readonly<
 		structural("android-app-question"),
 	"questions/intent-id-on-any-input-other-than-an-intent-typed-one-where-id@web-apps":
 		stated("android-app-answer"),
+	"menus-and-case-lists/android-only-value-in-a-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/address-in-a-web-apps-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/case-tile-group-by-wildcard-or-position@android":
+		stated("tile-grouping"),
+	"menus-and-case-lists/case-tile-group-header-covers-all-cells@android":
+		stated("tile-grouping"),
+	"menus-and-case-lists/standalone-search-result-calculation@android":
+		structural("search-result-detail-text"),
+	"case-search/field-key-without-a-search-heading@web-apps": structural(
+		"search-unmatched-heading",
+	),
+	"case-search/search-heading-key-without-wording@web-apps": structural(
+		"search-missing-heading-wording",
+	),
 	// ── Refused, structural ────────────────────────────────────────────
 	"questions/date-and-time-xsd-datetime@web-apps":
 		structural("datetime-question"),
@@ -193,8 +211,6 @@ export const PLATFORM_CELLS: Readonly<
 		structural("forms-read-search"),
 	"case-search/inline-search-default-search-on-a-module-with-visible-inputs@android":
 		structural("forms-read-search"),
-	"menus-and-case-lists/android-only-value-in-a-grouped-tile-body@web-apps":
-		structural("raw-grouped-tile-body-field"),
 	"case-search/list-first-where-web-apps-is-declared@web-apps":
 		structural("list-first"),
 	"case-search/list-first-with-a-search-that-skips-to-results@web-apps":
@@ -206,6 +222,10 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/detail-max-select-value-for-flat-close@android":
 		structural("several-cases"),
 	"menus-and-case-lists/detail-max-select-value-for-flat-followup@android":
+		structural("several-cases"),
+	"menus-and-case-lists/detail-max-select-value-101-outside-flat-close@android":
+		structural("several-cases"),
+	"menus-and-case-lists/detail-max-select-value-above-100@android":
 		structural("several-cases"),
 	"expressions-and-data/selected-cases-search-selected-cases-parent-selected-cases-jr@android":
 		structural("several-cases"),
@@ -238,6 +258,11 @@ export const PLATFORM_CELLS: Readonly<
 		structural("connect-app"),
 	"forms-and-case-writes/advanced-open-connection-unicode-name@web-apps":
 		structural("advanced-index-name-requires-android"),
+	"forms-and-case-writes/advanced-case-property-unicode-name@web-apps":
+		structural("advanced-case-property-name-requires-android"),
+	"forms-and-case-writes/submit-notification-label@android": stated(
+		"form-submission-confirmation",
+	),
 	"questions/submitted-answer-name-only-android-stores@web-apps": structural(
 		"answer-name-requires-android",
 	),
@@ -265,6 +290,15 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/lookup-image-jr@web-apps": stated(
 		"case-list-android-lookup",
 	),
+	"menus-and-case-lists/lookup-extras-ordered-protocol-rows@web-apps": stated(
+		"case-list-android-lookup",
+	),
+	"menus-and-case-lists/lookup-extras-global-calculations@web-apps": stated(
+		"case-list-android-lookup",
+	),
+	"menus-and-case-lists/lookup-case-row-result-expression@web-apps": stated(
+		"case-list-android-lookup",
+	),
 	"menus-and-case-lists/lookup-extras-worker-context@web-apps": stated(
 		"case-list-android-lookup",
 	),
@@ -288,6 +322,12 @@ export const PLATFORM_CELLS: Readonly<
 		expression("case-list-here"),
 	"expressions-and-data/companion-lookup-count@web-apps": expression(
 		"case-list-lookup-count",
+	),
+	"expressions-and-data/companion-lookup-counts@web-apps": expression(
+		"case-list-lookup-count",
+	),
+	"expressions-and-data/companion-lookup-values@web-apps": stated(
+		"case-list-lookup-values",
 	),
 	"expressions-and-data/session-data-stringquery@web-apps": expression(
 		"case-list-search-text",
@@ -380,6 +420,8 @@ export const PLATFORM_CELLS: Readonly<
 		model("tiles-flat-android"),
 	"menus-and-case-lists/case-tile-group-by-connected-case-type@android":
 		model("tiles-flat-android"),
+	"menus-and-case-lists/case-tile-group-by-filtered-connection@android":
+		model("tiles-flat-android"),
 	"menus-and-case-lists/show-border-show-shading@android": model(
 		"tile-border-shading-android",
 	),
@@ -398,6 +440,15 @@ export const PLATFORM_CELLS: Readonly<
 	"case-search/address-picker-on-a-search-screen@android": model(
 		"search-address-picker-android",
 	),
+	"case-search/legacy-address-input-kept-as-address-appearance@android": model(
+		"search-address-picker-android",
+	),
+	"case-search/address-receiver-shared-with-a-choice-field@android": model(
+		"search-single-address-android",
+	),
+	"case-search/address-receiver-single-choice-lookup-position@android": model(
+		"search-single-address-android",
+	),
 	"case-search/address-picker-receiver-on-a-search-screen@android": model(
 		"search-address-picker-android",
 	),
@@ -415,9 +466,6 @@ export const PLATFORM_CELLS: Readonly<
 		model("search-unmatched-address-topic"),
 	"case-search/address-receiver-on-an-unmatched-topic-without-a-component@android":
 		model("search-unmatched-address-topic"),
-	"case-search/address-picker-with-a-saved-text-default@web-apps": model(
-		"saved-address-default",
-	),
 	"case-search/address-picker-with-a-saved-text-default@android": model(
 		"saved-address-default",
 	),
@@ -448,6 +496,9 @@ export const PLATFORM_CELLS: Readonly<
 	"case-search/hidden-on-a-prompt-that-carries-an-itemset-input-type-or@android":
 		model("hidden-search-field-android"),
 	"case-search/allow-blank-value@android": model("search-for-blank-android"),
+	"case-search/allow-blank-value-on-a-hidden-prompt@android": model(
+		"search-for-blank-android",
+	),
 	"case-search/the-generated-search-round-trip-remote-request-query-results@android":
 		model("search-android"),
 	"case-search/workflow-skip-to-default-results-auto-launch-true-default-search@android":

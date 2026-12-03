@@ -71,6 +71,9 @@ export type OrdinarySubmissionAction =
 			readonly caseType: string;
 			/** Other types selectable under the committed menu contract. */
 			readonly additionalCaseTypes?: readonly string[];
+			/** Actual types of cases whose shared frame datum the verified
+			 * opening supplied. Live rows must still match at submission. */
+			readonly firstMenuRecords?: ReadonlyMap<string, string>;
 	  }
 	| { readonly kind: "none" };
 
@@ -158,7 +161,6 @@ export interface EnvelopeCaseOperation {
 	 * type's schema lock before any effect and converts the value to that
 	 * type's declared property.
 	 */
-	readonly linkedRecordTypes?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly viaCaseTypes?: ReadonlyMap<number, string>;
 	/** The own case has a physical update element even if none of its
 	 * declared writes survives submission relevance. */
@@ -283,6 +285,8 @@ export interface CaseOperationProgram {
 	/** Schema map for expression compilation (`buildCaseTypeMap` at the
 	 * caller's boundary). */
 	readonly caseTypeSchemas: ReadonlyMap<string, CaseType>;
+	/** Calculations from the committed form, for verifying a case-to-case copy through a hidden answer. */
+	readonly formFieldCalculations?: ReadonlyMap<Uuid, DomainExpression>;
 	readonly formFieldTypes?: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
 	/** What CommCare holds each answer as (`TermCompileContext.formFieldHeld`):
 	 * the truth of an answer read where a condition belongs. */
@@ -323,6 +327,11 @@ export interface CaseOperationProgram {
 }
 
 export interface ApplySubmissionArgs {
+	readonly recordSelection?: {
+		readonly id: Uuid;
+		readonly revision: Uuid;
+		readonly audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience;
+	};
 	readonly webActivity?: WebFormActivityEntry;
 	/** Empty when the requested location was unavailable; absent when the form requested none. */
 	readonly submissionLocation?: DeviceLocation | null;
@@ -446,6 +455,8 @@ export interface SubmissionEnvelopeResult {
 	readonly openingCarryScope?: string;
 	readonly deviceJournalOrder?: string;
 	readonly deviceJournalHasCaseAliases?: true;
+	/** The immutable selection this accepted form ran over, for a linked opening. */
+	readonly recordSelection?: { readonly id: Uuid; readonly revision: Uuid };
 }
 
 function hasInvalidCreatedChildren(value: unknown): boolean {

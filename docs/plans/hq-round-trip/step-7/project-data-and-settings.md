@@ -134,13 +134,11 @@ Use one streaming choice-source validator from `lib/commcare/lookup/selectSource
 `lib/deployment/reading/projectData/index.ts::readingProjectDataFindingsFor` for both question and Search
 itemsets. Distinguish missing fixture (unavailable), a verified complete worker fixture with no source rows
 (the required base path cannot resolve), and a valid populated base path whose author filter has no matches
-(show zero choices). Check the unfiltered rows the worker *can receive* before applying that filter.
+(show zero choices). Check the rows the worker can reach together after assignments and the choice filter, for HQ imports and Nova-authored choices alike.
 Reject missing or empty value, an XML whitespace character in a value, a missing or whitespace-only label,
 or duplicate lexical values visible together. Identical labels are legal. Preserve exact lexical equality.
 Count all violations through the last page, retaining bounded example positions. A disk-backed grouping or
-SQL index compares keys across pages. Allow duplicate values visible exclusively to disjoint worker
-populations only when verified assignments and group/location membership prove that exclusivity across the
-delivery scope. Two different owners can grant the same worker a row. Revalidate on membership changes.
+SQL index compares keys across pages. Allow the same code in disjoint choice lists. Verified assignments, group or location membership, and a row filter controlled by an earlier answer can each separate two rows. Two different owners can grant the same worker a row. Revalidate on membership changes.
 For a general publish prove usable sources for each required worker population, or use a sufficient
 population-independent proof including source-path availability. When only a single worker’s complete
 fixture is known, only that worker’s result can be established. Unknown/unread data, an empty base, or a

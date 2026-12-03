@@ -35,7 +35,7 @@ import { hqWouldTrimLookupText } from "./hqCellText";
 import { streamingLookupRowsDigest } from "./rowsDigest";
 import {
 	LOOKUP_RUNTIME_STRING_LIMIT_LINE,
-	lookupRuntimeStringTooLong,
+	lookupRuntimeSlotTooLong,
 } from "./runtimeStrings";
 import {
 	type ExpectedLookupData,
@@ -228,7 +228,13 @@ export async function planLargeWorkbooks(
 						throw new Error(
 							"A table value contains a character that cannot be installed on a worker’s phone.",
 						);
-					if (lookupRuntimeStringTooLong(literal)) {
+					if (
+						lookupRuntimeSlotTooLong(
+							literal,
+							column.target.memberId !== undefined,
+							true,
+						)
+					) {
 						runtimeValueTooLong = true;
 						break scanRows;
 					}
@@ -248,7 +254,13 @@ export async function planLargeWorkbooks(
 							throw new Error(
 								"A table value contains a character that cannot be installed on a worker’s phone.",
 							);
-						if (lookupRuntimeStringTooLong(value)) {
+						if (
+							lookupRuntimeSlotTooLong(
+								value,
+								column.target.memberId !== undefined,
+								true,
+							)
+						) {
 							runtimeValueTooLong = true;
 							break scanRows;
 						}

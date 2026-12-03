@@ -304,11 +304,17 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-root-update-with-a-case-type-label-from-before-retype`,
 		MUG,
 	),
+	textOrChoiceRetype: take(`${Q}/retype-between-text-and-a-choice-code`, MUG),
+	retainedNumericText: take(
+		`${Q}/retype-keeps-text-on-numeric-properties`,
+		MUG,
+	),
 	earlierCreateEditorLabel: take(
 		`${Q}/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label`,
 		MUG,
 	),
 	nativeRename: take(`${Q}/a-saved-rename-keeps-its-native-text`, MUG),
+	retainedDateText: take(`${Q}/retype-keeps-text-on-date-properties`, MUG),
 	dateRetype: take(`${Q}/a-savetocase-retype-that-keeps-a-date-as-text`, MUG),
 	requiredDateRetype: take(
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-a-required-date`,
@@ -3538,7 +3544,7 @@ export function readSaveToCaseBlocks(
 			candidate.read = read;
 		}
 		const binds = bindsUnder(xform, read.block.path);
-		if (read.rename !== undefined && read.shared === undefined) {
+		if (read.rename !== undefined && read.shared === undefined && read.kind !== "create") {
 			const calculate = binds.get("case/update/case_name")?.attribs.calculate;
 			const rawRename =
 				calculate !== undefined && !untrimmed(calculate).trimmed;
@@ -6045,6 +6051,24 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 				operation.caseType,
 				operation.retype,
 			);
+			if (plan.wirePortable && plan.textChoiceInterchanges.length > 0)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.textOrChoiceRetype,
+					[MUG],
+				);
+			if (plan.wirePortable && plan.textKeptOnNumbers.length > 0)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.retainedNumericText,
+					[MUG],
+				);
+			if (plan.wirePortable && plan.textKeptOnDates.length > 0)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.retainedDateText,
+					[MUG],
+				);
 			if (plan.wirePortable && plan.datesKeptAsText.length > 0)
 				xform.cursor.within(
 					{ element: block.element },

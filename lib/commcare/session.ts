@@ -540,9 +540,15 @@ export function searchResultsReadScore(
 			if (column.kind !== "calculated")
 				return column.via === undefined && column.field === score;
 			let found = false;
-			walkPropertyRefs(column.expression, (ref) => {
-				if (ref.via === undefined && ref.property === score) found = true;
-			});
+			for (const expression of [
+				column.expression,
+				column.searchResultCalculation?.expression,
+			]) {
+				if (expression === undefined) continue;
+				walkPropertyRefs(expression, (ref) => {
+					if (ref.via === undefined && ref.property === score) found = true;
+				});
+			}
 			return found;
 		}) ?? false
 	);

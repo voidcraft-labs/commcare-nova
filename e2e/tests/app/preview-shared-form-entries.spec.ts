@@ -39,6 +39,8 @@ test("a referral opens the shared questions and submits to the first chosen pers
 		rootInput.press("Enter"),
 	]);
 	expect(savedRoot.ok()).toBe(true);
+	expect((await savedRoot.json()).seq).toBeGreaterThan(0);
+	await expect(page.getByText("Saved just now", { exact: true })).toBeVisible();
 
 	await openBuilder(page, sharedRoute);
 	await settingsButton.click();
@@ -82,6 +84,8 @@ test("a referral opens the shared questions and submits to the first chosen pers
 		label.press("Enter"),
 	]);
 	expect(saved.ok()).toBe(true);
+	expect((await saved.json()).seq).toBeGreaterThan(0);
+	await expect(page.getByText("Saved just now", { exact: true })).toBeVisible();
 	await page
 		.getByRole("button", { name: "Close form settings", exact: true })
 		.click();

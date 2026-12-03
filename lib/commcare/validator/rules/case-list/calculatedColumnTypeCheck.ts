@@ -10,11 +10,11 @@ import {
 	detailColumnRowScope,
 } from "@/lib/domain/expression/detailRowScope";
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
+import { readsRestoredCaseCount } from "@/lib/domain/expression/ruleSets";
 import {
-	countsOwnRestoredType,
-	restoredColumnCountMatch,
-} from "@/lib/domain/expression/ruleSets";
-import { resolveSearchResultDetailRoute } from "@/lib/domain/searchResultDetail";
+	resolveSearchResultDetailRoute,
+	searchResultCalculationCanRun,
+} from "@/lib/domain/searchResultDetail";
 import {
 	inlineResultPropertyColumnSupported,
 	inlineResultPropertyPlacementsSupported,
@@ -130,6 +130,50 @@ export function calculatedColumnTypeCheck(
 				),
 			);
 		}
+		if (column.searchResultCalculation) {
+			const details = {
+				columnUuid: column.uuid,
+				slot: `caseListConfig.columns[${index}].searchResultCalculation.expression`,
+				registrySlot: "case_list_column_expression",
+			};
+			const location = { moduleUuid, moduleName: mod.name };
+			if (!searchResultCalculationCanRun(mod, column))
+				errors.push(
+					validationError(
+						"CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
+						"module",
+						"This calculation uses submitted Search answers. Keep it on a compatible Results or Details screen, with a value for cases opened outside Search.",
+						location,
+						details,
+					),
+				);
+			const resultContext = slotContext(
+				doc,
+				{
+					entity: "module",
+					uuid: moduleUuid,
+					slot: "case_list_column_expression",
+					member: { columnUuid: column.uuid, branch: "search-result" },
+				},
+				lookupTables ?? new Map(),
+			);
+			if (resultContext)
+				for (const error of semanticCheckErrors(
+					checkExpression(
+						column.searchResultCalculation.expression,
+						resultContext,
+					),
+				))
+					errors.push(
+						validationError(
+							"CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
+							"module",
+							error.message,
+							location,
+							{ ...details, ...checkErrorDetails(error) },
+						),
+					);
+		}
 		let hiddenTextRead = false;
 		if (
 			column.texts?.length &&
@@ -182,9 +226,8 @@ export function calculatedColumnTypeCheck(
 			});
 		}
 		if (
-			(countsOwnRestoredType(column.expression, mod.caseType) ||
-				restoredColumnCountMatch(column.expression, mod.caseType) !==
-					undefined) &&
+			readsRestoredCaseCount(column.expression) &&
+			column.searchResultCalculation === undefined &&
 			!ordinaryDeviceCaseList(doc, moduleUuid)
 		)
 			errors.push(

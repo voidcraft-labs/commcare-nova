@@ -70,7 +70,11 @@ import {
 	readingCaseMetadataType,
 } from "@/lib/domain/expression/temporalType";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
-import type { RelationPath, Term } from "@/lib/domain/expression/types";
+import type {
+	Expression as DomainExpression,
+	RelationPath,
+	Term,
+} from "@/lib/domain/expression/types";
 import { datumRefKey } from "@/lib/domain/expression/types";
 import { AbsentWorkerFieldError } from "../errors";
 import { compileLiteral } from "./compileLiteral";
@@ -84,7 +88,11 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
-import { coreSortNumber, JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
+import {
+	coreNumber,
+	coreSortNumber,
+	JAVA_TRIMMED_CHARACTERS,
+} from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,
@@ -281,6 +289,7 @@ export interface TermCompileContext {
 	devicePropertyTypes?: import("../store").DeviceCaseDatabase["propertyTypes"];
 	/** Declared types survive binding values such as the form answer "10". */
 	formFieldTypes?: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
+	formFieldCalculations?: ReadonlyMap<Uuid, DomainExpression>;
 	/**
 	 * What CommCare holds each form answer as, where its type does not say:
 	 * a Hidden Value calculated by a condition holds a yes or no
@@ -384,6 +393,12 @@ export function compileTerm(
 	switch (term.kind) {
 		case "case-type":
 			return eb.val(term.caseType);
+		case "restored-links":
+		case "choice-row-node":
+		case "restored-property":
+			throw new Error(
+				"A property read across restored record types needs a device row.",
+			);
 		case "search-result-field":
 			throw new Error(
 				"A project-space result field requires a search run in its project space.",
@@ -712,6 +727,7 @@ export function compileChosenCaseProperty(
 		readonly property: string;
 	},
 	ctx: TermCompileContext,
+	reading: PropertyRead = "typed",
 ): AliasableExpression<unknown> {
 	const { caseType, property } = read;
 	const caseId = eb.cast<string>(eb.val(chosenCaseId(read.datum, ctx)), "text");
@@ -719,13 +735,78 @@ export function compileChosenCaseProperty(
 		anchorAlias: CHOSEN_CASE_ALIAS,
 		caseType,
 		property,
+		read: reading,
 		ctx,
 	});
+	return restoredCaseValue(
+		ctx,
+		caseId,
+		compileReadingDate(value, property, ctx),
+		caseType,
+	);
+}
+
+/** An ID selects one case in the worker restore. Attribute and child names
+ * address different data even when the two spellings coincide. */
+export function compileRestoredCaseLeaf(
+	leaf: Extract<Term, { kind: "restored-property" }>,
+	id: AliasableExpression<unknown>,
+	ctx: TermCompileContext,
+) {
+	const raw = (property: string) =>
+		casePropertyText(
+			CHOSEN_CASE_ALIAS,
+			property,
+			"casedb",
+			storedJsonbText(`${CHOSEN_CASE_ALIAS}.properties`, property, true),
+			ctx,
+			// A child named owner_id is distinct from the device owner attribute.
+			property === "owner_id",
+		);
+	const { name, attribute } = leaf;
+	const read = () => {
+		if (attribute && (name === "category" || name === "state"))
+			return eb.fn("coalesce", [
+				raw(name),
+				raw(name === "category" ? "patient_type" : "current_status"),
+			]);
+		const column = RESERVED_SCALAR_COLUMN_BY_PROPERTY.get(name);
+		if (
+			column &&
+			(attribute ||
+				[
+					"case_name",
+					"date_opened",
+					"last_modified",
+					"external_id",
+					"location_id",
+				].includes(name))
+		) {
+			const value = reservedColumnRead(
+				CHOSEN_CASE_ALIAS,
+				column,
+				name,
+				"typed",
+				"casedb",
+				ctx,
+			);
+			return compileReadingDate(value, name, ctx);
+		}
+		return raw(name);
+	};
+	return restoredCaseValue(ctx, eb.cast<string>(id, "text"), read());
+}
+
+function restoredCaseValue(
+	ctx: TermCompileContext,
+	caseId: AliasableExpression<string>,
+	value: AliasableExpression<unknown>,
+	caseType?: string,
+): AliasableExpression<unknown> {
 	let query = ctx.db
 		.selectFrom(`cases as ${CHOSEN_CASE_ALIAS}`)
 		.where(`${CHOSEN_CASE_ALIAS}.app_id`, "=", ctx.appId)
 		.where(`${CHOSEN_CASE_ALIAS}.project_id`, "=", ctx.projectId)
-		.where(caseTypeAt(CHOSEN_CASE_ALIAS, "casedb"), "=", caseType)
 		.where((builder) =>
 			builder(builder.ref(`${CHOSEN_CASE_ALIAS}.case_id`), "=", caseId),
 		)
@@ -743,8 +824,10 @@ export function compileChosenCaseProperty(
 				),
 			),
 		)
-		.select(compileReadingDate(value, property, ctx).as("value"))
+		.select(value.as("value"))
 		.limit(1);
+	if (caseType !== undefined)
+		query = query.where(caseTypeAt(CHOSEN_CASE_ALIAS, "casedb"), "=", caseType);
 	if (ctx.restrictToRestoreScope !== undefined)
 		query = ctx.restrictToRestoreScope(query, CHOSEN_CASE_ALIAS);
 	return query as unknown as AliasableExpression<unknown>;
@@ -1198,15 +1281,22 @@ function jsonbColumnRead(args: {
 		(dataType === "int" || dataType === "decimal")
 	)
 		return compileDeviceCaseNumber(jsonRead, args.viewerTimeZone);
+	if (dataType === "int" || dataType === "decimal") {
+		// CommCare retypes leave text untouched. Only read that text as a
+		// number here. Lexical consumers still read the original JSON value.
+		const raw = (eb as DynamicExprBuilder)
+			.ref(propertiesRef, "->")
+			.key(property);
+		const parsed = coreNumber(jsonRead, args.viewerTimeZone);
+		const retained = sql`nullif(${parsed}, 'NaN'::double precision)`;
+		const numeric =
+			dataType === "decimal" ? eb.cast(retained, "numeric") : retained;
+		return sql`(case when jsonb_typeof(${raw}) = 'string' then ${numeric} else ${eb.cast(jsonRead, cast)} end)`;
+	}
 	if (args.reading === "casedb" && dataType === "time") return jsonRead;
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
-	if (
-		dataType === "date" ||
-		dataType === "time" ||
-		dataType === "int" ||
-		dataType === "decimal"
-	)
+	if (dataType === "date" || dataType === "time")
 		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
 	return eb.cast(jsonRead, cast);
 }
@@ -1307,6 +1397,7 @@ function casePropertyText(
 	reading: CaseReading,
 	raw: AliasableExpression<unknown>,
 	types: DeviceTextTypes,
+	literalOwnerChild = false,
 ): AliasableExpression<unknown> {
 	if (reading === "results" && property === "owner_id")
 		return sql`coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")})`;
@@ -1316,7 +1407,8 @@ function casePropertyText(
 	if (property === "case-id") {
 		return sql`case when jsonb_exists(${properties}, 'case-id') then ${scalarColumnRef(alias, "case_id")} end`;
 	}
-	const owner = property === "owner_id" || property === "userid";
+	const owner =
+		(property === "owner_id" && !literalOwnerChild) || property === "userid";
 	const key = owner ? "userid" : property;
 	if (owner) value = storedJsonbText(`${alias}.properties`, key, true);
 	const decimalTypes = [...types.caseTypeSchemas.values()]

@@ -143,6 +143,13 @@ export interface ReaderInput {
 		Uuid,
 		ReadonlyMap<string, string>
 	>;
+	/** Explicit filter identities whose wire value could also represent an implicit setting. */
+	readonly knownExplicitSearchRows?: ReadonlySet<Uuid>;
+	/** Calculated address defaults that may print like a retained text setting. */
+	readonly knownAddressDefaults?: ReadonlyMap<
+		Uuid,
+		import("@/lib/domain/expression/types").Expression
+	>;
 	/** Editor names of parent Search fields identified by the native request key. */
 	readonly knownParentPathSearchNames?: ReadonlyMap<Uuid, string>;
 	/** Names people gave their logical searches. HQ carries only the destination id. */

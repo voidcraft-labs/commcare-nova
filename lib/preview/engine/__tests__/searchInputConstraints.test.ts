@@ -17,6 +17,7 @@ import {
 	isBlank,
 	literal,
 	matchesPattern,
+	lte,
 	prop,
 	sessionContext,
 	term,
@@ -162,6 +163,50 @@ it.each([false, true])(
 );
 
 describe("searchInputConstraintErrors", () => {
+	it("checks the same current Search answer in plain and device predicates", async () => {
+		const current = { ...input(NAME), relativeToAnswer: true as const };
+		const plain = {
+			...name,
+			required: undefined,
+			validation: {
+				rule: lte(
+					{ kind: "call", fn: "string-length", args: [term(current)] },
+					literal(20),
+				),
+				message: "Use up to 20 characters",
+			},
+		};
+		const pattern = {
+			...plain,
+			validation: {
+				...plain.validation,
+				rule: matchesPattern(current, "^.{1,20}$"),
+			},
+		};
+		for (const value of ["", "a".repeat(20), "a".repeat(21)]) {
+			const values = new Map([["name", value]]);
+			const expected = value.length > 20 ? plain.validation.message : undefined;
+			expect(
+				searchInputConstraintErrors(
+					WEB_APPS_RULES,
+					[plain],
+					values,
+					SESSION,
+					constraintEnvironment([plain]),
+				).get("name"),
+			).toBe(expected);
+			const device = await searchInputConstraintErrorsOnDevice(
+				WEB_APPS_RULES,
+				[pattern],
+				values,
+				SESSION,
+				constraintEnvironment([pattern]),
+				{ evaluateOnDevice: evaluatePatternSource },
+			);
+			expect(device.get("name")).toBe(expected);
+		}
+	});
+
 	it("fires an unconditional requirement on a blank answer with the authored or default message", () => {
 		const errors = searchInputConstraintErrors(
 			WEB_APPS_RULES,

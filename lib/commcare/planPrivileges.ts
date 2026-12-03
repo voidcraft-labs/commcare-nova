@@ -417,14 +417,27 @@ export function requiredPlanPrivileges(
 	const readsTable = pushes.lookupTables || formSourceReadsTable(doc);
 	add("lookup_tables", [
 		...(readsTable ? ["The app reads data from a lookup table."] : []),
-		...forms.flatMap(({ formUuid }) =>
-			[...descendantFieldUuids(doc, formUuid)].some((fieldUuid) => {
-				const field = doc.fields[fieldUuid];
-				return field !== undefined && fieldTakesCaseChoices(field);
-			})
+		...forms.flatMap(({ formUuid }) => {
+			const fields = [...descendantFieldUuids(doc, formUuid)].map(
+				(uuid) => doc.fields[uuid],
+			);
+			if (
+				fields.some(
+					(field) =>
+						(field?.kind === "single_select" ||
+							field?.kind === "multi_select") &&
+						field.optionsSource.kind === "query",
+				)
+			)
+				return [
+					`${formName(doc, formUuid)} uses a query to offer choices from worker data.`,
+				];
+			return fields.some(
+				(field) => field !== undefined && fieldTakesCaseChoices(field),
+			)
 				? [`${formName(doc, formUuid)} offers cases as a question's choices.`]
-				: [],
-		),
+				: [];
+		}),
 	]);
 
 	/* Each form's one wire plan, as the emitter writes it. */

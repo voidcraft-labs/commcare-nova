@@ -1,6 +1,8 @@
 import type { BlueprintDoc } from "./blueprint";
+import { walkExpressionNodes } from "./expression/walk";
 import {
 	type Column,
+	effectiveCaseSearchConfig,
 	type Module,
 	moduleFormsReadSearch,
 	moduleSearchWorkflow,
@@ -8,19 +10,25 @@ import {
 	searchInputRequestKey,
 } from "./modules";
 import type { SearchResultDetailText } from "./searchResultDetailShape";
+import type { Uuid } from "./uuid";
 
 type CalculatedColumn = Extract<Column, { kind: "calculated" }>;
 type ResolvedResultText = { readonly localText: string } & (
 	| { readonly text: string }
 	| {
 			readonly inputName: string;
-			readonly inputUuid: import("./uuid").Uuid;
+			readonly inputUuid?: Uuid;
 			readonly prefix: string;
 			readonly suffix: string;
 			readonly onList?: true;
 			readonly explicitString?: true;
 	  }
 );
+
+function startsWithSearch(module: Module): boolean {
+	const workflow = moduleSearchWorkflow(module);
+	return workflow === "searchFirst" || workflow === "skipToResults";
+}
 
 function literalText(column: CalculatedColumn): string | undefined {
 	const expr = column.expression;
@@ -53,7 +61,7 @@ export function resolveSearchResultDetailRoute(
 	const onList = "onList" in branch && branch.onList === true;
 	if (
 		config === undefined ||
-		moduleSearchWorkflow(module) !== "searchFirst" ||
+		!startsWithSearch(module) ||
 		moduleFormsReadSearch(module) ||
 		projectSearchOf(module) !== undefined ||
 		config.selection !== undefined ||
@@ -83,30 +91,42 @@ export function resolveSearchResultDetailRoute(
 	if ("text" in branch) {
 		return canPrint(branch.text) ? { text: branch.text, localText } : undefined;
 	}
-	if (branch.explicitString && !onList) return;
-	const prompt = config.searchInputs.find(
-		(input) => input.uuid === branch.inputUuid,
+	const explicitString = "explicitString" in branch && branch.explicitString;
+	if (explicitString && !onList) return;
+	const bound = "inputUuid" in branch;
+	const prompt = config.searchInputs.find((input) =>
+		bound
+			? input.uuid === branch.inputUuid
+			: searchInputRequestKey(input) === branch.unboundInputName,
 	);
 	if (
-		(prompt?.kind !== "simple" && prompt?.kind !== "advanced") ||
-		(prompt.type !== "text" &&
-			(onList ||
-				!["date", "date-range", "barcode", "select"].includes(prompt.type))) ||
-		(prompt.hidden &&
-			(onList || prompt.kind !== "simple" || prompt.type !== "text")) ||
-		searchInputRequestKey(prompt) !== prompt.name ||
+		(bound && prompt === undefined) ||
 		!canPrint(branch.prefix) ||
 		!canPrint(branch.suffix)
 	)
 		return;
+	const inputName = bound
+		? prompt && searchInputRequestKey(prompt)
+		: branch.unboundInputName;
+	if (
+		inputName === undefined ||
+		!canPrint(inputName) ||
+		(prompt &&
+			config.searchInputs.some(
+				(other) =>
+					other.uuid !== prompt.uuid &&
+					searchInputRequestKey(other) === inputName,
+			))
+	)
+		return;
 	return {
-		inputName: prompt.name,
-		inputUuid: prompt.uuid,
+		inputName,
+		...(prompt && { inputUuid: prompt.uuid }),
 		prefix: branch.prefix,
 		suffix: branch.suffix,
 		localText,
 		...(onList && { onList }),
-		...(branch.explicitString && { explicitString: true }),
+		...(explicitString && { explicitString: true }),
 	};
 }
 
@@ -114,15 +134,79 @@ function canPrint(text: string): boolean {
 	return !(text.includes("'") && text.includes('"'));
 }
 
-/** Columns and their resolved text prompts in the standalone Results route. */
+export function searchResultCalculationCanRun(
+	module: Module,
+	column: CalculatedColumn,
+): boolean {
+	const result = column.searchResultCalculation;
+	const config = module.caseListConfig;
+	if (
+		!result ||
+		!config ||
+		effectiveCaseSearchConfig(module) === undefined ||
+		projectSearchOf(module) ||
+		column.searchResultDetail ||
+		column.sort ||
+		column.rowField ||
+		config.detailTile ||
+		config.tile
+	)
+		return false;
+	return (
+		!result.searchOnly ||
+		(startsWithSearch(module) &&
+			module.caseListMenuItem === undefined &&
+			column.visibleInDetail === false &&
+			column.visibleInList !== false &&
+			column.notOnList !== true)
+	);
+}
+
+export function showsSearchResultOnDetail(
+	column: ResolvedResultText | ResolvedResultCalculation,
+): boolean {
+	return "onDetail" in column
+		? column.onDetail
+		: !("onList" in column && column.onList);
+}
+
+type ResolvedResultCalculation = {
+	readonly inputUuids: readonly Uuid[];
+	readonly onList: boolean;
+	readonly onDetail: boolean;
+};
+
+/** Columns and the submitted values each is allowed to read on Results. */
 export function searchResultDetailColumns(
 	doc: Pick<BlueprintDoc, "appSettings">,
 	module: Module,
 ) {
+	if (doc.appSettings.runsOnlyOn !== "web-apps") return [];
 	return (module.caseListConfig?.columns ?? []).flatMap<
-		ResolvedResultText & { columnUuid: Column["uuid"] }
+		(ResolvedResultText | ResolvedResultCalculation) & {
+			columnUuid: Column["uuid"];
+		}
 	>((column) => {
-		if (column.kind !== "calculated" || !column.searchResultDetail) return [];
+		if (column.kind !== "calculated") return [];
+		if (
+			column.searchResultCalculation &&
+			searchResultCalculationCanRun(module, column)
+		) {
+			const inputUuids = new Set<Uuid>();
+			walkExpressionNodes(column.searchResultCalculation.expression, (node) => {
+				if (node.kind === "term" && node.term.kind === "input")
+					inputUuids.add(node.term.searchInputUuid);
+			});
+			return [
+				{
+					columnUuid: column.uuid,
+					inputUuids: [...inputUuids],
+					onList: column.visibleInList !== false && column.notOnList !== true,
+					onDetail: column.visibleInDetail !== false,
+				},
+			];
+		}
+		if (!column.searchResultDetail) return [];
 		const resolved = resolveSearchResultDetailText(
 			doc,
 			module,

@@ -134,6 +134,10 @@ export interface PendingRegistry {
 
 /** The registry a reading holds, with the one write the expression stage makes. */
 export interface AnsweredPendingRegistry extends PendingRegistry {
+	/** Record a slot bound when its registrar split a combined source expression. */
+	replaceOutcome(index: number, outcome: PendingOutcome): void;
+	/** The same itemset attribute, now interpreted as its full row selection. */
+	registerFullChoiceRows(index: number, text: string): void;
 	/**
 	 * Records the expression stage's answer: per registration, the tree it held
 	 * (`bound[i]`) and the slot's own claim, the one whose `source` is `i` and
@@ -159,7 +163,7 @@ const NOTHING_BOUND: PendingOutcome = Object.freeze({
 export function pendingRegistry(): AnsweredPendingRegistry {
 	const expressions: PendingExpression[] = [];
 	const sites: { readonly at: ClaimSite; readonly event?: DefaultEvent }[] = [];
-	let outcomes: readonly PendingOutcome[] = [];
+	let outcomes: PendingOutcome[] = [];
 	const byEntity = new Map<string, number[]>();
 	const entityKey = (entity: string, uuid: string) => `${entity}/${uuid}`;
 	const byAttribute = new WeakMap<object, Map<string, number>>();
@@ -188,6 +192,22 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 			}
 			return index;
 		},
+		registerFullChoiceRows(index, text) {
+			inRange(index);
+			const original = expressions[index];
+			if (
+				original.ref.entity !== "field" ||
+				original.ref.slot !== "lookup_options_source"
+			)
+				throw new Error(
+					"A choice query must replace the same question’s candidate filter.",
+				);
+			expressions[index] = {
+				...original,
+				ref: { ...original.ref, slot: "choice_rows" },
+				text,
+			};
+		},
 		list: () => expressions,
 		of: (entity, uuid) => byEntity.get(entityKey(entity, uuid)) ?? [],
 		firstAt: (element, attribute) => byAttribute.get(element)?.get(attribute),
@@ -198,6 +218,10 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 		outcome(index) {
 			inRange(index);
 			return outcomes[index] ?? NOTHING_BOUND;
+		},
+		replaceOutcome(index, outcome) {
+			inRange(index);
+			outcomes[index] = outcome;
 		},
 		answer(bound, claims, levels) {
 			const own = new Map<number, ExpressionClaim>();

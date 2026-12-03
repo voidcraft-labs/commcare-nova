@@ -1,12 +1,18 @@
+import {
+	LookupRuntimeValueLimit,
+	lookupRuntimeValueFinding,
+} from "@/lib/commcare/lookup/runtimeStrings";
 import "server-only";
 import { ApiError } from "@/lib/apiError";
+import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
+import type { ValidationError } from "@/lib/commcare/validator/errors";
 import {
-	type ValidationError,
-	validationError,
-} from "@/lib/commcare/validator/errors";
-import { verifyWorkerChoices } from "@/lib/deployment/workerChoiceProof";
+	verifyWorkerChoices,
+	workerChoiceFindings,
+} from "@/lib/deployment/workerChoiceProof";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import type { ExportMode } from "@/lib/export/boundaryFindings";
 import {
 	type ArchiveLookupAccess,
 	archiveTableReader,
@@ -19,8 +25,9 @@ export async function prepareArchiveTables(
 	doc: BlueprintDoc,
 	snapshot: LookupFixtureDataSnapshot,
 	authority: ArchiveLookupAccess | undefined,
-	forDirectPublish = false,
+	mode: ExportMode,
 ) {
+	const forDirectPublish = mode === "hq-upload";
 	const tables = new Map<LookupTableId, StreamingLookupTable>();
 	const issues: ValidationError[] = [];
 	if (!snapshot.streamedTables?.size) return { tables, issues };
@@ -49,25 +56,30 @@ export async function prepareArchiveTables(
 					}
 				: authority;
 		const reader = archiveTableReader(actor, definition.id, size.rowCount);
-		const checked = await verifyWorkerChoices(doc, definition, reader.rows(), {
-			workerBinding: canonicalJsonDigest([
-				"all-workers",
-				authority.projectId,
-				definition.id,
-				snapshot.projectRevision,
-			]),
-			reopenRow: reader.reopenRow,
-		});
-		for (const issue of checked.issues)
-			issues.push(
-				validationError(
-					"LOOKUP_WORKER_SOURCE_UNAVAILABLE",
-					"app",
-					`“${definition.name}” cannot supply the ${issue.role} for ${issue.owner}. ${issue.count} ${issue.kind} result(s)${issue.firstPositions.length ? " at row " + issue.firstPositions.join(", ") : ""}. You can review those choices in Project data.`,
-					{},
-					{ tableId: definition.id, tableName: definition.name },
-				),
+		let checked: Awaited<ReturnType<typeof verifyWorkerChoices>>;
+		try {
+			checked = await verifyWorkerChoices(
+				doc,
+				mode === "ccz" ? embeddedFixtureDefinition(definition) : definition,
+				reader.rows,
+				{
+					hqDelivery: mode !== "ccz",
+					workerBinding: canonicalJsonDigest([
+						"all-workers",
+						authority.projectId,
+						definition.id,
+						snapshot.projectRevision,
+					]),
+					rowCount: size.rowCount,
+					reopenRow: reader.reopenRow,
+				},
 			);
+		} catch (error) {
+			if (!(error instanceof LookupRuntimeValueLimit)) throw error;
+			issues.push(lookupRuntimeValueFinding(definition));
+			continue;
+		}
+		issues.push(...workerChoiceFindings(doc, definition, checked));
 		tables.set(definition.id, { definition, reader, count: size.rowCount });
 	}
 	return { tables, issues };

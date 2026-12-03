@@ -61,11 +61,11 @@
  * `undeclared-worker-field-control`, built past the gate, a menu whose
  * condition reads a field the app never declares.
  *
- * The two other refused documents: `step-back-control`, two top-level menus above
+ * The admitted `step-back-control` has two top-level menus above
  * each holding one follow-up form of its own case type and an ordinary menu
  * of the first type whose follow-up links to the first of them, whose link
- * frame HQ builds through the first menu with the chosen case first; and
- * `two-registrations-control`, a registration form that also creates a
+ * frame HQ builds through the first menu with the chosen case first.
+ * `two-registrations-control` has a registration form that also creates a
  * child of its own type at its root, offered from a list, which HQ's build
  * refuses (`validate_case_list_form`, `case list form not registration`).
  */
@@ -1078,6 +1078,19 @@ function write(name: string, doc: BlueprintDoc, readings: Readings): void {
 		resolve(output, `${name}.suite.xml`),
 		zip.readAsText("suite.xml"),
 	);
+	if (name === "first-menu-previous-other-type") {
+		writeFileSync(
+			resolve(output, `${name}.m1f0.xml`),
+			zip.readAsText("modules-1/forms-0.xml"),
+		);
+		writeFileSync(
+			resolve(output, `${name}.cases.json`),
+			JSON.stringify([
+				{ id: "patient-a", type: "patient", name: "Patient" },
+				{ id: "clinic-a", type: "clinic", name: "Clinic" },
+			]),
+		);
+	}
 	if (name === "menu-badge-readings")
 		writeFileSync(
 			resolve(output, `${name}.properties`),
@@ -1326,28 +1339,41 @@ function twoRegistrationsControl(): BlueprintDoc {
 
 /** The first menu lists a case-loading form directly. Previous ends at a
  * commandless frame; the ordinary menu's follow-up consumes the same datum. */
-function previousOnFirstMenu(): BlueprintDoc {
+function previousOnFirstMenu(otherType = false): BlueprintDoc {
 	const doc = buildDoc({
 		appName: "Return to visits",
-		caseTypes: [{ name: "patient", properties: [] }],
+		caseTypes: [
+			{ name: "patient", properties: [] },
+			{ name: "clinic", properties: [{ name: "note", label: "Note" }] },
+		],
 		modules: ["Daily visits", "Reviews"].map((name, i) => ({
 			uuid: `first-menu-previous-menu-${i}`,
 			name,
-			caseType: "patient",
+			caseType: otherType && i === 1 ? "clinic" : "patient",
 			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
 			forms: [
 				{
 					uuid: `first-menu-previous-form-${i}`,
 					name: i === 0 ? "Visit patient" : "Review visit",
 					type: "followup",
-					fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
+					fields: [
+						f({
+							kind: "text",
+							id: "note",
+							label: proseText("Note"),
+							...(otherType &&
+								i === 1 && {
+									caseWrite: { caseType: "clinic", property: "note" },
+								}),
+						}),
+					],
 				},
 			],
 		})),
 	});
 	doc.modules[testUuid("first-menu-previous-menu-0")].formsInMenuAbove = true;
 	doc.forms[testUuid("first-menu-previous-form-0")].postSubmit = "previous";
-	return doc;
+	return admitted("previous to first menu", doc);
 }
 function submenuOnFirstMenu(registration: boolean): BlueprintDoc {
 	const doc = buildDoc({
@@ -1413,10 +1439,15 @@ function submenuOnFirstMenu(registration: boolean): BlueprintDoc {
 	return admitted("first menu patient reviews", doc);
 }
 write("first-menu-previous", previousOnFirstMenu(), ROLES);
+write("first-menu-previous-other-type", previousOnFirstMenu(true), ROLES);
 write("first-menu-static", submenuOnFirstMenu(false), ROLES);
 write("first-menu-registration", submenuOnFirstMenu(true), ROLES);
 write("first-menu-link", linkedFirstMenu(false), ROLES);
-write("step-back-control", linkedFirstMenu(true), NONE);
+write(
+	"step-back-control",
+	admitted("cross-type first-menu command", linkedFirstMenu(true)),
+	ROLES,
+);
 write("two-registrations-control", twoRegistrationsControl(), NONE);
 
 /** A survey menu of one form with one question. */

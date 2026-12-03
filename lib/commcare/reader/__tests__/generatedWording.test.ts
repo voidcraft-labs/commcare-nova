@@ -18,7 +18,7 @@ import {
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { searchEmissionFixture } from "@/lib/commcare/__tests__/searchEmissionFixture";
 import { localAppStringTable } from "@/lib/commcare/appStrings";
-import { compileCcz } from "@/lib/commcare/compiler";
+import { compileCcz, compileCczParts } from "@/lib/commcare/compiler";
 import { emissionPlan } from "@/lib/commcare/emissionPlan";
 import { expandDoc } from "@/lib/commcare/expander";
 import {
@@ -37,6 +37,7 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
+	effectiveCaseSearchConfig,
 	localizeTranslationUnit,
 	makeTranslationUnitId,
 	snapshotTranslationUnits,
@@ -46,6 +47,7 @@ import {
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import {
+	hiddenSearchInputDef,
 	imageMapColumn,
 	imageMapEntry,
 	plainColumn,
@@ -123,6 +125,56 @@ it("keeps source and secondary wording on the exact generated output", async () 
 		[submit]: "Guardar visita",
 		[header]: "Age",
 	});
+});
+
+it("keeps generated Search wording when the description has no base and the field is hidden in Web Apps", async () => {
+	const source = structuredClone(localizationWireFixture("prompts"));
+	const list = source.modules[source.moduleOrder[0]].caseListConfig;
+	if (!list) throw Error("The fixture needs a Search screen");
+	list.searchInputs.push(
+		hiddenSearchInputDef(
+			testUuid("generated-hidden-label"),
+			"zone",
+			"Saved zone",
+			undefined,
+		),
+	);
+	const raw = exportedBody(source);
+	const entries = raw.translations as Record<string, Record<string, string>>;
+	const subtitleKey = "case_search.m0.description";
+	const labelKey = "search_property.m0.zone";
+	entries.es[subtitleKey] = "Busque una visita";
+	entries.en[labelKey] = "Worker zone";
+	const result = readHqApp(
+		await inputFor(raw, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const doc = result.draft.doc;
+	const menu = doc.moduleOrder[0];
+	const author = doc.modules[menu];
+	expect(
+		effectiveCaseSearchConfig(author)?.searchScreenSubtitle,
+	).toBeUndefined();
+	expect(
+		author.caseListConfig?.searchInputs.find((field) => field.name === "zone"),
+	).toMatchObject({
+		kind: "hidden",
+		label: "Saved zone",
+	});
+	const spanish = projectWorkerModule(doc, "spa", menu);
+	const english = projectWorkerModule(doc, "eng", menu);
+	if (!spanish || !english) throw Error("The worker needs the Search menu");
+	expect(effectiveCaseSearchConfig(spanish)?.searchScreenSubtitle).toBe(
+		entries.es[subtitleKey],
+	);
+	expect(
+		english.caseListConfig?.searchInputs.find((field) => field.name === "zone")
+			?.label,
+	).toBe(entries.en[labelKey]);
+	const next = expandDoc(doc);
+	expect(next.translations?.es[subtitleKey]).toBe(entries.es[subtitleKey]);
+	expect(next.translations?.en[labelKey]).toBe(entries.en[labelKey]);
 });
 
 it("keeps Search group worker wording on the route’s group when menus and groups move", async () => {
@@ -212,26 +264,12 @@ it("keeps Search group worker wording on the route’s group when menus and grou
 		}),
 		{ claims: "full" },
 	);
-	if (legacy.kind !== "account")
-		throw Error("The legacy override should stop the read");
-	expect(legacy.findings).toContainEqual(
-		expect.objectContaining({
-			code: "application-and-settings/translations-generated-key-anything-else",
-		}),
-	);
-	expect([...legacy.claims.records()]).toContainEqual(
-		expect.objectContaining({
-			entry:
-				"application-and-settings/translations-generated-key-anything-else",
-			at: "/translations/en/search_property.m0.group_header_2",
-		}),
-	);
-	expect([...legacy.claims.records()]).not.toContainEqual(
-		expect.objectContaining({
-			entry: "application-and-settings/translations-generated-wording",
-			at: `/translations/en/${key}`,
-		}),
-	);
+	if (legacy.kind !== "read") throw Error(JSON.stringify(legacy.findings));
+	const legacyLabels = expandDoc(legacy.draft.doc).translations?.en;
+	expect(legacyLabels).toMatchObject({
+		"search_property.m0.group_header_0": "Legacy worker wording",
+	});
+	expect(legacyLabels?.["search_property.m0.group_header_2"]).toBeUndefined();
 
 	// A valid first group cannot rescue an unassigned prompt later in the
 	// same Search or let its generated key stand for a partially read panel.
@@ -406,15 +444,14 @@ it("rekeys only a unique live legacy Search heading and records both source posi
 	body.langs = ["en", "es"];
 	body.build_langs = ["en", "es"];
 	body.translations = { en: { [oldKey]: "Find a client" } };
-	const incomplete = await read();
-	if (incomplete.kind !== "account")
-		throw Error("An absent ordinary locale needs its own fallback review");
-	expect(incomplete.findings).toContainEqual(
-		expect.objectContaining({
-			code: "application-and-settings/translations-generated-key-anything-else",
-			detail: { name: oldKey },
-		}),
-	);
+	const sparse = await read();
+	if (sparse.kind !== "read") throw Error(JSON.stringify(sparse.findings));
+	expect(
+		expandDoc(sparse.draft.doc).modules[0].search_config.properties[0].label,
+	).toEqual({ en: "Personal details" });
+	expect(
+		localAppStringTable(sparse.draft.doc, []).languages.es[currentKey],
+	).toBe("Personal details");
 
 	body.translation_strategy = "select-known";
 	body.translations = {
@@ -476,16 +513,98 @@ it("rekeys only a unique live legacy Search heading and records both source posi
 	expect(table.languages.en[currentKey]).toBe("Find a client");
 	expect(table.languages.es[currentKey]).toBe("Datos personales");
 	menus[0].search_config.properties.splice(1, 1);
-	const orphan = await read();
-	if (orphan.kind !== "account")
-		throw Error(
-			"An unoccupied heading cannot establish active generated wording",
-		);
-	expect(orphan.findings).toContainEqual(
-		expect.objectContaining({
-			code: "application-and-settings/translations-generated-key-anything-else",
-			detail: { name: oldKey },
-		}),
+	const empty = await read();
+	if (empty.kind !== "read") throw Error(JSON.stringify(empty.findings));
+	expect(
+		localAppStringTable(empty.draft.doc, []).languages.en[currentKey],
+	).toBe("Find a client");
+});
+
+it("moves each live heading through a key swap and keeps sparse named and profile locales", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const [first, firstMember, second, secondMember] =
+		menus[0].search_config.properties;
+	first.name = first.group_key = firstMember.group_key = "group_header_2";
+	second.name = second.group_key = secondMember.group_key = "group_header_0";
+	first.label = { en: "Local details", es: "Información local" };
+	second.label = { es: "Registro", fr: "Dossier" };
+	const firstKey = "search_property.m0.group_header_0";
+	const secondKey = "search_property.m0.group_header_2";
+	body.langs = ["en", "es", "fr"];
+	body.build_langs = ["en", "es", "fr"];
+	body.build_profiles = {
+		"french-first": {
+			doc_type: "BuildProfile",
+			name: "French first",
+			langs: ["fr", "es"],
+		},
+	};
+	body.translations = {
+		en: { [secondKey]: "Find a client", [firstKey]: "Find a record" },
+		fr: { [firstKey]: "Chercher un dossier" },
+	};
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const options = { runtimeTarget: TEST_RUNTIME_TARGET };
+	const emitted = expandDoc(doc, options);
+	expect(emitted.modules[0].search_config.properties[0].label).toEqual(
+		first.label,
+	);
+	expect(emitted.modules[0].search_config.properties[2].label).toEqual(
+		second.label,
+	);
+	expect(emitted.translations?.en).toMatchObject({
+		[firstKey]: "Find a client",
+		[secondKey]: "Find a record",
+	});
+	expect(emitted.translations?.fr).toMatchObject({
+		[secondKey]: "Chercher un dossier",
+	});
+	const [profile] = Object.values(doc.appSettings.installationProfiles ?? {});
+	expect(profile).toBeDefined();
+	const { tables } = compileCczParts(emitted, doc.appName, doc, {
+		...options,
+		installationProfileUuid: profile.uuid,
+	});
+	expect(tables.fr.get(firstKey)).toBe("Local details");
+	expect(tables.es.get(firstKey)).toBe("Información local");
+	expect(tables.default.get(firstKey)).toBe("Información local");
+	expect(tables.default.get(secondKey)).toBe("Chercher un dossier");
+	const french = doc.localization?.languageOrder[2];
+	if (french === undefined) throw Error("Expected a French locale.");
+	const preview = projectWorkerModule(doc, french, doc.moduleOrder[0]);
+	expect(
+		preview?.caseListConfig?.searchInputGroups?.map((group) => group.label),
+	).toEqual(["Local details", "Chercher un dossier"]);
+
+	first.label.fr = "";
+	const withBlank = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (withBlank.kind !== "read")
+		throw Error(JSON.stringify(withBlank.findings));
+	const blankDoc = withBlank.draft.doc;
+	const [blankProfile] = Object.values(
+		blankDoc.appSettings.installationProfiles ?? {},
+	);
+	if (!blankProfile) throw new Error("Expected the French-first profile.");
+	expect(localAppStringTable(blankDoc, []).languages.fr[firstKey]).toBe(
+		"Find a client",
+	);
+	const installed = projectWorkerModule(
+		blankDoc,
+		french,
+		blankDoc.moduleOrder[0],
+		blankProfile.uuid,
+	);
+	expect(installed?.caseListConfig?.searchInputGroups?.[0].label).toBe(
+		"Información local",
 	);
 });
 
@@ -511,7 +630,7 @@ it("moves an out-of-range positional Search heading to its own row", async () =>
 	});
 });
 
-it("refuses a Search heading with a hidden-only group when a different prompt shares its displayed key", async () => {
+it("preserves a shared Search label, field hint, and override when the later field supplies its wording", async () => {
 	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
 	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
 	const rows = menus[0].search_config.properties;
@@ -521,20 +640,339 @@ it("refuses a Search heading with a hidden-only group when a different prompt sh
 		...rows[3],
 		name: "g",
 		label: { en: "Account code" },
+		hint: { en: "Use the number on the card" },
+		exclude: true,
+	});
+	body.translations = { en: { "search_property.m0.g": "Worker account code" } };
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const config = doc.modules[module].caseListConfig;
+	const account = config?.searchInputs.find(({ name }) => name === "g");
+	expect(config?.searchInputGroups?.[0].sharedLabelWith).toBe(account?.uuid);
+	expect(localAppStringTable(doc, []).languages.en).toMatchObject({
+		"search_property.m0.g": "Worker account code",
+		"search_property.m0.g.hint": "Use the number on the card",
+	});
+	const worker = projectWorkerModule(
+		doc,
+		doc.localization?.sourceLanguage ?? "eng",
+		module,
+	)?.caseListConfig;
+	expect(worker?.searchInputGroups?.[0].label).toBe("Worker account code");
+	expect(worker?.searchInputs.find(({ name }) => name === "g")?.label).toBe(
+		"Worker account code",
+	);
+});
+
+it("projects the last wording to separated headings sharing a key", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	const key = rows[0].group_key;
+	rows.push(
+		{ ...rows[0], label: { en: "Return to this record" } },
+		{
+			...rows[1],
+			name: "return_note",
+			label: { en: "Follow-up notes" },
+			exclude: true,
+		},
+	);
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const [module] = doc.moduleOrder;
+	const groups = doc.modules[module].caseListConfig?.searchInputGroups;
+	if (groups?.length !== 3) throw Error("Search headings were lost");
+	expect(groups[0].sharedHeadingKey).toBe(groups[2].sharedHeadingKey);
+	expect(groups[1].sharedHeadingKey).toBeUndefined();
+	expect(groups[0].uuid).not.toBe(groups[2].uuid);
+	const worker = projectWorkerModule(doc, "eng", module)?.caseListConfig;
+	expect(worker?.searchInputGroups?.[0].label).toBe("Return to this record");
+	expect(worker?.searchInputGroups?.[2].label).toBe("Return to this record");
+	expect(
+		expandDoc(doc)
+			.modules[0].search_config.properties.filter((row) => row.is_group)
+			.map((row) => row.group_key),
+	).toEqual([key, rows[2].group_key, key]);
+});
+
+it("keeps a saved heading's physical placement separate from field membership", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	rows[1].group_key = rows[2].group_key;
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const list = doc.modules[doc.moduleOrder[0]].caseListConfig;
+	const [first, second] = list?.searchInputGroups ?? [];
+	expect(list?.searchInputs.map((input) => input.group)).toEqual([
+		second.uuid,
+		second.uuid,
+	]);
+	expect(first.afterInput).toBeNull();
+	expect(second.afterInput).toBe(list?.searchInputs[0].uuid);
+	expect(
+		expandDoc(doc).modules[0].search_config.properties.map(
+			({ name, group_key }) => [name, group_key],
+		),
+	).toEqual(rows.map(({ name, group_key }) => [name, group_key]));
+});
+
+it("keeps a Search heading's custom wording under its separate lookup key", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const heading = menus[0].search_config.properties[0];
+	const key = `search_property.m0.${heading.group_key}`;
+	heading.name = "saved_caption";
+	const translations = body.translations as Record<
+		string,
+		Record<string, string>
+	>;
+	translations.en[key] = "Heading from app translations";
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const saved = doc.modules[module].caseListConfig?.searchInputGroups?.[0];
+	expect(saved).toMatchObject({
+		savedLabelKey: heading.name,
+		savedGroupKey: heading.group_key,
+	});
+	expect(saved?.label).toBe(heading.label.en);
+	expect(
+		projectWorkerModule(doc, "eng", module)?.caseListConfig
+			?.searchInputGroups?.[0].label,
+	).toBe("Heading from app translations");
+	expect(expandDoc(doc).translations?.en?.[key]).toBe(
+		"Heading from app translations",
+	);
+	expect(
+		[...result.claims.records()].find(
+			(claim) => claim.at === `/translations/en/${key}`,
+		),
+	).toMatchObject({
+		entry: "application-and-settings/translations-generated-wording",
+		standing: "held",
+	});
+});
+
+it("uses a later Search heading's own hint for the field sharing its key", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	Object.assign(rows[2], {
+		name: "account",
+		group_key: "account",
+		hint: { en: "Ask for the number on the card" },
+	});
+	rows[3].group_key = "account";
+	rows.splice(2, 0, {
+		...rows[1],
+		name: "account",
+		label: { en: "Field label" },
+		hint: { en: "Original hint" },
 		exclude: true,
 	});
 	const result = readHqApp(
 		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
 		{ claims: "full" },
 	);
-	if (result.kind !== "account")
-		throw Error("The displayed heading and prompt cannot share one locale key");
-	expect(result.findings).toContainEqual(
-		expect.objectContaining({
-			code: "case-search/search-group-shares-its-display-key-with-a-field",
-			detail: { name: "g" },
-		}),
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const canonical = doc.modules[module].caseListConfig;
+	expect(canonical?.searchInputGroups?.[1].hint).toBe(
+		"Ask for the number on the card",
 	);
+	expect(
+		canonical?.searchInputs.find(({ name }) => name === "account"),
+	).toMatchObject({
+		hint: "Original hint",
+	});
+	expect(expandDoc(doc).modules[0].search_config.properties).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				is_group: true,
+				hint: { en: "Ask for the number on the card" },
+			}),
+		]),
+	);
+	expect(
+		localAppStringTable(doc, []).languages.en[
+			"search_property.m0.account.hint"
+		],
+	).toBe("Ask for the number on the card");
+	const worker = projectWorkerModule(
+		doc,
+		doc.localization?.sourceLanguage ?? "eng",
+		module,
+	)?.caseListConfig;
+	expect(
+		worker?.searchInputs.find(({ name }) => name === "account"),
+	).toMatchObject({
+		hint: "Ask for the number on the card",
+	});
+});
+
+it("keeps the hint key a later Search heading reads for its caption", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	Object.assign(rows[0], {
+		name: "ward",
+		group_key: "ward",
+		hint: { en: "Keep this hint" },
+	});
+	rows[1].group_key = "ward";
+	Object.assign(rows[2], { name: "caption", group_key: "ward.hint" });
+	rows[3].group_key = "ward.hint";
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const emitted = expandDoc(doc).modules[0].search_config.properties;
+	expect(emitted[0]).toMatchObject({
+		name: "ward",
+		group_key: "ward",
+		hint: { en: "Keep this hint" },
+	});
+	expect(emitted[2]).toMatchObject({ name: "caption", group_key: "ward.hint" });
+	const worker = projectWorkerModule(
+		doc,
+		doc.localization?.sourceLanguage ?? "eng",
+		module,
+	)?.caseListConfig;
+	expect(worker?.searchInputGroups?.[1].label).toBe("Keep this hint");
+});
+
+it.each(["hidden hint", "translation on a blank hint", "blank hint"])(
+	"keeps Search heading wording supplied by a %s",
+	async (source) => {
+		const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+		const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+		const rows = menus[0].search_config.properties;
+		const key = `${rows[1].name}.hint`;
+		Object.assign(rows[0], { name: "caption", group_key: key });
+		rows[1].group_key = key;
+		delete rows[1].hint;
+		if (source === "hidden hint") {
+			rows[1].hidden = true;
+			rows[1].exclude = true;
+			rows[1].hint = { en: "District details" };
+		} else if (source === "translation on a blank hint") {
+			const translations = body.translations as Record<
+				string,
+				Record<string, string>
+			>;
+			translations.en ??= {};
+			translations.en[`search_property.m0.${key}`] = "District details";
+		}
+		const result = readHqApp(
+			await inputFor(body, {
+				appStrings: (doc) => localAppStringTable(doc, []),
+			}),
+			{ claims: "full" },
+		);
+		if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+		const { doc } = result.draft;
+		if (source === "hidden hint")
+			expect(
+				expandDoc(doc).modules[0].search_config.properties[1].hint,
+			).toEqual({
+				en: "District details",
+			});
+		const caption = source === "blank hint" ? "" : "District details";
+		expect(doc.appSettings.runsOnlyOn).toBeUndefined();
+		expect(
+			localAppStringTable(doc, []).languages.en[
+				`search_property.m0.${key}`
+			]?.trim(),
+		).toBe(caption);
+		const worker = projectWorkerModule(
+			doc,
+			doc.localization?.sourceLanguage ?? "eng",
+			doc.moduleOrder[0],
+		);
+		expect(worker?.caseListConfig?.searchInputGroups?.[0].label).toBe(caption);
+	},
+);
+
+it("reads the wording of a generated Search guard as a heading caption", async () => {
+	const seed = localizationWireFixture("prompts");
+	const originalModule = seed.modules[seed.moduleOrder[0]];
+	const list = originalModule.caseListConfig;
+	if (!list) throw Error("Expected Search settings");
+	const seedWithoutAuthoredValidation: BlueprintDoc = {
+		...seed,
+		modules: {
+			...seed.modules,
+			[originalModule.uuid]: {
+				...originalModule,
+				caseListConfig: {
+					...list,
+					searchInputs: list.searchInputs.map((one) => {
+						if (one.kind === "hidden" || one.name !== "status") return one;
+						const { validation: _validation, ...rest } = one;
+						return rest;
+					}),
+				},
+			},
+		},
+	};
+	const body = exportedBody(seedWithoutAuthoredValidation);
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	const guard = rows.find((row) => row.name === "status")?.validations?.[0];
+	const caption = guard?.text.en;
+	if (!caption) throw Error("Expected the actual generated validation message");
+	for (const row of rows) row.group_key = "status.validation.0.text";
+	rows.unshift({
+		name: "caption",
+		group_key: "status.validation.0.text",
+		label: { en: "Stored label" },
+		is_group: true,
+	});
+	const reading = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (reading.kind !== "read") throw Error(JSON.stringify(reading.findings));
+	const { doc } = reading.draft;
+	const module = doc.moduleOrder[0];
+	const adopted = doc.modules[module]?.caseListConfig;
+	expect(adopted?.searchInputGroups?.[0].validationCaptionInput).toBe(
+		adopted?.searchInputs.find((one) => one.name === "status")?.uuid,
+	);
+	expect(
+		localAppStringTable(doc, []).languages.en[
+			"search_property.m0.status.validation.0.text"
+		],
+	).toBe(caption);
+	const worker = projectWorkerModule(
+		doc,
+		doc.localization?.sourceLanguage ?? "eng",
+		module,
+	);
+	expect(worker?.caseListConfig?.searchInputGroups?.[0].label).toBe(caption);
 });
 
 it("keeps a menu badge override separate from its ordinary badge in the editor and the worker", async () => {

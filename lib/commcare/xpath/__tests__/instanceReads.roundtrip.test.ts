@@ -157,6 +157,15 @@ describe("secondary-instance reads in form logic", () => {
 		});
 	});
 
+	it("keeps the chosen case position on the supplied results instance", () => {
+		const path = "instance('selected_cases')/results/value[2]";
+		expect(roundTrip(path, BATCH, path)).toMatchObject({
+			kind: "filtered-nodes",
+			of: { kind: "selected-cases", module: INSTANCE_READS.batchModule },
+			where: [{ kind: "term", term: { kind: "literal", value: 2 } }],
+		});
+	});
+
 	it("round-trip what the search found, typed as the searched case type", () => {
 		const excluded =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())]";
@@ -355,6 +364,46 @@ describe("secondary-instance reads in form logic", () => {
 			).toEqual(["unknown-search-input"]);
 		}
 	});
+
+	it.each([
+		"ward/name",
+		"ward.name",
+		"ward code",
+		"ward\tcode",
+		"ward\u007fcode",
+	])(
+		"reopens a form expression that reads the opaque Search key %j",
+		(name) => {
+			const doc = instanceReadsDoc();
+			const list = doc.modules[reads.find].caseListConfig;
+			const input = list?.searchInputs.find(
+				({ uuid }) => uuid === reads.district,
+			);
+			if (!input) throw Error("Expected the District Search field");
+			input.name = name;
+			const slot: ExpressionSlotRef = {
+				entity: "field",
+				uuid: reads.registerProbe,
+				slot: "calculate",
+			};
+			const wire = `instance('search-input:results:inline')/input/field[@name = '${name}']`;
+			const parsed = parseFormExpression(wire, { doc, slot, lookup });
+			if (!parsed.ok || parsed.expression === undefined)
+				throw Error(JSON.stringify(parsed));
+			const projected = projectFormExpression(
+				doc,
+				slot,
+				parsed.expression,
+				lookup,
+			);
+			expect(projected).toMatchObject({
+				text: `search('${reads.district}')`,
+				unresolved: [],
+			});
+			const edited = parseFormExpression(projected.text, { doc, slot, lookup });
+			expect(edited.ok && edited.expression).toEqual(parsed.expression);
+		},
+	);
 
 	it("finds no Search answer in a menu's own slot outside a reading of CommCare HQ's app", () => {
 		const searchDoc = instanceReadsDoc();

@@ -35,21 +35,34 @@ import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	actingUser,
+	arith,
+	coalesce,
 	concat,
+	double,
 	eq,
 	fixedLocation,
 	formatDate,
 	formField,
 	idOf,
+	ifExpr,
 	isBlank,
 	literal,
+	lt,
+	matchAll,
+	matchNone,
 	ownerLocationAtLevel,
 	prop,
+	switchCase,
+	switchExpr,
 	term,
 	unowned,
 	valueList,
 } from "@/lib/domain/expression";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
+import type { Expression as DomainExpression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import {
@@ -163,7 +176,23 @@ const NARROW: CaseType = {
 	properties: [{ name: "notes", label: proseText("Notes"), data_type: "text" }],
 };
 
-const ALL_TYPES = [PATIENT, PATIENT_V2, VISIT, NARROW];
+const SCORED: CaseType = {
+	name: "scored",
+	properties: PATIENT.properties.map((property) => {
+		if (property.name === "notes") return { ...property, data_type: "int" };
+		if (property.name === "copy") return { ...property, data_type: "decimal" };
+		return property;
+	}),
+};
+const CHOSEN: CaseType = {
+	name: "chosen",
+	properties: PATIENT.properties.map((property) =>
+		property.name === "notes"
+			? { ...property, data_type: "single_select" }
+			: property,
+	),
+};
+const ALL_TYPES = [PATIENT, PATIENT_V2, VISIT, NARROW, SCORED, CHOSEN];
 const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint(ALL_TYPES, APP_ID));
 let receiptSequence = 0;
 
@@ -4657,6 +4686,321 @@ describe("owner stamping", () => {
 // ---------------------------------------------------------------
 
 describe("retype", () => {
+	it("keeps a value outside the question choices when retyping between Text and Single Answer in either direction", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, { notes: "Other clinic" });
+		for (const [from, to] of [
+			["patient", "chosen"],
+			["chosen", "patient"],
+		] as const) {
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([
+					envOp(
+						operation({
+							uuid: OP_A,
+							action: "update",
+							caseType: from,
+							target: { kind: "session" },
+							retype: to,
+						}),
+					),
+				]),
+			});
+			const rows = await store.query({
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: to,
+				caseTypeSchemas: SCHEMAS,
+				predicate: eq(prop(to, "notes"), literal("Other clinic")),
+			});
+			expect(rows.map((row) => [row.case_id, row.properties.notes])).toEqual([
+				[SESSION_CASE_ID, "Other clinic"],
+			]);
+		}
+	});
+
+	it.each(["007", "blue", "7.5"])(
+		"retains %s on an existing case and reads it under both numeric declarations",
+		async (value) => {
+			const store = makeStore();
+			await seedSessionPatient(store, { notes: value, copy: value, age: 2 });
+			await seedPatient(store, SECOND_SESSION_CASE_ID, "Untouched", {
+				notes: value,
+			});
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([
+					envOp(
+						operation({
+							uuid: OP_A,
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							retype: "scored",
+						}),
+					),
+				]),
+			});
+			const query = {
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "scored",
+				caseTypeSchemas: SCHEMAS,
+			};
+			for (const key of ["notes", "copy"]) {
+				const field = term(prop("scored", key));
+				const selected = ifExpr(matchAll(), field, term(literal(9)));
+				const fallback = coalesce(field, term(literal(9)));
+				const numericFallback = ifExpr(
+					matchNone(),
+					field,
+					arith("div", term(literal(1)), term(literal(2))),
+				);
+				const tolerance = switchExpr(
+					field,
+					[switchCase(literal(7.0000000000005), term(literal("match")))],
+					term(literal("other")),
+				);
+				for (const [predicate, matches] of [
+					[eq(concat(field), literal(value)), true],
+					[eq(concat(numericFallback), literal("0.5")), true],
+					[eq(tolerance, literal("match")), value === "007"],
+					[eq(field, double(field)), value !== "blue"],
+					[eq(concat(selected), literal(value)), true],
+					[eq(concat(fallback), literal(value)), true],
+					[eq(double(fallback), literal(9)), false],
+					[eq(field, term(prop("scored", "copy"))), true],
+					[eq(selected, term(prop("scored", "copy"))), true],
+					[eq(double(field), literal(7)), value === "007"],
+					[lt(double(field), literal(8)), value !== "blue"],
+				] as const) {
+					const rows = await store.query({ ...query, predicate });
+					expect(rows.map((row) => row.case_id)).toEqual(
+						matches ? [SESSION_CASE_ID] : [],
+					);
+				}
+			}
+			const searchList = (text: string) =>
+				store.query({
+					...query,
+					reading: SEARCH_READING,
+					predicate: eq(prop("scored", "notes"), {
+						kind: "value-list",
+						items: [term(literal(text))],
+					}),
+				});
+			expect((await searchList(value)).map((row) => row.case_id)).toEqual([
+				SESSION_CASE_ID,
+			]);
+			if (value === "007") expect(await searchList("7")).toEqual([]);
+
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([
+					envOp(
+						operation({
+							uuid: OP_B,
+							action: "create",
+							caseType: "visit",
+							target: { kind: "new" },
+							name: term(literal("Follow up")),
+							writes: [
+								{ property: "outcome", value: term(prop("scored", "notes")) },
+							],
+						}),
+					),
+				]),
+			});
+			expect(
+				(await store.query({ ...query, caseType: "visit" }))[0]?.properties,
+			).toEqual({ outcome: value });
+			const update = (properties: Record<string, unknown>) =>
+				store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE_ID,
+					patch: { properties: JSON.stringify(properties) },
+				});
+			await update({ age: 3 });
+			await expect(update({ notes: value })).rejects.toBeInstanceOf(
+				CasePropertiesValidationError,
+			);
+			expect((await store.query(query))[0]?.properties).toEqual({
+				notes: value,
+				copy: value,
+				age: 3,
+			});
+			await update({ copy: 7 });
+			const decimal = term(prop("scored", "copy"));
+			for (const [predicate, matches] of [
+				[eq(concat(decimal), literal("7")), true],
+				[eq(decimal, literal("7.0")), false],
+				[eq(decimal, literal(7)), true],
+			] as const) {
+				expect((await store.query({ ...query, predicate })).length).toBe(
+					matches ? 1 : 0,
+				);
+			}
+			const missing = term(prop("scored", "prior_age"));
+			for (const [predicate, matches] of [
+				[eq(missing, double(missing)), false],
+				[
+					eq(
+						concat(ifExpr(matchAll(), missing, term(literal(9)))),
+						literal(""),
+					),
+					true,
+				],
+				[eq(coalesce(missing, term(literal(9))), literal(9)), true],
+			] as const) {
+				expect((await store.query({ ...query, predicate })).length).toBe(
+					matches ? 1 : 0,
+				);
+			}
+			await update({ notes: 4 });
+			expect(await searchList("004")).toEqual([]);
+			expect(await searchList("4.0")).toEqual([]);
+			expect((await searchList("4")).map((row) => row.case_id)).toEqual([
+				SESSION_CASE_ID,
+			]);
+			expect((await store.query(query))[0]?.properties).toEqual({
+				notes: 4,
+				copy: 7,
+				age: 3,
+			});
+			expect(
+				(await patientRow(store, SECOND_SESSION_CASE_ID))?.properties,
+			).toEqual({ notes: value });
+		},
+	);
+	it.each(["007", "blue", "7.5"])(
+		"copies the selected case leaf %s or saves a freshly answered number",
+		async (original) => {
+			const store = makeStore();
+			await seedSessionPatient(store, { notes: original });
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([envOp(operation({ retype: "scored" }))]),
+			});
+			const input = term(formField(KEY_FIELD));
+			const leaf = term(prop("scored", "notes"));
+			await seedPatient(store, SECOND_SESSION_CASE_ID, "Selected source", {
+				notes: original,
+			});
+			const queried: DomainExpression = {
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							term({ kind: "prop", property: "case_id" }),
+							term(formField(FLAG_FIELD)),
+						),
+					],
+				},
+				value: { kind: "restored-property", name: "notes" },
+			};
+			for (const age of [18, 19, 20, 21]) {
+				const value = ifExpr(
+					lt(literal(20), input),
+					input,
+					coalesce(leaf, term(literal(42))),
+				);
+				const selected: DomainExpression = {
+					kind: "call",
+					fn: "cond",
+					args: [
+						lt(literal(20), input),
+						input,
+						eq(input, literal(19)),
+						queried,
+						coalesce(queried, term(literal(42))),
+					],
+				};
+				await submit(store, {
+					appId: APP_ID,
+					ordinary: { kind: "none" },
+					operations: {
+						...rootProgram(
+							[
+								envOp(
+									operation({
+										uuid: OP_B,
+										action: "create",
+										caseType: "scored",
+										target: { kind: "new" },
+										name: term(literal(`Copy ${age}`)),
+										writes: [
+											{ property: "notes", value },
+											{ property: "copy", value: selected },
+											{ property: "age", value: term(formField(MEDS_FIELD)) },
+										],
+									}),
+								),
+							],
+							{
+								formFields: [
+									[KEY_FIELD, String(age)],
+									[FLAG_FIELD, age === 18 ? "missing" : SECOND_SESSION_CASE_ID],
+									[
+										MEDS_FIELD,
+										age === 18 ? "42" : age === 21 ? "21" : original,
+									],
+								],
+							},
+						),
+						formFieldCalculations: new Map([[MEDS_FIELD, selected]]),
+						formFieldTypes: new Map([
+							[MEDS_FIELD, "int"],
+							[KEY_FIELD, "int"],
+							[FLAG_FIELD, "text"],
+						]),
+						formFieldHeld: new Map([
+							[MEDS_FIELD, "string"],
+							[KEY_FIELD, "number"],
+							[FLAG_FIELD, "string"],
+						]),
+					},
+				});
+			}
+			expect(
+				(await patientRow(store, SECOND_SESSION_CASE_ID))?.properties,
+			).toEqual({ notes: original });
+			const rows = await store.query({
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "scored",
+				caseTypeSchemas: SCHEMAS,
+			});
+			expect(
+				rows.find((row) => row.case_name === "Copy 18")?.properties,
+			).toEqual({ notes: original, copy: 42, age: 42 });
+			expect(
+				rows.find((row) => row.case_name === "Copy 20")?.properties,
+			).toEqual({ notes: original, copy: original, age: original });
+			expect(
+				rows.find((row) => row.case_name === "Copy 19")?.properties,
+			).toEqual({ notes: original, copy: original, age: original });
+			expect(
+				rows.find((row) => row.case_name === "Copy 21")?.properties,
+			).toEqual({ notes: 21, copy: 21, age: 21 });
+			expect(
+				rows.find((row) => row.case_id === SESSION_CASE_ID)?.properties,
+			).toEqual({ notes: original });
+			await expect(
+				store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE_ID,
+					patch: { properties: { notes: original } },
+				}),
+			).rejects.toBeInstanceOf(CasePropertiesValidationError);
+		},
+	);
 	it("retypes the case and keeps its original date string in the text property", async () => {
 		const store = makeStore();
 		const properties = { notes: "kept", age: 30, seen_on: "2026-04-17" };
@@ -4814,11 +5158,11 @@ describe("retype", () => {
 		},
 	);
 
-	it.each(["007", "blue"])(
-		"keeps %j when a case moves to a type that declares the property as a date",
-		async (seenOn) => {
+	it.each(["007", "blue", "2025-10-31", ""])(
+		"keeps %j on a retyped Date property until a relevant Date write replaces it",
+		async (original) => {
 			const store = makeStore();
-			const properties = { seen_on: seenOn, notes: "retained text" };
+			const properties = { seen_on: original, notes: "retained text" };
 			await store.insert({
 				appId: APP_ID,
 				row: {
@@ -4829,35 +5173,70 @@ describe("retype", () => {
 					properties: JSON.stringify(properties),
 				},
 			});
+			const retype = operation({
+				uuid: OP_A,
+				action: "update",
+				caseType: "patient_v2",
+				target: { kind: "session" },
+				retype: "patient",
+				writes: [
+					{
+						property: "seen_on",
+						value: term(literal("2025-12-01")),
+						condition: eq(literal("stay"), literal("replace")),
+					},
+				],
+			});
+			const changed = await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([envOp(retype)]),
+			});
+			expect(changed.caseDatabasePatch?.rows).toMatchObject([
+				{ case_id: SESSION_CASE_ID, case_type: "patient", properties },
+			]);
+			expect(await store.query({ reading: SEARCH_READING, appId: APP_ID, caseType: "patient_v2" })).toEqual([]);
+			const read = () =>
+				store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "patient",
+				});
+			expect(await read()).toMatchObject([
+				{ case_id: SESSION_CASE_ID, properties },
+			]);
+			await expect(
+				store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE_ID,
+					patch: { properties: { seen_on: "invalid date answer" } },
+				}),
+			).rejects.toBeInstanceOf(CasePropertiesValidationError);
+			expect(await read()).toMatchObject([
+				{ case_id: SESSION_CASE_ID, properties },
+			]);
 			await submit(store, {
 				appId: APP_ID,
 				ordinary: { kind: "none" },
 				operations: rootProgram([
 					envOp(
 						operation({
-							uuid: OP_A,
 							action: "update",
-							caseType: "patient_v2",
+							caseType: "patient",
 							target: { kind: "session" },
-							retype: "patient",
+							writes: [
+								{ property: "seen_on", value: term(literal("2025-12-01")) },
+							],
 						}),
 					),
 				]),
 			});
-			expect(
-				await store.query({
-					reading: SEARCH_READING,
-					appId: APP_ID,
-					caseType: "patient_v2",
-				}),
-			).toEqual([]);
-			expect(
-				await store.query({
-					reading: SEARCH_READING,
-					appId: APP_ID,
-					caseType: "patient",
-				}),
-			).toMatchObject([{ case_id: SESSION_CASE_ID, properties }]);
+			expect(await read()).toMatchObject([
+				{
+					case_id: SESSION_CASE_ID,
+					properties: { ...properties, seen_on: "2025-12-01" },
+				},
+			]);
 		},
 	);
 

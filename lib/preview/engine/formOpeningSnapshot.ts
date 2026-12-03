@@ -1,3 +1,4 @@
+import { walkExpression } from "@/lib/domain/expression/walk";
 import { z } from "zod";
 import {
 	restoreRetainedCaseClocks,
@@ -112,8 +113,25 @@ export interface ReceiptRunTransition {
 	readonly signature: string;
 }
 
+export const sealedPreviewSelectionSchema = z.strictObject({
+	id: uuidSchema,
+	revision: uuidSchema,
+	sourceModule: uuidSchema.optional(),
+	linkedFrom: z
+		.strictObject({
+			entry: z.string().min(1),
+			form: uuidSchema,
+		})
+		.optional(),
+});
+
+export type SealedPreviewSelection = z.infer<
+	typeof sealedPreviewSelectionSchema
+>;
+
 export interface FormOpeningProjection {
 	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
+	readonly recordSelection?: SealedPreviewSelection;
 	readonly webActivity?: WebFormActivityEntry;
 	/** A bound restore's start is the conservative proof of when the
 	 * worker could first see the rows. Held through the choice walk. */
@@ -134,6 +152,8 @@ export interface FormOpeningProjection {
 	/** The entry's own cases and its automatically reached values are signed
 	 * separately: a blank text value is distinct from an absent selection. */
 	readonly primaryCaseIds: readonly string[];
+	/** Source of a verified selection carried across the first menu. */
+	readonly firstMenuSupplier?: Uuid;
 	/** This exact ordered selection was opened without a full device restore. */
 	readonly boundedFlatClose?: { readonly expiresAt: number };
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
@@ -147,6 +167,7 @@ export interface FormOpeningProjection {
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly caseListLookupCounts?: readonly number[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
 	readonly complete: boolean;
@@ -212,9 +233,19 @@ export function formNeedsOpeningEvidence(
 	];
 	return (
 		owners.some((owner) =>
-			expressionSlotValues(doc, owner).some(({ expression }) =>
-				expressionReadsCaseDatabase(expression, doc),
-			),
+			expressionSlotValues(doc, owner).some(({ expression }) => {
+				if (expressionReadsCaseDatabase(expression, doc)) return true;
+				let observed = false;
+				walkExpression(expression, {
+					visitExpression(node) {
+						const kind: string = node.kind;
+						observed ||=
+							kind === "case-list-lookup-count" ||
+							kind === "case-list-lookup-counts";
+					},
+				});
+				return observed;
+			}),
 		) ||
 		collectConfigLookupTableIds(
 			undefined,

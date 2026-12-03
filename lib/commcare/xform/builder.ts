@@ -6,6 +6,7 @@ import {
 	fieldTakesCaseChoices,
 } from "../caseOptions";
 import { caseTypeHopMap } from "../caseTypeDepths";
+import { queriedChoicePaths } from "../queriedChoices";
 import { assertAnswerDataReachesReceiver } from "./submittedData";
 /**
  * XForm XML emitter.
@@ -1830,6 +1831,23 @@ function buildFieldParts(
 							context,
 						),
 					]),
+		]);
+	}
+	if (
+		(field.kind === "single_select" || field.kind === "multi_select") &&
+		field.optionsSource.kind === "query"
+	) {
+		const paths = queriedChoicePaths(
+			field.optionsSource,
+			fieldUuid,
+			expressions.lower,
+		);
+		caseItemset = xel("itemset", { xpath: { nodeset: paths.rows } }, context, [
+			xel("label", { xpath: { ref: paths.label } }, context),
+			xel("value", { xpath: { ref: paths.value } }, context),
+			...(paths.sort
+				? [xel("sort", { xpath: { ref: paths.sort } }, context)]
+				: []),
 		]);
 	}
 	const itemset =

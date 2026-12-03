@@ -466,8 +466,6 @@ function postSubmitNotOfferedSentence(e: ValidationError): string {
 				return `${form} goes to the parent module ${when}, but ${q(parentName)} is off the menu: on Android it lists none of its own forms, and Web Apps opens the app's first screen instead.`;
 			case "menu-forms-in-menu-above":
 				return `${form} goes to its module ${when}, but ${module} shows its forms in the menu above, so it has no screen of its own to land on.`;
-			case "previous-carries-other-case-type":
-				return `${form} would return to the first menu with a chosen case on Android. Another menu could open that case as a different record type. You can choose First menu to start with a fresh case choice.`;
 			case "parent-forms-in-menu-above":
 				return `${form} goes to the parent module ${when}, but ${q(parentName)} shows its forms in the menu above, so it has no screen of its own to land on.`;
 			default:
@@ -715,6 +713,11 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} opens another app to answer the question. This needs Android.`,
 		alternative: "let the worker enter the answer directly",
 	},
+	"advanced-case-property-name-requires-android": {
+		lead: (subject) =>
+			`${subject} saves a case property with a name Web Apps can't open.`,
+		alternative: "use a property name with ASCII characters",
+	},
 	"advanced-index-name-requires-android": {
 		lead: (subject) =>
 			`${subject} writes a connection name with non-ASCII characters. Web Apps can't open this form.`,
@@ -776,6 +779,21 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} asks for one date, which Android doesn't show.`,
 		alternative: "ask for a date range instead",
 	},
+	"search-unmatched-heading": {
+		lead: (subject) =>
+			`${subject} has a Search field assigned to a missing heading. Web Apps cannot display the screen.`,
+		alternative: "put that field under an existing heading",
+	},
+	"search-original-validation-context": {
+		lead: (subject) =>
+			`${subject} uses the original context in a Search check. Web Apps stops when it runs that check.`,
+		alternative: "check the field’s current answer",
+	},
+	"search-missing-heading-wording": {
+		lead: (subject) =>
+			`${subject} has a Search heading whose wording Formplayer cannot find. Web Apps cannot open the screen.`,
+		alternative: "use a heading with its own wording",
+	},
 	"search-field-multiple-choice": {
 		lead: (subject) =>
 			`${subject} takes several choices, which Android doesn't show.`,
@@ -809,11 +827,6 @@ const PLATFORM_BUILDER_COPY = {
 		lead: (subject) =>
 			`${subject} shows a submitted Search answer, which Android doesn't keep with the results.`,
 		alternative: "remove the Search answer from Details",
-	},
-	"raw-grouped-tile-body-field": {
-		lead: (subject) =>
-			`${subject} is visible below the group heading in Web Apps, where its value is meant to stay hidden.`,
-		alternative: "move it into the heading or take it out of the tile",
 	},
 } as const satisfies Readonly<
 	Record<RefusablePlatformFeatureId, PlatformBuilderCopy>
@@ -1365,6 +1378,10 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "The Android lookup needs an action, a lookup name, and a name for each value sent and each response. You can check these in Edit lookup.";
 			case "confidence-property":
 				return "The Android lookup can match by a text property when the list shows one record type. You can choose an available text property or match by Record ID.";
+			case "extra-formula":
+				return "The Android lookup sends its values before a worker chooses a case. You can edit the calculation to use information available then.";
+			case "confidence-formula":
+				return "The Android lookup needs a calculation that can supply a key for each case. You can open Edit lookup to check which values it uses.";
 			default:
 				return "The Android lookup settings need attention. You can open Edit lookup to review them.";
 		}
@@ -1469,24 +1486,14 @@ const USER_MESSAGE_BY_CODE: Record<
 		`A position on ${q(modName(e))}'s tile needs its own field shown in Results. Choose one for it, or turn the named tile off.`,
 	CASE_LIST_TILE_COLUMN_NOT_PLACED: (e) =>
 		`An item shown in ${q(modName(e))} has no place on the tile yet. Put it on the layout, or hide it from the case list.`,
-	CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE: (e) =>
-		`${q(modName(e))} gives its group header every row of the tile, so nothing is left to show for each case. Give the header fewer rows, or make the tile taller.`,
-	CASE_LIST_TILE_GROUP_CELL_STRADDLES_HEADER: (e) =>
-		`An item on ${q(modName(e))}'s tile crosses the group header boundary. Move or resize it so it sits fully inside the header or fully below it.`,
-	CASE_LIST_TILE_GROUP_HEADER_EMPTY: (e) =>
-		`Nothing sits in ${q(modName(e))}'s group header, so every group would open with an empty band. Move a field the group shares into the header, or give the header fewer rows.`,
-	MULTI_SELECT_PERSISTENT_TILE: (e) =>
-		`${q(modName(e))} lets people choose several cases, so its Results tile can't stay above a form. Turn off “Keep tile visible in forms.”`,
 	MULTI_SELECT_SEARCH_ON_CLEAR: (e) =>
 		`${q(modName(e))} can choose matching cases automatically once Search on clear is off.`,
-	MULTI_SELECT_LARGE_BATCH_REQUIRES_FLAT_CLOSE: () =>
-		"A list can choose 101 cases when its only Web Apps form closes those cases and returns to the app home. A limit of 100 works for this list.",
 	MULTI_SELECT_NO_BATCH_CONSUMER: (e) =>
 		`${q(modName(e))} is set to Several cases, but it has no follow-up or close form that can use the complete selection and no compatible child workflow can receive it. Add one of those forms, carry the same case selection into a child that has one, or switch Selection to One case.`,
 	CASE_LIST_IMAGE_MAP_DUPLICATE_VALUE: (e) =>
 		`An image display in ${q(modName(e))} uses ${q(det(e, "value", "the same value"))} twice, so only the first image appears. Change or remove one of the rules.`,
 	CASE_LIST_MULTI_SELECT_INPUT_NEEDS_DIRECT_MATCH: (e) =>
-		`The search field ${q(det(e, "inputName", "in this module"))} lets people choose several values, so it needs to be named after the case information it searches on this case type. Rename it to match, or switch it to a single-choice field.`,
+		`The search field ${q(det(e, "inputName", "in this module"))} lets people choose several values. ${det(e, "reason", "Choose a matching rule that reads every selected value.")}`,
 	CASE_LIST_HIDDEN_SEARCH_FIELD_REFUSED: (e) =>
 		`The search field ${q(det(e, "inputName", "in this module"))} is hidden in Web Apps. ${det(e, "reason", "A field Web Apps hides can't carry anything a worker there would need to see.")}`,
 	CASE_LIST_SEARCH_CHECK_MESSAGE_REFUSED: (e) =>
@@ -1495,18 +1502,12 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The search screen has no title in ${det(e, "languages", "some languages")}, which would show the first language's title there instead. ${det(e, "reason", "Give the title text there, or leave it blank in the first language too.")}`,
 	CASE_LIST_SEARCH_ADDRESS_FIELD: (e) => {
 		switch (e.details?.reason) {
-			case "project-search":
-				return "A Search supplied by the project space uses its own fields. You can add the address to a case Search screen.";
 			case "saved-default":
 				return "This address field keeps a value saved in CommCare HQ. You can keep it on a Search screen workers fill in, with no connected fields.";
 			case "receiver-type":
-				return "An address can only fill a visible text or multiple-choice field. You can link one of those fields or clear the link.";
-			case "single-choice":
-				return "Web Apps may choose a different answer when an address fills a single-choice field. You can link a text or multiple-choice field.";
+				return "An address can fill a text or choice field. You can link one of those fields or clear the link.";
 			case "source-link":
 				return "This link needs an address field from the same Search screen. You can choose one there or clear the link.";
-			case "duplicate-receiver":
-				return "Linked choice fields need different address parts or different address fields. You can change one of the links.";
 			default:
 				return "The address settings need attention. You can open the Search screen to review them.";
 		}
@@ -1569,8 +1570,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The row rule for search field ${q(det(e, "inputName", "in this module"))} compares values that don't go together. Open it and adjust the comparison.`,
 	CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_NOT_ON_DEVICE: (e) =>
 		`The row rule for search field ${q(det(e, "inputName", "in this module"))} uses a date calculation the device can't run. Use a whole date with seconds, minutes, hours, days, or weeks.`,
-	CASE_SEARCH_GROUP_FIELD_NAME_COLLISION: (e) =>
-		`CommCare reserves the Search field name ${q(det(e, "inputName", ""))} for a heading. You can rename the field under More settings.`,
 	CASE_LIST_DUPLICATE_SEARCH_INPUT_NAME: (e) =>
 		`Two search fields in ${q(modName(e))} use the same name for conditions, ${q(det(e, "inputName", ""))}. Rename one under More settings.`,
 	PROJECT_SEARCH_REQUEST: (e) => {
@@ -1811,8 +1810,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The condition that controls whether ${q(modName(e))}'s Search button appears tries to read a case before one has been selected. You can base it on fixed values or on information the case list already reads, or clear the condition to always show the button.`,
 	CASE_SEARCH_BUTTON_DISPLAY_CONDITION_NOT_ON_THE_LIST: (e) =>
 		`The condition that controls whether ${q(modName(e))}'s Search button appears reads information its case list doesn't load, so the list wouldn't open once the app is on CommCare HQ. You can base the condition on what the list itself reads, such as its filter, have each form that shows the list return to it after submit, or clear the condition to always show the button.`,
-	FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE: (e) =>
-		`${q(modName(e))} has its forms read the search, so its first screen needs to choose a case. You can move its registration or survey forms to another menu, or turn off Forms read the search.`,
 	FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION: (e) =>
 		`${q(modName(e))} has its forms read the search, so there's no Search button for its condition to control. You can clear the condition, or turn off Forms read the search.`,
 	FORMS_READ_SEARCH_UNIQUE_INSTANCE: (e) =>
@@ -2108,7 +2105,9 @@ const USER_MESSAGE_BY_CODE: Record<
 			property,
 			e.details?.problem === "closes_case"
 				? "closes_case"
-				: "stops_form_builder",
+				: e.details?.problem === "invalid_property_name"
+					? "invalid_property_name"
+					: "stops_form_builder",
 		)}`;
 	},
 	FIELD_SUBMISSION_PLACEMENT: (e) =>
@@ -2317,6 +2316,9 @@ const USER_MESSAGE_BY_CODE: Record<
 		`${q(fieldName(e))} in ${q(formName(e))} filters its choices using an answer that comes later in the form. Move the source question earlier or remove that dependency.`,
 	LOOKUP_SELECT_FILTER_FIELD_REPEAT_SCOPE: (e) =>
 		`${q(fieldName(e))} in ${q(formName(e))} filters its choices using a repeated answer from a different repetition context. Use a root answer or an earlier answer from the current or an enclosing repeat.`,
+	QUERY_CHOICE_BINDING_INVALID: (e) =>
+		e.details?.guidance ??
+		"You can choose the row source and the values it supplies for each choice.",
 	CASE_SELECT_SOURCE_INVALID: (e) => {
 		if (e.details?.part === "single-select")
 			return `${q(fieldName(e))} can offer all available cases when it lets workers choose one answer. You can change it to single select or choose a different source.`;
@@ -2421,9 +2423,11 @@ const USER_MESSAGE_BY_CODE: Record<
 	XPATH_MANY_VALUES: (e) =>
 		e.details?.reason === "selected-cases"
 			? `${formulaSubject(e)} reads every case chosen in ${q(det(e, "menuName", "its menu"))} where it needs one value. You can count or join them.`
-			: e.details?.prose === "true"
-				? `The text of ${q(fieldName(e))} in ${q(formName(e))} shows an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`}, where it can show only one. You can move the question into the repeat, or show a hidden value that counts or joins the entries.`
-				: `${formulaSubject(e)} reads an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`} where it needs one value. You can count or join the entries, or read just one of them.`,
+			: e.details?.reason === "lookup-counts"
+				? `${formulaSubject(e)} reads every lookup count where it needs one value. You can count the results or choose a position.`
+				: e.details?.prose === "true"
+					? `The text of ${q(fieldName(e))} in ${q(formName(e))} shows an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`}, where it can show only one. You can move the question into the repeat, or show a hidden value that counts or joins the entries.`
+					: `${formulaSubject(e)} reads an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`} where it needs one value. You can count or join the entries, or read just one of them.`,
 	XPATH_TIME_ORDERING: (e) => {
 		const where =
 			e.location.formName === undefined
@@ -2475,8 +2479,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} leave it blank. ${selectSourceRowRemedy(e, "Fill in those rows", "another value column")}`,
 	LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE: (e) =>
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} contain spaces or line breaks there. Saved values can't contain whitespace. ${selectSourceRowRemedy(e, "Tidy those rows", "another value column")}`,
+	LOOKUP_SEARCH_ANDROID_DUPLICATE: () =>
+		"Android can’t reopen this Search field when two choices share the selected value. You can change one value or filter the choices so only one appears at a time.",
 	LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE: (e) =>
-		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "tableName", "the lookup table")} repeats the same value in several rows. ${selectSourceRowRemedy(e, "Make the values unique", "another value column")}`,
+		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "tableName", "the lookup table")} offers the same value in several rows a worker can see together. ${selectSourceRowRemedy(e, "Make the values unique", "another value column")}`,
 	LOOKUP_SELECT_SOURCE_LABEL_BLANK: (e) =>
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its labels, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} leave it blank. ${selectSourceRowRemedy(e, "Fill in those rows", "another label column")}`,
 	LOOKUP_SELECT_SOURCE_EMPTY: (e) => {
@@ -2498,6 +2504,12 @@ const USER_MESSAGE_BY_CODE: Record<
 		const form = e.location.formName ? ` in ${q(e.location.formName)}` : "";
 		return `The question ${q(fieldName(e))}${form} gets its choices from ${table}, which has no rows, so a phone won't open it. ${next}`;
 	},
+	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) =>
+		`The choices in “${det(e, "tableName", "this table")}” read a path the device cannot use. You can review the filter and the values supplied by its rows.`,
+	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) =>
+		`The choices from “${det(e, "tableName", "this table")}” depend on how CommCare HQ indexes it. You can reconnect to its project space to read the worker’s current data.`,
+	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) =>
+		`Nova could not verify which rows in “${det(e, "tableName", "this table")}” a worker can see together. You can review the question’s filter and source rows.`,
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: (e) =>
 		det(e, "separable", "") === "yes"
 			? `“${det(e, "tableName", "This table")}” needs a verified data source for this destination. You can prepare its table in the project space, or create a separate table on its page in Project data.`

@@ -215,10 +215,22 @@ export function createFromReview(
 		async (room) => {
 			/* What the create staged and did not publish is deleted however it ends. */
 			const staging = projectMediaStaging(input.projectId);
+			const choiceScratch = new DisposableStack();
 			try {
-				return await createInRoom(actor, input, options, room, staging);
+				return await createInRoom(
+					actor,
+					input,
+					options,
+					room,
+					staging,
+					choiceScratch,
+				);
 			} finally {
-				await staging.discard();
+				try {
+					choiceScratch.dispose();
+				} finally {
+					await staging.discard();
+				}
 			}
 		},
 		() => ({ kind: "held", finding: noRoomFinding() }),
@@ -234,6 +246,7 @@ async function createInRoom(
 	},
 	room: BringInRoom,
 	staging: MediaStaging,
+	choiceScratch: DisposableStack,
 ): Promise<CreateAnswer> {
 	if (input.projectId !== actor.projectId)
 		throw new Error(KEY_IN_ANOTHER_PROJECT);
@@ -345,6 +358,7 @@ async function createInRoom(
 		readingId: input.readingId,
 		appId,
 		stageMedia: staging,
+		choiceScratch,
 		onEvent,
 		cancel: room.signal,
 	});
@@ -485,6 +499,8 @@ async function createInRoom(
 					}
 				: {}),
 		};
+		if (checked.result.kind === "stop")
+			return settle({ kind: "held", finding: checked.result.finding });
 		if (
 			checked.result.kind !== "clean" ||
 			checked.result.gathered.reviewDigest !== input.reviewDigest

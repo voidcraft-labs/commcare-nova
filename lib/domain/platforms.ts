@@ -221,6 +221,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"answer-name-requires-android",
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
+	"advanced-case-property-name-requires-android",
 	"web-apps-form-behavior",
 	"case-list-android-lookup",
 	"case-list-icon-actions",
@@ -233,12 +234,14 @@ export const PLATFORM_FEATURE_IDS = [
 	"list-first",
 	"several-cases",
 	"form-submit-wording",
+	"form-submission-confirmation",
 	"auto-select-confirm",
 	"search-field-single-date",
 	"search-field-multiple-choice",
 	"connect-app",
 	"case-list-search-text",
 	"case-list-lookup-count",
+	"case-list-lookup-values",
 	"window-width",
 	"location-question",
 	"barcode-question",
@@ -301,6 +304,9 @@ export const PLATFORM_FEATURE_IDS = [
 	"barcode-search-field",
 	"search-for-blank",
 	"search-field-groups",
+	"search-unmatched-heading",
+	"search-missing-heading-wording",
+	"search-original-validation-context",
 	"hidden-search-field",
 	"search-first",
 	"search",
@@ -323,6 +329,7 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"answer-name-requires-android",
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
+	"advanced-case-property-name-requires-android",
 	"case-list-icon-actions",
 	"case-list-here",
 	"worker-distance",
@@ -339,7 +346,9 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"window-width",
 	"android-app-question",
 	"search-result-detail-text",
-	"raw-grouped-tile-body-field",
+	"search-unmatched-heading",
+	"search-missing-heading-wording",
+	"search-original-validation-context",
 ] as const satisfies readonly PlatformFeatureId[];
 export type RefusablePlatformFeatureId =
 	(typeof REFUSABLE_PLATFORM_FEATURE_IDS)[number];
@@ -390,6 +399,21 @@ export const PLATFORM_FEATURES: Readonly<
 			what: "writes a connection name with non-ASCII characters",
 			why: "Web Apps cannot open a form that writes this connection name.",
 			alternative: "use a connection name with ASCII characters",
+		},
+	},
+	"advanced-case-property-name-requires-android": {
+		label: "Advanced case property names with non-ASCII characters",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "it cannot open a form that writes this property name",
+			remedy: "Use Android for a form that saves this property.",
+		},
+		android: { reading: "runs" },
+		refusal: {
+			what: "writes a case property name with non-ASCII characters",
+			why: "Web Apps cannot open a form that writes this property.",
+			alternative: "run the app on Android",
 		},
 	},
 	"datetime-question": {
@@ -569,6 +593,12 @@ export const PLATFORM_FEATURES: Readonly<
 			note: "workers finish with the device's own button",
 		},
 	},
+	"form-submission-confirmation": {
+		label: "Form submission confirmation",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: { reading: "ignored", note: "standard receipt" },
+	},
 	"auto-select-confirm": {
 		label: "Automatically choosing a record with a confirmation screen",
 		channel: "structure",
@@ -653,6 +683,18 @@ export const PLATFORM_FEATURES: Readonly<
 			what: "reads the companion lookup count",
 			why: "Only Android can receive the companion app’s result.",
 			alternative: "take the read out",
+		},
+	},
+	"case-list-lookup-values": {
+		label: "Opening value and companion results",
+		channel: "expression",
+		webApps: {
+			reading: "different",
+			note: "only the computed opening value is available",
+		},
+		android: {
+			reading: "runs",
+			note: "the opening value comes before any returned counts",
 		},
 	},
 	"case-list-search-text": {
@@ -1103,19 +1145,13 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 	},
 	"raw-grouped-tile-body-field": {
-		label: "An Android-only value below a group heading",
+		label: "A Search Only or address field in a tile group",
 		channel: "structure",
 		webApps: {
-			reading: "unavailable",
-			note: "the value is visible below the group heading",
+			reading: "different",
+			note: "the saved value shows with each case below the heading",
 		},
 		android: { reading: "runs" },
-		refusal: {
-			what: "places an Android-only field below a group heading",
-			why: "Web Apps displays the value there, including saved map locations.",
-			alternative:
-				"move the field into the heading, remove it from the tile, or turn off grouping",
-		},
 	},
 	"case-list-empty-text": {
 		label: "Your own empty case list text",
@@ -1326,6 +1362,60 @@ export const PLATFORM_FEATURES: Readonly<
 			note: "the Search screen shows the fields in order",
 		},
 	},
+	"search-unmatched-heading": {
+		label: "Search fields with an unmatched heading",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "the Search screen does not open",
+			remedy: "Put each field under a heading.",
+		},
+		android: {
+			reading: "runs",
+			note: "the Search screen shows the fields in order",
+		},
+		refusal: {
+			what: "has a Search field assigned to a heading the screen does not have",
+			why: "Web Apps does not display this Search screen.",
+			alternative: "put the field under a heading",
+		},
+	},
+	"search-missing-heading-wording": {
+		label: "Search headings with missing wording",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "the server cannot find the wording for a heading",
+			remedy: "Use a heading with its own wording.",
+		},
+		android: {
+			reading: "runs",
+			note: "the Search screen shows the fields in order",
+		},
+		refusal: {
+			what: "has a Search heading whose wording cannot be found",
+			why: "Formplayer looks for that wording before it opens Search in Web Apps.",
+			alternative: "use a heading with its own wording",
+		},
+	},
+	"search-original-validation-context": {
+		label: "Search checks that call the original context",
+		channel: "expression",
+		webApps: {
+			reading: "unavailable",
+			note: "the server stops Search when it evaluates the check",
+			remedy: "Use the field’s current answer in the check.",
+		},
+		android: {
+			reading: "ignored",
+			note: "the Search screen sends the answer without running the check",
+		},
+		refusal: {
+			what: "uses the original context in a Search check",
+			why: "Formplayer cannot evaluate the saved check.",
+			alternative: "check the field’s current answer",
+		},
+	},
 	"hidden-search-field": {
 		label: "Hidden Search values",
 		channel: "structure",
@@ -1509,8 +1599,18 @@ export function expressionLeafFeature(
 	expression: Expression,
 ): PlatformFeatureId | undefined {
 	if (expression.kind === "here") return "case-list-here";
+	if (
+		expression.kind === "term" &&
+		expression.term.kind === "input" &&
+		expression.term.originalSearchContext
+	)
+		return "search-original-validation-context";
 	if (expression.kind === "case-list-lookup-count")
 		return "case-list-lookup-count";
+	if (expression.kind === "case-list-lookup-counts")
+		return expression.includesOpeningValue
+			? "case-list-lookup-values"
+			: "case-list-lookup-count";
 	if (expression.kind === "case-list-search-text")
 		return "case-list-search-text";
 	if (

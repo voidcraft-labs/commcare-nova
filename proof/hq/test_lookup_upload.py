@@ -338,6 +338,28 @@ def test_indexed_workbook_reupload_keeps_flags_that_the_api_omits(hq, core_runne
         assert _held(state) == held
 
 
+def test_hq_workbook_publishes_unicode_fields_and_their_literal_index_names(hq, core_runner):
+    from corehq.apps.fixtures.fixturegenerators import ItemListsProvider
+    from corehq.apps.fixtures.models import LookupTable
+
+    with hq_check(CONFIGURATION) as (state, _):
+        for indexed in (False, True):
+            sheet = workbook([
+                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?", "field 2"),
+                 [("N", "district", "yes", "région", "yes" if indexed else "no", "code")]),
+                ("district", ("UID", "Delete(Y/N)", "field: région", "field: code"),
+                 [(None, "N", "Est", "e")]),
+            ])
+            assert operations.upload_lookup_workbook(state, sheet, replace=True).errors == []
+            table = LookupTable.objects.get(domain=state.domain, tag="district")
+            parts = list(ItemListsProvider()._get_global_items(table, state.domain))
+            fixture = next(part for part in parts if part.tag == "fixture")
+            assert fixture.findtext("./district_list/district/région") == "Est"
+            assert [v.text for part in parts if part.tag == "schema" for v in part.findall("./indices/index")] == (
+                ["région"] if indexed else []
+            )
+
+
 def test_assigned_fixture_joins_worker_group_and_primary_location_ancestors(hq, core_runner):
     from casexml.apps.phone.models import OTARestoreCommCareUser
     from corehq.apps.fixtures.fixturegenerators import ItemListsProvider

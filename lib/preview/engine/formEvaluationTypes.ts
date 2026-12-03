@@ -71,6 +71,8 @@ export interface FormEvaluationEntry {
 
 export interface FormEvaluationContext {
 	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
+	/** Set by the server only while evaluating an isolated App Test namespace. */
+	readonly appTest?: true;
 	/** Internal app-test continuation. Ordinary form checks omit both. */
 	entry?: FormEvaluationEntry;
 	captureEntry?: boolean;

@@ -392,6 +392,8 @@ function describeUserPropertyReference(
 			case_detail_tab_filter: "child record condition",
 			case_detail_tab_rows: "detail tab records",
 			case_list_column_expression: "calculated value",
+			device_lookup_result_key: "Android lookup result key",
+			device_lookup_extra_value: "Android lookup value to send",
 			case_list_column_worker_information: "case view column",
 			case_list_sort_expression: "default order calculation",
 			case_list_filter: "Cases available condition",

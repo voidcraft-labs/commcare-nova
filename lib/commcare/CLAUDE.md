@@ -1360,8 +1360,10 @@ engine can reach it too); `session.ts::deriveFormLinkStack` and
   command. A link, deep link, static module return or list action installs
   the selection for the destination that consumes that ID. On Android, Back
   to Home also carries the datum to each command requesting it. On Web Apps,
-  Home starts fresh. A conflicting kind or count of records refuses at the
-  authoring slot. A single-form module's whole datum list is that prefix, so its
+  Home starts fresh. The same scalar ID can carry an actual row into a command
+  whose menu declares another type. Preview retains the supplying menu, verifies
+  its worker-visible selection and signs the identity and actual type at form
+  opening. A new Web Apps selection uses the destination list. A single-form module's whole datum list is that prefix, so its
   selection datum is hoisted AHEAD of the form command. For a child target HQ
   prepends the root module frame and its common user selections; a module target
   carries that root path plus the child command, while a form target carries the
@@ -1840,7 +1842,7 @@ Every search's `search_config` holds `title_label` and `description` under every
 
 A read surface reports placement on the screen where the worker sees it. `tileEmissionParity.test.ts` compares wire paths, and `caseListReadProjection.test.ts` exercises the authoring read.
 
-A Results rectangle stays in the document when its layout is turned off. Placed fields in a custom layout are visible on both platforms unless the source marks them Android-only. HQ’s case-search detail copies the relevant layouts. A custom Details layout is rendered in Web Apps, and Android renders those same fields in ordinary rows.
+A Results rectangle stays in the document when its layout is turned off. Custom tiles keep placed Search Only and Address fields at zero width. Android displays the saved value. Web Apps displays it in a grouped body and hides it in headings and ungrouped tiles. HQ’s case-search detail copies the relevant layouts. A custom Details layout is rendered in Web Apps, and Android renders those same fields in ordinary rows.
 
 In a custom tile list, an ordinary unplaced column hidden from Results is no field of the short detail: a stored hidden column would be given a cell by HQ's Case List save and a `<style>` by the build after it. Its order rule rides as a sort-only property carrier, a sort row on the property with no stored column, unless a placed column's join text is that property, which then takes the rule. HQ appends the carrier as a width 0 field with its `<sort>` and no `<style>` (`util.py::create_temp_sort_column`); `owner_id` and `status` ride under their bare names. A hidden calculated column, or a hidden column over `case_id`, with an order rule has no spelling HQ's editors keep and is refused (`CASE_TILE_HIDDEN_CALCULATED_SORT`). The carrier draws nothing on any runtime: Android lays out the placed cells alone, and the Web Apps client keeps the carrier's cell out of the layout. Width 0 is CCHQ's own reserved hidden-field spelling: `commcare-core .../suite/model/Style.java::Style(DetailField)` comments "'0' is reserved for hidden (Search) fields", both cloudcare tile templates branch on `styles[index].widthHint === 0` into a `d-none` wrapper, `views.js::buildCellLayout` writes no rule for a null tile entry, and `formplayer-common/grid.scss::.box` adds no box size. So a tile keeps the hide-but-sort affordance a row layout has. A tile list's search matches a hidden column only through that carrier.
 
@@ -1882,7 +1884,11 @@ without checking the width hint. The import reader refuses the stored
 is placed in that body. The shared platform gate admits the Android-only
 placement and excludes it from Web Apps heading choices.
 
-The three refusals live in `validator/rules/case-list/caseTileGrouping.ts`, all walking only the cells `tileCellFor` admits. `lib/domain/modules.ts::tileGroupHeaderRowChoices` is their constructive twin — the depths that cut a tile cleanly — and the builder offers exactly that list, with a test pinning the two against each other in both directions. The fourth state the unit worried about is unrepresentable: `grouping` lives INSIDE `caseTileLayoutSchema`, so a `<group>` on a detail with no tile cannot be constructed.
+A heading may cover every tile cell or contain none. A cell belongs to the
+heading if it starts there, regardless of its height. A negative number keeps
+group ordering and paging in Formplayer while Web Apps draws individual
+selectable tiles. The Builder uses `tileGroupHeaderRowChoices` to suggest a
+starting value. The stored range follows Core's `Integer.parseInt`.
 
 ### Multi-select case-list emission
 
@@ -2019,9 +2025,9 @@ A Search requirement can count restored cases of one type where a Text
 property equals the ID stored in a named index of the same case. The worker's
 case database supplies the index node without opening the linked record.
 
-A visible scalar date prompt can use project space matching with one or two ordinary parent links. The typed links and property determine the native key, independently of the field's name in Nova. Web Apps sends one `YYYY-MM-DD` value and HQ compares the related case’s stored property as exact text. The existing single-date platform gate covers Android, which omits the widget. Preview applies the project's matching settings and preserves the related-record availability checks of ordinary parent Search prompts.
+A scalar date or text prompt can use project space matching through a chain of named case links. The key, starting value, grouping and blank setting have independent meanings. The typed links and property determine the native key, independently of the field's name in Nova. Web Apps sends one `YYYY-MM-DD` value and HQ compares the related case’s stored property as exact text. The existing single-date platform gate covers Android, which omits the widget. Preview applies the project's matching settings and preserves the related-record availability checks of ordinary parent Search prompts.
 
-**Saved address receivers.** An active receiver names a picker by identity and the address parts it reads. A brought-in visible text input can also retain one unmatched pipe-separated topic such as `home||city` when the stored screen has no publisher of that name. Both carriers write the entire topic as stored. Web Apps subscribes to the whole string when there is no hyphen, so a pick from `home` cannot reach it. Android ignores Search receiving. A bare topic that does match the picker still requires repair. Receivers such as `home-city-extra` can receive in Web Apps because the worker uses the first two hyphen segments to choose the topic and address part, then uses the complete spelling to find the field. They require a separate decision before Nova can preserve their active behavior.
+**Saved address receivers.** An active receiver names a picker by identity and the address parts it reads. A brought-in visible text input can also retain an unmatched name such as `elsewhere` or `home||city||region` when the stored screen has no publisher of that name. Both carriers write the entire topic as stored. Web Apps subscribes to the whole string when there is no hyphen, so a pick from `home` cannot reach it. Android ignores Search receiving. A bare topic that does match the picker still requires repair. Receivers such as `home-city-extra` can receive in Web Apps because the worker uses the first two hyphen segments to choose the topic and address part, then uses the complete spelling to find the field. Nova preserves a shared selector and keeps suffixes that distinguish recipients. A unique plain text selector still has its established first-publish spelling change when that change leaves its recipient unchanged.
 
 The reader keeps a blank-message lowercase ASCII check on its own Search field where the emitted single validation differs only by the generated direct-input quote guard. An answer passing that rule cannot trigger the guard. The reading records the exact validation path under `search-value-guards` for first publish, which writes both checks with Core's default message. Checks of another answer, checks that could admit both quote kinds, and the blank-message guard alone stay held under their existing finding.
 
@@ -2091,9 +2097,9 @@ content once its identities resolve. The export boundary owns the verdict a
 rows-free snapshot cannot prove. EVERY mode reads every referenced table's
 complete rows, because every mode carries the data: `ccz` embeds it as
 suite fixtures, and the two HQ modes build the fixapi workbook. The
-row-dependent select-source findings are common to all three — a choice list
-whose saved values are blank or duplicated is equally broken however the table
-reached the device — and are `environment`-class, since rows change outside the
+row-dependent select-source findings are common to all three. A code must
+identify one of the rows the worker can choose together. District-filtered
+villages may share a code across districts. These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or
@@ -2294,11 +2300,12 @@ at every site:
   (`SUITE_STACK_QUERY_INVALID`) and scopes the session-query rules to
   non-stack queries.
 
-The three refusals mirror HQ's build validator (`helpers/validators.py`)
-because every Nova-uploaded module carries a `search_config` shell, which is
-what its `non-unique instance name` checks key on: `FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`
-(inline needs a case datum on every entry), `FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION`
-(there is no action for `relevant` to gate), and
+In a menu with both registration and follow-up forms, a worker chooses the form
+first. The follow-up entry runs the query before the case datum and the ordinary
+registration entry opens without that query. Preview determines which searches
+are available from the chosen entry. The validation includes
+`FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION` (there is no action for
+`relevant` to gate) and
 `FORMS_READ_SEARCH_UNIQUE_INSTANCE` (navigation and selection parents using inline search need distinct effective
 results names from their child, even when the child has no Search action).
 An ordinary Search action keeps its own remote-request instance. An inline
@@ -2884,6 +2891,16 @@ predicate (`EvaluationContext.expandReferenceAccumulator`,
 `XPathPositionFunc.evalBody`). A result of zero matches no rows. Nova keeps
 the comparison in the ordinary typed choice filter and publishes it as
 `position() = n`.
+
+## Choices from the form instance
+
+A named main-instance itemset source marks its data node as a repeat in Core
+(`XFormParser.getRepeatableRefs`). HQ's build rejects a visible question or
+group inside that implicit repeat unless the body has the corresponding repeat.
+A hidden calculated node can supply a choice, and a worker-entered roster can
+supply a choice per repeat row. An external instance or a wildcard step does
+not mark a main-instance node as a repeat. The reader uses bound body paths
+and the validator uses projected form paths to check this at the question.
 
 ## Case-backed question choices
 

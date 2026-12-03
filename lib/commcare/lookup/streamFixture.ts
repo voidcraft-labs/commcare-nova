@@ -1,19 +1,41 @@
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { serializeXmlValue } from "../serializeXml";
 import { xmlTextIssue } from "../xmlText";
+import { hqWorkerRow, hqWorkerValueReader } from "./hqFixtureText";
 import type { LookupTableWireNaming } from "./naming";
 import { type FixtureAtom, workerFixtureAtoms } from "./row";
-import {
-	LookupRuntimeValueLimit,
-	lookupRuntimeStringBytes,
-	MAX_LOOKUP_RUNTIME_STRING_BYTES,
-} from "./runtimeStrings";
+import { LookupRuntimeSlot } from "./runtimeStrings";
 
 /** The producer scopes every slot to this exact row, table, delivery and
  * generation. Undefined means the stored inline value is authoritative. */
 export type FixtureAtomBytes = (
 	atom: FixtureAtom,
 ) => AsyncIterable<Uint8Array> | undefined;
+
+/** Materialize one device-readable slot after Core's element trimming.
+ * Raw padding can be much larger than the modified-UTF storage limit. */
+export async function readFixtureSlotText(
+	atom: FixtureAtom,
+	read?: FixtureAtomBytes,
+) {
+	const parts: string[] = [];
+	const slot = new LookupRuntimeSlot(
+		atom.slot.kind === "attribute" || atom.slot.kind === "property",
+		(text) => parts.push(text),
+	);
+	const bytes = read?.(atom);
+	if (!bytes) slot.append(atom.text);
+	else {
+		const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+		for await (const chunk of bytes)
+			for (let i = 0; i < chunk.length; i += 16384)
+				slot.append(
+					decoder.decode(chunk.subarray(i, i + 16384), { stream: true }),
+				);
+		slot.append(decoder.decode());
+	}
+	return parts.join("");
+}
 
 function* escaped(text: string, attribute: boolean): Generator<Uint8Array> {
 	for (let start = 0; start < text.length; ) {
@@ -37,13 +59,9 @@ async function* atomBytes(
 	read?: FixtureAtomBytes,
 	checkRuntime = false,
 ) {
-	let size = 0;
+	const slot = checkRuntime ? new LookupRuntimeSlot(attribute) : undefined;
 	function encode(part: string) {
-		if (checkRuntime) {
-			size += lookupRuntimeStringBytes(part);
-			if (size > MAX_LOOKUP_RUNTIME_STRING_BYTES)
-				throw new LookupRuntimeValueLimit();
-		}
+		slot?.append(part);
 		return escaped(part, attribute);
 	}
 	const bytes = read?.(atom);
@@ -83,6 +101,10 @@ export async function* streamWorkerFixtureRow(
 	onCell?: () => void,
 	checkRuntime = false,
 ): AsyncGenerator<Uint8Array> {
+	if (table.hqManaged) {
+		row = hqWorkerRow(table, row);
+		read = hqWorkerValueReader(read);
+	}
 	const root = workerFixtureAtoms(table, row);
 	yield encoder.encode(`<${root.name}`);
 	yield* tagAttributes(root.attributes, read, checkRuntime);

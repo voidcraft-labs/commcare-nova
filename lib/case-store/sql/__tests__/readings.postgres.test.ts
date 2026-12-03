@@ -157,7 +157,7 @@ test("keeps the explicit offset in device reads and compares Time leaves as text
 		{ kind: "property", value: "wall" },
 	] as const) {
 		const matches = (property: string) =>
-			restoredTypeRows(ctx, "visit", { property, comparison: "eq", match })
+			restoredTypeRows(ctx, "visit", undefined, { property, comparison: "eq", match })
 				.select("restored_type_case.case_id")
 				.execute();
 		expect(await matches("legacy")).toEqual([{ case_id: CHILD }]);
@@ -214,6 +214,90 @@ async function seed(db: ExpressionCompileContext["db"]) {
 		)
 		.execute();
 }
+
+test("a case selected by ID exposes literal children and metadata attributes on the selected row", async ({
+	db,
+}) => {
+	await seed(db);
+	await db
+		.updateTable("cases")
+		.where("case_id", "=", PARENT)
+		.set({
+			case_name: "Other household",
+			owner_id: "real-owner",
+			external_id: "external-7",
+			opened_on: INSTANT,
+			modified_on: INSTANT,
+			properties: JSON.stringify({
+				owner_id: "business-owner",
+				name: "business-name",
+				current_status: "legacy-state",
+				category: "current-category",
+				patient_type: "old-category",
+				score: "007",
+			}),
+		})
+		.execute();
+	const ctx = context(db, "America/Los_Angeles");
+	const read = (name: string, attribute = false) =>
+		compileExpression(
+			{
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							term({ kind: "prop", property: "case_id" }),
+							name === "score"
+								? {
+										kind: "concat",
+										parts: [
+											term(literal(PARENT.slice(0, -1))),
+											term(literal(PARENT.slice(-1))),
+										],
+									}
+								: literal(PARENT),
+						),
+					],
+				},
+				value: {
+					kind: "restored-property",
+					name,
+					...(attribute && { attribute: true }),
+				},
+			},
+			ctx,
+		);
+	const leaves: readonly (readonly [string, boolean, string])[] = [
+		["case_name", false, "Other household"],
+		["name", false, "business-name"],
+		["case_type", true, "household"],
+		["owner_id", true, "real-owner"],
+		["owner_id", false, "business-owner"],
+		["external_id", true, "external-7"],
+		["external_id", false, "external-7"],
+		["category", true, "current-category"],
+		["state", true, "legacy-state"],
+		["date_opened", false, "2026-09-29"],
+		["last_modified", false, "2026-09-29"],
+		["score", false, "007"],
+	];
+	const result = await db
+		.selectFrom("cases as c")
+		.where("c.case_id", "=", CHILD)
+		.select(
+			leaves.map(([name, attribute], index) =>
+				sql<string>`(${read(name, attribute)})::text`.as(`leaf${index}`),
+			),
+		)
+		.executeTakeFirstOrThrow();
+	expect(result).toEqual(
+		Object.fromEntries(
+			leaves.map(([, , expected], index) => [`leaf${index}`, expected]),
+		),
+	);
+});
 
 test("renders binary64 at the same boundaries as the device number printer", async ({
 	db,

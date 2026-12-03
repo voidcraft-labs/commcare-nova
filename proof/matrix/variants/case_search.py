@@ -785,8 +785,27 @@ def address_picker_and_two_receivers(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select")
 
 
+def address_picker_and_shared_choice(authoring, app_id):
+    address_picker_and_two_receivers(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-region")
+
+
 def address_picker_and_single_choice(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select1")
+
+
+@changes_lookup_data
+def address_picker_positional_choice_values(authoring, app_id):
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow
+
+    address_picker_and_single_choice(authoring, app_id)
+    with authoring.step("variant:positional-address-keys", b"districts"):
+        table = LookupTable.objects.get(domain=authoring.state.domain, tag="districts")
+        rows = list(LookupTableRow.objects.filter(domain=authoring.state.domain, table=table).order_by("sort_key", "id"))
+        assert len(rows) == 2
+        for i, row in enumerate(rows):
+            row.fields["id"] = [Field(value=str(i), properties={})]
+            row.save()
 
 
 def address_picker_and_receiver_without_component(authoring, app_id):

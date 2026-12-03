@@ -459,8 +459,8 @@ describe("preview case-search expression evaluation", () => {
 
 		expect(Object.fromEntries(defaults)).toEqual({
 			worker: "worker-42",
-			"visit_date:from": "2024-03-10",
-			"visit_date:to": "2024-03-11",
+			"=from:visit_date": "2024-03-10",
+			"=to:visit_date": "2024-03-11",
 		});
 	});
 
@@ -503,5 +503,9 @@ describe("preview case-search expression evaluation", () => {
 			parseExcludedOwnerIds(" \towner-a  owner-b\nowner-a id3,id4\t "),
 		).toEqual(["owner-a", "owner-b", "id3,id4"]);
 		expect(parseExcludedOwnerIds(" \t\n ")).toEqual([]);
+		expect(parseExcludedOwnerIds("\u00a0north\u00a0south east")).toEqual([
+			"\u00a0north\u00a0south",
+			"east",
+		]);
 	});
 });

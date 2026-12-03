@@ -59,8 +59,6 @@ import type {
 	SqlBool,
 } from "kysely";
 import { expressionBuilder, sql } from "kysely";
-import { reachedPropertyType } from "@/lib/domain/columnRelation";
-import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
 	DISTANCE_UNITS,
 	distanceToMeters,
@@ -81,6 +79,7 @@ import {
 	canonicalIntegerText,
 	coercedEquality,
 	type EqualityOperand,
+	readsRestoredCaseCount,
 	sameTypeRestoredThreshold,
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
@@ -110,10 +109,14 @@ import { CaseSearchUnavailableError } from "../searchRequest";
 import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
 import {
 	type CompilePredicateThunk,
+	canReturnNumericCaseText,
+	caseScalarEquality,
+	compileCaseScalar,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileTemporalValues,
 	type ExpressionCompileContext,
+	numericCaseValue,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -416,44 +419,26 @@ function heldTruth(
  * one-row `exists(via, where: ...)` scope before SQL emission. Keeping this
  * defense at the compiler boundary prevents a future normalizer regression
  * from falling back to an arbitrary scalar subquery row or inventing
- * cross-product semantics that CommCare Core does not implement. The one
- * device equality on its directly indexed host has scalar text semantics
- * and a unique link per record; its exact left operand may keep that read.
+ * cross-product semantics that CommCare Core does not implement. A reached
+ * ancestor read follows one saved index at each step and remains scalar.
  */
 function assertNoUnnormalizedRelationPropertyRefs(
 	pred: DomainExpression,
 	ctx: PredicateCompileContext,
 ): void {
-	let hostReads: Set<string> | undefined;
-	function allowedHostReads(): Set<string> {
-		const reads = new Set<string>();
-		walkExpressionNodes(pred, (node, path) => {
-			const host = directHostTextEquality(node);
-			const origin = host?.caseType ?? ctx.currentCaseType;
-			if (
-				host?.via?.kind === "ancestor" &&
-				origin !== undefined &&
-				reachedPropertyType(
-					{ field: host.property, via: host.via.via },
-					origin,
-					[...ctx.caseTypeSchemas.values()],
-				) === "text"
-			)
-				reads.add(JSON.stringify([...path, "left"]));
-		});
-		return reads;
-	}
 	let survivingProperty: PropertyRef | undefined;
-	walkPropertyRefs(pred, (property, path) => {
+	walkPropertyRefs(pred, (property) => {
 		if (
 			survivingProperty === undefined &&
 			property.via !== undefined &&
 			property.via.kind !== "self"
 		) {
-			if (ctx.reading === "casedb" && property.readReached) {
-				hostReads ??= allowedHostReads();
-				if (hostReads.has(JSON.stringify(path))) return;
-			}
+			if (
+				ctx.reading === "casedb" &&
+				property.readReached &&
+				property.via.kind === "ancestor"
+			)
+				return;
 			survivingProperty = property;
 		}
 	});
@@ -617,6 +602,30 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
+	if (ctx.reading !== "search") {
+		const context = expressionContextFor(ctx);
+		if (
+			canReturnNumericCaseText(left, context) ||
+			canReturnNumericCaseText(right, context) ||
+			(ctx.reading === "casedb" &&
+				(readsRestoredCaseCount(left) || readsRestoredCaseCount(right)))
+		) {
+			const operand = (value: DomainExpression) =>
+				scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+			const supported = (type: ReturnType<typeof operand>) =>
+				type === "int" ||
+				type === "decimal" ||
+				type === "text" ||
+				type === "single_select";
+			if (supported(operand(left)) && supported(operand(right))) {
+				return caseScalarEquality(
+					compileCaseScalar(left, context),
+					compileCaseScalar(right, context),
+					context,
+				);
+			}
+		}
+	}
 	const coerced = coercedEqualityOf(left, right, ctx);
 	if (coerced?.kind === "integer-text")
 		return compileEquality(coerced.number, coerced.literal, ctx);
@@ -928,13 +937,24 @@ function compileOrderedComparison(
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
 		const rightType = scalarDataType(typeOf(right, typing)?.data);
-		let mode = searchIndexedComparison(
-			operator === "=",
-			left,
-			leftType,
-			right,
-			rightType,
-		);
+		// HQ does not attach the app's property declaration to the ES query.
+		// An authored numeric field can contain text carried across a retype.
+		const numberProperty = leftType === "int" || leftType === "decimal";
+		let mode =
+			numberProperty &&
+			(rightType === "int" ||
+				rightType === "decimal" ||
+				(rightType === "text" && operator === "="))
+				? operator === "="
+					? ("exact-text" as const)
+					: ("number" as const)
+				: searchIndexedComparison(
+						operator === "=",
+						left,
+						leftType,
+						right,
+						rightType,
+					);
 		if (mode === "runtime") {
 			const concrete = decidedListItem(right, ctx);
 			mode =
@@ -955,7 +975,7 @@ function compileOrderedComparison(
 			const raw = compileStoredText(left.term, ctx);
 			if (
 				mode === "exact-text" &&
-				leftType === "date" &&
+				(leftType === "date" || numberProperty) &&
 				right.kind === "term" &&
 				right.term.kind === "literal" &&
 				typeof right.term.value === "number"
@@ -967,7 +987,7 @@ function compileOrderedComparison(
 					operator,
 					eb.val(
 						Number.isInteger(right.term.value)
-							? String(right.term.value)
+							? formatNumeric(right.term.value)
 							: openJdk17DoubleToString(right.term.value),
 					),
 				);
@@ -1040,6 +1060,19 @@ function compileOrderedComparison(
 		for (const operand of [left, right])
 			if (constantComparand(operand, ctx)?.blank)
 				return eb.lit(false) as Expression<SqlBool>;
+	}
+	if (operator !== "=" && ctx.reading !== "search") {
+		const context = expressionContextFor(ctx);
+		if (
+			canReturnNumericCaseText(left, context) ||
+			canReturnNumericCaseText(right, context)
+		) {
+			const operand = (value: DomainExpression) =>
+				canReturnNumericCaseText(value, context)
+					? numericCaseValue(value, context)
+					: compileExpression(value, context);
+			return eb(operand(left), operator, operand(right));
+		}
 	}
 	const [a, b] = compileTemporalValues(
 		[left, right],
@@ -2093,6 +2126,8 @@ function compilePropertyAbsenceCheck(
 	const isSelfVia = property.via === undefined || property.via.kind === "self";
 	const propertyName = property.property;
 	if (!isSelfVia) {
+		if (ctx.reading === "casedb" && property.readReached)
+			return blankText(compileStoredText(property, ctx));
 		throw new Error(
 			compilerBugMessage({
 				where: "compilePredicate.compilePropertyAbsenceCheck",

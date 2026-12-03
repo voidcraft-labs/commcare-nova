@@ -8,6 +8,16 @@ export interface LookupReadNames {
 	property?(columnId: LookupColumnId, name: string): LookupMemberId | undefined;
 }
 
+/** The literal field name HQ's Vellum validateRefWidget looks up after
+ * removing bracketed text. This matches its name check; the form grammar
+ * independently parses and binds every predicate and reference. */
+export function recognizedChoiceRef(text: string, names: LookupReadNames) {
+	const field = text.replace(/\[[^[]+]/g, "");
+	return field.startsWith("@")
+		? names.attribute?.(field.slice(1)) !== undefined
+		: names.column(field) !== undefined;
+}
+
 type NamedRead =
 	| { attribute: string }
 	| {

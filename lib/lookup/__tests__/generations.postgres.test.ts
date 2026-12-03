@@ -13,6 +13,7 @@ import {
 	manageLookupTableInNova,
 	refreshManagedLookupTable,
 } from "@/lib/deployment/managedData";
+import { readWorkerLookupProjection } from "@/lib/deployment/workerLookupProjection";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -320,6 +321,13 @@ it("fences the original runner after lease recovery, rechecks membership, and ho
 });
 
 it("reconciles a changed definition at promotion, holds its stable identities and transfers exact large leaves only after a full current global restore", async () => {
+	const appId = await h.seedApp({
+		owner: scope.actorId,
+		project_id: scope.projectId,
+	});
+	await sql`INSERT INTO app_deployments(app_id,project_id,server,domain,state,created_by) VALUES (${appId},${scope.projectId},'india',${domain},'preflight',${scope.actorId})`.execute(
+		h.db(),
+	);
 	await sql`UPDATE auth_member SET role='admin' WHERE "userId"=${scope.actorId} AND "organizationId"=${scope.projectId}`.execute(
 		h.db(),
 	);
@@ -409,6 +417,40 @@ it("reconciles a changed definition at promotion, holds its stable identities an
             <schema id="item-list:districts"><indices><index>name</index></indices></schema><fixture indexed="true" user_id="u1" id="item-list:districts"><districts_list>
             <districts><code>007</code><name lang="sw">${text}</name></districts></districts_list></fixture></OpenRosaResponse>`;
 		const restore = "/a/clinic/phone/restore/?overwrite_cache=true";
+		const worker = () =>
+			readWorkerLookupProjection(
+				{
+					scope: {
+						appId,
+						projectId: scope.projectId,
+						actorUserId: scope.actorId,
+					},
+					grant,
+				},
+				[access.tableId],
+			);
+		host.intercept({ path: restore, method: "GET" }).reply(200, fixture(value));
+		const indexed = await worker();
+		expect(indexed.definitions[0].columns.map((c) => [c.id, c.index])).toEqual([
+			[codeId, undefined],
+			[column.id, "indexed"],
+		]);
+		host.intercept({ path: restore, method: "GET" }).reply(
+			200,
+			fixture(value)
+				.replace(/<schema[^>]*>.*?<\/schema>/, "")
+				.replace('indexed="true" ', ""),
+		);
+		const plain = await worker();
+		expect(plain.definitions[0].columns.map((c) => c.index)).toEqual([
+			undefined,
+			undefined,
+		]);
+		expect(plain.workerBinding).not.toBe(indexed.workerBinding);
+		expect(
+			(await readManagedTableReview(scope.projectId, access.tableId))
+				?.definition.columns[1].index,
+		).toBe("unobserved");
 		host
 			.intercept({ path: restore, method: "GET" })
 			.reply(200, fixture(value + "stale"));

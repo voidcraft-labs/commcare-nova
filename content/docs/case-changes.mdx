@@ -91,6 +91,17 @@ Open **Starting values from records** in the form’s settings to copy a value i
 
 The form sets its ordinary starting answers first. It then copies the record values in the order shown. If two records fill the same question, the later record supplies the answer the worker sees. A question inside a repeat receives a starting record value only when its answer node exists at that point.
 
+A plain label can supply its submitted text to an advanced case action. The
+action can read the label in a group or a Question List. An action that opens
+a case for each repeat row can use that row’s label for the case name or a
+property. It can also use a label outside the repeat to copy the same value
+to every case.
+
+A message, including a confirmation inside a group or Question List, can also
+save its submitted value to a custom property on an automatically loaded case
+or a connected case. The action keeps its starting value, setting for saving
+only changes, and close behavior.
+
 In Preview, a running form keeps the record and table values it opened with. If another worker changes a record while you are filling it out, an answer set to save only when edited compares with the value you saw. If you lose access to a record the form needs to update, Preview asks you to reopen the form. Refreshing the browser starts a new Preview session.
 
 If a form deliberately uses date and time text as a record ID, CommCare HQ can
@@ -325,6 +336,10 @@ A case type that would conflict with the chosen case, a later type change, or a
 connection is disabled with the reason beside it; platform-owned case types
 never appear. You can choose an available option knowing it will save.
 
+When a form changes a case’s type, a Text property and a Single Answer property
+with the same name keep the stored value in either direction. An existing answer
+can stay on the case even if the next question offers different choices.
+
 If a create brought in from CommCare HQ joins pieces of fixed text to name a case
 type, Nova shows the resulting type and keeps the calculation when you publish.
 An imported create can choose between two named types using a condition,
@@ -334,9 +349,20 @@ even if neither has a case list. Preview creates the case with the type selected
 the condition. Choosing a different case type replaces an imported calculation.
 If the imported form sets the primary type again in the same submission,
 Preview and the case list keep that final type.
-A case created and changed to another type in the same form can replace a Text
-property with a Date. An unanswered or hidden optional Date clears the earlier
-value.
+When a case changes type, a Text value it already holds can carry over to a
+whole-number or decimal property. For example, a label still shows `007`,
+and a numeric filter reads it as seven. A value like `blue` stays visible and
+matches neither “equal to seven” nor “less than eight.” A new numeric answer
+replaces that text with the number the worker enters. A case change that copies
+the property to another numeric property keeps the saved text there too. If a
+condition chooses between the saved property and a new numeric answer, the
+destination keeps whichever value the worker’s form used. The same applies when
+the form first saves that calculation in an untyped Hidden Value.
+
+A Text value can also carry over to a Date property when a case changes type.
+It stays as saved until a Date write runs. When the write condition is false,
+the earlier value stays on the record. When the write runs, a new Date answer
+replaces it, and a submitted blank leaves the property empty.
 
 A basic case update brought in from CommCare HQ can keep a write through a
 case connection named **user** when the connection leads to one declared
@@ -379,11 +405,10 @@ becomes the case's external ID once the device next syncs. The worker's own
 record keeps its `hq_user_id` in step with the worker, so a form can't save it
 there.
 
-A basic follow-up that opens one case can save to a record linked through its
-parent when both links have a single declared case type and all three types
-are different. The `user` link is a connection between cases. Both linked
-cases need to exist to submit the form. An irrelevant question leaves the
+A follow-up can save an answer on a linked record. For example, it can follow the selected case’s `user` connection and then that record’s `parent` connection. An advanced form can also follow named connections, such as `caregiver`, from its own case or another case the worker chose independently. Each step uses the connection on the record the worker opened. The records along the path can have different types, and every connection must exist to submit the form. In the question’s **Saves to** menu, choose **Save to a linked record**, add the connections in order, and enter the property name on the last record. An irrelevant question leaves the
 property unchanged, and a visible blank answer clears it.
+Preview uses the link the worker opened. If someone points the link at another record while the form is open, the answer still goes to the original record. If the worker loses access to that record, the whole submission stops.
+When a linked record can belong to several case types, an app-wide property rename follows the link if all those types use the same new name. Nova shows which form needs attention if the names would differ.
 This path saves answers. A separate case change can save attachments.
 
 When a value's condition is false, that property stays as it was. Preview skips
@@ -562,3 +587,12 @@ It also checks saved records and values set aside by earlier conversions in
 the same transaction as the change. If any values remain, Nova keeps the
 definition and explains that a reviewed data migration is needed. This cleanup
 never deletes collected data or built-in record metadata.
+
+
+## Recovering a previous answer
+
+If a record value needs review after a property changes type, you can dismiss
+it and let workers continue editing the record. When a worker clears the
+property, the empty answer stays on the record through later type changes.
+If you move the earlier value back to review and choose **Put back**, Nova
+restores it and keeps the displaced answer under **Dismissed**.

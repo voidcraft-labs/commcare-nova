@@ -147,7 +147,7 @@ export interface LookupHqOrigin extends LookupManifestHqOrigin {
 	readonly refreshedAt: string;
 	/**
 	 * Columns CommCare HQ's table no longer has, kept because an app still
-	 * reads them. Only a refresh keeps one, so a table Nova manages has none.
+	 * reads them or because historical rows await a complete refresh. A table Nova manages has none.
 	 */
 	readonly goneColumnIds: readonly LookupColumnId[];
 }

@@ -25,6 +25,7 @@ import {
 	type WireStringSource,
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
+import type { SearchInputGroup } from "@/lib/domain/modules";
 import {
 	type Media,
 	type MediaValues,
@@ -36,6 +37,12 @@ import {
 	navigationMediaOverride,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
+import {
+	searchGroupLabelIn,
+	searchGroupLabels,
+	searchInputGroupHintUnitId,
+	searchInputGroupLabelUnitId,
+} from "@/lib/domain/translationUnits";
 import { planLanguageWire } from "./languageWire";
 
 export type WireLanguageMap = Record<string, string>;
@@ -71,6 +78,19 @@ export interface CommCareLocalization {
 	/** Only configured languages. A missing submit label has the worker's
 	 * own fixed default, independently of the app's source language. */
 	formSubmitLabels(uuid: import("@/lib/domain").Uuid): WireLanguageMap;
+	formSubmissionConfirmations(
+		uuid: import("@/lib/domain").Uuid,
+	): WireLanguageMap;
+	searchGroupTextMap(
+		group: SearchInputGroup,
+		slot: "label" | "hint",
+	): WireLanguageMap;
+	/** The base text of a Search heading in a named or default locale. */
+	searchGroupText(
+		wireCode: string,
+		unitId: TranslationUnitId,
+		forDefault: boolean,
+	): string | undefined;
 	textMap(unitId: TranslationUnitId): WireLanguageMap;
 	/** `textMap` over a source that may join several units with one space. */
 	textMapFor(source: WireStringSource): WireLanguageMap;
@@ -115,6 +135,16 @@ export function commCareLocalization(
 	};
 
 	const units = snapshotTranslationUnits(doc);
+	const searchGroupByUnit = new Map(
+		Object.values(doc.modules).flatMap((module) =>
+			(module.caseListConfig?.searchInputGroups ?? []).flatMap((group) => [
+				[searchInputGroupLabelUnitId(group.uuid), group] as const,
+				...(group.hint === undefined
+					? []
+					: [[searchInputGroupHintUnitId(group.uuid), group] as const]),
+			]),
+		),
+	);
 	const requireUnit = (unitId: TranslationUnitId) => {
 		const unit = units.get(unitId);
 		if (unit === undefined) {
@@ -223,6 +253,55 @@ export function commCareLocalization(
 							: effective.translations[tag]?.[unitId]?.value;
 					return typeof explicit === "string" ? [[code, explicit]] : [];
 				}),
+			);
+		},
+		formSubmissionConfirmations(uuid) {
+			const confirmation = doc.forms[uuid]?.submissionConfirmation;
+			if (confirmation === undefined) return {};
+			const unit = makeTranslationUnitId(
+				"form",
+				uuid,
+				"submission-confirmation",
+			);
+			const entries = Object.entries(confirmation.otherAccountLanguages ?? {});
+			for (const code of plan.languages) {
+				const tag = tagFor(code);
+				const explicit =
+					tag === effective.sourceLanguage
+						? confirmation.text
+						: effective.translations[tag]?.[unit]?.value;
+				if (typeof explicit === "string") entries.push([code, explicit]);
+			}
+			return Object.fromEntries(entries);
+		},
+		searchGroupTextMap(group, slot) {
+			const unit = requireUnit(
+				slot === "hint"
+					? searchInputGroupHintUnitId(group.uuid)
+					: searchInputGroupLabelUnitId(group.uuid),
+			);
+			return Object.fromEntries(
+				[...searchGroupLabels(doc, group, unit)].flatMap(([tag, label]) => {
+					const code = effective.wireCodes[tag];
+					return code === undefined ? [] : [[code, label]];
+				}),
+			);
+		},
+		searchGroupText(wireCode, unitId, forDefault) {
+			const group = searchGroupByUnit.get(unitId);
+			if (group === undefined) return undefined;
+			const unit = requireUnit(unitId);
+			const fallbacks =
+				unit.role === "search-input-group-hint"
+					? group.hintFallbacks
+					: group.labelFallbacks;
+			if (fallbacks === undefined) return undefined;
+			const labels = searchGroupLabels(doc, group, unit);
+			return searchGroupLabelIn(
+				labels,
+				tagFor(wireCode),
+				forDefault ? order : effective.languageOrder,
+				effective.wireCodes,
 			);
 		},
 		textMap(unitId) {

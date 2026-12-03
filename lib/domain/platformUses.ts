@@ -23,6 +23,7 @@ import {
 import { afterSubmitCanGoHome } from "./afterSubmit";
 import type { BlueprintDoc } from "./blueprint";
 import { advancedCaseIndexNeedsAndroid } from "./caseOperationIdentifiers";
+import { advancedCasePropertyNeedsAndroid } from "./casePropertyName";
 import {
 	type EntryPointTarget,
 	entryPointInventory,
@@ -42,8 +43,10 @@ import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
 import { inlineOptionsOf } from "./fields/selectOptionsSource";
 import { formBehaviorRoles } from "./forms";
+import { generatedWordingId } from "./generatedWording";
 import {
 	effectiveAppLocalization,
+	languageEntries,
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 	translationSourceFingerprintsEqual,
@@ -62,6 +65,8 @@ import {
 	moduleHasCaseListMenuItem,
 	moduleSearchWorkflow,
 	type SearchInputDef,
+	SEARCH_LABEL_KEY_PATTERN,
+	searchHeadingWordingKeys,
 	searchOpensOnList,
 	searchScreenTitleText,
 	tileCellFor,
@@ -270,6 +275,9 @@ export function platformFeatureUses(
 	doc: BlueprintDoc,
 	options: {
 		readonly features?: ReadonlySet<PlatformFeatureId>;
+		readonly activeSearchValidationCaptions?: (
+			module: Uuid,
+		) => ReadonlySet<Uuid>;
 		readonly lookupTables?: LookupTypeIndex;
 	} = {},
 ): PlatformFeatureUse[] {
@@ -394,11 +402,13 @@ export function platformFeatureUses(
 		if (module === undefined) continue;
 		out.push(
 			...moduleUses(
+				doc,
 				moduleUuid,
 				module,
 				wanted,
 				expressionUses,
 				searchTitleTranslated(doc, moduleUuid),
+				options.activeSearchValidationCaptions,
 			),
 		);
 		if (
@@ -425,6 +435,17 @@ export function platformFeatureUses(
 			const formUses: PlatformFeatureUse[] = [];
 			if (wanted("form-submit-wording") && form.submitLabel !== undefined)
 				formUses.push(slotUse("form-submit-wording", formOwner, "submitLabel"));
+			if (
+				wanted("form-submission-confirmation") &&
+				form.submissionConfirmation !== undefined
+			)
+				formUses.push(
+					slotUse(
+						"form-submission-confirmation",
+						formOwner,
+						"submissionConfirmation",
+					),
+				);
 			if (checksAutomaticLists && menuEmittedAdvanced(doc, moduleUuid)) {
 				for (const [index, choice] of formCaseSelections(
 					doc,
@@ -477,7 +498,7 @@ export function platformFeatureUses(
 					),
 				);
 			if (wanted("advanced-index-name-requires-android")) {
-				for (const operation of form.caseOperations ?? [])
+				for (const operation of form.caseOperations ?? []) {
 					for (const [index, link] of (operation.links ?? []).entries())
 						if (advancedCaseIndexNeedsAndroid(link.identifier))
 							formUses.push(
@@ -487,7 +508,33 @@ export function platformFeatureUses(
 									`caseOperations[${operation.uuid}].links[${index}]`,
 								),
 							);
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (
+							write.via?.some((step) =>
+								advancedCaseIndexNeedsAndroid(step.identifier),
+							)
+						)
+							formUses.push(
+								slotUse(
+									"advanced-index-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
+				}
 			}
+
+			if (wanted("advanced-case-property-name-requires-android"))
+				for (const operation of form.caseOperations ?? [])
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (advancedCasePropertyNeedsAndroid(write.property))
+							formUses.push(
+								slotUse(
+									"advanced-case-property-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
 
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(
@@ -628,12 +675,14 @@ function searchTitleTranslated(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 }
 
 function moduleUses(
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	module: Module,
 	wanted: (feature: PlatformFeatureId) => boolean,
 	expressionUses: ExpressionUses,
 	/** Whether a language other than the source shows a search title of its own. */
 	titleTranslated: boolean,
+	activeSearchValidationCaptions?: (module: Uuid) => ReadonlySet<Uuid>,
 ): PlatformFeatureUse[] {
 	const owner: PlatformFeatureOwner = { kind: "module", moduleUuid };
 	const list = module.caseListConfig;
@@ -789,6 +838,58 @@ function moduleUses(
 		own.push(
 			slotUse("search-field-groups", owner, "caseListConfig.searchInputGroups"),
 		);
+	if (search !== undefined && list?.searchInputGroups) {
+		if (
+			wanted("search-unmatched-heading") &&
+			list.searchInputs.some((input) => input.savedGroupKey !== undefined)
+		)
+			own.push(
+				slotUse(
+					"search-unmatched-heading",
+					owner,
+					"caseListConfig.searchInputGroups",
+				),
+			);
+		if (wanted("search-missing-heading-wording")) {
+			const localization = effectiveAppLocalization(doc.localization);
+			const checks = list.searchInputGroups.some(({ savedGroupKey }) =>
+				savedGroupKey?.endsWith(".validation.0.text"),
+			)
+				? activeSearchValidationCaptions?.(moduleUuid)
+				: undefined;
+			const missing = [
+				...searchHeadingWordingKeys(list, {
+					activeValidationCaptions: checks,
+					includeImplicitBlanks: true,
+				}).keys(),
+			].some((key) => {
+				const id = generatedWordingId(
+					moduleUuid,
+					"searchGroupLookupWording",
+					key,
+				);
+				return !localization.languageOrder.some((language) => {
+					const value = languageEntries(localization, language)?.[id]?.value;
+					return typeof value === "string" && value !== "";
+				});
+			});
+			if (
+				missing ||
+				list.searchInputGroups.some(
+					(group) =>
+						group.savedGroupKey !== undefined &&
+						!SEARCH_LABEL_KEY_PATTERN.test(group.savedGroupKey),
+				)
+			)
+				own.push(
+					slotUse(
+						"search-missing-heading-wording",
+						owner,
+						"caseListConfig.searchInputGroups",
+					),
+				);
+		}
+	}
 	own.push(...byOwner(owner));
 	const out = inFeatureOrder(own);
 
@@ -798,14 +899,18 @@ function moduleUses(
 		const slot = (path: string) => `caseListConfig.columns[${index}].${path}`;
 		if (
 			column.kind === "calculated" &&
-			column.searchResultDetail &&
+			(column.searchResultDetail || column.searchResultCalculation) &&
 			wanted("search-result-detail-text")
 		)
 			uses.push(
 				slotUse(
 					"search-result-detail-text",
 					target,
-					slot("searchResultDetail"),
+					slot(
+						column.searchResultCalculation
+							? "searchResultCalculation"
+							: "searchResultDetail",
+					),
 				),
 			);
 		if (column.kind === "worker-distance" && wanted("worker-distance"))

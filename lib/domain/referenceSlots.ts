@@ -478,6 +478,34 @@ export const FIELD_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "field",
+		slot: "choice_rows",
+		path: "optionsSource.rows",
+		kind: "expression",
+		appliesTo: SELECT_KINDS,
+	},
+	{
+		entity: "field",
+		slot: "choice_row_label",
+		path: "optionsSource.rowLabel",
+		kind: "expression",
+		appliesTo: SELECT_KINDS,
+	},
+	{
+		entity: "field",
+		slot: "choice_row_value",
+		path: "optionsSource.rowValue",
+		kind: "expression",
+		appliesTo: SELECT_KINDS,
+	},
+	{
+		entity: "field",
+		slot: "choice_row_sort",
+		path: "optionsSource.rowSort",
+		kind: "expression",
+		appliesTo: SELECT_KINDS,
+	},
+	{
+		entity: "field",
 		slot: "lookup_options_source",
 		path: "optionsSource",
 		kind: "options-source",
@@ -1072,6 +1100,13 @@ export const MODULE_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "module",
+		slot: "case_list_column_expression",
+		path: "caseListConfig.columns[].searchResultCalculation.expression",
+		kind: "expression",
+		columnKinds: ["calculated"],
+	},
+	{
+		entity: "module",
 		slot: "case_list_result_detail_input",
 		path: "caseListConfig.columns[].searchResultDetail.inputUuid",
 		kind: "entity-uuid",
@@ -1124,6 +1159,18 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_request_related_property",
 		path: "caseListConfig.searchFilters[].property",
 		kind: "case-property-ref",
+	},
+	{
+		entity: "module",
+		slot: "device_lookup_extra_value",
+		path: "caseListConfig.deviceLookup.extras[].formula",
+		kind: "expression",
+	},
+	{
+		entity: "module",
+		slot: "device_lookup_result_key",
+		path: "caseListConfig.deviceLookup.resultFormula",
+		kind: "expression",
 	},
 	{
 		entity: "module",
@@ -1183,7 +1230,7 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_input_default",
 		path: "caseListConfig.searchInputs[].default",
 		kind: "expression",
-		searchInputKinds: ["simple", "advanced", "parameter"],
+		searchInputKinds: ["simple", "advanced", "parameter", "address"],
 		searchInputWidgetExceptions: [{ kind: "parameter", widget: "date-range" }],
 	},
 	{
@@ -1403,9 +1450,16 @@ export function expressionSlotKey(ref: SlotContextRef): string {
 		return JSON.stringify([...base, member.columnUuid, member.rowUuid]);
 	if ("tabUuid" in member) return JSON.stringify([...base, member.tabUuid]);
 	if ("columnUuid" in member) {
-		return JSON.stringify([...base, member.columnUuid]);
+		return JSON.stringify([
+			...base,
+			member.columnUuid,
+			...("branch" in member && member.branch !== undefined
+				? [member.branch]
+				: []),
+		]);
 	}
 	if ("sortUuid" in member) return JSON.stringify([...base, member.sortUuid]);
+	if ("extraUuid" in member) return JSON.stringify([...base, member.extraUuid]);
 	if ("filterUuid" in member)
 		return JSON.stringify([...base, member.filterUuid]);
 	if ("parameterUuid" in member)
@@ -1449,12 +1503,25 @@ function expressionRefForEntry(
 			case "module_badge":
 			case "module_display_condition":
 			case "case_list_action_condition":
+			case "device_lookup_result_key":
 			case "case_list_filter":
 			case "case_form_context_line":
 			case "case_search_filter":
 			case "search_button_display_condition":
 			case "excluded_owner_ids":
 				return { entity: "module", uuid, slot: entry.slot };
+			case "device_lookup_extra_value": {
+				const extra =
+					mod.caseListConfig?.deviceLookup?.extras[indices[0] ?? -1];
+				return extra && "uuid" in extra
+					? {
+							entity: "module",
+							uuid,
+							slot: entry.slot,
+							member: { extraUuid: extra.uuid },
+						}
+					: undefined;
+			}
 			case "case_list_mapping_condition": {
 				const column = mod.caseListConfig?.columns[indices[0] ?? -1];
 				if (column?.kind !== "id-mapping" && column?.kind !== "image-map")
@@ -1512,7 +1579,13 @@ function expressionRefForEntry(
 							entity: "module",
 							uuid,
 							slot: entry.slot,
-							member: { columnUuid: column.uuid },
+							member: {
+								columnUuid: column.uuid,
+								...(entry.path ===
+									"caseListConfig.columns[].searchResultCalculation.expression" && {
+									branch: "search-result" as const,
+								}),
+							},
 						};
 			}
 			case "project_search_parameter": {
@@ -2409,6 +2482,8 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	heldBasicOpening: "config",
 	heldOpeningOrder: "config",
 	"submitLabel.text": "display-text",
+	"submissionConfirmation.text": "display-text",
+	"submissionConfirmation.otherAccountLanguages": "display-text",
 	// An owned entry point declares identity and an external name; it has no expression or foreign reference.
 	"entryPoint.uuid": "identity",
 	"entryPoint.id": "declaration",
@@ -2582,6 +2657,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.action": "wire-token",
 	"caseListConfig.deviceLookup.automatic": "config",
 	"caseListConfig.deviceLookup.evaluateExtras": "config",
+	"caseListConfig.deviceLookup.evaluationControls[].before": "config",
+	"caseListConfig.deviceLookup.evaluationControls[].value": "wire-token",
 	// Computed extras are fixed arithmetic or reads of the signed worker's
 	// name and ID. They do not name authored properties.
 	"caseListConfig.deviceLookup.extras[].expression.kind": "discriminator",
@@ -2599,6 +2676,9 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.extras[].expression.term.kind": "discriminator",
 	"caseListConfig.deviceLookup.extras[].expression.term.field": "wire-token",
 	"caseListConfig.deviceLookup.extras[].compactSum": "wire-token",
+	"caseListConfig.deviceLookup.extras[].savedSpelling": "wire-token",
+	"caseListConfig.deviceLookup.extras[].shadowedText": "wire-token",
+	"caseListConfig.deviceLookup.extras[].uuid": "identity",
 	"caseListConfig.deviceLookup.extras[].name": "wire-token",
 	"caseListConfig.deviceLookup.extras[].value": "data-literal",
 	"caseListConfig.deviceLookup.icon": "media",
@@ -2613,7 +2693,9 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].readFrom": "discriminator",
 	"caseListConfig.columns[].showOwner": "config",
 	"caseListConfig.columns[].header": "display-text",
+	"caseListConfig.columns[].searchResultCalculation.searchOnly": "config",
 	"caseListConfig.columns[].searchResultDetail.onList": "config",
+	"caseListConfig.columns[].searchResultDetail.unboundInputName": "config",
 	"caseListConfig.columns[].searchResultDetail.explicitString": "config",
 	"caseListConfig.columns[].searchResultDetail.prefix": "display-text",
 	"caseListConfig.columns[].searchResultDetail.suffix": "display-text",
@@ -2680,6 +2762,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	// `caseOperations[].links[].identifier` is a wire token.
 	"caseListConfig.tile.grouping.identifier": "wire-token",
 	"caseListConfig.tile.grouping.key": "config",
+	"caseListConfig.tile.grouping.test": "config",
+	"caseListConfig.tile.grouping.predicates": "config",
 	"caseListConfig.tile.grouping.headerRows": "config",
 	"caseListConfig.columns[].tile.x": "config",
 	"caseListConfig.columns[].tile.y": "config",
@@ -2727,6 +2811,18 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].addressReceiver.suffix": "wire-token",
 	"caseListConfig.searchInputGroups[].uuid": "identity",
 	"caseListConfig.searchInputGroups[].label": "display-text",
+	"caseListConfig.searchInputGroups[].hint": "display-text",
+	"caseListConfig.searchInputGroups[].labelFallbacks": "display-text",
+	"caseListConfig.searchInputGroups[].hintFallbacks": "display-text",
+	"caseListConfig.searchInputGroups[].sharedHeadingKey": "config",
+	"caseListConfig.searchInputGroups[].savedGroupKey": "wire-token",
+	"caseListConfig.searchInputGroups[].savedLabelKey": "wire-token",
+	"caseListConfig.searchInputs[].savedGroupKey": "wire-token",
+	"caseListConfig.searchInputGroups[].afterInput": "search-input-connection",
+	"caseListConfig.searchInputGroups[].validationCaptionInput":
+		"search-input-connection",
+	"caseListConfig.searchInputGroups[].sharedLabelWith":
+		"search-input-connection",
 	"caseListConfig.searchFilters[].uuid": "identity",
 	"caseSearchConfig.relatedRecords": "config",
 	"caseListConfig.searchFilters[].target.kind": "discriminator",
@@ -2741,12 +2837,14 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].required.message": "display-text",
 	"caseListConfig.searchInputs[].required.noMessage": "config",
 	"caseListConfig.searchInputs[].validation.message": "display-text",
+	"caseListConfig.searchInputs[].validation.keepMessage": "config",
 	"caseSearchConfig.projectSearch.defaults[].name": "config",
 	"caseSearchConfig.projectSearch.defaults[].uuid": "identity",
 	"caseSearchConfig.searchActionEnabled": "config",
 	"caseListConfig.searchFilters[].target.placement": "config",
 	"caseSearchConfig.requestOrder[].comparison": "config",
 	"caseSearchConfig.requestOrder[].recordName": "config",
+	"caseSearchConfig.requestOrder[].literalKey": "config",
 	"caseSearchConfig.requestOrder[].implicitComparison": "config",
 	"caseSearchConfig.requestOrder[].implicitDirection": "config",
 	"caseSearchConfig.requestOrder[].direction": "config",
@@ -2755,6 +2853,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchFilters[].order[].recordName": "config",
 	"caseListConfig.searchFilters[].order[].implicitComparison": "config",
 	"caseListConfig.searchFilters[].order[].implicitDirection": "config",
+	"caseListConfig.searchFilters[].order[].literalKey": "config",
 	"caseListConfig.searchFilters[].order[].savedComparison": "config",
 	"caseListConfig.searchFilters[].order[].savedDirectionSigns": "config",
 	"caseListConfig.searchFilters[].order[].savedSuffix": "config",

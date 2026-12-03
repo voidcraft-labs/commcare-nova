@@ -17,7 +17,10 @@ import { slotContext } from "@/lib/domain/expression/context";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import { projectProseTemplate } from "@/lib/domain/prose";
-import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
+import {
+	searchResultDetailColumns,
+	showsSearchResultOnDetail,
+} from "@/lib/domain/searchResultDetail";
 import { caseColumnLabel } from "../caseColumnLabel";
 import { ordinaryCaseResultCell } from "../caseMap";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
@@ -36,6 +39,7 @@ import {
 	withSearchInputExpressionValues,
 } from "../engine/runtimeBindings";
 import {
+	restoreSearchCalculation,
 	searchResultDetailProjection,
 	submittedSearchResultDetailAnswers,
 } from "../engine/searchResultDetailProjection";
@@ -106,7 +110,7 @@ export async function appTestDetails(
 			? searchResultDetailColumns(
 					context.doc,
 					context.doc.modules[screen.moduleUuid],
-				).filter((column) => !("onList" in column && column.onList))
+				).filter(showsSearchResultOnDetail)
 			: [];
 	const calculated = searchResultDetailProjection(
 		columns,
@@ -117,15 +121,33 @@ export async function appTestDetails(
 			),
 			screen.source.searchEntry?.defaultSearch === true,
 			mod.caseListConfig?.searchInputs,
+			"tool",
 		),
 	);
+	const retained = searched
+		? screen.source.resultDetails?.find(
+				({ caseId }) => caseId === screen.caseId,
+			)
+		: undefined;
+	const cached =
+		retained &&
+		Object.fromEntries(
+			retained.values.map((value) => {
+				const restored = restoreSearchCalculation(value);
+				return [restored.columnUuid, restored.value];
+			}),
+		);
 	const result =
-		storedRow.kind === "row" && calculated
+		storedRow.kind === "row" && (calculated || cached)
 			? {
 					...storedRow,
 					row: {
 						...storedRow.row,
-						calculated: { ...storedRow.row.calculated, ...calculated },
+						calculated: {
+							...storedRow.row.calculated,
+							...calculated,
+							...cached,
+						},
 					},
 				}
 			: storedRow;
@@ -204,6 +226,7 @@ async function readDisplayRow(
 				withSearchInputExpressionValues(
 					config.searchInputs,
 					new Map(answers?.map((row) => [row.name, row.value])),
+					"tool",
 				),
 				context.clock.timeZone,
 			),

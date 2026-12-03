@@ -71,3 +71,74 @@ def test_a_menu_audio_override_needs_an_ordinary_carrier(hq, webapps_documents, 
                     "both": True, "english": carrier == "en", "field": carrier == "en",
                 }, observed
     evidence("ordinary-nav-audio-carrier", observed)
+
+
+def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """A generated value replaces the ordinary source, even when it supplies no playable file."""
+    from dataclasses import replace
+
+    from corehq.apps.cloudcare.utils import get_web_apps_available_to_user
+
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.webapps import hq as webapps_hq, steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["hq-media"]
+    ordinary = "jr://file/commcare/audio/data/animal_name.mp3"
+    invalid = "not-an-installation-file"
+    heading_audio = {
+        "eval": """() => [...document.querySelectorAll('#menu-region .js-module-audio source')]
+            .map(source => source.getAttribute('src'))""",
+    }
+    observed = {}
+    def web_apps(configuration):
+        return replace(configuration, privileges=configuration.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    editor_driver.start()
+    for name in ("ordinary", "no-file", "http-address", "https-address-without-mapping"):
+        with webapps_hq.authored_project(document, "A", configure=web_apps) as project:
+            author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+            registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
+            ops.set_json(author, project.app_id, "/cloudcare_enabled", True)
+            if name == "ordinary":
+                address = ordinary
+            elif name == "no-file":
+                address = invalid
+            else:
+                from proof.hq import operations
+
+                media = operations.held_app(project.unit, project.app_id).multimedia_map[ordinary]
+                origin = editor_driver.ready["origin"]
+                address = f"{origin}/hq/multimedia/file/{media.media_type}/{media.multimedia_id}/animal_name.mp3"
+                assert address.startswith("http://")
+                if name == "https-address-without-mapping":
+                    address = "https://" + address.removeprefix("http://")
+            ops.set_json(author, project.app_id, "/translations", {"en": {"modules.m0.audio": address}})
+            with project.released(formplayer_runner, label=name) as release:
+                assert release.doc["translations"]["en"]["modules.m0.audio"] == address
+                assert ordinary in release.doc["multimedia_map"]
+                with release.run("generated-menu-audio:listed"):
+                    listed = get_web_apps_available_to_user(release.domain, release.worker)
+                    assert any(app["_id"] == release.build_id for app in listed), {
+                        "cloudcare_enabled": release.doc["cloudcare_enabled"],
+                        "available": [app["name"] for app in listed],
+                    }
+                run = Session(release, editor_driver).run(
+                    [*steps.open_app(release.doc["name"]), *steps.arrive(any_screen=True), heading_audio],
+                    worker_language="en", deadline=50,
+                )
+                assert not run.page_errors, run.page_errors
+                actual = run.value(-1)
+                assert actual, run.outcomes
+                observed[name] = actual
+                if name == "ordinary":
+                    assert any(src.endswith("/animal_name.mp3") for src in actual if src), actual
+                elif name == "http-address":
+                    assert address in actual, actual
+                else:
+                    assert "" in actual, actual
+                    assert not any(src.endswith("/animal_name.mp3") for src in actual if src), actual
+    evidence("generated-menu-audio-address", observed)

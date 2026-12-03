@@ -306,6 +306,9 @@ export class XPathRuntime {
 						revision: response.revision,
 						profile: response.profile,
 						value: response.value,
+						...(response.choices === undefined
+							? {}
+							: { choices: response.choices }),
 						...(response.nodesetValues === undefined
 							? {}
 							: { nodesetValues: response.nodesetValues }),

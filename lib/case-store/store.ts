@@ -36,8 +36,13 @@ import {
 	materializableCaseTypes,
 	type PersistableDoc,
 	USERCASE_CASE_TYPE,
+	type Uuid,
 	usercaseCaseType,
 } from "@/lib/domain";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
 import type { SearchInputDecl } from "@/lib/domain/expression/context";
 import type {
 	CaseFilterReading,
@@ -72,9 +77,13 @@ import type {
  * `DomainExpression` the SQL emitter compiles into a projection.
  */
 type CalculatedDisplayColumn = Extract<Column, { kind: "calculated" }>;
-export type CalculatedColumn =
+export type CalculatedColumn = (
 	| CalculatedDisplayColumn
-	| Pick<CalculatedDisplayColumn, "uuid" | "expression">;
+	| Pick<CalculatedDisplayColumn, "uuid" | "expression">
+) & {
+	/** The worker’s submitted values, available only to this Results column. */
+	readonly resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
+};
 
 /** One value a case list reads off another case (`QueryArgs.related`). */
 export interface RelatedRead {
@@ -108,6 +117,26 @@ export interface SearchClaimSelection {
 	readonly prerequisite?: true;
 	readonly query: QueryArgs;
 	readonly caseIds: readonly string[];
+}
+
+/** The order and membership of a larger Search selection come from its
+ * sealed worker selection. The claim rechecks the search in its transaction. */
+export interface SealedSearchClaimSelection {
+	readonly prerequisite?: true;
+	readonly audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience;
+	readonly id: Uuid;
+	readonly revision: Uuid;
+	readonly maximum: number;
+	readonly query: QueryArgs;
+}
+
+export interface ClaimCasesArgs {
+	readonly appId: string;
+	readonly caseIds: readonly string[];
+	/** Supplied by every search consumer. A separately authorized entry point has its own admission. */
+	readonly fromSearches?: readonly SearchClaimSelection[];
+	readonly sealedSearches?: readonly SealedSearchClaimSelection[];
+	readonly expectedAppMutationSeq?: number;
 }
 
 /**
@@ -420,6 +449,14 @@ export interface SelectedParentCases {
  * projections, but consumers should keep the count proportional to
  * the case list's authored shape.
  */
+export type AndroidCalloutRecordKey =
+	| {
+			readonly kind: "record-id";
+			readonly prefix?: string;
+			readonly suffix?: string;
+	  }
+	| { readonly kind: "expression"; readonly expression: DomainExpression };
+
 export interface QueryArgs {
 	appId: string;
 	/** The server-verified submission journal of the current device run. */
@@ -586,7 +623,9 @@ export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
 	 */
 	readonly indexIdentifier: string;
 	/** The type recorded on the connection is the group key when selected. */
-	readonly indexGroupKey?: "case-type";
+	readonly indexGroupKey?: "case-type" | "relationship";
+	readonly indexTest?: CaseTileConnectionTest;
+	readonly indexPredicates?: readonly CaseTileConnectionPredicate[];
 	/** Groups to skip. */
 	readonly groupOffset: number;
 	/** Groups to return. Every returned group is whole. */
@@ -676,6 +715,8 @@ export type CountArgs =
 			 * agree with the row list its caller pairs it with. */
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
+			missingIndexTest?: never;
+			missingIndexPredicates?: never;
 			/**
 			 * Same restore contract as `QueryArgs.restoreScope`, and for the same
 			 * reason as `includeHeld`: a count that saw a different population
@@ -709,6 +750,8 @@ export type CountArgs =
 			predicate?: never;
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
+			missingIndexTest?: never;
+			missingIndexPredicates?: never;
 	  }
 	| {
 			/**
@@ -733,6 +776,8 @@ export type CountArgs =
 			appId: string;
 			caseType: string;
 			missingIndexIdentifier: string;
+			missingIndexTest?: CaseTileConnectionTest;
+			missingIndexPredicates?: readonly CaseTileConnectionPredicate[];
 			ownerId?: never;
 			parentCases?: never;
 			automationCriteria?: never;
@@ -821,6 +866,8 @@ export type CalculatedValue = JsonValue | Date;
  *      byte-length check that throws a `compilerBugMessage`
  *      naming the over-cap alias.
  */
+export const ANDROID_CALLOUT_STRENGTH = "android-callout-strength";
+
 export type CaseRowWithCalculated = CaseRow & {
 	readonly calculated: Readonly<Record<string, CalculatedValue>>;
 	/** Whether the searching worker's restore holds this row; present only
@@ -1247,8 +1294,11 @@ export interface CaseStore extends SchemaCaseStore {
 	 * indices those rows held in the same authorized database snapshot. */
 	querySearchResults(
 		args: QueryArgs,
-		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
-		capture?: true | "offered-primary-ids",
+		grouping?: Pick<
+			GroupedQueryArgs,
+			"indexIdentifier" | "indexGroupKey" | "indexTest" | "indexPredicates"
+		>,
+		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
 
@@ -1295,6 +1345,18 @@ export interface CaseStore extends SchemaCaseStore {
 	 */
 	query(args: QueryArgs): Promise<CaseRowWithCalculated[]>;
 
+	/** An Android companion's ranked matches over the same authorized list
+	 * population, before its page. Multiple eligible rows can share a key. */
+	queryAndroidCalloutMatches?(
+		args: QueryArgs,
+		key: AndroidCalloutRecordKey | undefined,
+		values: ReadonlyMap<string, string>,
+	): Promise<{
+		readonly rows: readonly CaseRowWithCalculated[];
+		readonly totalCount: number;
+		readonly offset: number;
+	}>;
+
 	/** The selected records a flat close opens on. No full device restore. */
 	readFlatCloseSelection(args: {
 		readonly appId: string;
@@ -1307,6 +1369,17 @@ export interface CaseStore extends SchemaCaseStore {
 
 	/** An automatic device selection returns its complete set in datum order,
 	 * or only its exact population count when that set exceeds the maximum. */
+	createPreviewSelection?(
+		query: QueryArgs,
+		audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience,
+		maximum: number,
+		selectAll: boolean,
+		snapshotOf?: import("./postgres/previewCaseSelections").PreviewSelectionDraft,
+	): Promise<
+		| import("./postgres/previewCaseSelections").PreviewSelectionStatus
+		| undefined
+	>;
+
 	queryAutomaticSelection(
 		args: QueryArgs,
 		maximum: number,
@@ -1444,16 +1517,11 @@ export interface CaseStore extends SchemaCaseStore {
 	 * with its index through the submission envelope's row and index writer.
 	 *
 	 * `caseIds` is 1 to 1,000 distinct ids of 1 to 255 characters, else
-	 * `ClaimCasesInputError`. `created` and `alreadyClaimed` are host ids, in
-	 * case id order.
+	 * `ClaimCasesInputError`. A sealed Search selection can also supply the
+	 * set; only its unheld cases are claimed. `created` and `alreadyClaimed`
+	 * are host ids, in case id order.
 	 */
-	claimCases(args: {
-		readonly appId: string;
-		readonly caseIds: readonly string[];
-		/** Supplied by every search consumer. A separately authorized entry point has its own admission. */
-		readonly fromSearches?: readonly SearchClaimSelection[];
-		readonly expectedAppMutationSeq?: number;
-	}): Promise<{
+	claimCases(args: ClaimCasesArgs): Promise<{
 		readonly created: readonly string[];
 		readonly alreadyClaimed: readonly string[];
 	}>;

@@ -19,7 +19,7 @@ import type {
 } from "@/lib/domain";
 import { entryPointInventory } from "@/lib/domain";
 import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
 import type { ColumnRecordSource } from "@/lib/domain/modules";
@@ -92,7 +92,10 @@ import {
 import { readInlineResultProperty } from "./inlineResultProperty";
 import { literalText } from "./literalText";
 import { claimRestOfRefusedColumn } from "./refusedWhole";
-import { readResultDetailText } from "./resultDetailText";
+import {
+	readResultDetailText,
+	readSearchResultFormula,
+} from "./resultDetailText";
 
 const A = "menus-and-case-lists/";
 
@@ -128,6 +131,10 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}usexpathexpression-field-xpath-outside-valueexpression`,
 		"schema:DetailColumn.field",
 	),
+	searchResultCalculation: take(
+		`${A}standalone-search-result-calculation`,
+		"schema:DetailColumn.field",
+	),
 	searchResultList: take(
 		`${A}standalone-search-result-list-text`,
 		"schema:DetailColumn.field",
@@ -144,7 +151,7 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}standalone-search-result-detail-fixed-text`,
 		"schema:DetailColumn.field",
 	),
-	searchResultDetailUnavailable: refuse(
+	searchResultDetailUnbound: take(
 		`${A}standalone-search-result-detail-without-its-offered-prompt`,
 		"schema:DetailColumn.field",
 	),
@@ -275,11 +282,11 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}raw-value-in-a-named-case-tile`,
 		"schema:DetailColumn.format",
 	),
-	invisibleGroupedBody: refuse(
+	invisibleGroupedBody: take(
 		`${A}invisible-text-in-a-web-apps-grouped-tile-body`,
 		"schema:DetailColumn.format",
 	),
-	addressGroupedBody: refuse(
+	addressGroupedBody: take(
 		`${A}address-in-a-web-apps-grouped-tile-body`,
 		"schema:DetailColumn.format",
 	),
@@ -743,6 +750,7 @@ export interface ColumnProposal {
 	readonly texts: Readonly<Record<string, Readonly<Record<string, string>>>>;
 	/** A calculated column's expression, registered by the join once the column is minted. */
 	readonly expression?: ColumnExpressionSource;
+	readonly resultFormula?: ColumnExpressionSource;
 	readonly resultDetailText?: NonNullable<
 		ReturnType<typeof readResultDetailText>
 	>;
@@ -1038,7 +1046,7 @@ export function classifyField(field: string): FieldClass {
 	// `case_id`, which no case holds (Core holds the id as the attribute alone,
 	// `CaseChildElement`): the column is blank for every case.
 	if (renamed === "case_id") return { kind: "finding", claim: C.caseIdElement };
-	if (!AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(renamed))
+	if (!BASIC_CASE_PROPERTY_NAME_PATTERN.test(renamed))
 		return { kind: "finding", claim: C.hashProperty };
 	return { kind: "property", name: renamed };
 }
@@ -1436,6 +1444,7 @@ export interface ColumnOptions {
 	 *  (`helpers/validators.py::ModuleBaseValidator.validate_detail_columns`). */
 	readonly searchInstancesRead: boolean;
 	readonly standaloneResultDetailText?: boolean;
+	readonly calculatedSearchInputInstance?: string;
 	readonly standaloneAndroidTextAnswers?: ReadonlySet<string>;
 	readonly inlineResultProperty?: boolean;
 	/** The walk a column's indices name from the menu's case type, each step typed as Nova types
@@ -1853,19 +1862,6 @@ function readColumn(
 		typeof column.peek("format") === "string"
 			? (column.peek("format") as string)
 			: "plain";
-	if (options.widthZeroValueShowsInWebApps) {
-		const address = format === "address";
-		column.refuse(
-			"format",
-			address ? C.addressGroupedBody : C.invisibleGroupedBody,
-			{
-				reason: address
-					? "Web Apps displays this map value below the group heading."
-					: "Web Apps displays this Search Only value below the group heading.",
-			},
-		);
-		return undefined;
-	}
 	const others =
 		claimOtherKeys(
 			column,
@@ -1886,7 +1882,12 @@ function readColumn(
 		extra: Partial<
 			Pick<
 				ColumnProposal,
-				"texts" | "expression" | "invisible" | "conditions" | "resultDetailText"
+				| "texts"
+				| "expression"
+				| "invisible"
+				| "conditions"
+				| "resultDetailText"
+				| "resultFormula"
 			>
 		> = {},
 	): ColumnProposal | undefined =>
@@ -1909,6 +1910,9 @@ function readColumn(
 					...(extra.conditions && { conditions: extra.conditions }),
 					...(extra.expression !== undefined && {
 						expression: extra.expression,
+					}),
+					...(extra.resultFormula !== undefined && {
+						resultFormula: extra.resultFormula,
 					}),
 					...(extra.resultDetailText !== undefined && {
 						resultDetailText: extra.resultDetailText,
@@ -2021,6 +2025,78 @@ function readColumn(
 			{ resultDetailText },
 		);
 	}
+	if (
+		field.xpath &&
+		options.calculatedSearchInputInstance !== undefined &&
+		(format === "plain" ||
+			format === "markdown" ||
+			format === "translatable-enum") &&
+		!options.inTile &&
+		!options.dataRows &&
+		!options.fixtureRow &&
+		loadBehavior === undefined
+	) {
+		const result = readSearchResultFormula(field.text, {
+			roster: "results",
+			inputInstance: options.calculatedSearchInputInstance,
+			searchOnly: screen === "short",
+		});
+		if (result) {
+			const mapped =
+				format === "translatable-enum"
+					? readGeneralCalculation(
+							ctx,
+							column,
+							field.text,
+							header ?? NO_ENTRIES,
+							base,
+							others,
+							C.translatableEnumOther,
+							true,
+						)
+					: undefined;
+			if (format === "translatable-enum" && mapped === undefined) return;
+			if (mapped === undefined) {
+				column.take("useXpathExpression", C.fieldCalculated, Boolean).value;
+				column.take(
+					"format",
+					format === "markdown" ? C.markdownOther : C.plain,
+					String,
+				).value;
+			}
+			const expressionSource = (text: string): ColumnExpressionSource => ({
+				text,
+				at: { json: column, key: "field" },
+				mode: { target: "hq-json", interpolation: "none" },
+				place,
+				key: "schema:DetailColumn.field",
+				readerClaimed: true,
+			});
+			const body = {
+				kind: "calculated" as const,
+				...(format === "markdown" && { showAs: "formatted-text" as const }),
+				...base,
+				expression:
+					result.local === undefined
+						? term(literal(""))
+						: pendingPlaceholder("value"),
+				searchResultCalculation: {
+					expression: pendingPlaceholder("value"),
+					...(result.local === undefined && { searchOnly: true as const }),
+				},
+			};
+			const expressions = {
+				resultFormula: expressionSource(result.result),
+				expression:
+					result.local === undefined
+						? undefined
+						: expressionSource(result.local),
+			};
+			return mapped === undefined
+				? proposal(body, expressions)
+				: { ...mapped, column: body, ...expressions };
+		}
+	}
 	if (field.xpath) {
 		const tree = parse(field.text);
 		const attribute = oneAttribute(tree);
@@ -2029,9 +2105,11 @@ function readColumn(
 			: hiddenOnList
 				? options.namedTile
 					? C.namedInvisible
-					: options.inTile
-						? C.invisibleInTile
-						: C.invisible
+					: options.widthZeroValueShowsInWebApps
+						? C.invisibleGroupedBody
+						: options.inTile
+							? C.invisibleInTile
+							: C.invisible
 				: C.plain;
 		// A load behavior is a calculated value's, so an attribute column that keeps one reads as
 		// the calculation it is (below), which Nova writes back with the behavior.
@@ -2194,9 +2272,11 @@ function readColumn(
 					"format",
 					options.namedTile
 						? C.namedInvisible
-						: options.inTile
-							? C.invisibleInTile
-							: C.invisible,
+						: options.widthZeroValueShowsInWebApps
+							? C.invisibleGroupedBody
+							: options.inTile
+								? C.invisibleInTile
+								: C.invisible,
 					String,
 				).value;
 			return proposal(
@@ -2364,11 +2444,13 @@ function readColumn(
 		// cell and Web Apps hides it on ordinary tiles and group headings.
 		column.take(
 			"format",
-			count > 1
-				? C.severalAddressAdvanced
-				: options.inTile && screen === "short"
-					? C.invisibleInTile
-					: C.address,
+			options.widthZeroValueShowsInWebApps
+				? C.addressGroupedBody
+				: count > 1
+					? C.severalAddressAdvanced
+					: options.inTile && screen === "short"
+						? C.invisibleInTile
+						: C.address,
 			String,
 		).value;
 		return proposal({

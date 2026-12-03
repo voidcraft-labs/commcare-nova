@@ -237,41 +237,126 @@ describe("tiles", () => {
 		},
 	);
 
-	it("keeps a grouped tile's connected case type through HQ and a second reading", async () => {
-		const columns = [
-			plainColumn(uuid(1), "case_name", "Name", {
-				tile: tileCell(0, 0, 12, 1),
-			}),
-			plainColumn(uuid(2), "notes", "Notes", { tile: tileCell(0, 1, 12, 1) }),
-		];
+	it.each([
+		["case-type", "case_type"],
+		["relationship", "relationship"],
+	] as const)(
+		"keeps a grouped tile's %s through HQ and a second reading",
+		async (key, attribute) => {
+			const columns = [
+				plainColumn(uuid(1), "case_name", "Name", {
+					tile: tileCell(0, 0, 12, 1),
+				}),
+				plainColumn(uuid(2), "notes", "Notes", { tile: tileCell(0, 1, 12, 1) }),
+			];
+			const grouping = {
+				identifier: "my.parent",
+				key,
+				headerRows: 1,
+			} as const;
+			const doc = patients(columns, { list: { tile: { grouping } } });
+			const reading = await readLists(doc, {
+				firstPassOnly: false,
+				edit: (app) => {
+					Object.assign(app.modules[0].case_details.short.columns[0], {
+						show_border: false,
+						show_shading: false,
+					});
+				},
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			expect(
+				reading.app.modules[0]?.case_details.short.case_tile_group,
+			).toMatchObject({
+				index_identifier: `my.parent/@${attribute}`,
+				header_rows: 1,
+			});
+			expect(listOf(reading).tile?.grouping).toEqual(grouping);
+			expect(listOf(reading).columns[0].tile).not.toHaveProperty("showBorder");
+			expect(listOf(reading).columns[0].tile).not.toHaveProperty("showShading");
+		},
+	);
+
+	it.each(["my.parent", "_Δ-2.7"])(
+		"keeps successive tests on %s with its chosen group key",
+		async (identifier) => {
+			const source = `${identifier}[not(. = 'one')][@case_type = 'visit']/@relationship`;
+			const grouping = {
+				identifier,
+				headerRows: 1,
+				key: "relationship",
+				test: {
+					kind: "all",
+					tests: [
+						{
+							kind: "not",
+							test: { kind: "is", field: "connected-case", value: "one" },
+						},
+						{ kind: "is", field: "case-type", value: "visit" },
+					],
+				},
+			} satisfies NonNullable<
+				NonNullable<ReturnType<typeof listOf>["tile"]>["grouping"]
+			>;
+			const doc = patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					plainColumn(uuid(2), "notes", "Notes", {
+						tile: tileCell(0, 1, 12, 1),
+					}),
+				],
+				{ list: { tile: { grouping } } },
+			);
+			const reading = await readLists(doc, {
+				firstPassOnly: false,
+				edit: (app) => {
+					const group = app.modules[0].case_details.short.case_tile_group;
+					if (!group)
+						throw new Error("The source tile must group its records.");
+					Object.assign(group, { index_identifier: source });
+				},
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).tile?.grouping).toEqual(grouping);
+		},
+	);
+
+	it("keeps filters on either side of a wildcard connection position", async () => {
 		const grouping = {
-			identifier: "my.parent",
-			key: "case-type",
+			identifier: "*",
 			headerRows: 1,
-		} as const;
-		const doc = patients(columns, { list: { tile: { grouping } } });
-		const reading = await readLists(doc, {
-			firstPassOnly: false,
-			edit: (app) => {
-				Object.assign(app.modules[0].case_details.short.columns[0], {
-					show_border: false,
-					show_shading: false,
-				});
-			},
-		});
+			key: "relationship",
+			predicates: [
+				{ kind: "is", field: "case-type", value: "visit" },
+				{ kind: "position", position: 1.9 },
+				{ kind: "is", field: "relationship", value: "child" },
+			],
+		} satisfies NonNullable<
+			NonNullable<ReturnType<typeof listOf>["tile"]>["grouping"]
+		>;
+		const doc = patients(
+			[
+				plainColumn(uuid(1), "case_name", "Name", {
+					tile: tileCell(0, 0, 12, 1),
+				}),
+				plainColumn(uuid(2), "notes", "Notes", { tile: tileCell(0, 1, 12, 1) }),
+			],
+			{ list: { tile: { grouping } } },
+		);
+		const reading = await readLists(doc, { firstPassOnly: false });
 		expect(closedCodes(reading)).toEqual([]);
-		expect(
-			reading.app.modules[0]?.case_details.short.case_tile_group,
-		).toMatchObject({
-			index_identifier: "my.parent/@case_type",
-			header_rows: 1,
-		});
 		expect(listOf(reading).tile?.grouping).toEqual(grouping);
-		expect(listOf(reading).columns[0].tile).not.toHaveProperty("showBorder");
-		expect(listOf(reading).columns[0].tile).not.toHaveProperty("showShading");
+		expect(
+			reading.app.modules[0].case_details.short.case_tile_group,
+		).toMatchObject({
+			index_identifier:
+				"*[@case_type = 'visit'][1.9][@relationship = 'child']/@relationship",
+		});
 	});
 
-	it("points to the heading when there is no body under a valid connection", async () => {
+	it("keeps a heading with no body under a valid connection", async () => {
 		const name = plainColumn(uuid(1), "case_name", "Name", {
 			tile: tileCell(0, 0, 12, 1),
 		});
@@ -292,15 +377,11 @@ describe("tiles", () => {
 				};
 			},
 		});
-		expect(closedCodes(reading)).toEqual([
-			"menus-and-case-lists/case-tile-group-header-covers-all-cells",
-		]);
-		expect(reading.findings).toMatchObject([
-			{
-				code: "menus-and-case-lists/case-tile-group-header-covers-all-cells",
-				place: { kind: "case-list", name: "Patients" },
-			},
-		]);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).tile?.grouping).toEqual({
+			identifier: "my-parent",
+			headerRows: 2,
+		});
 	});
 
 	it.each([
@@ -309,7 +390,7 @@ describe("tiles", () => {
 		["parent/parent", "case-tile-group-path-through-a-scalar-index"],
 		["parent/*", "case-tile-group-path-through-a-scalar-index"],
 		[
-			"parent/@relationship",
+			"parent/@unsupported",
 			"case-tile-group-identifier-outside-an-xml-element-name",
 		],
 	])(
@@ -391,7 +472,7 @@ describe("tiles", () => {
 		["invisible", "invisible-text-in-a-web-apps-grouped-tile-body"],
 		["address", "address-in-a-web-apps-grouped-tile-body"],
 	] as const)(
-		"refuses the %s format only in a grouped body when HQ serves Web Apps",
+		"keeps the %s format in every tile part on both platforms",
 		async (format, entryId) => {
 			const entry = `menus-and-case-lists/${entryId}`;
 			const doc = patients(
@@ -424,39 +505,33 @@ describe("tiles", () => {
 						if (!grouped) delete short.case_tile_group;
 					},
 				});
-				const findings = closedCodes(reading);
+				expect(closedCodes(reading)).toEqual([]);
 				if (webApps && grouped && row === 1) {
-					expect(findings).toEqual([entry]);
-					expect(
-						[...reading.ctx.close().claims.records()].filter(
-							(one) => one.entry === entry && one.key !== null,
-						),
-					).toMatchObject([
-						{
+					expect([...reading.ctx.close().claims.records()]).toContainEqual(
+						expect.objectContaining({
+							entry,
 							where: "/modules/0/case_details/short/columns/1/format",
 							key: "schema:DetailColumn.format",
-							standing: "fix-in-hq",
-						},
-					]);
-				} else {
-					expect(findings).toEqual([]);
-					expect(listOf(reading).columns).toContainEqual(
-						expect.objectContaining(
-							format === "address"
-								? {
-										kind: "map-location",
-										field: "notes",
-										tile: expect.objectContaining({ y: row }),
-									}
-								: {
-										tile: expect.objectContaining({
-											y: row,
-											androidOnly: true,
-										}),
-									},
-						),
+							standing: "held",
+						}),
 					);
 				}
+				expect(listOf(reading).columns).toContainEqual(
+					expect.objectContaining(
+						format === "address"
+							? {
+									kind: "map-location",
+									field: "notes",
+									tile: expect.objectContaining({ y: row }),
+								}
+							: {
+									tile: expect.objectContaining({
+										y: row,
+										androidOnly: true,
+									}),
+								},
+					),
+				);
 			}
 		},
 	);

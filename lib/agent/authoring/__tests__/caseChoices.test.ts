@@ -141,3 +141,105 @@ it("round-trips nested table row scopes inside a case choice filter", async () =
 	).not.toHaveProperty("error");
 	expect(h.currentDoc()).toEqual(before);
 });
+
+it("binds queried choices against a new form answer and carries their four expressions back through shared tools", async () => {
+	const h = makeAuthoringHarness({}, caseChoiceDoc());
+	const rows =
+		"instance('casedb')/casedb/case[survey_ready = /data/entry/readiness]";
+	const complete = {
+		kind: "query",
+		rows,
+		rowLabel: "case_name",
+		rowValue: "service_code",
+		rowSort: "priority",
+	};
+	const added = await h.call("addFields", {
+		formUuid: choiceUuid("attendance"),
+		fields: [
+			{
+				kind: "text",
+				parentUuid: "entry",
+				id: "readiness",
+				label: "Readiness",
+			},
+			{
+				kind: "multi_select",
+				parentUuid: "entry",
+				id: "services",
+				label: "Services",
+				optionsSource: complete,
+			},
+		],
+	});
+	expect(added).not.toHaveProperty("error");
+	const read = z
+		.object({
+			field: z.object({
+				optionsSource: z.object({
+					kind: z.literal("query"),
+					rows: z.string(),
+					rowLabel: z.string(),
+					rowValue: z.string(),
+					rowSort: z.string(),
+				}),
+			}),
+		})
+		.parse(await h.call("getField", { fieldUuid: "services" }));
+	const before = Object.values(h.currentDoc().fields).find(
+		(field) => field.id === "services",
+	);
+	// Only sort may read beyond the selected row (Core verifyItemsetBindings).
+	for (const part of ["rowLabel", "rowValue"]) {
+		const invalid = await h.call("setFieldOptionsSource", {
+			fieldUuid: "services",
+			source: { ...read.field.optionsSource, [part]: "/data/entry/readiness" },
+		});
+		expect(JSON.stringify(invalid)).toContain(
+			"must come from the selected row",
+		);
+		expect(
+			Object.values(h.currentDoc().fields).find(
+				(field) => field.id === "services",
+			),
+		).toEqual(before);
+	}
+	expect(
+		await h.call("setFieldOptionsSource", {
+			fieldUuid: "services",
+			source: { ...read.field.optionsSource, rowSort: "/data/entry/readiness" },
+		}),
+	).not.toHaveProperty("error");
+	expect(before).toMatchObject({
+		optionsSource: {
+			rowValue: { term: { kind: "restored-property", name: "service_code" } },
+		},
+	});
+	expect(
+		await h.call("setFieldOptionsSource", {
+			fieldUuid: "services",
+			source: read.field.optionsSource,
+		}),
+	).not.toHaveProperty("error");
+	expect(
+		Object.values(h.currentDoc().fields).find(
+			(field) => field.id === "services",
+		),
+	).toEqual(before);
+	expect(
+		await h.call("editField", {
+			fieldUuid: "services",
+			updates: {
+				optionsSource: { ...read.field.optionsSource, rowSort: "case_name" },
+			},
+		}),
+	).not.toHaveProperty("error");
+	expect(
+		Object.values(h.currentDoc().fields).find(
+			(field) => field.id === "services",
+		),
+	).toMatchObject({
+		optionsSource: {
+			rowSort: { term: { kind: "prop", property: "case_name" } },
+		},
+	});
+});

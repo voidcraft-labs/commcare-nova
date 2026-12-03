@@ -2,6 +2,7 @@ import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { formContentUuid, type Uuid } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { PREVIEW_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { workerUpdateUsesOpeningCase } from "@/lib/domain/forms";
@@ -114,7 +115,10 @@ export async function submitAppTest(
 	const receivedRows = formContext.cases.rows.filter(
 		(row) => row.deviceReceivedCaseId !== undefined,
 	);
+	const firstMenuSupplier =
+		state.selections[screen.moduleUuid]?.firstMenuSupplier;
 	const retainsOpening =
+		firstMenuSupplier !== undefined ||
 		boundedFlatClose ||
 		receivedRows.length > 0 ||
 		form?.caseOperations?.some(
@@ -144,6 +148,7 @@ export async function submitAppTest(
 		testWorkerGroups: context.workerGroups,
 		...(retainsOpening && {
 			testOpening: {
+				firstMenuSupplier,
 				datums: evaluated.entryDatums,
 				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads: {

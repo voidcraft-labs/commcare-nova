@@ -63,7 +63,10 @@ import {
 } from "../types";
 import {
 	createInputFor,
+	FIXTURE_DOMAIN,
 	FIXTURE_PATHS,
+	fixtureResource,
+	fixtureSourceWithXml,
 	serveAnswer,
 	serveFixtureApp,
 } from "./adoptionFixture";
@@ -497,6 +500,42 @@ describe("readHqAppForReview", () => {
 				if (listed !== null) serve(peer, PATHS.list, listed);
 			};
 		};
+		function calculationOnlyDistrict() {
+			const source = fixtureSourceWithXml((xml) =>
+				xml
+					.replace(
+						'<select1 ref="/data/district">',
+						'<input ref="/data/district">',
+					)
+					.replace(/<itemset [^>]*>[\s\S]*?<\/itemset><\/select1>/, "</input>")
+					.replace(
+						'nodeset="/data/note"/>',
+						'nodeset="/data/note" relevant="count(instance(&apos;district&apos;)/district_list/district) &gt; 0"/>',
+					),
+			);
+			const resource = changed(fixtureResource(source), (body) => {
+				const [menu] = body.modules as Body[];
+				const [form] = menu.forms as Body[];
+				const [district, note] = form.questions as Body[];
+				form.questions = [
+					{
+						...note,
+						id: district.id,
+						value: district.value,
+						label: district.label,
+						label_ref: district.label_ref,
+						translations: district.translations,
+						hashtagValue: district.hashtagValue,
+					},
+					{
+						...note,
+						relevant: "count(instance('district')/district_list/district) > 0",
+					},
+				];
+				return body;
+			});
+			return { source, resource };
+		}
 		const cases: readonly {
 			readonly code: ReadCircumstance;
 			readonly serving: (peer: MockAgent) => void;
@@ -784,12 +823,124 @@ describe("readHqAppForReview", () => {
 				},
 			},
 			{
+				code: "table-value-too-long",
+				serving: (peer) => {
+					const { source, resource } = calculationOnlyDistrict();
+					const failing = { status: 500, headers: {} };
+					serveFixtureApp(peer, { source, resource, rows: failing });
+					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					const list = retainedGroupRead(
+						"targeted-hq-side-lookup/lookup-tables",
+					);
+					const [table] = retainedBodyJson(list).objects as Body[];
+					serveAnswer(
+						peer,
+						`/a/${FIXTURE_DOMAIN}/api/lookup_table/v1/${table.id}/`,
+						{ ...list, body: JSON.stringify(table) },
+					);
+					const xml = `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message>
+<Sync xmlns="http://commcarehq.org/sync"><restore_id>oversize</restore_id></Sync>
+<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>worker</uuid><user_data><data key="commcare_project">clinic</data><data key="commcare_user_type">web</data></user_data></Registration>
+<fixture id="item-list:district" user_id="worker"><district_list><district><code>one</code><name>${"z".repeat(65_536)}</name></district></district_list></fixture></OpenRosaResponse>`;
+					peer
+						.get(HOST)
+						.intercept({
+							method: "GET",
+							path: `/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+						})
+						.reply(200, xml);
+				},
+			},
+			{
+				// Inline UTF-8 inventory that exceeds Java's modified UTF-8 cell limit.
+				code: "table-value-too-long",
+				serving: (peer) =>
+					serveFixtureApp(peer, {
+						...calculationOnlyDistrict(),
+						rows: changed(
+							retainedGroupRead(
+								"targeted-hq-side-lookup/fixture-rows-district",
+							),
+							(body) => {
+								const [row] = body.objects as Body[];
+								(row.fields as Body).name = "😀".repeat(12000);
+								return body;
+							},
+						),
+					}),
+			},
+			{
+				code: "cannot-read-worker-data",
+				serving: (peer) => {
+					const failing = { status: 500, headers: {} };
+					serveFixtureApp(peer, {
+						...calculationOnlyDistrict(),
+						rows: failing,
+					});
+					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					serveAnswer(
+						peer,
+						`/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+						retainedGroupRead(
+							"worker-choice-journeys/worker-restore-without-mobile-access",
+						),
+					);
+				},
+			},
+			{
+				code: "table-rows-unreadable",
+				serving: (peer) => {
+					const failing = { status: 500, headers: {} };
+					serveFixtureApp(peer, {
+						...calculationOnlyDistrict(),
+						rows: failing,
+					});
+					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					serveAnswer(
+						peer,
+						`/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+						failing,
+					);
+				},
+			},
+			{
+				code: "table-index-unusable",
+				serving: (peer) => {
+					const failing = { status: 500, headers: {} };
+					serveFixtureApp(peer, {
+						tables: districtFields((fields) => [
+							...fields,
+							{ field_name: "région", properties: [] },
+						]),
+						rows: failing,
+					});
+					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					const xml = `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message>
+<Sync xmlns="http://commcarehq.org/sync"><restore_id>test-1</restore_id></Sync>
+<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>worker</uuid><user_data><data key="commcare_project">clinic</data><data key="commcare_user_type">web</data></user_data></Registration>
+<schema id="item-list:district"><indices><index>région</index></indices></schema>
+<fixture id="item-list:district" user_id="worker" indexed="true"><district_list><district><région>Est</région></district></district_list></fixture></OpenRosaResponse>`;
+					peer
+						.get(HOST)
+						.intercept({
+							path: `/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+							method: "GET",
+						})
+						.reply(200, xml);
+				},
+			},
+			{
 				/* CommCare HQ fails the table's rows twice, as it does every time. */
 				code: "table-rows-unreadable",
 				serving: (peer) => {
 					const failing = { status: 500, headers: {} };
 					serveFixtureApp(peer, { rows: failing });
 					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					serveAnswer(
+						peer,
+						`/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+						failing,
+					);
 				},
 			},
 			{
@@ -828,6 +979,50 @@ describe("readHqAppForReview", () => {
 								if (first === undefined || second === undefined)
 									throw new Error("The district table holds two rows.");
 								(second.fields as Body).code = (first.fields as Body).code;
+								return body;
+							},
+						),
+					}),
+			},
+			{
+				code: "table-choices-unusable",
+				serving: (peer) =>
+					serveFixtureApp(peer, {
+						source: fixtureSourceWithXml((xml) =>
+							xml.replace(
+								'/district_list/district"',
+								'/district_list/district[contains(/data/note, name)]"',
+							),
+						),
+						rows: changed(
+							retainedGroupRead(
+								"targeted-hq-side-lookup/fixture-rows-district",
+							),
+							(body) => {
+								for (const row of body.objects as Body[])
+									(row.fields as Body).code = "shared";
+								return body;
+							},
+						),
+					}),
+			},
+			{
+				code: "table-choice-filter-unverified",
+				serving: (peer) =>
+					serveFixtureApp(peer, {
+						source: fixtureSourceWithXml((xml) =>
+							xml.replace(
+								'/district_list/district"',
+								'/district_list/district[regex(/data/note, name)]"',
+							),
+						),
+						rows: changed(
+							retainedGroupRead(
+								"targeted-hq-side-lookup/fixture-rows-district",
+							),
+							(body) => {
+								for (const row of body.objects as Body[])
+									(row.fields as Body).code = "shared";
 								return body;
 							},
 						),
@@ -909,7 +1104,16 @@ describe("readHqAppForReview", () => {
 					expect(answer).toMatchObject({ kind: "stop", finding: { code } });
 				} else {
 					expect(answer.kind).toBe("account");
-					expect(codes(answer)).toContain(code);
+					expect(codes(answer), JSON.stringify(answer)).toContain(code);
+					if (code === "table-value-too-long")
+						expect(answer).toMatchObject({
+							findings: [
+								expect.objectContaining({
+									code,
+									detail: { name: "district (the field name)" },
+								}),
+							],
+						});
 				}
 				/* Whatever it answers, a read leaves no row, file or byte behind. */
 				expect(await rowCounts()).toEqual(counts);
@@ -917,6 +1121,115 @@ describe("readHqAppForReview", () => {
 				expect(deleteAsset).not.toHaveBeenCalled();
 			},
 		);
+
+		it("offers Android when only Web Apps needs a worker's index to verify a positional choice", async () => {
+			const { answer, requests } = await read((peer) => {
+				const source = fixtureSourceWithXml((xml) =>
+					xml.replace(
+						'/district_list/district"',
+						'/district_list/district[2]"',
+					),
+				);
+				const page = (offset: number, length: number) =>
+					changed(
+						retainedGroupRead("targeted-hq-side-lookup/fixture-rows-district"),
+						(body) => {
+							const [row] = body.objects as Body[];
+							body.objects = Array.from({ length }, (_, index) => {
+								const n = index + offset;
+								return {
+									...row,
+									id: n.toString(16).padStart(32, "0"),
+									fields: {
+										code: n === 2 ? "" : String(n),
+										name: ["a", "c", "b"][n] ?? "z",
+									},
+								};
+							});
+							body.meta = {
+								limit: 1000,
+								offset,
+								total_count: 1001,
+								previous: null,
+								next: offset === 0 ? FIXTURE_PATHS.rows + "&offset=1000" : null,
+							};
+							return body;
+						},
+					);
+				serveFixtureApp(peer, { source, rows: page(0, 1000) });
+				serveAnswer(peer, FIXTURE_PATHS.rows, page(0, 1000));
+				serveAnswer(
+					peer,
+					FIXTURE_PATHS.rows + "&offset=1000",
+					page(1000, 1),
+					2,
+				);
+				serveAnswer(
+					peer,
+					`/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+					retainedGroupRead(
+						"worker-choice-journeys/worker-restore-without-mobile-access",
+					),
+				);
+			});
+			if (answer.kind !== "review")
+				throw new Error(JSON.stringify({ answer, requests }));
+			expect(
+				answer.review.runsOn.map((c) => c.runsOnlyOn),
+				JSON.stringify(answer.review.platformsOut),
+			).toEqual(["android"]);
+			expect(answer.review.platformsOut).toContainEqual(
+				expect.objectContaining({
+					platform: "web-apps",
+					workerAccessTables: ["district"],
+				}),
+			);
+		});
+
+		it("reads an HQ element whose worker value fits after XML end-of-line normalization", async () => {
+			const { answer } = await read((peer) =>
+				serveFixtureApp(peer, {
+					...calculationOnlyDistrict(),
+					rows: changed(
+						retainedGroupRead("targeted-hq-side-lookup/fixture-rows-district"),
+						(body) => {
+							const [row] = body.objects as Body[];
+							(row.fields as Body).name =
+								"界".repeat(10922) + "\r\n\r\n" + "界".repeat(10922);
+							return body;
+						},
+					),
+				}),
+			);
+			expect(answer.kind, JSON.stringify(answer)).toBe("review");
+		});
+
+		it.each([
+			"name = concat(/data/note, &apos; District&apos;)",
+			"starts-with(/data/note, name)",
+			"substr(/data/note, 0, string-length(name)) = name",
+			"name = substr(/data/note, 0, string-length(name))",
+		])("brings in shared district codes separated by %s", async (predicate) => {
+			const { answer } = await read((peer) =>
+				serveFixtureApp(peer, {
+					source: fixtureSourceWithXml((xml) =>
+						xml.replace(
+							'/district_list/district"',
+							`/district_list/district[${predicate}]"`,
+						),
+					),
+					rows: changed(
+						retainedGroupRead("targeted-hq-side-lookup/fixture-rows-district"),
+						(body) => {
+							for (const row of body.objects as Body[])
+								(row.fields as Body).code = "shared";
+							return body;
+						},
+					),
+				}),
+			);
+			expect(answer.kind).toBe("review");
+		});
 
 		it("drives every code a read can raise, here or where its source is built", () => {
 			/* These codes are driven where their source is built: a source one byte over the
@@ -931,6 +1244,8 @@ describe("readHqAppForReview", () => {
 			 * pixels than CommCare HQ stores are driven where their verdicts are worded, in
 			 * projectData/media.test.ts. A new code with no case fails here. */
 			const elsewhere: readonly ReadCircumstance[] = [
+				// Full and isolated Android Search widgets in sharedLookupJourney.postgres.test.ts.
+				"android-search-choice-duplicate",
 				"too-large",
 				"too-intricate",
 				"nova-busy",

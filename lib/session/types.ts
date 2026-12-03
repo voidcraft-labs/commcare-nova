@@ -97,7 +97,13 @@ export type SidebarState = { open: boolean; stashed: boolean | undefined };
  * blank link and must never auto-select; one and many cases use the same
  * ordered collection. It is cleared on every preview-mode toggle.
  */
+export interface PreviewAndroidLookupReceipt {
+	readonly moduleUuid: Uuid;
+	readonly receipt: Uuid;
+}
+
 export interface PreviewCaseChoice {
+	readonly androidLookup?: PreviewAndroidLookupReceipt;
 	readonly caseId: string;
 	/** The type of the selected row in a menu that offers more than one kind of record. */
 	readonly caseType?: string;
@@ -124,6 +130,8 @@ export interface PreviewEntryChoice extends PreviewCaseChoice {
 }
 
 export interface PreviewCaseTarget {
+	recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	recordSelectionCount?: number;
 	entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	opening?: import("@/lib/preview/engine/formOpeningSnapshot").FormOpeningState;
 	entryChoices?: readonly PreviewEntryChoice[];
@@ -371,6 +379,11 @@ export interface PreviewSelectedCase {
  * not change the selection's owner.
  */
 export interface PreviewMenuCaseSelection {
+	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	readonly recordSelectionCount?: number;
+	/** The menu that supplied a physical selection before the frame's first
+	 * command, when another menu consumes that same datum. */
+	readonly firstMenuSupplier?: Uuid;
 	caseType: string;
 	cases: readonly (PreviewCaseChoice & {
 		/** Flattened selected-row values for case-scoped form visibility. */

@@ -99,7 +99,7 @@ import {
 	servedExport,
 } from "../../reading/__tests__/novaReading";
 import { acceptReading } from "../../reading/acceptance";
-import { narrowDeclarationsByMedia } from "../../reading/projectData/media";
+import { readingDeclarations } from "../../reading/projectData/declarations";
 import { readBackDifferences } from "../../reading/readBack";
 import {
 	alignedFromSource,
@@ -494,17 +494,14 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 	/** Acceptance of the reading now, as a review asks it, the files playing on `playsOn`. */
 	function accepted(
 		read: HqChangeReadings,
-		playsOn: Parameters<typeof narrowDeclarationsByMedia>[1] = [
+		playsOn: Parameters<typeof readingDeclarations>[1] = [
 			"web-apps",
 			"android",
 		],
 	) {
 		if (read.now.kind !== "read")
 			throw new Error("The reading now is an account.");
-		const choices = narrowDeclarationsByMedia(
-			read.now.draft.declaration,
-			playsOn,
-		);
+		const choices = readingDeclarations(read.now.draft, playsOn);
 		if (choices.kind !== "choices") throw new Error("No choice plays.");
 		return acceptReading({
 			...acceptanceInput(read.inputs.now, read.now),
@@ -546,6 +543,133 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			}),
 		).toEqual({ kind: "nothing", publishChanges: [] });
 	});
+
+	it("brings a later HQ edit into a Web Apps date-and-time split admitted with Project data", async () => {
+		const source = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "datetime",
+									id: "seen_at",
+									label: proseText("Seen at"),
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const baseInput = await readBackInput(source, servedExport(source));
+		const edited = servedExport(source);
+		const changed = menuNamed("Home visits")(edited.body);
+		const editedInput = await readBackInput(source, {
+			...edited,
+			body: changed,
+		});
+		// The bracketed application resource describes the original control,
+		// including when Nova admitted its two-question split.
+		const nowInput = {
+			...editedInput,
+			modules: editedInput.modules.map((m) =>
+				m.kind !== "aligned"
+					? m
+					: {
+							...m,
+							forms: m.forms.map((form) => ({
+								...form,
+								questions: [
+									{
+										path: "/data/seen_at",
+										tag: "input",
+										type: "DateTime",
+										repeat: null,
+										group: null,
+										isGroup: false,
+										required: false,
+										relevant: null,
+										constraint: null,
+										calculate: null,
+										setvalue: null,
+										labelTranslations: { en: "Seen at" },
+										options: null,
+									},
+								],
+							})),
+						},
+			),
+		};
+		const base = readHqApp(baseInput);
+		const now = readHqApp(nowInput);
+		if (base.kind !== "read" || now.kind !== "read")
+			throw new Error("Expected a clean date-and-time reading.");
+		const choices = readingDeclarations(base.draft, ["web-apps"]);
+		if (choices.kind !== "choices")
+			throw new Error("Missing Web Apps date-and-time split.");
+		const split = choices.choices[choices.proposed];
+		expect(split.split).toBe(true);
+		const ref = committed(base.draft.doc, split.mutations);
+		const read = {
+			base,
+			now,
+			inputs: { base: baseInput, now: nowInput },
+			baseMediaClaims: [],
+		};
+		const plan = planHqChanges({
+			baseMediaFiles: [],
+			reference: reference(ref),
+			now: ref,
+			readings: read,
+			accepted: accepted(read, ["web-apps"]),
+		});
+		expect(
+			plan.kind === "changes"
+				? plan.target.modules[ref.moduleOrder[0]]?.name
+				: plan,
+		).toEqual("Home visits");
+		if (plan.kind === "changes") {
+			expect(plan.target.appSettings.runsOnlyOn).toBe("web-apps");
+			expect(plan.target.fields).toEqual(ref.fields);
+		}
+	});
+
+	it.each([false, true])(
+		"preserves the head's current platform when accepting an HQ edit (other Nova edits: %s)",
+		async (localEdit) => {
+			const { ref, read } = await readings(menuNamed("Outreach"));
+			const platform =
+				ref.appSettings.runsOnlyOn === "android" ? "web-apps" : "android";
+			const head = committed(ref, [
+				{ kind: "setAppSettings", settings: { runsOnlyOn: platform } },
+				...(localEdit
+					? [{ kind: "setAppName" as const, name: "Unpublished title" }]
+					: []),
+			]);
+			const plan = planHqChanges({
+				baseMediaFiles: [],
+				reference: reference(ref),
+				now: head,
+				readings: read,
+				accepted: accepted(read, [platform]),
+			});
+			expect(
+				plan.kind === "changes"
+					? plan.target.modules[ref.moduleOrder[0]]?.name
+					: plan,
+			).toEqual("Outreach");
+			if (plan.kind === "changes") {
+				expect(plan.target.appSettings.runsOnlyOn).toBe(platform);
+				expect(committed(head, plan.batch).appSettings.runsOnlyOn).toBe(
+					platform,
+				);
+			}
+		},
+	);
 
 	it("answers the change, and what the next publish changes beside it", async () => {
 		const { ref, read } = await readings(menuNamed("Clients"));

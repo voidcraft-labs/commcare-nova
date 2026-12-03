@@ -24,9 +24,9 @@ import {
 	walkFormFieldUuids,
 } from "@/lib/doc/mutations/helpers";
 import {
+	choiceSourceExpressions,
 	HELD_FIELD_KEYS,
 	type HeldFieldKey,
-	optionsSourceFilter,
 } from "@/lib/domain/fields";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { asUuid, type BlueprintDoc, type Mutation, type Uuid } from "./types";
@@ -83,12 +83,12 @@ export function duplicateFieldMutations(
 	for (const { field } of cloned) {
 		if (field.kind !== "single_select" && field.kind !== "multi_select")
 			continue;
-		const filter = optionsSourceFilter(field.optionsSource);
-		if (filter === undefined) continue;
-		walkExpressionTerms(filter, (term) => {
-			if (term.kind === "field")
-				term.uuid = clonedIds.get(term.uuid) ?? term.uuid;
-		});
+		for (const expression of choiceSourceExpressions(field.optionsSource)) {
+			walkExpressionTerms(expression, (term) => {
+				if (term.kind === "field")
+					term.uuid = clonedIds.get(term.uuid) ?? term.uuid;
+			});
+		}
 	}
 
 	// A duplicate stands beside its source on screen, and each copied answer

@@ -59,7 +59,14 @@ function heldMenuOf(
 }
 
 function menuOf(held: PreviewEntryHeldMenu): PreviewHeldCaseListMenu {
-	return { moduleUuid: held.moduleUuid, cases: held.cases };
+	return {
+		moduleUuid: held.moduleUuid,
+		cases: held.cases,
+		...(held.recordSelection && { recordSelection: held.recordSelection }),
+		...(held.recordSelectionCount !== undefined && {
+			recordSelectionCount: held.recordSelectionCount,
+		}),
+	};
 }
 
 /** The held menu a history entry shows in the session `records` belong to,
@@ -283,6 +290,9 @@ function sameHeldMenu(
 ): boolean {
 	return (
 		a.moduleUuid === b.moduleUuid &&
+		a.recordSelection?.id === b.recordSelection?.id &&
+		a.recordSelection?.revision === b.recordSelection?.revision &&
+		a.recordSelectionCount === b.recordSelectionCount &&
 		a.cases.length === b.cases.length &&
 		a.cases.every((choice, i) => choice.caseId === b.cases[i]?.caseId)
 	);

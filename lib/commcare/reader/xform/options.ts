@@ -3,6 +3,7 @@ import {
 	bindLookupRead,
 	lookupReadNames,
 	lookupReadPath,
+	recognizedChoiceRef,
 } from "../../lookup/readPath";
 /**
  * A select's choices: its inline `item`s, or one `itemset` over a lookup table (ordered by
@@ -14,17 +15,23 @@ import {
 
 import type { Element } from "domhandler";
 import { isTag } from "domhandler";
+import type { Expression } from "@/lib/domain/expression/types";
 import {
 	type AvailableCasesOptionsSource,
 	availableCasePropertyMatchSchema,
 	availableCasesOptionsSourceSchema,
+	caseOptionsSourceSchema,
 } from "@/lib/domain/fields";
 import { instanceScanRead } from "@/lib/domain/hqInstanceRead";
 import { questionChoiceReadIssue } from "@/lib/domain/lookupRead";
 import { selectOptionValueProblemAmong } from "@/lib/domain/selectOptionValue";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import { elementNamespace, splitName, XFORMS_NS } from "../../xmlNamespaces";
-import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
+import {
+	type FormSyntax,
+	literalInstanceId,
+	rootInstance,
+} from "../../xpath/formSyntax";
 import { instanceForRead } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
 import { casePropertyStep } from "../../xpath/wire/rowScope";
@@ -37,6 +44,7 @@ import type { ControlNode } from "./body";
 import { X } from "./claims";
 import { sameTree } from "./generated";
 import type { DraftField } from "./index";
+import { type DataTree, readNodePath, resolveContextPath } from "./model";
 import type { ParsedXForm } from "./parse";
 
 /** A select's case choices as the form stage proposes them, decided once the filter is bound. */
@@ -62,12 +70,15 @@ export interface CaseChoicesProposal {
 export interface ReadChoicesInput {
 	readonly control: ControlNode;
 	readonly field: DraftField;
+	readonly tree: DataTree;
+	readonly conflictsWithBodyRepeat: (path: readonly string[]) => boolean;
 	readonly parsed: ParsedXForm;
 	readonly cursor: XmlCursor;
 	readonly accounting: Accounting;
 	readonly place: HqPlace;
 	readonly lookup: ReaderLookupCatalog;
 	readonly instanceSources: ReadonlyMap<string, string>;
+	readonly scannedInstances: ReadonlySet<string>;
 	/** Appends a table the catalog does not hold, handed to project data. */
 	readonly unreadTable: (table: UnreadTable) => void;
 	/** Notes an instance a choice list's itemset reads, whose declaration the
@@ -278,18 +289,26 @@ function constantLookupPosition(syntax: FormSyntax): number | undefined {
 	}
 }
 
-/** Core truncates a finite numeric predicate and saturates to a Java int
- * before comparing it with the one-based row counter of a declared fixture. */
+/** Keep the compact lookup filter for comparisons and for the established
+ * fixture ordinal spelling. A calculated predicate runs in the full form
+ * context: Core decides between an ordinal and a boolean on each row. */
 function lookupPredicateText(
 	nodeset: string,
 	predicate: FormSyntax,
 	declared: boolean,
-): string {
-	const text = nodeset.slice(predicate.from, predicate.to);
-	if (!declared) return text;
+): string | undefined {
 	const value = constantLookupPosition(predicate);
-	if (value === undefined || !Number.isFinite(value) || value < 0) return text;
-	return `position() = ${Math.min(Math.trunc(value), 2_147_483_647)}`;
+	if (declared && value !== undefined && Number.isFinite(value) && value >= 0) {
+		return `position() = ${Math.min(Math.trunc(value), 2_147_483_647)}`;
+	}
+	const node = ungroupSyntax(predicate);
+	if (
+		node.kind === "binary" &&
+		["=", "!=", "<", "<=", ">", ">=", "and", "or"].includes(node.op)
+	) {
+		return nodeset.slice(predicate.from, predicate.to);
+	}
+	return undefined;
 }
 
 /** A ref that is one name step: the column's or the property's name. */
@@ -323,7 +342,7 @@ function readItemset(
 	select: "select1" | "select",
 	itemset: Element,
 ): CaseChoicesProposal | undefined {
-	const { parsed, cursor, place, field } = input;
+	const { control, parsed, cursor, place, field } = input;
 	const label = xformsChildren(itemset, parsed, "label")[0];
 	const value = xformsChildren(itemset, parsed, "value")[0];
 	const copy = xformsChildren(itemset, parsed, "copy")[0];
@@ -374,18 +393,118 @@ function readItemset(
 	const labelRef = plain(label, "ref") ?? "";
 	const valueRef = value === undefined ? "" : (plain(value, "ref") ?? "");
 	const sortRef = sort === undefined ? undefined : (plain(sort, "ref") ?? "");
-	if (chain === undefined || value === undefined) return other();
+	const id = read.ok && read.node ? rootInstance(read.node) : undefined;
+	if (value === undefined) return other();
 
 	// A lookup table: instance(id)/<tag>_list/<tag>, with at most one predicate.
-	const tag = chain.steps[1];
-	const bound = instanceForRead(chain.id, input.instanceSources);
+	const tag = chain?.steps[1];
+	const bound =
+		id === undefined ? undefined : instanceForRead(id, input.instanceSources);
+	const readQuery = () => {
+		if (
+			id !== undefined &&
+			!input.instanceSources.has(id) &&
+			!input.scannedInstances.has(id) &&
+			!parsed.instances.some((instance) => instance.id === id)
+		) {
+			cursor.refuseSubtreeAt(
+				itemset,
+				{ element: itemset, attribute: "nodeset" },
+				X.undeclaredChoiceInstance[select],
+				place,
+				{ name: id },
+			);
+			return undefined;
+		}
+		if (id === undefined && read.ok && read.node && control.node) {
+			const root = control.node.rootName;
+			const ref = readNodePath(nodeset, input.tree, control.node, "pass");
+			const path =
+				ref.kind === "node" && !ref.attribute
+					? ref.node.path
+					: ref.kind === "root" && !ref.attribute
+						? []
+						: resolveContextPath(read.node, control.node.path, root);
+			if (
+				read.node.kind === "root" ||
+				(path && input.conflictsWithBodyRepeat([root, ...path]))
+			) {
+				cursor.refuseSubtreeAt(
+					itemset,
+					{ element: itemset, attribute: "nodeset" },
+					X.itemsetImplicitRepeat[select],
+					place,
+				);
+				return undefined;
+			}
+		}
+		let rows: Expression;
+		if (
+			bound?.kind === "native" &&
+			bound.id === "casedb" &&
+			chain?.steps.length === 2 &&
+			chain.steps[0] === "casedb" &&
+			chain.steps[1] === "case"
+		) {
+			rows = { kind: "cases", source: "casedb", where: [] };
+		} else if (bound?.kind === "table") {
+			const table = input.lookup.table(bound.tag);
+			if (!table) {
+				cursor.handOffSubtree(itemset, "lookup-table-read", bound.tag);
+				input.unreadTable({ tag: bound.tag, place });
+				return undefined;
+			}
+			rows = { kind: "table-rows", tableId: table.tableId, where: [] };
+		} else if (bound?.kind === "native" && bound.id === "locations") {
+			rows = { kind: "locations", where: [] };
+		} else if (bound?.kind === "native" && bound.id === "groups") {
+			rows = { kind: "worker-groups", where: [] };
+		} else {
+			// A provisional session leaf. Binding the actual source resolves its
+			// supplier against the complete form and deployment identities.
+			rows = {
+				kind: "term",
+				term: { kind: "session-context", field: "userid" },
+			};
+		}
+		// Stage the row source before binding the projections. All three required
+		// members need a path while the next stage builds the provisional form.
+		field.field.optionsSource = {
+			kind: "query",
+			rows,
+			rowLabel: rows,
+			rowValue: rows,
+		};
+		const parts = [
+			["choice_rows", itemset, "nodeset", nodeset, "rows"],
+			["choice_row_label", label, "ref", labelRef, "label"],
+			["choice_row_value", value, "ref", valueRef, "value"],
+			...(sort === undefined
+				? []
+				: ([["choice_row_sort", sort, "ref", sortRef ?? "", "sort"]] as const)),
+		] as const;
+		const claim = X.queriedChoices[select];
+		for (const [slot, element, attribute, text, child] of parts) {
+			cursor.take({ element }, claim[child]).value;
+			field.expressions.push({
+				slot,
+				at: { element, attribute },
+				text,
+				key: `xform:${select}/itemset${child === "rows" ? "" : `/${child}`}@${attribute}`,
+				mode: { target: "xform", constraint: false },
+			});
+		}
+		return undefined;
+	};
+
 	if (
+		id !== undefined &&
+		chain !== undefined &&
 		tag !== undefined &&
 		bound?.kind === "table" &&
 		bound.tag === tag &&
 		chain.steps.length === 2 &&
-		chain.steps[0] === `${tag}_list` &&
-		chain.predicates.length <= 1
+		chain.steps[0] === `${tag}_list`
 	) {
 		const table = input.lookup.table(tag);
 		if (table === undefined) {
@@ -412,6 +531,12 @@ function readItemset(
 			valueName === undefined ||
 			(sort !== undefined && sortName === undefined)
 		) {
+			if (
+				[labelRef, valueRef, ...(sortRef ? [sortRef] : [])].every((ref) =>
+					recognizedChoiceRef(ref, table),
+				)
+			)
+				return readQuery();
 			cursor.refuseSubtreeAt(
 				itemset,
 				labelName === undefined
@@ -474,9 +599,10 @@ function readItemset(
 			);
 			return undefined;
 		}
+		if (chain.predicates.length > 1) return readQuery();
 		const predicate = chain.predicates[0];
 		if (predicate !== undefined && positionOfNumber(predicate)) {
-			input.carrierRead(chain.id);
+			input.carrierRead(id);
 			cursor.refuseSubtreeAt(
 				itemset,
 				{ element: itemset, attribute: "nodeset" },
@@ -485,6 +611,17 @@ function readItemset(
 			);
 			return undefined;
 		}
+		const filter =
+			predicate &&
+			lookupPredicateText(
+				nodeset,
+				predicate,
+				parsed.instances.some(
+					({ id: name, src }) =>
+						name === id && src === `jr://fixture/item-list:${tag}`,
+				),
+			);
+		if (predicate && filter === undefined) return readQuery();
 		const labelSites =
 			typeof labelColumn === "string" ? X.lookupRefs : X.richLookupRefs;
 		const valueSites =
@@ -492,62 +629,61 @@ function readItemset(
 		const sites = X.lookupItemset;
 		const refs = X.lookupRefs;
 		const one = select === "select1";
-		cursor.take({ element: itemset }, one ? sites.select1 : sites.select).value;
-		// The table the itemset reads, at the read, through Nova's typed carrier.
-		input.accounting.claimEntry(
-			{ element: itemset, attribute: "nodeset" },
-			TYPED_CARRIER,
-			"instance-scheme:item-list",
-			place,
-		);
-		input.carrierRead(chain.id);
-		if (predicate === undefined)
-			cursor.take(
-				{ element: itemset, attribute: "nodeset" },
-				one ? sites.select1Nodeset : sites.selectNodeset,
-			).value;
-		else
+		input.carrierRead(id);
+		if (filter !== undefined)
 			field.expressions.push({
 				slot: "lookup_options_source",
-				text: lookupPredicateText(
-					nodeset,
-					predicate,
-					parsed.instances.some(
-						({ id, src }) =>
-							id === chain.id && src === `jr://fixture/item-list:${tag}`,
-					),
-				),
+				text: filter,
 				at: { element: itemset, attribute: "nodeset" },
 				key: one
 					? "xform:select1/itemset@nodeset"
 					: "xform:select/itemset@nodeset",
 				mode: { target: "xform", constraint: false },
 			});
-		for (const [element, siteElement, siteRef] of [
-			[
-				label,
-				one ? refs.select1Label : refs.selectLabel,
-				one ? labelSites.select1LabelRef : labelSites.selectLabelRef,
-			],
-			[
-				value,
-				one ? refs.select1Value : refs.selectValue,
-				one ? valueSites.select1ValueRef : valueSites.selectValueRef,
-			],
-		] as const) {
-			cursor.take({ element }, siteElement).value;
-			cursor.take({ element, attribute: "ref" }, siteRef).value;
-		}
-		if (sort !== undefined) {
-			cursor.take(
-				{ element: sort },
-				one ? X.itemsetSort.select1 : X.itemsetSort.select,
-			).value;
-			cursor.take(
-				{ element: sort, attribute: "ref" },
-				one ? X.itemsetSort.select1Ref : X.itemsetSort.selectRef,
-			).value;
-		}
+		const claimCompact = () => {
+			cursor.take({ element: itemset }, one ? sites.select1 : sites.select)
+				.value;
+			// The table the itemset reads, at the read, through Nova's typed carrier.
+			input.accounting.claimEntry(
+				{ element: itemset, attribute: "nodeset" },
+				TYPED_CARRIER,
+				"instance-scheme:item-list",
+				place,
+			);
+			if (filter === undefined)
+				cursor.take(
+					{ element: itemset, attribute: "nodeset" },
+					one ? sites.select1Nodeset : sites.selectNodeset,
+				).value;
+
+			for (const [element, siteElement, siteRef] of [
+				[
+					label,
+					one ? refs.select1Label : refs.selectLabel,
+					one ? labelSites.select1LabelRef : labelSites.selectLabelRef,
+				],
+				[
+					value,
+					one ? refs.select1Value : refs.selectValue,
+					one ? valueSites.select1ValueRef : valueSites.selectValueRef,
+				],
+			] as const) {
+				cursor.take({ element }, siteElement).value;
+				cursor.take({ element, attribute: "ref" }, siteRef).value;
+			}
+			if (sort !== undefined) {
+				cursor.take(
+					{ element: sort },
+					one ? X.itemsetSort.select1 : X.itemsetSort.select,
+				).value;
+				cursor.take(
+					{ element: sort, attribute: "ref" },
+					one ? X.itemsetSort.select1Ref : X.itemsetSort.selectRef,
+				).value;
+			}
+		};
+		if (filter === undefined) claimCompact();
+		else field.filteredChoices = { claimCompact, useQuery: readQuery };
 		field.field.optionsSource = {
 			kind: "lookup",
 			tableId: table.tableId,
@@ -560,6 +696,7 @@ function readItemset(
 
 	// The worker's cases, in the shape Nova writes (`caseOptions.ts::caseOptionsNodeset`).
 	if (
+		chain !== undefined &&
 		runtime.ok &&
 		bound?.kind === "native" &&
 		bound.id === "casedb" &&
@@ -576,23 +713,24 @@ function readItemset(
 				: (singleName(sortRef) ?? singleAttribute(sortRef));
 		if (
 			labelProperty === undefined ||
+			!matchesCaseChoiceProperty(labelRef, labelProperty) ||
 			(sortRef !== undefined &&
 				(sortProperty === undefined ||
 					!matchesCaseChoiceProperty(sortRef, sortProperty)))
 		)
-			return other();
+			return readQuery();
 		const available = availableCaseFilters(chain.predicates);
 		if (
 			available !== undefined &&
 			sameTree(nodeset, availableCasesNodeset(available))
 		) {
-			if (select !== "select1") return other();
+			if (select !== "select1") return readQuery();
 			const source = availableCasesOptionsSourceSchema.safeParse({
 				...available,
 				...(labelProperty !== "case_name" && { labelProperty }),
 				...(sortProperty !== undefined && { sortProperty }),
 			});
-			if (!source.success) return other();
+			if (!source.success) return readQuery();
 			field.field.optionsSource = source.data;
 			return {
 				itemset,
@@ -608,8 +746,20 @@ function readItemset(
 		}
 		const first = chain.predicates[0];
 		const caseType = first && caseTypeTest(first);
-		if (caseType === undefined) return other();
+		if (caseType === undefined) return readQuery();
+		const compact = caseOptionsSourceSchema.safeParse({
+			kind: "cases",
+			caseType,
+			labelProperty,
+			...(sortProperty !== undefined && { sortProperty }),
+		});
+		if (!compact.success) return readQuery();
 		const filter = chain.predicates[1];
+		if (
+			filter !== undefined &&
+			lookupPredicateText(nodeset, filter, false) === undefined
+		)
+			return readQuery();
 		if (filter !== undefined)
 			field.expressions.push({
 				slot: "lookup_options_source",
@@ -621,12 +771,8 @@ function readItemset(
 						: "xform:select/itemset@nodeset",
 				mode: { target: "xform", constraint: false },
 			});
-		field.field.optionsSource = {
-			kind: "cases",
-			caseType,
-			labelProperty,
-			...(sortProperty !== undefined && { sortProperty }),
-		};
+		if (filter !== undefined) field.filteredChoices = { useQuery: readQuery };
+		field.field.optionsSource = compact.data;
 		return {
 			itemset,
 			label,
@@ -639,7 +785,7 @@ function readItemset(
 			filtered: filter !== undefined,
 		};
 	}
-	return other();
+	return readQuery();
 }
 
 function availableCaseTextEquality(predicate: FormSyntax) {

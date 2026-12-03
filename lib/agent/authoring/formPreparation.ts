@@ -44,6 +44,7 @@ import { rowTimingSchema } from "@/lib/domain/queryRepeatPlacement";
 import {
 	expressionSlotKey,
 	expressionSlotValue,
+	FIELD_REFERENCE_SLOTS,
 	FORM_REFERENCE_SLOTS,
 } from "@/lib/domain/referenceSlots";
 import { catalogFieldDefaults } from "../contentProcessing";
@@ -119,6 +120,7 @@ function choices(
 		};
 	if (source.kind === "cases")
 		return { kind: "cases", caseType: z.string().parse(source.caseType) };
+	if (source.kind === "query") return { kind: "query" };
 	if (source.kind === "available-cases") return { kind: "available-cases" };
 	if (source.kind === "lookup")
 		return {
@@ -126,7 +128,7 @@ function choices(
 			tableId: lookupTableIdSchema.parse(source.tableId),
 		};
 	throw new AuthoringInputError(
-		"Choose an inline, case, all available cases, or table choice source.",
+		"Choose inline choices, a data table, cases or a query over worker data.",
 	);
 }
 
@@ -203,6 +205,13 @@ function fieldSlot(
 	path: AuthoringPath,
 	field: Input,
 ): FieldExpressionSlotRef | undefined {
+	if (path[0] === "optionsSource") {
+		const slot = FIELD_REFERENCE_SLOTS.find(
+			(entry) => entry.path === path.join("."),
+		);
+		if (slot?.kind === "expression" && slot.slot !== "android_app_input")
+			return { entity: "field", uuid, slot: slot.slot };
+	}
 	if (
 		path[0] === "androidApp" &&
 		path[1] === "send" &&
@@ -658,6 +667,12 @@ export function prepareFormAuthoring(args: {
 	}
 
 	function slotAt(path: AuthoringPath): FormSlot | undefined {
+		if (toolName === "setFieldOptionsSource" && path[0] === "source")
+			return fieldSlot(
+				uuidSchema.parse(input.fieldUuid),
+				["optionsSource", ...path.slice(1)],
+				input,
+			);
 		if (
 			toolName === "editFormEntry" &&
 			path[0] === "edit" &&

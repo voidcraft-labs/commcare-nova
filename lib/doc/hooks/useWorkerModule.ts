@@ -19,7 +19,11 @@ function sameWorkerModule(a: unknown, b: unknown): boolean {
  * included, and a screen that adjusts its own state during render to what
  * the module holds sees it change only when the module does.
  */
-export function useWorkerModule(language: LanguageTag, uuid: Uuid | undefined) {
+export function useWorkerModule(
+	language: LanguageTag,
+	uuid: Uuid | undefined,
+	profileUuid?: Uuid,
+) {
 	const select = useCallback(
 		(doc: BlueprintDocState) =>
 			uuid === undefined
@@ -28,8 +32,9 @@ export function useWorkerModule(language: LanguageTag, uuid: Uuid | undefined) {
 						doc,
 						resolveAppLanguage(doc.localization, language),
 						uuid,
+						profileUuid,
 					),
-		[language, uuid],
+		[language, uuid, profileUuid],
 	);
 	return useBlueprintDocEq(select, sameWorkerModule);
 }

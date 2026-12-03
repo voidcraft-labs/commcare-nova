@@ -69,6 +69,12 @@ import {
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
+import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
+import {
+	findDataElement,
+	findModelElement,
+	parseXForm,
+} from "@/lib/commcare/xform/domSplice";
 import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
 import {
 	hydratePersistedBlueprint,
@@ -1294,32 +1300,30 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 
 	/**
 	 * One read of the app as a review makes it: the resource, the source and the
-	 * counter, and where the source changed, the table list and the rows.
+	 * counter, and the referenced table list and rows, which HQ can change separately.
 	 */
 	function serveRead(
 		peer: MockAgent,
 		source: RetainedHqAnswer,
 		options: {
-			readonly tables: boolean;
 			readonly times?: number;
 			readonly version?: number;
-		},
+		} = {},
 	) {
 		const times = options.times ?? 1;
 		const resource = fixtureResource(source, { version: options.version });
 		serveAnswer(peer, FIXTURE_PATHS.application, resource, times);
 		serveAnswer(peer, FIXTURE_PATHS.source, source, times);
 		serveAnswer(peer, FIXTURE_PATHS.version, counterOf(resource), times);
-		if (options.tables) serveFixtureTables(peer, times);
+		serveFixtureTables(peer, times);
 	}
 
 	function review(
 		scope: ReturnType<typeof scopeOf>,
 		source: RetainedHqAnswer,
-		tables = true,
 	): Promise<HqChangesReview> {
 		return withHttpPeer(async (peer) => {
-			serveRead(peer, source, { tables });
+			serveRead(peer, source);
 			return reviewHqChanges(scope, KEY_TARGET, { onEvent: () => {} });
 		});
 	}
@@ -1370,7 +1374,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const before = await e2eBaseline();
 		const accept = (actor: typeof owner) =>
 			withHttpPeer(async (peer) => {
-				serveRead(peer, renamed(), { tables: true });
+				serveRead(peer, renamed());
 				return bringInHqChanges(
 					actor,
 					KEY_TARGET,
@@ -1401,7 +1405,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		expect(listed.renamedInNova).toEqual([]);
 
 		const outcome = await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true });
+			serveRead(peer, renamed());
 			return bringInHqChanges(
 				scope,
 				KEY_TARGET,
@@ -1431,7 +1435,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			observed_by: MEMBER,
 		});
 
-		const again = await review(scope, renamed(), false);
+		const again = await review(scope, renamed());
 		expect(again).toMatchObject({ kind: "nothing", reason: "unchanged" });
 	});
 
@@ -1501,7 +1505,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		};
 		await expect(
 			withHttpPeer(async (peer) => {
-				serveRead(peer, remote, { tables: true });
+				serveRead(peer, remote);
 				return bringIn(caller, listed);
 			}),
 		).rejects.toThrow("Installation grant revoked");
@@ -1571,7 +1575,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		// Undo restores A; an offer for the former, removed revision cannot accept B.
 		await mutate(false);
 		const stale = await withHttpPeer(async (peer) => {
-			serveRead(peer, remote, { tables: true });
+			serveRead(peer, remote);
 			return bringIn(scope, offered);
 		});
 		expect(stale.kind).toBe("changed");
@@ -1582,7 +1586,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const fresh = changesOf(await review(scope, remote));
 		expect(
 			await withHttpPeer(async (peer) => {
-				serveRead(peer, remote, { tables: true });
+				serveRead(peer, remote);
 				return bringIn(scope, fresh);
 			}),
 		).toMatchObject({ kind: "recorded" });
@@ -1607,7 +1611,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const changed = namedInstallation("Home visits", "worker-after");
 		const listed = changesOf(await review(scope, changed));
 		const resaved = await withHttpPeer(async (peer) => {
-			serveRead(peer, changed, { tables: true, version: 123 });
+			serveRead(peer, changed, { version: 123 });
 			return bringIn(scope, listed);
 		});
 		expect(resaved.kind).toBe("changed");
@@ -1615,7 +1619,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			(await readTargetIdentity(scope, KEY_TARGET)).installationProfiles,
 		).toEqual([original]);
 		const taken = await withHttpPeer(async (peer) => {
-			serveRead(peer, changed, { tables: true });
+			serveRead(peer, changed);
 			return bringIn(scope, listed);
 		});
 		expect(taken.kind).toBe("brought-in");
@@ -1643,7 +1647,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 				practice_mobile_worker_id: "worker-after",
 			},
 		});
-		expect(await review(scope, changed, false)).toMatchObject({
+		expect(await review(scope, changed)).toMatchObject({
 			kind: "nothing",
 			reason: "unchanged",
 		});
@@ -1656,7 +1660,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		expect(workerReview.hqChanges.join(" ")).toContain("worker-after");
 		expect(workerReview.hqChanges.join(" ")).toContain("worker-successor");
 		const recorded = await withHttpPeer(async (peer) => {
-			serveRead(peer, reassigned, { tables: true });
+			serveRead(peer, reassigned);
 			return bringIn(scope, {
 				readingId: workerReview.readingId ?? "",
 				reviewDigest: workerReview.reviewDigest ?? "",
@@ -1702,7 +1706,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		);
 		expect(peerReview.reviewDigest).not.toBe(listed.reviewDigest);
 		const stale = await withHttpPeer(async (peer) => {
-			serveRead(peer, different, { tables: true });
+			serveRead(peer, different);
 			return bringIn(scope, listed);
 		});
 		expect(stale.kind).toBe("changed");
@@ -1714,7 +1718,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		expect(fresh.hqChanges.join(" ")).toContain("second-practice-worker");
 		expect(
 			await withHttpPeer(async (peer) => {
-				serveRead(peer, different, { tables: true });
+				serveRead(peer, different);
 				return bringIn(scope, fresh);
 			}),
 		).toMatchObject({ kind: "brought-in" });
@@ -1748,14 +1752,14 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const listed = changesOf(await review(scope, changed));
 		expect(
 			await withHttpPeer(async (peer) => {
-				serveRead(peer, changed, { tables: true });
+				serveRead(peer, changed);
 				return bringIn(scope, listed);
 			}),
 		).toMatchObject({ kind: "brought-in" });
 		expect(
 			(await readTargetIdentity(scope, KEY_TARGET)).installationProfiles,
 		).toMatchObject([{ key: "visits" }]);
-		expect(await review(scope, changed, false)).toMatchObject({
+		expect(await review(scope, changed)).toMatchObject({
 			kind: "nothing",
 			reason: "unchanged",
 		});
@@ -1792,7 +1796,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		);
 
 		const outcome = await withHttpPeer(async (peer) => {
-			serveRead(peer, reidentified, { tables: true });
+			serveRead(peer, reidentified);
 			return bringInHqChanges(
 				scope,
 				KEY_TARGET,
@@ -1812,7 +1816,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		expect(after.entities.filter((row) => row.entityKind === "module")).toEqual(
 			before.entities.filter((row) => row.entityKind === "module"),
 		);
-		expect(await review(scope, reidentified, false)).toMatchObject({
+		expect(await review(scope, reidentified)).toMatchObject({
 			kind: "nothing",
 			reason: "unchanged",
 		});
@@ -1918,7 +1922,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			const outside = assignment === "joined" ? other : ICON;
 			const read = <T>(source: RetainedHqAnswer, action: () => Promise<T>) =>
 				withHttpPeer(async (peer) => {
-					serveRead(peer, source, { tables: true });
+					serveRead(peer, source);
 					serveImage(peer, outside, 1);
 					return action();
 				});
@@ -1967,7 +1971,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			if (recorded.kind !== "recorded")
 				throw new Error(JSON.stringify(recorded));
 			expect(await head(scope.appId)).toEqual(before);
-			expect(await review(scope, swapped, false)).toMatchObject({
+			expect(await review(scope, swapped)).toMatchObject({
 				kind: "nothing",
 				reason: "unchanged",
 			});
@@ -2032,7 +2036,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			const listed =
 				change === "newly-resolved"
 					? await withHttpPeer(async (peer) => {
-							serveRead(peer, source, { tables: true });
+							serveRead(peer, source);
 							serveImage(peer, ICON, 1);
 							return reviewHqChanges(scope, KEY_TARGET, { onEvent: () => {} });
 						})
@@ -2115,7 +2119,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 					: null;
 			try {
 				await withHttpPeer(async (peer) => {
-					serveRead(peer, source, { tables: true, times: refuse ? 2 : 1 });
+					serveRead(peer, source, { times: refuse ? 2 : 1 });
 					if (refuse) serveImage(peer, ICON, 1);
 					const outcome = await bringIn(scope, sent);
 					expect(outcome.kind).toBe(refuse ? "changed" : "brought-in");
@@ -2151,7 +2155,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 				const source = withIcons(fixtureSource(), []);
 				const removal = changesOf(await review(scope, source));
 				await withHttpPeer(async (peer) => {
-					serveRead(peer, source, { tables: true });
+					serveRead(peer, source);
 					expect((await bringIn(scope, removal)).kind).toBe("brought-in");
 				});
 				const loaded = await loadApp(scope.appId);
@@ -2190,7 +2194,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 				otherId = second,
 			) =>
 				withHttpPeer(async (peer) => {
-					serveRead(peer, remote, { tables: true });
+					serveRead(peer, remote);
 					serveImage(peer, first, 1);
 					serveImage(peer, otherId, 1);
 					return action();
@@ -2243,7 +2247,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 				expect(ids).toEqual([olderId]);
 				expect(await mediaPathRows()).toHaveLength(2);
 			}
-			expect(await review(scope, source, false)).toMatchObject({
+			expect(await review(scope, source)).toMatchObject({
 				kind: "nothing",
 				reason: "unchanged",
 			});
@@ -2262,13 +2266,13 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			);
 			const listed = changesOf(
 				await withHttpPeer(async (peer) => {
-					serveRead(peer, source, { tables: true });
+					serveRead(peer, source);
 					serveImage(peer, SAME, 1);
 					return reviewHqChanges(scope, KEY_TARGET, { onEvent: () => {} });
 				}),
 			);
 			const outcome = await withHttpPeer(async (peer) => {
-				serveRead(peer, source, { tables: true });
+				serveRead(peer, source);
 				serveImage(peer, SAME, 1);
 				return bringIn(scope, listed);
 			});
@@ -2287,7 +2291,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			expect([...collectAssetRefs(doc)]).toEqual([assets[0]?.id]);
 			expect(
 				await withHttpPeer(async (peer) => {
-					serveRead(peer, source, { tables: false });
+					serveRead(peer, source);
 					return reviewHqChanges(scope, KEY_TARGET, { onEvent: () => {} });
 				}),
 			).toMatchObject({ kind: "nothing", reason: "unchanged" });
@@ -2328,7 +2332,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			);
 			const listed = changesOf(
 				await withHttpPeer(async (peer) => {
-					serveRead(peer, source, { tables: true });
+					serveRead(peer, source);
 					/* Read once: settling the path by content keeps the bytes the
 					 * reading then judges. */
 					serveImage(peer, REPLACED, 1, other);
@@ -2337,7 +2341,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			);
 			vi.mocked(downloadAssetBytes).mockClear();
 			const outcome = await withHttpPeer(async (peer) => {
-				serveRead(peer, source, { tables: true });
+				serveRead(peer, source);
 				serveImage(peer, REPLACED, 1, other);
 				return bringIn(scope, listed);
 			});
@@ -2366,7 +2370,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			expect(files.media_files).toEqual({ [WIRE_PATH]: REPLACED });
 			expect(
 				await withHttpPeer(async (peer) => {
-					serveRead(peer, source, { tables: false });
+					serveRead(peer, source);
 					return reviewHqChanges(scope, KEY_TARGET, { onEvent: () => {} });
 				}),
 			).toMatchObject({ kind: "nothing", reason: "unchanged" });
@@ -2389,7 +2393,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		);
 		const answer = <T>(request: () => Promise<T>) =>
 			withHttpPeer(async (peer) => {
-				serveRead(peer, current, { tables: true });
+				serveRead(peer, current);
 				serveImage(peer, "same-image", 1);
 				return request();
 			});
@@ -2459,7 +2463,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const answer = <T>(request: () => Promise<T>) =>
 			withHttpPeer(async (peer) => {
 				/* Only the file's id moved: settled by content, nothing else is read. */
-				serveRead(peer, current, { tables: false });
+				serveRead(peer, current);
 				peer
 					.get(FIXTURE_HOST)
 					.intercept({ path: FIXTURE_PATHS.media(BIG), method: "GET" })
@@ -2535,7 +2539,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			expect(await peek(scope, source)).toBe("changed");
 
 			const listed = await withHttpPeer(async (peer) => {
-				serveRead(peer, source, { tables: false });
+				serveRead(peer, source);
 				serveGone(peer);
 				return reviewHqChanges(scope, KEY_TARGET, { onEvent: () => {} });
 			});
@@ -2547,7 +2551,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 				throw new Error("The review gave no digest to send.");
 
 			const outcome = await withHttpPeer(async (peer) => {
-				serveRead(peer, source, { tables: false });
+				serveRead(peer, source);
 				serveGone(peer);
 				return bringIn(scope, {
 					readingId: listed.readingId ?? "",
@@ -2559,7 +2563,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			expect(await peek(scope, source)).toBe("unchanged");
 
 			const again = await withHttpPeer(async (peer) => {
-				serveRead(peer, source, { tables: false });
+				serveRead(peer, source);
 				serveGone(peer);
 				return reviewHqChanges(scope, KEY_TARGET, { onEvent: () => {} });
 			});
@@ -2571,7 +2575,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			const source = goneAt((body) => ({ ...body, name: RENAMED }));
 			const listed = changesOf(
 				await withHttpPeer(async (peer) => {
-					serveRead(peer, source, { tables: true });
+					serveRead(peer, source);
 					serveGone(peer);
 					return reviewHqChanges(scope, KEY_TARGET, { onEvent: () => {} });
 				}),
@@ -2579,7 +2583,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			expect(listed.hqChanges).toEqual(["The app's name"]);
 
 			const outcome = await withHttpPeer(async (peer) => {
-				serveRead(peer, source, { tables: true });
+				serveRead(peer, source);
 				serveGone(peer);
 				return bringIn(scope, listed);
 			});
@@ -2638,7 +2642,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const listed = changesOf(await review(scope, renamed()));
 		meetAtCommit(2);
 		const [first, second] = await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 2 });
+			serveRead(peer, renamed(), { times: 2 });
 			return Promise.all([bringIn(scope, listed), bringIn(scope, listed)]);
 		});
 		expect(first).toMatchObject({ kind: "brought-in", seq: before.seq + 1 });
@@ -2655,9 +2659,9 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const theirs = changesOf(await review(other, renamed()));
 		meetAtCommit(2);
 		const outcomes = await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 2 });
+			serveRead(peer, renamed(), { times: 2 });
 			/* The one that lost reads CommCare HQ once more for the review as it stands. */
-			serveRead(peer, renamed(), { tables: false });
+			serveRead(peer, renamed());
 			return Promise.all([bringIn(scope, listed), bringIn(other, theirs)]);
 		});
 		const won = outcomes.filter((outcome) => outcome.kind === "brought-in");
@@ -2679,13 +2683,13 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const scope = await broughtIn();
 		const listed = changesOf(await review(scope, renamed()));
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true });
+			serveRead(peer, renamed());
 			expect(await bringIn(scope, listed)).toMatchObject({
 				kind: "brought-in",
 			});
 		});
 		const retried = await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: false });
+			serveRead(peer, renamed());
 			return bringIn(scope, listed);
 		});
 		expect(retried).toEqual({
@@ -2705,7 +2709,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			await editName(scope.appId, OTHER, "Survey, renamed in Nova");
 		};
 		const outcome = await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 2 });
+			serveRead(peer, renamed(), { times: 2 });
 			return bringIn(scope, listed);
 		});
 		expect(outcome).toMatchObject({
@@ -2748,7 +2752,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			});
 		};
 		const outcome = await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 2 });
+			serveRead(peer, renamed(), { times: 2 });
 			return bringIn(scope, listed);
 		});
 		expect(outcome).toMatchObject({
@@ -2884,7 +2888,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 				});
 			try {
 				const changed = await withHttpPeer(async (peer) => {
-					serveRead(peer, renamed(), { tables: true, times: 2 });
+					serveRead(peer, renamed(), { times: 2 });
 					return bringIn(scope, listed);
 				});
 				expect(changed).toMatchObject({
@@ -2906,7 +2910,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			expect(await hqChangeRows(scope.appId)).toEqual([]);
 			const fresh = await list();
 			const recorded = await withHttpPeer(async (peer) => {
-				serveRead(peer, renamed(), { tables: true });
+				serveRead(peer, renamed());
 				return bringIn(scope, fresh);
 			});
 			expect(recorded.kind).toBe("recorded");
@@ -2931,7 +2935,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		if (listed.kind !== "nothing" || listed.reviewDigest === null)
 			throw new Error("The review gave no digest to send.");
 		const outcome = await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true });
+			serveRead(peer, renamed());
 			return bringIn(scope, {
 				readingId: listed.readingId ?? "",
 				reviewDigest: listed.reviewDigest ?? "",
@@ -2944,7 +2948,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 			origin: "changes",
 			nova_revision: at.seq,
 		});
-		expect(await review(scope, renamed(), false)).toMatchObject({
+		expect(await review(scope, renamed())).toMatchObject({
 			kind: "nothing",
 			reason: "unchanged",
 		});
@@ -3005,7 +3009,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		expect(listed.novaChanges).toEqual([]);
 		const before = await head(scope.appId);
 		const outcome = await withHttpPeer(async (peer) => {
-			serveRead(peer, source, { tables: true });
+			serveRead(peer, source);
 			return bringIn(scope, listed);
 		});
 		expect(outcome).toMatchObject({
@@ -3031,7 +3035,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const errors = vi.spyOn(log, "error");
 		try {
 			const outcome = await withHttpPeer(async (peer) => {
-				serveRead(peer, renamed(), { tables: true });
+				serveRead(peer, renamed());
 				return bringIn(scope, listed);
 			});
 			expect(outcome).toMatchObject({ kind: "brought-in", deployment: null });
@@ -3115,7 +3119,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		expect(listed.novaChanges).toEqual([]);
 		expect(listed.tables).toEqual([]);
 		const outcome = await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true });
+			serveRead(peer, renamed());
 			return bringIn(scope, listed);
 		});
 		expect(outcome).toMatchObject({ kind: "brought-in" });
@@ -3227,7 +3231,7 @@ describe("a bring-in of changes made in CommCare HQ", () => {
 		const scope = await broughtIn();
 		const listed = changesOf(await review(scope, renamed()));
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true });
+			serveRead(peer, renamed());
 			expect(await bringIn(scope, listed)).toMatchObject({
 				kind: "brought-in",
 			});

@@ -1947,6 +1947,38 @@ test("case storage describes several-case writes and commits a worker-admitted d
 	).toBeVisible();
 });
 
+test("a builder saves an answer through the selected record's ordered connections", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}/?scenario=case-write&selection=single`);
+	const chooser = page.getByRole("combobox", { name: /^Saves to:/ });
+	await chooser.click();
+	await page.getByRole("option", { name: /^Save to a linked record/ }).click();
+	await page
+		.getByRole("textbox", { name: "Property name", exact: true })
+		.fill("last_contact");
+	const save = page.getByRole("button", { name: "Save to property" });
+	await expect(save).toBeDisabled();
+	for (const link of ["host", "parent", "host"])
+		await page.getByRole("button", { name: `Add ${link} connection` }).click();
+	await page.getByRole("button", { name: "Remove last connection" }).click();
+	await page.getByRole("button", { name: "Add user connection" }).click();
+	await save.click();
+	await expect(chooser).toHaveAccessibleName(
+		/host, then parent, then user.*host\/parent\/user\/last_contact/,
+	);
+	await chooser.click();
+	await page.getByRole("option", { name: /^Save to a linked record/ }).click();
+	await expect(
+		page.getByRole("textbox", { name: "Property name" }),
+	).toHaveValue("last_contact");
+	await page.getByRole("button", { name: "Remove last connection" }).click();
+	await save.click();
+	await expect(chooser).toHaveAccessibleName(
+		/host, then parent.*host\/parent\/last_contact/,
+	);
+});
+
 test("creating a case property focuses its name and Cancel returns to the chooser", async ({
 	page,
 }) => {

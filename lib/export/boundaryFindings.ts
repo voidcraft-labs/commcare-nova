@@ -25,16 +25,13 @@ import {
 	type PreparedLookupWire,
 } from "@/lib/commcare/lookup/fixtures";
 import { lookupHqCellTextFindings } from "@/lib/commcare/lookup/hqCellText";
-import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import {
 	type LookupTableWireNaming,
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import {
-	lookupRuntimeStringTooLong,
-	lookupRuntimeValueFinding,
-} from "@/lib/commcare/lookup/runtimeStrings";
+import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
+import { lookupRuntimeRowFindings } from "@/lib/commcare/lookup/runtimeStrings";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import {
 	buildLookupWorkbook,
@@ -71,6 +68,10 @@ export interface ExportCarrierFindingsInput {
 	readonly manualLookupInstaller?: boolean;
 	/** One generation of the tables the document reads: definitions and rows. */
 	readonly fixtureData: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: ReadonlyMap<
+		LookupTableId,
+		readonly ValidationError[]
+	>;
 	readonly restoreTableIds?: ReadonlySet<LookupTableId>;
 	readonly assignments?: ReadonlyMap<
 		LookupTableId,
@@ -304,21 +305,15 @@ export function exportCarrierFindings(
 				);
 	const sentDefinitions = mode === "hq-json" ? referenced : mainDefinitions;
 	const carried = referenced.filter(
-		(table) =>
-			(mode !== "hq-upload" || !leftOutIds.has(table.id)) &&
-			!fixtureData.streamedTables?.has(table.id),
+		(table) => !fixtureData.streamedTables?.has(table.id),
 	);
-	const runtimeFindings = carried.flatMap((table) => {
-		const rows = fixtureData.rowsByTable.get(table.id) ?? [];
-		const columns = [...lookupLexicalSlots(table)];
-		return rows.some((row) =>
-			columns.some((column) =>
-				Array.from(column.values(row)).some(lookupRuntimeStringTooLong),
-			),
-		)
-			? [lookupRuntimeValueFinding(table)]
-			: [];
-	});
+	const runtimeFindings = carried.flatMap((table) =>
+		lookupRuntimeRowFindings(
+			table,
+			fixtureData.rowsByTable.get(table.id) ?? [],
+			mode !== "ccz",
+		),
+	);
 
 	const textFindings = [
 		...runtimeFindings,
@@ -420,7 +415,15 @@ export function exportCarrierFindings(
 	});
 	const rowFindings = [
 		...alternatives,
-		...lookupExportFindings(doc, {
+		...lookupExportFindings(doc, mode, {
+			verifiedSources:
+				mode === "hq-upload"
+					? new Map(
+							[...(input.verifiedSources ?? [])].filter(([id]) =>
+								leftOutIds.has(id),
+							),
+						)
+					: undefined,
 			fixtureData: narrowSnapshot(
 				fixtureData,
 				referenced.filter(
@@ -731,6 +734,10 @@ function organizationExportFindings(
 /** The row-bearing generation each mode's lookup verdicts are drawn from. */
 interface LookupRowVerdictInput {
 	readonly fixtureData: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: ReadonlyMap<
+		LookupTableId,
+		readonly ValidationError[]
+	>;
 	readonly textFindings: readonly ValidationError[];
 	/** Built for `ccz` only: the bytes the archive would embed. */
 	readonly fixtures?: CompiledLookupFixtureSet;
@@ -758,12 +765,21 @@ interface LookupRowVerdictInput {
  */
 function lookupExportFindings(
 	doc: BlueprintDoc,
+	mode: ExportMode,
 	lookupRows: LookupRowVerdictInput,
 ): ValidationError[] {
 	// Administrator-assignment workbooks carry every intended row. Their union
 	// cannot attest a worker's choices, including duplicates visible only to
 	// disjoint principals. Source/reference-only paths carry no private rows.
-	const snapshot = lookupRows.fixtureData;
+	const snapshot =
+		mode === "ccz"
+			? {
+					...lookupRows.fixtureData,
+					definitions: lookupRows.fixtureData.definitions.map(
+						embeddedFixtureDefinition,
+					),
+				}
+			: lookupRows.fixtureData;
 	const privateIds = new Set(
 		snapshot.definitions
 			.filter(
@@ -783,7 +799,12 @@ function lookupExportFindings(
 		: snapshot;
 	return [
 		...lookupRows.textFindings,
-		...lookupSelectSourceRowFindings(doc, workerSnapshot),
+		...lookupSelectSourceRowFindings(
+			doc,
+			workerSnapshot,
+			lookupRows.verifiedSources,
+			mode !== "ccz",
+		),
 		...(lookupRows.fixtures === undefined
 			? []
 			: lookupFixtureBudgetFindings(lookupRows.fixtures)),

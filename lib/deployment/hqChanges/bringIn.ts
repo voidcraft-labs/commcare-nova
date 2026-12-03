@@ -24,20 +24,32 @@ import "server-only";
 
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
+import type { Transaction } from "kysely";
 import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { readAppChangeStreamRowsSince } from "@/lib/db/appChangeStream";
 import { applyBlueprintChange } from "@/lib/db/applyBlueprintChange";
+import { lookupContextForAuthoritativeWrite } from "@/lib/db/canonicalCommitKernel";
 import {
 	AppHeadMovedError,
 	BlueprintCommitRejectedError,
 	CommitReauthError,
 } from "@/lib/db/commitGuard";
-import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
+import type { AppDatabase } from "@/lib/db/pg";
+import {
+	describeCommitFindings,
+	evaluatePreparedMutationCandidate,
+	prepareMutationCandidate,
+} from "@/lib/doc/commitVerdicts";
+import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { BlueprintDoc } from "@/lib/domain";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
-import { NO_ENTRIES } from "@/lib/domain/records";
-import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
+import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import {
+	type PrepareExportBoundaryInput,
+	prepareExportBoundary,
+	prepareHqChangeBoundary,
+} from "@/lib/export/boundaryValidation";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { MediaPublishPermissionError } from "@/lib/media/publishReadyMedia";
@@ -79,7 +91,10 @@ import {
 	BroughtInTableChangedError,
 	writeBroughtInLookupTablesInTransaction,
 } from "../reading/projectData/lookupTableStore";
-import type { BroughtInTableWrite } from "../reading/projectData/lookupTables";
+import {
+	type BroughtInTableWrite,
+	readingLookupSnapshot,
+} from "../reading/projectData/lookupTables";
 import { adoptedMediaFiles } from "../reading/projectData/media";
 import {
 	type MediaStaging,
@@ -235,6 +250,7 @@ async function bringInInRoom(
 	const started = performance.now();
 	/* One count of synchronous pieces for the whole bring-in: the computation's,
 	 * the check over published files and the record's. */
+	using scratch = new DisposableStack();
 	const pieces = new Pieces(room.signal);
 	const computed = await computeHqChanges(
 		scope,
@@ -242,6 +258,7 @@ async function bringInInRoom(
 		{
 			readingId: input.readingId,
 			stageMedia: staging,
+			scratch,
 			onEvent: options.onEvent,
 			pieces,
 			cancel: room.signal,
@@ -327,7 +344,7 @@ async function bringInInRoom(
 	try {
 		if (
 			(review.kind === "nothing" && review.reason === "reads-the-same") ||
-			checked?.plan.kind === "nothing"
+			(checked?.plan.kind === "nothing" && !checked.pendingTags.length)
 		)
 			return answered(await recordReadsTheSame(scope, target, basis, checked));
 		if (checked === null)
@@ -337,6 +354,7 @@ async function bringInInRoom(
 		if (
 			review.kind === "nothing" ||
 			(checked.plan.kind === "changes" &&
+				checked.pendingTags.length === 0 &&
 				checked.plan.batch.length === 0 &&
 				checked.plan.renamedInNova.length === 0)
 		)
@@ -569,11 +587,9 @@ async function bringChangesIn(
 
 	/* The files the app takes from CommCare HQ, published to the Project. */
 	const firstPlan = first.plan;
-	if (firstPlan.kind !== "changes")
-		throw new Error(
-			"A review that lists changes came back with a plan that holds none. Look at checkHqChanges.",
-		);
-	const taken = collectAssetRefs(firstPlan.target);
+	const taken = collectAssetRefs(
+		firstPlan.kind === "changes" ? firstPlan.target : fetched.head.doc,
+	);
 	const nowPlan = first.media.now;
 	const toPublish = {
 		...nowPlan,
@@ -641,23 +657,25 @@ async function bringChangesIn(
 		checked = again.checked;
 	}
 	const plan = checked.plan;
-	if (plan.kind !== "changes")
-		throw new Error(
-			"The check over the published files came back with a plan that holds no changes under the same digest. Look at checkHqChanges.",
-		);
+	const targetDoc = plan.kind === "changes" ? plan.target : fetched.head.doc;
+	const batch = plan.kind === "changes" ? plan.batch : [];
 
-	/* The tables the changed app newly reads, written in the commit below. */
-	const tables = newTableWrites(answeredData, checked.newTags, review.tables);
+	/* The tables the changed app introduces or refreshes, written in the commit below. */
+	const tables = pendingTableWrites(
+		answeredData,
+		checked.pendingTags,
+		review.tables,
+	);
 
 	/* The explicit owner rule the person chose for each level the places cannot satisfy, and the
 	 * document the commit makes with it. */
-	const ownerAnswer = workerOwnerMutations(plan.target, ownerRules.levels);
+	const ownerAnswer = workerOwnerMutations(targetDoc, ownerRules.levels);
 	const answer =
 		ownerAnswer.length === 0
 			? undefined
 			: {
 					committed: prepareMutationCandidate(
-						plan.target,
+						targetDoc,
 						admitMutationBatch(ownerAnswer),
 					).nextDoc,
 					changes: ["owner-rule-given-to-worker" as const],
@@ -670,64 +688,100 @@ async function bringChangesIn(
 		target,
 		fetched,
 		checked,
-		newMediaFiles(checked, plan.target, fetched.head.doc),
+		newMediaFiles(checked, targetDoc, fetched.head.doc),
 		pieces,
 		answer,
+		tables,
 	);
 	if (taking.kind === "refusal") return taking.outcome;
 
 	/* The commit, at the head the person reviewed. */
+	const mutations = admitMutationBatch([...batch, ...ownerAnswer]);
+	const writeProjectData = async (tx: Transaction<AppDatabase>) => {
+		const projectId = scope.projectId;
+		await writeBroughtInLookupTablesInTransaction(
+			tx,
+			{
+				projectId,
+				actorUserId: scope.actorUserId,
+				appId: scope.appId,
+			},
+			{
+				origin: answeredData.gathered.origin,
+				tables,
+				readAt: answeredData.gathered.tablesReadAt,
+			},
+		);
+	};
 	let seq: number;
 	try {
-		const committed = await applyBlueprintChange({
-			appId: scope.appId,
-			userId: scope.actorUserId,
-			expectedProjectId: scope.projectId,
-			batchId: hqChangesBatchId({
-				deploymentId: fetched.deployment.id,
-				reviewDigest: input.reviewDigest,
-				memberId: scope.actorUserId,
-			}),
-			kind: "hq-changes",
-			expectedHeadSeq: fetched.head.seq,
-			/* The explicit owner rule the person chose for each level the places cannot satisfy,
-			 * given in the same batch, so the commit's gate meets only rules that hold. */
-			guard: {
-				mutations: admitMutationBatch([...plan.batch, ...ownerAnswer]),
-			},
-			/* The tables the change newly reads are written in the commit's own
-			 * transaction, before its gate reads them: a change that is turned
-			 * back (a moved head, a refused gate, a moved baseline) creates,
-			 * refreshes and adopts no table. */
-			...(tables.length > 0 && {
-				projectDataWrite: ({ tx, projectId }) =>
-					writeBroughtInLookupTablesInTransaction(
-						tx,
-						{
-							projectId,
-							actorUserId: scope.actorUserId,
-							appId: scope.appId,
-						},
-						{
-							origin: answeredData.gathered.origin,
-							tables,
-							readAt: answeredData.gathered.tablesReadAt,
-						},
-					),
-			}),
-			inTransaction: async ({ tx, seq: at }) => {
-				await recordHqChangesTaken(
-					{ kind: "commit", tx, seq: at },
-					taking.taken,
-				);
-			},
-		});
-		seq = committed.seq;
+		if (mutations.length === 0) {
+			seq = fetched.head.seq;
+			await recordHqChangesTaken(
+				{
+					kind: "own",
+					headSeq: seq,
+					writeProjectData: async (tx) => {
+						await writeProjectData(tx);
+						const context = await lookupContextForAuthoritativeWrite(
+							tx,
+							scope.projectId,
+							extractLookupReferenceTargets(targetDoc),
+						);
+						const verdict = evaluatePreparedMutationCandidate(
+							prepareMutationCandidate(targetDoc, mutations),
+							context,
+						);
+						if (!verdict.ok)
+							throw new BlueprintCommitRejectedError(
+								describeCommitFindings(verdict.findings),
+								{
+									findingCodes: verdict.findings.map((f) => f.code),
+									findings: verdict.findings,
+								},
+							);
+					},
+				},
+				taking.taken,
+			);
+		} else {
+			const committed = await applyBlueprintChange({
+				appId: scope.appId,
+				userId: scope.actorUserId,
+				expectedProjectId: scope.projectId,
+				batchId: hqChangesBatchId({
+					deploymentId: fetched.deployment.id,
+					reviewDigest: input.reviewDigest,
+					memberId: scope.actorUserId,
+				}),
+				kind: "hq-changes",
+				expectedHeadSeq: fetched.head.seq,
+				/* The explicit owner rule the person chose for each level the places cannot satisfy,
+				 * given in the same batch, so the commit's gate meets only rules that hold. */
+				guard: {
+					mutations,
+				},
+				/* The tables the change introduces or refreshes are written in the commit's own
+				 * transaction, before its gate reads them: a change that is turned
+				 * back (a moved head, a refused gate, a moved baseline) creates,
+				 * refreshes and adopts no table. */
+				...(tables.length > 0 && {
+					projectDataWrite: ({ tx }) => writeProjectData(tx),
+				}),
+				inTransaction: async ({ tx, seq: at }) => {
+					await recordHqChangesTaken(
+						{ kind: "commit", tx, seq: at },
+						taking.taken,
+					);
+				},
+			});
+			seq = committed.seq;
+		}
 	} catch (error) {
 		if (error instanceof AppHeadMovedError)
 			return changedNow(await headMovedBy(scope, fetched.head.seq));
 		if (error instanceof HqChangesBaselineMovedError) return changedNow();
-		/* A table the change newly reads is no longer what the review showed
+		/* A table the change introduces or refreshes is no longer what the review showed
 		 * (its revisions, the apps that read it, a tag taken since): the review
 		 * as it now stands. */
 		if (
@@ -752,7 +806,7 @@ async function bringChangesIn(
 	log.info("[hq-changes] brought in", {
 		...scopeContext(scope, "bring-in"),
 		seq,
-		mutations: plan.batch.length,
+		mutations: batch.length,
 		tables: tables.length,
 		mediaPaths: taking.taken.targetIdentity.next.mediaPaths.length,
 		identityRows: taking.taken.targetIdentity.next.entities.length,
@@ -796,13 +850,13 @@ function defect(
 	};
 }
 
-/** The table writes of the tags the changed app newly reads, under the person's answers. */
-function newTableWrites(
+/** The table writes of new references and refreshed managed sources, under the person's answers. */
+function pendingTableWrites(
 	data: CheckedHqChanges["data"],
-	newTags: readonly string[],
+	pendingTags: readonly string[],
 	offered: readonly ReviewTable[],
 ): readonly BroughtInTableWrite[] {
-	const wanted = new Set(newTags);
+	const wanted = new Set(pendingTags);
 	const reviewed = new Set(offered.map((table) => table.tag));
 	return data.gathered.tables.flatMap((table) => {
 		const tag = table.read.table.tag;
@@ -814,7 +868,7 @@ function newTableWrites(
 			(table.standing.kind === "choice" && table.choice === null)
 		)
 			throw new Error(
-				`The changed app newly reads a lookup table that reached the write with no binding or no answer (reading ${data.gathered.readingId}). The review offers only a table that can come in, and the bring-in checks every answer first.`,
+				`A lookup table in the changed app reached the write with no binding or no answer (reading ${data.gathered.readingId}). The review offers only a table that can come in, and the bring-in checks every answer first.`,
 			);
 		return [
 			{
@@ -870,6 +924,7 @@ async function takenFor(
 		readonly committed: BlueprintDoc;
 		readonly changes: readonly FirstPublishChangeId[];
 	},
+	tables: readonly BroughtInTableWrite[] = [],
 ): Promise<Taking> {
 	const plan = checked.plan;
 	const doc =
@@ -881,7 +936,17 @@ async function takenFor(
 	const exported = exportIdentityOf(doc, checked.targetIdentity.next);
 
 	/* The next publish's body over that source and the document taken. */
-	const boundary = await prepareExportBoundary({
+	const grant = scope.dataGrant;
+	const boundaryInput: PrepareExportBoundaryInput = {
+		...(grant && {
+			archiveActor: () => ({
+				appId: scope.appId,
+				grant,
+				recheck: async (tx) => {
+					await scope.requireOperation?.(tx);
+				},
+			}),
+		}),
 		mode: "hq-upload",
 		access: scope,
 		doc,
@@ -891,7 +956,21 @@ async function takenFor(
 		heldMediaPaths: exported.heldMediaPaths,
 		attachmentTarget: attachmentUrlTarget(target),
 		lookupTarget: target,
-	});
+	};
+	const pendingTags = new Set(tables.map((table) => table.read.table.tag));
+	const boundary = tables.length
+		? await prepareHqChangeBoundary(
+				boundaryInput,
+				readingLookupSnapshot(checked.data, {
+					...checked.readsNow,
+					lookupFields: recordFromEntries(
+						Object.entries(checked.readsNow.lookupFields).filter(([tag]) =>
+							pendingTags.has(tag),
+						),
+					),
+				}),
+			)
+		: await prepareExportBoundary(boundaryInput);
 	if (!boundary.ok)
 		return {
 			kind: "refusal",

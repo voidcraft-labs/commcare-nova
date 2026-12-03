@@ -10,23 +10,24 @@
 
 import { describe, expect, it } from "vitest";
 import type { HqMediaMapItem } from "@/lib/commcare/hq/appSource";
-import type {
-	DeclarationChoice,
-	DeclarationChoices,
-} from "@/lib/doc/platformDeclaration";
 import {
 	asMediaAssetId,
 	MAX_MEDIA_EXPORT_BYTES,
 } from "@/lib/domain/multimedia";
 import { log } from "@/lib/logger";
 import type { HqPlace } from "@/lib/publish/hqFindings";
+import {
+	navigationBaseRead,
+	readClean,
+	readingInput,
+} from "../../__tests__/acceptanceInput";
 import { provisionalReadingMediaId } from "../../mediaIds";
+import { readingDeclarations } from "../declarations";
 import {
 	adoptedMediaFiles,
 	type HqMediaReference,
 	type HqMediaVerdict,
 	type JudgedMediaFile,
-	narrowDeclarationsByMedia,
 	planReadingMedia,
 	type ReadingMediaPlan,
 	readingMediaFindings,
@@ -393,60 +394,35 @@ describe("adoptedMediaFiles", () => {
 	});
 });
 
-describe("narrowDeclarationsByMedia", () => {
-	const choice = (
-		runsOnlyOn: DeclarationChoice["runsOnlyOn"],
-	): DeclarationChoice => ({
-		runsOnlyOn,
-		split: false,
-		mutations: [],
-		splits: [],
+describe("platform declarations for held media", () => {
+	async function draft() {
+		const { source, modules } = await navigationBaseRead();
+		return readClean(readingInput(source, modules)).draft;
+	}
+	it("keeps the proposal when both platforms play the media", async () => {
+		const app = await draft();
+		expect(readingDeclarations(app, ["web-apps", "android"])).toBe(
+			app.declaration,
+		);
 	});
-	const BOTH = choice(undefined);
-	const ANDROID = choice("android");
-	const WEB = choice("web-apps");
-	const choices = (proposed: number): DeclarationChoices => ({
-		kind: "choices",
-		choices: [BOTH, ANDROID, WEB],
-		proposed,
-		narrowedByHq: true,
-		keepsWebApps: false,
-	});
-
-	it("drops a choice that declares a platform no held file plays on, keeping the proposal on its choice", () => {
-		expect(narrowDeclarationsByMedia(choices(1), ["android"])).toEqual({
-			kind: "choices",
-			choices: [ANDROID],
-			proposed: 0,
-			narrowedByHq: true,
-			keepsWebApps: false,
-		});
+	it.each(["android", "web-apps"] as const)(
+		"offers and proposes only %s when the media needs it",
+		async (platform) => {
+			const result = readingDeclarations(await draft(), [platform]);
+			expect(result).toMatchObject({
+				kind: "choices",
+				proposed: 0,
+				choices: [{ runsOnlyOn: platform }],
+			});
+		},
+	);
+	it("offers no declaration when neither platform plays the media and retains an earlier refusal", async () => {
+		const app = await draft();
+		const none = readingDeclarations(app, []);
+		expect(none).toMatchObject({ kind: "none" });
 		expect(
-			narrowDeclarationsByMedia(choices(2), ["web-apps", "android"]),
-		).toEqual(choices(2));
-	});
-
-	it("moves a proposal whose choice left to the first choice left", () => {
-		expect(narrowDeclarationsByMedia(choices(0), ["web-apps"])).toEqual({
-			kind: "choices",
-			choices: [WEB],
-			proposed: 0,
-			narrowedByHq: true,
-			keepsWebApps: false,
-		});
-	});
-
-	it("answers none where no choice is left, and gives a none input back as it is", () => {
-		expect(narrowDeclarationsByMedia(choices(0), [])).toEqual({
-			kind: "none",
-			blocking: [],
-		});
-		const none: DeclarationChoices = {
-			kind: "none",
-			blocking: [],
-			splitRefused: undefined,
-		};
-		expect(narrowDeclarationsByMedia(none, ["android"])).toBe(none);
+			readingDeclarations({ ...app, declaration: none }, ["android"]),
+		).toBe(none);
 	});
 });
 

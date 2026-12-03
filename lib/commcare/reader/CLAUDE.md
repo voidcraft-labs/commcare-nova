@@ -482,6 +482,8 @@ requires the matching root text input and Hidden Value. Empty literals, clock-ti
 instant-shaped literals, form conditions, other operand shapes, and record and Search
 expressions are outside that form calculation rule.
 
+An address prompt's starting expression enters the same typed slot as a text Search default. Existing saved text and worker-prefix spellings retain their original emission. Grouping, receivers, and the Search workflow are independent settings.
+
 A visible simple text Search prompt has the authenticated worker session
 when it computes a starting value. A direct greater-than comparison of the
 worker name and a nonblank, untyped text literal keeps its raw comparison
@@ -1051,9 +1053,12 @@ A change that holds one removes its line.
   (`caseManagement/saveToCase.ts::readBlock`). CommCare keeps a name and an external id as the case's
   own value, and the gate holds a link only in a property of its own
   (`CAPTURE_CASE_WRITE_STANDARD_PROPERTY`).
-- **An Advanced follow-up with two manual case choices** can use a direct property of the
-  earlier case to fill one passive root label. A write from that label stays with the later
-  selected case. Competing starting values on the same label keep the specific finding.
+- **Labels on Advanced case actions** use their submitted value. Starting values run in the
+  order HQ saves and the case action keeps its own selection, connection, and close condition.
+  An independently loaded case can update a custom property on the loaded case or follow a
+  saved connection from it. A passive label or confirmation can supply the value when it
+  stands outside a repeat, including in a group or Question List. With the edited-only
+  project setting enabled, the write compares with the property's opening value.
 - **A Save to Case create that can reuse a case ID** keeps an explicit always-true owner
   condition. A condition that can omit the owner receives the dedicated runtime refusal.
   HQ preserves an existing owner and Core assigns the submitting worker when the same
@@ -1180,3 +1185,5 @@ while keeping it closed. The order gate still rejects overlapping writes that
 change meaning when HQ sorts creates before other blocks.
 
 An ordinary answer through a single unqualified `parent` or `user` on a Basic follow-up or the first manual Advanced load can leave its destination type open. Retain the literal identifier, property and operation placement with `fromLinkedRecord`. The answer never declares a property on the starting case type. The four original Step 7 variants exercise import, export, signed Preview and a native HQ editor save.
+
+A Vellum save can add `vellum:jr__constraintMsg` and successively nested `vellum__` attributes to a validation message. The form builder reads the actual JavaRosa attribute using `lookForNamespaced`. The reader evaluates that message and accounts for the editor-only copies, including after further HQ edits.

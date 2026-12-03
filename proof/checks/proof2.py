@@ -179,6 +179,16 @@ def build_sites(files, source=None, *, profile=None):
 
     built, media = {}, {}
 
+    for menu_index, module in enumerate((source or {}).get("modules") or []):
+        properties = (module.get("search_config") or {}).get("properties") or []
+        for field_index, row in enumerate(properties):
+            name = row.get("name")
+            if name and not row.get("is_group"):
+                menu, index = str(menu_index), str(field_index)
+                built[("app.json", "search-property", menu, index)] = (
+                    "menu", menu, "search_config", "properties", index, "validations", name,
+                )
+
     def children(element, name):
         return [child for child in element if isinstance(child.tag, str) and qname(child.tag)[1] == name]
 
@@ -237,6 +247,22 @@ def build_sites(files, source=None, *, profile=None):
                             place = ("form", f"{menu}.{form}")
             built[(artifact, f"xform[{position}]")] = place
     return changes.Sites(builds=built, media=media)
+
+
+def published_search_query_sites(app):
+    """The query clauses sent by the final app, held by the menu that owns them."""
+    from proof.checks import changes
+
+    saved = {}
+    for index, module in enumerate((app or {}).get("modules") or []):
+        rows = (module.get("search_config") or {}).get("default_properties") or []
+        queries = tuple(
+            query for row in rows
+            if row.get("property") == "_xpath_query" and isinstance(query := row.get("defaultValue"), str)
+        )
+        if queries:
+            saved[str(index)] = queries
+    return changes.Sites(published_search_queries=saved)
 
 
 # A sort element's field CommCare HQ reads as the column it names (``const.py::CALCULATED_SORT_FIELD_RX``).
@@ -337,4 +363,5 @@ def document_sites(document, records):
             )
         if observed.b is not None:
             found.append(header_sites(observed.b.doc))
+            found.append(published_search_query_sites(observed.b.doc))
     return changes.merged_sites(*found)

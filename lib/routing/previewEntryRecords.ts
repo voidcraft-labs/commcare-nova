@@ -37,6 +37,8 @@ export const PREVIEW_ENTRY_STATE_KEY = "__novaEntry";
  *  shows it, and whether the entry before it is its list's. */
 export interface PreviewEntryHeldMenu {
 	readonly moduleUuid: Uuid;
+	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	readonly recordSelectionCount?: number;
 	readonly cases: readonly PreviewCaseChoice[];
 	readonly afterList?: true;
 }

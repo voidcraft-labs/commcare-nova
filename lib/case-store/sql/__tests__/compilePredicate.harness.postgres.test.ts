@@ -2110,6 +2110,28 @@ test("a list of values matches the exact text of every stored property", async (
 	).toEqual(["absent", "empty", "five", "thirty"]);
 });
 
+test("search matches numeric property values by stored spelling and orders them by HQ's numeric index", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["question", { bmi: 7 }],
+		["decimal-text", { bmi: "7.0" }],
+		["padded", { bmi: "007" }],
+		["exponent", { bmi: "7.0E0" }],
+		["color", { bmi: "blue" }],
+	]);
+	for (const [predicate, expected] of [
+		[eq(prop("patient", "bmi"), literal(7)), ["question"]],
+		[eq(prop("patient", "bmi"), literal("7.0")), ["decimal-text"]],
+		[eq(prop("patient", "bmi"), literal("007")), ["padded"]],
+		[
+			gt(prop("patient", "bmi"), literal(6)),
+			["decimal-text", "exponent", "padded", "question"],
+		],
+	] as const)
+		expect(await matchedIds(db, predicate)).toEqual(expected);
+});
+
 test("a date or a number equal to text HQ's search does not convert finds the cases holding that exact text", async ({
 	db,
 }) => {

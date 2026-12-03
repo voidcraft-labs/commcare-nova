@@ -187,7 +187,14 @@ GROUP_FILTER = "targeted-tile-group-filter"
 def test_web_apps_draws_zero_width_values_only_in_a_grouped_tile_body(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, column_format
 ):
-    from proof.hq import operations
+    from contextlib import nullcontext
+
+    from corehq import privileges
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
     from proof.matrix.ops import set_json
 
@@ -209,7 +216,7 @@ def test_web_apps_draws_zero_width_values_only_in_a_grouped_tile_body(
     with webapps_hq.project(document, "maximum") as project:
         unit = project.unit
         for stage, grouped, raw_row in (("ordinary", False, 1), ("header", True, 0), ("body", True, 1)):
-            with unit.fork():
+            with (nullcontext() if stage == "body" else unit.fork()):
                 authoring = Authoring(unit, {}, f"grouped-width-zero-{stage}", operation=unit.operation)
                 held = operations.held_app(unit, project.app_id).modules[0].case_details.short
                 columns = {column.field: column.to_json() for column in held.columns}
@@ -246,6 +253,64 @@ def test_web_apps_draws_zero_width_values_only_in_a_grouped_tile_body(
                                          for path, _ in run.statics if path.endswith(".css")),
                         "pageErrors": run.page_errors,
                     }
+
+                if stage == "body":
+                    app_id = project.app_id
+                    native = operations.held_app(unit, app_id)
+                    identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                                  for menu in native.modules]
+                    with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                        with authoring.step("grouped-width-zero-reader"):
+                            credential = operations.seed_api_user(unit, READER, mobile_access=True)
+                        responses = retain.app_reads(authoring, app_id, credential)
+                        data, media = retain.project_data_reads(authoring, app_id, credential)
+                    source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
+                    source["appId"] = f"grouped-width-zero-{column_format}"
+                    source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                    request = {"id": "grouped-width-zero-read", "mode": "first-read", "input": source,
+                               "holds": [{"key": "app", "pointer": "", "value": None}]}
+                    [reading] = retain.run_bundle([request])
+                    assert reading["kind"] == "read", reading.get("findings")
+                    document_read = reading["held"][0]["found"]
+                    module_uuid = document_read["moduleOrder"][0]
+                    [emission] = retain.run_bundle([{**request, "id": "grouped-width-zero-edit", "emitApplication": {
+                        "appId": app_id, "domain": unit.domain, "mutations": [{
+                            "kind": "renameForm", "uuid": document_read["formOrder"][module_uuid][0],
+                            "newId": "Review visit details",
+                        }],
+                    }}])
+                    application = emission["application"]
+                    with authoring.step("publish-grouped-width-zero"):
+                        uploaded = operations.apply_upload(
+                            unit, nova_shaped_upload(application, application["name"], app_id=app_id)
+                        )
+                    assert uploaded.status == 200 and uploaded.response["success"], uploaded
+                    republished = operations.held_app(unit, app_id)
+                    assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                            for menu in republished.modules] == identities
+                    with project.released(formplayer_runner, database=database, driver=editor_driver,
+                                          saves=((pages.CASE_LIST, project.module_id(0)),),
+                                          label="nova-width-zero") as release:
+                        assert _tile_columns(release)[1]["format"] == column_format
+                        round_trip = Session(release, editor_driver).run([
+                            *steps.open_app("Grouped visits"),
+                            *steps.choose("Visits"),
+                            steps.SCREEN,
+                            *steps.click("#menu-region [id='row-targeted-ada-visit']", within=steps.WITHIN_MS),
+                            *steps.click("#select-case", visible=True, within=steps.WITHIN_MS),
+                            *steps.choose("Review visit details"),
+                            steps.SCREEN,
+                        ])
+                    evidence(f"tile-width-zero-round-trip-{column_format}", {
+                        "source": source, "screens": round_trip.screens,
+                        "answers": [response.json() for response in round_trip.answered("navigate_menu")],
+                    })
+                    assert not round_trip.page_errors and not round_trip.dialogs
+                    assert round_trip.screens[-1]["form"]["title"] == "Review visit details"
+                    rows = round_trip.screens[0]["list"]["rows"]
+                    assert [row["id"] for row in rows] == observed["body"]["rowIds"]
+                    assert {cell["text"] for row in rows for cell in row["cells"]
+                            if not cell["hidden"] and cell["text"] in raw_values.values()} == set(raw_values.values())
 
     evidence(f"tile-width-zero-{column_format}", observed)
     for stage, actual in observed.items():
@@ -312,7 +377,7 @@ def test_web_apps_makes_a_grouped_tiles_cards_from_the_rows_a_search_leaves(
     assert searched_cards[1][1] == ["Nurse Baraka", "Cal", "Referred"]
 
 
-def _edit_tile_group_identifier(project, editor_driver, identifier):
+def _edit_tile_group_identifier(project, editor_driver, identifier, *, header_rows=None):
     from django.urls import reverse
     from urllib.parse import parse_qsl
 
@@ -328,11 +393,16 @@ def _edit_tile_group_identifier(project, editor_driver, identifier):
         {"goto": reverse(page.view, args=args)},
         {"until": "pages/ready", "arg": {"bar": page.bar}},
         {"settle": True},
-        {"eval": """identifier => {
+        {"eval": """({ identifier, headerRows }) => {
             const field = document.getElementById('id_case_tile_group_by');
             field.value = identifier;
             field.dispatchEvent(new Event('change', { bubbles: true }));
-        }""", "arg": identifier},
+            if (headerRows !== null) {
+                const count = document.getElementById('id_case_tile_header_rows');
+                count.value = String(headerRows);
+                count.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }""", "arg": {"identifier": identifier, "headerRows": header_rows}},
         {"click": f"{page.bar} > .btn:not(.disabled)"},
         {"awaitRequest": {"method": "POST", "pathname": save_path}},
         {"settle": True},
@@ -343,6 +413,65 @@ def _edit_tile_group_identifier(project, editor_driver, identifier):
               if exchange.method == "POST" and exchange.path == save_path]
     assert saved.status == 200, saved.response
     return dict(parse_qsl(saved.body.decode("utf-8"), keep_blank_values=True))
+
+
+@pytest.mark.parametrize("header_rows", [0, -1, -2_147_483_648, 2, 2_147_483_647],
+                         ids=["no-heading", "negative", "min-int", "all-heading", "max-int"])
+def test_tile_heading_rows_preserve_worker_card_and_default_selection(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, header_rows,
+):
+    import json
+    from proof.hq import operations
+
+    document = webapps_documents[GROUP_FILTER]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    with webapps_hq.project(document, "maximum") as project:
+        posted = _edit_tile_group_identifier(project, editor_driver, "parent", header_rows=header_rows)
+        group = operations.held_app(project.unit, project.app_id).modules[0].case_details.short.case_tile_group
+        assert int(json.loads(posted["case_tile_group"])["header_rows"]) == group.header_rows == header_rows
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+                *steps.click("#menu-region [id='row-targeted-ada-visit']"),
+                *steps.click("#select-case"), steps.SCREEN,
+                *steps.choose("Follow up"), steps.SCREEN,
+            ])
+    answers = [response.json() for response in run.answered("navigate_menu")]
+    evidence("tile-heading-boundaries", {"headerRows": header_rows, "screens": run.screens, "answers": answers})
+    assert not run.page_errors and not run.dialogs
+    listed, selected, opened = run.screens
+    assert listed["list"]["tiles"] is True, answers
+    cards = [_card(row) for row in listed["list"]["rows"]]
+    expected_rows = ("ada", "cal", "ben", "dot", "eve") if header_rows < 0 else ("ada", "ben", "eve")
+    assert [row for row, _ in cards] == [f"row-targeted-{name}-visit" for name in expected_rows]
+    expected = ["Nurse Amani", "Ada", "Seen"]
+    if header_rows == 0:
+        expected += ["Nurse Baraka", "Cal", "Referred"]
+    assert cards[0][1] == expected
+    assert selected["breadcrumbs"][-1] == "Ada"
+    assert opened["form"]["title"] == "Follow up"
+
+
+@pytest.mark.parametrize("header_rows", [2_147_483_648, -2_147_483_649], ids=["over-max", "under-min"])
+def test_tile_heading_outside_the_core_integer_stops_installation(
+    hq, core_runner, editor_driver, webapps_documents, evidence, tmp_path, header_rows,
+):
+    from proof.editors import compare
+    from proof.hq import operations
+    from proof.observe.build import admit, arrange
+
+    document = webapps_documents[GROUP_FILTER]
+    with webapps_hq.project(document, "maximum") as project:
+        _edit_tile_group_identifier(project, editor_driver, "parent", header_rows=header_rows)
+        group = operations.held_app(project.unit, project.app_id).modules[0].case_details.short.case_tile_group
+        assert group.header_rows == header_rows
+        built = compare.build(project.unit, project.app_id, project.unit.record)
+        assert not built.errors, built.errors
+        package = arrange(built.files, tmp_path / "heading")
+        result = admit(core_runner, package)
+    evidence("tile-heading-admission", {"headerRows": header_rows, "admission": result})
+    assert not result["admitted"], result
+    assert any("non integer value for header-rows" in str(problem) for problem in result["problems"]), result
 
 
 def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
@@ -360,7 +489,7 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     observed = {}
     with webapps_hq.project(document, "maximum") as project:
         unit = project.unit
-        for identifier in ("my-parent", "my.parent", "-my-parent", "my parent"):
+        for identifier in ("my-parent", "my.parent", "café", "_Δ-2.7", "-my-parent", "my parent", "亲属", "café"):
             posted = _edit_tile_group_identifier(project, editor_driver, identifier)
             assert json.loads(posted["case_tile_group"])["index_identifier"] == identifier
             reopened = pages.fresh_section_save(
@@ -379,7 +508,7 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
             assert companions and all(f"]/index/{identifier}))" in fn for fn in companions)
             parsed = core_runner.request("xpathParse", deadline=30, expressions=[function, *companions])["results"]
             admission = admit(core_runner, arrange(built.files, tmp_path / identifier))
-            if identifier in {"my-parent", "my.parent"}:
+            if identifier in {"my-parent", "my.parent", "café", "_Δ-2.7"}:
                 assert all("error" not in result for result in parsed), parsed
                 assert admission["admitted"], admission["problems"]
             else:
@@ -393,20 +522,31 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     evidence("tile-grouping-locator-syntax", observed)
 
 
-@pytest.mark.parametrize("identifier", ["my-parent", "my.parent", "my.parent/@case_type"],
-                         ids=["hyphen", "dot", "connected-case-type"])
+@pytest.mark.parametrize("identifier", [
+    "my-parent", "my.parent", "my.parent/@case_type", "my.parent/@relationship",
+    "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship", "café/@relationship",
+], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
+        "unicode-index"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
 ):
+    from corehq import privileges
     from lxml import etree
 
-    from proof.hq import operations
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
     from proof.matrix.ops import set_form_source
 
     document = webapps_documents[GROUP_FILTER]
     group_by_type = identifier.endswith("/@case_type")
-    connection = identifier.split("/", 1)[0]
+    group_by_relationship = identifier.endswith("/@relationship")
+    filtered_connection = "[" in identifier
+    wildcard = identifier.startswith("*")
+    connection = "my.parent" if wildcard else identifier.split("/", 1)[0].split("[", 1)[0]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
     kijiji = "targeted-kijiji-household"
     riverside = "targeted-riverside-household"
@@ -419,7 +559,9 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     database = replace(database, cases=tuple(
         replace(case, indices=(
             ("parent", "household", kijiji, "child"),
-            *(((connection, "household", targets[case.name], "child"),) if case.name in targets else ()),
+            *(((connection, "household", targets[case.name],
+                "extension" if (group_by_relationship or filtered_connection) and case.name in ("Ben", "Dot") else "child"),)
+              if case.name in targets else ()),
         )) if case.case_type == "visit" else case
         for case in database.cases
     ))
@@ -429,32 +571,99 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         model = root.find(f".//{{{xforms}}}model")
         etree.SubElement(model, f"{{{xforms}}}instance", id="commcaresession", src="jr://instance/session")
         notes = root.find(f".//{{{xforms}}}input[@ref='/data/notes']/{{{xforms}}}label")
-        notes.attrib.pop("ref", None)
-        notes.text = "Grouping target "
-        etree.SubElement(notes, f"{{{xforms}}}output", value="instance('commcaresession')/session/data/case_id_parent_ids")
+        label = notes
+        if group_by_relationship:
+            # Add the expression as the Form Designer does, inside a localized
+            # value. The separate inline-output worker control remains above.
+            translation = model.find(f"{{{xforms}}}itext/{{{xforms}}}translation")
+            title = "tile-group-kind-question"
+            phrase = etree.SubElement(translation, f"{{{xforms}}}text", id=title)
+            label = etree.SubElement(phrase, f"{{{xforms}}}value")
+            notes.attrib["ref"] = f"jr:itext('{title}')"
+            notes.text = None
+        else:
+            notes.attrib.pop("ref", None)
+        label.text = "Grouping target "
+        etree.SubElement(label, f"{{{xforms}}}output", value="instance('commcaresession')/session/data/case_id_parent_ids")
 
+    def run_worker(release, title):
+        return Session(release, editor_driver).run([
+            *steps.open_app("Grouped visits"),
+            *steps.choose("Visits"),
+            steps.SCREEN,
+            *steps.click("#menu-region [id='row-targeted-ada-visit']", visible=True,
+                         within=steps.WITHIN_MS, or_skip_to="tile-journey-finish"),
+            *steps.click("#select-case", visible=True, within=steps.WITHIN_MS),
+            steps.SCREEN,
+            *steps.choose(title),
+            steps.SCREEN,
+            {"label": "tile-journey-finish"},
+        ])
+
+    reopened = None
     with webapps_hq.project(document, "maximum") as project:
-        unit = project.unit
+        unit, app_id = project.unit, project.app_id
         _edit_tile_group_identifier(project, editor_driver, identifier)
-        group = operations.held_app(unit, project.app_id).modules[0].case_details.short.case_tile_group
+        group = operations.held_app(unit, app_id).modules[0].case_details.short.case_tile_group
         assert (group.index_identifier, group.header_rows) == (identifier, 1)
 
         authoring = Authoring(unit, {}, "tile-grouping-session", operation=unit.operation)
-        set_form_source(authoring, project.app_id, 0, 0, show_companion)
+        set_form_source(authoring, app_id, 0, 0, show_companion)
         with project.released(formplayer_runner, database=database) as release:
-            run = Session(release, editor_driver).run([
-                *steps.open_app("Grouped visits"),
-                *steps.choose("Visits"),
-                steps.SCREEN,
-                *steps.click("#menu-region [id='row-targeted-ada-visit']"),
-                *steps.click("#select-case", visible=True, within=steps.WITHIN_MS),
-                steps.SCREEN,
-                *steps.choose("Follow up"),
-                steps.SCREEN,
-            ])
+            run = run_worker(release, "Follow up")
+        if group_by_relationship:
+            native = operations.held_app(unit, app_id)
+            identities = [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+                          for module in native.modules]
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                with authoring.step("grouped-connection-reader"):
+                    credential = operations.seed_api_user(unit, READER, mobile_access=True)
+                responses = retain.app_reads(authoring, app_id, credential)
+                data, media = retain.project_data_reads(authoring, app_id, credential)
+            source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
+            source["appId"] = GROUP_FILTER
+            source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+            evidence("grouped-connection-reader-source", source)
+            request = {"id": "grouped-connection-reader", "mode": "first-read", "input": source,
+                       "holds": [{"key": "app", "pointer": "", "value": None}]}
+            [reading] = retain.run_bundle([request])
+            assert reading["kind"] == "read", reading.get("findings")
+            doc = reading["held"][0]["found"]
+            module_uuid = doc["moduleOrder"][0]
+            assert doc["modules"][module_uuid]["caseListConfig"]["tile"]["grouping"] == {
+                "identifier": "*" if wildcard else connection, "key": "relationship", "headerRows": 1,
+                **({"predicates": [{"kind": "is", "field": "relationship", "value": "child"},
+                                   {"kind": "position", "position": 1}]} if wildcard else {}),
+            }
+            [updated] = retain.run_bundle([{**request, "id": "grouped-connection-edit", "emitApplication": {
+                "appId": app_id, "domain": unit.domain, "mutations": [{
+                    "kind": "renameForm", "uuid": doc["formOrder"][module_uuid][0], "newId": "Review the visit",
+                }],
+            }}])
+            application = updated["application"]
+            with authoring.step("publish-grouped-connection"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+            saved = operations.held_app(unit, app_id)
+            assert [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+                    for module in saved.modules] == identities
+            with project.released(formplayer_runner, database=database, driver=editor_driver,
+                                  saves=((pages.CASE_LIST, project.module_id(0)),), label="nova-grouped-connection") as release:
+                reopened = run_worker(release, "Review the visit")
+    label = {
+        "my.parent/@case_type": "connected-case-type",
+        "my.parent/@relationship": "connection-kind",
+        "my.parent[@relationship = 'child']": "filtered-connection",
+        "*[@relationship = 'child'][1]/@relationship": "wildcard-position",
+        "café/@relationship": "unicode-index",
+    }.get(identifier, identifier)
+    evidence(f"tile-grouping-{label}", {
+        "screens": run.screens,
+        "answers": [exchange.json() for exchange in run.answered("navigate_menu")],
+        "errors": run.page_errors,
+    })
+    assert len(run.screens) == 3, [exchange.json() for exchange in run.answered("navigate_menu")]
     listed, selected, opened = run.screens
-    label = "connected-case-type" if group_by_type else identifier
-    evidence(f"tile-grouping-{label}", {"listed": listed, "selected": selected, "opened": opened})
     assert run.page_errors == []
     assert listed["list"]["tiles"] is True
     groups = [
@@ -463,14 +672,27 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         ("row-targeted-ada-visit", ["Nurse Amani", "Ada", "Seen", "Cal", "Referred"]),
         ("row-targeted-ben-visit", ["Nurse Chiku", "Ben", "Referred", "Dot", "Referred"]),
     ]
-    assert [_card(row) for row in listed["list"]["rows"]] == [
-        *groups,
-        ("row-targeted-eve-visit", ["Nurse Imani", "Eve", "Seen"]),
-    ]
+    expected_cards = [*groups, ("row-targeted-eve-visit", ["Nurse Imani", "Eve", "Seen"])]
+    if filtered_connection:
+        expected_cards = [groups[0], ("row-targeted-ben-visit", [*groups[1][1], "Eve", "Seen"])]
+    if wildcard:
+        expected_cards = [(
+            "row-targeted-ada-visit",
+            ["Nurse Amani", "Ada", "Seen", "Ben", "Referred", "Cal", "Referred", "Dot", "Referred", "Eve", "Seen"],
+        )]
+    assert [_card(row) for row in listed["list"]["rows"]] == expected_cards
     assert selected["breadcrumbs"][-1] == "Ada"
     assert opened["form"]["title"] == "Follow up"
-    expected = "household" if group_by_type else riverside
+    expected = ("household" if group_by_type else "child" if group_by_relationship else riverside)
     assert [question["label"] for question in opened["form"]["questions"]] == [f"Grouping target {expected}"]
+    if reopened is not None:
+        evidence("grouped-connection-reopened", reopened.screens)
+        assert not reopened.page_errors and not reopened.dialogs
+        relisted, reselected, reentered = reopened.screens
+        assert [_card(row) for row in relisted["list"]["rows"]] == expected_cards
+        assert reselected["breadcrumbs"][-1] == "Ada"
+        assert reentered["form"]["title"] == "Review the visit"
+        assert [question["label"] for question in reentered["form"]["questions"]] == [f"Grouping target {expected}"]
 
 
 def test_web_apps_rejects_tile_group_paths_through_a_scalar_index(
@@ -506,6 +728,105 @@ def test_web_apps_rejects_tile_group_paths_through_a_scalar_index(
             [refusal] = [response for response in native if response.get("status") == "error"]
             assert f"Logic references index/{identifier}" in refusal["exception"]
             assert refusal["exception"] in screen["alerts"]
+
+
+@pytest.mark.parametrize("selector, many, refusals", [
+    ("*", False, False),
+    ("*", True, True),
+    ("*[1]", True, False),
+    ("*[@relationship = 'extension']", True, False),
+    ("*[@case_type = 'household']/@relationship", True, True),
+    ("my.parent[(@relationship = 'extension' and @case_type = 'household')]/@relationship", True, False),
+], ids=["one", "ambiguous", "position", "wildcard-kind-filter", "ambiguous-attribute", "named-kind-and-type"])
+def test_tile_index_selector_cardinality(hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+                                         selector, many, refusals):
+    document = webapps_documents[GROUP_FILTER]
+    original = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    sample = next(case for case in original.cases if case.name == "Ada")
+    first = ("parent", "household", "targeted-kijiji-household", "child")
+    second = ("my.parent", "household", "targeted-riverside-household", "extension")
+    database = replace(original, cases=tuple(
+        replace(case, indices=(first, second) if many else (first,)) if case is sample
+        else replace(case, indices=()) if case.case_type == "visit" else case
+        for case in original.cases
+    ))
+    with webapps_hq.project(document, "maximum") as project:
+        _edit_tile_group_identifier(project, editor_driver, selector)
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+            ])
+    [screen] = run.screens
+    answers = [response.json() for response in run.answered("navigate_menu")]
+    evidence("tile-index-selector", {"selector": selector, "screen": screen, "answers": answers})
+    assert not run.page_errors
+    if refusals:
+        [refusal] = [reply for reply in answers if reply.get("status") == "error"]
+        assert "XPath nodeset has more than one node" in refusal["exception"], refusal
+    else:
+        assert screen["list"]["tiles"] is True, answers
+        # The lone nonempty group begins with Ada. The cases without a
+        # selected connection form their own empty-key group with Ben first.
+        assert [row["id"] for row in screen["list"]["rows"]] == [
+            "row-targeted-ada-visit", "row-targeted-ben-visit",
+        ]
+
+
+@pytest.mark.parametrize("selector, reverse, position, filter_first, filter_last", [
+    ("*[1]/@relationship", False, 1, False, False),
+    ("*[1]/@relationship", True, 1, False, False),
+    ("*[2]/@relationship", True, 2, False, False),
+    ("*[1.9]/@relationship", True, 1, False, False),
+    ("*[0]/@relationship", True, 0, False, False),
+    ("*[@relationship = 'child'][1]/@relationship", True, 1, True, False),
+    ("*[1][@relationship = 'child']/@relationship", True, 1, False, True),
+], ids=["first-child", "first-extension", "second", "fractional", "zero", "filter-then-position", "position-then-filter"])
+def test_tile_index_position_uses_device_connection_order(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, selector, reverse, position,
+    filter_first, filter_last,
+):
+    document = webapps_documents[GROUP_FILTER]
+    original = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    child = ("parent", "household", "targeted-kijiji-household", "child")
+    extension = ("my.parent", "household", "targeted-riverside-household", "extension")
+    ada = (extension, child) if reverse else (child, extension)
+    # Ben and Cal distinguish a child key, an extension key, and the empty key.
+    benches = {"Ada": ada, "Ben": (child,), "Cal": (extension,)}
+    database = replace(original, cases=tuple(
+        replace(case, indices=benches.get(case.name, ()))
+        if case.case_type == "visit" else case for case in original.cases
+    ))
+    with webapps_hq.project(document, "maximum") as project:
+        _edit_tile_group_identifier(project, editor_driver, selector)
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+            ])
+            [restore] = release.hq.restores
+            restored = casedata.database_of_restore(restore)
+    [screen] = run.screens
+    answers = [response.json() for response in run.answered("navigate_menu")]
+    connections = {case.name: case.indices for case in restored.cases if case.case_type == "visit"}
+    evidence("tile-index-position", {"selector": selector, "screen": screen, "answers": answers,
+                                    "seeded": benches, "restored": connections})
+    assert not run.page_errors and not run.dialogs
+    assert screen["list"]["tiles"] is True, answers
+    for edges in connections.values():
+        assert [edge[0] for edge in edges] == sorted(edge[0] for edge in edges)
+    cards = [_card(row) for row in screen["list"]["rows"]]
+    def key(connections):
+        kinds = [connection[3] for connection in connections]
+        if filter_first:
+            kinds = [kind for kind in kinds if kind == "child"]
+        result = kinds[position - 1] if 0 < position <= len(kinds) else ""
+        return "" if filter_last and result != "child" else result
+
+    groups = {}
+    for name in ("Ada", "Ben", "Cal", "Dot", "Eve"):
+        groups.setdefault(key(connections[name]), []).append(name)
+    assert [row for row, _ in cards] == [f"row-targeted-{names[0].lower()}-visit" for names in groups.values()]
+    for (_, cells), names in zip(cards, groups.values(), strict=True):
+        assert [cell for cell in cells if cell in connections] == names, cards
 
 
 def _to_visits(scenario):
@@ -609,3 +930,150 @@ def test_web_apps_keeps_the_selected_case_above_forms_and_expands_the_chosen_det
                     assert [row["value"] for row in run.screens[1]["detail"]["rows"]] == expanded
                 assert run.page_errors == []
     evidence("selected-case-above-form", observed)
+
+
+def test_web_apps_keeps_the_tile_setting_but_uses_it_only_for_a_single_case_datum(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq import privileges
+    from lxml import etree
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.visit_layout_data import visits
+    from proof.webapps.observe import MULTI_SELECT_CONTINUE
+
+    database = visits()
+    case_ids = [case.case_id for case in database.cases]
+    observed = {}
+    with webapps_hq.project(webapps_documents[DOCUMENT], "maximum") as project:
+        for multiple in (False, True):
+            app = operations.held_app(project.unit, project.app_id)
+            short = app.modules[0].case_details.short
+            short.persist_tile_on_forms = True
+            short.multi_select = multiple
+            app.save()
+            with project.released(
+                formplayer_runner, database=database, saves=((pages.CASE_LIST, project.module_id(0)),),
+                driver=editor_driver, label=f"persistent-tile-with-many-{multiple}",
+            ) as release:
+                saved = _tile_columns(release)
+                assert len(saved) == 3
+                stored = release.doc["modules"][0]["case_details"]["short"]
+                assert stored["persist_tile_on_forms"] is True and bool(stored["multi_select"]) == multiple
+                build = operations.held_app(project.unit, release.build_id)
+                suite = etree.fromstring(build.fetch_attachment("files/suite.xml"))
+                datum_kind = "instance-datum" if multiple else "datum"
+                assert suite.xpath(f".//entry/session/{datum_kind}/@detail-persistent") == ["m0_case_short"]
+                for count in (1, 2) if multiple else (1,):
+                    if multiple:
+                        select = [step for case_id in case_ids[:count]
+                                  for step in steps.click(f"#menu-region [id='row-{case_id}'] .select-row-checkbox",
+                                                          within=steps.WITHIN_MS)]
+                        select.extend(steps.navigate(MULTI_SELECT_CONTINUE, steps.arrive(form=True), visible=True))
+                    else:
+                        select = steps.select_case(case_ids[0])
+                    actions = [*TO_THE_LIST, *select, steps.SCREEN,
+                               {"call": "webapps/case_layout", "arg": {"surface": "form"}}]
+                    run = Session(release, editor_driver).run(actions, deadline=45)
+                    screen = run.screens[-1]
+                    tile = run.value(len(actions) - 1)
+                    observed[f"{datum_kind}-{count}"] = {"tile": tile, "screen": screen}
+                    assert not run.page_errors and not run.dialogs, observed
+                    assert screen["form"]["title"] == "Record visit"
+                    assert ([cell["value"] for cell in tile["cells"]] if tile else []) == (
+                        [] if multiple else ["Amina", "West", "Monday"]
+                    ), observed
+
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, DOCUMENT, operation=unit.operation, driver=editor_driver)
+        menu_id = project.module_id(0)
+        native = operations.held_app(unit, app_id).get_module(0).get_form(0)
+        form_id, namespace = native.unique_id, native.xmlns
+
+        def save_list():
+            reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, menu_id)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened
+
+        save_list()
+        # The single-case fixture originally used Previous Screen. HQ builds
+        # that stored setting at the top level, but its Settings editor does
+        # not save it once the list selects several cases.
+        refusal = pages.fresh_section_save(
+            editor_driver, unit, pages.FORM_SETTINGS, app_id, form_id, harness_only=True,
+        )
+        assert (refusal.save.status, refusal.save.raised) == (500, "jsonobject.exceptions.BadValueError")
+        evidence("previous-screen-in-a-multiple-case-menu-is-not-editor-maintainable", {
+            "status": refusal.save.status, "raised": refusal.save.raised,
+        })
+        app = operations.held_app(unit, app_id)
+        app.get_form(form_id).post_form_workflow = "default"
+        app.save()
+        settings = pages.fresh_section_save(editor_driver, unit, pages.FORM_SETTINGS, app_id, form_id)
+        assert settings.save and settings.save.status == 200 and not settings.refused, settings
+
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("persistent-tile-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(answers, project_data, media, registry.base("hq-case-lists"), claims="full")
+                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                if stage == "source":
+                    evidence("persistent-tile-multiple-reader-source", source)
+                [result] = retain.run_bundle([{
+                    "id": f"persistent-tile-multiple-{stage}", "mode": "first-read", "input": source,
+                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                raw = result["held"][0]["found"]
+                config = raw["modules"][raw["moduleOrder"][0]]["caseListConfig"]
+                assert config["tile"]["persistOnForms"] is True
+                assert config["selection"]["kind"] == "multiple"
+                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+            original, _ = read("source")
+            [form_uuid] = [uuid for uuid, form in original["forms"].items() if form["name"] == "Record visit"]
+            title = "Review the visit"
+            _, edited = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{"kind": "renameForm", "uuid": form_uuid, "newId": title}],
+            })
+            with author.step("publish-persistent-tile-and-multiple-selection"):
+                application = edited["application"]
+                result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert result.status == 200 and result.response["success"], result
+            save_list()
+            reopened = operations.held_app(unit, app_id).get_module(0)
+            stored = reopened.get_form(0)
+            assert (reopened.unique_id, stored.unique_id, stored.xmlns) == (menu_id, form_id, namespace)
+
+            with project.released(formplayer_runner, database=database, label="publish-multiple-with-persistent-tile") as release:
+                actions = [
+                    *steps.open_app("Visit tiles"), *steps.choose("Visits"), *steps.choose(title),
+                    *[step for case_id in case_ids[:2]
+                      for step in steps.click(f"#menu-region [id='row-{case_id}'] .select-row-checkbox", within=steps.WITHIN_MS)],
+                    *steps.navigate(MULTI_SELECT_CONTINUE, steps.arrive(form=True), visible=True),
+                    steps.SCREEN, {"call": "webapps/case_layout", "arg": {"surface": "form"}},
+                ]
+                run = Session(release, editor_driver).run(actions, deadline=45)
+                assert not run.page_errors and not run.dialogs, run
+                assert run.screens[-1]["form"]["title"] == title
+                tile = run.value(len(actions) - 1)
+                assert not tile or not tile["cells"], tile
+
+            published, _ = read("published")
+            later = "Review the completed visit"
+            ops.set_json(author, app_id, "/modules/0/forms/0/name/en", later)
+            settings = pages.fresh_section_save(editor_driver, unit, pages.FORM_SETTINGS, app_id, form_id)
+            assert settings.save and settings.save.status == 200 and not settings.refused, settings
+            _, changed = read("later-HQ-edit", expected=published, reviewChanges=True)
+            assert changed["review"]["kind"] == "changes", changed["review"]
+            assert changed["review"]["target"]["forms"][form_uuid]["name"] == later
+    evidence("persistent-tile-on-scalar-and-collection-entries", observed)

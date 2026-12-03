@@ -1,3 +1,4 @@
+import { nativeFixtureIndexName } from "../lookup/fixtureIndexName";
 import "server-only";
 
 import { createHash } from "node:crypto";
@@ -25,6 +26,7 @@ import {
 	isValidDomainSlug,
 	sendHq,
 	unansweredRead,
+	warnAndReturnError,
 } from "./http";
 import type { HqLookupTable } from "./lookupTables";
 
@@ -32,6 +34,7 @@ const RESPONSE = "http://openrosa.org/http/response";
 const SYNC = "http://commcarehq.org/sync";
 const REGISTRATION = "http://openrosa.org/user/registration";
 const FIXTURE_PREFIX = "item-list:";
+
 const RESTORE_TOKEN = /^[\w-]{1,150}$/;
 
 /** A row as this worker's phone receives it. It has no HQ row identity. */
@@ -95,7 +98,8 @@ function lookupRestoreReader(
 		forceXMLVersion: true,
 	});
 	const names: string[] = [];
-	let nodes = 0,
+	const scopeDeclarations: number[] = [];
+	let selectedNodes = 0,
 		declarations = 0,
 		selectedBytes = 0;
 	let block:
@@ -127,6 +131,7 @@ function lookupRestoreReader(
 		  }
 		| undefined;
 	const rows: WorkerLookupRow[] = [];
+	let rowCount = 0;
 	const groups: WorkerGroupRow[] = [];
 	let group:
 		| {
@@ -162,14 +167,16 @@ function lookupRestoreReader(
 		names.push(tag.local);
 		const depth = names.length;
 		const attrs = Object.values(tag.attributes);
-		nodes += 1 + attrs.length;
-		declarations += attrs.filter(
+		const added = attrs.filter(
 			(attr) => attr.uri === "http://www.w3.org/2000/xmlns/",
 		).length;
+		scopeDeclarations.push(added);
+		declarations += added;
+		if (block === "fixture" || block === "groups")
+			selectedNodes += 1 + attrs.length;
 		if (
 			depth > XML_DOCUMENT_MAX_DEPTH ||
-			nodes >
-				(observeRow ? HQ_LOOKUP_RESTORE_WORK_BYTES : XML_DOCUMENT_MAX_NODES) ||
+			selectedNodes > XML_DOCUMENT_MAX_NODES ||
 			declarations > XML_DOCUMENT_MAX_NAMESPACE_DECLARATIONS
 		)
 			throw new RestoreReadError("too-large");
@@ -207,7 +214,8 @@ function lookupRestoreReader(
 				tag.local === "schema" &&
 				tag.attributes.id?.value === id
 			) {
-				if (schemaSeen || !table) throw new RestoreReadError();
+				if (schemaSeen || fixtureId !== undefined || !table)
+					throw new RestoreReadError();
 				schemaSeen = true;
 				block = "schema";
 			}
@@ -356,14 +364,17 @@ function lookupRestoreReader(
 			group = undefined;
 		}
 		if (block === "fixture" && depth === 4 && row) {
+			rowCount++;
 			if (observeRow) {
 				observeRow(row);
 				selectedBytes = 0;
+				selectedNodes = 0;
 			} else rows.push(row);
 			row = undefined;
 		}
 		if (depth === 2) block = "ignored";
 		names.pop();
+		declarations -= scopeDeclarations.pop() ?? 0;
 	});
 	const decoder = new TextDecoder("utf-8", { fatal: true });
 	return {
@@ -410,6 +421,7 @@ function lookupRestoreReader(
 				domain,
 				principal: principal as "web" | "commcare",
 				hasFixture: fixtureId !== undefined,
+				rowCount,
 				groups,
 				rows,
 				indices,
@@ -481,8 +493,13 @@ async function readRestore(
 					return unansweredRead("selected lookup restore", signal);
 				}
 				if (!answer.ok) {
-					await answer.discard();
-					return { success: false, status: answer.status } as const;
+					return {
+						...(await warnAndReturnError(
+							"selected worker restore refused",
+							answer,
+						)),
+						workerRestore: true as const,
+					};
 				}
 				let parsed: ReturnType<
 					ReturnType<typeof lookupRestoreReader>["finish"]
@@ -515,10 +532,18 @@ async function readRestore(
 					(worker.userId !== undefined && worker.userId !== workerId) ||
 					(principal === "web" &&
 						(creds.username !== worker.username ||
-							(table && !table.isGlobal && parsed.rows.length > 0)))
+							(table && !table.isGlobal && parsed.rowCount > 0)))
 				)
 					return HQ_MALFORMED_ANSWER;
 				if (!hasFixture && !previous) return HQ_MALFORMED_ANSWER;
+				const invalid = parsed.indices.find(
+					(name) => !nativeFixtureIndexName(name),
+				);
+				if (invalid !== undefined && table)
+					return {
+						...HQ_MALFORMED_ANSWER,
+						invalidFixtureIndex: { table: table.tag, field: invalid },
+					};
 				if (
 					previous &&
 					(previous.workerId !== workerId ||
@@ -567,6 +592,40 @@ export function readLookupWorkerRestore(
 	});
 }
 
+/** Stage each selected row under a caller-owned resource budget. A caller
+ * can use staged data only after the registration and entire fixture verify.
+ * Consumer errors remain local and are returned only after authorization. */
+export async function stageFullWorkerLookupRows(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	worker: LookupWorker,
+	options: { binding: string; cancel?: AbortSignal },
+	stage: (row: WorkerLookupRow) => void,
+) {
+	let failed: { error: unknown } | undefined;
+	const result = await readRestore(
+		creds,
+		domain,
+		table,
+		worker,
+		options,
+		(row) => {
+			if (!failed) {
+				try {
+					stage(row);
+				} catch (error) {
+					failed = { error };
+				}
+			}
+		},
+	);
+	if ("success" in result) return result;
+	if (failed) throw failed.error;
+	const { groups: _, rows: _rows, ...observation } = result;
+	return observation;
+}
+
 /** Ordered length-framed hashes of complete rows. Row counts alone cannot distinguish
  * drift, duplicate-visible rows or a projection that drops a repeated field. */
 export function lookupDeviceWitness() {
@@ -589,17 +648,24 @@ export async function readGlobalLookupRestoreWitness(
 	creds: CommCareCredentials,
 	domain: string,
 	table: HqLookupTable,
-	options: { binding: string; cancel?: AbortSignal },
+	options: {
+		binding: string;
+		cancel?: AbortSignal;
+		stageRow?: (row: WorkerLookupRow) => void;
+	},
 ) {
 	if (!table.isGlobal) return HQ_MALFORMED_ANSWER;
 	const witness = lookupDeviceWitness();
-	const result = await readRestore(
+	const result = await stageFullWorkerLookupRows(
 		creds,
 		domain,
 		table,
 		{ username: creds.username },
 		options,
-		witness.observe,
+		(row) => {
+			witness.observe(row);
+			options.stageRow?.(row);
+		},
 	);
 	if ("success" in result) return result;
 	return {

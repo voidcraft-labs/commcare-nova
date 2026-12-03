@@ -399,18 +399,36 @@ function compiler(bindings: QueryBindings) {
 					name === "field" ? "form" : name,
 					string(args[0]).split("/"),
 				);
-				if (name !== "field" || args.length === 1) return reference;
-				if (reference.kind !== "field" || string(args[1]) !== "absolute")
-					throw new AuthoringInputError(
-						"Use 'absolute' as the second argument only for an absolute form path.",
-					);
-				return { ...reference, spelling: "absolute" };
+				if (args[1] === undefined) return reference;
+				const qualifier = string(args[1]);
+				if (
+					name === "field" &&
+					reference.kind === "field" &&
+					qualifier === "absolute"
+				)
+					return { ...reference, spelling: "absolute" };
+				if (name === "search" && reference.kind === "input") {
+					if (qualifier === "current") return { ...reference, relativeToAnswer: true };
+					if (qualifier === "original") return { ...reference, originalSearchContext: true };
+				}
+				throw new AuthoringInputError(
+					name === "field"
+						? "Use 'absolute' as the second argument only for an absolute form path."
+						: 'Use search(field, "current") or search(field, "original") for a Search validation.',
+				);
 			}
 			if (name === "session") {
 				return { kind: "session-context", field: string(args[0]) };
 			}
 			if (name === "result-field")
 				return { kind: "search-result-field", name: string(args[0]) };
+			if (name === "record-id") return { kind: "prop", property: "case_id" };
+			if (name === "stored-property" || name === "record-attribute")
+				return termSchema.parse({
+					kind: "restored-property",
+					name: string(args[0]),
+					...(name === "record-attribute" && { attribute: true }),
+				});
 			if (name === "record-type") return { kind: "case-row-type" };
 			if (name === "linked-record-id") {
 				if (!bindings.currentCaseType)
@@ -576,6 +594,16 @@ function compiler(bindings: QueryBindings) {
 				right,
 			};
 		}
+		if (name === "cond") {
+			arity(name, args);
+			return {
+				kind: "call",
+				fn: name,
+				args: args.map((arg, i) =>
+					i % 2 === 1 || i === args.length - 1 ? value(arg) : predicate(arg),
+				),
+			};
+		}
 		if (name === "position") {
 			arity(name, args);
 			return { kind: "call", fn: name, args: args.map(value) };
@@ -631,9 +659,13 @@ function compiler(bindings: QueryBindings) {
 				interval: interval.endsWith("s") ? interval : `${interval}s`,
 			};
 		}
-		if (name === "numeric") {
+		if (name === "numeric" || name === "string-length" || name === "string") {
 			arity(name, args);
-			return { kind: "call", fn: "number", args: [value(args[0])] };
+			return {
+				kind: "call",
+				fn: name === "numeric" ? "number" : name,
+				args: [value(args[0])],
+			};
 		}
 		if (["date", "datetime", "number"].includes(name)) {
 			arity(name, args);
@@ -741,13 +773,17 @@ function compiler(bindings: QueryBindings) {
 		}
 		if (name === "count") {
 			arity(name, args);
+			const operand = args[0];
 			if (
-				args[0]?.kind === "call" &&
-				["device-records", "cases", "table-rows"].includes(args[0].name)
+				(operand.kind === "reference" && operand.namespace === "search") ||
+				(operand.kind === "call" &&
+					["device-records", "cases", "table-rows", "search"].includes(
+						operand.name,
+					))
 			) {
 				if (args.length !== 1)
 					throw new AuthoringInputError(
-						"Put the condition inside the records or table rows being counted.",
+						"Give count() one Search field or put the condition inside the records or table rows being counted.",
 					);
 				return { kind: "count", via: value(args[0]) };
 			}
@@ -854,19 +890,7 @@ function compiler(bindings: QueryBindings) {
 			const kind = comparisons[node.operator];
 			if (kind) {
 				const left = value(node.left);
-				// The slot checker admits this only as an ordered comparison
-				// between two direct Text columns in a Search choice filter.
-				const right =
-					bindings.typeContext.rows.at(-1)?.kind === "table" &&
-					node.right.kind === "call" &&
-					node.right.name === "string-length" &&
-					node.right.args.length === 1
-						? {
-								kind: "call",
-								fn: "string-length",
-								args: [value(node.right.args[0])],
-							}
-						: value(node.right);
+				const right = value(node.right);
 				return {
 					kind,
 					left: comparisonOperand(node.left, left, right),

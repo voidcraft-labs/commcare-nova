@@ -68,7 +68,10 @@ export function readMemberIds(read: LookupRead): readonly LookupMemberId[] {
  * field value can qualify that field or be read by an expression. */
 /** Why a question's choices can't read `read`: a value detail's own value,
  * or a detail filter holding an opening square bracket. */
-export type QuestionChoiceReadProblem = "value-detail" | "bracket-filter";
+export type QuestionChoiceReadProblem =
+	| "value-detail"
+	| "bracket-filter"
+	| "column-reference";
 
 export function questionChoiceReadProblem(
 	read: LookupRead,
@@ -82,6 +85,8 @@ export function questionChoiceReadProblem(
 export function questionChoiceReadSentence(
 	problem: QuestionChoiceReadProblem,
 ): string {
+	if (problem === "column-reference")
+		return "The form editor needs a column or a row detail from this table for its choices.";
 	return problem === "value-detail"
 		? "You can use a row detail or a column value for a question’s choices. A value detail can narrow the values in that column."
 		: "The form editor cannot keep a choice filter containing an opening square bracket. You can choose a different detail value or a position.";

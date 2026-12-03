@@ -22,7 +22,6 @@ import type {
 } from "@/lib/commcare/reader";
 import { type SourceTable, tableOf } from "@/lib/commcare/sourceKeys";
 import type { exportReadinessFindings } from "@/lib/doc/commitVerdicts";
-import type { DeclarationChoices } from "@/lib/doc/platformDeclaration";
 import {
 	ACCEPTED_FORMATS,
 	ASSET_SIZE_CAPS_BYTES,
@@ -1070,38 +1069,6 @@ export function adoptedMediaFiles(
 			extension: verdict.file.extension,
 		}));
 	});
-}
-
-/**
- * The declarations the review offers, narrowed to where every held file plays:
- * a choice that declares a platform outside `playsOn` leaves, and the proposal
- * stays on its choice, or moves to the first choice left. Where none is left
- * the answer is `none`, which only a reading with `media-not-played-where-app-runs`
- * reaches.
- */
-export function narrowDeclarationsByMedia(
-	choices: DeclarationChoices,
-	playsOn: readonly Platform[],
-): DeclarationChoices {
-	if (choices.kind === "none") return choices;
-	const declares = (runsOnlyOn: Platform | undefined): readonly Platform[] =>
-		runsOnlyOn === undefined ? ["web-apps", "android"] : [runsOnlyOn];
-	const left = choices.choices
-		.map((choice, index) => ({ choice, index }))
-		.filter(({ choice }) =>
-			declares(choice.runsOnlyOn).every((platform) =>
-				playsOn.includes(platform),
-			),
-		);
-	if (left.length === 0) return { kind: "none", blocking: [] };
-	const stays = left.findIndex(({ index }) => index === choices.proposed);
-	return {
-		kind: "choices",
-		choices: left.map(({ choice }) => choice),
-		proposed: stays === -1 ? 0 : stays,
-		narrowedByHq: choices.narrowedByHq,
-		keepsWebApps: choices.keepsWebApps,
-	};
 }
 
 /**

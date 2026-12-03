@@ -37,28 +37,22 @@ import { formOfField } from "@/lib/domain/fieldForm";
 import type { SelectOptionsSource } from "@/lib/domain/fields/selectOptionsSource";
 import { CASE_LOADING_FORM_TYPES, operationCaseType } from "@/lib/domain/forms";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
-import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
 import {
 	effectiveCaseSearchConfig,
 	moduleFormsReadSearch,
 } from "@/lib/domain/modules";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
-import { NO_ENTRIES } from "@/lib/domain/records";
 import { userPropertySlugsByUuid } from "@/lib/domain/users";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import { entryValueWire } from "../../advancedEntryValues";
 import { caseOptionsNodeset } from "../../caseOptions";
-import { caseTypeHopMap } from "../../caseTypeDepths";
-import { searchAnswersOf } from "../../emissionPlan";
 import { type RewriteControl, rewriteWithheld } from "../../emissionRewrites";
 import { moduleExpressionContexts } from "../../expressionContext";
 import {
 	caseListStepDatumId,
 	entryDatumIdResolver,
 	entryDatumIds,
-	type FormLinkProjectionContext,
-	formLinkProjectionContext,
 	projectFormLinkSessionExpression,
 	selectedCaseSessionDatum,
 	sessionDataRef,
@@ -80,18 +74,24 @@ import {
 } from "../../lookup/naming";
 import { lookupOptionsNodeset } from "../../lookupOptions";
 import {
+	bindCaseTextVariables,
 	caseTextKeyVariants,
 	caseTextWireKey,
 } from "../../suite/case-list/calculationText";
 import { detailBindings } from "../../suite/case-list/detailBindings";
 import { detailTabConditionWire } from "../../suite/case-list/detailTabCondition";
 import { detailRowExpressionWire } from "../../suite/case-list/detailTabRows";
+import {
+	deviceLookupExtraFormulaWire,
+	deviceLookupResultFormulaWire,
+} from "../../suite/case-list/deviceLookup";
 import { mappingCondition } from "../../suite/case-list/mappingCondition";
 import { emitNormalizedExcludedOwnerIdsExpression } from "../../suite/case-list/nodesetFilter";
 import {
 	hqCalculatedSortExpression,
 	hqExpressionField,
 } from "../../suite/case-list/orderPlanOptions";
+import { resultCalculationExpressionWire } from "../../suite/case-list/resultDetailText";
 import { emitSearchFilterValue } from "../../suite/case-search/nativeFilters";
 import { projectSearchValue } from "../../suite/case-search/projectSearch";
 import { searchPromptWire } from "../../suite/case-search/searchPrompts";
@@ -113,11 +113,8 @@ import {
 } from "../../xform/caseOps";
 import { planConstraintCollections } from "../../xform/constraintCollections";
 import { datetimeCaseValue } from "../../xform/datetimeCaseValue";
-import { formCasePropertyRead } from "../../xform/formCaseRead";
-import {
-	type FormExpressionEmission,
-	formExpressionEmission,
-} from "../../xform/formExpressions";
+import { formEmission, linkContextOf } from "../../xform/documentFormEmission";
+import type { FormExpressionEmission } from "../../xform/formExpressions";
 import { FormPath } from "../../xform/formPath";
 import { planGeneratedNodes } from "../../xform/generatedNodes";
 import { itextIdFor } from "../../xform/itextIds";
@@ -174,7 +171,7 @@ import {
 } from "../syntaxRead";
 import type { ReadSourceNames, SourceNodeRef } from "../xform";
 import type { SlotPrint } from "./canonical";
-import { visitSyntax } from "./findings";
+import { bareLookupCountCalculate, visitSyntax } from "./findings";
 import {
 	core,
 	EXPRESSION_FOLDS,
@@ -621,12 +618,12 @@ function reachedSlot(
 	const module = doc.modules[ref.uuid];
 	if (module === undefined || effectiveCaseSearchConfig(module) !== undefined)
 		return undefined;
-	if (ref.slot === "case_list_column_expression") return "column";
+	if (ref.slot === "case_list_column_expression") return true;
 	return ref.slot === "case_list_filter" &&
 		ordinaryDeviceCaseList(doc, ref.uuid) &&
 		mode.target === "hq-json" &&
 		mode.interpolation === "case"
-		? "host-filter"
+		? true
 		: undefined;
 }
 
@@ -729,106 +726,6 @@ function namingOf(env: ExpressionReadEnv): LookupWireNaming {
 		namings.set(env.lookup, naming);
 	}
 	return naming;
-}
-
-/** The entry projection the emitter reads datum ids and links through. */
-const linkContexts = new WeakMap<
-	BlueprintDoc,
-	Map<LookupWireNaming, FormLinkProjectionContext>
->();
-function linkContextOf(
-	doc: BlueprintDoc,
-	naming: LookupWireNaming,
-): FormLinkProjectionContext {
-	let byNaming = linkContexts.get(doc);
-	if (byNaming === undefined) {
-		byNaming = new Map();
-		linkContexts.set(doc, byNaming);
-	}
-	let context = byNaming.get(naming);
-	if (context === undefined) {
-		context = formLinkProjectionContext(doc, {
-			entryMetadataOnly: true,
-			attachmentTarget: null,
-			lookupNaming: naming,
-		});
-		byNaming.set(naming, context);
-	}
-	return context;
-}
-
-/** A form's expression emission as the XForm builder builds it for the
- *  form's source: the form's case reads from its own case, the worker
- *  property slugs, the levels, the tables, the Search answers its forms
- *  read and the ids its entry prints datums under. */
-function formEmission(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	naming: LookupWireNaming,
-	print: {
-		readonly projection?: FormNodeProjection;
-		readonly rewrites?: RewriteControl;
-	},
-): {
-	readonly emission: FormExpressionEmission;
-	readonly bindings: WireTermBindings;
-} {
-	const form = doc.forms[formUuid];
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	if (form === undefined || moduleUuid === undefined)
-		throw new Error(
-			`The form ${formUuid} has no menu to print its expressions in. The reader prints a slot only of a form the provisional document holds.`,
-		);
-	const mod = doc.modules[moduleUuid];
-	const links = linkContextOf(doc, naming);
-	const own = selectedCaseSessionDatum(doc, links, moduleUuid, formUuid);
-	const searchAnswers = searchAnswersOf(
-		doc,
-		moduleUuid,
-		afterEmptySearchRegistrationFormOf(doc, moduleUuid) === formUuid
-			? undefined
-			: formUuid,
-	);
-	let datumId: WireTermBindings["datumId"];
-	const bindings: WireTermBindings = {
-		formCaseProperty: formCasePropertyRead({
-			formType: form.type,
-			caseTypeHops: caseTypeHopMap(doc, mod?.caseType),
-			moduleCaseType: mod?.caseType,
-			...(own !== undefined && own.maxSelectValue === undefined
-				? { selectedCaseId: sessionDataRef(own.id) }
-				: {}),
-		}),
-		userPropertySlugs: userPropertySlugsByUuid(doc),
-		organizationLevels: doc.organizationLevels ?? NO_ENTRIES,
-		lookup: { naming, instanceScope: "xform" },
-		...(searchAnswers === undefined
-			? {}
-			: {
-					searchInputInstanceId: searchAnswers.instanceId,
-					searchAnswerInstances: searchAnswers.answers,
-					searchResultInstances: searchAnswers.instances,
-					searchResultInstance: searchAnswers.resultsInstanceId,
-					searchInputNames: searchAnswers.names,
-				}),
-		datumId: (ref) => {
-			datumId ??= entryDatumIdResolver(
-				entryDatumIds(doc, links, moduleUuid, formUuid),
-			);
-			return datumId(ref);
-		},
-	};
-	return {
-		emission: formExpressionEmission(
-			doc,
-			formUuid,
-			naming,
-			bindings,
-			doc,
-			print,
-		),
-		bindings,
-	};
 }
 
 /** The slots of a form the case operation emitter prints: a Save to Case
@@ -1427,6 +1324,25 @@ function printSlotWith(
 						caseListStepDatumId(doc, ref.uuid),
 					),
 				);
+			case "device_lookup_extra_value":
+				return text(
+					deviceLookupExtraFormulaWire(
+						expression,
+						ref.member.extraUuid,
+						expressions,
+						"hq-json",
+						naming,
+					),
+				);
+			case "device_lookup_result_key":
+				return text(
+					deviceLookupResultFormulaWire(
+						expression,
+						expressions,
+						"hq-json",
+						naming,
+					),
+				);
 			case "case_list_column_expression": {
 				const column = mod.caseListConfig?.columns.find(
 					(candidate) => candidate.uuid === ref.member.columnUuid,
@@ -1435,8 +1351,32 @@ function printSlotWith(
 					throw new Error(
 						`The column ${ref.member.columnUuid} is no calculated column of its menu.`,
 					);
+				if (ref.member.branch === "search-result") {
+					const result = resultCalculationExpressionWire(expression, {
+						columnUuid: column.uuid,
+						menu: mod,
+						expressions,
+						bindings: {
+							...detailBindings(doc, mod),
+							lookup: { naming, instanceScope: "suite" },
+						},
+						target: "hq-json",
+						branch: "search-result",
+						rewrites,
+					});
+					if (!print.bindCalculationText || !column.texts) return text(result);
+					const variants = caseTextKeyVariants(result, column.texts);
+					const keys = column.texts.map(({ uuid }) =>
+						caseTextWireKey(uuid, variants.get(uuid)),
+					);
+					return bindCalculationText(
+						text(bindCaseTextVariables(result, variants)),
+						keys,
+						column.texts,
+					);
+				}
 				const wire = hqExpressionField(
-					{ ...column, expression },
+					{ ...column, expression, searchResultCalculation: undefined },
 					mod,
 					doc,
 					"details",
@@ -1827,6 +1767,8 @@ export function compareOptionsFor(
 	env: ExpressionReadEnv,
 	ruleSet: RuleSet,
 ): CompareOptions {
+	if (pending.ref.slot === "search_input_validation_rule")
+		return { ruleSet, searchAnswerContext: true };
 	const form = slotForm(doc, pending.ref);
 	const xform = slotReadMode(doc, pending.ref).target === "xform";
 	if (form === undefined || !xform) return { ruleSet };
@@ -2253,6 +2195,34 @@ export function bindSlot(
 				comparisonSource: fallback,
 				foldSites: [],
 				spans: new Map(),
+			},
+		};
+	const form = slotForm(doc, pending.ref);
+	if (
+		form !== undefined &&
+		form === env.directFormWithoutSessionSupplier &&
+		bareLookupCountCalculate(
+			doc,
+			pending,
+			{
+				directEntryWithoutSupplier: true,
+				instanceSources: instanceSourcesOf(doc, pending, env) ?? new Map(),
+			},
+			prepared.syntax,
+		)
+	)
+		return {
+			kind: "refused",
+			cause: {
+				kind: "parse",
+				issues: [
+					{
+						code: "unknown-datum",
+						message: "This direct form opens without a companion lookup count.",
+						from: prepared.syntax.from,
+						to: prepared.syntax.to,
+					},
+				],
 			},
 		};
 	const sites: FoldSites = {

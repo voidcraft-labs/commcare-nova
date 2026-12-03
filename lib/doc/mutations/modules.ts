@@ -15,11 +15,11 @@ import {
 	type FirstMenuCaseRead,
 	firstMenuCaseRead,
 	isOwnerOnlyCaseSearchConfig,
+	normalizeSharedSearchHeadingKeys,
 	type OtherwiseDestination,
 	otherwiseDestinationsOffered,
 	type PostSubmitDestination,
 	postSubmitDestinationsOffered,
-	postSubmitNotOfferedReason,
 	type Uuid,
 	withCanonicalSearchInputOptions,
 } from "@/lib/domain";
@@ -688,7 +688,13 @@ export function applyModuleMutation(
 			const idx = config.searchInputs.findIndex((s) => s.uuid === mut.uuid);
 			if (idx !== -1) {
 				config.searchInputs.splice(idx, 1);
-				if (!config.searchInputs.length) delete config.searchInputGroups;
+				for (const group of config.searchInputGroups ?? []) {
+					if (group.sharedLabelWith === mut.uuid) delete group.sharedLabelWith;
+					if (group.validationCaptionInput === mut.uuid)
+						delete group.validationCaptionInput;
+					if (group.afterInput === mut.uuid)
+						group.afterInput = config.searchInputs[idx - 1]?.uuid ?? null;
+				}
 			}
 			return;
 		}
@@ -730,17 +736,24 @@ export function applyModuleMutation(
 				listCondition,
 				searchCondition,
 				searchGroupAssignments,
+				searchInputGroups,
 				searchFilterEdit,
 				...rest
 			} = mut.patch;
+			if (searchInputGroups === null) delete config.searchInputGroups;
+			else if (searchInputGroups !== undefined)
+				config.searchInputGroups =
+					normalizeSharedSearchHeadingKeys(searchInputGroups);
 			if (searchGroupAssignments !== undefined) {
 				const assignments = new Map(
 					searchGroupAssignments.map(({ input, group }) => [input, group]),
 				);
 				for (const input of config.searchInputs) {
 					const group = assignments.get(input.uuid);
+					if (group === undefined) continue;
+					delete input.savedGroupKey;
 					if (group === null) delete input.group;
-					else if (group !== undefined) input.group = group;
+					else input.group = group;
 				}
 			}
 			if (searchFilterEdit !== undefined) {
@@ -1006,17 +1019,6 @@ export function reconcilePostSubmitWithMenuShape(
 		const form = draft.forms[formUuid];
 		if (!form) continue;
 		const otherwise = form.otherwise;
-		// A new physical collision could open another record type on Android.
-		// Keep the author's selection for the gate to place the finding. An
-		// explicitly chosen replacement in this same batch can clear it.
-		if (
-			(form.postSubmit === "previous" ||
-				(otherwise?.kind === "destination" &&
-					otherwise.destination === "previous")) &&
-			postSubmitNotOfferedReason(draft, formUuid, "previous", firstMenuCase) ===
-				"previous-carries-other-case-type"
-		)
-			continue;
 		if (otherwise?.kind === "destination") {
 			const offered = otherwiseDestinationsOffered(
 				draft,

@@ -97,6 +97,7 @@ const MIXED = testUuid("parity-mixed");
 const FOLLOWUP = testUuid("parity-followup");
 const REGISTER = testUuid("parity-register");
 const CASE_PICK = testUuid("parity-case-pick");
+const QUERY_PICK = testUuid("parity-query-pick");
 const TABLE_PICK = testUuid("parity-table-pick");
 const VISIT_NOTE = testUuid("parity-visit-note");
 const ANDROID_APP = testUuid("parity-android-app");
@@ -336,6 +337,23 @@ function fixture(): BlueprintDoc {
 								id: "clinic",
 								kind: "single_select",
 								optionsSource: LOOKUP_OPTIONS,
+							}),
+							f({
+								uuid: QUERY_PICK,
+								id: "offered_service",
+								kind: "multi_select",
+								optionsSource: {
+									kind: "query",
+									rows: { kind: "cases", source: "casedb", where: [] },
+									rowLabel: {
+										kind: "term",
+										term: { kind: "prop", property: "case_name" },
+									},
+									rowValue: {
+										kind: "term",
+										term: { kind: "prop", property: "case_id" },
+									},
+								},
 							}),
 							f({ uuid: VISIT_NOTE, id: "note", kind: "text" }),
 							f({
@@ -756,6 +774,29 @@ describe("the editor's axes are the slot's profile", () => {
 		).toMatchObject({ ok: true, expression: ANDROID_APP_VALUE });
 	});
 
+	const choicePaths = [
+		["choice_rows", "instance('casedb')/casedb/case"],
+		["choice_row_label", "case_name"],
+		["choice_row_value", "@case_id"],
+		["choice_row_sort", "case_name"],
+	] as const;
+	it.each(choicePaths)(
+		"binds %s in the choice editor and its validator",
+		(name, path) => {
+			const slot = { entity: "field", uuid: QUERY_PICK, slot: name } as const;
+			expect(slotContext(doc, slot, LOOKUP_TYPES)?.ruleSet).toBe("form");
+			const editor = buildExpressionEditorContext(
+				doc,
+				slot,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(editor?.check(path)).toEqual([]);
+			expect(
+				parseFormExpressionForSlot(doc, slot, path, "unavailable"),
+			).toMatchObject({ ok: true });
+		},
+	);
+
 	it("covers every record slot the reference tables declare", () => {
 		const declared = new Set<string>(
 			[
@@ -780,6 +821,7 @@ describe("the editor's axes are the slot's profile", () => {
 		// card's formula editor over the form-logic profile read at entry
 		// (`case-operations/OpeningCasesSection.tsx`).
 		const formLogic = new Set<string>([
+			...choicePaths.map(([slot]) => slot),
 			"form_selection_source",
 			"form_entry_value",
 			"form_open_condition",

@@ -79,6 +79,27 @@ it("selects only the named fixture for the authenticated principal and keeps dup
 		expect(JSON.stringify(result)).not.toMatch(/unrelated|remoteId|password/);
 	});
 });
+it("reads a small worker fixture beside unrelated case updates and repeated namespace declarations", async () => {
+	const others =
+		"<case xmlns='http://commcarehq.org/case/transaction/v2'><update><area>N</area></update></case>".repeat(
+			65_000,
+		);
+	await withHttpPeer(async (peer) => {
+		peer
+			.get(scope)
+			.intercept({ path: restore(true), method: "GET" })
+			.reply(
+				200,
+				native().replace("</OpenRosaResponse>", others + "</OpenRosaResponse>"),
+			);
+		expect(
+			await readLookupWorkerRestore(creds, "sample", table, mobile, options),
+		).toMatchObject({
+			workerId: mobile.userId,
+			rows: [expect.anything(), expect.anything()],
+		});
+	});
+});
 it("inherits an omitted fixture only on a continuous verified chain, and reacquires a full restore after a binding change", async () => {
 	await withHttpPeer(async (peer) => {
 		peer

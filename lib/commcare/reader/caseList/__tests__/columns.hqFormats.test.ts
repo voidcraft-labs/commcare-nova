@@ -644,21 +644,40 @@ describe("CommCare HQ's column formats", () => {
 		);
 	});
 
-	it.each([
-		[101, "detail-max-select-value-101-outside-flat-close"],
-		[2_147_483_647, "detail-max-select-value-above-100"],
-		[2_147_483_648, "detail-max-select-value-above-2147483647"],
-	] as const)(
-		"distinguishes the Nova limit from Core's integer limit at %s",
-		async (maximum, entry) => {
+	it.each([101, 102, 2_147_483_647])(
+		"reads the Web Apps selection limit %s on a filtered list",
+		async (maximum) => {
 			const read = await readDetails((short, _long, app) => {
 				Object.assign(app, { cloudcare_enabled: true });
-				Object.assign(short, { multi_select: true, max_select_value: maximum });
+				Object.assign(short, {
+					multi_select: true,
+					max_select_value: maximum,
+					filter: "case_name != 'Excluded'",
+				});
 			}, false);
 			assembleDocument(read.ctx);
-			expect(closedCodes(read)).toContain(`${M}${entry}`);
+			const entry =
+				maximum === 101
+					? "detail-max-select-value-101-outside-flat-close"
+					: "detail-max-select-value-above-100";
+			expect(read.ctx.close().claims.counts[`${M}${entry}`]).toBeGreaterThan(0);
+			expect(closedCodes(read)).not.toContain(`${M}${entry}`);
 		},
 	);
+
+	it("identifies a limit above Core’s integer range", async () => {
+		const read = await readDetails((short, _long, app) => {
+			Object.assign(app, { cloudcare_enabled: true });
+			Object.assign(short, {
+				multi_select: true,
+				max_select_value: 2_147_483_648,
+			});
+		}, false);
+		assembleDocument(read.ctx);
+		expect(closedCodes(read)).toContain(
+			`${M}detail-max-select-value-above-2147483647`,
+		);
+	});
 
 	it("identifies an Android-only several-case list with a valid large HQ limit", async () => {
 		const read = await readDetails((short, _long, app) => {

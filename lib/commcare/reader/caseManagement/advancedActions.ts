@@ -42,6 +42,10 @@ import {
 } from "@/lib/domain/advancedModule";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
+	advancedCasePropertyNeedsAndroid,
+	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
+} from "@/lib/domain/casePropertyName";
+import {
 	actingUser,
 	formField,
 	matchAll,
@@ -104,6 +108,7 @@ import {
 	ancestorSteps,
 	BASIC_CLAIMS,
 	dropCreateNameRequired,
+	linkedAnswerPath,
 	namesAttachment,
 	type PropertyNameClass,
 	type ProposedValue,
@@ -111,7 +116,6 @@ import {
 	type QuestionValue,
 	questionValue,
 	repeatOfField,
-	unresolvedWriteLink,
 } from "./basicActions";
 import {
 	ANSWER_ALONE_CLAIMS,
@@ -344,6 +348,10 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
 		"schema:LoadUpdateAction.case_properties",
 	),
+	linkedPath: take(
+		`${F}/answer-through-an-ordered-case-link-path`,
+		"schema:LoadUpdateAction.case_properties",
+	),
 	linkedParent: take(
 		`${F}/answer-through-the-selected-records-parent-link`,
 		"schema:LoadUpdateAction.case_properties",
@@ -362,6 +370,10 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 	),
 	loadViaFirst: take(
 		`${F}/loadupdateaction-first-load-writes-through-a-declared-parent-or-host`,
+		"schema:LoadUpdateAction.case_properties",
+	),
+	loadViaSelected: take(
+		`${F}/advanced-independent-load-writes-through-a-declared-link`,
 		"schema:LoadUpdateAction.case_properties",
 	),
 	loadViaFacet: take(
@@ -423,6 +435,30 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 	passiveLabelWrite: take(
 		`${F}/an-advanced-follow-up-update-from-its-root-passive-label`,
 		"schema:ConditionalCaseUpdate.question_path",
+	),
+	groupedLabelWrite: take(
+		`${F}/a-passive-label-in-a-group-on-an-advanced-case-action`,
+		"schema:ConditionalCaseUpdate.question_path",
+	),
+	groupedPassiveLabelName: take(
+		`${F}/a-passive-label-in-a-group-on-an-advanced-case-action`,
+		"schema:AdvancedOpenCaseAction.name_update",
+	),
+	repeatPassiveLabelWrite: take(
+		`${F}/a-passive-label-in-an-advanced-case-opening-repeat`,
+		"schema:ConditionalCaseUpdate.question_path",
+	),
+	repeatPassiveLabelName: take(
+		`${F}/a-passive-label-in-an-advanced-case-opening-repeat`,
+		"schema:AdvancedOpenCaseAction.name_update",
+	),
+	otherPassiveLabelWrite: take(
+		`${F}/a-root-passive-label-on-an-earlier-load-or-an-open-action`,
+		"schema:ConditionalCaseUpdate.question_path",
+	),
+	otherPassiveLabelName: take(
+		`${F}/a-root-passive-label-on-an-earlier-load-or-an-open-action`,
+		"schema:AdvancedOpenCaseAction.name_update",
 	),
 	labelQuestion: refuse(
 		`${F}/an-advanced-load-s-update-or-preload-or-an-open-action-s-name-or`,
@@ -967,19 +1003,34 @@ interface Reading {
  *
  * - `indexed`: a load chosen under an earlier one, whose keys HQ's build
  *   holds as a subcase's, with no `/` (`slashOnIndexedLoad`);
- * - `own`: the form's own load with no `case_index`, the only chosen load,
- *   where each step `parent` or `host` is the own arm's write through `via`,
- *   as in the basic own update (`basicActions.ts::readUpdateMap`), from the
- *   menu's `caseType`;
- * - `elsewhere`: any other load with no `case_index` (the first of a chain,
- *   the worker's record), whose change Nova writes through no index.
+ * - `own`: the final independently chosen case, using the form's own arm;
+ * - `selected`: an earlier independently chosen case, using its selection;
+ * - `elsewhere`: an automatic load or the worker's record.
  *
  * An open action names its own row (`claims.slash`) and is never asked.
  */
 type SlashKeys =
 	| { readonly kind: "indexed" }
-	| { readonly kind: "own" | "first"; readonly caseType: string }
+	| { readonly kind: "own"; readonly caseType: string }
+	| {
+			readonly kind: "selected";
+			readonly caseType: string;
+			readonly first: boolean;
+	  }
+	| { readonly kind: "automatic"; readonly caseType: string }
 	| { readonly kind: "elsewhere" };
+
+function isPlainLabel(field: DraftField, repeat?: DraftField): boolean {
+	const sourceRepeat = repeatOfField(field);
+	return (
+		field.kind === "label" &&
+		(sourceRepeat === undefined || sourceRepeat === repeat) &&
+		!field.dataParentRefused &&
+		field.field.askForConfirmation !== true &&
+		field.field.banner === undefined &&
+		!field.expressions.some((expression) => expression.slot === "default_value")
+	);
+}
 
 /** One write map (`case_properties`) of a load or an open action, key by key. */
 function readProperties(
@@ -1004,16 +1055,10 @@ function readProperties(
 	options: {
 		/** An open action may name Nova's generated owner node. */
 		readonly opens?: boolean;
-		/** The selected record carries a passive label only on its ordinary update. */
-		readonly ownLoad?: {
-			readonly closes: boolean;
-			readonly sourceLoad: Readonly<Record<string, unknown>>;
-			readonly earlierChosenLoad?: Readonly<Record<string, unknown>>;
-			readonly preloadedLabels: ReadonlyMap<
-				DraftField,
-				readonly (Readonly<Record<string, unknown>> | null)[]
-			>;
-		};
+		/** A separately selected case or an open action can carry a submitted label. */
+		readonly plainLabelScope?: { readonly repeat?: DraftField };
+		/** A load can read a submitted label outside repeats, including a confirmation. */
+		readonly loadLabel?: { readonly own: boolean };
 	} = {},
 ): {
 	writes: {
@@ -1069,34 +1114,37 @@ function readProperties(
 			}
 			const indices = segments.slice(0, -1);
 			const firstUserIndex =
-				slashes.kind === "first" &&
+				slashes.kind === "selected" &&
+				slashes.first &&
 				indices.length === 1 &&
 				indices[0] === "user" &&
 				property !== "name" &&
 				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
-			if (
-				slashes.kind === "elsewhere" ||
-				(!firstUserIndex &&
-					!indices.every((step) => step === "parent" || step === "host"))
-			) {
+			const route = linkedAnswerPath(indices, "advanced");
+			if (slashes.kind === "elsewhere" || !route) {
 				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
 				continue;
 			}
+			const mixedUserRoute = indices.includes("user") && !firstUserIndex;
 			const steps = ancestorSteps(r.ctx, slashes.caseType, indices);
-			const identifier = indices[0];
 			fromLinkedRecord =
-				steps === undefined &&
-				property !== "location_id" &&
-				property !== "external_id" &&
-				property !== "hq_user_id" &&
-				unresolvedWriteLink(r.ctx, slashes.caseType, indices) &&
-				slashes.kind === "first" &&
-				property !== "name" &&
-				property !== "owner_id" &&
+				(slashes.kind === "automatic" ||
+					steps === undefined ||
+					mixedUserRoute ||
+					indices.some(
+						(identifier) =>
+							identifier !== "parent" &&
+							identifier !== "host" &&
+							identifier !== "user",
+					)) &&
+				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
-			if (fromLinkedRecord && identifier !== undefined) via = [{ identifier }];
-			else {
+			if (fromLinkedRecord) via = route;
+			else if (mixedUserRoute) {
+				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
+				continue;
+			} else {
 				if (
 					firstUserIndex &&
 					(steps === undefined ||
@@ -1114,13 +1162,17 @@ function readProperties(
 				}
 				via = steps.steps as CaseWriteVia;
 			}
-			if (slashes.kind === "first")
+			if (fromLinkedRecord || slashes.kind === "selected")
 				cursor.holdMapEntry(
 					fromLinkedRecord
-						? identifier === "user"
+						? indices.length === 1 && indices[0] === "user"
 							? ADVANCED_CLAIMS.linkedUser
-							: ADVANCED_CLAIMS.linkedParent
-						: ADVANCED_CLAIMS.loadViaFirst,
+							: indices.length === 1 && indices[0] === "parent"
+								? ADVANCED_CLAIMS.linkedParent
+								: ADVANCED_CLAIMS.linkedPath
+						: slashes.kind === "selected" && slashes.first
+							? ADVANCED_CLAIMS.loadViaFirst
+							: ADVANCED_CLAIMS.loadViaSelected,
 				);
 		}
 		// The case above's name and owner: HQ's build writes `name` as the
@@ -1131,10 +1183,18 @@ function readProperties(
 			via !== undefined && (property === "name" || property === "owner_id");
 		// `name` and `owner_id` are the case's name and owner; every other key is a
 		// property, which Nova's grammar must name.
-		const named =
+		const rawNameClass =
 			(via === undefined && (key === "name" || key === "owner_id")) || viaFacet
 				? undefined
 				: propertyNameClass(property);
+		const unicode =
+			rawNameClass === "non-ascii" &&
+			advancedCasePropertyNeedsAndroid(property);
+		const named = unicode
+			? property.length > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
+				? "too-long"
+				: undefined
+			: rawNameClass;
 		if (named === "too-long") {
 			const place = r.form.place;
 			r.ctx.accounting.circumstance("unrecognized", place, {
@@ -1195,9 +1255,8 @@ function readProperties(
 		}
 		const storedPath = cursor.peek("question_path");
 		const source =
-			options.ownLoad &&
-			via === undefined &&
-			cursor.peek("update_mode") === "always" &&
+			(options.loadLabel || options.plainLabelScope) &&
+			(options.loadLabel || cursor.peek("update_mode") === "always") &&
 			isAdvancedOwnLabelProperty(property) &&
 			typeof storedPath === "string"
 				? fieldAt(r.form, storedPath)
@@ -1206,30 +1265,26 @@ function readProperties(
 			source?.kind === "label" &&
 			source.field.askForConfirmation !== true &&
 			source.field.banner === undefined;
-		const preloads = source && options.ownLoad?.preloadedLabels.get(source);
-		const onlyOrdinaryLoads =
-			preloads?.length === 1
-				? preloads[0] === options.ownLoad?.sourceLoad ||
-					preloads[0] === options.ownLoad?.earlierChosenLoad
-				: preloads?.length === 2 &&
-					preloads[0] === options.ownLoad?.earlierChosenLoad &&
-					preloads[1] === options.ownLoad?.sourceLoad;
-		const label =
+		const plainLabel =
+			source !== undefined &&
+			options.plainLabelScope !== undefined &&
+			isPlainLabel(source, options.plainLabelScope.repeat);
+		const loadLabel =
+			options.loadLabel !== undefined &&
 			source?.kind === "label" &&
-			source.parent === null &&
-			source.dataParent === null &&
+			!source.dataParentRefused &&
+			repeatOfField(source) === undefined &&
 			(passive ||
-				(!options.ownLoad?.closes &&
-					caseWriteLabelSavesEmpty(
-						source.field.askForConfirmation,
-						source.field.banner,
-					))) &&
-			(preloads === undefined || (passive && onlyOrdinaryLoads)) &&
+				caseWriteLabelSavesEmpty(
+					source.field.askForConfirmation,
+					source.field.banner,
+				)) &&
 			!source.expressions.some(
 				(expression) => expression.slot === "default_value",
 			)
 				? source
 				: undefined;
+		const label = loadLabel ?? (plainLabel ? source : undefined);
 		if (source?.kind === "label" && label === undefined) {
 			cursor.refuse("question_path", ADVANCED_CLAIMS.labelQuestion, {
 				name: key,
@@ -1241,7 +1296,17 @@ function readProperties(
 		const path = consume(
 			cursor.take(
 				"question_path",
-				label === undefined ? claims.path : ADVANCED_CLAIMS.passiveLabelWrite,
+				via !== undefined
+					? claims.path
+					: label && repeatOfField(label) !== undefined
+						? ADVANCED_CLAIMS.repeatPassiveLabelWrite
+						: label && (label.parent !== null || label.dataParent !== null)
+							? ADVANCED_CLAIMS.groupedLabelWrite
+							: loadLabel !== undefined && (!passive || options.loadLabel?.own)
+								? ADVANCED_CLAIMS.passiveLabelWrite
+								: plainLabel
+									? ADVANCED_CLAIMS.otherPassiveLabelWrite
+									: claims.path,
 				(value) => value,
 			),
 		);
@@ -1293,7 +1358,8 @@ function readProperties(
 			out.refused = true;
 			continue;
 		}
-		if (viaFacet) cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFacet);
+		if (viaFacet)
+			cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFacet, "destination-facet");
 		if (via !== undefined)
 			out.writes.push({
 				...(fromLinkedRecord && { fromLinkedRecord: true }),
@@ -1927,24 +1993,6 @@ function readOrdinaryAdvancedActions(
 	const storedLoads = Array.isArray(actions.load_update_cases)
 		? actions.load_update_cases
 		: [];
-	const preloadedLabels = new Map<
-		DraftField,
-		(Readonly<Record<string, unknown>> | null)[]
-	>();
-	for (const load of storedLoads) {
-		if (!isJsonObject(load) || !isJsonObject(load.preload)) continue;
-		for (const [path, property] of Object.entries(load.preload)) {
-			const field = fieldAt(form, path);
-			if (field?.kind !== "label") continue;
-			const direct =
-				typeof property === "string" &&
-				isAdvancedOwnLabelProperty(property) &&
-				holdsAsOpeningAssignment([], property);
-			const sourceLoads = preloadedLabels.get(field) ?? [];
-			sourceLoads.push(direct ? load : null);
-			preloadedLabels.set(field, sourceLoads);
-		}
-	}
 	const storedOpens = Array.isArray(actions.open_cases)
 		? actions.open_cases
 		: [];
@@ -2261,29 +2309,20 @@ function readOrdinaryAdvancedActions(
 				? { kind: "indexed" }
 				: last
 					? { kind: "own", caseType: caseType as string }
-					: i === 0 &&
-							position === 0 &&
-							!automatic &&
-							caseType !== "commcare-user"
-						? { kind: "first", caseType: caseType as string }
-						: { kind: "elsewhere" },
+					: caseType === "commcare-user"
+						? { kind: "elsewhere" }
+						: automatic
+							? { kind: "automatic", caseType: caseType as string }
+							: {
+									kind: "selected",
+									first: i === 0 && position === 0,
+									caseType: caseType as string,
+								},
 			{
-				...(last &&
-					!automatic &&
-					caseType !== "commcare-user" && {
-						ownLoad: {
-							closes,
-							sourceLoad: load,
-							preloadedLabels,
-							...(i === 1 &&
-								storedLoads.length === 2 &&
-								chosenIndexes.length === 2 &&
-								chosenIndexes[0] === 0 &&
-								isJsonObject(storedLoads[0]) && {
-									earlierChosenLoad: storedLoads[0],
-								}),
-						},
-					}),
+				...(caseType !== "commcare-user" && {
+					plainLabelScope: {},
+					loadLabel: { own: last },
+				}),
 			},
 		);
 		// A `form-case` read walks from the form's own case the indices the document
@@ -2511,8 +2550,33 @@ function readOrdinaryAdvancedActions(
 				(value) => value,
 			),
 		);
+		const context =
+			typeof open.repeat_context === "string" ? open.repeat_context : "";
+		const configuredRepeat = context ? repeatAtPath(form, context) : undefined;
+		const candidateName = O.peek("name_update");
+		const candidatePath = isJsonObject(candidateName)
+			? candidateName.question_path
+			: undefined;
+		const candidateLabel =
+			typeof candidatePath === "string"
+				? fieldAt(form, candidatePath)
+				: undefined;
+		const labelName =
+			candidateLabel !== undefined &&
+			isPlainLabel(candidateLabel, configuredRepeat);
 		const nameUpdate = consume(
-			O.take("name_update", ADVANCED_CLAIMS.openName, (value) => value),
+			O.take(
+				"name_update",
+				labelName
+					? repeatOfField(candidateLabel) !== undefined
+						? ADVANCED_CLAIMS.repeatPassiveLabelName
+						: candidateLabel.parent === null &&
+								candidateLabel.dataParent === null
+							? ADVANCED_CLAIMS.otherPassiveLabelName
+							: ADVANCED_CLAIMS.groupedPassiveLabelName
+					: ADVANCED_CLAIMS.openName,
+				(value) => value,
+			),
 		);
 		// No build reads a create's name mode, so the comparison leaves it out and Nova writes it as saved every time.
 		if (isJsonObject(nameUpdate) && nameUpdate.update_mode === "edit")
@@ -2526,7 +2590,13 @@ function readOrdinaryAdvancedActions(
 			: undefined;
 		let name: ProposedValue | undefined;
 		if (typeof namePath === "string" && namePath !== "") {
-			const read = questionValue(ctx, form, namePath, "name");
+			const read: QuestionValue = labelName
+				? {
+						kind: "value",
+						value: { field: candidateLabel, link: false },
+						datetimeSibling: false,
+					}
+				: questionValue(ctx, form, namePath, "name");
 			if (read.kind === "finding") {
 				ctx.accounting.finding(ADVANCED_CLAIMS.labelQuestion, form.place, {
 					name: "name",
@@ -2549,11 +2619,9 @@ function readOrdinaryAdvancedActions(
 				},
 			},
 			{ kind: "elsewhere" },
-			{ opens: true },
+			{ opens: true, plainLabelScope: { repeat: configuredRepeat } },
 		);
-		// The repeat: the name question's innermost.
-		const context =
-			typeof open.repeat_context === "string" ? open.repeat_context : "";
+		// The repeat is the name question's innermost.
 		const nameRepeat =
 			name === undefined ? undefined : repeatOfField(name.field);
 		let repeat: DraftField | undefined;
@@ -2561,10 +2629,7 @@ function readOrdinaryAdvancedActions(
 			if (sharesRowBlock(context)) {
 				O.refuse("repeat_context", ADVANCED_CLAIMS.openSharedRepeat);
 				r.ok = false;
-			} else if (
-				nameRepeat !== undefined &&
-				repeatAtPath(form, context) === nameRepeat
-			) {
+			} else if (nameRepeat !== undefined && configuredRepeat === nameRepeat) {
 				consume(
 					O.take(
 						"repeat_context",

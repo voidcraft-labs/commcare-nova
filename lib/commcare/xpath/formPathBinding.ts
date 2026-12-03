@@ -1,11 +1,17 @@
 import {
+	restoredCaseKey,
+	restoredLeafType,
+} from "@/lib/domain/expression/chosenCase";
+import {
 	activeRowScope,
 	type CaseRowScope,
+	choiceRowsAlwaysEmpty,
 	type ExpressionContext,
 	pushRowScope,
 	type RowScope,
 	readsProjectSearchResults,
 	withFormContextNode,
+	withProjectedNode,
 } from "@/lib/domain/expression/context";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
@@ -14,7 +20,9 @@ import {
 	type FieldSpelling,
 	type FormNodeRef,
 	type FormStepFilter,
+	isQueriedChoiceSlot,
 	isTerm,
+	restoredCaseAttribute,
 	SESSION_CONTEXT_FIELDS,
 	type Term,
 } from "@/lib/domain/expression/types";
@@ -297,6 +305,16 @@ function rowValue(
 			tail.length === 0
 		)
 			return { kind: "search-result-field", name: named.name };
+		if (
+			named.attribute &&
+			row.root === "casedb" &&
+			!tail.length &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			(restoredCaseAttribute(named.name) ||
+				(!CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) &&
+					choiceRowsAlwaysEmpty(context)))
+		)
+			return { kind: "restored-property", name: named.name, attribute: true };
 		if (named.attribute && !CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name))
 			refuse(
 				"case-row-attribute",
@@ -305,6 +323,32 @@ function rowValue(
 			);
 		if (named.attribute && named.name === "case_type" && tail.length === 0)
 			return { kind: "case-row-type" };
+		if (
+			!named.attribute &&
+			named.name === "index" &&
+			row.root === "casedb" &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			(tail.length === 1 || tail.length === 2)
+		) {
+			const child = tail[0].node;
+			const all = child.kind === "name" && child.wildcard;
+			const identifier = all ? undefined : name(child);
+			const member = tail[1] && name(tail[1].node);
+			if (
+				(all || (identifier && !identifier.attribute)) &&
+				((all && !member) ||
+					(member?.attribute &&
+						(member.name === "relationship" || member.name === "case_type")))
+			)
+				return {
+					kind: "restored-links",
+					...(identifier && { identifier: identifier.name }),
+					...(member && {
+						detail:
+							member.name === "relationship" ? "relationship" : "record-type",
+					}),
+				};
+		}
 		if (!named.attribute && named.name === "index" && tail.length === 1) {
 			const identifier = name(tail[0].node);
 			if (identifier !== undefined && !identifier.attribute)
@@ -320,6 +364,17 @@ function rowValue(
 				whole,
 				`${named.name} is a single value, so this path can't go past it. You can read the related record with its own query.`,
 			);
+		// A business property can share its name with a metadata attribute or
+		// with an HQ detail-screen alias. In an XForm these are literal child nodes.
+		if (
+			!named.attribute &&
+			row.root === "casedb" &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
+				["name", "date-opened", "external-id"].includes(named.name))
+		) {
+			return { kind: "restored-property", name: named.name };
+		}
 		const property =
 			!named.attribute &&
 			named.name === "name" &&
@@ -327,7 +382,21 @@ function rowValue(
 				? "case_name"
 				: named.name;
 		let caseType = row.caseType;
+		if (
+			!named.attribute &&
+			row.root === "casedb" &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			caseType !== undefined &&
+			!isStandardCaseListProperty(property) &&
+			!context.facts.caseTypes
+				.find((type) => type.name === caseType)
+				?.properties.some((field) => field.name === property)
+		) {
+			return { kind: "restored-property", name: property };
+		}
 		if (caseType === undefined && !isStandardCaseListProperty(property)) {
+			if (row.root === "casedb" && isQueriedChoiceSlot(context.slot.slot))
+				return { kind: "restored-property", name: property };
 			const declares = (type: string) =>
 				context.facts.caseTypes.some(
 					(candidate) =>
@@ -432,6 +501,53 @@ function rowValue(
 	);
 }
 
+/** Prefer an existing lookup read when it can represent the whole path,
+ * including the selected occurrence or its detail. Other predicates run
+ * at the named leaf and retain their original order and numeric semantics. */
+function projectedExpression(
+	binder: FormPathBinder,
+	steps: readonly Step[],
+	context: ExpressionContext,
+	whole: FormSyntax,
+	of?: Expression,
+): Expression {
+	const term = (parts: readonly Step[], spelling: FormSyntax) => {
+		const value = rowValue(binder, parts, context, spelling);
+		return of
+			? binder.remember(
+					{
+						kind: "project",
+						of,
+						value: binder.remember(value, {
+							from: parts[0].node.from,
+							to: spelling.to,
+						}),
+					},
+					whole,
+				)
+			: binder.term(value, spelling);
+	};
+	const last = steps.at(-1);
+	if (!isQueriedChoiceSlot(context.slot.slot) || !last?.where.length)
+		return term(steps, whole);
+	if (activeRowScope(context)?.kind === "table") {
+		try {
+			return term(steps, whole);
+		} catch (error) {
+			if (!(error instanceof FormParseRefusal)) throw error;
+		}
+	}
+	const base = term([...steps.slice(0, -1), { ...last, where: [] }], last.node);
+	const selected = withProjectedNode(context, base);
+	const [first, ...rest] = last.where.map((predicate) =>
+		binder.bind(predicate, selected),
+	);
+	return binder.remember(
+		{ kind: "filtered-nodes", of: base, where: [first, ...rest] },
+		whole,
+	);
+}
+
 function instancePath(
 	binder: FormPathBinder,
 	path: ReadPath,
@@ -497,7 +613,8 @@ function instancePath(
 	if (
 		(source?.kind === "selected" || reading === undefined) &&
 		plain(steps[0], "results") &&
-		plain(steps[1], "value") &&
+		steps[1] &&
+		plain({ ...steps[1], where: [] }, "value") &&
 		steps.length === 2
 	) {
 		const chosen = entryDatums().find(
@@ -506,11 +623,18 @@ function instancePath(
 				row.id === (source?.kind === "selected" ? source.datum : localId),
 		);
 		const ref = chosen?.refs.find((ref) => ref.kind === "selected-case");
-		if (ref !== undefined && ref.kind === "selected-case")
+		if (ref?.kind === "selected-case") {
+			const values: Expression = { kind: "selected-cases", module: ref.module };
+			if (!steps[1].where.length) return binder.remember(values, whole);
+			const selected = withProjectedNode(context, values);
+			const [first, ...rest] = steps[1].where.map((predicate) =>
+				binder.bind(predicate, selected),
+			);
 			return binder.remember(
-				{ kind: "selected-cases", module: ref.module },
+				{ kind: "filtered-nodes", of: values, where: [first, ...rest] },
 				whole,
 			);
+		}
 	}
 	if (source?.kind === "selected")
 		refuse(
@@ -675,7 +799,9 @@ function instancePath(
 		const external =
 			supplier?.module === form?.moduleUuid ? undefined : supplier?.module;
 		const input = fields?.find(
-			(input) => input.name === keyed.value && input.supplier === external,
+			(input) =>
+				("wireName" in input ? (input.wireName ?? input.name) : input.name) ===
+					keyed.value && input.supplier === external,
 		);
 		if (input === undefined)
 			refuse(
@@ -942,16 +1068,29 @@ function instancePath(
 					steps[consumed - 1].node.to),
 	});
 	if (projected.length === 0) return base;
-	const value = binder.remember(
-		rowValue(
-			binder,
-			projected,
-			rowContext,
-			projected.length === 1 ? projected[0].node : whole,
-		),
-		{ from: projected[0].node.from, to: whole.to },
-	);
-	return binder.remember({ kind: "project", of: base, value }, whole);
+	if (
+		(context.slot.slot === "case_operation_write_value" ||
+			context.slot.slot === "calculate") &&
+		restoredCaseKey(base) &&
+		projected.length === 1 &&
+		projected[0].where.length === 0
+	) {
+		const leaf = name(projected[0].node);
+		if (leaf && restoredLeafType(leaf.name, !!leaf.attribute))
+			return binder.remember(
+				{
+					kind: "project",
+					of: base,
+					value: {
+						kind: "restored-property",
+						name: leaf.name,
+						...(leaf.attribute && { attribute: true }),
+					},
+				},
+				whole,
+			);
+	}
+	return projectedExpression(binder, projected, rowContext, whole, base);
 }
 
 export function bindFormPath(
@@ -1126,12 +1265,121 @@ function bindFormNodePath(
 	const first = path.steps[0];
 	const row = activeRowScope(context);
 	if (
+		path.root?.kind === "call" &&
+		path.root.name === "current" &&
+		path.root.args.length === 0 &&
+		path.steps.length === 0 &&
+		row === undefined &&
+		context.projectedNode === undefined &&
+		context.slot.entity === "module" &&
+		context.slot.slot === "search_input_validation_rule"
+	)
+		return binder.term(
+			{
+				kind: "input",
+				searchInputUuid: context.slot.member.searchInputUuid,
+				originalSearchContext: true,
+			},
+			whole,
+		);
+	if (
+		path.root === undefined &&
+		path.steps.length > 0 &&
+		path.steps.every(
+			({ node, where }) =>
+				where.length === 0 &&
+				(node.kind === "self" ||
+					(node.kind === "axis" &&
+						node.axis === "self" &&
+						node.value.kind === "call" &&
+						node.value.name === "node" &&
+						node.value.args.length === 0)),
+		) &&
+		row === undefined &&
+		context.projectedNode === undefined &&
+		context.slot.entity === "module" &&
+		context.slot.slot === "search_input_validation_rule"
+	)
+		return binder.term(
+			{
+				kind: "input",
+				searchInputUuid: context.slot.member.searchInputUuid,
+				relativeToAnswer: true,
+			},
+			whole,
+		);
+	if (
+		path.root === undefined &&
+		(context.projectedNode ||
+			(context.slot.slot !== "choice_rows" &&
+				isQueriedChoiceSlot(context.slot.slot)))
+	) {
+		// Form emission writes the predicate's "." as "./." so HQ keeps
+		// the row context when it processes the expression.
+		if (
+			first?.node.kind === "self" &&
+			path.steps.length <= 2 &&
+			path.steps.every(
+				(step) => step.node.kind === "self" && !step.where.length,
+			)
+		)
+			return binder.term({ kind: "choice-row-node" }, whole);
+		if (
+			!row &&
+			path.steps.length === 1 &&
+			first &&
+			!first.where.length &&
+			(context.projectedNode === "link" ||
+				context.projectedNode === "group-detail")
+		) {
+			const detail = name(first.node);
+			if (
+				detail?.attribute &&
+				((context.projectedNode === "link" &&
+					(detail.name === "case_type" || detail.name === "relationship")) ||
+					(context.projectedNode === "group-detail" && detail.name === "key"))
+			)
+				return binder.term(
+					{
+						kind: "choice-row-node",
+						detail:
+							detail.name === "key"
+								? "group-key"
+								: detail.name === "case_type"
+									? "record-type"
+									: "relationship",
+					},
+					whole,
+				);
+		}
+		if (
+			!row &&
+			context.contextNode === undefined &&
+			first?.node.kind !== "hashtag"
+		)
+			refuse(
+				"row-step-after-value",
+				whole,
+				"Use the selected value itself here.",
+			);
+	}
+	if (
 		path.root === undefined &&
 		first?.node.kind !== "hashtag" &&
 		row !== undefined &&
 		row.kind !== "repeat"
 	)
-		return binder.term(rowValue(binder, path.steps, context, whole), whole);
+		return projectedExpression(
+			binder,
+			context.ruleSet === "record" &&
+				first?.node.kind === "self" &&
+				first.where.length === 0 &&
+				path.steps.length > 1
+				? path.steps.slice(1)
+				: path.steps,
+			context,
+			whole,
+		);
 	const form = context.form;
 	const projection = binder.projection;
 	if (form === undefined || projection === undefined)

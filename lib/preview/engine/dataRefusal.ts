@@ -68,13 +68,15 @@ export type PreviewDataRefusalReason =
 			readonly tableId: LookupTableId;
 			readonly fieldUuid?: Uuid;
 	  }
-	/** A Search screen of one field whose starting value is a choice the
-	 * field's list does not offer: Core lets such a choice go only in a pass
-	 * it gives a second field, so the screen fails ("Invalid itemset state",
-	 * `RemoteQuerySessionManager.refreshItemSetChoices`). `input` is the
-	 * field's label, or its name where it has none. */
+	/** Core discarded a choice on its final refresh pass. The label identifies
+	 * the field whose last unoffered answer was removed. */
 	| {
 			readonly kind: "unoffered-starting-choice";
+			readonly inputUuid: Uuid;
+			readonly input: string;
+	  }
+	| {
+			readonly kind: "ambiguous-spinner-answer";
 			readonly inputUuid: Uuid;
 			readonly input: string;
 	  }
@@ -123,8 +125,10 @@ export class PreviewDataRefusal extends Error {
 										: reason.kind === "unreadable-starting-range"
 											? "Web Apps could not open the starting dates for this search."
 											: reason.kind === "unoffered-starting-choice"
-												? `CommCare refuses this Search screen: its one field “${reason.input}” starts on a choice its list doesn't offer.`
-												: "CommCare refuses this choice list: its table has no rows.",
+												? `CommCare could not finish refreshing the choices for “${reason.input}”.`
+												: reason.kind === "ambiguous-spinner-answer"
+													? `Android cannot display several selected choices for “${reason.input}”.`
+													: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -199,10 +203,12 @@ export type PreviewDataRefusalSubject =
 			readonly fieldUuid?: Uuid;
 	  }
 	| { readonly kind: "search-answers" }
-	/** A Search field of a one-field screen that starts on a choice its list
-	 *  does not offer, by its label. */
+	/** The Search field that lost its choice on the last refresh pass, or whose dates could not open. */
 	| {
-			readonly kind: "starting-choice" | "starting-range";
+			readonly kind:
+				| "starting-choice"
+				| "starting-range"
+				| "ambiguous-spinner-answer";
 			readonly input: string;
 	  }
 	/** A key of the worker's data the device holds none of: a place key of
@@ -242,6 +248,8 @@ export function previewDataRefusalSubject(
 	if (reason.kind === "owner-without-place") return { kind: "owner-place" };
 	if (reason.kind === "unreadable-starting-range")
 		return { kind: "starting-range", input: reason.input };
+	if (reason.kind === "ambiguous-spinner-answer")
+		return { kind: reason.kind, input: reason.input };
 	if (reason.kind === "unoffered-starting-choice")
 		return { kind: "starting-choice", input: reason.input };
 	const { instanceId } = reason;

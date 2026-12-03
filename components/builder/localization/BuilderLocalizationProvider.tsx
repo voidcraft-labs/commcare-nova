@@ -238,7 +238,8 @@ export function useLocalizedValues(): ReadonlyMap<
 	TranslationUnitId,
 	LocalizedValue
 > {
-	return useDocLocalizedValues(useBuilderLanguage().language);
+	const { language, profileUuid } = useBuilderLanguage();
+	return useDocLocalizedValues(language, profileUuid);
 }
 
 export function useLocalizedModule(uuid: Uuid | undefined): Module | undefined {

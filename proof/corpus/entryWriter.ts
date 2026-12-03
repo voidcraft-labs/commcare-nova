@@ -1686,7 +1686,7 @@ function hydrate(doc: PersistableDoc, what: string): BlueprintDoc {
 /** The prepared documents a worker's job holds, read back as the emitter prepared them. */
 export function preparedFromJob(job: readonly unknown[]): PreparedEntry[] {
 	const stored = readDocuments(job);
-	return stored.map(({ document: publish, edited }, index) => {
+	return stored.map(({ document: storedPublish, edited }, index) => {
 		const raw = job[index] as {
 			source: CorpusSource;
 			expected?: unknown;
@@ -1703,6 +1703,10 @@ export function preparedFromJob(job: readonly unknown[]): PreparedEntry[] {
 			placements: Mutation[];
 			firstPublishDoc?: PersistableDoc;
 		};
+		const retained = raw.hqAuthored
+			? { retainedDirectory: raw.hqAuthored.retained }
+			: {};
+		const publish = { ...storedPublish, ...retained };
 		const document: CorpusDocument = {
 			id: publish.id,
 			source: raw.source,
@@ -1746,7 +1750,7 @@ export function preparedFromJob(job: readonly unknown[]): PreparedEntry[] {
 			edit: {
 				batch: raw.batch,
 				nextDoc: hydrate(edited.doc, `${publish.id}'s edited document`),
-				publish: { ...edited, id: publish.id },
+				publish: { ...edited, ...retained, id: publish.id },
 				footprint: raw.footprint,
 			},
 		};

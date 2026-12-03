@@ -1,4 +1,3 @@
-import { searchInputGroupsWithMembers } from "@/lib/domain";
 import {
 	type LookupRead,
 	lookupReadType,
@@ -61,6 +60,7 @@ import {
 	hqCalculatedSortExpression,
 	hqExpressionField,
 } from "../suite/case-list/orderPlanOptions";
+import { searchRowsWire } from "../suite/case-search/searchGroups";
 import { searchRequestKey } from "../suite/case-search/nativeFilters";
 import { installationProfileKey, type WireIdentity } from "../wireIdentity";
 import { w } from "../xpath/wire/builders";
@@ -132,17 +132,21 @@ function canNameCalculation(
 	return available;
 }
 
-/**
- * Every entity of `doc` that has an external key, with that key, ordered by
- * `externalKeyText`.
- *
- * Total over a document the commit gate admits: it reads no store. A menu the emission plan adds is not an entity and has no
- * entry. Ids are unique among siblings, option values within a select and
- * input names within a module, and the ordinal kinds count among equals, so
- * no two entities of an admitted document share a key; a document that holds
- * two (two worker properties of one slug, say) is refused here rather than
- * mapped to one of them.
- */
+/** An edited starting expression and a legacy address setting can print identically. */
+export function knownAddressDefaultsOf(
+	doc: BlueprintDoc,
+): ReadonlyMap<Uuid, Expression> {
+	return new Map(
+		Object.values(doc.modules).flatMap((module) =>
+			(module.caseListConfig?.searchInputs ?? []).flatMap((input) =>
+				input.kind === "address" && input.default !== undefined
+					? [[input.uuid, input.default] as const]
+					: [],
+			),
+		),
+	);
+}
+
 /** Nova keeps the display/editor name, while HQ keeps the parent request key. */
 export function knownParentPathSearchNamesOf(
 	doc: BlueprintDoc,
@@ -158,6 +162,36 @@ export function knownParentPathSearchNamesOf(
 	);
 }
 
+/** A constant request setting or an explicit match-all row can print like a derived setting. Keep its editor control on reread. */
+export function knownExplicitSearchRowsOf(
+	doc: BlueprintDoc,
+): ReadonlySet<Uuid> {
+	return new Set(
+		Object.values(doc.modules).flatMap((module) =>
+			(module.caseListConfig?.searchFilters ?? []).flatMap((filter) =>
+				("kind" in filter && filter.kind === "match-all") ||
+				("target" in filter &&
+					["requested-type", "related-id-property", "result-order"].includes(
+						filter.target.kind,
+					))
+					? [filter.uuid]
+					: [],
+			),
+		),
+	);
+}
+
+/**
+ * Every entity of `doc` that has an external key, with that key, ordered by
+ * `externalKeyText`.
+ *
+ * Total over a document the commit gate admits: it reads no store. A menu the emission plan adds is not an entity and has no
+ * entry. Ids are unique among siblings, option values within a select and
+ * input names within a module, and the ordinal kinds count among equals, so
+ * no two entities of an admitted document share a key; a document that holds
+ * two (two worker properties of one slug, say) is refused here rather than
+ * mapped to one of them.
+ */
 export function externalIdentityMap(
 	doc: BlueprintDoc,
 	identity: WireIdentity,
@@ -224,6 +258,15 @@ export function externalIdentityMap(
 			);
 		const config = module.caseListConfig;
 		if (config !== undefined) {
+			const extraOccurrences = new Map<string, number>();
+			for (const extra of config.deviceLookup?.extras ?? []) {
+				const ordinal = nextOrdinal(extraOccurrences, extra.name);
+				if ("uuid" in extra)
+					add(
+						externalKey.deviceLookupExtra(uniqueId, extra.name, ordinal),
+						extra.uuid,
+					);
+			}
 			if (config.calculatedSorts?.length) {
 				const expressions = moduleExpressionContexts(
 					doc,
@@ -376,15 +419,21 @@ export function externalIdentityMap(
 					filter.uuid,
 				);
 			}
-			for (const [position, group] of searchInputGroupsWithMembers(
-				config,
-			).entries())
+			const headings: {
+				group: { uuid: Uuid; key: string; label: string };
+				fields: string[];
+			}[] = [];
+			for (const row of searchRowsWire(
+				config.searchInputs,
+				config.searchInputGroups,
+			)) {
+				if (row.kind === "heading")
+					headings.push({ group: row.group, fields: [] });
+				else headings.at(-1)?.fields.push(searchInputRequestKey(row.input));
+			}
+			for (const [position, { group, fields }] of headings.entries())
 				add(
-					externalKey.searchInputGroup(
-						uniqueId,
-						group.inputs.map(({ name }) => name),
-						position,
-					),
+					externalKey.searchInputGroup(uniqueId, fields, position, group),
 					group.uuid,
 				);
 			for (const input of config.searchInputs)

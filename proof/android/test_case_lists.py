@@ -689,6 +689,287 @@ def test_grouped_search_uses_plain_ordered_fields_on_android(android_documents, 
         assert "Case details" not in platform["display"]
 
 
+@pytest.mark.parametrize("layout", ["field-under-a-different-heading", "group-key-with-no-heading", "heading-name-differs", "headings-only"])
+def test_android_reads_search_prompts_with_saved_heading_keys(android_documents, hq, android_walk_evidence, layout):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        config = operations.held_app(unit, app_id).get_module(0).search_config
+        rows = [row.to_json() for row in config.properties]
+        if layout == "field-under-a-different-heading":
+            rows[1]["group_key"] = rows[2]["group_key"]
+        elif layout == "group-key-with-no-heading":
+            rows[1]["group_key"] = "older_unlabeled_group"
+        elif layout == "heading-name-differs":
+            rows[0]["name"] = "label_key_only"
+        else:
+            rows = [row for row in rows if row.get("is_group")]
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+        with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            probe = observe.app(served, blobs, label=layout, archive=observe.release_archive(served), commands=[command], views=True)
+            answer = blobs.get_json(probe["answer"])
+            assert answer["install"] == "Installed", answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"layout": layout, "walk": walk})
+            query = next((step["query"] for step in walk["steps"] if "query" in step), None)
+            if layout == "headings-only":
+                assert query is None or not query["prompts"], walk
+            else:
+                assert query and query["opened"], walk
+                assert set(query["prompts"]) == {"first_name", "case_name"}, query
+                fields = [text for text in _texts(query["controls"]) if text in {"Name", "Record name"}]
+                assert fields == ["Name", "Record name"], query
+
+
+@pytest.mark.parametrize("layout", [
+    "group-key-with-no-heading", "heading-name-differs", "group-key-with-equals", "group-key-with-trailing-space",
+])
+def test_published_android_search_keeps_the_saved_keys_when_web_apps_cannot_open_it(
+    android_documents, hq, editor_driver, android_walk_evidence, layout,
+):
+    from corehq import privileges
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        module = operations.held_app(unit, app_id).get_module(0)
+        identities = (module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+        rows = [row.to_json() for row in module.search_config.properties]
+        if layout != "group-key-with-no-heading":
+            rows[0]["name"] = "label_key_only"
+            opaque_key = {"group-key-with-equals": "older=ward", "group-key-with-trailing-space": "older ward "}.get(layout)
+            if opaque_key is not None:
+                rows[0]["group_key"] = rows[1]["group_key"] = opaque_key
+        else:
+            rows[1]["group_key"] = "older_unlabeled_group"
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+
+        def reopen():
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, identities[0], unit=unit)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            menu = operations.held_app(unit, app_id).get_module(0)
+            assert (menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) == identities
+            assert [(row.name, row.group_key) for row in menu.search_config.properties] == [(row["name"], row["group_key"]) for row in rows]
+            return menu
+
+        def worker(stage, words):
+            with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+                blobs = Blobs()
+                probe = observe.app(served, blobs, label=stage, archive=observe.release_archive(served), commands=[command], views=True)
+                answer = blobs.get_json(probe["answer"])
+                assert answer["install"] == "Installed", answer
+                walk = answer["walks"][command]
+                query = next(step["query"] for step in walk["steps"] if "query" in step)
+                assert query["opened"] and set(query["prompts"]) == {"first_name", "case_name"}, query
+                assert [text for text in _texts(query["controls"]) if text in {"Name", "Name in Nova", "Record name"}] == words
+                android_walk_evidence({"layout": layout, "stage": stage, "walk": walk, "identities": identities})
+
+        reopen()
+        worker("before", ["Name", "Record name"])
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("android-search-saved-group:api-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                inputs = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+                inputs["declaration"] = {"runsOnlyOn": "android", "splitDatetime": False}
+                (result,) = retain.run_bundle([{
+                    "id": f"android-search-saved-group-{layout}-{stage}", "mode": "first-read", "input": inputs,
+                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                raw = result["held"][0]["found"]
+                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+            imported, _ = read("source")
+            menu = imported["moduleOrder"][0]
+            config = imported["modules"][menu]["caseListConfig"]
+            field = next(field for field in config["searchInputs"] if field["name"] == "first_name")
+            if layout != "group-key-with-no-heading":
+                heading = config["searchInputGroups"][0]
+                assert heading["savedLabelKey"] == rows[0]["name"] and heading["savedGroupKey"] == rows[0]["group_key"]
+            else:
+                assert field["savedGroupKey"] == rows[1]["group_key"]
+            content = {key: value for key, value in field.items() if key != "uuid"}
+            content["label"] = "Name in Nova"
+            _, edited = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{"kind": "updateSearchInput", "moduleUuid": menu, "uuid": field["uuid"], "searchInput": content}],
+            })
+            payload = edited["application"]
+            with author.step("android-search-saved-group:publish"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
+            assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+            reopen()
+            worker("published", ["Name in Nova", "Record name"])
+            reread, _ = read("published")
+            changed = next(one for one in reread["modules"][menu]["caseListConfig"]["searchInputs"] if one["uuid"] == field["uuid"])
+            assert changed["label"] == "Name in Nova"
+
+
+@pytest.mark.parametrize("name", ['worker "zone"', "worker's zone"], ids=["double-quote", "apostrophe"])
+def test_android_uses_a_single_quoted_xpath_reference_for_a_search_answer(android_documents, hq, android_walk_evidence, name):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", [
+            {"doc_type": "CaseSearchProperty", "name": name, "label": {"en": "Zone"}, "exclude": True},
+        ])
+        with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            probe = observe.app(served, blobs, label="search-key-quotes", archive=observe.release_archive(served), commands=[command], views=True)
+            answer = blobs.get_json(probe["answer"])
+            assert answer["install"] == "Installed", answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"key": name, "walk": walk})
+            if "'" in name:
+                assert not any("query" in step for step in walk.get("steps", [])), walk
+                raised = walk["raised"]
+                assert raised["class"] == "java.lang.NullPointerException", raised
+                assert 'Cannot invoke "Object.getClass()"' in raised["message"], raised
+            else:
+                query = next(step["query"] for step in walk["steps"] if "query" in step)
+                assert query["opened"] and list(query["prompts"]) == [name], query
+
+
+@pytest.mark.parametrize("expression", [".", "current()"], ids=["self", "original-context"])
+def test_android_sends_search_answers_without_evaluating_the_saved_check(
+    android_documents, hq, android_walk_evidence, editor_driver, expression,
+):
+    from corehq import privileges
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    test = f"string-length({expression}) < {len(observe.QUERY_ANSWER)}"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        module = operations.held_app(unit, app_id).get_module(0)
+        identities = (module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", [{
+            "doc_type": "CaseSearchProperty", "name": "case_name", "label": {"en": "Client name"},
+            "validations": [{
+                "doc_type": "Assertion", "test": test, "text": {"en": "The answer is too long"},
+            }],
+        }])
+
+        def reopen(label):
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, identities[0], unit=unit)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            menu = operations.held_app(unit, app_id).get_module(0)
+            assert (menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) == identities
+            [prompt] = menu.search_config.properties
+            assert prompt.label["en"] == label
+            assert prompt.validations[0].test == test
+
+        def worker(stage, label):
+            with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+                blobs = Blobs()
+                probe = observe.app(served, blobs, label=stage, archive=observe.release_archive(served), commands=[command], views=True)
+                answer = blobs.get_json(probe["answer"])
+                assert answer["install"] == "Installed", answer
+                walk = answer["walks"][command]
+                [query] = [step["query"] for step in walk["steps"] if "query" in step]
+                assert label in _texts(query["controls"]), query
+                typed = query["withAnswer"]
+                assert typed["answer"] == observe.QUERY_ANSWER
+                assert typed["RemoteQuerySessionManager.getErrors"] == {}, walk
+                assert typed["RemoteQuerySessionManager.getRawQueryParams"]["case_name"] == [observe.QUERY_ANSWER], walk
+                return {"stage": stage, "walk": walk, "exchanges": blobs.get_json(probe["hq"])}
+
+        reopen("Client name")
+        before = worker("source", "Client name")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("android-search-validation-context:api-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                inputs = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+                inputs["declaration"] = {"runsOnlyOn": "android", "splitDatetime": False}
+                (result,) = retain.run_bundle([{
+                    "id": f"android-search-validation-context-{stage}", "mode": "first-read", "input": inputs,
+                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                return result["held"][0]["found"], result
+
+            imported, _ = read("source")
+            menu = imported["moduleOrder"][0]
+            [field] = imported["modules"][menu]["caseListConfig"]["searchInputs"]
+            content = {key: value for key, value in field.items() if key != "uuid"}
+            content["label"] = "Name in Nova"
+            _, edited = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{"kind": "updateSearchInput", "moduleUuid": menu, "uuid": field["uuid"], "searchInput": content}],
+            })
+            payload = edited["application"]
+            with author.step("android-search-validation-context:publish"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
+            assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+
+            reopen("Name in Nova")
+            after = worker("published", "Name in Nova")
+            reread, _ = read("published")
+            [changed] = reread["modules"][menu]["caseListConfig"]["searchInputs"]
+            assert changed["uuid"] == field["uuid"] and changed["label"] == "Name in Nova"
+            assert changed["validation"] == field["validation"]
+        android_walk_evidence({"expression": expression, "before": before, "after": after, "identities": identities})
+
+
 @pytest.mark.parametrize("variant_name", [
     "address-picker-with-stored-default",
     "address-picker-with-a-calculated-default",
@@ -752,6 +1033,80 @@ def test_saved_address_default_stays_out_of_an_installed_android_search(
     assert all("village" not in search["params"] and "Old address" not in str(search["params"]) for search in searches), searches
     submitted = [search for search in searches if name_filter in search["params"].get("_xpath_query", [])]
     assert len(submitted) == 1 and submitted[0]["status"] == 200, searches
+
+
+@pytest.mark.parametrize(("pairs", "widget", "expected", "isolated"), [
+    ((("0", "Plain"), ("1", "Upper valley")), "select1", "0", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select1", None, False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select", "omitted", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select1", None, True),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared", True),
+], ids=["positional", "single-duplicate", "multiple-duplicate", "checkbox-duplicate", "isolated-single", "isolated-checkbox"])
+def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
+    android_documents, editor_driver, hq, android_walk_evidence, pairs, widget, expected, isolated,
+):
+    from proof.editors import pages
+    from proof.android import observe
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.matrix.search_address_publication import saved_receiver_source
+    from proof.observe.search_address import enable_address_search, save_search_prompts, set_district_choices
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    def add_address(app):
+        fields = app["modules"][0]["search_config"]["properties"]
+        fields.insert(0, {"name": "home", "doc_type": "CaseSearchProperty", "label": {"en": "Find an address"},
+                          "appearance": "address", "exclude": True})
+        district = next(f for f in fields if f["name"] == "district")
+        district.update(input_=widget, receiver_expression="home-region")
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        if isolated:
+            from proof.hq import operations
+            with project.unit.operation("isolated-search", widget.encode()), project.unit.app_save():
+                app = operations.held_app(project.unit, project.app_id)
+                for module in list(app.modules[1:])[::-1]:
+                    app.delete_module(module.unique_id)
+                search = app.modules[0].search_config
+                search.properties = [field for field in search.properties if field.name == "district"]
+                search.default_properties = []
+                app.save()
+        set_district_choices(project, pairs)
+        menu = save_search_prompts(project, add_address)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        with saved_receiver_source(project) as (_, _, source):
+            assert source["source"]["status"] == 200 and source["projectData"]["fixtureRows"]["districts"]["status"] == 200
+        with project.released(services.formplayer(), database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            command = "search_command.m0"
+            record = observe.app(served, blobs, label="manual-address-choice", archive=observe.release_archive(served),
+                                 commands=[command], views=True,
+                                 checkbox_sequence=[0, 1, 0] if widget == "checkbox" else None)
+            answer = blobs.get_json(record["answer"])
+            assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"walk": walk, "requests": blobs.get_json(record["hq"]), "source": source})
+            if expected is None:
+                stack = (walk.get("raised") or {}).get("stack", "")
+                assert "InvalidPromptValueException" in stack and "Can't set multiple values to Spinner" in stack, walk
+                assert "QueryRequestUiController.setSpinnerData" in stack, stack
+                return
+            assert "steps" in walk, walk
+            (query,) = [s["query"] for s in walk["steps"] if "typed" in s.get("query", {})]
+            assert "home" not in query["prompts"]
+            if expected == "omitted":
+                assert "district" not in query["prompts"] and "district" not in query["typed"]["RemoteQuerySessionManager.getRawQueryParams"], query
+                return
+            assert [label for label in query["items"]["district"] if label in {"Plain", "Upper valley"}] == ["Plain", "Upper valley"]
+            if widget == "checkbox":
+                steps = query["typed"]["checkboxSequence"]
+                assert [s["checked"] for s in steps] == [["Plain"], ["Plain", "Upper valley"], ["Upper valley"]], steps
+                assert [s["sent"]["district"] for s in steps] == [["shared"], ["shared", "shared"], ["shared"]], steps
+            if widget == "select1":
+                assert query["typed"]["given"]["district"] == "Plain"
+            assert query["typed"]["RemoteQuerySessionManager.getRawQueryParams"]["district"] == [expected]
 
 
 def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
@@ -833,3 +1188,46 @@ def test_android_shows_a_linked_search_receiver_as_an_ordinary_field(android_doc
     for observed in observations.values():
         assert observed["prompts"] == ["first_name"]
         assert "Name" in observed["display"] and "Find an address" not in observed["display"]
+
+
+def test_android_reads_the_generated_label_of_a_search_field_hidden_in_web_apps(
+    hq, editor_driver, android_documents, android_walk_evidence,
+):
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    key = "search_property.m0.village"
+    wording = "Village on this phone"
+    command = "search_command.m0"
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        unit, app_id = project.unit, project.app_id
+        app = operations.held_app(unit, app_id)
+        village = next(prompt for prompt in app.modules[0].search_config.properties if prompt.name == "village")
+        village.hidden = True
+        village.exclude = True
+        village.default_value = "'north'"
+        app.save()
+        author = Authoring(unit, {}, document.id, operation=unit.operation, driver=editor_driver)
+        ops.upload_commcare_translation(unit, app_id, key, wording, language="en")
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0))
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        database = casedata.document_case_database(document)
+        with project.released(services.formplayer(), database=database) as release:
+            archive = observe.release_archive(release)
+            blobs = Blobs()
+            recorded = observe.app(release, blobs, label="hidden-prompt-generated-label", archive=archive,
+                                   commands=[command], views=True)
+            answer = blobs.get_json(recorded["answer"])
+    assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+    query, = [step["query"] for step in answer["walks"][command]["steps"] if "query" in step]
+    display = _texts(query["controls"])
+    android_walk_evidence({"display": display, "query": query})
+    assert "village" in query["prompts"] and wording in display and "Village" not in display, query

@@ -222,6 +222,12 @@ export interface DraftField {
 	readonly place: HqPlace;
 	/** Its expressions, which `mintFields` registers under its UUID. */
 	readonly expressions: DraftExpression[];
+	/** A filtered itemset may also be a general form query. Choose the compact
+	 * source only when its complete filter binds and prints in the record profile. */
+	filteredChoices?: {
+		claimCompact?: () => void;
+		useQuery: () => void;
+	};
 }
 
 /** The names the source gives its nodes, which the expression stage binds a source's paths by. */
@@ -480,7 +486,7 @@ function readForm(
 			});
 		}
 	}
-	const readSources = builtFormInstanceSources(
+	const { sources: readSources, scanned } = builtFormInstanceSources(
 		parsed,
 		ctx.input.source,
 		instanceSources,
@@ -541,6 +547,7 @@ function readForm(
 		formPlace,
 		lookup: ctx.input.lookup,
 		instanceSources: readSources,
+		scannedInstances: scanned,
 		intents,
 		unreadTable: (table) => ctx.facts.unreadTables.push(table),
 		carrierRead: (id) => carrierInstances.add(id),
@@ -974,7 +981,7 @@ function fieldPath(field: DraftField): string[] {
 }
 
 /** The fields of a form in document order: each container, then what it holds. */
-function inDocumentOrder(xform: ReadXForm): DraftField[] {
+export function inDocumentOrder(xform: ReadXForm): DraftField[] {
 	const order: DraftField[] = [];
 	const walk = (parent: DraftField | null) => {
 		for (const field of xform.childrenOf(parent)) {

@@ -838,6 +838,15 @@ case database and keeps the case's own ID attribute as written. Preview keeps
 the exact edge in Postgres and applies Core's rule when it projects the worker's
 case instance.
 
+A signed opening can carry a sealed selection across a linked form. Its
+authorization holds the source menu, case order, worker, Project and app.
+The destination applies its own selection limit when the opening is verified.
+A form's activity notice uses the same verified selection and contributes
+one activity event for the submission. A separate form evaluation that takes
+case IDs directly retains its input bound. The submission transaction checks
+current access before writing any selected case. An error on the last write
+rolls back the whole batch.
+
 Pre-effect ordering does not establish current-at-submit reads. Preview operation
 record expressions use the current submission transaction while form-answer
 bindings retain the submitted entry's values. Native expressions can retain an
@@ -957,7 +966,7 @@ and 255 characters, and no standard property every case carries: a case type
 holds it where the app saves or declares it. HQ's case search indexes no
 location (`corehq/pillows/case_search.py::_get_case_properties`), so a
 search expression's read of it is refused (`typeChecker.ts`,
-`location-not-in-search`). Both the dedicated request order and a saved
+`location-not-in-search`). The built-in search receiver reads default order rows in sequence, followed by the dedicated order. It splits comma-separated terms, takes the direction from the first sign, and reads the first two colon-separated fields. Omitting the comparison selects text. An explicitly empty comparison replaces the entire accumulated order with numeric, date and exact comparisons with missing values last. Subsequent terms append. The editor can save multiple resets in one filter or across filters. The document keeps row identities and source spellings, including unused suffixes, subject to its registered first-publish disclosures. Both the dedicated request order and a saved
 `commcare_sort` default filter also refuse it. Both ways of
 asking Search to follow a record ID also refuse it because HQ follows
 the ID from the match’s dynamic properties. An order or a related record
@@ -1092,6 +1101,24 @@ Vellum, Core and HQ journeys in
 `proof/editors/test_remaining_save_to_case.py` check both guard shapes.
 
 `content/docs/case-changes.mdx` is the user-facing guide.
+
+A numeric case property can contain text from an earlier type or a restored case.
+A direct copy keeps the selected leaf's lexical value. For a conditional calculation
+this depends on the branch that ran, including when the form saves the calculation
+through an untyped Hidden Value. A new numeric answer still passes the destination's
+numeric checks. The signed submission reads the saved case from the opening projection.
+The Postgres journey in `lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts`
+and the Vellum and Formplayer journey in `proof/editors/test_retype_retained_value.py`
+share HQ-authored sources, the multipart updates sent to their original app, and the
+source returned after a later HQ editor save. Each exercises the copied values
+`007` and `blue`, a newly answered `21`, and a calculated fallback of `12`. The HQ
+proof observes each submitted transaction, the retyped case and its unchanged neighbors.
+
+A case type change also keeps existing Date-property text in its submitted
+spelling. A false write condition leaves that text on the case. A relevant
+new Date answer replaces it using the form's ordinary Date validation. An
+optional Date question can submit a present empty leaf. Postgres and
+pinned Formplayer submissions cover these outcomes and keep nearby records intact.
 
 ### Case identity storage
 
@@ -1707,7 +1734,11 @@ builds the screen's query manager before the automatic search runs
 (`QueryScreen.init`), reading every choice list, so a choice list that refuses
 (a table with no rows) stops the menu before any search, and Preview opens the
 screen only once the lookup data it reads has arrived
-(`lib/preview/engine/searchRunState.ts::searchScreenOpeningCovered`); a crumb
+(`lib/preview/engine/searchRunState.ts::searchScreenOpeningCovered`). The automatic
+Web Apps request sends no prompt filters. Core's initialized query input still
+has its configured values, including a present empty value, so a calculated
+Details field can read them. Preview signs the prompt data separately from the
+request's filter and holds it with the offered result. A crumb
 above the list, Home, a submitted form and a new Preview session drop it with
 the address's query data, and the menu runs its default search again. A
 Search action's search, on a menu whose forms do not read it, lets go by the
@@ -1768,18 +1799,80 @@ native request compiler and uses the selected project's matching settings. The
 answer belongs to the match itself. Dependent formulas, other widgets and
 paths outside those three shapes stay unsupported.
 
+Web Apps Details can display the submitted value of this related-case
+prompt. The HQ reader resolves the saved request key to the prompt UUID.
+Preview keeps the submitted answer with its signed result and reads that
+answer when the worker opens a case. Edits to the current Search draft
+have no effect on the result the worker already opened.
+
 #### Search headings
 
-A Search heading has a UUID and its own translation unit. Each field belongs
-to one heading when the screen is grouped. Reordering or removing a heading
-changes the field sequence with it in one mutation batch. The heading never
-becomes a Search request parameter.
+A Search heading has a UUID and its own translation unit. In a grouped
+screen, a field can use a heading or keep an imported assignment whose
+heading is absent. Changing the order of headings and their fields is one
+mutation batch. Adding an empty heading leaves the field sequence intact.
+The heading never becomes a Search request parameter.
 
 CommCare HQ's Case List editor derives a group key from the heading's physical
-row position. Nova emits the same keys and restores a populated heading by
-its member field identity when HQ reorders the screen. Web Apps renders
-collapsible headings and keeps their answers when collapsed. Android renders
-the fields in the same order.
+row position. It also reassigns fields by position when the list of rows
+changes. Nova allocates generated group keys around active field names and
+matches populated headings by their first physical field. This keeps the
+heading's identity when HQ renumbers groups or reassigns members after
+adding another field. Generated wording follows that heading when several
+saved keys move at the same time. A dormant
+translation at the new key cannot replace the heading's live wording.
+Imported heading labels distinguish a missing translation from a saved blank.
+A named locale reads the label in the app's language order. The installation's
+default locale uses the profile's language order. Nova preserves the source
+label map when it publishes and follows the same fallback in Preview. Web
+Apps renders named groups as collapsible headings and keeps their answers when
+collapsed. A blank heading keeps the fields visible without a collapse control.
+An imported heading sharing a label key with a field keeps that link by the
+field's identity. HQ takes the ordinary label from the later physical row and
+uses the same generated wording for both controls. The HQ editor applies
+the winning label and hint to both rows on save. If a retained source
+holds distinct copy before that save, its two authored labels
+remain available to their respective editors. Android renders the fields in
+the same order.
+
+An imported heading can sit apart from the fields that name it. The
+document stores its position relative to a field and keeps the assignment
+separately. Web Apps opens each consecutive run of fields under their
+assigned heading. A wording edit leaves the physical rows where HQ saved
+them. Every row keeps its identity even when two headings read one locale
+entry.
+
+A screen with saved headings and no fields keeps its headings for editing and
+publishing. Web Apps shows no headings without fields to group. An unfiltered
+screen with only headings sends no synthetic query row.
+
+Some saved headings use a different key for their assignment and their
+ordinary caption. The heading reads wording from its assignment key. A
+field label, hint, error message, another heading or an app translation can
+supply that wording. A hidden field's saved hint stays when another row uses
+it as a caption. An app translation can supply a hint key even when the
+ordinary hint is blank. The wording emitted by a generated Search check stays
+with that field's wording unit. If a Web Apps edit would remove the caption
+source, the commit gate requires a replacement.
+When there are headings, Web Apps also needs every field's saved group key
+to identify an actual heading. Android shows the fields in order even when
+either lookup fails. HQ's release validator rejects a field with no group key
+when any heading is present. Nova reports the field during import.
+
+In a Search field's validation, `.` reads that field's current answer. Nova
+keeps the reference by field UUID and publishes the native spelling. Preview
+reads the same answer from the live Search draft. Required conditions run
+without a current answer node and may refer to Search answers by field.
+Formplayer stops when a check evaluates a bare `current()` call. Android
+sends the answer without evaluating Search checks. A declaration that
+includes Web Apps therefore requires an executable check.
+
+The Search prompt has one validation slot on Core. When publication needs
+a transport guard, Nova keeps the authored condition and checks both
+conditions there. An imported condition keeps its saved message or uses
+Core's usual message when its text is blank. Comparing import and export
+uses the production guard at the actual field plus the original condition.
+The publish review names the added guard at that field.
 
 #### Starting dates on a Search field
 
@@ -2194,12 +2287,68 @@ the context. Project compatibility checks the capabilities required for the
 selected layout and line. The source reader keeps a reachable local fallback
 and reports a dangling or incompatible source at the selection that needs repair.
 
+### Android Preview handoff
+
+Android Preview can send a form action or case-list lookup to the Nova companion
+on Android. The browser is signed in to the app’s Project. The server verifies
+that the saved app still declares the action and named inputs and outputs. A link
+carries a one-use launch claim in its URL fragment. Android verifies the App Link
+against the companion’s signing certificate. The companion exchanges the claim
+for a separate return credential, then invokes Android’s activity-result
+interface with the authored payload. The external app receives neither
+credential. The server stores credential digests and authenticates the reply by
+possession of the return credential.
+
+The browser reads the reply for the app, Project, signed-in session, Preview run
+and invocation frame that opened it. The form checks the invoking question and
+repeat row before applying returned answers. A returned file can be staged only
+for a mapped capture field at its authorized repeat path. The companion opens
+files it can read on the device and streams them to the ordinary attachment
+upload boundary. A usable write includes the confirmed attachment identity. A
+cancellation keeps the current answers and list state.
+
+A text lookup scans the case list available to that worker, including cases past
+the visible page. A keyed reply ranks matching cases in received order and keeps
+the distinct returned keys for the form’s opening context, including keys the
+case list could not resolve. An empty keyed reply supplies a count of zero. Web
+Apps opens the ordinary list. A browser without a device handoff can show the
+lookup requirement or use the form’s sample answer controls.
+
+Unclaimed and unreturned requests expire after five minutes. The browser retires
+settled form and text lookup handoffs. Completed keyed lookups retain a scoped
+receipt for up to 24 hours so a form opened from that list can read the result.
+Issuance and the capture cleanup job reclaim expired rows in bounded batches.
+Moving the app, signing out or removing Project membership invalidates outstanding
+device credentials.
+
+For a release, sign `app.commcare.nova.androidpreview` with the intended
+distribution certificate and configure its public SHA-256 fingerprint as
+`NOVA_ANDROID_PREVIEW_CERT_SHA256` for the Nova app service. Set
+`NOVA_ANDROID_PREVIEW_INSTALL_URL` to the HTTPS distribution page for the
+signed companion. Verify that `/.well-known/assetlinks.json` returns that package and fingerprint without a
+redirect, and that Android opens `/android-preview/open` in the installed release
+APK. Then run a synthetic form return and list lookup before distributing the
+companion. The emulator proof builds a separate debug handler on a loopback
+origin. The debug handler stays outside release APKs. To suspend device handoffs,
+withdraw the companion from distribution, clear its public association, and
+restore the last verified app release if needed. The handoff rows expire through
+the existing cleanup job. Confirmed files follow the ordinary attachment retention
+and recovery policy.
+
 ### Grouped case tiles
 
 A tile can also GROUP its cases: `caseListConfig.tile.grouping` carries an
-`identifier` (a case-index name that uses the case operation connection grammar,
-including hyphens) and `headerRows`. Cases sharing that connection appear
-together under one heading. Grouping lives INSIDE the tile
+`identifier` (a case-index name accepted by XML and the worker's XPath lexer,
+including periods, hyphens and supported Unicode letters) and `headerRows`.
+The group key can be the target ID, the
+recorded target case type, or the recorded connection kind. A wildcard considers
+all direct connections. Filters and one-based positions apply in order, so a
+filter before a position chooses among matching connections and one after it
+can discard the chosen connection. HQ's restore writes the index names in
+lexical order. Core truncates fractional positions toward zero. The list reads
+one key per case and stops if the selector matches multiple connections. The
+form-entry companion can collect distinct keys across selected records. The case list and its
+form session read the same index attribute when a key is selected. Grouping lives INSIDE the tile
 layout, so "a group on a detail with no tile" is unrepresentable rather than
 merely rejected, and turning the tile off clears the grouping in the same write.
 
@@ -2225,10 +2374,12 @@ Three facts shape everything above the wire:
   `cloudcare/.../formplayer/menus/views.js::CaseTileGroupedListView.initialize`
   computes `isHeaderRow = (y) => y < groupHeaderRows` and never splits a cell, so
   a field crossing the line is drawn wholly in the heading, from the group's
-  first case. The validator refuses that, a heading covering every occupied row,
-  and a heading no field sits in;
-  `lib/domain/modules.ts::tileGroupHeaderRowChoices` is the constructive twin the
-  builder offers, pinned against those refusals in both directions.
+  first case. Zero draws only the body, and a heading covering every occupied
+  row draws only the heading. A negative depth keeps the server's group order
+  and gives every case its own selectable tile. The editor accepts the signed
+  integer range Core reads. A Search Only or Address cell retains its zero-width
+  format and its grid placement. Web Apps displays its saved value as Markdown
+  in the body, and hides it in the heading and in ungrouped tiles.
 - **A group is ONE choice, and it opens the group's first case.** That same
   `initialize` clones the models and removes every non-first one from the
   rendered collection, and
@@ -3437,7 +3588,7 @@ the setting, and Nova writes or refuses each:
 | 5 | The case list of an above menu gets no Register action and no Search action. Its ordinary remote request and the form-entry claim on a project space that syncs cases when a form opens survive. | `details.py::build_detail`, `entries.py::include_post_in_entry` | `shortDetail.ts`, `menuAboveSearch`, `formEntrySyncReasons` |
 | 6 | The build refuses an above menu with an endpoint or with inline search | `validators.py::validate_display_only_forms` | `FORMS_IN_MENU_ABOVE_NOT_A_DESTINATION`, `FORMS_IN_MENU_ABOVE_WITH_SEARCH` |
 | 7 | The build refuses the after-submit `module` in an above menu and `parent_module` under an above parent; the form page offers neither; the link editor never lists an above menu as a target, and lists its forms | `validators.py::FormBaseValidator`; `views/forms.py::get_form_view_context`, `_get_linkable_forms_context` | two reasons of `POST_SUBMIT_NOT_OFFERED`; `menuTargetOffered` |
-| 8 | A frame's module command is the menu id; where that is `root` there is none, and the common datums are those of every form of every above menu in the app, ahead of the form's command | `workflow.py::WorkflowHelper.get_frame_children`, `_root_module_datums` | `formLinkProjection.ts`; a frame that would open with a chosen case is refused at its source (`firstMenuSharedCase`) |
+| 8 | A frame's module command is the menu id; where that is `root` there is none, and the common datums are those of every form of every above menu in the app, ahead of the form's command | `workflow.py::WorkflowHelper.get_frame_children`, `_root_module_datums` | `formLinkProjection.ts`; the first selector supplies the shared case on a frame (`firstMenuSharedCase`) |
 | 9 | `previous` in an above submenu of a parent that keeps its screen names the parent's command twice | `get_frame_children(…, include_root_module=True)` | `formLinkProjection.ts`, written as HQ writes it |
 | 10 | A form's display condition that reads the case is a build error in an above menu, unless P has the same case type and all P's forms need a case | `menus.py::_get_commands`; `ModuleBase.root_requires_same_case` | `FORM_DISPLAY_CONDITION_CASE_DATA_UNAVAILABLE` over `screenChoosesCaseFirst` (stricter: Core evaluates a command's condition when it lists the screen, before any case where the screen lists forms first) |
 | 11 | From CommCare 2.54 each `<menu>`'s instances are declared on that `<menu>`; below it they are folded into every entry of every menu of the id | `instances.py::InstancesHelper._add_menu_instances`, `_menu_xpaths_by_command`; `feature_support.py::supports_menu_instances` | declared on each `<menu>` from its own printed condition, as HQ does at Nova's floor of 2.57 |
@@ -3583,18 +3734,27 @@ Preview replays the collection over the suite's datums
 (`lib/preview/engine/caseListEntryListing.ts::caseListEntryStillNeedsDatum`), and
 `proof/native/core/MenuScreensRuntimeTest.java` holds Preview's listing to Core's.
 
-**A chosen case on the first menu.** Core retains a commandless Previous frame’s selected datum. Choosing a form or another menu whose command requests that datum reuses the case. Formplayer rebuilds the first menu with a fresh case choice. Nova offers Previous for forms listed on the first menu and describes the difference alongside the destination. An Android command that would load another record type under the same datum needs a fresh first-menu choice. The gate places that finding on the form. Links, menu endpoints and Register actions whose frames would put the first menu’s shared case before their first command retain their own eligibility checks.
+**A chosen case on the first menu.** Core retains a commandless Previous frame’s selected datum. Choosing a form or another menu whose command requests that datum reuses the case. Formplayer rebuilds the first menu with a fresh case choice. Nova offers Previous for forms listed on the first menu and describes the difference alongside the destination. On Android another command can use the same scalar datum to open its form on a case of a different type. Preview carries the selecting menu through the navigation and signs the selected case’s actual identity and type before submission. Links, menu endpoints and Register actions whose frames would put the first menu’s shared case before their first command retain their own eligibility checks.
 
 ### Multi-select case workflows
 
-A case-list module chooses one case by default or an ordered set of as many as
-100. `caseListConfig.selection` stores only the exceptional multiple-selection
-shape and its authored maximum; absence remains the canonical one-case app. The
+A case-list module chooses one case by default. In Web Apps it can choose an
+ordered set with a maximum from 1 through 2,147,483,647. The default for that
+setting is 100. `caseListConfig.selection` stores the multiple-selection
+setting and its maximum. The
 Builder, Solutions Architect, and MCP API all edit that same setting, and the
 running Results screen uses checkboxes, a selected-count review tray, and an
 explicit Continue action. Search, paging, Details, Back, and compatible nested
 navigation retain the ordered set. A lower maximum never drops a choice
-silently: Continue pauses until the worker removes enough cases.
+silently. Continue pauses until the worker removes enough cases.
+
+In Preview, a configured maximum above 100 materializes the eligible case
+list in Postgres under the authenticated worker and the saved blueprint. Page
+requests select from that immutable population. The form receives the sealed
+selection in its opening evidence, and the write transaction rechecks
+eligibility, identity, order and the maximum before any effect. A compatible
+form link can carry the seal with a receipt for the preceding submission. A
+retry can return that receipt after the selection expires.
 
 Multiple selection is a form-execution contract, not only a case-list display
 flag. A form expression may read the selected set
@@ -3644,10 +3804,12 @@ looks up one scalar selected case, so enabling multiple selection clears only
 Menu navigation carries a set only between compatible modules: the same case
 type and same selection cardinality, with a destination maximum large enough
 for every set the source allows. A bare case list parent may hand that set to a
-compatible child whose follow-up or close form consumes it. A different-type
-child with declared case parentage filters its population to the union of
-direct non-extension children of every selected parent, then starts its own
-selection. Menu parentage never invents a case relationship.
+compatible child whose follow-up or close form consumes it. A child with a
+separate single-case parent selector applies the authored parent filter before
+starting its own selection. A related child of a several-case parent has a
+separate limit in HQ's build. The generated scalar join receives the
+selection storage ID and finds no children. Core's nested-menu proof retains
+that runtime outcome.
 
 At the CommCare boundary, HQ JSON carries `case_details.short.multi_select`
 and `max_select_value`, while suite entries replace the scalar datum with an
@@ -3877,6 +4039,12 @@ writes and renames, automation writes, and carried values after retype are
 checked against the reader's actual options across the whole document. An
 unbounded authored source needs an explicit choice-valued result or no starting
 value. Catalog choices provide a seed only where the app has no authored writer.
+A numeric case operation can copy the restored text of a case property. The
+expression evaluator keeps the identity of the selected source through
+conditional branches and fallbacks. The store validates fresh numeric answers
+and calculations against the destination declaration. A copied leaf keeps its
+spelling under that declaration, including leading zeroes and nonnumeric text.
+The case store uses the signed entry's case rows when the form supplies them.
 
 Historical and externally supplied data remain outside that static guarantee.
 Preview reports an author-side diagnostic without changing answers or emitted

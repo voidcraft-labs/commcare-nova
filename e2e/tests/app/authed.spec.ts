@@ -2369,8 +2369,7 @@ test.describe("authenticated builder", () => {
 
 			await test.step("a preloaded answer is readable, not blank", async () => {
 				// A followup opened on a seeded row. The date reads its day, and
-				// the time reads its written clock through its `Z` tag,
-				// unconverted.
+				// the UTC time reads in the worker's Asia/Kolkata time zone.
 				await expect(dateTrigger).not.toHaveText(/Pick a date/, {
 					timeout: 20_000,
 				});
@@ -2652,6 +2651,13 @@ test.describe("authenticated builder", () => {
 			);
 			await expect(bodies).toHaveCount(2);
 			await expect(bodies.first()).toHaveAttribute("data-tile-columns", "6");
+			const firstOutcome = bodies.first().locator("[data-grouped-tile-value]");
+			const lastOutcome = bodies.last().locator("[data-grouped-tile-value]");
+			await expect(firstOutcome).toBeVisible();
+			await expect(firstOutcome).toHaveText("Seen");
+			await expect(lastOutcome).toBeVisible();
+			await expect(lastOutcome).toHaveText("Referred");
+			await expect(headings.first()).not.toContainText("Referred");
 		});
 
 		await test.step("every case with no such connection is one group", async () => {
@@ -3250,6 +3256,9 @@ test.describe("authenticated builder", () => {
 				// The note is stored on the case before the link is checked, so the
 				// condition reads "Routine", not the seeded value, and does not hold.
 				await submitVisit("Routine");
+				await expect(
+					page.locator("strong").filter({ hasText: visit.confirmation }),
+				).toHaveText(visit.confirmation);
 				await expect(
 					main.getByRole("button", {
 						name: new RegExp(`^${FORM_LINKS_SEED.moduleName}\\b`),

@@ -479,6 +479,9 @@ function publishDocument(
 		id: document.id,
 		doc,
 		compiledAtSeq,
+		...(document.hqAuthored && {
+			retainedDirectory: document.hqAuthored.retained,
+		}),
 		...(document.lookup !== undefined && { lookup: document.lookup }),
 		...(media !== undefined && { media }),
 	};

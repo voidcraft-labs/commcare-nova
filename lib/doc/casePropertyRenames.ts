@@ -14,8 +14,10 @@ import {
 	materializableCaseTypes,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
+import { linkedWritePropertyScope } from "@/lib/domain/caseWriteViews";
 import {
 	columnPropertyBindings,
+	nameAfterReachedPropertyRename,
 	reachedPropertyRename,
 } from "@/lib/domain/columnRelation";
 import { mapCasePropertiesInExpression } from "@/lib/domain/expression/rewrite";
@@ -41,6 +43,7 @@ export type CasePropertyRenamePlanIssueReason =
 	| "source-missing"
 	| "occupied-destination"
 	| "related-read-changes-meaning"
+	| "shared-write-changes-meaning"
 	| "shared-menu-property";
 
 export interface CasePropertyRenamePlanIssue {
@@ -56,9 +59,11 @@ export interface CasePropertyRenamePlanIssue {
 export class CasePropertyRenamePlanError extends Error {
 	constructor(readonly issue: CasePropertyRenamePlanIssue) {
 		super(
-			issue.dependent
-				? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
-				: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
+			issue.reason === "shared-write-changes-meaning"
+				? `A linked write in ${issue.dependent} could still save ${issue.from}. The reachable case types need the same property name.`
+				: issue.dependent
+					? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
+					: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
 		);
 		this.name = "CasePropertyRenamePlanError";
 	}
@@ -197,6 +202,37 @@ export function planCasePropertyRenames(
 			if (conflict !== undefined) return { ok: false, issue: conflict };
 		}
 	}
+	for (const form of Object.values(doc.forms)) {
+		for (const op of form.caseOperations ?? []) {
+			for (const write of op.writes ?? []) {
+				if (!write.fromLinkedRecord) continue;
+				const scope = linkedWritePropertyScope(
+					doc,
+					form.uuid,
+					op,
+					write,
+					relations,
+				);
+				if (
+					!nameAfterReachedPropertyRename(write.property, scope, newName)
+						.conflict
+				)
+					continue;
+				for (const type of scope.types) {
+					const i = sources.get(pairKey(type, write.property));
+					if (i !== undefined)
+						return {
+							ok: false,
+							issue: {
+								...issue(mutation.renames[i], i, "shared-write-changes-meaning")
+									.issue,
+								dependent: form.name,
+							},
+						};
+				}
+			}
+		}
+	}
 	for (const [entity, owners] of [
 		["field", doc.fields],
 		["form", doc.forms],
@@ -323,6 +359,7 @@ export function rewriteCasePropertyCarriers(
 				if (renamed) assignment.property = renamed;
 			}
 			rewriteFormReferenceSlots(form, {
+				doc,
 				resolveCaseProperty: resolve,
 				caseTypes: relationTypes,
 				...(moduleCaseType !== undefined && { moduleCaseType }),

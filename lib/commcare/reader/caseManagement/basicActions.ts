@@ -9,7 +9,7 @@
  */
 import { type Element, isTag } from "domhandler";
 import {
-	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
+	BASIC_CASE_PROPERTY_NAME_PATTERN,
 	type BlueprintDoc,
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -18,7 +18,9 @@ import {
 	captureFieldKinds,
 	type Expression,
 	type FormType,
+	isAdvancedWriteConnection,
 	isCaseScalarTextProperty,
+	isCaseWriteConnection,
 	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
 	ownCaseOperationId,
 	RESERVED_CASE_OPERATION_TYPES,
@@ -246,6 +248,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 	),
 	viaOnOpen: refuse(
 		`${F}/an-update-key-with-an-index-segment-on-a-form-that-opens-its`,
+		"schema:UpdateCaseAction.update",
+	),
+	linkedPath: take(
+		`${F}/answer-through-an-ordered-case-link-path`,
 		"schema:UpdateCaseAction.update",
 	),
 	linkedParent: take(
@@ -1198,7 +1204,7 @@ export type PropertyNameClass =
 
 export function propertyNameClass(key: string): PropertyNameClass | undefined {
 	if (
-		AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(key) &&
+		BASIC_CASE_PROPERTY_NAME_PATTERN.test(key) &&
 		!RESERVED_CASE_PROPERTIES.has(key) &&
 		!HQ_CASE_RESERVED_WORDS.has(key)
 	)
@@ -1411,18 +1417,18 @@ export function indexTarget(
 	return types.size === 1 ? [...types][0] : undefined;
 }
 
-export function unresolvedWriteLink(
-	ctx: ReadContext,
-	origin: string,
+export function linkedAnswerPath(
 	indices: readonly string[],
-): boolean {
-	const [identifier] = indices;
-	return (
-		indices.length === 1 &&
-		(identifier === "parent" || identifier === "user") &&
-		targetsOfIndex(ctx, origin, identifier).size !== 1 &&
-		!RESERVED_CASE_OPERATION_TYPES.has(origin)
-	);
+	placement: "basic" | "advanced",
+): CaseWriteVia | undefined {
+	if (
+		!indices.length ||
+		!indices.every(
+			placement === "basic" ? isCaseWriteConnection : isAdvancedWriteConnection,
+		)
+	)
+		return undefined;
+	return indices.map((identifier) => ({ identifier })) as CaseWriteVia;
 }
 
 /** The steps of an index path from `caseType`, each typed with the case type
@@ -1961,19 +1967,9 @@ function readUpdateMap(
 		let via: CaseWriteVia | undefined;
 		let fromLinkedRecord = false;
 		if (slot === "own" && indices.length > 0) {
-			const known =
-				typedUserPath ||
-				indices.every((segment) => segment === "parent" || segment === "host");
-			if (!known) {
-				const users = indices.every(
-					(segment) =>
-						segment === "parent" || segment === "host" || segment === "user",
-				);
-				refuseEntry(
-					cursor,
-					users ? BASIC_CLAIMS.viaUser : BASIC_CLAIMS.viaOther,
-					key,
-				);
+			const route = linkedAnswerPath(indices, "basic");
+			if (!route) {
+				refuseEntry(cursor, BASIC_CLAIMS.viaOther, key);
 				continue;
 			}
 			if (!loads) {
@@ -1981,19 +1977,17 @@ function readUpdateMap(
 				continue;
 			}
 			const steps = ancestorSteps(r.ctx, r.caseType, indices);
-			const identifier = indices[0];
+			const mixedUserRoute = indices.includes("user") && !typedUserPath;
 			fromLinkedRecord =
-				steps === undefined &&
-				property !== "location_id" &&
-				property !== "external_id" &&
-				property !== "hq_user_id" &&
-				unresolvedWriteLink(r.ctx, r.caseType, indices) &&
+				(steps === undefined || mixedUserRoute) &&
+				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
 				r.type === "followup" &&
-				property !== "name" &&
-				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
-			if (fromLinkedRecord && identifier !== undefined) via = [{ identifier }];
-			else {
+			if (fromLinkedRecord) via = route;
+			else if (mixedUserRoute) {
+				refuseEntry(cursor, BASIC_CLAIMS.viaUser, key);
+				continue;
+			} else {
 				if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
 				if (
 					steps === undefined ||
@@ -2104,9 +2098,11 @@ function readUpdateMap(
 		// The rows the own case's `update` names by its key: a key through the
 		// cases above the loaded one is its own row's.
 		const keyClaim = fromLinkedRecord
-			? indices[0] === "user"
+			? indices.length === 1 && indices[0] === "user"
 				? BASIC_CLAIMS.linkedUser
-				: BASIC_CLAIMS.linkedParent
+				: indices.length === 1 && indices[0] === "parent"
+					? BASIC_CLAIMS.linkedParent
+					: BASIC_CLAIMS.linkedPath
 			: typedUserPath && via !== undefined
 				? BASIC_CLAIMS.viaUserHeld
 				: viaFacet

@@ -285,6 +285,8 @@ def test_a_reference_is_the_id_the_app_holds_at_its_position_when_set_and_the_id
     assert not retain.holds("a", ops.resolve_references({"$form": [0, 0]}, retain.served_ids(stored, doubled)))
     assert retain.hold_key(["module", {"$menu": 1}], stored) == '["module","m1"]'
     assert retain.hold_key('["form","x00"]', stored) == '["form","x00"]'
+    appended = {"modules": [*stored["modules"], {"unique_id": "added-menu"}]}
+    assert retain.hold_key(["module", {"$menu": len(stored["modules"])}], stored, appended) == '["module","added-menu"]'
     # A form's xmlns is what the stored app and the read both hold for it, wherever the read moves its id.
     assert ops.resolve_references({"$xmlns": [0, 0]}, ops.ids_at(stored)) == "x00"
     assert ops.resolve_references({"$xmlns": [0, 0]}, resolve) == "x00"

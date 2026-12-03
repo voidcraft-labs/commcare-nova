@@ -341,7 +341,8 @@
 			"menus-and-case-lists/detail-persistent-case-tile-from-module",
 			"menus-and-case-lists/detail-pull-down-tile",
 			"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
-			"menus-and-case-lists/case-tile-group-by-connected-case-type"
+			"menus-and-case-lists/case-tile-group-by-connected-case-type",
+			"menus-and-case-lists/case-tile-group-by-filtered-connection"
 		],
 		"platforms": "n/a",
 		"preflight": {
@@ -429,6 +430,8 @@
 			"case-search/hidden-on-a-prompt-that-carries-an-itemset-input-type-or",
 			"case-search/exclude",
 			"case-search/address-picker-receiver-on-a-search-screen",
+			"case-search/address-receiver-single-choice-lookup-position",
+			"case-search/address-receiver-shared-with-a-choice-field",
 			"case-search/receiver-expression",
 			"case-search/additional-record-type-without-menu",
 			"questions/text-address",
@@ -2942,6 +2945,7 @@
 			"questions/itemset-filter-outside-predicate",
 			"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
 			"questions/itemset-over-casedb-in-nova-s-case-choices-shape",
+			"questions/queried-worker-choice-rows",
 			"expressions-and-data/item-list-tag-read-through-nova-s-typed-lookup-carriers",
 			"expressions-and-data/item-list-tag-read-in-any-other-expression",
 			"expressions-and-data/table-tag-in-nova-s-grammar",
@@ -3361,6 +3365,8 @@
 			"case-search/address-picker-on-a-search-screen",
 			"case-search/appearance-address-geocoder-broadcast-emitted-input-address",
 			"case-search/address-picker-receiver-on-a-search-screen",
+			"case-search/address-receiver-single-choice-lookup-position",
+			"case-search/address-receiver-shared-with-a-choice-field",
 			"case-search/receiver-expression",
 			"questions/text-address",
 			"questions/secret-address",

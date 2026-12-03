@@ -82,6 +82,15 @@ export function FormEntryScreen({
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
 	const hasCaseAliases = usePreviewHasCaseAliases();
+	const menus = usePreviewMenuCaseSelections();
+	const carried = previewMenuCaseContext(
+		{ ...doc, caseTypes: doc.caseTypes ?? [] },
+		screen.moduleUuid,
+		menus,
+	).selectedCase;
+	const hasCarriedSelection =
+		carried?.firstMenuSupplier !== undefined ||
+		carried?.recordSelection !== undefined;
 	const walks =
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
@@ -132,6 +141,9 @@ export function FormEntryScreen({
 		!(
 			walks ||
 			hasCaseAliases ||
+			(target?.formUuid === screen.formUuid &&
+				target.recordSelection !== undefined) ||
+			hasCarriedSelection ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
 		)
@@ -248,10 +260,14 @@ function ConfiguredFormEntry({
 		(autoCases.state.kind !== "loading" && autoCases.state.kind !== "idle");
 	const bound = held ?? autoBound;
 	const linkedChoices = target?.openedByLink ? target.entryChoices : undefined;
+	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
+	const recordSelection =
+		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
+	const selectingMenu = firstMenuSupplier ?? screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};
-		const seen = new Set([screen.moduleUuid]);
-		let parent = doc.modules[screen.moduleUuid]?.parentCaseModuleUuid;
+		const seen = new Set([selectingMenu]);
+		let parent = doc.modules[selectingMenu]?.parentCaseModuleUuid;
 		while (parent && !seen.has(parent)) {
 			seen.add(parent);
 			const selected = selections[parent];
@@ -260,7 +276,26 @@ function ConfiguredFormEntry({
 			parent = doc.modules[parent]?.parentCaseModuleUuid;
 		}
 		return chosen;
-	}, [doc, screen.moduleUuid, selections]);
+	}, [doc, selectingMenu, selections]);
+	const androidLookup = useMemo(
+		() =>
+			[
+				...Object.keys(parentChoices).flatMap((menu) =>
+					(selections[menu]?.cases ?? []).flatMap((row) =>
+						row.androidLookup ? [row.androidLookup] : [],
+					),
+				),
+				...(bound ?? []).flatMap((row) =>
+					"androidLookup" in row && row.androidLookup
+						? [row.androidLookup]
+						: [],
+				),
+			].filter(
+				(lookup, index, all) =>
+					all.findIndex((other) => other.receipt === lookup.receipt) === index,
+			),
+		[parentChoices, selections, bound],
+	);
 	const token = useMemo(
 		() => ({
 			app,
@@ -272,7 +307,10 @@ function ConfiguredFormEntry({
 			bound,
 			autoSettled,
 			parentChoices,
+			firstMenuSupplier,
+			recordSelection,
 			linkedChoices,
+			androidLookup,
 		}),
 		[
 			app,
@@ -284,7 +322,10 @@ function ConfiguredFormEntry({
 			bound,
 			autoSettled,
 			parentChoices,
+			firstMenuSupplier,
+			recordSelection,
 			linkedChoices,
+			androidLookup,
 		],
 	);
 	const initial = useReloadableResource<RequestResult>({
@@ -325,8 +366,12 @@ function ConfiguredFormEntry({
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
-										bound: bound?.map((choice) => choice.caseId),
+										...(recordSelection
+											? { recordSelection }
+											: { bound: bound?.map((choice) => choice.caseId) }),
+										firstMenuSupplier,
 										parentChoices,
+										...(androidLookup.length && { androidLookup }),
 										carried: linkedChoices?.map((row) => ({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
@@ -482,7 +527,11 @@ function ConfiguredFormEntry({
 						blueprintDigest: opening.blueprintDigest,
 						persona,
 						previous: opening.binding.evidence,
-						choice: { selection: next.selectionUuid, caseId: row.caseId },
+						choice: {
+							selection: next.selectionUuid,
+							caseId: row.caseId,
+							androidLookup: row.androidLookup,
+						},
 					},
 					device,
 				);

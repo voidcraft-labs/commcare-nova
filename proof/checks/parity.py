@@ -70,7 +70,9 @@ from proof.checks.manifest_value_classes import (
     _basic_multi_select_maximum,
     _guarded_lookup_count,
     lookup_with_affixed_result_key,
+    lookup_with_computed_result_key,
     keyed_repeat_beside_root_close,
+    link_carries_first_menu_case,
     bounded_flat_close_maximum,
     bounded_flat_followup_maximum,
     bare_fingerprint_query_without_supplier,
@@ -78,11 +80,12 @@ from proof.checks.manifest_value_classes import (
     large_maximum_on_android_only_app,
     HQ_CASE_RESERVED_WORDS,
     case_itemset_survey_readiness,
+    queried_worker_choice_value,
     case_search_closed_case_names,
     case_search_later_restored_position,
     default_filter_index_fallback,
     direct_host_text_filter,
-    tile_group_by_connected_case_type,
+    tile_group_by_connection_attribute,
     direct_parent_date_prompt_key,
     two_parent_links_date_prompt_key,
     three_parent_links_date_prompt_key,
@@ -104,6 +107,7 @@ from proof.checks.manifest_value_classes import (
     guarded_owner_after_fresh_create,
     guarded_save_to_case_type_choice,
     standalone_result_detail_fixed_text,
+    standalone_result_calculation,
     standalone_result_detail_text,
     standalone_result_list_text,
     three_parent_links_text_prompt_key,
@@ -112,7 +116,7 @@ from proof.checks.manifest_value_classes import (
     address_receiver_clears_text,
     address_receiver_unused_suffix,
     unmatched_address_receive_topic,
-    manual_address_with_saved_text,
+    address_with_retained_default,
     required_condition_counts_restored_cases,
 )
 from proof.observe.manifest import expression_tree
@@ -127,6 +131,7 @@ TYPED_CREATE = "questions/savetocase-create-case-type-literal-case-name-owner-id
 CHOSEN_CREATE_TYPE_WITH_LABEL = "questions/a-case-type-choice-with-its-original-editor-guard-label"
 UNICODE_PRIMARY_ROOT = "questions/answer-root-with-a-non-ascii-name"
 SEARCH_DETAIL_PROJECTIONS = {
+    "menus-and-case-lists/standalone-search-result-calculation": standalone_result_calculation,
     "menus-and-case-lists/standalone-search-result-list-text": standalone_result_list_text,
     "menus-and-case-lists/standalone-search-result-detail-fixed-text": standalone_result_detail_fixed_text,
     "menus-and-case-lists/standalone-search-result-detail-text": standalone_result_detail_text,
@@ -425,7 +430,7 @@ def _generated_search_group_heading(use, held):
         rows = config.get("properties") if isinstance(config, dict) else None
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             continue
-        headings, members, names = {}, set(), set()
+        headings, names = {}, set()
         current = None
         for index, row in enumerate(rows):
             name = row.get("name")
@@ -438,39 +443,31 @@ def _generated_search_group_heading(use, held):
                 if (row.get("group_key") != current or not isinstance(labels, dict)
                         or not any(isinstance(text, str) and text.strip() for text in labels.values())):
                     break
-                headings[current] = labels, f"group_header_{index}"
+                headings[current] = f"group_header_{index}"
             elif current is None or row.get("group_key") != current:
                 break
-            else:
-                members.add(current)
         else:
-            for group_key, (labels, current_group) in headings.items():
-                if group_key not in members:
-                    continue
-                key = f"search_property.m{module_index}.{group_key}"
-                target = f"search_property.m{module_index}.{current_group}"
-                duplicate = None
-                if group_key != current_group:
-                    saved = [code for code, values in translations.items()
-                             if isinstance(values, dict) and target in values]
-                    if saved:
-                        if saved != langs or len(saved) != 1 or translations[saved[0]][target] != translations[saved[0]].get(key):
-                            continue
-                        duplicate = saved[0]
-                    if (not changes.legacy_search_group_key(group_key, len(rows))
-                            or any(current_group in (row.get("name"), row.get("group_key")) for row in rows)
-                            or any(not isinstance(labels.get(code), str) or not labels[code].strip()
-                                   or labels[code] != labels[code].strip() for code in langs if isinstance(code, str))):
-                        continue
+            if not any(row.get("is_group") is not True for row in rows):
+                continue
+            for group, canonical in headings.items():
+                key = f"search_property.m{module_index}.{group}"
+                target = f"search_property.m{module_index}.{canonical}"
+                active = False
                 for code in langs:
-                    if not isinstance(code, str) or not isinstance(translations.get(code), dict):
+                    if not isinstance(code, str) or not isinstance(values := translations.get(code), dict):
                         continue
-                    base, wording = labels.get(code), translations[code].get(key)
-                    if not isinstance(base, str) or not base.strip() or not isinstance(wording, str) or wording == base:
-                        continue
-                    if wording and wording.isascii() and wording.isprintable() and wording.strip() == wording and "\\" not in wording:
+                    wording = values.get(key)
+                    if (isinstance(wording, str) and wording and wording.isprintable()
+                            and wording.strip() == wording and "\\" not in wording):
+                        active = True
                         yield Decided(use, manifest_usage.HELD, (entry,), f"{use.where}/{pointer_token(code)}/{key}")
-                        if duplicate == code:
+                # A normalized key may already have a translation. It moves
+                # independently when another saved heading owns it.
+                if active and canonical not in names:
+                    for code in langs:
+                        if not isinstance(code, str) or not isinstance(values := translations.get(code), dict):
+                            continue
+                        if isinstance(values.get(target), str) and values[target].strip():
                             yield Decided(use, manifest_usage.HELD, (entry,), f"{use.where}/{pointer_token(code)}/{target}")
 
 
@@ -536,6 +533,9 @@ AUTOMATIC_MULTI = "menus-and-case-lists/detail-auto-select-multi-select"
 LOCATION_WRITE = "forms-and-case-writes/update-keys-location-id-hq-user-id"
 LOCATION_UPDATE_KEY = "schema:UpdateCaseAction.update"
 PASSIVE_LABEL_WRITE = "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label"
+EARLIER_OR_OPEN_PASSIVE_LABEL = "forms-and-case-writes/a-root-passive-label-on-an-earlier-load-or-an-open-action"
+GROUPED_PASSIVE_LABEL = "forms-and-case-writes/a-passive-label-in-a-group-on-an-advanced-case-action"
+REPEATED_PASSIVE_LABEL = "forms-and-case-writes/a-passive-label-in-an-advanced-case-opening-repeat"
 OTHER_ADVANCED_LABEL = "forms-and-case-writes/an-advanced-load-s-update-or-preload-or-an-open-action-s-name-or"
 LABEL_WRITE_PATH = "schema:ConditionalCaseUpdate.question_path"
 HYPHEN_TAG = "forms-and-case-writes/case-tag-holding-a-hyphen"
@@ -553,17 +553,20 @@ CHILD_REGISTRATION = (
 ADVANCED_REGISTRATION = "menus-and-case-lists/case-list-form-on-an-advanced-module-or-naming-an-advanced-form"
 ITEMSET_FILTER = "questions/itemset-filter-outside-predicate"
 ITEMSET_PREDICATE = "questions/itemset-filter-lifting-into-predicate"
+QUERIED_CHOICES = "questions/queried-worker-choice-rows"
 HELD_AVAILABLE_CASES = "questions/itemset-over-casedb-in-nova-s-case-choices-shape"
 ITEMSET_NODESETS = frozenset({"xform:select1/itemset@nodeset", "xform:select/itemset@nodeset"})
 BASIC_WORKER_TEXT_OVERLAP = "questions/a-basic-worker-text-write-after-an-authored-update"
 BASIC_OWN_TEXT_OVERLAP = "questions/a-basic-own-text-write-after-an-authored-update"
 DATE_TO_TEXT = "questions/a-savetocase-retype-that-keeps-a-date-as-text"
+RETYPE_TEXT_CHOICE = "questions/retype-between-text-and-a-choice-code"
+RETYPE_NUMERIC_TEXT = "questions/retype-keeps-text-on-numeric-properties"
 RETYPE_CONVERTS = "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type"
 REQUIRED_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-a-required-date"
 OPTIONAL_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-an-optional-date"
 DIRECT_CREATE_EDITOR_LABEL = "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label"
 RETYPE_OLD_EDITOR_LABEL = "questions/a-root-update-with-a-case-type-label-from-before-retype"
-RETYPE_ENTRIES = {DATE_TO_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
+RETYPE_ENTRIES = {RETYPE_TEXT_CHOICE, DATE_TO_TEXT, RETYPE_NUMERIC_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
 REGISTRATION_ENTRIES = {PARENT_FOLLOW_UP, CHILD_REGISTRATION, ADVANCED_REGISTRATION}
 REGISTRATION_KEYS = {"schema:Module.case_list_form", "schema:AdvancedModule.case_list_form"}
 ADVANCED_TAG_KEYS = frozenset({"schema:AdvancedOpenCaseAction.case_tag", "schema:LoadUpdateAction.case_tag"})
@@ -651,10 +654,14 @@ def _declared_write_links(app):
 UNBOUND_WRITES = {name: f"forms-and-case-writes/answer-through-the-selected-records-{name}-link" for name in ("parent", "user")}
 
 
+ORDERED_LINK_WRITE = "forms-and-case-writes/answer-through-an-ordered-case-link-path"
+
+
 def _unbound_write_uses(use, wanted, by_id):
     at = use.at
     if not isinstance(at, manifest_usage.JsonAt) or not isinstance(at.value, dict):
         return
+    advanced = use.key == "schema:LoadUpdateAction.case_properties"
     if use.key == "schema:UpdateCaseAction.update":
         form = at.nearest("Form")
         if not form or form.get("requires") != "case":
@@ -664,7 +671,9 @@ def _unbound_write_uses(use, wanted, by_id):
         form = at.nearest("AdvancedForm")
         load = at.nearest("LoadUpdateAction")
         loads = ((form or {}).get("actions") or {}).get("load_update_cases") or []
-        if not load or len(loads) < 2 or loads[0] is not load or load.get("auto_select") or (load.get("case_index") or {}).get("tag"):
+        if not load or not loads or (load.get("case_index") or {}).get("tag"):
+            return
+        if (loads[0] is not load or load.get("auto_select")) and loads[-1] is not load:
             return
         origin = load.get("case_type")
     else:
@@ -673,10 +682,23 @@ def _unbound_write_uses(use, wanted, by_id):
         return
     edges = _declared_write_links(at.app)
     for key, update in at.value.items():
-        identifier, _, prop = key.partition("/")
-        entry = UNBOUND_WRITES.get(identifier)
-        if (entry in wanted and prop and "/" not in prop and prop not in {"name", "owner_id", "external_id", "location_id", "hq_user_id"} and
-                isinstance(update, dict) and update.get("question_path") and len(edges.get((origin, identifier), ())) != 1):
+        *route, prop = key.split("/")
+        if (not route or any(not re.fullmatch(r"[A-Za-z][\w-]*", hop) if advanced else hop not in {"parent", "host", "user"} for hop in route)
+                or not prop
+                or not isinstance(update, dict) or not update.get("question_path")):
+            continue
+        current = origin
+        for hop in route:
+            targets = edges.get((current, hop), ())
+            if len(targets) != 1:
+                break
+            current, = targets
+        else:
+            if not (advanced and any(hop not in {"parent", "host", "user"} for hop in route)) and ("user" not in route or len(route) == 1 or
+                    (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"])):
+                continue
+        entry = UNBOUND_WRITES.get(route[0], ORDERED_LINK_WRITE) if len(route) == 1 else ORDERED_LINK_WRITE
+        if entry in wanted:
             yield Decided(use, manifest_usage.HELD, (by_id[entry],), f"{use.where}/{pointer_token(key)}")
 
 
@@ -857,6 +879,57 @@ def _automatic_multiple_case_selection(use):
             and pair.get("short") is at.owner and at.owner.get("multi_select") is True and at.value is True)
 
 
+def _advanced_earlier_or_open_passive_label(use, *, grouped=False, repeated=False):
+    at = use.at
+    if not isinstance(at, manifest_usage.JsonAt):
+        return False
+    form = at.nearest("AdvancedForm")
+    if form is None:
+        return False
+    load, opened = at.nearest("LoadUpdateAction"), at.nearest("AdvancedOpenCaseAction")
+    actions = form.get("actions") or {}
+    loads = actions.get("load_update_cases") or ()
+    chosen = [row for row in loads if isinstance(row, dict) and not row.get("auto_select")]
+    if load is not None:
+        if (not chosen or (not grouped and chosen[-1] is load) or load.get("auto_select")
+                or load.get("case_type") in (None, "", "commcare-user")):
+            return False
+    elif opened is None:
+        return False
+    if use.key == "schema:AdvancedOpenCaseAction.name_update":
+        path = at.value.get("question_path") if isinstance(at.value, dict) else None
+    else:
+        owner = load if load is not None else opened
+        prop = next((key for key, value in (owner.get("case_properties") or {}).items() if value is at.owner), None)
+        if (prop is None or "/" in prop or prop in HQ_CASE_RESERVED_WORDS
+                or prop in {"name", "owner_id", "case_name", "external_id", "location_id", "hq_user_id"}
+                or at.owner.get("update_mode") != "always"):
+            return False
+        path = at.value
+    form_source = at.app.xform(form)
+    if not isinstance(path, str) or form_source is None:
+        return False
+    source = form_source.node(path)
+    controls = form_source.controls.get(path, ())
+    if source is None or isinstance(source, tuple) or len(controls) != 1:
+        return False
+    (control,) = controls
+    submits_at_root = source.getparent() is form_source.data_root and control.getparent().tag.endswith("}body")
+    repeat = next((ancestor for ancestor in control.iterancestors() if ancestor.tag.endswith("}repeat")), None)
+    if repeated:
+        context = (opened or {}).get("repeat_context")
+        path = repeat.get("nodeset") if repeat is not None else None
+        if not context or not path or form_source.node(path) is not form_source.node(context):
+            return False
+    elif repeat is not None or grouped == submits_at_root:
+        return False
+    return (control.tag.endswith("}trigger")
+            and control.get("appearance") in {"minimal", "selectable"}
+            and not (source.text or "").strip()
+            and not any(element.tag.endswith("}setvalue") and element.get("ref") == path
+                        for element in form_source.model.iter()))
+
+
 def _advanced_own_label_write(use):
     """Judge the direct root trigger on the form's own ordinary chosen case."""
     at = use.at
@@ -902,34 +975,14 @@ def _advanced_own_label_write(use):
     if ((load.get("close_condition") or {}).get("type") in {"if", "always"}
             and control.get("appearance") not in {"minimal", "selectable"}):
         return OTHER_ADVANCED_LABEL
-    preloads = [
-        (row, prop)
+    is_preloaded = any(
+        source is form_source.node(path)
         for row in loads
         if isinstance(row, dict) and isinstance(row.get("preload"), dict)
-        for path, prop in row["preload"].items()
-        if source is form_source.node(path)
-    ]
-    if preloads:
-        initial_load, _ = preloads[0]
-        from_earlier_choice = (
-            len(loads) == len(choices) == 2
-            and choices[0] is initial_load
-            and choices[1] is load
-            and initial_load.get("case_type") not in (None, "", "commcare-user")
-        )
-        selected_sources = (
-            len(preloads) == 1 and (initial_load is load or from_earlier_choice)
-            or len(preloads) == 2 and from_earlier_choice and preloads[1][0] is load
-        )
-        ordinary_properties = all(
-            isinstance(prop, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", prop)
-            and prop not in HQ_CASE_RESERVED_WORDS
-            and prop not in {"name", "owner_id", "case_name", "external_id", "location_id", "hq_user_id"}
-            for _, prop in preloads
-        )
-        if (not selected_sources or not ordinary_properties
-                or control.get("appearance") not in {"minimal", "selectable"}):
-            return OTHER_ADVANCED_LABEL
+        for path in row["preload"]
+    )
+    if is_preloaded and control.get("appearance") not in {"minimal", "selectable"}:
+        return OTHER_ADVANCED_LABEL
     kept = {None, "", "minimal", "selectable", "floating-good", "floating-caution", "floating-bad"}
     return PASSIVE_LABEL_WRITE if control.get("appearance") in kept else OTHER_ADVANCED_LABEL
 
@@ -956,11 +1009,11 @@ def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
     wanted = {
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
-        RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
-        PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(),
+        RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
+        PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
-        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, GROUPED_PASSIVE_LABEL, REPEATED_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
     }.intersection(entries)
     if not wanted:
         return
@@ -971,6 +1024,18 @@ def _forms_variant_uses(found, held, entries):
         if (UNICODE_PRIMARY_ROOT in wanted and use.key == "xform:model/instance/*"
                 and _unicode_primary_root(use, held)):
             yield Decided(use, manifest_usage.HELD, (by_id[UNICODE_PRIMARY_ROOT],))
+        if (EARLIER_OR_OPEN_PASSIVE_LABEL in wanted
+                and use.key in (LABEL_WRITE_PATH, "schema:AdvancedOpenCaseAction.name_update")
+                and _advanced_earlier_or_open_passive_label(use)):
+            yield Decided(use, manifest_usage.HELD, (by_id[EARLIER_OR_OPEN_PASSIVE_LABEL],))
+        if (GROUPED_PASSIVE_LABEL in wanted
+                and use.key in (LABEL_WRITE_PATH, "schema:AdvancedOpenCaseAction.name_update")
+                and _advanced_earlier_or_open_passive_label(use, grouped=True)):
+            yield Decided(use, manifest_usage.HELD, (by_id[GROUPED_PASSIVE_LABEL],))
+        if (REPEATED_PASSIVE_LABEL in wanted
+                and use.key in (LABEL_WRITE_PATH, "schema:AdvancedOpenCaseAction.name_update")
+                and _advanced_earlier_or_open_passive_label(use, repeated=True)):
+            yield Decided(use, manifest_usage.HELD, (by_id[REPEATED_PASSIVE_LABEL],))
         if wanted.intersection((PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL)) and use.key == LABEL_WRITE_PATH:
             if (entry := _advanced_own_label_write(use)) in wanted:
                 status = manifest_usage.HELD if entry == PASSIVE_LABEL_WRITE else manifest_usage.HELD_NEW
@@ -1010,6 +1075,12 @@ def _forms_variant_uses(found, held, entries):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
             if types == ("date", "string") and DATE_TO_TEXT in wanted:
                 yield Decided(block, manifest_usage.HELD, (by_id[DATE_TO_TEXT],))
+            elif (types and (set(types) in ({"string", "select1"}, {"string", "listItem"}))
+                  and RETYPE_TEXT_CHOICE in wanted):
+                yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_TEXT_CHOICE],))
+            elif (types and types[0] in {"string", "select1", "listItem"} and types[1] in {"int", "integer", "double"}
+                  and RETYPE_NUMERIC_TEXT in wanted):
+                yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_NUMERIC_TEXT],))
             elif types == ("string", "date"):
                 required = save_to_case_retype_property_types(use, required_date=True) is not None
                 if required and REQUIRED_DATE_RETYPE in wanted:
@@ -1038,16 +1109,19 @@ def _forms_variant_uses(found, held, entries):
                 yield Decided(block, manifest_usage.HELD, (by_id[REPEATED_WORKER_UPDATE],))
             elif shape == "repeat-held" and HELD_REPEATED_WORKER_UPDATE in wanted:
                 yield Decided(block, manifest_usage.HELD_NEW, (by_id[HELD_REPEATED_WORKER_UPDATE],))
-        if wanted.intersection((ITEMSET_FILTER, ITEMSET_PREDICATE)) and use.key in ITEMSET_NODESETS:
+        if wanted.intersection((QUERIED_CHOICES, ITEMSET_PREDICATE)) and use.key in ITEMSET_NODESETS:
             shape = itemset_literal_row_index(use)
             if shape == "ordinal" and ITEMSET_PREDICATE in wanted:
                 yield Decided(use, manifest_usage.HELD, (by_id[ITEMSET_PREDICATE],))
-            elif shape == "other-number" and ITEMSET_FILTER in wanted:
-                yield Decided(use, manifest_usage.HELD_NEW, (by_id[ITEMSET_FILTER],))
+            elif shape == "other-number" and QUERIED_CHOICES in wanted:
+                yield Decided(use, manifest_usage.HELD, (by_id[QUERIED_CHOICES],))
+        if (QUERIED_CHOICES in wanted and use.key.startswith(("xform:select/itemset", "xform:select1/itemset"))
+                and queried_worker_choice_value(use)):
+            yield Decided(use, manifest_usage.HELD, (by_id[QUERIED_CHOICES],))
         if (HELD_AVAILABLE_CASES in wanted and use.key == "xform:select1/itemset"
                 and case_itemset_survey_readiness(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[HELD_AVAILABLE_CASES],))
-        if use.key in {"schema:UpdateCaseAction.update", "schema:LoadUpdateAction.case_properties"} and wanted.intersection(UNBOUND_WRITES.values()):
+        if use.key in {"schema:UpdateCaseAction.update", "schema:LoadUpdateAction.case_properties"} and wanted.intersection({*UNBOUND_WRITES.values(), ORDERED_LINK_WRITE}):
             yield from _unbound_write_uses(use, wanted, by_id)
         if FIRST_ADVANCED_PARENT_WRITE in wanted and use.key == "schema:LoadUpdateAction.case_properties":
             yield from _first_advanced_parent_write_uses(use, by_id[FIRST_ADVANCED_PARENT_WRITE])
@@ -1083,9 +1157,10 @@ def _forms_variant_uses(found, held, entries):
 
 
 DIRECT_HOST_TEXT_FILTER = "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text"
-TILE_GROUP_CASE_TYPE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
+TILE_GROUP_CONNECTION_ATTRIBUTE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
 FLAT_CLOSE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-close"
 AFFIXED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-affixed-result-key"
+COMPUTED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-row-result-expression"
 FLAT_FOLLOWUP_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-followup"
 OTHER_101_MAXIMUM = "menus-and-case-lists/detail-max-select-value-101-outside-flat-close"
 OTHER_LARGE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-above-100"
@@ -1114,9 +1189,17 @@ def _empty_search_check_messages(found, held):
         ):
             continue
         test = tree(use.at.value)
-        answer = changes.lowercase_search_answer(test)
-        name = answer[1] if answer is not None else changes.quote_guard_answer(test)
-        if name is not None and name == prompt.get("name"):
+        regex_answer = changes.regex_search_answer(test)
+        search = use.at.nearest("CaseSearch")
+        declared_fields = {
+            field.get("name") for field in (search.get("properties") or [])
+            if isinstance(field, dict) and not field.get("is_group")
+        } if search is not None else {prompt.get("name")}
+        guarded_answer = changes.quote_guard_answer(test)
+        checks_known_answer = (
+            regex_answer is not None and regex_answer[1] in declared_fields
+        ) or (guarded_answer is not None and guarded_answer == prompt.get("name"))
+        if checks_known_answer:
             yield Decided(
                 manifest_usage.Use("schema:Assertion.text", use.artifact, use.where.removesuffix("/test") + "/text"),
                 manifest_usage.HELD,
@@ -1135,6 +1218,13 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
         decided.extend(_forms_variant_uses(found, held, entries))
         if SEARCH_CHECK_NO_MESSAGE in entries:
             decided.extend(_empty_search_check_messages(found, held))
+
+        shared_first_menu = "forms-and-case-writes/form-link-or-endpoint-through-a-first-menu-that-shares-one-case"
+        if shared_first_menu in entries:
+            entry = _entries_by_id(held)[shared_first_menu]
+            decided.extend(Decided(use, manifest_usage.HELD, (entry,)) for use in found.uses
+                           if use.key in ("schema:Form.form_links", "schema:AdvancedForm.form_links")
+                           and link_carries_first_menu_case(use))
 
         if ORDINARY_LIST_MAXIMUM in entries:
             entry = _entries_by_id(held)[ORDINARY_LIST_MAXIMUM]
@@ -1161,12 +1251,22 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 if use.key == "schema:Detail.lookup_field_template" and lookup_with_affixed_result_key(use, held)
             )
 
-        if TILE_GROUP_CASE_TYPE in entries:
-            entry = _entries_by_id(held)[TILE_GROUP_CASE_TYPE]
+        if COMPUTED_LOOKUP_RESULT_KEY in entries:
+            entry = _entries_by_id(held)[COMPUTED_LOOKUP_RESULT_KEY]
             decided.extend(
                 Decided(use, manifest_usage.HELD, (entry,))
                 for use in found.uses
-                if use.key == "schema:CaseTileGroupConfig.index_identifier" and tile_group_by_connected_case_type(use, held)
+                if use.key in ("schema:Detail.lookup_field_template", "schema:Detail.lookup_field_header",
+                               "schema:Detail.lookup_display_results")
+                and lookup_with_computed_result_key(use, held)
+            )
+
+        if TILE_GROUP_CONNECTION_ATTRIBUTE in entries:
+            entry = _entries_by_id(held)[TILE_GROUP_CONNECTION_ATTRIBUTE]
+            decided.extend(
+                Decided(use, manifest_usage.HELD, (entry,))
+                for use in found.uses
+                if use.key == "schema:CaseTileGroupConfig.index_identifier" and tile_group_by_connection_attribute(use, held)
             )
 
         if {FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, OTHER_101_MAXIMUM, OTHER_LARGE_MAXIMUM}.intersection(entries):
@@ -1185,7 +1285,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 if followup is True and FLAT_FOLLOWUP_MAXIMUM in entries:
                     decided.append(Decided(use, manifest_usage.HELD, (by_id[FLAT_FOLLOWUP_MAXIMUM],)))
                 if close is False and followup is False and other in entries:
-                    decided.append(Decided(use, manifest_usage.HELD_NEW, (by_id[other],)))
+                    decided.append(Decided(use, manifest_usage.HELD, (by_id[other],)))
 
         for entry_id in PARENT_PROMPT_SHAPES.keys() & set(entries):
             entry = _entries_by_id(held)[entry_id]
@@ -1245,7 +1345,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
             decided.extend(
                 Decided(use, manifest_usage.HELD, (entry,))
                 for use in found.uses
-                if use.key == "schema:CaseSearchProperty.default_value" and manual_address_with_saved_text(use, held)
+                if use.key == "schema:CaseSearchProperty.default_value" and address_with_retained_default(use, held)
             )
         if ORDERED_OWNER_EXCLUSION in entries:
             entry = _entries_by_id(held)[ORDERED_OWNER_EXCLUSION]
@@ -1331,7 +1431,8 @@ def row_uses(uses, claims, entries, held=None) -> list[Decided]:
     ]
 
 
-def variant_differences(base_source: dict, variant_source: dict, claims, entries, *, document: str = ""):
+def variant_differences(base_source: dict, variant_source: dict, claims, entries, *, document: str = "",
+                        address_options=None, findings=()):
     """A variant's parity, as the lane judges one (the row's own uses, ``row_uses``, joined to its claim log): the
     uses judged, and the differences. A row whose judged uses are none is one the lane's check does not decide."""
     uses = row_uses(added_uses(base_source, variant_source, entries=entries), claims, entries)
@@ -1339,7 +1440,35 @@ def variant_differences(base_source: dict, variant_source: dict, claims, entries
         by_id = _entries_by_id(manifest())
         for key, where, entry in lookup_parity.changed_form_condition_refusals(base_source, variant_source):
             uses.append(Decided(manifest_usage.Use(key, "app.json", where), manifest_usage.REFUSED, (by_id[entry],)))
-    return uses, join(uses, claims, document=document)
+    receiver_uses, data_differences = address_receiver_verdicts(
+        source_uses(variant_source).uses, address_options, findings, document,
+    ) if address_options else ([], [])
+    uses.extend(receiver_uses)
+    return uses, join(uses, claims, document=document) + data_differences
+
+
+def address_receiver_verdicts(extracted, address_options, findings, document):
+    # Check the actual data alongside the source-only classification. Even a set of
+    # option keys which selects another label is an ordinary, publishable receiver.
+    from proof.checks.manifest_value_classes import single_choice_receives_from_address, wrong_address_positions
+    held = manifest()
+    entry = _entries_by_id(held)["case-search/address-receiver-single-choice-lookup-position"]
+    uses, differences = [], []
+    for use in extracted:
+        if use.key != "schema:CaseSearchProperty.receiver_expression" or use.where not in address_options:
+            continue
+        if not single_choice_receives_from_address(use, held):
+            continue
+        uses.append(Decided(use, manifest_usage.HELD, (entry,)))
+        menu = int(use.where.split("/")[2])
+        prompt = use.at.nearest("CaseSearchProperty")
+        for finding in findings:
+            if (finding.get("code") == entry.id and finding.get("place", {}).get("menu") == menu
+                    and finding.get("detail", {}).get("name") == prompt["name"]):
+                differences.append(_difference(document, (use.key, "app.json", use.where), STANDING,
+                                               {"held": True, "positionChangesSelection": wrong_address_positions(address_options[use.where])},
+                                               {"finding": finding}))
+    return uses, differences
 
 
 def _identity(decided: Decided):
@@ -1373,7 +1502,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
         REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
-        UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CASE_TYPE,
+        UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }
     if standing == manifest_usage.HELD and len(resting) == 1 and resting <= exact:
@@ -1565,13 +1694,11 @@ def _authored_reads(document, records, name):
 _CLAIMS: dict = {}
 
 
-def claims_logs(document, records) -> dict:
-    """The reader's claim log over each configuration's ``authored`` read, by configuration: one bundle run for the
-    document, mode ``claims``, kept while the document's checks run."""
+def claim_answers(document, records) -> dict:
+    """Keep the findings beside each claim log from the same source and project data."""
     owner = (document.kind, document.id)
     if _CLAIMS.get("owner") == owner:
-        return _CLAIMS["logs"]
-    _CLAIMS.clear()
+        return _CLAIMS["answers"]
     requests, names = [], []
     for name in sorted(document.exports):
         reads = _authored_reads(document, records, name)
@@ -1580,12 +1707,15 @@ def claims_logs(document, records) -> dict:
         lane_input, _ = proof6.first_read_input(document, reads, claims="full")
         requests.append({"id": f"{document.id}@{name}@claims", "mode": "claims", "input": lane_input})
         names.append(name)
-    logs = {}
-    if requests:
-        answers = readerbundle.run_reader(requests, log_name=f"claims-{document.id}")
-        logs = {name: answer.get("claims") or "" for name, answer in zip(names, answers, strict=True)}
-    _CLAIMS.update(owner=owner, logs=logs)
-    return logs
+    results = readerbundle.run_reader(requests, log_name=f"claims-{document.id}") if requests else []
+    answers = dict(zip(names, results, strict=True))
+    _CLAIMS.clear()
+    _CLAIMS.update(owner=owner, answers=answers)
+    return answers
+
+
+def claims_logs(document, records) -> dict:
+    return {name: answer["claims"] for name, answer in claim_answers(document, records).items()}
 
 
 def claim_places_of(document, records) -> changes.ClaimPlaces:
@@ -1624,6 +1754,15 @@ def differences(document, records, *, claims=None) -> list[Difference]:
         if uses is None:
             continue
         decided, _ = decided_uses(uses)
+        source = observations.answer_json(reads["source"])
+        address_options = lookup_parity.address_receiver_options(source, reads.get("projectData"))
+        if address_options:
+            answers = claim_answers(document, records)
+            receivers, data_differences = address_receiver_verdicts(
+                uses.uses, address_options, answers[name].get("findings", ()), document.id,
+            )
+            decided += receivers
+            found += data_differences
         found += join(decided, claims[name], document=document.id, extracted=uses.uses)
         found += unseen(uses.uses, claims[name], document=document.id)
         found += lookup_parity.differences(document.id, manifest(), uses.lookup_tags, reads, records_of(claims[name]))

@@ -3139,6 +3139,58 @@
 		"gates": []
 	},
 	{
+		"id": "questions/undeclared-choice-instance-outside-hq-scan",
+		"area": "questions",
+		"section": "Question types",
+		"item": "Choice rows from an undeclared source that HQ does not find when scanning the form",
+		"surfaceKeys": [
+			"xform:select1/itemset@nodeset",
+			"xform:select/itemset@nodeset"
+		],
+		"valueClass": "unscanned-undeclared-choice-source",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ builds the form without the secondary instance. The worker cannot open the choices.",
+		"subject": "question-choices",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The form reads a missing instance. HQ did not find this source when building the form. The form can declare its data source in HQ."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/itemset-introduces-an-unbound-repeat",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A main-instance choice source that introduces an invalid repeat",
+		"surfaceKeys": [
+			"xform:select1/itemset@nodeset",
+			"xform:select/itemset@nodeset"
+		],
+		"valueClass": "unbound-choice-repeat",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core treats a named main-instance choice source as a repeat. The repeat must be below the form root, and controls within it need a matching repeat in the body.",
+		"subject": "question-choices",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare cannot build this form. Its choice source needs a row below the form root. Any visible questions within that row need a matching repeat in the form."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "questions/itemset-position-called-on-a-number",
 		"area": "questions",
 		"section": "Question types",
@@ -3266,6 +3318,57 @@
 		},
 		"emission": {
 			"cell": "`<itemset nodeset=…>`; add-on `advanced_itemsets`; privilege `lookup_tables` (Vellum marks any itemset an error without it, `itemset.js`)",
+			"markers": []
+		},
+		"gates": ["privilege/lookup_tables"]
+	},
+	{
+		"id": "questions/queried-worker-choice-rows",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A queried choice list over identified worker data with separate row, label, value and optional sort paths",
+		"surfaceKeys": [
+			"mug:SelectDynamic",
+			"mug:MSelectDynamic",
+			"mug:Itemset",
+			"vellum-plugin:itemset",
+			"jr-control:select1",
+			"jr-control:select",
+			"vellum-feature:advanced_itemsets",
+			"vellum-feature:lookup_tables",
+			"xform:select/itemset",
+			"xform:select/itemset@nodeset",
+			"xform:select1/itemset",
+			"xform:select1/itemset@nodeset",
+			"xform:select1/itemset/label",
+			"xform:select1/itemset/label@ref",
+			"xform:select1/itemset/value",
+			"xform:select1/itemset/value@ref",
+			"xform:select1/itemset/sort",
+			"xform:select1/itemset/sort@ref",
+			"xform:select/itemset/label",
+			"xform:select/itemset/label@ref",
+			"xform:select/itemset/value",
+			"xform:select/itemset/value@ref",
+			"xform:select/itemset/sort",
+			"xform:select/itemset/sort@ref"
+		],
+		"valueClass": "queried-choice-rows",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: typed choice rows and row-relative projections",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "`<itemset nodeset=\u2026>`; add-on `advanced_itemsets`; privilege `lookup_tables` (Vellum marks any itemset an error without it, `itemset.js`)",
 			"markers": []
 		},
 		"gates": ["privilege/lookup_tables"]
@@ -3918,6 +4021,72 @@
 		"valueClass": "retype-keeps-date-as-text",
 		"disposition": "HELD",
 		"dispositionCell": "**HELD**: the case update preserves the original ISO date string as text. Core and CommCare HQ leave the property in place when updating case_type. Nova stores the date as the same JSON string a text property accepts and validates the retained values against the destination type before committing.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "case_type update",
+			"markers": ["printed"]
+		},
+		"slotChanges": [],
+		"gates": []
+	},
+	{
+		"id": "questions/retype-between-text-and-a-choice-code",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A case changes type between properties written by Text and Single Answer questions",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "retype-text-choice-code",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the case keeps its stored text or choice code until a later answer replaces it.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "case_type update",
+			"markers": ["printed"]
+		},
+		"slotChanges": [],
+		"gates": []
+	},
+	{
+		"id": "questions/retype-keeps-text-on-numeric-properties",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A case changes type and keeps text or a choice code on a property that accepts new whole or decimal numbers",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "retype-keeps-text-on-numbers",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the worker keeps the original spelling through the type change. Text reads preserve it, numeric comparisons use Core’s numeric reading, and a later numeric write replaces it.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "case_type update",
+			"markers": ["printed"]
+		},
+		"slotChanges": [],
+		"gates": []
+	},
+	{
+		"id": "questions/retype-keeps-text-on-date-properties",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A case changes type and keeps existing text on a property that accepts new Date answers",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "retype-keeps-text-on-dates",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the case keeps its submitted spelling, including blank or non-date text, until a relevant new answer replaces it.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -7623,7 +7792,7 @@
 		"surfaceKeys": [],
 		"noSurfaceKey": "HQ's form builder never asks for these attributes (it reads `required` and `jr:constraintMsg` directly, `parser.js::parseBindElement`), and the vellum family records only what the form builder asks of its own markup (`proof/surface/families/vellum.py::markup`), so they have no surface item.",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: HQ's form builder writes `vellum:required` as the shadow of a required condition and `vellum:jr__constraintMsg` as the shadow of a validation message expression (`util.js::writeHashtags`), keeps the shadows unread as a raw bind attribute (`parser.js::parseBindElement`, `mugs/defaultOptions.js::getBindList`) and writes that again on every save with one more `vellum__` (HQ's wash template app carries such chains); HQ's build strips every `vellum:` attribute (`xform.py::XForm.strip_vellum_ns_attributes`)",
+		"dispositionCell": "**INERT**: HQ's form builder writes `vellum:required` and `vellum:jr__constraintMsg` as shadows of a required condition and a validation message expression (`util.js::writeHashtags`). It reads the message from `jr:constraintMsg` (`parser.js::lookForNamespaced`) and keeps the shadows as raw bind attributes, adding one more `vellum__` on each save (`parser.js::parseBindElement`, `mugs/defaultOptions.js::getBindList`). HQ's build strips every `vellum:` attribute (`xform.py::XForm.strip_vellum_ns_attributes`).",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"

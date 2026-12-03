@@ -14,6 +14,8 @@ import org.commcare.core.network.ModernHttpRequester;
 import org.commcare.android.database.app.models.UserKeyRecord;
 import org.commcare.heartbeat.HeartbeatRequester;
 import org.commcare.network.DataPullRequester;
+import org.commcare.models.database.SqlStorage;
+import org.javarosa.core.util.externalizable.PrototypeFactory;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -72,6 +74,16 @@ public class ProofApplication extends CommCareTestApplication {
         if (Peer.on()) {
             Peer.route();
         }
+    }
+
+    /** CommCareTestApplication disables the phone's storage strategy every time
+     * it supplies its test prototype factory. ScalarDatabaseReads equips its
+     * SQLite adapter to execute the scalar queries that strategy uses. */
+    @Override
+    public PrototypeFactory getPrototypeFactory(Context context) {
+        PrototypeFactory factory = super.getPrototypeFactory(context);
+        SqlStorage.STORAGE_OPTIMIZATIONS_ACTIVE = true;
+        return factory;
     }
 
     @Override

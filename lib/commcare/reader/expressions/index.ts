@@ -340,6 +340,7 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 		"searchInputUuid",
 		"filterUuid",
 		"optionUuid",
+		"extraUuid",
 	])
 		if (member[key] !== undefined && item.uuid === member[key]) return true;
 	if (
@@ -374,6 +375,14 @@ function slotHolder(
 	if (owner === undefined) return undefined;
 	for (const entry of REGISTRY) {
 		if (entry.entity !== ref.entity || entry.slot !== ref.slot) continue;
+		if (
+			ref.entity === "module" &&
+			ref.slot === "case_list_column_expression" &&
+			(ref.member.branch === "search-result") !==
+				(entry.path ===
+					"caseListConfig.columns[].searchResultCalculation.expression")
+		)
+			continue;
 		const segments = entry.path.split(".");
 		let holder: unknown = owner;
 		for (const segment of segments.slice(0, -1)) {
@@ -505,6 +514,13 @@ function registrationName(
 	const ref = registration.ref;
 	if (ref.entity === "module") {
 		const config = doc.modules[ref.uuid]?.caseListConfig;
+		if (ref.slot === "device_lookup_result_key") return "Lookup result key";
+		if (ref.slot === "device_lookup_extra_value") {
+			const extra = config?.deviceLookup?.extras.find(
+				(item) => "uuid" in item && item.uuid === ref.member.extraUuid,
+			);
+			return extra?.name || "Lookup value";
+		}
 		if (ref.slot === "case_list_sort_expression") {
 			const sort = config?.calculatedSorts?.find(
 				(rule) => rule.uuid === ref.member.sortUuid,
@@ -687,6 +703,7 @@ function refusalOf(
 				? slotDefault(doc, pending.ref, () => M3)
 				: answer.entryId,
 		reason: answer.reason,
+		...(answer.name !== undefined && { name: answer.name }),
 	};
 }
 
@@ -1042,11 +1059,12 @@ export function* readExpressionsSteps(
 		withdrawn.forEach((taken, index) => {
 			if (!settled.has(index)) taken.clear();
 		});
-		// A Details tab's records are the rows its fields read, so each field's
-		// scope comes from the tab's bound collection: the collections bind
-		// first, and every other slot binds over the document holding them.
-		const supplies = (index: number) =>
-			(pending[index] as PendingExpression).ref.slot === "case_detail_tab_rows";
+		// Bind the collections first. Each detail column and each choice's
+		// display, saved value and sort key resolve in their actual row.
+		const supplies = (index: number) => {
+			const slot = pending[index].ref.slot;
+			return slot === "case_detail_tab_rows" || slot === "choice_rows";
+		};
 		let bound = 0;
 		for (const index of bindable.filter(supplies)) {
 			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;

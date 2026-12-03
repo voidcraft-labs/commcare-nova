@@ -43,14 +43,16 @@ import {
 	type CallFunction,
 	type DatumRef,
 	type Expression,
+	formPositionField,
 	type ItextUnit,
 	isExpression,
+	isQueriedChoiceSlot,
 	isRelationPath,
 	type PropertyRef,
 	type RelationPath,
-	formPositionField,
 	restoredCasePosition,
 	type SessionContextField,
+	submittedAnswerOperand,
 	type Term,
 } from "@/lib/domain/expression/types";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
@@ -201,6 +203,15 @@ export function sessionContextPath(field: SessionContextField): WirePath {
 /** Lower admitted domain expressions once. Serializers own every lexical choice. */
 export function toWire(expr: Expression, ctx: WireBuildContext): WireExpr {
 	const { normalized, context } = prepareWire(expr, ctx);
+	// Core parses each itemset expression with XPathReference.getPathExpr.
+	if (isQueriedChoiceSlot(ctx.types.slot.slot)) {
+		const path = emitExpression(normalized, context, "nodes");
+		if (path.k !== "path")
+			throw new Error(
+				"A choice source and each value read from it must identify nodes.",
+			);
+		return path;
+	}
 	return emitExpression(normalized, context);
 }
 /** `toWire` for a consumer that reads the expression as a node-set: a
@@ -465,6 +476,32 @@ function rowLeafSteps(input: Term, ctx: Context): readonly WireStep[] {
 					"A projected property cannot traverse another relation.",
 				);
 			return [casePropertyStep(input.property)];
+		case "choice-row-node":
+			return [
+				input.detail
+					? w.attr(
+							input.detail === "record-type"
+								? "case_type"
+								: input.detail === "group-key"
+									? "key"
+									: "relationship",
+						)
+					: w.self(),
+			];
+		case "restored-links":
+			return [
+				w.step("index"),
+				input.identifier ? w.step(input.identifier) : w.wildcard(),
+				...(input.detail
+					? [
+							w.attr(
+								input.detail === "record-type" ? "case_type" : "relationship",
+							),
+						]
+					: []),
+			];
+		case "restored-property":
+			return [input.attribute ? w.attr(input.name) : w.step(input.name)];
 		case "search-result-field":
 			return [w.step(input.name)];
 		case "case-row-type":
@@ -551,6 +588,13 @@ function term(input: Term, ctx: Context): WireExpr {
 
 		case "case-type":
 			return w.str(input.caseType);
+		case "choice-row-node":
+		case "restored-links":
+			return w.context(rowLeafSteps(input, ctx));
+		case "restored-property":
+			return w.context([
+				input.attribute ? w.attr(input.name) : w.step(input.name),
+			]);
 		case "search-result-field":
 			return w.context([w.step(input.name)]);
 		case "case-row-type":
@@ -655,6 +699,21 @@ function term(input: Term, ctx: Context): WireExpr {
 			}
 		}
 		case "input": {
+			const { slot } = ctx.types;
+			if (input.originalSearchContext) return w.current();
+			// The native query manager sets the current node to this answer.
+			// Preview's evaluators read the same node from their answer instance.
+			if (
+				input.relativeToAnswer &&
+				ctx.target !== "preview" &&
+				input.supplier === undefined &&
+				slot.entity === "module" &&
+				slot.slot === "search_input_validation_rule" &&
+				slot.member.searchInputUuid === input.searchInputUuid &&
+				activeRowScope(ctx.types) === undefined &&
+				ctx.types.projectedNode === undefined
+			)
+				return w.context();
 			if (
 				ctx.types.profile.searchInputs.some(
 					(field) => field.uuid === input.searchInputUuid && field.matchingOnly,
@@ -1079,6 +1138,15 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 						? positioned.absolute
 						: positioned.relative,
 				]);
+			const slot = ctx.types.slot;
+			if (
+				expr.fn === "string" &&
+				submittedAnswerOperand(expr) !== undefined &&
+				slot.entity === "module" &&
+				slot.slot === "case_list_column_expression" &&
+				slot.member.branch === "search-result"
+			)
+				return w.call("string", [emitExpression(expr.args[0], ctx, "nodes")]);
 			return expr.fn === "normalize-space"
 				? w.call("replace", [
 						w.call("replace", [
@@ -1113,6 +1181,15 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				w.str(""),
 			]);
 		}
+		case "case-list-lookup-counts":
+			return w.instance(sessionInstance(), [
+				w.step("session"),
+				w.step("data"),
+				w.step(
+					CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+					expr.position === undefined ? [] : [w.num(expr.position)],
+				),
+			]);
 		case "case-list-search-text": {
 			// `if(count(P) > 0, P[1], '')`: Android can leave the same text on
 			// two frame steps, where a bare read of `P` throws.
@@ -1218,6 +1295,30 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				w.step("results"),
 				w.step("value"),
 			]);
+		}
+		case "filtered-nodes": {
+			const base = emitExpression(expr.of, ctx, "nodes");
+			const step = base.k === "path" ? base.steps.at(-1) : undefined;
+			if (base.k !== "path" || !step)
+				throw new Error("A choice filter needs a named path step.");
+			const selected = {
+				...ctx,
+				types: { ...ctx.types, rows: [], contextNode: undefined },
+				anchor: { kind: "unaddressable" } as const,
+			};
+			return {
+				...base,
+				steps: [
+					...base.steps.slice(0, -1),
+					{
+						...step,
+						predicates: [
+							...step.predicates,
+							...expr.where.map((p) => emitExpression(p, selected)),
+						],
+					},
+				],
+			};
 		}
 		case "project": {
 			const base = emitExpression(expr.of, ctx, "nodes");

@@ -1,9 +1,16 @@
-import { workerWording } from "@/lib/doc/localizationWorkspace";
+import {
+	generatedSearchChecks,
+	searchRowsWire,
+	workerWording,
+} from "@/lib/doc/localizationWorkspace";
 import type { Column } from "@/lib/domain";
 import {
 	type BlueprintDoc,
+	type CaseListConfig,
 	effectiveCaseSearchConfig,
 	type Module,
+	searchInputGroupHintUnitId,
+	searchInputRequestKey,
 	type Uuid,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
@@ -17,8 +24,10 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	type LanguageTag,
 	makeTranslationUnitId,
+	type TranslationUnitId,
 } from "@/lib/domain/localization";
 import { projectLocalizedModule } from "@/lib/domain/localizedBlueprintProjection";
+import { searchHeadingWordingKeys } from "@/lib/domain/modules";
 import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
@@ -31,6 +40,7 @@ export function projectWorkerModule(
 	doc: BlueprintDoc,
 	language: LanguageTag,
 	uuid: Uuid,
+	profileUuid?: Uuid,
 ) {
 	const canonical = doc.modules[uuid];
 	const projected = menuWithInheritedCaseSettings(
@@ -66,7 +76,14 @@ export function projectWorkerModule(
 			lookup.resultHeading,
 		);
 	for (const group of mod.caseListConfig?.searchInputGroups ?? [])
-		group.label = word(group.uuid, "searchGroupHeading", group.label);
+		group.label =
+			workerWording(
+				doc,
+				language,
+				generatedWordingId(group.uuid, "searchGroupHeading"),
+				false,
+				profileUuid,
+			) ?? group.label;
 	if (mod.caseListConfig)
 		for (const input of mod.caseListConfig.searchInputs) {
 			input.label = word(input.uuid, "promptLabel", input.label);
@@ -96,6 +113,14 @@ export function projectWorkerModule(
 					input.validation.message,
 				);
 		}
+	if (mod.caseListConfig)
+		projectSearchWordingKeys(
+			doc,
+			language,
+			uuid,
+			mod.caseListConfig,
+			profileUuid,
+		);
 	const search = effectiveCaseSearchConfig(mod);
 	const sourceSearch = effectiveCaseSearchConfig(canonical);
 	if (search) {
@@ -108,15 +133,140 @@ export function projectWorkerModule(
 				: search.searchScreenTitle;
 		if (typeof title === "string")
 			search.searchScreenTitle = word(uuid, "searchTitle", title);
-		if (search.searchScreenSubtitle !== undefined)
-			search.searchScreenSubtitle = word(
-				uuid,
-				"searchDescription",
-				search.searchScreenSubtitle,
-			);
+		const subtitle = word(
+			uuid,
+			"searchDescription",
+			search.searchScreenSubtitle ?? "",
+		);
+		if (subtitle !== "" || search.searchScreenSubtitle !== undefined)
+			search.searchScreenSubtitle = subtitle;
 		mod.caseSearchConfig = search;
 	}
 	return mod;
+}
+
+/** A generated message and a field label may read the same language-table
+ * entry. The last HQ Search row writes the installed copy for both. */
+function projectSearchWordingKeys(
+	doc: BlueprintDoc,
+	language: LanguageTag,
+	moduleUuid: Uuid,
+	list: CaseListConfig,
+	profileUuid?: Uuid,
+) {
+	const textByKey = new Map<string, string>();
+	const overridesByKey = new Map<string, string>();
+	const consumers: (() => void)[] = [];
+	const groups = new Map(
+		list.searchInputGroups?.map((group) => [group.uuid, group]),
+	);
+	const readKeys = new Set(list.searchInputs.map(searchInputRequestKey));
+	for (const group of list.searchInputGroups ?? [])
+		if (group.savedGroupKey !== undefined) readKeys.add(group.savedGroupKey);
+	const units = snapshotTranslationUnits(doc);
+	const readOverride = (key: string, id: TranslationUnitId) => {
+		const unit = units.get(id);
+		if (!unit?.generated || unit.generated.dormant) return;
+		const value = workerWording(doc, language, id, true, profileUuid);
+		if (value === undefined) overridesByKey.delete(key);
+		else overridesByKey.set(key, value);
+	};
+	const share = (
+		key: string,
+		text: string,
+		apply?: (value: string) => void,
+	) => {
+		textByKey.set(key, text);
+		if (apply)
+			consumers.push(() => {
+				const value = overridesByKey.get(key) ?? textByKey.get(key);
+				if (value !== undefined && value !== text) apply(value);
+			});
+	};
+	for (const row of searchRowsWire(list.searchInputs, list.searchInputGroups)) {
+		if (row.kind === "heading") {
+			const group = groups.get(row.group.uuid);
+			if (group === undefined) continue;
+			readOverride(
+				row.group.labelKey,
+				generatedWordingId(group.uuid, "searchGroupHeading"),
+			);
+			share(row.group.labelKey, group.label);
+			consumers.push(() => {
+				const value =
+					overridesByKey.get(row.group.key) ?? textByKey.get(row.group.key);
+				if (value !== undefined) group.label = value;
+			});
+			const hint = units.get(searchInputGroupHintUnitId(group.uuid));
+			const word =
+				hint && localizeTranslationUnit(doc, language, hint).effective;
+			share(
+				`${row.group.labelKey}.hint`,
+				typeof word === "string" ? word : (group.hint ?? ""),
+			);
+			continue;
+		}
+		const { input } = row;
+		const key = searchInputRequestKey(input);
+		readOverride(key, generatedWordingId(input.uuid, "promptLabel"));
+		share(key, input.label, (text) => {
+			input.label = text;
+		});
+		const hint = input.hint;
+		readOverride(`${key}.hint`, generatedWordingId(input.uuid, "promptHint"));
+		share(
+			`${key}.hint`,
+			hint ?? "",
+			hint === undefined
+				? undefined
+				: (text) => {
+						input.hint = text;
+					},
+		);
+		if (input.kind === "hidden") continue;
+		const required = input.required;
+		if (required) {
+			readOverride(
+				`${key}.required.text`,
+				generatedWordingId(input.uuid, "promptRequired"),
+			);
+			share(`${key}.required.text`, required.message ?? "", (text) => {
+				input.required = {
+					...(required.when && { when: required.when }),
+					...(text ? { message: text } : { noMessage: true }),
+				};
+			});
+		}
+		const validationKey = `${key}.validation.0.text`;
+		if (!readKeys.has(validationKey)) continue;
+		const validationId = generatedWordingId(input.uuid, "promptValidation");
+		readOverride(validationKey, validationId);
+		const validation = input.validation;
+		const validationText =
+			workerWording(doc, language, validationId, false, profileUuid) ??
+			validation?.message;
+		if (validationText !== undefined)
+			share(
+				validationKey,
+				validationText,
+				validation?.message === undefined
+					? undefined
+					: (text) => {
+							input.validation = { ...validation, message: text };
+						},
+			);
+	}
+	const checks = [...readKeys].some((key) => key.endsWith(".validation.0.text"))
+		? new Set(generatedSearchChecks(doc, moduleUuid).keys())
+		: undefined;
+	for (const key of searchHeadingWordingKeys(list, {
+		activeValidationCaptions: checks,
+	}).keys())
+		readOverride(
+			key,
+			generatedWordingId(moduleUuid, "searchGroupLookupWording", key),
+		);
+	for (const apply of consumers) apply();
 }
 
 /** The advanced menu's list item has an unfiltered datum. A manual form
@@ -164,6 +314,19 @@ export function workerListExcludedOwners(
 		: module?.caseSearchConfig?.excludedOwnerIds;
 }
 
+/** An advanced browse datum selects its declared type. Its independent
+ * remote Search keeps every configured result type. */
+export function workerListReadConfig(
+	config: CaseListConfig | undefined,
+	purpose: WorkerListPurpose | undefined,
+	searchResults: boolean,
+): CaseListConfig | undefined {
+	if (!purpose || searchResults || !config?.additionalCaseTypes?.length)
+		return config;
+	const { additionalCaseTypes: _remoteTypes, ...browse } = config;
+	return browse;
+}
+
 /** The list read validates its configuration against its owning module.
  * Carry its real physical datum's configuration on both sides of that
  * check, including filters that a standalone menu item does not apply. */
@@ -171,12 +334,20 @@ export function workerListDocument(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	purpose?: WorkerListPurpose,
+	searchResults = true,
 ): BlueprintDoc {
 	if (!purpose) return doc;
 	const module = workerListFor(doc.modules[moduleUuid], purpose);
-	return module
-		? { ...doc, modules: { ...doc.modules, [moduleUuid]: module } }
-		: doc;
+	if (!module) return doc;
+	const caseListConfig = workerListReadConfig(
+		module.caseListConfig,
+		purpose,
+		searchResults,
+	);
+	return {
+		...doc,
+		modules: { ...doc.modules, [moduleUuid]: { ...module, caseListConfig } },
+	};
 }
 
 /** The case and Search details can give one tab independent wording. */

@@ -128,6 +128,7 @@ final class Queries {
                 ((EditText)boxes(activity).get(key)).setText(supplied.getString(key));
             }
             ShadowLooper.idleMainLooper();
+            query.put("RemoteQuerySessionManager.getUserQueryValues", new JSONObject(manager.getUserQueryValues(false)));
         }
         query.put("prompts", shown);
         if (pickerText.length() != 0) query.put("pickerText", pickerText);
@@ -330,7 +331,27 @@ final class Queries {
                 android.view.ViewGroup boxes = (android.view.ViewGroup)view;
                 if (index <= boxes.getChildCount()) {
                     android.widget.CheckBox tick = (android.widget.CheckBox)boxes.getChildAt(index - 1);
-                    tick.performClick();
+                    if (answers.has("checkboxSequence")) {
+                        JSONArray sequence = answers.getJSONArray("checkboxSequence");
+                        JSONArray observed = new JSONArray();
+                        for (int i = 0; i < sequence.length(); i++) {
+                            android.widget.CheckBox selected = (android.widget.CheckBox)boxes.getChildAt(sequence.getInt(i));
+                            selected.performClick();
+                            ShadowLooper.idleMainLooper();
+                            JSONArray checked = new JSONArray();
+                            for (int j = 0; j < boxes.getChildCount(); j++) {
+                                android.widget.CheckBox option = (android.widget.CheckBox)boxes.getChildAt(j);
+                                if (option.isChecked()) checked.put(String.valueOf(option.getText()));
+                            }
+                            JSONObject state = new JSONObject();
+                            state.put("checked", checked);
+                            state.put("sent", params(manager.getRawQueryParams(false)));
+                            observed.put(state);
+                        }
+                        found.put("checkboxSequence", observed);
+                    } else {
+                        tick.performClick();
+                    }
                     given.put(box.getKey(), String.valueOf(tick.getText()));
                 } else {
                     given.put(box.getKey(), "no option " + index);

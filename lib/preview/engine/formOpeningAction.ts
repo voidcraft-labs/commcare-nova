@@ -3,7 +3,11 @@
 import { z } from "zod";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
+import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import { readSealedPreviewSelection } from "@/lib/case-store/postgres/previewCaseSelections";
 import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
+import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
+import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	hydratePersistedBlueprint,
@@ -11,12 +15,17 @@ import {
 } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
+	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
+	formLinkEntries,
 	menuOffersRecordType,
+	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
 import {
 	formCaseSelections,
+	menuEmittedAdvanced,
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
@@ -34,6 +43,11 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
 import { previewPlatformRules } from "../platform";
 import { workerListDocument } from "../workerModule";
+import {
+	androidCompanionListFrame,
+	androidCompanionListFrameTexts,
+} from "./androidCompanionProtocol";
+import { androidListLookupResult } from "./androidListLookup";
 import { loadCasesAction } from "./caseDataBinding";
 import { readCaseDatabaseSnapshot } from "./caseDataBindingHelpers";
 import type { ParentCaseSelection } from "./caseDataBindingTypes";
@@ -45,7 +59,7 @@ import {
 	entrySessionData,
 	entryWalksChoices,
 } from "./entrySessionData";
-import { appReadsPlaces } from "./expressionCaseReads";
+import { appReadsPlaces, appReadsWorkerGroups } from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
 	type FormOpeningAudience,
@@ -54,6 +68,7 @@ import {
 	restoreOpeningCases,
 	restoreOpeningLookup,
 	type SignedFormOpening,
+	sealedPreviewSelectionSchema,
 	signedOpeningSchema,
 } from "./formOpeningSnapshot";
 import { previewSessionValues } from "./identity";
@@ -81,9 +96,15 @@ import {
 } from "./webFormActivityOpening";
 import { workerLocationFixture, workerPlaceIds } from "./workerLocationFixture";
 
+const lookupChoiceSchema = z.strictObject({
+	moduleUuid: uuidSchema,
+	receipt: uuidSchema,
+});
+
 const manualChoiceSchema = z.strictObject({
 	selection: uuidSchema,
 	caseId: z.string().min(1),
+	androidLookup: lookupChoiceSchema.optional(),
 });
 
 const requestSchema = z.strictObject({
@@ -95,8 +116,11 @@ const requestSchema = z.strictObject({
 	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
 	persona: uuidSchema.optional(),
 	bound: z.array(z.string().min(1)).optional(),
+	recordSelection: sealedPreviewSelectionSchema.optional(),
+	firstMenuSupplier: uuidSchema.optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
+	androidLookup: z.array(lookupChoiceSchema).optional(),
 	previous: signedOpeningSchema.optional(),
 	restore: z.literal(true).optional(),
 	resumeInto: z.uuid().optional(),
@@ -226,7 +250,119 @@ async function readOpening(
 				? { run: args.run, entries: entryKeys }
 				: undefined;
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
-		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
+		let sealedRecords:
+			| readonly { caseId: string; caseType: string }[]
+			| undefined;
+		let sealedParents: ParentCaseSelection | null = null;
+		const destination = doc.modules[args.module];
+		const selectionSource =
+			args.recordSelection?.sourceModule ??
+			args.firstMenuSupplier ??
+			args.module;
+		if (args.recordSelection) {
+			const linked = args.recordSelection.linkedFrom;
+			const linkedForm = linked && doc.forms[linked.form];
+			const linkedModule = linked && moduleUuidOfForm(doc, linked.form);
+			const followsLink =
+				linked &&
+				linkedForm &&
+				linkedModule &&
+				CASE_LOADING_FORM_TYPES.has(linkedForm.type) &&
+				CASE_LOADING_FORM_TYPES.has(doc.forms[args.form].type) &&
+				caseSelectionCanFlowBetweenModules(
+					doc.modules[linkedModule],
+					destination,
+				) &&
+				formLinkEntries(linkedForm).some(({ link }) => {
+					if (link.datums !== undefined) return false;
+					const target = resolveFormLinkTarget(
+						doc,
+						linked.form,
+						link.target,
+						linkedModule,
+					);
+					return (
+						target?.type === "form" &&
+						target.moduleUuid === args.module &&
+						target.formUuid === args.form
+					);
+				});
+			const source = doc.modules[selectionSource];
+			const selection = source?.caseListConfig?.selection;
+			const shared =
+				args.firstMenuSupplier === selectionSource &&
+				firstMenuSuppliesForm(
+					doc,
+					args.module,
+					args.form,
+					selectionSource,
+					platformRules.poppedEntrySelections === "session",
+				);
+			const inherits =
+				destination.parentModuleUuid === selectionSource &&
+				source &&
+				!source.parentCaseModuleUuid &&
+				!destination.parentCaseModuleUuid &&
+				caseSelectionCanFlowBetweenModules(source, destination);
+			if (
+				!selection ||
+				(linked
+					? !followsLink
+					: selectionSource !== args.module && !shared && !inherits) ||
+				(args.firstMenuSupplier !== undefined && !shared) ||
+				!platformRules.severalCaseSelection ||
+				args.previous ||
+				args.bound ||
+				args.choice ||
+				args.boundedFlatClose ||
+				args.restore ||
+				args.resumeInto ||
+				doc.forms[args.form]?.caseSelections !== undefined
+			)
+				return reopen;
+			const db = await getCaseStoreDatabase();
+			const { id, revision } = args.recordSelection;
+			const sealed = await db.transaction().execute((tx) =>
+				readSealedPreviewSelection(
+					tx,
+					{
+						app: audience.app,
+						project: audience.project,
+						actor: audience.actor,
+						session: audience.session,
+						worker: audience.worker,
+						run: uuidSchema.parse(args.run),
+						module: selectionSource,
+						blueprintDigest: args.blueprintDigest,
+					},
+					id,
+					revision,
+					Math.min(selection.maximum, caseSelectionMaximum(destination)),
+					linked && {
+						...linked,
+						openingCarryScope: openingCarryScope(audience),
+					},
+				),
+			);
+			sealedRecords = sealed?.records;
+			sealedParents = sealed?.parents ?? null;
+			if (!sealedRecords?.length) return unavailable;
+		}
+
+		if (
+			args.firstMenuSupplier &&
+			(args.previous ||
+				(!args.bound?.length && !sealedRecords) ||
+				args.boundedFlatClose ||
+				(profile && !sealedRecords) ||
+				doc.forms[args.form]?.caseSelections !== undefined)
+		)
+			return reopen;
+		if (
+			!args.recordSelection &&
+			!previous?.recordSelection &&
+			(profile || args.boundedFlatClose || previous?.boundedFlatClose)
+		) {
 			if (
 				!profile ||
 				!platformRules.severalCaseSelection ||
@@ -353,6 +489,14 @@ async function readOpening(
 				}))
 			)
 				return prior.primaryCaseIds.length ? unavailable : reopen;
+			if (appReadsWorkerGroups(doc)) {
+				const held = prior.cases.workerGroups;
+				const current = new Set(
+					context.restoreScope.groups.map((group) => group.id),
+				);
+				if (!held || held.some((group) => !current.has(group.id)))
+					return reopen;
+			}
 			if (prior.cases.locations?.length) {
 				const currentPlaces = new Set(
 					await workerPlaceIds(args.app, context.blueprint, args.persona),
@@ -474,7 +618,12 @@ async function readOpening(
 				...(webActivityRestoreStartedAt !== undefined && {
 					webActivityRestoreStartedAt,
 				}),
-				cases: openingCaseData(cases),
+				cases: openingCaseData({
+					...cases,
+					...(appReadsWorkerGroups(doc) && {
+						workerGroups: context.restoreScope.groups,
+					}),
+				}),
 				...(aliasLinks && { aliasLinks }),
 				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
 				...(receiptRange && { submittedReceiptRange: receiptRange }),
@@ -529,9 +678,14 @@ async function readOpening(
 			if (
 				carried.length &&
 				parentCase &&
-				(parentCase.caseIds.some(
-					(id) => restoredTypeOf(id) !== parentCase.caseType,
-				) ||
+				(parentCase.caseIds.some((id) => {
+					const type = restoredTypeOf(id);
+					return (
+						type === undefined ||
+						(type !== parentCase.caseType &&
+							!parentCase.additionalCaseTypes?.includes(type))
+					);
+				}) ||
 					carried.some(
 						(id) =>
 							!snapshot.indices.some(
@@ -571,17 +725,27 @@ async function readOpening(
 			return result.kind === "rows" && result.rows.length === toChoose.length;
 		}
 		const owner = doc.forms[args.form];
-		const bound = args.bound ?? prior.primaryCaseIds;
+		const bound =
+			sealedRecords?.map(({ caseId }) => caseId) ??
+			args.bound ??
+			prior.primaryCaseIds;
 		const parentChoices: Readonly<Record<string, readonly string[]>> =
 			args.parentChoices ?? prior.parentChoices ?? {};
 		const chain: Uuid[] = [];
-		const seen = new Set<Uuid>([args.module]);
-		let parent = doc.modules[args.module]?.parentCaseModuleUuid;
+		const selectingMenu =
+			args.recordSelection?.sourceModule ??
+			prior.recordSelection?.sourceModule ??
+			args.firstMenuSupplier ??
+			prior.firstMenuSupplier ??
+			args.module;
+		const seen = new Set<Uuid>([selectingMenu]);
+		let parent = doc.modules[selectingMenu]?.parentCaseModuleUuid;
 		while (parent && !seen.has(parent)) {
 			seen.add(parent);
 			chain.unshift(parent);
 			parent = doc.modules[parent]?.parentCaseModuleUuid;
 		}
+		const advancedEntry = menuEmittedAdvanced(doc, args.module);
 		for (const menu of chain) {
 			const ids = parentChoices[menu];
 			if (!ids?.length) continue;
@@ -590,7 +754,10 @@ async function readOpening(
 			const under = ancestor
 				? parentCaseConstraint(doc, menu, menuSelections[ancestor])
 				: undefined;
-			if (!type || (!args.previous && !(await available(menu, ids, under))))
+			if (
+				!type ||
+				(!args.previous && !(await available(menu, ids, under, advancedEntry)))
+			)
 				return reopen;
 			menuSelections[menu] = {
 				caseType: type,
@@ -608,21 +775,122 @@ async function readOpening(
 			return reopen;
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
-			const parent = doc.modules[args.module].parentCaseModuleUuid;
+			if (
+				args.firstMenuSupplier &&
+				(!isCaseForm ||
+					!firstMenuSuppliesForm(
+						doc,
+						args.module,
+						args.form,
+						args.firstMenuSupplier,
+						platformRules.poppedEntrySelections === "session",
+					))
+			)
+				return unavailable;
+			const parent = doc.modules[selectingMenu].parentCaseModuleUuid;
 			const under = parent
-				? parentCaseConstraint(doc, args.module, menuSelections[parent])
+				? parentCaseConstraint(doc, selectingMenu, menuSelections[parent])
 				: undefined;
 			// A form whose datum opens its single match automatically walks its
 			// menu's choices here instead; each one is checked as it is reached.
 			const walks = bound.length === 0 && entryWalksChoices(doc, args.form);
 			if (
+				sealedRecords &&
+				canonicalJsonDigest(sealedParents) !==
+					canonicalJsonDigest(under ?? null)
+			)
+				return unavailable;
+			if (
 				(!walks && isCaseForm !== bound.length > 0) ||
 				(isCaseForm && parent && !under)
 			)
 				return reopen;
-			if (!(await available(args.module, bound, under, false, undefined, true)))
+			if (
+				sealedRecords
+					? sealedRecords.some(
+							({ caseId, caseType }) =>
+								rows.get(caseId)?.case_type !== caseType ||
+								!menuOffersRecordType(doc.modules[selectingMenu], caseType),
+						)
+					: !(await available(
+							selectingMenu,
+							bound,
+							under,
+							advancedEntry,
+							undefined,
+							true,
+						))
+			)
 				return unavailable;
 		} else if (args.bound) return reopen;
+		const lookupCounts = [...(prior.caseListLookupCounts ?? [])];
+		const runId = uuidSchema.parse(args.run);
+		const observeLookup = async (
+			receipt: z.infer<typeof lookupChoiceSchema>,
+			chosen: Readonly<Record<string, string>>,
+		) => {
+			const lookup =
+				doc.modules[receipt.moduleUuid]?.caseListConfig?.deviceLookup;
+			if (!lookup || context.device.platform !== "android") return false;
+			const frame = await androidCompanionListFrame(
+				...androidCompanionListFrameTexts(
+					receipt.moduleUuid,
+					context.identity.personaUuid,
+					chosen,
+					lookup,
+				),
+			);
+			const returned = await readAndroidPreviewCallout(
+				{
+					appId: args.app,
+					projectId: audience.project,
+					actorId: audience.actor,
+					sessionId: audience.session,
+					previewRun: runId,
+					frame,
+				},
+				receipt.receipt,
+				receipt.moduleUuid,
+			);
+			if (returned.kind !== "ready" || returned.result.kind !== "case-list")
+				return false;
+			const result = androidListLookupResult(
+				{
+					...returned.result,
+					extras: new Map(returned.result.extras),
+				},
+				lookup.responses,
+			);
+			if (result.kind !== "matches") return false;
+			lookupCounts.push(result.values.size);
+			return true;
+		};
+		if (args.androidLookup?.length) {
+			if (args.previous) return unavailable;
+			const listOrder = [
+				...chain.filter((menu) => parentChoices[menu]?.length),
+				...(bound.length > 0 ? [selectingMenu] : []),
+			];
+			const receipts = new Map(
+				args.androidLookup.map((receipt) => [receipt.moduleUuid, receipt]),
+			);
+			if (
+				receipts.size !== args.androidLookup.length ||
+				[...receipts.keys()].some((menu) => !listOrder.includes(menu))
+			)
+				return unavailable;
+			for (const menu of listOrder) {
+				const receipt = receipts.get(menu);
+				if (!receipt) continue;
+				const earlier = caseListStepSession(doc, menu, {
+					menuSelections,
+					caseDatabase: snapshot,
+					session,
+				});
+				if (!(await observeLookup(receipt, earlier.chosenCaseIds)))
+					return unavailable;
+			}
+		}
 		const resolve = (choices: FormOpeningProjection["choices"]) =>
 			entrySessionData(doc, args.form, {
 				appId: args.app,
@@ -635,6 +903,7 @@ async function readOpening(
 					caseName: rows.get(caseId)?.case_name ?? "",
 				})),
 				menuSelections,
+				caseListLookupCounts: lookupCounts,
 				heldEntryValues: prior.resolvedEntries,
 				entryChoices: choices.map((choice) => ({
 					selectionUuid: choice.selection,
@@ -644,7 +913,7 @@ async function readOpening(
 			});
 		let choices = prior.choices;
 		let reached = resolve(choices);
-		const carried = new Map(
+		const carried = new Map<Uuid, z.infer<typeof manualChoiceSchema>>(
 			(args.carried ?? prior.carried ?? []).map((choice) => [
 				choice.selection,
 				choice,
@@ -688,7 +957,16 @@ async function readOpening(
 				))
 			)
 				return reopen;
-			choices = [...choices, choice];
+			if (
+				choice.androidLookup &&
+				(choice.androidLookup.moduleUuid !== next.moduleUuid ||
+					!(await observeLookup(choice.androidLookup, next.chosenCaseIds)))
+			)
+				return unavailable;
+			choices = [
+				...choices,
+				{ selection: choice.selection, caseId: choice.caseId },
+			];
 			carried.delete(choice.selection);
 			manual = undefined;
 			prior = {
@@ -730,6 +1008,10 @@ async function readOpening(
 		const activity = actions?.activity;
 		const projection: FormOpeningProjection = {
 			...prior,
+			...(args.recordSelection && { recordSelection: args.recordSelection }),
+			...(args.firstMenuSupplier && {
+				firstMenuSupplier: args.firstMenuSupplier,
+			}),
 			choices,
 			carried: [...carried.values()],
 			...(Object.keys(parentChoices).length && { parentChoices }),
@@ -742,6 +1024,7 @@ async function readOpening(
 			// The session keeps its records without a prototype; a Server
 			// Action answers only with plain objects, so each is copied into one.
 			sessionData: { ...reached.data },
+			...(lookupCounts.length && { caseListLookupCounts: lookupCounts }),
 			datums: { ...reached.datumsByRef },
 			resolvedEntries: { ...reached.resolvedEntryValues },
 			complete: !reached.nextSelection,

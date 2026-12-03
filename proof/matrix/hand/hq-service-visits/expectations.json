@@ -1,0 +1,124 @@
+[
+	{
+		"id": "case-names-checked:before",
+		"entry": "forms-and-case-writes/open-case-name-update-question-path",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id_new_visit_0": "new-visit"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/visit_name",
+					"value": "   "
+				}
+			],
+			"expressions": ["/data/visit_name"]
+		},
+		"expect": [
+			{
+				"pointer": "/answers/0/result",
+				"value": "ok"
+			}
+		],
+		"exports": ["A"]
+	},
+	{
+		"id": "case-names-checked:after",
+		"entry": "forms-and-case-writes/open-case-name-update-question-path",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id_new_visit_0": "new-visit"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/visit_name",
+					"value": "   "
+				}
+			],
+			"expressions": ["/data/visit_name"]
+		},
+		"expect": [
+			{
+				"pointer": "/answers/0/result",
+				"value": "constraint"
+			}
+		],
+		"exports": ["B", "local"]
+	},
+	{
+		"id": "stored-site",
+		"entry": "questions/itemset-label-value-refs-to-lookup-fields",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id_new_visit_0": "new-visit"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/site",
+					"value": "2"
+				}
+			],
+			"expressions": ["/data/site"]
+		},
+		"expect": [
+			{
+				"pointer": "/values/0/value",
+				"value": "south"
+			}
+		]
+	},
+	{
+		"id": "stored-service",
+		"entry": "questions/queried-worker-choice-rows",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id_new_visit_0": "new-visit"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/site",
+					"value": "2"
+				},
+				{
+					"path": "/data/service",
+					"value": "1"
+				}
+			],
+			"expressions": ["/data/service"]
+		},
+		"expect": [
+			{
+				"pointer": "/values/0/value",
+				"value": "reach"
+			}
+		]
+	}
+]

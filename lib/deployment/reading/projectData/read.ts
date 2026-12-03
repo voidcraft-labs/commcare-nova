@@ -7,10 +7,12 @@ import "server-only";
  * decision is `index.ts`'s; this file only reads.
  */
 
+import { sql } from "kysely";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { readHqSourceFlag } from "@/lib/commcare/client";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { HQ_LOOKUP_INLINE_READ_MAX_ROWS } from "@/lib/commcare/hq/bounds";
 import { classifyHqFailure, type HqFailure } from "@/lib/commcare/hq/failure";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { readHqPlaceInventory } from "@/lib/commcare/hq/locationInventory";
@@ -53,6 +55,7 @@ import { Pieces } from "../pieces";
 import {
 	assembleReadingProjectData,
 	type ReadingPlacesRead,
+	type ReadingProjectAnswers,
 	type ReadingProjectData,
 	rowsToMeasure,
 } from "./index";
@@ -71,6 +74,7 @@ export interface ReadingProjectSide {
 		readonly projectRevision: LookupRevision;
 		readonly definitions: readonly LookupTableDefinition[];
 		readonly rowsByTable: Readonly<Record<string, readonly LookupFixtureRow[]>>;
+		readonly managedDigests?: ReadingProjectAnswers["managedDigests"];
 	}>;
 	/** The apps that reference each table, by table id. */
 	readonly referencingApps: (
@@ -142,6 +146,35 @@ export function postgresProjectSide(input: {
 						wanted.has(definition.tag),
 					);
 					const tableIds = definitions.map((definition) => definition.id);
+					const managedIds = definitions
+						.filter((t) => t.hq?.managedBy === "commcare-hq")
+						.map((t) => t.id);
+					const managed = managedIds.length
+						? await tx
+								.selectFrom("lookup_tables")
+								.select([
+									"id",
+									// Read only the bounded inline inventory. Row contents have a
+									// separate digest, but retain source IDs and ranks independently.
+									"row_count as rowCount",
+									sql<[string | null, number | null][] | null>`CASE WHEN
+										active_generation_id IS NULL AND row_count <= ${HQ_LOOKUP_INLINE_READ_MAX_ROWS}
+										THEN (
+											SELECT COALESCE(jsonb_agg(jsonb_build_array(r.hq_row_id, r.hq_sort_key)
+												ORDER BY r.order_key, r.id), '[]'::jsonb)
+											FROM lookup_rows r
+											WHERE r.project_id = lookup_tables.project_id AND r.table_id = lookup_tables.id
+										)
+									END`.as("rowIdentities"),
+									sql<string | null>`hq_canonical->>'digest'`.as("digest"),
+									sql<string | null>`hq_canonical->>'definitionDigest'`.as(
+										"definitionDigest",
+									),
+								])
+								.where("project_id", "=", projectId)
+								.where("id", "in", managedIds)
+								.execute()
+						: [];
 					const fixture = await readLookupFixtureDataInTransaction(
 						tx,
 						projectId,
@@ -152,6 +185,9 @@ export function postgresProjectSide(input: {
 						projectId,
 						projectRevision: all.projectRevision,
 						definitions,
+						managedDigests: recordFromEntries(
+							managed.map(({ id, ...digests }) => [id, digests]),
+						),
 						rowsByTable: recordFromEntries(fixture.rowsByTable),
 					};
 				});
@@ -581,6 +617,7 @@ export async function readReadingProjectData(input: {
 					projectId: projectTables.projectId,
 					projectRevision: projectTables.projectRevision,
 					definitions: projectTables.definitions,
+					managedDigests: projectTables.managedDigests,
 					rowsByTable: projectTables.rowsByTable,
 					apps,
 					siblings,

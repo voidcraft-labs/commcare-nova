@@ -4,6 +4,7 @@ import {
 	caseChoiceValueTokens,
 	normalizeCaseScalarTextValue,
 } from "@/lib/domain/caseScalarText";
+import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
 import { CaptureSubmissionRejectedError } from "../errors";
 import {
@@ -11,6 +12,14 @@ import {
 	FLAT_CLOSE_SELECTED_RECORDS,
 	FlatClosePayloadTooLargeError,
 } from "../flatCloseBudget";
+import type { AndroidCalloutRecordKey } from "../store";
+import {
+	materializePreviewSelection,
+	type PreviewSelectionAudience,
+	type PreviewSelectionDraft,
+	readSealedPreviewSelection,
+	snapshotPreviewSelection,
+} from "./previewCaseSelections";
 import { searchSupportingIds } from "./searchSupportingIds";
 // lib/case-store/postgres/store.ts
 //
@@ -67,6 +76,11 @@ import {
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
+import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
+import {
+	acceptsRetainedCaseText,
+	NUMERIC_DATA_TYPES,
+} from "@/lib/domain/casePropertyTypes";
 import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
 import {
 	compilerBugMessage,
@@ -92,6 +106,7 @@ import {
 	ParkedValueNotFoundError,
 	requireClaimCaseIds,
 	SchemaNotSyncedError,
+	TileGroupingAmbiguityError,
 } from "../errors";
 import { resolveNativeSearchCriteria } from "../nativeSearchCriteria";
 import {
@@ -138,6 +153,7 @@ import type {
 	CaseStore,
 	CaseUpdate,
 	CaseUpdateArgs,
+	ClaimCasesArgs,
 	ConversionImpact,
 	CountArgs,
 	DeviceCaseDatabase,
@@ -152,13 +168,15 @@ import type {
 	ResetSampleDataArgs,
 	RestoreScope,
 	SchemaChangeKind,
-	SearchClaimSelection,
 	SearchResultInstance,
 	SearchResultsPage,
 	SelectedParentCases,
 	SortKey,
 } from "../store";
-import { CasePropertyRenameStorageConflictError } from "../store";
+import {
+	ANDROID_CALLOUT_STRENGTH,
+	CasePropertyRenameStorageConflictError,
+} from "../store";
 import type {
 	ApplySubmissionArgs,
 	SubmissionEnvelopeResult,
@@ -178,6 +196,7 @@ import {
 	type DeviceOwner,
 	executeSubmissionEnvelope,
 	type LinkedPropertyWrite,
+	openingLinkedRoute,
 	prepareSubmissionEnvelope,
 	type ReceivedCaseDevicePatch,
 	type SubmissionEnvelopeHost,
@@ -187,6 +206,7 @@ import {
 	completeSubmissionReceipt,
 	prepareSubmissionReceipt,
 } from "./submissionReceipt";
+import { tileConnectionRows } from "./tileConnectionTest";
 import { ajvErrorToCaseFailure } from "./validationFailure";
 
 /**
@@ -206,6 +226,8 @@ import { ajvErrorToCaseFailure } from "./validationFailure";
  * type that exposes no such method.
  */
 export interface PostgresCaseStoreArgs {
+	/** Only set after the caller verifies all relations in a private App Test clone. */
+	appTestNamespace?: true;
 	readSearchConfiguration?: (
 		tx: Transaction<Database>,
 		scope: { appId: string; projectId: string },
@@ -270,6 +292,7 @@ interface ValidatorCacheEntry {
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
+	lexicallyRetainedProperties: ReadonlySet<string>;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -477,6 +500,8 @@ function automationDateCriterionClause(criterion: {
  * has to remember.
  */
 const GROUP_KEY_ALIAS = "__nova_group_key";
+const GROUP_CONNECTIONS_ALIAS = "__nova_group_connections";
+const GROUP_AMBIGUITY_ALIAS = "__nova_group_ambiguity";
 
 /**
  * The index of the first of `values` that `deviceText` holds as a token, as
@@ -597,6 +622,8 @@ const TOTAL_ROWS_ALIAS = "__nova_total_rows";
 const HELD_ON_DEVICE_ALIAS = "__nova_held_on_device";
 const GROUPED_ROW_ALIASES = [
 	GROUP_KEY_ALIAS,
+	GROUP_CONNECTIONS_ALIAS,
+	GROUP_AMBIGUITY_ALIAS,
 	ROW_ORDINAL_ALIAS,
 	GROUP_FIRST_ALIAS,
 	GROUP_ORDINAL_ALIAS,
@@ -637,6 +664,7 @@ export class PostgresCaseStore implements CaseStore {
 	 */
 	private readonly ownerId: string | null;
 	private readonly db: Kysely<Database>;
+	private readonly appTestNamespace: boolean;
 	private readonly ajv: Ajv2020;
 	private readonly validatorCache: Map<string, ValidatorCacheEntry>;
 	private readonly sampleGenerator: SampleCaseGenerator;
@@ -656,6 +684,7 @@ export class PostgresCaseStore implements CaseStore {
 		this.actorUserId = args.actorUserId;
 		this.ownerId = args.ownerId;
 		this.db = args.db;
+		this.appTestNamespace = args.appTestNamespace === true;
 		this.ajv = createCasePropertyValidator();
 		this.validatorCache = new Map();
 		this.sampleGenerator = args.sampleGenerator;
@@ -855,7 +884,6 @@ export class PostgresCaseStore implements CaseStore {
 		if (parentCases === undefined) return undefined;
 		if (
 			parentCases.caseType.trim().length === 0 ||
-			parentCases.caseIds.length > 100 ||
 			parentCases.caseIds.some((caseId) => caseId.trim().length === 0) ||
 			new Set(parentCases.caseIds).size !== parentCases.caseIds.length ||
 			(parentCases.index !== undefined && parentCases.index.trim().length === 0)
@@ -864,18 +892,15 @@ export class PostgresCaseStore implements CaseStore {
 				compilerBugMessage({
 					where: "case-store.PostgresCaseStore.selectedParentCasesPredicate",
 					invariant:
-						"a selected-parent constraint had a blank type, id or index identifier, a duplicate id, or more than 100 cases",
+						"a selected-parent constraint had a blank type, id or index identifier, or a duplicate id",
 					detail:
-						"Running parent selection is an ordered unique set with a hard 100-case ceiling. Validate the plain-JSON selection at the request boundary before using it as a case-store constraint.",
+						"Validate the running menu’s ordered unique parent selection before using it as a case-store constraint.",
 				}),
 			);
 		}
 		if (parentCases.caseIds.length === 0) return sql<boolean>`false`;
 
 		const projectId = this.requireProjectId();
-		const parentIds = sql.join(
-			parentCases.caseIds.map((caseId) => sql`${caseId}`),
-		);
 		const linkingIndex =
 			parentCases.index === undefined
 				? sql`selected_parent_index.relationship <> 'extension'`
@@ -887,13 +912,13 @@ export class PostgresCaseStore implements CaseStore {
 				where selected_parent_case.app_id = ${appId}
 					and selected_parent_case.project_id = ${projectId}
 					and ${caseTypeAt("selected_parent_case", "casedb")} = any(${[parentCases.caseType, ...(parentCases.additionalCaseTypes ?? [])]}::text[])
-					and selected_parent_case.case_id in (${parentIds})
+					and selected_parent_case.case_id = any(${parentCases.caseIds}::text[])
 			) = ${parentCases.caseIds.length}
 			and exists (
 				select 1
 				from case_indices as selected_parent_index
 				where selected_parent_index.case_id = c.case_id
-					and selected_parent_index.ancestor_id in (${parentIds})
+					and selected_parent_index.ancestor_id = any(${parentCases.caseIds}::text[])
 					and selected_parent_index.depth = 1
 					and ${linkingIndex}
 			)
@@ -975,13 +1000,14 @@ export class PostgresCaseStore implements CaseStore {
 		// Calculated columns and sort keys read the row as the columns'
 		// reading holds it; under an effective Search that is the results
 		// instance, not the query that chose the rows.
-		if (resultIds !== undefined) {
-			// Relations in an inline detail read only the server rows delivered to the device.
-			ctx.restrictToRestoreScope = <QB>(qb: QB, alias: string): QB =>
+		const onlyDeliveredCases =
+			(ids: readonly string[]) =>
+			<QB>(qb: QB, alias: string): QB =>
 				(qb as { where(condition: ReturnType<typeof sql<boolean>>): QB }).where(
-					sql<boolean>`${sql.ref(`${alias}.case_id`)} = any(${resultIds}::text[])`,
+					sql<boolean>`${sql.ref(`${alias}.case_id`)} = any(${ids}::text[])`,
 				);
-		}
+		if (resultIds !== undefined)
+			ctx.restrictToRestoreScope = onlyDeliveredCases(resultIds);
 		const deviceGroups = (args.restoreScope ?? args.searchPopulation?.heldBy)
 			?.groups;
 		const exprCtx: ExpressionCompileContext = {
@@ -1139,10 +1165,21 @@ export class PostgresCaseStore implements CaseStore {
 		// Project each calculated column under its prefixed alias, and each
 		// value read off another case as the text a device holds for it.
 		for (const column of calculated) {
+			const columnContext =
+				!("resultSearchAnswers" in column) ||
+				column.resultSearchAnswers === undefined
+					? exprCtx
+					: {
+							...exprCtx,
+							bindings: {
+								...exprCtx.bindings,
+								searchInputs: column.resultSearchAnswers,
+							},
+						};
 			const expr =
 				"deviceText" in column
-					? compileDeviceTextExpression(column.expression, exprCtx)
-					: compileExpression(column.expression, exprCtx);
+					? compileDeviceTextExpression(column.expression, columnContext)
+					: compileExpression(column.expression, columnContext);
 			qb = qb.select(expr.as(aliasFor(column.uuid)));
 		}
 		for (const [id, key] of distances) {
@@ -1188,7 +1225,7 @@ export class PostgresCaseStore implements CaseStore {
 			uuid: c.uuid,
 		}));
 
-		return { qb, ctx, exprCtx, calcAliases };
+		return { qb, ctx, exprCtx, calcAliases, heldBy };
 	}
 
 	private async deviceCaseReadDb(db: Kysely<Database>, args: QueryArgs) {
@@ -1357,15 +1394,18 @@ export class PostgresCaseStore implements CaseStore {
 	 * predicate and transport page must see that very same set of hits. */
 	async querySearchResults(
 		args: QueryArgs,
-		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
-		capture?: true | "offered-primary-ids",
+		grouping?: Pick<
+			GroupedQueryArgs,
+			"indexIdentifier" | "indexGroupKey" | "indexTest" | "indexPredicates"
+		>,
+		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage> {
 		return this.withCaseSelect(args, async (built, tx, response) => {
 			if (response === undefined)
 				throw new Error("A search result page requires a completed request.");
 			const primaryCount = response.primary.length;
 			const instance =
-				capture === true
+				capture === true || capture === "instance-and-offered-primary-ids"
 					? await this.readSearchInstanceByIds(
 							response.tx,
 							args.appId,
@@ -1374,7 +1414,8 @@ export class PostgresCaseStore implements CaseStore {
 						)
 					: undefined;
 			const primary =
-				capture === "offered-primary-ids"
+				capture === "offered-primary-ids" ||
+				capture === "instance-and-offered-primary-ids"
 					? new Set(response.primary)
 					: undefined;
 			const receiptData = (rows: readonly CaseRowWithCalculated[]) => ({
@@ -1497,6 +1538,169 @@ export class PostgresCaseStore implements CaseStore {
 		return this.withCaseSelect(args, (built) => this.readCasePage(args, built));
 	}
 
+	/** Core matches the returned keys after loading the eligible list and
+	 * orders its rows by key, keeping each key's original inner list order. */
+	async queryAndroidCalloutMatches(
+		args: QueryArgs,
+		recordKey: AndroidCalloutRecordKey | undefined,
+		values: ReadonlyMap<string, string>,
+	) {
+		if (values.size === 0 || recordKey === undefined)
+			return { rows: [], totalCount: 0, offset: 0 };
+		return this.dataTransaction(
+			async (tx) =>
+				this.withCaseSelect(
+					args,
+					async (built) => {
+						const key =
+							recordKey.kind === "record-id"
+								? sql<string>`${recordKey.prefix ?? ""}::text || c.case_id || ${recordKey.suffix ?? ""}::text`
+								: compileDeviceTextExpression(
+										recordKey.expression,
+										built.exprCtx,
+									);
+						const keys = [...values.keys()];
+						const ordinal = sql`array_position(${keys}::text[], ${key})`;
+						const retained = built.qb.where(
+							sql<boolean>`${key} = any(${keys}::text[])`,
+						);
+						const counted = await retained
+							.clearSelect()
+							.clearOrderBy()
+							.select((eb) => eb.fn.countAll<string>().as("total"))
+							.executeTakeFirst();
+						const totalCount = Number(counted?.total ?? 0);
+						if (!totalCount) return { rows: [], totalCount, offset: 0 };
+						const offset =
+							args.limit === undefined
+								? (args.offset ?? 0)
+								: Math.min(
+										args.offset ?? 0,
+										Math.floor((totalCount - 1) / args.limit) * args.limit,
+									);
+						const alias = "__nova_calc__android_callout_strength";
+						const strengths = JSON.stringify(Object.fromEntries(values));
+						const rows = await this.readCasePage(
+							{ ...args, offset },
+							{
+								...built,
+								qb: retained
+									.clearOrderBy()
+									.orderBy(ordinal)
+									.select(
+										sql<string>`${strengths}::jsonb ->> (${key})`.as(alias),
+									),
+								calcAliases: [
+									...built.calcAliases,
+									{ alias, uuid: ANDROID_CALLOUT_STRENGTH },
+								],
+							},
+						);
+						return { rows, totalCount, offset };
+					},
+					tx,
+				),
+			true,
+		);
+	}
+
+	async createPreviewSelection(
+		query: QueryArgs,
+		audience: PreviewSelectionAudience,
+		maximum: number,
+		selectAll: boolean,
+		snapshotOf?: PreviewSelectionDraft,
+	) {
+		if (
+			query.appId !== audience.app ||
+			audience.project !== this.requireProjectId() ||
+			audience.worker !== this.ownerId ||
+			audience.actor !== this.actorUserId ||
+			!Number.isInteger(maximum) ||
+			maximum < 1 ||
+			maximum > 2147483647 ||
+			(query.restoreScope === undefined &&
+				query.searchPopulation === undefined) ||
+			query.caseIds !== undefined
+		)
+			throw new Error("The selection needs the current worker’s case list.");
+		const read = () =>
+			this.dataTransaction(async (tx) => {
+				if (!snapshotOf)
+					await sql`SELECT public.nova_reclaim_expired_case_selections()`.execute(
+						tx,
+					);
+				return this.withCaseSelect(
+					query,
+					({ qb, exprCtx, heldBy }, _db, search) => {
+						const authoredOrder = (query.sort ?? []).flatMap((key) =>
+							compileSortKey(key, exprCtx, query.caseType).map(
+								(part) =>
+									sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`,
+							),
+						);
+						const order =
+							query.datumOrder && search
+								? [sql`array_position(${search.primary}::text[], c.case_id)`]
+								: [...authoredOrder, sql`c.opened_on ASC`, sql`c.case_id ASC`];
+						const eligible = qb
+							.clearSelect()
+							.clearOrderBy()
+							.select([
+								"c.case_id",
+								"c.case_type",
+								"c.case_name",
+								sql<
+									boolean | null
+								>`${heldBy?.holds("c") ?? sql`NULL::boolean`}`.as(
+									"held_on_device",
+								),
+							]);
+						if (snapshotOf)
+							return snapshotPreviewSelection(
+								tx,
+								audience,
+								snapshotOf,
+								sql`${eligible}`,
+							);
+						return materializePreviewSelection(
+							tx,
+							audience,
+							sql`${eligible.select(
+								sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as(
+									"ordinal",
+								),
+							)}`,
+							maximum,
+							selectAll,
+							query.parentCases,
+						);
+					},
+					tx,
+				);
+			}, true);
+		try {
+			return await read();
+		} catch (error) {
+			if (
+				!snapshotOf ||
+				this.db.isTransaction ||
+				typeof error !== "object" ||
+				error === null ||
+				!("code" in error) ||
+				(error.code !== "40001" &&
+					(error.code !== "23505" ||
+						!("constraint" in error) ||
+						error.constraint !==
+							"preview_case_selections_one_snapshot_per_edit"))
+			)
+				throw error;
+			// A concurrent Continue can create the same snapshot after this
+			// transaction's view was taken. Re-read the draft and live list.
+			return read();
+		}
+	}
+
 	async queryAutomaticSelection(
 		args: QueryArgs,
 		maximum: number,
@@ -1506,7 +1710,9 @@ export class PostgresCaseStore implements CaseStore {
 		// limit, the page size and the number of effects a submission can write.
 		const maxAutomaticSelectionRows = boundedFlatClose
 			? FLAT_CLOSE_SELECTED_RECORDS
-			: 100;
+			: this.appTestNamespace
+				? APP_TEST_RECORD_LIMIT
+				: 100;
 		if (
 			!Number.isInteger(maximum) ||
 			maximum < 1 ||
@@ -2090,7 +2296,7 @@ export class PostgresCaseStore implements CaseStore {
 							),
 						)
 						.orderBy("ci.case_id", "asc")
-						.orderBy("ci.identifier", "asc")
+						.orderBy(sql`ci.identifier collate "C"`, "asc")
 						.orderBy("ci.ancestor_id", "asc");
 		const indices = !indicesQuery
 			? []
@@ -2190,7 +2396,7 @@ export class PostgresCaseStore implements CaseStore {
 			.where("ci.depth", "=", 1)
 			.where(sql<boolean>`ci.case_id = ANY(${sql.val(sourceIds)}::text[])`)
 			.orderBy("ci.case_id", "asc")
-			.orderBy("ci.identifier", "asc")
+			.orderBy(sql`ci.identifier collate "C"`, "asc")
 			.orderBy("ci.ancestor_id", "asc")
 			.execute();
 	}
@@ -2341,26 +2547,26 @@ export class PostgresCaseStore implements CaseStore {
 		}: ReturnType<PostgresCaseStore["buildCaseSelect"]>,
 		db: Kysely<Database>,
 	): Promise<GroupedQueryResult> {
-		// The group key, as the device computes it. `string(./index/<id>)`
-		// takes the FIRST node of a node-set, and Nova's writers keep one
-		// target per `(case_id, identifier)` — `submissionEnvelope.ts`
-		// deletes by that exact pair before inserting, and the parent-edge
-		// re-derivation does the same — so the ordering here is
-		// determinism insurance rather than a real fan-out. It is spelled
-		// out anyway, for the same reason `automationRelationIndexFilter`
-		// spells out its own tie-break: a storage-order-dependent answer
-		// is one that changes under VACUUM.
-		//
-		// `coalesce(…, '')` is not a null-safety flourish. It IS the
-		// empty-key contract: a case with no such index evaluates to the
-		// empty string on device and clusters with every other such case
-		// into one group.
+		// Two selected edges are enough to detect Core's cardinality error;
+		// zero edges give the empty key used by the device.
 		const indexGroupKey = sql.ref(
 			args.indexGroupKey === "case-type"
 				? "grouping_index.target_case_type"
-				: "grouping_index.ancestor_id",
+				: args.indexGroupKey === "relationship"
+					? "grouping_index.relationship"
+					: "grouping_index.ancestor_id",
 		);
-		const groupKey = sql<string>`coalesce((select ${indexGroupKey} from case_indices as grouping_index where grouping_index.case_id = c.case_id and grouping_index.identifier = ${args.indexIdentifier} and grouping_index.depth = 1 order by grouping_index.ancestor_id limit 1), '')`;
+		const connections = tileConnectionRows(
+			args.indexIdentifier,
+			args.indexPredicates,
+			args.indexTest,
+		);
+		const selectedKeys = sql<
+			string[]
+		>`array(select ${indexGroupKey} from (${connections}) as grouping_index limit 2)`;
+		const keyArray = sql.ref(GROUP_CONNECTIONS_ALIAS);
+		const groupKey = sql<string>`coalesce(${keyArray}[1], '')`;
+		const ambiguous = sql<boolean>`cardinality(${keyArray}) > 1`;
 
 		// The user's sort, as a window ORDER BY. `row_number()` is
 		// evaluated after WHERE, so this ordinal is the position the row
@@ -2380,8 +2586,8 @@ export class PostgresCaseStore implements CaseStore {
 					);
 		const rowOrdinal = sql<number>`row_number() over (order by ${sql.join(orderBy, sql`, `)})`;
 
-		const matched = base
-			.select(groupKey.as(GROUP_KEY_ALIAS))
+		const selected = base
+			.select(selectedKeys.as(GROUP_CONNECTIONS_ALIAS))
 			.select(rowOrdinal.as(ROW_ORDINAL_ALIAS));
 
 		// One statement, four window levels:
@@ -2397,7 +2603,8 @@ export class PostgresCaseStore implements CaseStore {
 		// `max(group ordinal)` is the group count precisely because the
 		// rank is dense; Postgres has no `count(distinct …) over ()`.
 		const paged = await sql<Record<string, unknown>>`
-	with matched as (${matched}),
+	with selected as (${selected}),
+	matched as (select *, ${groupKey} as ${sql.ref(GROUP_KEY_ALIAS)} from selected),
 	clustered as (
 		select *, min(${sql.ref(ROW_ORDINAL_ALIAS)}) over (partition by ${sql.ref(GROUP_KEY_ALIAS)}) as ${sql.ref(GROUP_FIRST_ALIAS)}
 		from matched
@@ -2409,7 +2616,8 @@ export class PostgresCaseStore implements CaseStore {
 	totals as (
 		select *,
 			max(${sql.ref(GROUP_ORDINAL_ALIAS)}) over () as ${sql.ref(TOTAL_GROUPS_ALIAS)},
-			count(*) over () as ${sql.ref(TOTAL_ROWS_ALIAS)}
+			count(*) over () as ${sql.ref(TOTAL_ROWS_ALIAS)},
+			bool_or(${ambiguous}) over () as ${sql.ref(GROUP_AMBIGUITY_ALIAS)}
 		from ordinal
 	)
 	select * from totals
@@ -2429,12 +2637,14 @@ export class PostgresCaseStore implements CaseStore {
 			const empty = await sql<{
 				total_groups: string | number | null;
 				total_rows: string | number | null;
+				ambiguous: boolean | null;
 			}>`
-		with matched as (${matched})
-		select count(distinct ${sql.ref(GROUP_KEY_ALIAS)}) as total_groups, count(*) as total_rows
-		from matched
+		with selected as (${selected})
+		select count(distinct ${groupKey}) as total_groups, count(*) as total_rows, bool_or(${ambiguous}) as ambiguous
+		from selected
 	`.execute(db);
 			const totals = empty.rows[0];
+			if (totals?.ambiguous) throw new TileGroupingAmbiguityError();
 			return {
 				groups: [],
 				listOrder: [],
@@ -2442,6 +2652,9 @@ export class PostgresCaseStore implements CaseStore {
 				totalRows: Number(totals?.total_rows ?? 0),
 			};
 		}
+
+		if (rows[0]?.[GROUP_AMBIGUITY_ALIAS] === true)
+			throw new TileGroupingAmbiguityError();
 
 		// Rows arrive already clustered and already in member order, so
 		// one linear pass on adjacent keys rebuilds the groups — the same
@@ -2495,24 +2708,18 @@ export class PostgresCaseStore implements CaseStore {
 			// with the named identifier. Held rows are included because this
 			// answers a question about the stored data an author governs, not
 			// about what the running app can currently reach.
-			const identifier = args.missingIndexIdentifier;
+			const connections = tileConnectionRows(
+				args.missingIndexIdentifier,
+				args.missingIndexPredicates,
+				args.missingIndexTest,
+			);
 			const missing = await this.db
 				.selectFrom("cases as c")
 				.select((eb) => eb.fn.countAll<string>().as("total"))
 				.where("c.app_id", "=", args.appId)
 				.where("c.case_type", "=", args.caseType)
 				.where("c.project_id", "=", this.requireProjectId())
-				.where(({ not, exists, selectFrom }) =>
-					not(
-						exists(
-							selectFrom("case_indices as grouping_index")
-								.select("grouping_index.ancestor_id")
-								.whereRef("grouping_index.case_id", "=", "c.case_id")
-								.where("grouping_index.identifier", "=", identifier)
-								.where("grouping_index.depth", "=", 1),
-						),
-					),
-				)
+				.where(sql<boolean>`not exists (${connections})`)
 				.executeTakeFirst();
 			return Number(missing?.total ?? 0);
 		}
@@ -2942,16 +3149,16 @@ export class PostgresCaseStore implements CaseStore {
 			caseIdTaken?: () => never;
 			neutralTextProperties?: ReadonlySet<string>;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<string> {
 		const propertiesObject = parseJsonbInput(args.row.properties);
 		await this.validateProperties({
 			appId: args.appId,
 			caseType: args.row.case_type,
 			properties: propertiesObject,
+			copiedCaseLeaves,
+			neutralTextProperties: args.neutralTextProperties,
 			executor: trx,
-			...(args.neutralTextProperties !== undefined && {
-				neutralTextProperties: args.neutralTextProperties,
-			}),
 		});
 		let parentTargetType: string | undefined;
 		if (
@@ -3099,10 +3306,61 @@ export class PostgresCaseStore implements CaseStore {
 					: submittedActivityFacts(args.connect);
 			if (activities && "issue" in activities)
 				throw new CaptureSubmissionRejectedError(activities.issue);
-			const prepared = prepareSubmissionEnvelope(args);
+			const prepared = prepareSubmissionEnvelope(args, this.appTestNamespace);
 			if (prepared.flatClose)
 				await this.checkFlatCloseSelection(trx, prepared.flatClose);
 			await this.lockRelationshipWrites(trx, args.appId);
+			if (args.recordSelection) {
+				const { audience, id, revision } = args.recordSelection;
+				const ordinary = args.ordinary;
+				if (
+					(ordinary.kind !== "followup" && ordinary.kind !== "close") ||
+					ordinary.selection.kind !== "multiple" ||
+					audience.app !== args.appId ||
+					audience.project !== this.requireProjectId() ||
+					audience.actor !== this.requireActorUserId() ||
+					audience.worker !== this.ownerId
+				)
+					throw new CaptureSubmissionRejectedError(
+						"Reopen the form with its saved case choices.",
+					);
+				const selected = await readSealedPreviewSelection(
+					trx,
+					audience,
+					id,
+					revision,
+					ordinary.selection.maximum,
+				);
+				if (
+					!selected ||
+					selected.records.length !== ordinary.caseIds.length ||
+					selected.records.some(
+						({ caseId }, index) => caseId !== ordinary.caseIds[index],
+					)
+				)
+					throw new CaptureSubmissionRejectedError(
+						"The case selection changed. Open the case list again to choose cases.",
+					);
+				const parentConstraint = this.selectedParentCasesPredicate(
+					args.appId,
+					selected.parents ?? undefined,
+				);
+				if (parentConstraint) {
+					const matching = await trx
+						.selectFrom("cases as c")
+						.select((eb) => eb.fn.countAll<string>().as("total"))
+						.where("c.app_id", "=", args.appId)
+						.where("c.project_id", "=", audience.project)
+						.where(sql<boolean>`c.case_id = ANY(${ordinary.caseIds}::text[])`)
+						.where(parentConstraint)
+						.executeTakeFirstOrThrow();
+					if (Number(matching.total) !== ordinary.caseIds.length)
+						throw new CaptureSubmissionRejectedError(
+							"A case moved out of the selected list. Open the list again to choose cases.",
+						);
+				}
+			}
+
 			const flatCloseCaseType = prepared.flatClose?.caseType;
 			if (flatCloseCaseType !== undefined)
 				await this.lockFlatCloseCaseType(trx, args.appId, flatCloseCaseType);
@@ -3260,6 +3518,12 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 				...(activities ? { activities: activities.facts } : {}),
 				blueprintDigest: args.submissionReceipt.blueprintDigest,
+				...(args.recordSelection && {
+					recordSelection: {
+						id: args.recordSelection.id,
+						revision: args.recordSelection.revision,
+					},
+				}),
 				...(args.submissionReceipt.openingCarryScope && {
 					openingCarryScope: args.submissionReceipt.openingCarryScope,
 				}),
@@ -3312,31 +3576,38 @@ export class PostgresCaseStore implements CaseStore {
 					(type) => !RESERVED_CASE_OPERATION_TYPES.has(type),
 				)
 			: [];
-		const identifiers = new Set(
+		const paths =
 			program?.operations.flatMap(({ operation }) =>
 				(operation.writes ?? []).flatMap((write) =>
-					write.fromLinkedRecord && write.via ? [write.via[0].identifier] : [],
+					write.fromLinkedRecord && write.via ? [write.via] : [],
 				),
-			),
-		);
-		if (!identifiers.size && computedCandidates.length === 0) {
+			) ?? [];
+		if (
+			(!paths.length || !program?.openingReads) &&
+			computedCandidates.length === 0
+		) {
 			await this.lockValidators(trx, args.appId, required);
 			return;
 		}
-		const origins = new Set([
-			...(program?.sessionCaseIds ?? []),
-			...(program?.entryDatums?.values() ?? []),
-		]);
-		const destinations = new Set(
-			(program?.openingReads?.cases.indices ?? [])
-				.filter(
-					(edge) =>
-						edge.depth === 1 &&
-						origins.has(edge.case_id) &&
-						identifiers.has(edge.identifier),
-				)
-				.map((edge) => edge.target_case_type),
-		);
+		const destinations = new Set<string>();
+		if (program?.openingReads) {
+			const origins = new Set([
+				...(program.sessionCaseIds ?? []),
+				...(program.entryDatums?.values() ?? []),
+			]);
+			for (const origin of origins) {
+				for (const via of paths) {
+					const signed = openingLinkedRoute(
+						program.openingReads,
+						args.appId,
+						origin,
+						via,
+					);
+					if (signed.destination)
+						destinations.add(signed.destination.case_type);
+				}
+			}
+		}
 		for (const type of [...destinations].sort())
 			await sql`SELECT pg_advisory_xact_lock(hashtextextended(${caseSchemaIndexLockScope(args.appId, type)},0))`.execute(
 				trx,
@@ -3401,7 +3672,9 @@ export class PostgresCaseStore implements CaseStore {
 					.where("case_type", "=", caseType)
 					.where(sql<boolean>`properties ? ${property}`)
 					.executeTakeFirst();
-				if (prior && !castConformance(existing)(prior.value))
+				const retainedText =
+					acceptsRetainedCaseText(existing) && typeof prior?.value === "string";
+				if (prior && !retainedText && !castConformance(existing)(prior.value))
 					throw new CaptureSubmissionRejectedError(
 						"The linked property already holds a value of a different kind.",
 					);
@@ -3472,46 +3745,51 @@ export class PostgresCaseStore implements CaseStore {
 			actingUserId: this.requireOwnerId(),
 			linkedPropertyType: (trx, write, effect) =>
 				this.linkedPropertyType(trx, write, effect),
-			validateProperties: (trx, a) =>
+			validateProperties: (trx, a, copiedCaseLeaves) =>
 				this.validateProperties({
 					appId: a.appId,
 					caseType: a.caseType,
 					properties: a.properties,
+					writtenProperties: a.writtenProperties,
+					neutralTextProperties: a.neutralTextProperties,
+					copiedCaseLeaves,
 					executor: trx,
-					...(a.neutralTextProperties !== undefined && {
-						neutralTextProperties: a.neutralTextProperties,
-					}),
 				}),
-			insertCase: (trx, a) =>
-				this.insertRowInTransaction(trx, {
-					appId: a.appId,
-					row: {
-						case_type: a.seed.caseType,
-						case_name: a.seed.caseName,
-						external_id: a.seed.externalId ?? null,
-						location_id: a.seed.locationId ?? null,
-						status: "open",
-						properties: a.seed.properties,
-						...(a.seed.parentCaseId === undefined
+			insertCase: (trx, a, copiedCaseLeaves) =>
+				this.insertRowInTransaction(
+					trx,
+					{
+						appId: a.appId,
+						row: {
+							case_type: a.seed.caseType,
+							case_name: a.seed.caseName,
+							external_id: a.seed.externalId ?? null,
+							location_id: a.seed.locationId ?? null,
+							status: "open",
+							properties: a.seed.properties,
+							...(a.seed.parentCaseId === undefined
+								? {}
+								: { parent_case_id: a.seed.parentCaseId }),
+						},
+						...(a.caseId === undefined ? {} : { caseId: a.caseId }),
+						...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
+						...(a.allowEmptyName && { allowEmptyName: true as const }),
+						...(a.keepNameText && { keepNameText: true as const }),
+						submittedScalars: true,
+						...(a.neutralTextProperties !== undefined && {
+							neutralTextProperties: a.neutralTextProperties,
+						}),
+						...(a.seed.parentRelationship === undefined
 							? {}
-							: { parent_case_id: a.seed.parentCaseId }),
+							: { parentRelationship: a.seed.parentRelationship }),
+						...(a.caseIdTaken === undefined
+							? {}
+							: { caseIdTaken: a.caseIdTaken }),
 					},
-					...(a.caseId === undefined ? {} : { caseId: a.caseId }),
-					...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
-					...(a.allowEmptyName && { allowEmptyName: true as const }),
-					...(a.keepNameText && { keepNameText: true as const }),
-					submittedScalars: true,
-					...(a.neutralTextProperties !== undefined && {
-						neutralTextProperties: a.neutralTextProperties,
-					}),
-					...(a.seed.parentRelationship === undefined
-						? {}
-						: { parentRelationship: a.seed.parentRelationship }),
-					...(a.caseIdTaken === undefined
-						? {}
-						: { caseIdTaken: a.caseIdTaken }),
-				}),
-			updateCase: (trx, a) => this.updateInTransaction(trx, a, true),
+					copiedCaseLeaves,
+				),
+			updateCase: (trx, a, copiedCaseLeaves) =>
+				this.updateInTransaction(trx, a, copiedCaseLeaves, true),
 			checkFlatCloseSelection: (trx, a) => this.checkFlatCloseSelection(trx, a),
 			closeCase: (trx, a) =>
 				this.closeCaseInTransaction(
@@ -3742,6 +4020,7 @@ export class PostgresCaseStore implements CaseStore {
 			preserveExistingProperties?: boolean;
 			neutralTextProperties?: ReadonlySet<string>;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 		submitted = false,
 	): Promise<void> {
 		// Discover the immutable type without a row lock, then acquire its schema
@@ -3800,8 +4079,9 @@ export class PostgresCaseStore implements CaseStore {
 					appId: args.appId,
 					caseType: schemaType,
 					properties: incoming,
-					executor: trx,
+					copiedCaseLeaves,
 					neutralTextProperties: args.neutralTextProperties,
+					executor: trx,
 				});
 				mergedProperties = { ...existing.properties, ...incoming };
 			} else if (validator !== undefined && submitted) {
@@ -3811,6 +4091,7 @@ export class PostgresCaseStore implements CaseStore {
 					appId: args.appId,
 					caseType: schemaType,
 					properties: incoming,
+					copiedCaseLeaves,
 				});
 				mergedProperties = { ...existing.properties, ...incoming };
 			} else if (validator !== undefined) {
@@ -3826,6 +4107,8 @@ export class PostgresCaseStore implements CaseStore {
 					appId: args.appId,
 					caseType: schemaType,
 					properties: mergedProperties,
+					writtenProperties: incoming,
+					copiedCaseLeaves,
 				});
 				if (validator.linkedOnly || args.preserveExistingProperties)
 					mergedProperties = { ...existing.properties, ...mergedProperties };
@@ -4017,19 +4300,20 @@ export class PostgresCaseStore implements CaseStore {
 		await close.execute();
 	}
 
-	async claimCases(args: {
-		readonly appId: string;
-		readonly caseIds: readonly string[];
-		readonly fromSearches?: readonly SearchClaimSelection[];
-		readonly expectedAppMutationSeq?: number;
-	}): Promise<{
+	async claimCases(args: ClaimCasesArgs): Promise<{
 		readonly created: readonly string[];
 		readonly alreadyClaimed: readonly string[];
 	}> {
-		requireClaimCaseIds(args.caseIds);
+		const sealed = args.sealedSearches ?? [];
+		if (args.caseIds.length > 0 || sealed.length === 0)
+			requireClaimCaseIds(
+				args.caseIds,
+				this.appTestNamespace && args.fromSearches !== undefined
+					? APP_TEST_RECORD_LIMIT
+					: undefined,
+			);
 		const projectId = this.requireProjectId();
 		const ownerId = this.requireOwnerId();
-		const caseIds = [...args.caseIds].sort();
 		return await this.dataTransaction(async (trx) => {
 			const authorization = await this.authorizeMutation(trx, args.appId);
 			if (
@@ -4041,6 +4325,56 @@ export class PostgresCaseStore implements CaseStore {
 				});
 			}
 			await this.lockRelationshipWrites(trx, args.appId);
+			const fromSearches: (NonNullable<
+				ClaimCasesArgs["fromSearches"]
+			>[number] & {
+				selectedFromSearch?: ReadonlyMap<string, string>;
+			})[] = [...(args.fromSearches ?? [])];
+			const requested = new Set(args.caseIds);
+			for (const {
+				audience,
+				id,
+				revision,
+				maximum,
+				query,
+				prerequisite,
+			} of sealed) {
+				if (
+					audience.app !== args.appId ||
+					audience.project !== projectId ||
+					audience.actor !== this.requireActorUserId() ||
+					audience.worker !== ownerId ||
+					query.appId !== args.appId ||
+					(query.searchPopulation?.request === undefined &&
+						!(prerequisite && query.restoreScope))
+				) {
+					throw new CaseNotFoundError(id);
+				}
+				const selected = await readSealedPreviewSelection(
+					trx,
+					audience,
+					id,
+					revision,
+					maximum,
+				);
+				if (!selected) throw new CaseNotFoundError(id);
+
+				// Keep all selected rows in the membership check. Only rows
+				// absent from the restore recorded at selection are claim targets.
+				fromSearches.push({
+					query,
+					...(prerequisite && { prerequisite }),
+					caseIds: selected.records.map(({ caseId }) => caseId),
+					selectedFromSearch: new Map(
+						selected.records.map(({ caseId, caseType }) => [caseId, caseType]),
+					),
+				});
+				if (!prerequisite)
+					for (const record of selected.records) {
+						if (record.heldOnDevice === false) requested.add(record.caseId);
+					}
+			}
+			const caseIds = [...requested].sort();
 			// The claim row's schema lock, before any row lock. A missing row
 			// refuses here with `SchemaNotSyncedError`, which a healing store
 			// answers by materializing it.
@@ -4053,7 +4387,7 @@ export class PostgresCaseStore implements CaseStore {
 				.select(["host.case_id", "host.case_type", "host.case_name"])
 				.where("host.app_id", "=", args.appId)
 				.where("host.project_id", "=", projectId)
-				.where("host.case_id", "in", caseIds)
+				.where(sql<boolean>`host.case_id = ANY(${caseIds}::text[])`)
 				.orderBy("host.case_id", "asc")
 				.forUpdate()
 				.execute();
@@ -4064,9 +4398,9 @@ export class PostgresCaseStore implements CaseStore {
 			// Reapply the completed search after the host locks. The server limit
 			// and inline datum run before the chosen IDs narrow the read. Neither a
 			// supporting row nor a request-only type can become a claim this way.
-			if (args.fromSearches !== undefined) {
+			if (args.fromSearches !== undefined || sealed.length > 0) {
 				const accepted = new Set<string>();
-				for (const source of args.fromSearches) {
+				for (const source of fromSearches) {
 					const completed =
 						source.query.searchPopulation?.request !== undefined;
 					const heldParent =
@@ -4083,14 +4417,23 @@ export class PostgresCaseStore implements CaseStore {
 						({ qb }) =>
 							qb
 								.clearSelect()
-								.select("c.case_id")
-								.where("c.case_id", "in", source.caseIds)
+								.select(["c.case_id", "c.case_type"])
+								.where(sql<boolean>`c.case_id = ANY(${source.caseIds}::text[])`)
 								.execute(),
 						trx,
 					);
-					const found = new Set(rows.map((row) => row.case_id));
+					const found = new Map(
+						rows.map((row) => [row.case_id, row.case_type]),
+					);
 					for (const id of source.caseIds) {
-						if (!found.has(id) || (!source.prerequisite && !hostById.has(id)))
+						if (
+							!found.has(id) ||
+							(source.selectedFromSearch &&
+								source.selectedFromSearch.get(id) !== found.get(id)) ||
+							(!source.prerequisite &&
+								!source.selectedFromSearch &&
+								!hostById.has(id))
+						)
 							throw new CaseNotFoundError(id);
 						if (!source.prerequisite) accepted.add(id);
 					}
@@ -4098,6 +4441,8 @@ export class PostgresCaseStore implements CaseStore {
 				const refused = caseIds.find((id) => !accepted.has(id));
 				if (refused !== undefined) throw new CaseNotFoundError(refused);
 			}
+
+			if (caseIds.length === 0) return { created: [], alreadyClaimed: [] };
 
 			// HQ's existing claim: an open claim-type case the worker owns whose
 			// extension index targets the host (`get_first_claims`).
@@ -4113,7 +4458,7 @@ export class PostgresCaseStore implements CaseStore {
 				.where("claim_edge.depth", "=", 1)
 				.where("claim_edge.identifier", "=", CASE_CLAIM_HOST_INDEX)
 				.where("claim_edge.relationship", "=", "extension")
-				.where("claim_edge.ancestor_id", "in", caseIds)
+				.where(sql<boolean>`claim_edge.ancestor_id = ANY(${caseIds}::text[])`)
 				.where("claim.case_type", "=", CASE_CLAIM_CASE_TYPE)
 				.where("claim.owner_id", "=", ownerId)
 				.where("claim.status", "is distinct from", "closed")
@@ -4349,7 +4694,7 @@ export class PostgresCaseStore implements CaseStore {
 		const failingCaseIds: string[] = [];
 		const samples: JsonValue[] = [];
 		for (const row of rows) {
-			if (hasNoDataToKeep(row.value)) continue;
+			if (row.value == null) continue;
 			totalWithValue++;
 			const cast = tryCastValue(row.value, args.toType);
 			if (cast.ok) continue;
@@ -5772,8 +6117,7 @@ export class PostgresCaseStore implements CaseStore {
 			const current = next.newProperties;
 			if (
 				Object.hasOwn(current, entry.property) &&
-				current[entry.property] !== null &&
-				current[entry.property] !== ""
+				current[entry.property] !== null
 			) {
 				continue; // a real value occupies the key — the entry stays
 			}
@@ -5923,8 +6267,7 @@ export class PostgresCaseStore implements CaseStore {
 			const occupant = Object.hasOwn(current, entry.property)
 				? current[entry.property]
 				: undefined;
-			const occupied =
-				occupant !== undefined && occupant !== null && occupant !== "";
+			const occupied = occupant !== undefined && occupant !== null;
 			if (!opts.overwriteExisting && occupied) {
 				// Automatic caller + a real value under the key: keep the
 				// entry rather than clobber without a human decision.
@@ -6267,6 +6610,8 @@ export class PostgresCaseStore implements CaseStore {
 	 * by the in-flight transaction.
 	 */
 	private async validateProperties(args: {
+		writtenProperties?: Readonly<Record<string, unknown>>;
+		copiedCaseLeaves?: ReadonlySet<string>;
 		appId: string;
 		caseType: string;
 		properties: Record<string, unknown>;
@@ -6306,12 +6651,31 @@ export class PostgresCaseStore implements CaseStore {
 	private assertValidProperties(
 		validator: ValidatorCacheEntry,
 		args: {
+			/** Present only when all other properties came from the locked case row. */
+			writtenProperties?: Readonly<Record<string, unknown>>;
+			copiedCaseLeaves?: ReadonlySet<string>;
 			appId: string;
 			caseType: string;
 			properties: Record<string, unknown>;
 		},
 	): void {
-		const ok = validator.validate(args.properties);
+		// A type change can put existing text under a numeric or date declaration.
+		// Validate every explicit write, even when it repeats the retained text.
+		let candidate = args.properties;
+		if (args.writtenProperties !== undefined || args.copiedCaseLeaves?.size) {
+			for (const key of validator.lexicallyRetainedProperties) {
+				if (
+					typeof candidate[key] === "string" &&
+					((args.writtenProperties !== undefined &&
+						!Object.hasOwn(args.writtenProperties, key)) ||
+						args.copiedCaseLeaves?.has(key))
+				) {
+					if (candidate === args.properties) candidate = { ...candidate };
+					delete candidate[key];
+				}
+			}
+		}
+		const ok = validator.validate(candidate);
 		if (!ok) {
 			const failures = (validator.validate.errors ?? []).map(
 				ajvErrorToCaseFailure,
@@ -6389,6 +6753,11 @@ export class PostgresCaseStore implements CaseStore {
 			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
+			lexicallyRetainedProperties: new Set(
+				[...decoded.dataTypes]
+					.filter(([, type]) => acceptsRetainedCaseText(type))
+					.map(([key]) => key),
+			),
 		};
 		this.validatorCache.set(cacheKey, entry);
 		return entry;
@@ -6981,6 +7350,7 @@ function occupantRedundant(occupant: unknown, original: unknown): boolean {
 	return (
 		Array.isArray(occupant) &&
 		Array.isArray(original) &&
+		occupant.length > 0 &&
 		occupant.every((element) => original.includes(element))
 	);
 }
@@ -7160,22 +7530,6 @@ function withoutKey(source: JsonObject, key: string): JsonObject {
 const CONVERSION_IMPACT_SAMPLE_CAP = 3;
 
 /**
- * A value with nothing worth keeping through a migration: JSON
- * `null`, a blank string, or an EMPTY selection array (a cleared
- * multi-select). Such a key drops silently — parking it would fill
- * the review surface (and the couldn't-convert toast count) with
- * valueless entries.
- */
-function hasNoDataToKeep(value: unknown): boolean {
-	return (
-		value === null ||
-		value === undefined ||
-		(typeof value === "string" && value.trim() === "") ||
-		(Array.isArray(value) && value.length === 0)
-	);
-}
-
-/**
  * Per-data-type conformance validators for cast outputs, compiled
  * once from the SAME `schemaForDataType` shapes the row validator
  * embeds. `tryCastValue`'s contract is that an `ok` value ALWAYS
@@ -7248,6 +7602,9 @@ function normalizeValueForType(
 	value: unknown,
 	toType: CasePropertyDataType,
 ): CastResult {
+	if (value === "" || (Array.isArray(value) && value.length === 0)) {
+		return { ok: true, value: toType === "multi_select" ? [] : "" };
+	}
 	// A multi-select value is a JSONB array of selected option values; its
 	// string projection is the XForms wire convention — space-separated —
 	// not JS's default comma join. Every string-target arm below reads this.
@@ -7491,16 +7848,15 @@ function strictStoredDataType(
  * key, holds the catalog's property grammar. Case types take a wider grammar
  * (one may start with a digit, `_` or `-`) and are not checked here. */
 function assertSafeIdentifierFragment(fragment: string): void {
-	if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(fragment)) {
+	if (!isReadableCasePropertyName(fragment))
 		throw new Error(
 			compilerBugMessage({
 				where: "case-store.assertSafeIdentifierFragment",
-				invariant: `property name \`${fragment}\` contains characters other than letters, digits, underscores, and hyphens, or does not start with a letter`,
+				invariant: `stored property name \`${fragment}\` must follow the blueprint's property-name grammar`,
 				detail:
-					"The blueprint AST's `CASE_PROPERTY_PATTERN` (at `lib/domain/expression/types.ts`) restricts property names to a leading letter followed by letters / digits / underscores / hyphens; the case-store's property-name contract aligns with that AST pattern. Reaching this throw means a name bypassed the AST gate (e.g., a runtime-constructed blueprint that skipped Zod parsing).\n\nHint: rename the offending property at the blueprint layer; restoring AST-gated construction is the structural fix.",
+					"The case store uses the blueprint name as a parameterized JSON key. A name outside the grammar would make case data and its blueprint disagree.",
 			}),
 		);
-	}
 }
 
 /**

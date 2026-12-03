@@ -67,7 +67,12 @@ import {
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
+import {
+	entryDatumSupplies,
+	loadedSearchModules,
+} from "@/lib/domain/entryDatumSupplies";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
+import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import type { LanguageTag } from "@/lib/domain/localization";
 import {
@@ -245,7 +250,7 @@ import type {
 	PreviewCaseListRegistrationEntry,
 } from "@/lib/session/types";
 import { onNewFocusIntent } from "@/lib/ui/hooks/useDeferredFocus";
-import { showToast } from "@/lib/ui/toastStore";
+import { showToast, toastStore } from "@/lib/ui/toastStore";
 import {
 	type FormLayoutHandle,
 	FormLayoutProvider,
@@ -505,6 +510,7 @@ interface SubmittedContextSnapshot extends SubmissionContextSnapshot {
 	readonly run: string;
 	readonly receiptRun: string;
 	readonly journalGeneration: string;
+	readonly recordSelection: FormOpeningProjection["recordSelection"];
 	/** One immutable authoring revision. Links, printing, datum projection, and
 	 * target routing must never mix it with a collaborator's later edit. */
 	readonly doc: BlueprintDoc;
@@ -876,7 +882,16 @@ function ReadyFormScreen({
 	 * the completed search's, or each Search field's starting value when a
 	 * link or an entry point opened it with no search behind it. */
 	const hostSearchInputs = mod?.caseListConfig?.searchInputs;
-	const formsReadSearch = mod !== undefined && moduleFormsReadSearch(mod);
+	const formsReadSearch =
+		formUuid !== undefined &&
+		moduleUuid !== undefined &&
+		loadedSearchModules(
+			entryDatumSupplies(menuSource.doc, {
+				kind: "form",
+				module: moduleUuid,
+				form: formUuid,
+			}),
+		).includes(moduleUuid);
 	const openedByLink =
 		previewCaseTarget?.formUuid === formUuid &&
 		previewCaseTarget.openedByLink === true;
@@ -1305,6 +1320,7 @@ function ReadyFormScreen({
 							heldEntryValues,
 							openedEntryKey: opening?.entry,
 							openingLookup: openedLookup,
+							caseListLookupCounts: opening?.projection.caseListLookupCounts,
 							searches,
 							entryChoices,
 							menuSelections: menuCaseSelections,
@@ -1322,6 +1338,7 @@ function ReadyFormScreen({
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,
+			opening?.projection.caseListLookupCounts,
 			draft,
 			resumedOpening,
 			openedLookup,
@@ -2340,6 +2357,7 @@ function ReadyFormScreen({
 					result.kind === "registration" ? result.caseId : undefined,
 				),
 				caseDatabase: refreshedCaseDatabase,
+				caseListLookupCounts: submitted.entrySession?.caseListLookupCounts,
 				lookupData: controller.previewLookupDataSnapshot,
 				...(submitted.entrySession?.searches === undefined
 					? {}
@@ -2732,16 +2750,33 @@ function ReadyFormScreen({
 					forgetCompletedPages();
 					openModuleLanding(navigate, route.moduleUuid, route.landing);
 					return;
-				case "form":
+				case "form": {
 					forgetCompletedPages(route.formUuid);
 					applyCaseSelections();
 					/* The target's case binding is rewritten BEFORE the push, so
 					 * the form mounts already bound (or already bound to nothing)
 					 * rather than auto-selecting a case for one render. */
 					setPreviewSelectedCase(undefined);
+					const saved = submitted.recordSelection;
+					const recordSelection =
+						linkedCaseCollection &&
+						saved &&
+						submitted.entryKey &&
+						submitted.moduleUuid
+							? {
+									id: saved.id,
+									revision: saved.revision,
+									sourceModule: saved.sourceModule ?? submitted.moduleUuid,
+									linkedFrom: {
+										entry: submitted.entryKey,
+										form: sourceFormUuid,
+									},
+								}
+							: undefined;
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
 						...carriedFormChoices(route.caseSelections),
+						...(recordSelection && { recordSelection }),
 						openedByLink: true,
 						...(linkedCaseCollection !== undefined
 							? { cases: linkedCaseCollection.cases }
@@ -2768,6 +2803,7 @@ function ReadyFormScreen({
 					settleAttempt({ kind: "idle" });
 					navigate.openForm(route.moduleUuid, route.formUuid);
 					return;
+				}
 				/* Neither is ever pushed: each fails as its frame is routed. */
 				case "unresolvable":
 				case "pending":
@@ -3038,6 +3074,7 @@ function ReadyFormScreen({
 				run: submittedRun,
 				receiptRun,
 				journalGeneration: start.previewJournalGeneration,
+				recordSelection: opening?.projection.recordSelection,
 				formType: submittedForm?.type,
 				destination:
 					submittedBase.formUuid === undefined
@@ -3252,9 +3289,17 @@ function ReadyFormScreen({
 						} as const;
 					receiptTransition = resumed;
 				}
+				let submittedMutation:
+					| typeof mutation
+					| import("@/lib/preview/engine/caseDataBindingTypes").StoredSelectionSubmission =
+					mutation;
+				if (opening?.projection.recordSelection && "caseIds" in mutation) {
+					const { caseIds: _caseIds, ...payload } = mutation;
+					submittedMutation = { ...payload, selectionFromOpening: true };
+				}
 				return await submitFormAction(
 					{
-						...mutation,
+						...submittedMutation,
 						...(entrySupplies && { entrySupplies }),
 						...(opening && { formOpening: opening.binding }),
 						...(recordFix && { locationFix: sensor.fix }),
@@ -3391,6 +3436,21 @@ function ReadyFormScreen({
 					.setPreviewSubmissionLocation(result.submissionLocation);
 				if (result.activities?.length)
 					onSubmittedActivities?.(result.activities);
+				if (
+					platformRules.submitLabel === "submit" &&
+					submitted.formUuid !== undefined &&
+					isCurrent()
+				) {
+					const confirmation = formSubmissionConfirmation(
+						submitted.doc,
+						submitted.formUuid,
+						language.language,
+					);
+					if (confirmation !== undefined)
+						toastStore.addForActiveProject("info", "", confirmation, {
+							messageFormat: "markdown",
+						});
+				}
 				if (platformRules.appHome === "device-home" && showSavedForms) {
 					const current = session.getState();
 					current.savePreviewFormRecord(

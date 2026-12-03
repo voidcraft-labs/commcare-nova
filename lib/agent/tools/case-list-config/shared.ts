@@ -398,8 +398,12 @@ const calculatedColumnInputArm = calculatedColumnArm
 			"Reusable wording in the calculated field. Give each piece its own UUID and source-language label, then read it using case-text('UUID') in the calculation. Keep each UUID when editing its wording. Translated calculations display and sort in the worker’s language.",
 		),
 
+		searchResultCalculation:
+			calculatedColumnArm.shape.searchResultCalculation.describe(
+				"Calculate a displayed value using the returned case and submitted Search fields in Web Apps. The column's expression supplies the value when a case opens outside Search. Use count on a Search field to distinguish an absent answer from a saved value. Use searchOnly only for a Results column reachable exclusively after Search.",
+			),
 		searchResultDetail: calculatedColumnArm.shape.searchResultDetail.describe(
-			"Show one submitted answer in standalone Web Apps Search results. For Details, set notOnList to true and use a literal Text expression for ordinary case openings. Choose a visible Text, Date, Date range, Barcode or single-choice input, or a hidden simple Text input. Its request key must match its saved name. For the Results list, set searchResultDetail.onList and set visibleInDetail to false. Use an empty ordinary literal and a visible Text input. Prefix and suffix may be empty. A missing value contributes empty text. Use text alone for fixed Details wording",
+			"Show one submitted answer in standalone Web Apps Search results. For Details, set notOnList to true and use a literal Text expression for ordinary case openings. Choose a Text, Date, Date range, Barcode, or choice field by UUID. A hidden field that Search offers can supply its starting value. For the Results list, set searchResultDetail.onList and set visibleInDetail to false. Use an empty ordinary literal. Prefix and suffix may be empty. A missing value contributes empty text. Use text alone for fixed Details wording",
 		),
 		expression: valueExpressionInputSchema,
 	});
@@ -558,13 +562,19 @@ export const caseTileLayoutInputSchema = caseTileLayoutSchema.extend({
 	grouping: z
 		.strictObject({
 			identifier: caseTileGroupingSchema.shape.identifier.describe(
-				"The name of the case connection to group by, often `parent`. The heading is drawn from the first case in the group, so use heading fields that the members share.",
+				"The name of the case connection to group by, often `parent`. Use `*` to consider all direct connections. Each case needs at most one matching connection for Web Apps to show the list.",
 			),
 			key: caseTileGroupingSchema.shape.key.describe(
-				"Pass case-type to put different connected cases of the same type under one heading. Leave this out to give every connected case its own group.",
+				"Use case-type to group by the connected case type, or relationship to group by the connection kind. Omit this to group by the connected case.",
+			),
+			test: caseTileGroupingSchema.shape.test.describe(
+				"An optional test on the connection. Compare its connected case ID, case type, or kind with explicit text. Combine tests with all, any, or not. Cases without a matching connection share the empty group.",
+			),
+			predicates: caseTileGroupingSchema.shape.predicates.describe(
+				"Ordered connection tests and positions. A position uses {kind: 'position', position: 1} for the first connection remaining after the preceding filters, in case restore order. Later tests narrow that choice. The separate test, if given, runs last.",
 			),
 			headerRows: caseTileGroupingSchema.shape.headerRows.describe(
-				`How many of the tile's top rows form the group heading. Rows above the line are drawn ONCE per group, from the group's first case; the rows below are drawn for every case. The line must be a clean cut: at least one field above it, at least one below it, and no field crossing it (a crossing field is drawn wholly in the heading, so every other case's value in it disappears).`,
+				"How many of the tile's top rows form the heading once per group, using the first case. A field stays entirely in the heading if it starts there. Zero repeats every field within each group. A negative count gives cases their own selectable tiles in group order.",
 			),
 		})
 		.optional()
@@ -598,7 +608,7 @@ function refineSearchInputBoundary(
 				validation?: { rule: Expression };
 		  }
 		| { kind: "hidden"; value?: Expression }
-		| { kind: "address" },
+		| { kind: "address"; default?: Expression },
 	ctx: z.RefinementCtx,
 ): void {
 	if (input.kind === "hidden") {
@@ -621,7 +631,6 @@ function refineSearchInputBoundary(
 		}
 		return;
 	}
-	if (input.kind === "address") return;
 	if (input.default !== undefined && expressionReadsCaseData(input.default)) {
 		ctx.addIssue({
 			code: "custom",
@@ -630,6 +639,7 @@ function refineSearchInputBoundary(
 				"A search input's starting value is evaluated before any case is selected, so it cannot read case properties or relationships. Use a fixed value, `today()`, or a current-user/session value — or leave `default` out to start the input empty.",
 		});
 	}
+	if (input.kind === "address") return;
 	if (
 		input.required?.when !== undefined &&
 		expressionReadsCaseData(
@@ -675,7 +685,7 @@ export const SEARCH_FOR_BLANK_DESCRIPTION =
 /** What hiding a field from Web Apps does, and what it can't carry
  * (`hiddenSearchFieldRefusal`, which the gate enforces). */
 export const HIDDEN_SEARCH_FIELD_DESCRIPTION =
-	"Web Apps doesn't show the field and searches with its starting value as it stands; Android still shows it, where people can change it. A hidden field carries no hint, requirement, check or allowBlank, and a hidden text field matches its own property by its own name exactly (or matching project-space). For a value the search never matches, add a hidden value instead.";
+	"Web Apps hides the field and its blank-search checkbox. Android shows the field so people can change the answer. A hidden field carries no hint, requirement or check, and a hidden text field matches its own property by its own name exactly (or matching project-space). For a value the search never matches, add a hidden value instead.";
 
 /**
  * The three prompt slots every visible arm shares. The descriptions are
@@ -736,16 +746,18 @@ const startingRangeSchema = z
 	])
 	.describe(STARTING_RANGE_DESCRIPTION);
 
-const authoredAddressSearchInputSchema = addressSearchInputSchema.omit({
-	uuid: true,
-	group: true,
-	required: true,
-	validation: true,
-	default: true,
-	hidden: true,
-	addressReceiver: true,
-	savedDefault: true,
-});
+const authoredAddressSearchInputSchema = addressSearchInputSchema
+	.omit({
+		uuid: true,
+		group: true,
+		required: true,
+		validation: true,
+		default: true,
+		hidden: true,
+		addressReceiver: true,
+		savedDefault: true,
+	})
+	.extend({ default: valueExpressionInputSchema.optional() });
 
 export const searchInputDefInputSchema = z
 	.union([

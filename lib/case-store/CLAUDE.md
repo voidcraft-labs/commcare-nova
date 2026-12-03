@@ -65,11 +65,19 @@ retype does not alter casedb `@case_type` metadata. The
 from their target rows, refuses dangling edges it cannot backfill, and makes
 the column required for every future writer.
 
-**The case-type map is the MATERIALIZABLE view.** `buildCaseTypeMap` builds from `lib/domain/effectiveCaseTypes.ts::materializableCaseTypes` — writer-DERIVED property types included, whether the writer is a field or a typed case operation (the compiler's casts stay in lockstep with the type checker), and implicit standard entries excluded. A Hidden Value writer contributes the type inferred for its calculation (`lib/domain/expression/inference.ts`); one whose value does not fit the property it writes is refused at the commit gate (`HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), so no materialized type rests on a disagreement. Writers that agree on no one type are materialized as `text` where inference joins them (`ruleSets.ts::joinsAsText`), and the executor stores each value as the text a device submits for it: a write to a text property compiles a number as `float8` (`sql/compileExpression.ts::compileSubmittedTextValue`) and stores `numberLiteral.ts::numericAnswerText` of it, the text `Recalculate.wrapData` holds, and a date as its day (`postgres/submissionEnvelope.ts::storageValueFromEvaluation`). Postgres computes arithmetic in `numeric`, so a sum such as `0.1 + 0.2` stores `0.3` where a device stores its double; floating-point precision is no parity promise. A standard entry explicitly declared in the catalog remains for its authoring metadata and order, but `caseTypeToJsonSchema` filters every `CASE_SCALAR_PROPERTY_NAMES` member from the closed JSONB schema. Standard-name references resolve through `sql/dataTypeTokens.ts::RESERVED_SCALAR_COLUMN_BY_PROPERTY` — the exact Nova name→column map (`case_name`→`case_name`, `date_opened`→`opened_on`, `last_modified`→`modified_on`, `external_id`→`external_id`, plus `status`/`owner_id`/`case_id`/`case_type`) — consumed by `compileTerm`, the predicate `is-blank` arm (timestamp columns collapse it to plain `IS NULL`), and the preview display seam (`caseRowDisplayValue`), so a standard name every checker admits also queries, filters, and displays from its first-class column. No live alternate-name projection exists.
+**The case-type map is the MATERIALIZABLE view.** `buildCaseTypeMap` builds from `lib/domain/effectiveCaseTypes.ts::materializableCaseTypes` — writer-DERIVED property types included, whether the writer is a field or a typed case operation (the compiler's casts stay in lockstep with the type checker), and implicit standard entries excluded. A Hidden Value writer contributes the type inferred for its calculation (`lib/domain/expression/inference.ts`); one whose value does not fit the property it writes is refused at the commit gate (`HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), so no materialized type rests on a disagreement. Writers that agree on no one type are materialized as `text` where inference joins them (`ruleSets.ts::joinsAsText`), and the executor stores each value as the text a device submits for it: a write to a text property compiles a number as `float8` (`sql/compileExpression.ts::compileSubmissionValue`) and stores `numberLiteral.ts::numericAnswerText` of it, the text `Recalculate.wrapData` holds, and a date as its day (`postgres/submissionEnvelope.ts::storageValueFromEvaluation`). Postgres computes arithmetic in `numeric`, so a sum such as `0.1 + 0.2` stores `0.3` where a device stores its double; floating-point precision is no parity promise. A standard entry explicitly declared in the catalog remains for its authoring metadata and order, but `caseTypeToJsonSchema` filters every `CASE_SCALAR_PROPERTY_NAMES` member from the closed JSONB schema. Standard-name references resolve through `sql/dataTypeTokens.ts::RESERVED_SCALAR_COLUMN_BY_PROPERTY` — the exact Nova name→column map (`case_name`→`case_name`, `date_opened`→`opened_on`, `last_modified`→`modified_on`, `external_id`→`external_id`, plus `status`/`owner_id`/`case_id`/`case_type`) — consumed by `compileTerm`, the predicate `is-blank` arm (timestamp columns collapse it to plain `IS NULL`), and the preview display seam (`caseRowDisplayValue`), so a standard name every checker admits also queries, filters, and displays from its first-class column. No live alternate-name projection exists.
 
 **Runtime operation targets are resolved facts, never client descriptors.** `caseOperationTargetRequestSchema` accepts only `{ caseId }`. The envelope executor (`postgres/submissionEnvelope.ts`) loads the row through the tenant-bound pre-submission snapshot and then calls `validateCaseOperationTargetDescriptor(request, resolved, expected)` with server-owned `{ caseId, caseType, projectId }` plus the expected `{ projectId, snapshotCaseType }` from `caseOperationExpressionSnapshotTypes`. That snapshot type is intentionally distinct from the operation's rolling semantic type after an earlier retype. Parse failure, absence, id mismatch, and foreign tenancy intentionally collapse to `not-found-or-out-of-scope`; a type mismatch is reported only after Project authorization succeeds. The seam itself stays pure; its live callers are the executor's expression-target arms.
 
 **Case ids are opaque CommCare wire identities, not intrinsically UUIDs.** The authored-key identity contract deliberately admits deterministic ids such as `nova-case-v1:<namespace-uuid>:external-123`; `idFrom` is an exact authored key inside that Nova-owned app/form/operation/type namespace, never a raw global CommCare id. Storage matches the contract: the whole identity family — `cases.case_id`, `parent_case_id`, `case_indices.{case_id,ancestor_id}`, `parked_case_values.case_id`, plus its PK/indexes and the one FK — is `text` (the `20260724030000_opaque_case_ids` migration, which resolves the `cases` schema explicitly because privilege convergence relocates it), Nova-generated ids default to `uuidv7()::text`, and no UUID cast or UUID-only parser survives in the read/write path. Two consequences are load-bearing: the durable default ordering is `(opened_on, case_id)` ascending — `PostgresCaseStore.query` emits it explicitly when no sort is supplied, and the preview sort-key builder leads its unsorted arms with `date_opened` — because ids carry NO time order; and the builder URL is the one boundary a case id crosses as a path segment, percent-encoded by `lib/routing/location.ts::serializePath` and decoded by `parsePathToLocation`. `scripts/scan-case-id-storage.ts` reports the family's state and the non-UUID-shaped value census (read-only; run it as the pre/post check around the widening and as the production rescan).
+
+A numeric case-operation write carries the lexical value of a case leaf
+selected by the actual expression branch. Its transaction authorizes that
+one property to hold the copied text during creation, update, linked writes
+and retype. Every newly entered number and calculated numeric result still
+passes the destination validator. The permission comes from the SQL
+evaluation over the opening records. Public case insert and update take no
+such permission.
 
 ## The atomic submission envelope — `applySubmission`
 
@@ -198,7 +206,7 @@ both owner spellings are submitted, Core reads the last physical leaf as both
 custom `userid` in its property map. Preview uses the physical form order for the
 receipt, including the question order in a several-case update.
 
-The bounded flat close has separate limits of 101 physical close effects and 256 KiB of compact selected-case data with direct indices and property types. A read-only bounded follow-up can select up to 500 records under the same byte limit. A bounded follow-up uses the same authorized opening and selection recheck and records the submission without case changes. It checks the projected bytes before the relationship lock and again with the selected cases locked. Each raw database projection is measured and returned in one SQL snapshot. The bounded path locks schema keys without reading raw validator documents and performs the unconditional status change after checking the locked row and stored schema. The receipt replays before recalculating the live budget.
+The older bounded opening has separate limits of 101 physical close effects and 256 KiB of compact selected-case data with direct indices and property types. A read-only bounded follow-up can select up to 500 records under the same byte limit. A bounded follow-up uses the same authorized opening and selection recheck and records the submission without case changes. It checks the projected bytes before the relationship lock and again with the selected cases locked. Each raw database projection is measured and returned in one SQL snapshot. The bounded path locks schema keys without reading raw validator documents and performs the unconditional status change after checking the locked row and stored schema. The receipt replays before recalculating the live budget.
 
 
 An entry-supplied creation ID must be unused when the submitting transaction
@@ -261,6 +269,14 @@ never evaluated and that fresh case belongs to the submitting user. Group
 defaults still apply to their separate HQ case actions.
 
 **The operation program is also the external-data compiler-context boundary.** Its optional `lookupTableSchemas` binds `tableId → member → type` and the ordered row values granted to this worker at the app and Project boundary. Search, record lists, submissions and App Tests use the same row projection. A native restore can have rows without a Nova database identity. SQL evaluates the actual projected values. Preview derives the exact table ids from canonical lookup-reference occurrences whose carrier UUID belongs to the built form's operations, using the same committed blueprint that produced the program; a carrier-free program performs no definition read. `evaluateBatch` threads this one map into every condition, value, runtime target, write guard, and link target, and the schema-healing wrapper retries `applySubmission` with the same envelope object and map. Each signed evaluation statement binds and materializes a referenced table’s captured rows once, including the rich row content and restore order. The CTEs are local to that statement. SQL error diagnosis halves the ordered projection range until it can identify the first failing expression and its field bindings. Each probe includes only its own lookup sources. Later authorization and writes keep their ordinary live-table scope. It also threads the committed organization-level hierarchy: a fixed-place owner evaluates to the same UUID stored in `app_locations` and emitted as the fixture `@id`, while a reverse owner hop walks the selected case owner's live ancestor branch to the admitted unique destination level, choosing the destination only among the program's `workerPlaceIds` (the places of the worker's own `locations` fixture the entry opened with, as a device chooses; none resolves no owner; admission keeps at most one match, so no order is needed). Never fetch definitions or organization shape from inside individual expression arms or substitute a fallback type: lookup governance keeps referenced table/column identities and types stable, organization admission makes reverse hops scalar, and the submission holds its worker data and Project scope through execution.
+
+A type-only retype keeps an existing text value verbatim in a destination integer or decimal property. JSONB already holds the lexical value. Direct reads, text columns and copies into text keep it. A numeric device read applies Core's numeric conversion to the stored text. Validation of an insert or an explicitly written property stays strict. On a retype or later patch only unchanged numeric-property strings from the locked row can pass through. This needs no row rewrite or schema migration. The HQ receiver and Core over its restore are exercised in `proof/editors/test_retype_retained_value.py`.
+
+The additive migration `20261210010000_core_number_text` installs the PostgreSQL number formatters used by these reads. Apply it through the ordinary migration job before serving the new revision. It rewrites no case rows. During an application rollback keep the functions installed until every revision that calls them has drained. The migration's down step removes the calling function before its formatter.
+
+Schema conversion keeps a cleared property present as `""` on a scalar or `[]` on a multiple-choice property. A missing property stays absent. Automatic recovery leaves an occupied key alone, including when a worker cleared it after dismissal. An explicit Put back archives the displaced answer, including a cleared value.
+
+Recovery must preserve these strings. Before reverting to a version that casts numeric properties directly, check affected rows in a read-only transaction. Join `cases` to its active `case_type_schemas` on app and case type, expand `cases.properties` with `jsonb_each`, and find JSON strings whose corresponding schema property has type `integer` or `number`. A nonempty result requires a release containing the compatible reader and validator. Converting values to numbers would lose the original spelling and cannot recover `blue`. Replaying the already committed case transition is unnecessary.
 
 Form case type changes and case schema edits are separate operations. A form's type change follows the native case transaction. A schema edit continues to use the authorized cast and parking lifecycle for the case properties it edits. `lib/domain/caseRetype.ts::planCaseRetype` describes declaration differences and supports the retained explicit Date overwrite placement.
 
@@ -451,6 +467,33 @@ space-separated values from a multiple-choice property. Text
 copied from a case keeps its spelling. Both migrations leave existing case
 values in place. An application rollback can retain the column and function.
 
+### Ordered Preview selections
+
+A running case list can materialize its complete ordered population as
+`preview_case_selections` and `preview_case_selection_items`. The insert uses
+the same case-store predicate and worker scope as the list. The worker can
+select individual records or send one page of choices at a time. A page size
+sets the transport window. The document supplies the maximum for the whole
+selection.
+
+A sealed selection has an immutable revision. The opening signature binds
+that revision and the selected rows' order to the app, Project, actor,
+authentication session, worker, Preview run, menu, and blueprint revision.
+The browser can submit the signed opening without including its record IDs.
+A compatible form link uses the same seal. The opening checks both the
+committed destination and a receipt for the submitting form, with the same
+document and worker session.
+Under the case-write transaction, the store verifies the seal, current
+selected parent relationship, and selected row types and restore membership
+before applying effects. A receipt replay can return after the selection
+expires. Expiration removes the header and its rows. The maintenance job can
+reclaim expired selections without reading active ones.
+
+The migration adds the two tables without converting persisted apps or case
+rows. The case-store migration and privilege convergence install the tables
+and grants before the serving revision uses them. An application rollback can
+leave the tables in place so expiry and investigation can finish.
+
 ### Restore scope — ownership seeds a fixpoint, it does not filter
 
 `QueryArgs.restoreScope` narrows a read to what one worker's device would
@@ -609,7 +652,10 @@ a property removal. Shedding with
 the write is what keeps orphan-carrying rows writable instead of
 failing `additionalProperties` forever. Only the INHERITED half is
 shed — an unknown key in the caller's PATCH is still a validation
-error.
+error. CommCare form submissions keep inherited keys outside the app's
+catalog when they update a case. The write validates the properties it
+names and preserves other leaves, including ones written by another app.
+An explicitly blank property still replaces its previous value.
 
 The API route is the trust boundary; the database is internal.
 There is no in-database trigger and no `pg_jsonschema` dependency

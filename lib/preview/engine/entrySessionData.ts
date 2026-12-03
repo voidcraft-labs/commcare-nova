@@ -31,6 +31,11 @@ import {
 	explicitFormCaseSelections,
 	formCaseSelections,
 } from "@/lib/domain/advancedEntryDatums";
+import {
+	type CaseTileConnectionField,
+	caseTileConnectionMatches,
+	planTileConnectionSelection,
+} from "@/lib/domain/caseTileConnectionTest";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	entryDatumCaseId,
@@ -85,6 +90,7 @@ export interface EntrySessionInput {
 	/** What the worker typed into the case list's filter before choosing the
 	 *  case: Core writes `session/data/stringquery` for a step that carries a
 	 *  non-empty last query (`SessionInstanceBuilder.addUserQueryData`). */
+	readonly caseListLookupCounts?: readonly number[];
 	readonly caseListSearchText?: string;
 }
 
@@ -121,6 +127,7 @@ export interface EntrySessionData {
 	readonly selectedCases: Readonly<Record<string, readonly string[]>>;
 	/** What the entry's search returned, which its form and its links read
 	 *  as `results:inline`. */
+	readonly caseListLookupCounts?: readonly number[];
 	readonly searchResults?: SearchResultsSnapshot;
 	readonly searches?: readonly CompletedFormSearch[];
 }
@@ -300,6 +307,7 @@ export function entrySessionData(
 				data,
 				casedb,
 				lookupData: args.lookupData,
+				lookupCounts: args.caseListLookupCounts,
 			};
 			for (const assertion of datum.assertions ?? []) {
 				const test = serializeWire(assertion.test, { target: "preview" }).text;
@@ -366,7 +374,13 @@ export function entrySessionData(
 						)
 					: evaluateDatumFunction(
 							serializeWire(datum.function, { target: "preview" }).text,
-							{ session: args.session, data, casedb },
+							{
+								session: args.session,
+								data,
+								casedb,
+								lookupData: args.lookupData,
+								lookupCounts: args.caseListLookupCounts,
+							},
 						);
 			if (ref.kind === "worker-record") {
 				if (supply) reached.set(supply.selection, value);
@@ -415,6 +429,9 @@ export function entrySessionData(
 		...(Object.keys(resolvedEntryValues).length && { resolvedEntryValues }),
 		selectedCases,
 		...(newCaseId === undefined ? {} : { newCaseId }),
+		...(args.caseListLookupCounts && {
+			caseListLookupCounts: args.caseListLookupCounts,
+		}),
 		...(args.searches === undefined ? {} : { searches: args.searches }),
 		...(args.searchResults === undefined
 			? {}
@@ -609,6 +626,7 @@ interface EntryExpressionWorld {
 	readonly data: Readonly<Record<string, string>>;
 	readonly casedb: XPathInstance;
 	readonly lookupData?: PreviewLookupData | null;
+	readonly lookupCounts?: readonly number[];
 }
 function evaluateDatumFunction(
 	source: string,
@@ -623,10 +641,15 @@ function evaluateSessionExpression(
 	const instances = new Map<string, XPathInstance>([
 		[
 			"commcaresession",
-			commcareSessionXPathInstance(world.session, { ...world.data }),
+			commcareSessionXPathInstance(
+				world.session,
+				{ ...world.data },
+				world.lookupCounts,
+			),
 		],
 		["casedb", world.casedb],
 		...lookupXPathInstances(world.lookupData ?? null, {
+			fixtureIteration: world.session.fixtureIteration,
 			includeFixtureAliases: true,
 		}),
 	]);
@@ -671,20 +694,49 @@ function groupedParentIds(
 	const grouping = doc.modules[moduleUuid]?.caseListConfig?.tile?.grouping;
 	if (grouping === undefined) return "";
 	const chosen = new Set(cases.map((choice) => choice.caseId));
-	const targets = new Map<string, string>();
+	const selection = planTileConnectionSelection(
+		grouping.predicates,
+		grouping.test,
+	);
+	const targets = new Map<string, Record<CaseTileConnectionField, string>[]>();
 	for (const index of caseDatabase?.indices ?? []) {
-		if (index.identifier !== grouping.identifier || !chosen.has(index.case_id))
+		if (
+			index.depth !== 1 ||
+			(grouping.identifier !== "*" &&
+				index.identifier !== grouping.identifier) ||
+			!chosen.has(index.case_id)
+		)
 			continue;
-		targets.set(
-			index.case_id,
-			grouping.key === "case-type" ? index.target_case_type : index.ancestor_id,
-		);
+		const values = {
+			"connected-case": index.ancestor_id,
+			"case-type": index.target_case_type,
+			relationship: index.relationship,
+		};
+		if (
+			!selection.before.every((test) =>
+				caseTileConnectionMatches(test, (field) => values[field]),
+			)
+		)
+			continue;
+		const connections = targets.get(index.case_id) ?? [];
+		connections.push(values);
+		targets.set(index.case_id, connections);
 	}
-	const distinct: string[] = [];
+	const distinct = new Set<string>();
 	for (const row of caseDatabase?.rows ?? []) {
-		const target = targets.get(row.case_id);
-		if (target !== undefined && !distinct.includes(target))
-			distinct.push(target);
+		const connections = targets.get(row.case_id) ?? [];
+		const position = selection.position;
+		const candidates =
+			position === undefined
+				? connections
+				: connections.slice(position - 1, position);
+		for (const values of candidates)
+			if (
+				selection.after.every((test) =>
+					caseTileConnectionMatches(test, (field) => values[field]),
+				)
+			)
+				distinct.add(values[grouping.key ?? "connected-case"]);
 	}
-	return distinct.join(" ");
+	return [...distinct].join(" ");
 }

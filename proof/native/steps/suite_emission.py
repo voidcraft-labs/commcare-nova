@@ -190,7 +190,7 @@ def menu_screens(session):
 
     sources = [
         source for source in app_sources(exports)
-        if not source.name.endswith((".screens.json", ".offers.json", ".tiles.json"))
+        if not source.name.endswith((".screens.json", ".offers.json", ".tiles.json", ".cases.json"))
     ]
     for followups in (False, True):
         enabled = flags | ({"FOLLOWUP_FORMS_AS_CASE_LIST_FORM"} if followups else set())
@@ -226,6 +226,8 @@ def menu_screens(session):
                 source.with_suffix(".hq-suite.xml").write_bytes(suite)
                 if source.stem == "menu-badge-readings":
                     source.with_suffix(".hq.properties").write_text(known_app_strings(app, "en"))
+                if source.stem == "first-menu-previous-other-type":
+                    source.with_suffix(".m1f0.hq.xml").write_bytes(regenerate_form(app.get_module(1).get_form(0), ENDPOINT_DOMAIN))
                 records.append({
                     "scenario": source.stem,
                     "sourceSha256": sha256(raw),

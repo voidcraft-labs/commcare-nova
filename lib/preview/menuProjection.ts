@@ -684,7 +684,8 @@ export function previewMenuCaseContext(
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (!mod) return emptyCaseContext();
 
-	const direct = matchingSelection(selections[moduleUuid], mod.caseType);
+	const held = selections[moduleUuid];
+	const direct = matchingSelection(held, mod.caseType);
 	const structuralParentUuid = moduleParent(doc, moduleUuid);
 	const structuralParentSelection =
 		structuralParentUuid === undefined || structuralParentUuid === null
@@ -823,6 +824,8 @@ function matchingSelection(
 	selection: PreviewMenuCaseSelection | undefined,
 	caseType: Module["caseType"],
 ): PreviewMenuCaseSelection | undefined {
+	if (selection?.firstMenuSupplier && caseType)
+		return { ...selection, caseType };
 	return selection?.caseType === caseType ? selection : undefined;
 }
 
@@ -1044,6 +1047,9 @@ export function previewCaseListReturn(
  *  (`lib/routing/previewHeldMenu.ts`, `previewEntryRecords.ts`). */
 export interface PreviewHeldCaseListMenu {
 	readonly moduleUuid: Uuid;
+	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	/** Count in the server selection when only a list's first tile is held here. */
+	readonly recordSelectionCount?: number;
 	readonly cases: readonly PreviewCaseChoice[];
 }
 
@@ -1075,7 +1081,7 @@ export function previewCaseListHeldChoices(
 		held === undefined ||
 		list.continuation !== "form-menu" ||
 		held.moduleUuid !== list.moduleUuid ||
-		held.cases.length === 0
+		(held.cases.length === 0 && !held.recordSelectionCount)
 	)
 		return undefined;
 	return held.cases;

@@ -3583,7 +3583,7 @@
 		"surfaceKeys": ["schema:Detail.max_select_value"],
 		"valueClass": "101-on-a-web-apps-flat-followup-without-writes",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `selection.maximum` from 101 through 2,147,483,647 for the Web Apps follow-up. Preview opens up to 500 selected records at a time. The form leaves the selected records unchanged. A plain Text answer can be optional or required. A question can appear when its visibility checks compare always-visible Text answers with fixed text. These checks can use `and` or `or`.",
+		"dispositionCell": "**HELD**: `selection.maximum` from 101 through 2,147,483,647 for the Web Apps follow-up. The form leaves the selected records unchanged. A plain Text answer can be optional or required. A question can appear when its visibility checks compare always-visible Text answers with fixed text. These checks can use `and` or `or`.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3612,10 +3612,9 @@
 			"schema:Detail.max_select_value"
 		],
 		"valueClass": "101-outside-web-apps-flat-close",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: `selection.maximum` of 101 outside the bounded Web Apps close",
-		"subject": "case-list-setup",
-		"owner": "case-list-and-detail",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps selection stores all 101 checked or automatically selected cases. The selected order reaches the form and its case changes.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -3643,10 +3642,9 @@
 			"schema:Detail.max_select_value"
 		],
 		"valueClass": "above-100",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: `selection.maximum` from 102 through 2,147,483,647 outside the bounded no-write follow-up",
-		"subject": "case-list-setup",
-		"owner": "case-list-and-detail",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps selection holds the configured maximum through 2,147,483,647, independent of page size. The form applies to the complete selected set.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -4125,11 +4123,11 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail screens",
-		"item": "A tile groups cases by the case type recorded on the named connection",
+		"item": "A tile groups cases by the connected case type or connection kind recorded on a named connection",
 		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
-		"valueClass": "grouping-by-connected-case-type",
+		"valueClass": "grouping-by-connection-attribute",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a group can combine different connected cases of the same type. The form entry receives the connected case type for the selected case.",
+		"dispositionCell": "**HELD**: a group can combine different connections that share the selected attribute. The form entry receives that attribute for the selected case.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4143,7 +4141,50 @@
 			}
 		},
 		"emission": {
-			"cell": "`case_tile_group.index_identifier = <connection>/@case_type`",
+			"cell": "`case_tile_group.index_identifier = <connection>/@case_type` or `<connection>/@relationship`",
+			"markers": []
+		},
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-by-filtered-connection",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile groups cases by a named connection that meets a condition on its ID, type, or kind",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-by-filtered-connection",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the tile and its form entry read the named connection only when it meets the condition. Cases without a match share the empty group.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": { "cell": "The case index path with its tests", "markers": [] },
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-by-wildcard-or-position",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile group considers all direct connections or selects a connection by position before or after filtering",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-by-wildcard-or-position",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the group reads the ordered connection selection and keeps the requested case ID, type or kind. A case with two selected connections stops the Web Apps list with CommCare's cardinality error.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": {
+			"cell": "The connection step with ordered predicates",
 			"markers": []
 		},
 		"gates": ["toggle/CASE_LIST_TILE"]
@@ -4250,20 +4291,37 @@
 		"item": "A custom grouped tile whose header covers every placed cell",
 		"surfaceKeys": ["schema:Detail.case_tile_group"],
 		"valueClass": "tile-group-header-covers-all-cells",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the heading shows the first case's tile once per group. Choosing it opens that case.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": { "cell": "`case_tile_group.header_rows`", "markers": [] },
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A grouped tile's heading count outside the signed integer Core reads",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.header_rows"],
+		"valueClass": "tile-group-heading-outside-core-integer",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: no body fields remain for individual group members in Web Apps",
+		"dispositionCell": "**REFUSED**: the installed suite cannot parse the group heading count.",
 		"subject": "case-tiles",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Web Apps draws the first member's header and has no fields left to show for other members"
+				"named": "DetailGroupParser passes header-rows to Java Integer.parseInt. Values outside the signed 32-bit range cannot install."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
-		"emission": {
-			"cell": "The gate requires a row below the heading (CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE)",
-			"markers": []
-		},
+		"emission": { "cell": "—", "markers": [] },
 		"gates": []
 	},
 	{
@@ -6420,6 +6478,33 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/standalone-search-result-calculation",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Column formats",
+		"surfaceKeys": ["schema:DetailColumn.field"],
+		"gates": [],
+		"slotChanges": [],
+		"item": "Calculated columns read the case row and submitted Search answers",
+		"valueClass": "standalone-search-result-calculation",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a standard Web Apps Results or Details column uses typed expressions for its results and ordinary case values. An unguarded calculation is accepted only when its list has no local route.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable"
+			}
+		},
+		"emission": {
+			"cell": "One case column with its own Results calculation and a lazy ordinary-case fallback where needed",
+			"markers": []
+		}
+	},
+	{
 		"id": "menus-and-case-lists/standalone-search-result-detail-text",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -6457,7 +6542,7 @@
 		"item": "Plain Details text differs between standalone Search results and ordinary cases",
 		"valueClass": "standalone-search-result-detail-fixed-text",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: both branches hold fixed text. A guard on a prompt absent from the Search contributes empty text.",
+		"dispositionCell": "**HELD**: both branches hold fixed text.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -6475,19 +6560,20 @@
 		"section": "Case list and case detail",
 		"subsection": "Column formats",
 		"surfaceKeys": ["schema:DetailColumn.field"],
-		"subject": "case-list-columns",
 		"gates": [],
-		"item": "Standalone Search Details reads an unsupported prompt",
+		"slotChanges": [],
+		"item": "Guarded standalone Search Details text names a request key with no prompt",
 		"valueClass": "standalone-search-result-detail-without-its-offered-prompt",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: the calculation needs a supported Search field and a plain Details field in a standalone Search that opens its prompts first.",
-		"owner": "case-list-and-detail",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the saved request key survives. It contributes empty text until a matching prompt supplies an answer.",
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "unavailable" }
 		},
 		"emission": {
-			"cell": "the reader holds the field before it can print an incomplete calculation",
+			"cell": "Web Apps Details branch with the original roster and request-key guards",
 			"markers": []
 		}
 	},
@@ -6499,24 +6585,25 @@
 		"item": "A placed Search Only text column below a Web Apps tile group heading",
 		"surfaceKeys": ["schema:DetailColumn.format"],
 		"valueClass": "invisible-text-in-a-web-apps-grouped-tile-body",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps displays the raw value from every row below the group heading even though its field has width hint 0.",
-		"subject": "case-tiles",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "`tile_grouped_item.html` renders grouped body text without checking the zero-width hint"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
+			"webApps": {
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
@@ -6526,24 +6613,25 @@
 		"item": "A placed address column below a Web Apps tile group heading",
 		"surfaceKeys": ["schema:DetailColumn.format"],
 		"valueClass": "address-in-a-web-apps-grouped-tile-body",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps displays the raw map location from every row below the group heading even though its field has width hint 0.",
-		"subject": "case-tiles",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "`tile_grouped_item.html` renders grouped body address data without checking the zero-width hint"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
+			"webApps": {
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "menus-and-case-lists/android-only-value-in-a-grouped-tile-body",
@@ -6552,24 +6640,24 @@
 		"subsection": "Column formats",
 		"item": "An Android-only field below a tile group heading",
 		"surfaceKeys": [],
-		"noSurfaceKey": "The field format, its placement below the heading, and the platform declaration together. The source refusals account for the invisible and address carriers separately.",
+		"noSurfaceKey": "The field format and its placement below the group heading together. The source entries account for the Search Only and address formats separately.",
 		"origin": "export-use",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: an Android-only declaration keeps the placed field. The shared gate refuses the placement on Web Apps.",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "UNAVAILABLE (the value is visible below the group heading) / RUNS",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
 			"webApps": {
-				"reading": "unavailable",
-				"note": "the value is visible below the group heading"
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
 			},
 			"android": {
 				"reading": "runs"
 			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
 		"gates": []
@@ -9631,6 +9719,52 @@
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
 	},
 	{
+		"id": "menus-and-case-lists/lookup-extras-ordered-protocol-rows",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android lookup keeps repeated keys and evaluation controls in editor order",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "lookup-ordered-protocol-rows",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android uses the last row for each key. An empty argument key can carry a value. Android treats the reserved evaluation control as a mode setting and never sends it to the companion.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The physical argument rows and controls in order",
+			"markers": []
+		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
+		"id": "menus-and-case-lists/lookup-extras-global-calculations",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android lookup sends calculations evaluated before choosing a case",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "lookup-typed-global-extra",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android evaluates a calculation in its list session. The legacy worker mode sends the saved text when XPath evaluation is off.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The calculated argument in the ordered lookup extra rows",
+			"markers": []
+		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
 		"id": "menus-and-case-lists/lookup-extra-relative-without-case-context",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -9991,11 +10125,38 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/lookup-case-row-result-expression",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "Lookup confidence using a formula for each record",
+		"surfaceKeys": [
+			"schema:Detail.lookup_display_results",
+			"schema:Detail.lookup_field_header",
+			"schema:Detail.lookup_field_template"
+		],
+		"valueClass": "lookup-calculated-result-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android evaluates the key on each offered case before matching the response. Every eligible case with that key receives the score.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED / RUNS",
+			"webApps": { "reading": "ignored" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`deviceLookup.resultFormula` writes the checked calculation in the results column.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/lookup-case-id-result-without-a-header-map",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Case list callout",
-		"item": "Lookup confidence keyed by a record ID or text property with an empty heading map",
+		"item": "Lookup results with an empty or absent heading map",
 		"surfaceKeys": ["schema:Detail.lookup_display_results"],
 		"valueClass": "case-id-result-column-on-a-plain-list-with-an-empty-heading-map",
 		"disposition": "REFUSED",

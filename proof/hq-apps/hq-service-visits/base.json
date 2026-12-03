@@ -1,0 +1,20 @@
+{
+	"id": "hq-service-visits",
+	"configuration": {
+		"flags": [],
+		"namedPrivileges": [
+			"CLOUDCARE",
+			"LOOKUP_TABLES"
+		],
+		"commcareVersion": "2.57.0",
+		"commtrack": false,
+		"syncCasesOnFormEntry": false,
+		"caseSearchEnabled": false
+	},
+	"declaration": "preselected",
+	"exhibits": [
+		"forms-and-case-writes/open-case-name-update-question-path",
+		"questions/itemset-label-value-refs-to-lookup-fields",
+		"questions/queried-worker-choice-rows"
+	]
+}

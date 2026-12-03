@@ -50,7 +50,7 @@ import {
 	userPropertiesOf,
 } from "@/lib/domain";
 import type { SessionContextField } from "@/lib/domain/expression";
-import { previewPlatformRules } from "../platform";
+import { type PreviewPlatformRules, previewPlatformRules } from "../platform";
 import type { DayNumberEpoch } from "../xpath/coreDays";
 import { type PreviewDevice, previewDeviceContext } from "./previewDevice";
 
@@ -75,6 +75,9 @@ export interface PreviewSearchSessionValues {
 	 * values sets. The device supplies it through `previewSessionValues`; an
 	 * identity's own session never carries it. */
 	readonly dayNumberEpoch?: DayNumberEpoch;
+	readonly hiddenSearchField?: PreviewPlatformRules["hiddenSearchField"];
+	readonly searchAddressPicker?: boolean;
+	readonly fixtureIteration?: PreviewPlatformRules["fixtureIteration"];
 	/** The worker's record as the identity holds it
 	 * (`ResolvedPreviewIdentity.usercase`), which a list's worker-record read
 	 * answers from where the store holds no row for the worker, as a form's
@@ -340,10 +343,14 @@ export function previewSessionValues(
 	device: PreviewDevice,
 ): PreviewSearchSessionValues {
 	const base = identity?.session ?? ANONYMOUS_SESSION_VALUES;
+	const rules = previewPlatformRules(device.platform);
 	return {
 		...base,
 		context: { ...base.context, ...previewDeviceContext(device) },
-		dayNumberEpoch: previewPlatformRules(device.platform).dayNumberEpoch,
+		dayNumberEpoch: rules.dayNumberEpoch,
+		fixtureIteration: rules.fixtureIteration,
+		hiddenSearchField: rules.hiddenSearchField,
+		searchAddressPicker: rules.searchAddressPicker,
 		...(identity === null ? {} : { usercase: identity.usercase }),
 	};
 }

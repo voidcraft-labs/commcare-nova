@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
+	advancedSearchInputDef,
 	hiddenSearchInputDef,
 	lookupTableIdSchema,
 	type SelectSearchInputDef,
@@ -15,6 +16,7 @@ import {
 	ifExpr,
 	input,
 	literal,
+	matchAll,
 	matchesPattern,
 	prop,
 	sessionContext,
@@ -26,6 +28,7 @@ import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
 import type { SearchEvaluationInput } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
+import { refreshSearchChoices } from "../searchRunState";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -187,7 +190,7 @@ it("keeps the search draft and validation between bounded calls, and submits hid
 			{ moduleUuid, answers: [{ name: "region", value: "south" }] },
 			context,
 		),
-	).rejects.toThrow("unavailable");
+	).rejects.toThrow("Web Apps doesn't show region on the Search screen");
 });
 
 it("opens and submits the worker platform’s date-range values and keeps internal answers private", async () => {
@@ -393,7 +396,7 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 	await expect(
 		run(webAppsDevice(), [{ name: "region", value: "south" }]),
 	).rejects.toThrow(
-		"Web Apps doesn't show region on the Search screen, so a Web Apps run takes no answer for it",
+		"Web Apps doesn't show region on the Search screen. You can leave region out",
 	);
 	const pressed = await run(webAppsDevice(), []);
 	expect(pressed.submitted).toEqual([{ name: "region", value: "north" }]);
@@ -464,6 +467,23 @@ it("lists only names of the requested status and type from the worker's restore"
 			{ key: "a", label: "Asha", value: "Asha" },
 			{ key: "z", label: "Zane", value: "Zane" },
 		],
+	);
+	environment.caseDatabase.rows.push({
+		...choiceRow("second-asha", "client", "Asha"),
+		status: "closed",
+	});
+	const choices = (answer: string, order: "rows" | "values") =>
+		refreshSearchChoices(
+			[closedPrompt],
+			new Map([["case_name", answer]]),
+			session,
+			environment,
+			order,
+		);
+	expect(choices("Zane", "rows").answers.get("case_name")).toBe("Zane");
+	expect(choices("Asha", "values").answers.get("case_name")).toBe("Asha");
+	expect(() => choices("Asha", "rows")).toThrow(
+		/Android cannot display several selected choices/,
 	);
 });
 
@@ -593,3 +613,74 @@ it.each([
 		);
 	},
 );
+
+it("keeps an authored field separate from a range bound with the same older answer key", async () => {
+	const dates = simpleSearchInputDef(
+		testUuid("search-range-slot"),
+		"dates",
+		"Dates",
+		"date-range",
+		"seen_on",
+		{
+			mode: { kind: "range" },
+		},
+	);
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						dates,
+						advancedSearchInputDef(
+							testUuid("search-opaque-slot"),
+							"dates:from",
+							"Raised by",
+							"text",
+							matchAll(),
+						),
+						advancedSearchInputDef(
+							testUuid("search-opaque-opening"),
+							"dates:opening",
+							"Comment",
+							"text",
+							matchAll(),
+						),
+					],
+				},
+				forms: [],
+			},
+		],
+	});
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing identity");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+	};
+	const moduleUuid = doc.moduleOrder[0];
+	const answers = [
+		{ name: "dates:from", value: "From the clinic" },
+		{ name: "dates:opening", value: "A visible answer" },
+		{ name: "=from:dates", value: "2026-01-01" },
+		{ name: "dates:to", value: "2026-01-31" },
+	];
+	const observed = await evaluateSearch(doc, { moduleUuid, answers }, context);
+	expect(observed.errors).toEqual({});
+	expect(observed.submitted).toEqual(expect.arrayContaining(answers));
+	expect(Object.fromEntries(observed.expressionValues)).toMatchObject({
+		"dates:from": "From the clinic",
+		"dates:opening": "A visible answer",
+		dates: "__range__2026-01-01__2026-01-31",
+	});
+	const resumed = await evaluateSearch(
+		doc,
+		{ moduleUuid, submitted: observed.submitted },
+		context,
+	);
+	expect(resumed.submitted).toEqual(observed.submitted);
+});

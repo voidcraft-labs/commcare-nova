@@ -139,6 +139,7 @@ export function xpathQueryRequestValues(
 	if (
 		clauses.length > 0 ||
 		caseListConfig.searchInputs.length > 0 ||
+		(caseListConfig.searchInputGroups?.length ?? 0) > 0 ||
 		caseListConfig.searchFilters?.some((row) => !isDedicatedOwnerFilter(row))
 	) {
 		return clauses;

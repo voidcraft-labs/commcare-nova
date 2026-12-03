@@ -204,6 +204,36 @@ def test_a_plain_table_with_every_field_in_every_row_has_no_content_class():
     ]
 
 
+def test_lookup_parity_holds_large_tables_to_the_same_observations_across_pages():
+    table = {"id": "table", "tag": "clinic.codes", "is_global": True, "fields": [{"field_name": "code"}]}
+    def page(start, rows, total):
+        return {"status": 200, "body": json.dumps({
+            "meta": {"offset": start, "total_count": total, "next": "?more" if start + len(rows) < total else None},
+            "objects": rows,
+        })}
+    count = 5001
+    by_offset = {start: page(start, [{"id": str(i), "fields": {"code": str(i)} if i + 1 < count else {}}
+                                     for i in range(start, min(start + 1000, count))], count)
+                 for start in range(0, count, 1000)}
+    pages = {f"fixture-page-table-{offset}": answer for offset, answer in by_offset.items() if offset}
+    data = {"lookupTables": page(0, [table], 1), "fixtureRows": {table["tag"]: by_offset[0]}, "lookupPages": pages}
+    found = lookup_parity.differences("paged", parity.manifest(), {table["tag"]}, {"projectData": data}, [])
+    assert {d.at for d in found} == {
+        "/lookup-model:LookupTable.tag/unclaimed@lookup-tables/clinic.codes/tag",
+        "/lookup-model:LookupTableRow.fields/unclaimed@lookup-tables/clinic.codes/fields/0",
+    }
+    # A denial on another referenced table's second page stops the production read
+    # before it can adopt either table, including the otherwise complete large one.
+    other = {**table, "id": "other", "tag": "workers.offices"}
+    data["lookupTables"] = page(0, [table, other], 2)
+    data["fixtureRows"][other["tag"]] = page(0, [{"id": "a", "fields": {"code": "a"}}], 2)
+    pages["fixture-page-other-1"] = {"status": 403, "body": ""}
+    assert lookup_parity.differences("paged", parity.manifest(), {table["tag"], other["tag"]}, {"projectData": data}, []) == []
+    del pages["fixture-page-table-5000"]
+    with pytest.raises(observations.RecordIncomplete, match="offset 5000"):
+        lookup_parity.differences("paged", parity.manifest(), {table["tag"]}, {"projectData": data}, [])
+
+
 def _use(standing=HELD, entries=()):
     return parity.Decided(Use(KEY, "app.json", WHERE), standing, tuple(entries))
 

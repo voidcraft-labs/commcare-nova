@@ -27,8 +27,6 @@ import {
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
-import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
-import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { activeRowScope, slotContext } from "@/lib/domain/expression/context";
 import { expressionContextAtPath } from "@/lib/domain/expression/typeChecker";
 import {
@@ -92,34 +90,6 @@ export function multiSelectTopology(
 		);
 	}
 	if (!isMultiple(module)) return errors;
-	if (
-		caseSelectionMaximum(module) > STANDARD_CASE_SELECTION_MAXIMUM &&
-		!authoredBoundedFlatSelection(
-			doc,
-			moduleUuid,
-			doc.formOrder[moduleUuid]?.[0],
-		)
-	) {
-		errors.push(
-			validationError(
-				"MULTI_SELECT_LARGE_BATCH_REQUIRES_FLAT_CLOSE",
-				"module",
-				"For a batch above 100, use one Web Apps list with one form. That form can close up to 101 records or collect text answers without changing any records.",
-				{ moduleUuid, moduleName: module.name },
-			),
-		);
-	}
-
-	if (module.caseListConfig?.tile?.persistOnForms === true) {
-		errors.push(
-			validationError(
-				"MULTI_SELECT_PERSISTENT_TILE",
-				"module",
-				`Module "${module.name}" lets people choose several cases, but its case tile is also set to stay above forms. That form header can show only one selected case. Turn off "Keep tile visible on forms" before enabling multiple selection.`,
-				{ moduleUuid, moduleName: module.name },
-			),
-		);
-	}
 
 	const ownConsumer = (doc.formOrder[moduleUuid] ?? []).some((formUuid) =>
 		isBatchConsumer(doc.forms[formUuid]),

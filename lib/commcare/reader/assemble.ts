@@ -54,7 +54,11 @@ import {
 	editableLanguageEntries,
 	languageEntries,
 } from "@/lib/domain/localization";
-import { caseListColumnTextShows } from "@/lib/domain/modules";
+import {
+	caseListColumnTextShows,
+	searchHeadingWordingKeys,
+	searchInputRequestKey,
+} from "@/lib/domain/modules";
 import { PLATFORM_FEATURES } from "@/lib/domain/platforms";
 import type { PlatformFeatureUse } from "@/lib/domain/platformUses";
 import { isPortableName } from "@/lib/domain/portableName";
@@ -82,13 +86,17 @@ import { syntheticModuleUuid } from "../emissionPlan";
 import { expandAppShell } from "../expander";
 import {
 	effectiveWordingValue,
+	generatedSearchChecks,
 	presentedSearchWording,
 	wordingSourceUnit,
 } from "../generatedSearchWording";
 import { outputLocaleRole } from "../localeFile";
 import { appPlacements, placedBasic, planBasicSubcases } from "../placement";
 import { placementsToHold } from "../placementHolds";
-import { searchGroupLocaleId } from "../suite/case-search/searchGroups";
+import {
+	groupedSearchWire,
+	searchGroupLocaleId,
+} from "../suite/case-search/searchGroups";
 import { fieldBindType, hiddenAnswerTypeOf } from "../xform/bindType";
 import { applicationReading, type HeldTranslationKey } from "./appShell";
 import { withCandidate } from "./candidate";
@@ -101,7 +109,7 @@ import {
 	columnsJoinedAsRead,
 	columnsOfAMenuThatListsNoCases,
 	columnsOffAScreenLast,
-	settleFlatCloseSelectionLimits,
+	settleLargeSelectionLimits,
 	sortNamedHiddenColumnHeader,
 } from "./caseList/details";
 import { columnFieldWordsRead } from "./caseList/fieldWords";
@@ -140,7 +148,7 @@ import {
 import { readInstallationBindings } from "./installationBindings";
 import { isJsonObject, pointerToken, sameJson } from "./jsonCursor";
 import { resourcedDocument, sourceLanguageAsRead } from "./languages";
-import { settleMenuFrames } from "./menus";
+import { firstMenuFramesNeedWebApps, settleMenuFrames } from "./menus";
 import {
 	defaultPostSubmitAbsent,
 	searchLinkGuardsAreCarriedValues,
@@ -564,6 +572,8 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 				if (
 					current !== undefined &&
 					((sameJson(entry?.value, current.source) &&
+						units.get(unit)?.role !== "search-input-group-label" &&
+						units.get(unit)?.role !== "search-input-group-hint" &&
 						(generated === undefined || generated.dormant === true)) ||
 						(entry?.value === "" && generated))
 				)
@@ -1586,97 +1596,101 @@ function keyTarget(
 	};
 }
 
-/** A stored group's heading locale before HQ's editor respells it by row. */
-function sourceSearchGroupKey(
-	module: DraftModule | undefined,
-	key: string,
-	codes: readonly string[],
-):
-	| {
-			readonly canonical: boolean;
-			readonly destination?: string;
-			readonly owner?: string;
-			readonly unit?: TranslationUnitId;
-			readonly missingSpanishLabel?: true;
-	  }
-	| undefined {
-	if (!module) return;
-	const menu = `m${module.index}`;
-	const prefix = searchGroupLocaleId(menu, "");
-	if (!key.startsWith(prefix)) return;
+/** A saved Search heading's old and emitted app-string identities. The draft
+ * and the emitted headings follow the saved heading rows in order. Match the
+ * UUID of each heading so several old names can move at the same time. */
+function sourceSearchGroupKeys(
+	doc: BlueprintDoc,
+	module: DraftModule,
+	position: number,
+) {
 	const config = module.json.peek("search_config");
-	if (!isJsonObject(config) || !Array.isArray(config.properties)) return;
-	const group = key.slice(prefix.length);
-	const rows = config.properties;
-	const index = rows.findIndex(
-		(row: unknown) =>
-			isJsonObject(row) &&
-			row.is_group === true &&
-			row.group_key === group &&
-			row.name === group,
+	const list = doc.modules[module.uuid]?.caseListConfig;
+	if (!list || !isJsonObject(config) || !Array.isArray(config.properties))
+		return [];
+	const emitted = groupedSearchWire(list.searchInputs, list.searchInputGroups);
+	const saved = config.properties.flatMap((row: unknown, index: number) =>
+		isJsonObject(row) && row.is_group === true ? [{ row, index }] : [],
 	);
-	if (index < 0) return;
-	const canonicalKey = `group_header_${index}`;
-	if (group === canonicalKey) return { canonical: true };
-	const legacy = { canonical: false };
-	if (
-		rows.some(
-			(row: unknown) =>
-				isJsonObject(row) &&
-				(row.name === canonicalKey || row.group_key === canonicalKey),
-		)
-	)
-		return legacy;
-	// A positional key within the row list may also name another normalized
-	// heading. An index beyond the list cannot collide with one on this route.
-	const positional = /^group_header_([0-9]+)$/.exec(group);
-	if (
-		!/^[A-Za-z][A-Za-z0-9_-]*$/.test(group) ||
-		(positional !== null && Number(positional[1]) < rows.length)
-	)
-		return legacy;
-	const member = rows[index + 1];
-	if (
-		!isJsonObject(member) ||
-		member.is_group === true ||
-		member.group_key !== group
-	)
-		return legacy;
-	const row = rows[index];
-	const labels =
-		isJsonObject(row) && isJsonObject(row.label) ? row.label : undefined;
-	const readable = (label: unknown) =>
-		typeof label === "string" &&
-		holdText(label) === label &&
-		hqDeviceText(label).trim() !== "";
-	const missingSpanishLabel =
-		codes.length === 2 &&
-		codes[0] === "en" &&
-		codes[1] === "es" &&
-		labels !== undefined &&
-		readable(labels.en) &&
-		!Object.hasOwn(labels, "es");
-	if (
-		!labels ||
-		(!missingSpanishLabel && !codes.every((code) => readable(labels[code])))
-	)
-		return legacy;
-	const groupPosition = rows
-		.slice(0, index)
-		.filter(
-			(row: unknown) => isJsonObject(row) && row.is_group === true,
-		).length;
-	const typed =
-		module.module.caseListConfig?.searchInputGroups?.[groupPosition];
-	return typed === undefined
-		? legacy
-		: {
-				...legacy,
-				destination: searchGroupLocaleId(menu, canonicalKey),
+	if (saved.length !== emitted.length) return [];
+	return saved.flatMap(({ row, index }, ordinal) => {
+		if (typeof row.name !== "string") return [];
+		const group = emitted[ordinal];
+		return [
+			{
+				key: searchGroupLocaleId(`m${module.index}`, row.name),
+				destination: searchGroupLocaleId(`m${position}`, group.labelKey),
 				owner: `${module.json.pointer}/search_config/properties/${index}/group_key`,
-				unit: generatedWordingId(typed.uuid, "searchGroupHeading"),
-				...(missingSpanishLabel && { missingSpanishLabel }),
-			};
+				unit: generatedWordingId(group.uuid, "searchGroupHeading"),
+			},
+		];
+	});
+}
+
+/** Assign the native locale key to its actual derived check after all
+ * filters and prompt expressions are bound, so its language overrides use
+ * the same unit as the check. */
+function withSearchValidationCaptions(doc: BlueprintDoc): BlueprintDoc {
+	return withCandidate(doc, (draft) => {
+		for (const uuid of doc.moduleOrder) {
+			const list = draft.modules[uuid]?.caseListConfig;
+			if (!list?.searchInputGroups?.some((group) => group.savedGroupKey))
+				continue;
+			const checks = generatedSearchChecks(doc, uuid);
+			if (checks.size === 0) continue;
+			const producers = new Map<string, Uuid>(
+				list.searchInputs.flatMap((input) =>
+					input.kind !== "hidden" &&
+					input.validation?.message === undefined &&
+					checks.has(input.uuid)
+						? [
+								[
+									`${searchInputRequestKey(input)}.validation.0.text`,
+									input.uuid,
+								] as const,
+							]
+						: [],
+				),
+			);
+			for (const group of list.searchInputGroups) {
+				if (group.savedGroupKey === undefined) continue;
+				const input = producers.get(group.savedGroupKey);
+				if (input !== undefined) group.validationCaptionInput = input;
+			}
+		}
+	});
+}
+
+/** The platform declaration depends on whether Formplayer can resolve each
+ * saved heading key. Supply its app-level wording before judging platforms.
+ * The regular generated wording pass still accounts for the source slots. */
+function primeSearchHeadingWording(ctx: ReadContext, doc: BlueprintDoc): void {
+	const reading = applicationReading(ctx);
+	if (!reading?.generatedKeys.length) return;
+	const groups = new Map<string, TranslationUnitId>();
+	for (const module of ctx.draft.modules) {
+		const list = doc.modules[module.uuid]?.caseListConfig;
+		if (list === undefined) continue;
+		for (const key of searchHeadingWordingKeys(list).keys())
+			groups.set(
+				searchGroupLocaleId(`m${module.index}`, key),
+				generatedWordingId(module.uuid, "searchGroupLookupWording", key),
+			);
+	}
+	for (const held of reading.generatedKeys) {
+		const unit = groups.get(held.key);
+		const tag = reading.languages.tagOf.get(held.language);
+		if (
+			unit === undefined ||
+			tag === undefined ||
+			typeof held.value !== "string"
+		)
+			continue;
+		const value = holdText(held.value);
+		if (value === undefined || value === "") continue;
+		ctx.translations.set(unit, "text", new Map([[tag, value]]));
+		ctx.translations.own(unit, tag);
+	}
 }
 
 /** Whether what a key names read: its menu and its form have drafts. A key naming a position
@@ -1878,13 +1892,19 @@ function decideGeneratedKeys(
 	const classified: HeldGeneratedKey[] = [];
 	const verdicts = new Map<string, GeneratedKeyVerdict>();
 	const moved = new Map<HeldTranslationKey, { key: string; owner: string }>();
-	const stored = new Map<string, HeldTranslationKey[]>();
-	for (const key of reading.generatedKeys) {
-		const uses = stored.get(key.key);
-		if (uses) uses.push(key);
-		else stored.set(key.key, [key]);
+	const groupKeys = new Map<
+		string,
+		ReturnType<typeof sourceSearchGroupKeys>[number]
+	>();
+	for (const module of ctx.draft.modules) {
+		const position = doc.moduleOrder.indexOf(module.uuid);
+		if (position >= 0)
+			for (const route of sourceSearchGroupKeys(doc, module, position))
+				if (table.wordingUnits?.[route.destination] === route.unit)
+					groupKeys.set(route.key, route);
 	}
-	const replacedDestinations = new Map<HeldTranslationKey, boolean>();
+	const movedDestinations = new Set<string>();
+	const movedLocales = new Set<string>();
 	for (const { held, target } of left) {
 		if (typeof held.value !== "string" || !readWhole(ctx, held.key, target))
 			continue;
@@ -1892,83 +1912,27 @@ function decideGeneratedKeys(
 			target.position === undefined
 				? held.key
 				: repositionGeneratedKey(held.key, target.position);
-		const own = table.wordingUnits?.[id];
-		const readsGroup =
-			own !== undefined &&
-			units.get(own)?.generated?.role === "searchGroupHeading";
-		const sourceGroup = sourceSearchGroupKey(
-			target.module,
-			held.key,
-			reading.languages.codes,
-		);
-		if (sourceGroup && !sourceGroup.canonical) {
-			const destination = sourceGroup.destination;
-			const copies =
-				destination === undefined ? [] : (stored.get(destination) ?? []);
-			const source = ctx.input.source.raw;
-			const build = source.build_langs;
-			// A dormant canonical locale does not supply the live legacy heading
-			// in either language. Drop both stored copies when moving the live
-			// English override. The ordinary labels still supply the same text in
-			// the Spanish locale and in each profile's default table.
-			const ordinaryCopies = copies.every(
-				(copy) =>
-					typeof copy.value === "string" &&
-					holdText(copy.value) === copy.value &&
-					hqDeviceText(copy.value).trim() !== "",
-			);
-			const bilingualFallback =
-				sourceGroup.missingSpanishLabel === true &&
-				held.language === "en" &&
-				source.translation_strategy === "select-known" &&
-				Array.isArray(build) &&
-				build.length === 2 &&
-				build[0] === "en" &&
-				build[1] === "es" &&
-				(stored.get(held.key)?.length ?? 0) === 1 &&
-				(copies.length === 1 || copies.length === 2) &&
-				copies.some((copy) => copy.language === "en") &&
-				copies.every(
-					(copy) => copy.language === "en" || copy.language === "es",
-				) &&
-				ordinaryCopies;
-			const dormant =
-				ordinaryCopies &&
-				(bilingualFallback ||
-					(reading.languages.codes.length === 1 &&
-						copies.length === 1 &&
-						copies[0].language === held.language));
-			if (
-				destination !== undefined &&
-				sourceGroup.owner !== undefined &&
-				sourceGroup.unit !== undefined &&
-				target.position?.menu === target.module?.index &&
-				(copies.length === 0 || dormant) &&
-				(sourceGroup.missingSpanishLabel !== true || bilingualFallback) &&
-				table.wordingUnits?.[destination] === sourceGroup.unit &&
-				holdText(held.value) === held.value &&
-				hqDeviceText(held.value).trim() !== ""
-			) {
-				classified.push({
-					language: held.language,
-					key: held.key,
-					id: destination,
-					value: held.value,
-				});
-				moved.set(held, { key: destination, owner: sourceGroup.owner });
-				if (dormant)
-					for (const copy of copies)
-						replacedDestinations.set(copy, copy.language !== held.language);
-			} else {
-				verdicts.set(
-					`${held.language}\u0000${held.key}`,
-					held.value === "" ? { kind: "inert" } : { kind: "not-yet" },
-				);
+		const route = groupKeys.get(held.key);
+		if (route !== undefined) {
+			classified.push({
+				language: held.language,
+				key: held.key,
+				id: route.destination,
+				value: held.value,
+			});
+			if (id !== route.destination && held.value !== "") {
+				moved.set(held, { key: route.destination, owner: route.owner });
+				movedDestinations.add(route.destination);
+				movedLocales.add(`${held.language}\u0000${route.destination}`);
 			}
 			continue;
 		}
-		// A key unused in the source cannot take over a normalized heading.
-		if (readsGroup && !sourceGroup) {
+		const own = table.wordingUnits?.[id];
+		if (
+			own !== undefined &&
+			units.get(own)?.generated?.role === "searchGroupHeading"
+		) {
+			// A key unused in the saved Search rows cannot take over a heading.
 			verdicts.set(`${held.language}\u0000${held.key}`, { kind: "inert" });
 			continue;
 		}
@@ -1991,11 +1955,14 @@ function decideGeneratedKeys(
 	/* Each output's wordings, by language code, as held. */
 	const worded = new Map<TranslationUnitId, Map<string, string>>();
 	let hasWording = false;
-	for (const { held } of left) {
-		const removed = replacedDestinations.get(held);
-		if (removed !== undefined) {
+	for (const { held, target } of left) {
+		const id =
+			target.position === undefined
+				? held.key
+				: repositionGeneratedKey(held.key, target.position);
+		if (!groupKeys.has(held.key) && movedDestinations.has(id)) {
 			held.json.take(held.key, wordingClaim(held.key), () => held.value).value;
-			if (removed)
+			if (!movedLocales.has(`${held.language}\u0000${id}`))
 				ctx.facts.sameStateRewrites.push({
 					entry: CLAIMS.generatedWording.entry,
 					path: `${held.json.pointer}/${pointerToken(held.key)}`,
@@ -2137,6 +2104,11 @@ function fillShownWordings(
 		const base = units.get(output)?.generated?.base;
 		const baseUnit = base === undefined ? undefined : units.get(base);
 		if (base === undefined || baseUnit === undefined) continue;
+		if (
+			baseUnit.role === "search-input-group-label" ||
+			baseUnit.role === "search-input-group-hint"
+		)
+			continue;
 		if (typeof baseUnit.source !== "string") continue;
 		const baseSource = baseUnit.source;
 		/* What Nova prints of the base in a language. */
@@ -2261,7 +2233,9 @@ function judgeDeclaration(
 			}
 		}
 	}
+	const webFrames = ctx.doc !== undefined && firstMenuFramesNeedWebApps(doc);
 	const choices = planDeclarationChoices(doc, {
+		...(webFrames && { accepts: (choice) => choice.runsOnlyOn === "web-apps" }),
 		webAppsOnInHq: ctx.facts.webAppsOnInHq,
 		...(androidNames.length > 0 && {
 			unavailableDataPlatforms: new Set(["android"] as const),
@@ -2483,8 +2457,14 @@ export function* assembleDocumentSteps(
 	}
 
 	// 2. The declaration, over the document as it stands, in every reading.
-	const working = ctx.doc ?? provisionalDocument(ctx);
-	const declaration = judgeDeclaration(ctx, working);
+	const working = withSearchValidationCaptions(
+		ctx.doc ?? provisionalDocument(ctx),
+	);
+	primeSearchHeadingWording(ctx, working);
+	const declaration = judgeDeclaration(
+		ctx,
+		withReadTexts(working, ctx.translations),
+	);
 	if (ctx.doc !== undefined)
 		settleMenuFrames(
 			ctx,
@@ -2492,7 +2472,7 @@ export function* assembleDocumentSteps(
 			declaration.kind === "choices" &&
 				declaration.choices.every((choice) => choice.runsOnlyOn === "web-apps"),
 		);
-	settleFlatCloseSelectionLimits(
+	settleLargeSelectionLimits(
 		ctx,
 		working,
 		declaration.kind === "choices" &&

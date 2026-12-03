@@ -19,6 +19,7 @@ import {
 import type { LookupTableWireNaming } from "./naming";
 import {
 	LOOKUP_RUNTIME_STRING_LIMIT_LINE,
+	lookupRuntimeSlotTooLong,
 	lookupRuntimeStringTooLong,
 } from "./runtimeStrings";
 
@@ -132,7 +133,16 @@ export async function stagePagedLookupJson(
 				issue:
 					"A lookup value contains a character that cannot be installed on a worker’s phone.",
 			};
-		if (values.some(lookupRuntimeStringTooLong))
+		if (
+			Object.values(content.itemAttributes).some(lookupRuntimeStringTooLong) ||
+			Object.values(content.fields).some((field) =>
+				field.some(
+					(item) =>
+						lookupRuntimeSlotTooLong(item.value, false, true) ||
+						Object.values(item.properties).some(lookupRuntimeStringTooLong),
+				),
+			)
+		)
 			return {
 				issue: LOOKUP_RUNTIME_STRING_LIMIT_LINE,
 				problem: "runtime-value-length",

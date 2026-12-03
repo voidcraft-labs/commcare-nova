@@ -47,8 +47,8 @@ export function listIconCaseType(
 ): string | undefined {
 	const layout = module.caseListConfig?.tile;
 	const grouping = layout?.grouping;
-	if (!grouping) return module.caseType;
-	if (grouping.key === "case-type") return undefined;
+	if (!grouping || grouping.headerRows < 0) return module.caseType;
+	if (grouping.key !== undefined) return undefined;
 	const cell = tileCellFor(column, layout);
 	if (!cell || cell.y >= grouping.headerRows) return undefined;
 	return relationDestinationCaseType(

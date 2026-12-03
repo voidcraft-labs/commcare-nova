@@ -1,5 +1,5 @@
 import { isDateFormatPreset, resolveCommCareDatePattern } from "../dateFormats";
-import { caseReferenceText } from "../hashtagSegments";
+import { caseReferenceText, isSearchHashtagAddress } from "../hashtagSegments";
 import type { LookupColumnId, LookupTableId } from "../lookupIds";
 import type { LookupRead } from "../lookupRead";
 import type { Uuid } from "../uuid";
@@ -15,6 +15,7 @@ import {
 	type Expression,
 	type FormNodeRef,
 	formNodeKey,
+	formReadNode,
 	type ItextUnit,
 	isExpression,
 	isRelationPath,
@@ -277,20 +278,7 @@ function printWith(
 		path: CheckPath,
 		ctx: FormPrintContext,
 	): void {
-		const target: FormNodeRef =
-			term.kind === "form-node"
-				? term.node
-				: term.kind === "field"
-					? {
-							kind: "field",
-							uuid: term.uuid,
-							...(term.role === undefined ? {} : { role: term.role }),
-						}
-					: {
-							kind: "repeat-row",
-							repeat: term.repeat,
-							attribute: term.attribute,
-						};
+		const target = formReadNode(term);
 		const spelling = term.spelling;
 		const graph = ctx.graph;
 		if (spelling !== "relative" && spelling !== "current") {
@@ -424,11 +412,24 @@ function printWith(
 				emit(caseReferenceText(term.caseType, term.property));
 				break;
 			case "input": {
+				if (term.originalSearchContext) {
+					emit("current()");
+					break;
+				}
+				if (term.relativeToAnswer) {
+					emit(".");
+					break;
+				}
 				const name = named(
 					ctx.searchInputName?.(term.searchInputUuid, term.supplier),
 					path,
 				);
-				if (name !== undefined) emit(`#search/${name}`);
+				if (name !== undefined)
+					emit(
+						isSearchHashtagAddress(name, term.supplier !== undefined)
+							? `#search/${name}`
+							: `search(${quoteXPathLiteral(term.searchInputUuid)})`,
+					);
 				break;
 			}
 			case "session-user":
@@ -480,6 +481,25 @@ function printWith(
 			}
 			case "case-type":
 				literal(term.caseType, path);
+				break;
+			case "restored-links":
+				emit(
+					`index/${term.identifier ?? "*"}${term.detail === "record-type" ? "/@case_type" : term.detail ? "/@relationship" : ""}`,
+				);
+				break;
+			case "choice-row-node":
+				emit(
+					term.detail === "record-type"
+						? "@case_type"
+						: term.detail
+							? term.detail === "group-key"
+								? "@key"
+								: "@relationship"
+							: ".",
+				);
+				break;
+			case "restored-property":
+				emit((term.attribute ? "@" : "") + term.name);
 				break;
 			case "search-result-field":
 				emit(term.name);
@@ -537,7 +557,14 @@ function printWith(
 	function predicates(
 		node: Extract<
 			Expression,
-			{ kind: "cases" | "table-rows" | "locations" | "worker-groups" }
+			{
+				kind:
+					| "cases"
+					| "table-rows"
+					| "locations"
+					| "worker-groups"
+					| "filtered-nodes";
+			}
 		>,
 		path: CheckPath,
 		ctx: FormPrintContext,
@@ -647,6 +674,11 @@ function printWith(
 				break;
 			case "case-list-lookup-count":
 				emit("case-list-lookup-count()");
+				return;
+			case "case-list-lookup-counts":
+				emit(
+					`case-list-lookup-${node.includesOpeningValue ? "values" : "counts"}(${node.position ?? ""})`,
+				);
 				return;
 			case "case-list-search-text":
 				emit(CASE_LIST_SEARCH_TEXT_PATH);
@@ -789,6 +821,10 @@ function printWith(
 				}
 				break;
 			}
+			case "filtered-nodes":
+				child(node, "of", node.of, path, ctx);
+				predicates(node, path, ctx);
+				break;
 			case "project":
 				child(node, "of", node.of, path, ctx);
 				emit("/");

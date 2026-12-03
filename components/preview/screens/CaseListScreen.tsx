@@ -47,7 +47,14 @@ import tablerRefresh from "@iconify-icons/tabler/refresh";
 import tablerSearch from "@iconify-icons/tabler/search";
 import tablerX from "@iconify-icons/tabler/x";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useEffectEvent,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { renderColumnCell } from "@/components/builder/case-list-config/columnCellRenderer";
 import { summarizeFilter } from "@/components/builder/case-list-config/predicateSummary";
@@ -102,6 +109,7 @@ import {
 } from "@/components/shadcn/dialog";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import { useAuth } from "@/lib/auth/hooks/useAuth";
+import { ANDROID_CALLOUT_STRENGTH } from "@/lib/case-store/store";
 import { listIconSelectionModule } from "@/lib/doc/entryPointProjection";
 import { useEntryCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
 import {
@@ -111,6 +119,7 @@ import {
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import { usePersonas } from "@/lib/doc/hooks/useUserCollections";
 import { useWorkerModule } from "@/lib/doc/hooks/useWorkerModule";
+import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { Uuid } from "@/lib/doc/types";
 import {
 	afterEmptySearchRegistrationFormOf,
@@ -127,18 +136,21 @@ import {
 	orderedColumns,
 	reachableCaseTypes,
 	SEARCH_RUNTIME_VALIDATION_MESSAGES,
-	searchInputGroupLabelUnitId,
 	searchScreenTitleText,
 	visibleSearchInputs,
 } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
-import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
+import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
-import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
+import {
+	searchResultDetailColumns,
+	showsSearchResultOnDetail,
+} from "@/lib/domain/searchResultDetail";
+import { uuidSchema } from "@/lib/domain/uuid";
 import { PreviewMarkdown } from "@/lib/markdown";
 import { caseColumnLabel } from "@/lib/preview/caseColumnLabel";
 import {
@@ -195,8 +207,23 @@ import {
 	type ColumnDisplayContext,
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
-import { loadCasesAction } from "@/lib/preview/engine/caseDataBinding";
 import {
+	ANDROID_COMPANION_VERSION,
+	androidCompanionListFrame,
+	androidCompanionListFrameTexts,
+} from "@/lib/preview/engine/androidCompanionProtocol";
+import {
+	androidListLookupExtraValues,
+	androidListLookupResult,
+} from "@/lib/preview/engine/androidListLookup";
+import {
+	loadCasesAction,
+	openPreviewSelectionAction,
+	type PreviewSearchClaimHandle,
+	updatePreviewSelectionAction,
+} from "@/lib/preview/engine/caseDataBinding";
+import {
+	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,
 	caseRowToFormPreload,
 	viewerTimeZone,
@@ -213,6 +240,7 @@ import {
 } from "@/lib/preview/engine/displayConditionEvaluation";
 import { expressionReadsCaseDatabase } from "@/lib/preview/engine/expressionCaseReads";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
+import type { SealedPreviewSelection } from "@/lib/preview/engine/formOpeningSnapshot";
 import {
 	awaitsPreviewIdentity,
 	previewSessionValues,
@@ -237,6 +265,7 @@ import {
 } from "@/lib/preview/engine/useNavigationDeviceCases";
 import { columnsReadHere } from "@/lib/preview/engine/viewerLocation";
 import { useCaseDataReplacementRevision } from "@/lib/preview/hooks/caseDataInvalidation";
+import { useAndroidCompanion } from "@/lib/preview/hooks/useAndroidCompanion";
 import {
 	useCaseCount,
 	useCaseData,
@@ -587,7 +616,11 @@ export function CaseListScreen({
 		caseLoadingForms.length > 0;
 
 	const message = useWorkerMessage();
-	const workerMenu = useWorkerModule(language.language, moduleUuid);
+	const workerMenu = useWorkerModule(
+		language.language,
+		moduleUuid,
+		language.profileUuid,
+	);
 	const listPurpose: WorkerListPurpose | undefined = entryStep
 		? "form-selection"
 		: openedFromCaseListMenuItem &&
@@ -664,7 +697,9 @@ export function CaseListScreen({
 	const canonicalConfig = resultDetailMenu?.caseListConfig;
 	const hasSearchResultDetail =
 		resultDetailMenu !== undefined &&
-		searchResultDetailColumns(listDoc, resultDetailMenu).length > 0;
+		searchResultDetailColumns(listDoc, resultDetailMenu).some(
+			showsSearchResultOnDetail,
+		);
 	const searchConfig = mod ? effectiveCaseSearchConfig(mod) : undefined;
 	const projectProse = useProseProjection();
 	const { signIn } = useAuth();
@@ -730,11 +765,17 @@ export function CaseListScreen({
 	 * reach this running-app pane, so no edit gate is needed here. A case
 	 * the choice just claimed is read once the device holds it: until then a
 	 * condition that reads the device's cases is still loading. */
+	const {
+		claim: claimSearchedCases,
+		inFlightCaseIds,
+		selectionWaitingForRestore,
+	} = useClaimSearchedCases();
 	const formMenuItem = useCallback(
 		(
 			form: (typeof caseLoadingForms)[number],
 			row?: Pick<FormMenuCase, "case_id">,
 			claimedCaseIds: readonly string[] = NO_CLAIMED_CASES,
+			selectionWaiting = false,
 		) => {
 			const selectedCase = row
 				? navigationSelectedCase(
@@ -745,10 +786,9 @@ export function CaseListScreen({
 						stepSession.data,
 					)
 				: undefined;
-			const deviceCases = deviceCasesHoldingClaims(
-				navigationDeviceCases,
-				claimedCaseIds,
-			);
+			const deviceCases = selectionWaiting
+				? { ...navigationDeviceCases, snapshot: null }
+				: deviceCasesHoldingClaims(navigationDeviceCases, claimedCaseIds);
 			const visibility = formDisplayVisibility({
 				condition: form.displayCondition,
 				hiddenFromMenu: form.hiddenFromMenu === true,
@@ -802,8 +842,11 @@ export function CaseListScreen({
 		[caseLoadingForms, formMenuItem],
 	);
 	const decideMultiCaseLoadingForms = useCallback(
-		() => caseLoadingForms.map((form) => formMenuItem(form)),
-		[caseLoadingForms, formMenuItem],
+		(selectionWaiting = selectionWaitingForRestore) =>
+			caseLoadingForms.map((form) =>
+				formMenuItem(form, undefined, NO_CLAIMED_CASES, selectionWaiting),
+			),
+		[caseLoadingForms, formMenuItem, selectionWaitingForRestore],
 	);
 
 	// ── Responsive split: the canvas's own width decides ──
@@ -1000,13 +1043,9 @@ export function CaseListScreen({
 	const submitSearch = useCallback(
 		(next: ReadonlyMap<string, string>, automatic = false) => {
 			if (!currentSearchScreen.current) return;
-			searchRun.submit(next);
+			searchRun.submit(next, automatic);
 			if (moduleUuid === undefined) return;
-			const given = Object.fromEntries(next);
-			const answers = {
-				...given,
-				...Object.fromEntries(searchRun.resolveHidden()),
-			};
+			const answers = searchRun.requestAnswers(next, automatic);
 			const submission = newSearchSubmission();
 			if (!automatic) setPreviewSearchInputs(moduleUuid, answers);
 			const search = (
@@ -1036,10 +1075,7 @@ export function CaseListScreen({
 		(next: ReadonlyMap<string, string>) => {
 			searchRun.changeDraft(next);
 			if (moduleUuid !== undefined)
-				setPreviewSearchInputs(moduleUuid, {
-					...Object.fromEntries(next),
-					...Object.fromEntries(searchRun.resolveHidden()),
-				});
+				setPreviewSearchInputs(moduleUuid, searchRun.requestAnswers(next));
 		},
 		[searchRun, moduleUuid, setPreviewSearchInputs],
 	);
@@ -1099,6 +1135,14 @@ export function CaseListScreen({
 	 * not the worker's restore; so do the reads of cases chosen from them. */
 	const readsSearchResults =
 		registeredCaseIds !== undefined || activeSearchInputValues !== undefined;
+	const readDoc = useMemo(
+		() =>
+			readsSearchResults
+				? listDoc
+				: workerListDocument(menuSource.doc, moduleUuid, listPurpose, false),
+		[readsSearchResults, listDoc, menuSource.doc, moduleUuid, listPurpose],
+	);
+	const readConfig = readDoc.modules[moduleUuid]?.caseListConfig;
 	/* Assigned-case exclusions constrain the Results population itself. They
 	 * therefore apply on the first load, with or without a visible Search
 	 * screen, and remain active when a worker clears or removes Search fields.
@@ -1426,6 +1470,161 @@ export function CaseListScreen({
 	}, [routeCaseReplaced, moduleUuid, navigate, setPreviewSelectedCase]);
 
 	const previewPersonaUuid = usePreviewPersonaUuid();
+	const lookup = canonicalConfig?.deviceLookup;
+	const lookupRun = uuidSchema.safeParse(previewSessionId).data;
+	const [lookupDefinition, lookupChoices] =
+		moduleUuid && lookup
+			? androidCompanionListFrameTexts(
+					moduleUuid,
+					previewPersonaUuid,
+					stepSession.chosenCaseIds,
+					lookup,
+				)
+			: [];
+	const [resolvedLookupFrame, setResolvedLookupFrame] = useState<{
+		definition: string;
+		choices: string;
+		frame: string;
+	}>();
+	useEffect(() => {
+		if (!lookupDefinition || !lookupChoices) return;
+		const controller = new AbortController();
+		void androidCompanionListFrame(lookupDefinition, lookupChoices)
+			.then((frame) => {
+				if (!controller.signal.aborted)
+					setResolvedLookupFrame({
+						definition: lookupDefinition,
+						choices: lookupChoices,
+						frame,
+					});
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) setResolvedLookupFrame(undefined);
+			});
+		return () => controller.abort();
+	}, [lookupDefinition, lookupChoices]);
+	const lookupFrame =
+		resolvedLookupFrame &&
+		resolvedLookupFrame.definition === lookupDefinition &&
+		resolvedLookupFrame.choices === lookupChoices
+			? resolvedLookupFrame.frame
+			: undefined;
+	const [lookupMatch, setLookupMatch] = useState<{
+		frame: string;
+		run: string;
+		receipt: Uuid;
+		hasStrengths: boolean;
+	}>();
+	const [lookupUsesText, setLookupUsesText] = useState<{
+		frame: string;
+		run: string;
+	}>();
+	const handoff = useAndroidCompanion(
+		platformRules.caseListDeviceLookup &&
+			accessPhase === "authorized" &&
+			lookup &&
+			appId &&
+			lookupRun &&
+			lookupFrame &&
+			(step === "browse" || step === "results")
+			? { appId, previewRun: lookupRun, frame: lookupFrame }
+			: undefined,
+	);
+	const lookupMatchesHere =
+		lookupMatch?.frame === lookupFrame && lookupMatch?.run === lookupRun
+			? lookupMatch
+			: undefined;
+	const lookupTextHere =
+		lookupUsesText?.frame === lookupFrame && lookupUsesText?.run === lookupRun;
+	const activeLookup = lookupTextHere ? undefined : lookupMatchesHere;
+	// Android filters the complete restored entity list, and a returned
+	// barcode can identify a case on any of Preview's pages. While running
+	// that text filter, page its matches instead of filtering a server page.
+	const filtersCompleteLookupList =
+		platformRules.caseListDeviceLookup && lookupTextHere;
+	const lastAutomaticLookup = useRef<string | undefined>(undefined);
+	const requestLookup = async () => {
+		if (
+			!lookup ||
+			!moduleUuid ||
+			!lookupFrame ||
+			!lookupRun ||
+			!identity ||
+			handoff.pending
+		)
+			return;
+		await handoff.start(
+			moduleUuid,
+			async (signal) => ({
+				protocol: ANDROID_COMPANION_VERSION,
+				kind: "case-list",
+				action: lookup.action,
+				extras: await androidListLookupExtraValues({
+					lookup,
+					doc: menuSource.doc,
+					moduleUuid,
+					session: searchSession,
+					sessionData: stepSession.data,
+					caseDatabase: navigationDeviceCases.snapshot,
+					lookupData: searchEnvironment.lookup,
+					legacyPlainText: false,
+					evaluate: (xpath) =>
+						engine.evaluateSearchScreenXPath(moduleUuid, xpath, signal),
+				}),
+				responseKeys: lookup.responses,
+			}),
+			async (result, signal, receipt) => {
+				if (result.kind === "unavailable") {
+					if (result.reason === "cancelled") return;
+					throw new Error(
+						result.reason === "not-installed"
+							? "The lookup app is not installed on this Android device."
+							: "The lookup app did not return a result Preview could use.",
+					);
+				}
+				if (result.kind !== "case-list") return;
+				const projected = androidListLookupResult(
+					{ ...result, extras: new Map(result.extras) },
+					lookup.responses,
+				);
+				if (signal.aborted || projected.kind === "unchanged") return;
+				if (projected.kind === "text") {
+					setLookupUsesText({ frame: lookupFrame, run: lookupRun });
+					setFilterBox({ text: projected.text, edited: true });
+					choosePage(0);
+					return;
+				}
+				setLookupUsesText(undefined);
+				setLookupMatch({
+					frame: lookupFrame,
+					run: lookupRun,
+					receipt,
+					hasStrengths: projected.values.size > 0,
+				});
+				choosePage(0);
+				return true; // Keep the verified receipt with the list's selection step.
+			},
+		);
+	};
+	const startAutomaticLookup = useEffectEvent(requestLookup);
+	const automaticLookupKey =
+		lookup?.automatic &&
+		lookupFrame &&
+		lookupRun &&
+		identity &&
+		handoff.available &&
+		(step === "browse" || step === "results")
+			? JSON.stringify([lookupRun, lookupFrame, lookup.action])
+			: undefined;
+	useEffect(() => {
+		if (
+			!automaticLookupKey ||
+			lastAutomaticLookup.current === automaticLookupKey
+		)
+			return;
+		lastAutomaticLookup.current = automaticLookupKey;
+		void startAutomaticLookup();
+	}, [automaticLookupKey]);
 	// What this worker's device holds is derived from their assignment and the
 	// place tree, and neither is an argument to the read. Sign both into the
 	// request so an assignment edit or a place move re-asks instead of serving
@@ -1485,14 +1684,16 @@ export function CaseListScreen({
 		selectionRevisionRef.current += 1;
 	}
 	const multipleSelection = config?.selection;
-	const selectionMaximum = previewCaseSelectionMaximum(
-		multipleSelection?.maximum ?? 1,
-	);
 	const automaticSelection =
 		previewing &&
 		canContinue &&
 		entryStep === undefined &&
 		multipleSelection?.autoSelect === true;
+	const selectionMaximum = multipleSelection?.maximum ?? 1;
+	const usesStoredSelection =
+		selectionMaximum > STANDARD_CASE_SELECTION_MAXIMUM;
+	const readsLegacyAutomaticSelection =
+		automaticSelection && !usesStoredSelection;
 	const manualMultipleSelection =
 		multipleSelection !== undefined && !automaticSelection;
 	/* A collaborator can replace the live case-list configuration while an
@@ -1504,6 +1705,14 @@ export function CaseListScreen({
 		[config, selectionMaximum],
 	);
 	const selectionConfigurationRef = useRef(selectionConfiguration);
+	const storedManualSelection = useRef<
+		| {
+				scopeKey: string;
+				configuration: typeof selectionConfiguration;
+				handle: NonNullable<Awaited<ReturnType<typeof openWorkerSelection>>>;
+		  }
+		| undefined
+	>(undefined);
 	const selectionValidationTokenRef = useRef<
 		| {
 				scopeKey: string;
@@ -1536,6 +1745,7 @@ export function CaseListScreen({
 		)
 			return;
 		setOpenCase(null);
+		storedManualSelection.current = undefined;
 		setSelectedChoices([]);
 	}, [taskContinuation, moduleUuid, setSelectedChoices]);
 	useEffect(() => {
@@ -1560,6 +1770,8 @@ export function CaseListScreen({
 	}, [selectionConfiguration]);
 	useEffect(() => {
 		if (previewing) return;
+		storedManualSelection.current = undefined;
+		selectionRevisionRef.current += 1;
 		setMultiSelectionState({ scopeKey: selectionScopeKey, choices: [] });
 		setSelectionAnnouncement(undefined);
 		setReviewSelection(false);
@@ -1669,8 +1881,6 @@ export function CaseListScreen({
 	 * as a restore after a claim would be (Android syncs after every claim).
 	 * Until the device holds the claim's cases, a condition that reads them
 	 * waits (`deviceCasesHoldingClaims`). */
-	const { claim: claimSearchedCases, inFlightCaseIds } =
-		useClaimSearchedCases();
 	/* Where the worker is as a choice is made: the history entry on show
 	 * and the Preview session. A choice that goes on after an await (a claim
 	 * landing, the selected cases checked) goes on only where the worker
@@ -1693,6 +1903,10 @@ export function CaseListScreen({
 	 * the step the choice was made on (`step`) meanwhile. */
 	const choiceOf = (row: FormMenuCase): PreviewCaseChoice => ({
 		...previewCaseChoiceOf(row),
+		...(lookupMatchesHere &&
+			moduleUuid && {
+				androidLookup: { moduleUuid, receipt: lookupMatchesHere.receipt },
+			}),
 		...(row.searchSource
 			? { searchSource: row.searchSource }
 			: moduleUuid &&
@@ -1714,13 +1928,16 @@ export function CaseListScreen({
 		caseIds: readonly string[],
 		step: PreviewChoiceStep = choiceStep(),
 		choices: readonly PreviewCaseChoice[] = [],
+		selection?: PreviewSearchClaimHandle,
 	): Promise<boolean> => {
-		if (caseIds.length === 0) return choiceStands(step);
-		const outcome = await claimSearchedCases(caseIds, choices);
+		if (caseIds.length === 0 && selection === undefined)
+			return choiceStands(step);
+		const outcome = await claimSearchedCases(caseIds, choices, selection);
 		/* A claim whose screen is gone (another app, scope or worker), or
 		 * whose choice the worker has left, answers no one: nothing to say. */
 		if (outcome.kind === "superseded" || !choiceStands(step)) return false;
-		if (outcome.kind === "claimed") return true;
+		if (outcome.kind === "claimed" || outcome.kind === "claimed-selection")
+			return true;
 		showToast(
 			"error",
 			"message" in outcome
@@ -1732,7 +1949,21 @@ export function CaseListScreen({
 	const claimChoices = (
 		choices: readonly PreviewCaseChoice[],
 		step?: PreviewChoiceStep,
-	) => postClaim(claimableCaseIds(choices), step, choices);
+		selection?: PreviewSearchClaimHandle,
+	) => postClaim(claimableCaseIds(choices), step, choices, selection);
+	const selectionClaim = (
+		selection: SealedPreviewSelection | undefined,
+		choices: readonly PreviewCaseChoice[],
+	): PreviewSearchClaimHandle | undefined => {
+		const source = choices[0]?.searchSource;
+		if (selection === undefined || source === undefined) return;
+		return {
+			id: selection.id,
+			revision: selection.revision,
+			previewRun: previewSessionId,
+			source: { ...source, answers: [...source.answers] },
+		};
+	};
 	/* The cases choosing this row claims at the result: none in a module
 	 * whose claim waits for the form. */
 	const claimedAtResult = (row: CaseRowWithCalculated) =>
@@ -1784,6 +2015,11 @@ export function CaseListScreen({
 		reload: reloadCases,
 	} = useCases({
 		appId,
+		...(lookupMatchesHere && {
+			androidLookupReceipt: lookupMatchesHere.receipt,
+			androidLookupDisplay: activeLookup ? "matches" : "all",
+			previewRun: previewSessionId,
+		}),
 		/* No results query runs where the list does not exist yet: on the
 		 * Search step until the worker's search completes, while the step
 		 * waits for the Search action's condition, on Results before the
@@ -1799,8 +2035,8 @@ export function CaseListScreen({
 				? undefined
 				: caseType?.name,
 		...(registeredCaseIds === undefined ? {} : { caseIds: registeredCaseIds }),
-		caseListConfig: canonicalConfig,
-		blueprint: listDoc,
+		caseListConfig: readConfig,
+		blueprint: readDoc,
 		...(moduleUuid === undefined ? {} : { moduleUuid }),
 		language: language.language,
 		/* The registered case is the whole population (the wire's frame keys
@@ -1814,8 +2050,11 @@ export function CaseListScreen({
 		// fresh `caseTypes` reference re-fires the load on a schema edit.
 		caseTypes,
 		parentCase: parentCaseConstraint,
-		page: automaticSelection ? undefined : casePage,
-		...(automaticSelection && { automaticSelection }),
+		page:
+			readsLegacyAutomaticSelection || filtersCompleteLookupList
+				? undefined
+				: casePage,
+		...(readsLegacyAutomaticSelection && { automaticSelection: true as const }),
 		/* What the worker owns is the list's identity; a claim re-reads the
 		 * list through the case data revision and keeps the settled rows on
 		 * screen. */
@@ -1952,8 +2191,8 @@ export function CaseListScreen({
 		parentCase: parentCaseConstraint,
 		ancestorDepth: 0,
 		moduleUuid,
-		caseListConfig: canonicalConfig,
-		blueprint: listDoc,
+		caseListConfig: readConfig,
+		blueprint: readDoc,
 		caseTypes,
 		// A canonical Details URL loads its case by identity rather than off
 		// the page, so this is the one read that could otherwise open a case
@@ -2094,12 +2333,14 @@ export function CaseListScreen({
 	 * tile list. The split is derived once here — the same geometry, cut into
 	 * the header a group draws once and the body every member repeats. */
 	const tileGrouping = config?.tile?.grouping;
+	const drawsGroupedCards =
+		tileGrouping !== undefined && tileGrouping.headerRows >= 0;
 	const resultsTileLayout: ResultsTileLayout | undefined = !tileActive
 		? undefined
 		: {
 				projection: tileProjection,
 				columns: tileColumns,
-				...(tileGrouping !== undefined && {
+				...(drawsGroupedCards && {
 					grouped: splitTileGridByGroupHeader(
 						tileProjection,
 						tileGrouping.headerRows,
@@ -2135,24 +2376,21 @@ export function CaseListScreen({
 	 * whose numbers count groups, while `totalMatchingCases` keeps counting
 	 * cases. A grouped page is unbounded in rows by construction: N groups
 	 * arrive with however many cases they hold. */
-	const settledPageOffset =
+	const serverPageOffset =
 		groupedResult?.pageOffset ??
 		(state.kind === "rows"
 			? (state.pageOffset ?? requestedPageIndex * CASE_LIST_PAGE_SIZE)
 			: requestedPageIndex * CASE_LIST_PAGE_SIZE);
-	const settledPageSize =
+	const serverPageSize =
 		groupedResult?.pageSize ??
 		(state.kind === "rows" ? (state.pageSize ?? CASE_LIST_PAGE_SIZE) : 0);
-	const settledPageIndex =
-		settledPageSize > 0
-			? Math.floor(settledPageOffset / settledPageSize)
+	const serverPageIndex =
+		serverPageSize > 0
+			? Math.floor(serverPageOffset / serverPageSize)
 			: requestedPageIndex;
 	/** What the pager counts: groups when the list is grouped, cases when not. */
-	const pagedUnitTotal = groupedResult?.totalGroupCount ?? totalMatchingCases;
-	const pagedUnitCount = groupedResult?.groups.length ?? loadedRows.length;
-	const pageStart = pagedUnitCount === 0 ? 0 : settledPageOffset + 1;
-	const pageEnd = settledPageOffset + pagedUnitCount;
-	const pageLocalFilter = pagedUnitTotal > pagedUnitCount;
+	const serverUnitTotal = groupedResult?.totalGroupCount ?? totalMatchingCases;
+	const serverUnitCount = groupedResult?.groups.length ?? loadedRows.length;
 	const routeCase = useMemo<CaseRowWithCalculated | null>(() => {
 		if (!routeCaseId || routeCaseReplaced) return null;
 		const projected = loadedRows.find((row) => row.case_id === routeCaseId);
@@ -2297,12 +2535,18 @@ export function CaseListScreen({
 	const holdFormMenu = (
 		cases: readonly PreviewCaseChoice[],
 		replaceList = false,
+		recordSelection?: SealedPreviewSelection,
+		recordSelectionCount?: number,
 	) => {
 		if (!moduleUuid) return;
 		if (routeCaseId !== undefined) explicitRouteCloseRef.current = routeCaseId;
 		setOpenCase(null);
 		navigate.holdPreviewMenu(
-			{ moduleUuid, cases },
+			{
+				moduleUuid,
+				cases,
+				...(recordSelection && { recordSelection, recordSelectionCount }),
+			},
 			{
 				replace: replaceList || routeCaseId !== undefined,
 				session: previewSessionId,
@@ -2393,47 +2637,94 @@ export function CaseListScreen({
 			groupedResult === undefined ? undefined : groupedPageRows(groupedResult),
 		[groupedResult],
 	);
-	const filteredRows = useMemo(
-		() =>
-			rowsMatchingFilterText(
-				visibleColumns,
-				groupedRows?.rows ?? loadedRows,
-				filterText,
-				resultsDisplayContext,
-				orderPlan,
-				{
-					fuzzy: fuzzyListSearch,
-					rules: platformRules.listFilter,
-					edited: filterBox.edited,
-					imageReference,
-					sortChoice,
-				},
-			),
-		[
-			fuzzyListSearch,
-			imageReference,
-			sortChoice,
-			groupedRows,
-			loadedRows,
+	const matchedRows = useMemo(() => {
+		const rows = groupedRows?.rows ?? loadedRows;
+		if (activeLookup) return rows;
+		return rowsMatchingFilterText(
 			visibleColumns,
+			rows,
 			filterText,
-			filterBox.edited,
 			resultsDisplayContext,
 			orderPlan,
-			platformRules.listFilter,
-		],
-	);
-	const tileCards = useMemo(
+			{
+				fuzzy: fuzzyListSearch,
+				rules: platformRules.listFilter,
+				edited: filterBox.edited,
+				imageReference,
+				sortChoice,
+			},
+		);
+	}, [
+		activeLookup,
+		fuzzyListSearch,
+		imageReference,
+		sortChoice,
+		groupedRows,
+		loadedRows,
+		visibleColumns,
+		filterText,
+		filterBox.edited,
+		resultsDisplayContext,
+		orderPlan,
+		platformRules.listFilter,
+	]);
+	const matchingGroups = useMemo(
 		() =>
 			groupedRows === undefined
 				? undefined
-				: tileGroupCards(filteredRows, groupedRows.keyOf),
-		[groupedRows, filteredRows],
+				: tileGroupCards(matchedRows, groupedRows.keyOf),
+		[groupedRows, matchedRows],
 	);
+	const tileCards = drawsGroupedCards ? matchingGroups : undefined;
+	// Negative heading rows still use the Core group order and group pager.
+	// Web Apps gives every case in that ordered page its own tile and selection.
+	const completeLookupPage = filtersCompleteLookupList
+		? Math.min(
+				requestedPageIndex,
+				Math.max(0, Math.ceil(matchedRows.length / CASE_LIST_PAGE_SIZE) - 1),
+			)
+		: undefined;
+	const settledPageIndex = completeLookupPage ?? serverPageIndex;
+	const settledPageOffset =
+		completeLookupPage === undefined
+			? serverPageOffset
+			: completeLookupPage * CASE_LIST_PAGE_SIZE;
+	const settledPageSize =
+		completeLookupPage === undefined ? serverPageSize : CASE_LIST_PAGE_SIZE;
+	const filteredRows = useMemo(() => {
+		if (completeLookupPage !== undefined)
+			return matchedRows.slice(
+				settledPageOffset,
+				settledPageOffset + CASE_LIST_PAGE_SIZE,
+			);
+		if (!drawsGroupedCards && matchingGroups !== undefined)
+			return matchingGroups.flatMap(({ rows }) => rows);
+		return matchedRows;
+	}, [
+		completeLookupPage,
+		drawsGroupedCards,
+		matchingGroups,
+		matchedRows,
+		settledPageOffset,
+	]);
+	const pagedUnitTotal = filtersCompleteLookupList
+		? matchedRows.length
+		: serverUnitTotal;
+	const pagedUnitCount = filtersCompleteLookupList
+		? filteredRows.length
+		: serverUnitCount;
+	const pageStart = pagedUnitCount === 0 ? 0 : settledPageOffset + 1;
+	const pageEnd = settledPageOffset + pagedUnitCount;
+	const pageLocalFilter =
+		!filtersCompleteLookupList && serverUnitTotal > serverUnitCount;
 	/* Whether the filter narrows what the list shows: typed text, or an
 	 * emptied box that still drops a row (Android runs it once edited). */
+	const matchingFilterCount = filtersCompleteLookupList
+		? matchedRows.length
+		: filteredRows.length;
 	const filterActive =
-		filterText !== "" || filteredRows.length !== loadedRows.length;
+		!activeLookup &&
+		(filterText !== "" || matchingFilterCount !== loadedRows.length);
 	const caseCount = (count: number) =>
 		message(count === 1 ? "caseCountOne" : "caseCountMany", {
 			count: count.toLocaleString(),
@@ -2448,10 +2739,10 @@ export function CaseListScreen({
 		total:
 			groupedResult !== undefined
 				? groupCount(pagedUnitTotal)
-				: caseCount(totalMatchingCases),
+				: caseCount(pagedUnitTotal),
 	});
 	const filteredCount = message("filteredCount", {
-		shown: filteredRows.length.toLocaleString(),
+		shown: matchingFilterCount.toLocaleString(),
 		total: caseCount(loadedRows.length),
 	});
 	const visibleResultCount = filterActive
@@ -2489,12 +2780,16 @@ export function CaseListScreen({
 		title: workerSearchTitle === "" ? null : workerSearchTitle,
 		subtitle:
 			(localizedValues.get(
+				generatedWordingId(moduleUuid, "searchDescription"),
+			) as string | undefined) ??
+			(localizedValues.get(
 				makeTranslationUnitId(
 					"module",
 					moduleUuid ?? "missing",
 					"search-subtitle",
 				),
-			) as string | undefined) ?? searchConfig?.searchScreenSubtitle,
+			) as string | undefined) ??
+			searchConfig?.searchScreenSubtitle,
 	});
 	const localizedSearchValidationMessages = useMemo(
 		() =>
@@ -2749,7 +3044,7 @@ export function CaseListScreen({
 	const resultDetailRequired = hasSearchResultDetail && readsSearchResults;
 	const resultDetailReceipt =
 		resultDetailRequired && state.kind === "rows"
-			? state.resultReceipt
+			? (state.resultDetailReceipt ?? state.resultReceipt)
 			: undefined;
 	const openChosenDetail = useCallback(
 		(row: CaseRowWithCalculated) => {
@@ -2917,6 +3212,8 @@ export function CaseListScreen({
 		/** Where the worker stood as they made the choice. */
 		step: PreviewChoiceStep = choiceStep(),
 		replaceList = false,
+		recordSelection?: SealedPreviewSelection,
+		recordSelectionCount?: number,
 	) => {
 		if (!moduleUuid) return;
 		/* In a menu whose forms read the search the claim sits in the form's
@@ -2924,21 +3221,22 @@ export function CaseListScreen({
 		 * a selected parent, the entry's other case datums. The form opens
 		 * once the claim has landed, so its device holds them; a claim that
 		 * did not land keeps the worker here with the reason shown. */
-		if (
-			formsReadSearch &&
-			!(await claimChoices(
-				[
-					...cases,
-					...parentSelectClaimChoices(
-						menuSource,
-						moduleUuid,
-						menuCaseSelections,
-					),
-				],
-				step,
-			))
-		)
-			return;
+		if (formsReadSearch) {
+			const sealedSearch = selectionClaim(recordSelection, cases);
+			const parents = parentSelectClaimChoices(
+				menuSource,
+				moduleUuid,
+				menuCaseSelections,
+			);
+			if (
+				!(await claimChoices(
+					sealedSearch ? parents : [...cases, ...parents],
+					step,
+					sealedSearch,
+				))
+			)
+				return;
+		}
 		setOpenCase(null);
 		const caseDatabase =
 			retainedFormUuid === formUuid
@@ -2947,6 +3245,7 @@ export function CaseListScreen({
 		setPreviewCaseTarget({
 			formUuid,
 			cases,
+			...(recordSelection && { recordSelection, recordSelectionCount }),
 			...(chosenAfterCase && {
 				formChosenAfterCase: previewCaseListMenuChoice(moduleUuid),
 			}),
@@ -2957,7 +3256,7 @@ export function CaseListScreen({
 			...(caseDatabase !== undefined && {
 				caseDatabase,
 				caseData:
-					cases.length === 1
+					cases.length === 1 && recordSelection === undefined
 						? caseDatabaseToFormPreloads(
 								caseDatabase,
 								cases[0].caseId,
@@ -2979,6 +3278,8 @@ export function CaseListScreen({
 		cases: readonly (PreviewCaseChoice & {
 			readonly caseProperties?: Readonly<Record<string, string>>;
 		})[],
+		recordSelection?: SealedPreviewSelection,
+		selectedCount = cases.length,
 	) => {
 		if (!moduleUuid || !mod.caseType) return;
 		setOpenCase(null);
@@ -2995,10 +3296,15 @@ export function CaseListScreen({
 						)
 					: undefined,
 			);
-		setPreviewMenuCaseSelection(moduleUuid, {
+		const selectedHere = {
 			caseType: mod.caseType,
 			cases,
-		});
+			...(recordSelection && {
+				recordSelection: { ...recordSelection, sourceModule: moduleUuid },
+				recordSelectionCount: selectedCount,
+			}),
+		};
+		setPreviewMenuCaseSelection(moduleUuid, selectedHere);
 		const staleSelectionModuleUuids = dependentMenuSelectionUuids(
 			menuSource,
 			moduleUuid,
@@ -3023,11 +3329,14 @@ export function CaseListScreen({
 						target.moduleUuid,
 						{
 							...menuCaseSelections,
-							[moduleUuid]: { caseType: mod.caseType, cases },
+							[moduleUuid]: selectedHere,
 						},
 					).selectedCase;
 					setPreviewCaseTarget({
 						formUuid: target.formUuid,
+						...(selected?.recordSelection && {
+							recordSelection: selected.recordSelection,
+						}),
 						cases: CASE_LOADING_FORM_TYPES.has(
 							menuSource.forms[target.formUuid].type,
 						)
@@ -3148,6 +3457,76 @@ export function CaseListScreen({
 		selectionMaximum,
 		language.language,
 	);
+	const saveManualSelection = async (
+		operation: Extract<
+			Parameters<typeof updatePreviewSelectionAction>[0]["operation"],
+			{ kind: "choose" | "choose-page" }
+		>,
+		choices: readonly PreviewCaseChoice[],
+		afterSave: () => void,
+	) => {
+		if (!usesStoredSelection) {
+			setSelectedChoices(choices);
+			afterSave();
+			return;
+		}
+		if (selectionValidationTokenRef.current !== undefined) return;
+		const step = choiceStep();
+		const token = {
+			scopeKey: selectionScopeKey,
+			revision: selectionRevisionRef.current,
+			configuration: selectionConfiguration,
+		};
+		const draftStillStands = () =>
+			sessionApi.getState().previewSessionId === step.session &&
+			selectionScopeRef.current === token.scopeKey &&
+			selectionConfigurationRef.current === token.configuration &&
+			selectionRevisionRef.current === token.revision;
+		selectionValidationTokenRef.current = token;
+		setValidatingSelection(true);
+		try {
+			const open = storedManualSelection.current;
+			if (
+				open?.scopeKey === token.scopeKey &&
+				open.configuration === token.configuration
+			) {
+				const saved = await open.handle.update(operation);
+				if (!draftStillStands()) return;
+				if (
+					saved.kind !== "selection" ||
+					saved.selection.selected !== choices.length
+				) {
+					storedManualSelection.current = undefined;
+					announce("selectionUnavailable");
+					return;
+				}
+			} else {
+				const handle = await restoreWorkerChoices(choices, step);
+				if (!draftStillStands() || !choiceStands(step)) return;
+				if (!handle) {
+					announce("selectionUnavailable");
+					return;
+				}
+				storedManualSelection.current = {
+					scopeKey: token.scopeKey,
+					configuration: token.configuration,
+					handle,
+				};
+			}
+			setSelectedChoices(choices);
+			if (choiceStands(step)) afterSave();
+		} catch {
+			if (draftStillStands() && choiceStands(step)) {
+				storedManualSelection.current = undefined;
+				announce("selectionUnavailable");
+			}
+		} finally {
+			if (selectionValidationTokenRef.current === token) {
+				selectionValidationTokenRef.current = undefined;
+				setValidatingSelection(false);
+			}
+		}
+	};
 	const toggleMultipleCase = (row: CaseRowWithCalculated) => {
 		if (validatingSelection) return;
 		const choice = choiceOf(row);
@@ -3162,11 +3541,15 @@ export function CaseListScreen({
 			return;
 		}
 		const next = togglePreviewCaseChoice(selectedChoices, choice);
-		setSelectedChoices(next);
-		announce(alreadySelected ? "caseRemoved" : "caseSelected", {
-			name: row.case_name,
-			count: next.length,
-		});
+		void saveManualSelection(
+			{ kind: "choose", caseId: choice.caseId, checked: !alreadySelected },
+			next,
+			() =>
+				announce(alreadySelected ? "caseRemoved" : "caseSelected", {
+					name: row.case_name,
+					count: next.length,
+				}),
+		);
 	};
 	const chooseVisibleCases = () => {
 		if (validatingSelection) return;
@@ -3180,17 +3563,28 @@ export function CaseListScreen({
 			visibleChoices,
 			selectionMaximum,
 		);
-		setSelectedChoices(result.choices);
-		if (result.skipped > 0)
-			announce("selectionSkipped", {
-				count: result.choices.length,
-				skipped: result.skipped,
-				maximum: selectionMaximum,
-			});
+		const announceVisible = () => {
+			if (result.skipped > 0)
+				announce("selectionSkipped", {
+					count: result.choices.length,
+					skipped: result.skipped,
+					maximum: selectionMaximum,
+				});
+			else
+				announce(
+					result.choices.length === 1
+						? "selectedCountOne"
+						: "selectedCountMany",
+					{ count: result.choices.length },
+				);
+		};
+		const added = result.choices.slice(selectedChoices.length);
+		if (added.length === 0) announceVisible();
 		else
-			announce(
-				result.choices.length === 1 ? "selectedCountOne" : "selectedCountMany",
-				{ count: result.choices.length },
+			void saveManualSelection(
+				{ kind: "choose-page", caseIds: added.map((choice) => choice.caseId) },
+				result.choices,
+				announceVisible,
 			);
 	};
 	const finishSelectedCaseNavigation = async (
@@ -3198,55 +3592,226 @@ export function CaseListScreen({
 		/** Where the worker stood as they pressed Continue. */
 		step: PreviewChoiceStep,
 		replaceList = false,
+		recordSelection?: SealedPreviewSelection,
+		selectedCount = choices.length,
 	) => {
 		if (!choiceStands(step)) return;
 		/* Read the live limit at the final effect boundary. The async caller's
 		 * render may predate a collaborator lowering it, and preserving the exact
 		 * selected set is safer than silently trimming cases to make it fit. */
 		const currentSelectionBlocker = previewCaseSelectionMessage(
-			choices.length,
+			selectedCount,
 			selectionConfigurationRef.current.maximum,
 			language.language,
 		);
 		if (currentSelectionBlocker !== undefined) {
 			announceSelectionBlocker(
-				choices.length,
+				selectedCount,
 				selectionConfigurationRef.current.maximum,
 			);
 			return;
 		}
-		if (claimsAtResult && !(await claimChoices(choices, step))) return;
+		const sealedSearch = claimsAtResult
+			? selectionClaim(recordSelection, choices)
+			: undefined;
+		if (
+			claimsAtResult &&
+			!(await claimChoices(sealedSearch ? [] : choices, step, sealedSearch))
+		)
+			return;
 		if (openedFromCaseListMenuItem) {
 			routeCaseListMenuItemSelection();
 			return;
 		}
 		if (selectsForMenu) {
-			continueAfterMenuSelection(choices);
+			continueAfterMenuSelection(choices, recordSelection, selectedCount);
 			return;
 		}
 		/* A form requested before the cases opens with them, and no menu is
 		 * listed (`previewRequestedForm`). */
 		const requestedForm = retainedFormUuid ?? seededFormUuid;
 		if (requestedForm !== undefined) {
-			await openFormWithCases(requestedForm, choices, false, step, replaceList);
+			await openFormWithCases(
+				requestedForm,
+				choices,
+				false,
+				step,
+				replaceList,
+				recordSelection,
+				recordSelection ? selectedCount : undefined,
+			);
 			return;
 		}
 		/* Otherwise Core lists the menu, reading its form conditions once the
 		 * cases are chosen (`MenuLoader.addRelevantCommandEntries`); one that
 		 * reads data the device lacks fails the whole screen, which the form
 		 * menu shows in its place. */
-		const read = readPreviewScreen(() => decideMultiCaseLoadingForms());
+		const read = readPreviewScreen(() =>
+			decideMultiCaseLoadingForms(sealedSearch !== undefined),
+		);
 		if (read.kind === "refused" || read.value.length > 0)
-			holdFormMenu(choices, replaceList);
+			holdFormMenu(
+				recordSelection && !formsReadSearch ? choices.slice(0, 1) : choices,
+				replaceList,
+				recordSelection,
+				recordSelection ? selectedCount : undefined,
+			);
+	};
+	const openWorkerSelection = async (step: PreviewChoiceStep) => {
+		if (!moduleUuid || !caseType || !canonicalConfig || !choiceStands(step))
+			return;
+		const scope = {
+			appId,
+			moduleUuid,
+			previewRun: previewSessionId,
+			blueprintDigest: await blueprintRevisionDigest(menuSource.doc),
+			personaUuid: previewPersonaUuid,
+			device: withNavigationWidth(device),
+		};
+		const request = {
+			...scope,
+			caseType: caseType.name,
+			caseListConfig: readConfig,
+			blueprint: toRscSerializableDoc(readDoc),
+			language: language.language,
+			parentCase: parentCaseConstraint,
+			search: readsSearchResults,
+			inputValues:
+				activeSearchInputValues && Object.fromEntries(activeSearchInputValues),
+			excludedOwnerIdsExpression,
+			defaultSearch: submittedSearchOf(searchState)?.automatic === true,
+			csqlRuntime,
+			chosenCaseIds: stepSession.chosenCaseIds,
+			sortChoice,
+			viewerTimeZone: viewerTimeZone(),
+		};
+		const opened = await openPreviewSelectionAction(request);
+		if (opened.kind !== "selection" || !choiceStands(step)) return;
+		const selection = opened.selection;
+		let editRevision = selection.editRevision;
+		const update = async (
+			operation: Parameters<
+				typeof updatePreviewSelectionAction
+			>[0]["operation"],
+		) => {
+			const result = await updatePreviewSelectionAction({
+				...scope,
+				selection: selection.id,
+				editRevision,
+				operation,
+			});
+			if (result.kind === "selection")
+				editRevision = result.selection.editRevision;
+			return result;
+		};
+		const snapshot = () =>
+			openPreviewSelectionAction({
+				...request,
+				snapshotOf: { id: selection.id, editRevision },
+			});
+		return { selection, update, snapshot };
+	};
+	const restoreWorkerChoices = async (
+		choices: readonly PreviewCaseChoice[],
+		step: PreviewChoiceStep,
+	) => {
+		const opened = await openWorkerSelection(step);
+		if (opened?.selection.selected !== 0) return;
+		for (let offset = 0; offset < choices.length; offset += 100) {
+			const ids = choices
+				.slice(offset, offset + 100)
+				.map((choice) => choice.caseId);
+			const updated = await opened.update({
+				kind: "choose-page",
+				caseIds: ids,
+			});
+			if (
+				updated.kind !== "selection" ||
+				!choiceStands(step) ||
+				updated.selection.selected !== offset + ids.length
+			)
+				return;
+		}
+		return opened;
+	};
+	const loadAutomaticChoices = async (position: PreviewChoiceStep) => {
+		const opened = await openWorkerSelection(position);
+		if (!opened?.selection.selected || !opened.selection.revision) return;
+		const collection = {
+			id: opened.selection.id,
+			revision: opened.selection.revision,
+		};
+		// The local form or its menu can open from the ordered selection.
+		// Keep the first tile for navigation. The complete record set is
+		// needed only by routes that still pass the cases into a claim or
+		// another menu.
+		if (!openedFromCaseListMenuItem && !selectsForMenu && !formsReadSearch) {
+			const page = await opened.update({
+				kind: "page",
+				after: 0,
+				size: 1,
+				chosenOnly: true,
+			});
+			if (page.kind !== "page" || !choiceStands(position)) return;
+			const [first] = page.items;
+			if (!first) return;
+			return {
+				choices: [
+					choiceOf({
+						case_id: first.caseId,
+						case_type: first.caseType,
+						case_name: first.caseName,
+						heldOnDevice: first.heldOnDevice ?? undefined,
+					}),
+				],
+				collection,
+				selectedCount: opened.selection.selected,
+			};
+		}
+		const choices: PreviewCaseChoice[] = [];
+		for (let after = 0; after < opened.selection.offered; after += 100) {
+			const page = await opened.update({ kind: "page", after, size: 100 });
+			if (page.kind !== "page" || !choiceStands(position)) return;
+			for (const item of page.items) {
+				if (!item.checked) continue;
+				choices.push(
+					choiceOf({
+						case_id: item.caseId,
+						case_type: item.caseType,
+						case_name: item.caseName,
+						heldOnDevice: item.heldOnDevice ?? undefined,
+					}),
+				);
+			}
+		}
+		if (choices.length !== opened.selection.selected) return;
+		return {
+			choices,
+			collection,
+			selectedCount: opened.selection.selected,
+		};
 	};
 	advanceAutoBatch.current = (rows) => {
 		const run = choiceStep();
 		setAutomaticSelectionFailure(undefined);
-		void finishSelectedCaseNavigation(
-			rows.map(previewCaseChoiceOf),
-			run,
-			step === "browse" && !openedFromCaseListMenuItem,
-		).then(
+		const continueWhenReady = async () => {
+			const selected = usesStoredSelection
+				? await loadAutomaticChoices(run)
+				: {
+						choices: rows.map(previewCaseChoiceOf),
+						collection: undefined,
+						selectedCount: rows.length,
+					};
+			if (!selected) return;
+			await finishSelectedCaseNavigation(
+				selected.choices,
+				run,
+				step === "browse" && !openedFromCaseListMenuItem,
+				selected.collection,
+				selected.selectedCount,
+			);
+		};
+		void continueWhenReady().then(
 			() => {
 				if (choiceStands(run) && !openedFromCaseListMenuItem)
 					setAutomaticSelectionFailure(selectionScopeKey);
@@ -3260,6 +3825,7 @@ export function CaseListScreen({
 		if (
 			selectionBlocker !== undefined ||
 			validatingSelection ||
+			selectionValidationTokenRef.current !== undefined ||
 			caseType === undefined
 		) {
 			if (selectionBlocker !== undefined) {
@@ -3274,10 +3840,63 @@ export function CaseListScreen({
 				moduleUuid,
 				menuSource.doc.formOrder[moduleUuid]?.[0],
 			);
-		if (flatClose) {
-			// Its signed opening checks the whole ordered set and uses only
-			// the bounded selected-record projection.
-			await finishSelectedCaseNavigation(selectedChoices, choiceStep());
+		if (
+			flatClose ||
+			(multipleSelection &&
+				multipleSelection.maximum > STANDARD_CASE_SELECTION_MAXIMUM)
+		) {
+			const position = choiceStep();
+			const attempt = {
+				scopeKey: selectionScopeKey,
+				revision: selectionRevisionRef.current,
+				configuration: selectionConfiguration,
+			};
+			selectionValidationTokenRef.current = attempt;
+			const stillChoosing = () =>
+				choiceStands(position) &&
+				selectionValidationTokenRef.current === attempt &&
+				selectionScopeRef.current === attempt.scopeKey &&
+				selectionConfigurationRef.current === attempt.configuration &&
+				selectionRevisionRef.current === attempt.revision;
+			setValidatingSelection(true);
+			try {
+				const open = storedManualSelection.current;
+				const draft =
+					open?.scopeKey === selectionScopeKey &&
+					open.configuration === selectionConfiguration
+						? open.handle
+						: await restoreWorkerChoices(selectedChoices, position);
+				if (!stillChoosing()) return;
+				if (draft) {
+					storedManualSelection.current = {
+						scopeKey: selectionScopeKey,
+						configuration: selectionConfiguration,
+						handle: draft,
+					};
+				}
+				const snapped = await draft?.snapshot();
+				if (!stillChoosing()) return;
+				if (
+					snapped?.kind === "selection" &&
+					snapped.selection.revision &&
+					snapped.selection.selected === selectedChoices.length
+				) {
+					await finishSelectedCaseNavigation(selectedChoices, position, false, {
+						id: snapped.selection.id,
+						revision: snapped.selection.revision,
+					});
+				} else {
+					storedManualSelection.current = undefined;
+					announce("selectionUnavailable");
+				}
+			} catch {
+				if (stillChoosing()) announce("selectionUnavailable");
+			} finally {
+				if (selectionValidationTokenRef.current === attempt) {
+					selectionValidationTokenRef.current = undefined;
+					setValidatingSelection(false);
+				}
+			}
 			return;
 		}
 		const validationToken = {
@@ -3504,23 +4123,14 @@ export function CaseListScreen({
 							landmarkLabel={title ?? undefined}
 							scopeKey={moduleUuid}
 							searchInputs={config?.searchInputs ?? []}
-							searchInputGroups={config?.searchInputGroups?.map((group) => ({
-								...group,
-								label:
-									(localizedValues.get(
-										generatedWordingId(group.uuid, "searchGroupHeading"),
-									) as string | undefined) ??
-									(localizedValues.get(
-										searchInputGroupLabelUnitId(group.uuid),
-									) as string | undefined) ??
-									group.label,
-							}))}
+							searchInputGroups={config?.searchInputGroups}
 							filter={config?.filter}
 							caseType={caseType}
 							session={searchSession}
 							evaluateOnDevice={evaluateSearchScreenXPath}
 							environment={searchEnvironment}
 							value={searchRun.draft}
+							widgetAnswers={searchRun.widgetAnswers}
 							onChange={changeSearchDraft}
 							onSubmit={submitSearch}
 							submitLabel={searchButton}
@@ -3696,95 +4306,103 @@ export function CaseListScreen({
 				projectProse,
 			}),
 		}));
-	const formMenuPane = displayedFormMenuCase !== null && (
-		<div className="max-w-lg min-w-0 flex-1">
-			{/* Back is a step back: it leaves the menu's history entries for
-			 *  the list's, letting the case go, as CommCare's step back pops the
-			 *  case (`CommCareSession.stepBack`). The case's details the choice
-			 *  went through are no step of the session, and the menu's entry
-			 *  replaced them (`holdFormMenu`). */}
-			<Button
-				ref={formMenuBackRef}
-				type="button"
-				variant="ghost"
-				onClick={() => stepBackOffPreviewHeldMenu(previewSessionId)}
-				className="-ml-2 mb-3 gap-1.5 rounded-md px-2 py-1.5 text-[14px] text-nova-violet-bright not-disabled:hover:bg-nova-violet/[0.08] not-disabled:hover:text-nova-violet-bright"
-			>
-				<Icon icon={tablerChevronLeft} width="15" height="15" />
-				<WorkerText message="backToResults" />
-			</Button>
-			<h1
-				data-form-menu-case-title
-				className="mb-1 min-w-0 font-display font-bold text-xl whitespace-normal break-words tracking-tighter text-nova-text [overflow-wrap:anywhere]"
-			>
-				{displayedFormMenuCase.case_name || message("case")}
-			</h1>
-			{formMenuRead.kind === "refused" ? (
-				<PreviewDataRefusalPanel
-					surface="menu"
-					reason={formMenuRead.refusal.reason}
-				/>
-			) : (
-				<p className="mb-4 text-[13px] text-nova-text-muted">
-					{message("chooseCaseTask")}
-				</p>
-			)}
-			<PreviewMenuChoices
-				doc={menuSource.doc}
-				screen={{ kind: "menu", moduleUuid }}
-			>
-				{formMenuDecided.map(({ form, visibility, badge }) => {
-					const localizedFormName =
-						(localizedValues.get(generatedWordingId(form.uuid, "formTitle")) as
-							| string
-							| undefined) ?? form.name;
-					if (visibility === "hidden") return null;
-					if (visibility === "pending") {
+	const heldFormMenuChoice = stateBelongsToModule
+		? heldChoices?.[0]
+		: undefined;
+	const formMenuPane = displayedFormMenuCase !== null &&
+		heldFormMenuChoice !== undefined && (
+			<div className="max-w-lg min-w-0 flex-1">
+				{/* Back is a step back: it leaves the menu's history entries for
+				 *  the list's, letting the case go, as CommCare's step back pops the
+				 *  case (`CommCareSession.stepBack`). The case's details the choice
+				 *  went through are no step of the session, and the menu's entry
+				 *  replaced them (`holdFormMenu`). */}
+				<Button
+					ref={formMenuBackRef}
+					type="button"
+					variant="ghost"
+					onClick={() => stepBackOffPreviewHeldMenu(previewSessionId)}
+					className="-ml-2 mb-3 gap-1.5 rounded-md px-2 py-1.5 text-[14px] text-nova-violet-bright not-disabled:hover:bg-nova-violet/[0.08] not-disabled:hover:text-nova-violet-bright"
+				>
+					<Icon icon={tablerChevronLeft} width="15" height="15" />
+					<WorkerText message="backToResults" />
+				</Button>
+				<h1
+					data-form-menu-case-title
+					className="mb-1 min-w-0 font-display font-bold text-xl whitespace-normal break-words tracking-tighter text-nova-text [overflow-wrap:anywhere]"
+				>
+					{displayedFormMenuCase.case_name || message("case")}
+				</h1>
+				{formMenuRead.kind === "refused" ? (
+					<PreviewDataRefusalPanel
+						surface="menu"
+						reason={formMenuRead.refusal.reason}
+					/>
+				) : (
+					<p className="mb-4 text-[13px] text-nova-text-muted">
+						{message("chooseCaseTask")}
+					</p>
+				)}
+				<PreviewMenuChoices
+					doc={menuSource.doc}
+					screen={{ kind: "menu", moduleUuid }}
+				>
+					{formMenuDecided.map(({ form, visibility, badge }) => {
+						const localizedFormName =
+							(localizedValues.get(
+								generatedWordingId(form.uuid, "formTitle"),
+							) as string | undefined) ?? form.name;
+						if (visibility === "hidden") return null;
+						if (visibility === "pending") {
+							return (
+								<Skeleton
+									key={form.uuid}
+									className="h-[58px] w-full rounded-lg"
+								/>
+							);
+						}
 						return (
-							<Skeleton
+							<PreviewMenuChoice
 								key={form.uuid}
-								className="h-[58px] w-full rounded-lg"
-							/>
-						);
-					}
-					return (
-						<PreviewMenuChoice
-							key={form.uuid}
-							audioLabel={menuSource.forms[form.uuid]?.audioLabel}
-							label={localizedFormName}
-						>
-							<Button
-								type="button"
-								variant="outline"
-								onClick={() =>
-									void openFormWithCase(form.uuid, displayedFormMenuCase, true)
-								}
-								className="group h-auto min-h-11 w-full justify-start gap-3 whitespace-normal rounded-lg border-pv-input-border bg-pv-surface p-3 text-left duration-200 not-disabled:hover:border-pv-input-focus not-disabled:hover:bg-pv-surface not-disabled:hover:text-foreground"
+								audioLabel={menuSource.forms[form.uuid]?.audioLabel}
+								label={localizedFormName}
 							>
-								<PreviewFormChoiceIcon
-									form={menuSource.forms[form.uuid] ?? form}
-								/>
-								<span
-									data-form-menu-choice-label
-									className="min-w-0 flex-1 whitespace-normal break-words text-sm font-medium text-nova-text [overflow-wrap:anywhere]"
+								<Button
+									type="button"
+									variant="outline"
+									onClick={() =>
+										void openFormWithCases(
+											form.uuid,
+											[heldFormMenuChoice],
+											true,
+										)
+									}
+									className="group h-auto min-h-11 w-full justify-start gap-3 whitespace-normal rounded-lg border-pv-input-border bg-pv-surface p-3 text-left duration-200 not-disabled:hover:border-pv-input-focus not-disabled:hover:bg-pv-surface not-disabled:hover:text-foreground"
 								>
-									{localizedFormName}
-								</span>
-								{badge && <Badge variant="muted">{badge}</Badge>}
-								<Icon
-									icon={tablerArrowRight}
-									width="15"
-									height="15"
-									className="text-nova-text-muted shrink-0"
-								/>
-							</Button>
-						</PreviewMenuChoice>
-					);
-				})}
-			</PreviewMenuChoices>
-			<HiddenItemsReveal items={formMenuHidden} />
-		</div>
-	);
+									<PreviewFormChoiceIcon
+										form={menuSource.forms[form.uuid] ?? form}
+									/>
+									<span
+										data-form-menu-choice-label
+										className="min-w-0 flex-1 whitespace-normal break-words text-sm font-medium text-nova-text [overflow-wrap:anywhere]"
+									>
+										{localizedFormName}
+									</span>
+									{badge && <Badge variant="muted">{badge}</Badge>}
+									<Icon
+										icon={tablerArrowRight}
+										width="15"
+										height="15"
+										className="text-nova-text-muted shrink-0"
+									/>
+								</Button>
+							</PreviewMenuChoice>
+						);
+					})}
+				</PreviewMenuChoices>
+				<HiddenItemsReveal items={formMenuHidden} />
+			</div>
+		);
 	const multiFormMenuRead = readPreviewScreen(() =>
 		multiFormMenuChoices !== undefined ? decideMultiCaseLoadingForms() : [],
 	);
@@ -3803,6 +4421,8 @@ export function CaseListScreen({
 				projectProse,
 			}),
 		}));
+	const multiFormMenuCount =
+		heldMenu?.recordSelectionCount ?? multiFormMenuChoices?.length ?? 0;
 	const multiFormMenuPane = multiFormMenuChoices !== undefined && (
 		<div className="max-w-lg min-w-0 flex-1">
 			<Button
@@ -3824,10 +4444,8 @@ export function CaseListScreen({
 			</Button>
 			<h1 className="mb-1 min-w-0 font-display font-bold text-xl whitespace-normal break-words tracking-tighter text-nova-text [overflow-wrap:anywhere]">
 				{message(
-					multiFormMenuChoices.length === 1
-						? "selectedCountOne"
-						: "selectedCountMany",
-					{ count: multiFormMenuChoices.length },
+					multiFormMenuCount === 1 ? "selectedCountOne" : "selectedCountMany",
+					{ count: multiFormMenuCount },
 				)}
 			</h1>
 			{multiFormMenuRead.kind === "refused" ? (
@@ -3868,7 +4486,15 @@ export function CaseListScreen({
 								type="button"
 								variant="outline"
 								onClick={() =>
-									void openFormWithCases(form.uuid, multiFormMenuChoices, true)
+									void openFormWithCases(
+										form.uuid,
+										multiFormMenuChoices,
+										true,
+										choiceStep(),
+										false,
+										heldMenu?.recordSelection,
+										heldMenu?.recordSelectionCount,
+									)
 								}
 								className="group h-auto min-h-11 w-full justify-start gap-3 whitespace-normal rounded-lg border-pv-input-border bg-pv-surface p-3 text-left duration-200 not-disabled:hover:border-pv-input-focus not-disabled:hover:bg-pv-surface not-disabled:hover:text-foreground"
 							>
@@ -3942,25 +4568,51 @@ export function CaseListScreen({
 				accessPhase === "authorized" &&
 				config?.deviceLookup && (
 					<div className="mb-4 space-y-1">
-						<Button type="button" variant="outline" disabled>
-							{config.deviceLookup.icon !== undefined && (
-								<ProjectMediaImage
-									assetId={config.deviceLookup.icon}
-									alt=""
-									className="size-5 shrink-0 object-contain"
-								/>
-							)}
-							{config.deviceLookup.label}
-						</Button>
-						<p className="text-sm text-nova-text-muted">
-							Open this case list on an Android device with its companion app to
-							use this lookup.
-						</p>
-						{config.deviceLookup.resultHeading !== undefined && (
-							<dl className="flex flex-wrap gap-x-2 text-sm">
-								<dt className="text-nova-text-muted">Lookup results heading</dt>
-								<dd>{config.deviceLookup.resultHeading}</dd>
-							</dl>
+						{handoff.link ? (
+							<a
+								href={handoff.link}
+								target="_blank"
+								rel="noreferrer"
+								className="text-nova-violet underline"
+							>
+								{config.deviceLookup.label}
+							</a>
+						) : (
+							<Button
+								type="button"
+								variant="outline"
+								disabled={!handoff.available || handoff.pending}
+								onClick={requestLookup}
+							>
+								{config.deviceLookup.icon !== undefined && (
+									<ProjectMediaImage
+										assetId={config.deviceLookup.icon}
+										alt=""
+										className="size-5 shrink-0 object-contain"
+									/>
+								)}
+								{config.deviceLookup.label}
+							</Button>
+						)}
+						{!handoff.available && (
+							<p className="text-sm text-nova-text-muted">
+								Open Preview on an Android device with the Nova companion to use
+								this lookup.
+							</p>
+						)}
+						{handoff.error && <p role="alert">{handoff.error}</p>}
+						{lookupMatchesHere && (activeLookup || filterText === "") && (
+							<Button
+								type="button"
+								variant="ghost"
+								onClick={() => {
+									setLookupMatch(undefined);
+									setLookupUsesText(undefined);
+									setFilterBox(UNEDITED_FILTER_BOX);
+								}}
+							>
+								{message("clearFilter")}
+							</Button>
 						)}
 					</div>
 				)}
@@ -4086,7 +4738,10 @@ export function CaseListScreen({
 					<ListFilterBox
 						value={filterText}
 						onChange={(text) => {
+							if (lookupFrame && lookupRun)
+								setLookupUsesText({ frame: lookupFrame, run: lookupRun });
 							setFilterBox({ text, edited: true });
+							if (lookupFrame && text !== filterText) choosePage(0);
 							const sortAfter = caseListSortAfterFilterText(
 								sortChoice,
 								platformRules.sortMenu,
@@ -4094,7 +4749,7 @@ export function CaseListScreen({
 							if (text !== filterText && sortAfter !== sortChoice)
 								chooseSort(sortAfter);
 						}}
-						resultCount={filterActive ? filteredRows.length : undefined}
+						resultCount={filterActive ? matchingFilterCount : undefined}
 						scope={pageLocalFilter ? "page" : "results"}
 					/>
 					{pageLocalFilter && (
@@ -4174,6 +4829,11 @@ export function CaseListScreen({
 				filterActive={filterActive}
 				pageLocalFilter={pageLocalFilter}
 				visibleColumns={visibleColumns}
+				lookupHeading={
+					lookupMatchesHere?.hasStrengths
+						? config?.deviceLookup?.resultHeading
+						: undefined
+				}
 				tile={resultsTileLayout}
 				caseProperties={caseType.properties}
 				columnDisplayContext={resultsDisplayContext}
@@ -4204,17 +4864,32 @@ export function CaseListScreen({
 					choices={selectedChoices}
 					maximum={selectionMaximum}
 					blocker={selectionBlocker}
+					reviewMessage={
+						selectionAnnouncement?.message === "selectionUnavailable"
+							? message("selectionUnavailable")
+							: undefined
+					}
 					reviewOpen={reviewSelection}
 					onReviewOpenChange={setReviewSelection}
+					onClear={() => {
+						storedManualSelection.current = undefined;
+						setSelectedChoices([]);
+						setSelectionAnnouncement(undefined);
+						setReviewSelection(false);
+					}}
 					onRemove={(caseId) => {
 						if (validatingSelection) return;
 						const next = selectedChoices.filter(
 							(choice) => choice.caseId !== caseId,
 						);
-						setSelectedChoices(next);
-						announce(
-							next.length === 1 ? "selectedCountOne" : "selectedCountMany",
-							{ count: next.length },
+						void saveManualSelection(
+							{ kind: "choose", caseId, checked: false },
+							next,
+							() =>
+								announce(
+									next.length === 1 ? "selectedCountOne" : "selectedCountMany",
+									{ count: next.length },
+								),
 						);
 					}}
 					onContinue={continueWithSelectedCases}
@@ -4489,6 +5164,7 @@ function ResultsContent({
 	filterActive,
 	pageLocalFilter,
 	visibleColumns,
+	lookupHeading,
 	tile,
 	caseProperties,
 	columnDisplayContext,
@@ -4522,6 +5198,7 @@ function ResultsContent({
 	readonly filterActive: boolean;
 	readonly pageLocalFilter: boolean;
 	readonly visibleColumns: CaseListConfig["columns"];
+	readonly lookupHeading: string | undefined;
 	/** Present when the case list is laid out as a tile; absent keeps rows. */
 	readonly tile: ResultsTileLayout | undefined;
 	readonly caseProperties: readonly CaseProperty[];
@@ -4727,6 +5404,7 @@ function ResultsContent({
 				<ResultsTable
 					rows={rows}
 					visibleColumns={visibleColumns}
+					lookupHeading={lookupHeading}
 					caseProperties={caseProperties}
 					columnDisplayContext={columnDisplayContext}
 					rowAction={rowAction}
@@ -4761,8 +5439,10 @@ function MultiSelectionTray({
 	choices,
 	maximum,
 	blocker,
+	reviewMessage,
 	reviewOpen,
 	onReviewOpenChange,
+	onClear,
 	onRemove,
 	onContinue,
 	continueText,
@@ -4771,8 +5451,10 @@ function MultiSelectionTray({
 	readonly choices: readonly PreviewCaseChoice[];
 	readonly maximum: number;
 	readonly blocker: string | undefined;
+	readonly reviewMessage: string | undefined;
 	readonly reviewOpen: boolean;
 	readonly onReviewOpenChange: (open: boolean) => void;
+	readonly onClear: () => void;
 	readonly onRemove: (caseId: string) => void;
 	readonly onContinue: () => void | Promise<void>;
 	/** The list's own Continue label, where the platform draws it. */
@@ -4780,6 +5462,18 @@ function MultiSelectionTray({
 	readonly validating: boolean;
 }) {
 	const message = useWorkerMessage();
+	const [page, setPage] = useState(0);
+	const lastPage = Math.max(
+		0,
+		Math.ceil(choices.length / CASE_LIST_PAGE_SIZE) - 1,
+	);
+	const shownPage = Math.min(page, lastPage);
+	const start = shownPage * CASE_LIST_PAGE_SIZE;
+	const end = Math.min(choices.length, start + CASE_LIST_PAGE_SIZE);
+	const setReviewOpen = (open: boolean) => {
+		if (open) setPage(0);
+		onReviewOpenChange(open);
+	};
 	return (
 		<>
 			<div className="sticky bottom-3 z-popover mt-4 rounded-xl border border-pv-input-border bg-pv-surface/95 p-3 shadow-elevated backdrop-blur-md">
@@ -4804,7 +5498,7 @@ function MultiSelectionTray({
 						type="button"
 						variant="outline"
 						disabled={choices.length === 0}
-						onClick={() => onReviewOpenChange(true)}
+						onClick={() => setReviewOpen(true)}
 					>
 						{message("reviewSelectedCases")}
 					</Button>
@@ -4829,9 +5523,14 @@ function MultiSelectionTray({
 						{blocker}
 					</p>
 				)}
+				{reviewMessage !== undefined && (
+					<p className="mt-2 text-xs text-nova-text-secondary">
+						{reviewMessage}
+					</p>
+				)}
 			</div>
 
-			<Dialog open={reviewOpen} onOpenChange={onReviewOpenChange}>
+			<Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
 				<DialogContent>
 					<DialogHeader>
 						<DialogTitle>{message("selectedCases")}</DialogTitle>
@@ -4839,13 +5538,13 @@ function MultiSelectionTray({
 					</DialogHeader>
 					<DialogBody>
 						<ol className="m-0 list-none divide-y divide-nova-violet/[0.08] p-0">
-							{choices.map((choice, index) => (
+							{choices.slice(start, end).map((choice, index) => (
 								<li
 									key={choice.caseId}
 									className="flex min-h-11 items-center gap-3 py-2"
 								>
 									<span className="w-6 shrink-0 text-right text-xs tabular-nums text-nova-text-muted">
-										{index + 1}
+										{start + index + 1}
 									</span>
 									<span className="min-w-0 flex-1 break-words text-sm text-nova-text">
 										{choice.caseName || message("case")}
@@ -4865,8 +5564,44 @@ function MultiSelectionTray({
 								</li>
 							))}
 						</ol>
+						{lastPage > 0 && (
+							<nav
+								aria-label={message("selectedCases")}
+								className="mt-3 flex items-center justify-between gap-3"
+							>
+								<p className="text-xs text-nova-text-muted">
+									{message("showingResults", { count: `${start + 1}–${end}` })}
+								</p>
+								<div className="flex items-center gap-2">
+									<Button
+										type="button"
+										variant="outline"
+										disabled={validating || shownPage === 0}
+										onClick={() => setPage(shownPage - 1)}
+									>
+										<WorkerText message="previous" />
+									</Button>
+									<Button
+										type="button"
+										variant="outline"
+										disabled={validating || shownPage === lastPage}
+										onClick={() => setPage(shownPage + 1)}
+									>
+										<WorkerText message="next" />
+									</Button>
+								</div>
+							</nav>
+						)}
 					</DialogBody>
 					<DialogFooter>
+						<Button
+							type="button"
+							variant="ghost"
+							disabled={validating || choices.length === 0}
+							onClick={onClear}
+						>
+							<WorkerText message="clearCaseSelection" />
+						</Button>
 						<Button
 							type="button"
 							variant="outline"
@@ -5153,6 +5888,7 @@ function resultsLayoutClasses(columnCount: number): ResultsLayoutClasses {
 function ResultsTable({
 	rows,
 	visibleColumns,
+	lookupHeading,
 	caseProperties,
 	columnDisplayContext,
 	rowAction,
@@ -5162,6 +5898,7 @@ function ResultsTable({
 }: {
 	readonly rows: readonly CaseRowWithCalculated[];
 	readonly visibleColumns: CaseListConfig["columns"];
+	readonly lookupHeading: string | undefined;
 	readonly caseProperties: readonly CaseProperty[];
 	readonly columnDisplayContext: ColumnDisplayContext;
 	readonly rowAction: "detail" | "form" | "none";
@@ -5174,8 +5911,16 @@ function ResultsTable({
 }) {
 	const clickable = rowAction !== "none";
 	const message = useWorkerMessage();
-	const layout = resultsLayoutClasses(visibleColumns.length);
-	const gridTemplateColumns = `${visibleColumns.map((column) => (column.kind === "overdue-marker" ? "11%" : "minmax(0, 1fr)")).join(" ")} 36px`;
+	const layout = resultsLayoutClasses(
+		visibleColumns.length + Number(lookupHeading !== undefined),
+	);
+	const widths = visibleColumns.map((column) =>
+		column.kind === "overdue-marker" ? "11%" : "minmax(0, 1fr)",
+	);
+	if (lookupHeading !== undefined) widths.push("minmax(0, 1fr)");
+	const gridTemplateColumns = [...widths, "36px"].join(" ");
+	const cellClasses = `relative z-10 grid min-w-0 grid-cols-[minmax(84px,0.38fr)_minmax(0,1fr)] items-start gap-3 px-3.5 py-2 text-[14px] ${clickable ? INTERACTIVE_RESULT_CELL_CLASSES : ""} ${layout.cell}`;
+	const labelClasses = `text-xs font-medium text-nova-text-muted ${layout.label}`;
 	return (
 		<div
 			data-case-results="responsive"
@@ -5203,10 +5948,16 @@ function ResultsTable({
 						)}
 					</div>
 				))}
+				{lookupHeading !== undefined && (
+					<div className="min-w-0 break-words px-3.5 py-2.5 text-[13px] font-semibold text-nova-text">
+						{lookupHeading}
+					</div>
+				)}
 				<div aria-hidden="true" />
 			</div>
 			<ul className="m-0 list-none p-0" aria-label={message("cases")}>
 				{rows.map((row) => {
+					const strength = row.calculated[ANDROID_CALLOUT_STRENGTH];
 					const selected = selection?.selectedCaseIds.has(row.case_id) ?? false;
 					const selectionLabel = caseSelectionActionLabel(
 						visibleColumns,
@@ -5220,11 +5971,9 @@ function ResultsTable({
 								<span
 									key={col.uuid}
 									data-case-result-field={col.uuid}
-									className={`relative z-10 grid min-w-0 grid-cols-[minmax(84px,0.38fr)_minmax(0,1fr)] items-start gap-3 px-3.5 py-2 text-[14px] ${clickable ? INTERACTIVE_RESULT_CELL_CLASSES : ""} ${layout.cell}`}
+									className={cellClasses}
 								>
-									<span
-										className={`text-xs font-medium text-nova-text-muted ${layout.label}`}
-									>
+									<span className={labelClasses}>
 										{caseColumnLabel(
 											col,
 											caseProperties,
@@ -5239,6 +5988,14 @@ function ResultsTable({
 									</span>
 								</span>
 							))}
+							{lookupHeading !== undefined && (
+								<span className={cellClasses} data-android-lookup-strength>
+									<span className={labelClasses}>{lookupHeading}</span>
+									<span className="min-w-0 break-words text-nova-text-secondary">
+										{typeof strength === "string" ? strength : ""}
+									</span>
+								</span>
+							)}
 							<span
 								aria-hidden="true"
 								className={`pointer-events-none absolute top-3 ${selection === undefined ? "right-3" : "right-12"} z-10 grid place-items-center text-nova-text-muted ${layout.arrow}`}

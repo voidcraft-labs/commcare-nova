@@ -5854,7 +5854,7 @@ decoded text and child order.
   "Invalid itemset state", since `refreshItemSetChoices` gives its choice
   pass one round per prompt and the round that lets the choice go is dirty,
   exactly where Preview refuses it for that reason
-  (`searchRunState.ts::searchStartingChoicesFail`, the openings' `refusal`). The evidence is the prompt family's `search-emission.evidence.json`
+  (`searchRunState.ts::refreshSearchChoices`, the openings' `refusal`). The evidence is the prompt family's `search-emission.evidence.json`
   and Core's JUnit report for the class.
 - `function`: two admitted apps. `CsqlFunctionRuntimeTest` feeds emitted
   lookup rows to date, datetime, numeric and date-arithmetic arguments, and

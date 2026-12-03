@@ -94,9 +94,11 @@ import {
 import {
 	ANY_TYPE,
 	type CheckPath,
+	copiedNumericOutput,
 	inferRecordQuery,
 	isValueStorageAssignable,
 	type NodeType,
+	numericCopyDestination,
 	type ScalarHeld,
 	scalarDataType,
 	typeOf,
@@ -1267,6 +1269,23 @@ class Inference {
 		);
 		if (ctx === undefined) return unknown;
 		const expression = site.expression;
+		// A Vellum Hidden Value with no explicit bind type carries whichever
+		// leaf was chosen. Its case destination can still take its numeric
+		// declaration from the freshly answered branches.
+		const write = site.write;
+		const transparent =
+			site.field.answerType === undefined ||
+			site.field.answerType === "untyped";
+		const destinationType =
+			write &&
+			this.declaredTypes
+				.find((type) => type.name === write.caseType)
+				?.properties.find((property) => property.name === write.property)
+				?.data_type;
+		const numericDestination =
+			write && site.source === "calculate" && transparent
+				? numericCopyDestination(expression, ctx, destinationType)
+				: undefined;
 		const whole = typeOf(expression, ctx);
 		const outputs: (HiddenWriterOutput & { node: NodeType | undefined })[] = [];
 		visitAssignmentOutputs(expression, [], (output, path) => {
@@ -1277,7 +1296,12 @@ class Inference {
 				node,
 				blank,
 				isoDateText: isIsoDateText(output),
-				type: blank ? undefined : hiddenAssignmentType(site, node, true),
+				type: blank
+					? undefined
+					: numericDestination &&
+							copiedNumericOutput(output, ctx, numericDestination)
+						? numericDestination
+						: hiddenAssignmentType(site, node, true),
 				clockLost: node?.clockLost === true,
 			});
 		});
@@ -1338,15 +1362,31 @@ class Inference {
 		caseTypes: readonly CaseType[],
 		hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>,
 	): CasePropertyDataType | undefined {
+		const destination = caseTypes
+			.find((caseType) => caseType.name === write.caseType)
+			?.properties.find(
+				(property) => property.name === write.property,
+			)?.data_type;
+		const context = recordQueryContext({
+			caseTypes,
+			currentCaseType: write.currentCaseType,
+			formFieldTypes: this.formFieldTypes(write.form, hidden),
+			calculationOf: (id) => {
+				const field = this.doc.fields[id];
+				return field?.kind === "hidden" &&
+					isExpression(field.calculate) &&
+					formOfField(this.doc, id) === write.form
+					? field.calculate
+					: undefined;
+			},
+			formFieldHeld: this.operationHeld,
+			operationIds: write.operationIds,
+		});
 		const outcome = inferRecordQuery(
 			write.value,
-			recordQueryContext({
-				caseTypes,
-				currentCaseType: write.currentCaseType,
-				formFieldTypes: this.formFieldTypes(write.form, hidden),
-				formFieldHeld: this.operationHeld,
-				operationIds: write.operationIds,
-			}),
+			context,
+			"value",
+			numericCopyDestination(write.value, context, destination),
 		);
 		const resolved = scalarDataType(outcome.type?.data);
 		if (
@@ -1360,11 +1400,7 @@ class Inference {
 		// not redefine the destination's type. A text literal can initialize a
 		// single-choice property, an integer can enter a decimal one, and an
 		// ISO date text a date one.
-		const destination = caseTypes
-			.find((caseType) => caseType.name === write.caseType)
-			?.properties.find(
-				(property) => property.name === write.property,
-			)?.data_type;
+
 		return destination !== undefined &&
 			isWriteAssignable(resolved, destination, writesIsoDateText(write.value))
 			? destination

@@ -341,6 +341,7 @@ function withSeededHiddenValues(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 ): SearchInputValues {
+	if (session.hiddenSearchField === "editable") return inputValues;
 	const missing = searchInputs.filter(
 		(input) => input.kind === "hidden" && !inputValues.has(input.name),
 	);
@@ -407,6 +408,17 @@ export function resolveSearchInputDefaults(
 	let ownedRanges: Set<Uuid> | undefined;
 
 	for (const input of searchInputs) {
+		if (input.kind === "address" && session.searchAddressPicker === false)
+			continue;
+		if (input.kind === "hidden" && session.hiddenSearchField === "editable") {
+			const start = resolveSearchHiddenValues(
+				[input],
+				session,
+				environment,
+			).get(input.name);
+			if (start !== undefined) values.set(input.name, start);
+			continue;
+		}
 		const opening = openedRanges?.get(input.uuid);
 		if (opening) {
 			for (const [key, value] of Object.entries(opening))
@@ -480,8 +492,10 @@ export function resolveSearchInputDefaults(
 				dayNumberEpochOf(session),
 				deviceTimeZone,
 			);
-		} else if (value.trim() !== "") {
-			values.set(input.name, value.trim());
+		} else {
+			// Core's Query Manager keeps the initialized node and its text.
+			// A Text default can supply a blank node or boundary whitespace.
+			values.set(input.name, value);
 		}
 	}
 	return values;
@@ -496,10 +510,9 @@ export function resolveSearchInputDefaults(
  * value typed by the worker. A hidden input reads no sibling answer
  * (the validator refuses `input(...)` in its value), so each expression
  * evaluates over the session alone. A value whose lookup carriers the
- * held snapshot does not cover contributes nothing this resolution; a
- * blank result is omitted, matching an unanswered prompt, as is a hidden
- * field with no value, which Core seeds no answer for
- * (`RemoteQuerySessionManager.initUserAnswers`).
+ * held snapshot does not cover contributes nothing this resolution. A
+ * configured blank default still supplies a node when Query Manager opens.
+ * A hidden prompt with no default supplies no answer.
  */
 export function resolveSearchHiddenValues(
 	searchInputs: readonly SearchInputDef[],
@@ -520,7 +533,6 @@ export function resolveSearchHiddenValues(
 			lookupData,
 			environment.sessionData,
 		);
-		if (value === "") continue;
 		values.set(input.name, value);
 	}
 	return values;
@@ -530,8 +542,7 @@ export function resolveSearchHiddenValues(
  * The choices a lookup-backed Search prompt offers right now: the source
  * table's rows in the order of the sort column's text (the label column's
  * when none is chosen), as the device lists them, filtered by the authored row filter over
- * table columns and session values (the search screen has no case and the
- * filter admits no sibling answer). `undefined` while the held snapshot
+ * table columns, session values and current search answers. `undefined` while the held snapshot
  * does not cover the source, which the widget renders as its loading
  * state; blank or duplicate values stay in the list, exactly as the device
  * fixture would carry them.
@@ -540,6 +551,7 @@ export function resolveSearchInputChoices(
 	input: SelectSearchInputDef,
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
+	answers: SearchInputValues = new Map(),
 ): readonly LookupChoice[] | undefined {
 	if (input.options.kind === "restored-case-names") {
 		const { caseType, status = "open" } = input.options;
@@ -567,7 +579,7 @@ export function resolveSearchInputChoices(
 	}
 	const instances = searchScreenXPathInstances({
 		session,
-		answers: new Map(),
+		answers,
 		lookupData,
 		...(environment.sessionData === undefined
 			? {}
@@ -591,10 +603,11 @@ export function resolveSearchInputChoices(
 		lookupData,
 		evaluateRuntime(nodeset, searchScreenEvalContext(instances, session)),
 		sortColumnId,
+		true,
 	);
 }
 
-/** CCHQ splits this one niche value on whitespace only; commas remain ids. */
+/** The emitted shared owner expression normalizes XML whitespace to spaces. HQ splits its result on spaces. */
 export function parseExcludedOwnerIds(value: string): readonly string[] {
-	return [...new Set(value.trim().split(/\s+/).filter(Boolean))];
+	return [...new Set(value.split(/[ \t\r\n]+/).filter(Boolean))];
 }

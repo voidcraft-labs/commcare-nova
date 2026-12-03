@@ -15,6 +15,7 @@ import {
 	ENDPOINT_MODULE,
 	endpointWireFixture,
 } from "@/lib/commcare/__tests__/endpointWireFixture";
+import { promptLookupContext } from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
 	asMediaAssetId,
 	type CaseListOrderPlan,
@@ -90,6 +91,7 @@ import {
 	drawnSearchInputs,
 	openSearchRunState,
 	searchInputAnswerKeys,
+	webSearchOpeningState,
 } from "../engine/searchRunState";
 import { prepareEntryPointLaunch } from "../entryPointLaunch";
 import { labelPresentation } from "../labelPresentation";
@@ -1061,7 +1063,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			to: "2024-03-11",
 		});
 		expect(
-			webSearchRangeDraft([range], new Map([["dates:starting", "unfinished"]]))
+			webSearchRangeDraft([range], new Map([["=starting:dates", "unfinished"]]))
 				.unavailable?.inputUuid,
 		).toBe(range.uuid);
 	},
@@ -1123,6 +1125,71 @@ export const PLATFORM_MODEL_CHECKS = {
 	/* Android reads no `hidden`: it draws a hidden value, with or without a
 	 * starting value, and a field Web Apps does not draw, as ordinary fields;
 	 * Web Apps draws none of them (`SearchInputForm` reads the same rule). */
+	"search-single-address-android": () => {
+		const source = {
+			kind: "address",
+			type: "address",
+			uuid: testUuid("home"),
+			name: "home",
+			label: "Home",
+		} as const;
+		if (promptLookupContext.kind !== "available")
+			throw new Error("Missing Search choices");
+		const table = promptLookupContext.definitions[0];
+		const addressReceiver = {
+			kind: "address",
+			source: source.uuid,
+			parts: ["region"] as "region"[],
+		} as const;
+		const district = simpleSearchInputDef(
+			testUuid("district"),
+			"district",
+			"District",
+			"select",
+			"district",
+			{
+				options: {
+					kind: "lookup",
+					tableId: table.id,
+					valueColumnId: table.columns[0].id,
+					labelColumnId: table.columns[1].id,
+				},
+				addressReceiver,
+			},
+		);
+		const village = simpleSearchInputDef(
+			testUuid("village"),
+			"village",
+			"Village",
+			"text",
+			"village",
+			{ addressReceiver },
+		);
+		for (const members of [[district], [district, village]]) {
+			const inputs = [source, ...members];
+			expect(drawnSearchInputs(inputs, ANDROID)).toEqual(members);
+			expect(searchInputAnswerKeys(inputs)).toEqual(
+				new Set(members.map((field) => field.name)),
+			);
+			const entered = new Map(
+				members.map(
+					(field) =>
+						[field.name, field === district ? "east" : "Hill"] as const,
+				),
+			);
+			for (const message of [{ region: "West" }, null])
+				expect(
+					applySearchAddressMessage(
+						entered,
+						inputs,
+						source.uuid,
+						message,
+						undefined,
+						ANDROID,
+					).answers,
+				).toEqual(entered);
+		}
+	},
 	"search-address-picker-android": () => {
 		const source = {
 			kind: "address",
@@ -1189,7 +1256,7 @@ export const PLATFORM_MODEL_CHECKS = {
 					message,
 					undefined,
 					rules,
-				),
+				).answers,
 			).toEqual(entered);
 			expect(
 				applySearchAddressMessage(
@@ -1199,7 +1266,7 @@ export const PLATFORM_MODEL_CHECKS = {
 					message,
 					undefined,
 					WEB_APPS,
-				).has("village"),
+				).answers.has("village"),
 			).toBe(false);
 		}
 	},
@@ -1238,6 +1305,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			"saved-address",
 			inputs,
 			{
+				searchAddressPicker: rules.searchAddressPicker,
 				context: { userid: "worker" },
 				user: {},
 				userPropertySlugs: {},
@@ -1245,7 +1313,16 @@ export const PLATFORM_MODEL_CHECKS = {
 			{ doc, moduleUuid: doc.moduleOrder[0] },
 		);
 		expect(searchInputAnswerKeys(inputs)).toEqual(new Set(["client_name"]));
-		expect(opened.defaults).toEqual(new Map([["client_name", "Amina"]]));
+		const visible = new Map([["client_name", "Amina"]]);
+		if (rules.searchAddressPicker) {
+			expect(opened.defaults.get("village")).toBe("Old address");
+			const web = webSearchOpeningState(inputs, opened);
+			expect(web.draft).toEqual(visible);
+			expect(web.resolveHidden(true).get("village")).toBe("Old address");
+			expect(web.resolveHidden(false, web.draft).has("village")).toBe(false);
+		} else {
+			expect(opened.defaults).toEqual(visible);
+		}
 		expect(drawnSearchInputs(inputs, rules)).toEqual(
 			on === "web-apps" ? inputs : [name],
 		);
@@ -1295,7 +1372,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			{ city: "Example Town" },
 			undefined,
 			rules,
-		);
+		).answers;
 		const cleared = applySearchAddressMessage(
 			picked,
 			inputs,
@@ -1303,7 +1380,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			null,
 			undefined,
 			rules,
-		);
+		).answers;
 		expect(searchInputAnswerKeys(inputs)).toEqual(new Set(["village", "city"]));
 		expect(picked.get("village")).toBe("Hand-entered village");
 		expect(cleared.get("village")).toBe("Hand-entered village");

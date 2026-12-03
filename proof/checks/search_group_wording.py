@@ -54,11 +54,18 @@ def source_sites(document, records, configuration):
         for menu, row, language, old, new, duplicate, discarded in source.preserved_search_group_wording(*apps):
             if (menu, row) in owners:
                 pairs.setdefault((menu, row, old, new), set()).add(language)
+                prior = duplicates.setdefault((menu, row), {})
                 if duplicate is not None:
-                    duplicates[menu, row] = (language, duplicate, *(discarded or ()))
+                    prior[language] = duplicate
+                if discarded is not None:
+                    discarded_language, discarded_value = discarded
+                    prior[discarded_language] = discarded_value
         for (menu, row, old, new), languages in pairs.items():
             owners[menu, row] = (old, new, *sorted(languages))
-    return changes.Sites(search_groups=owners, search_group_duplicates=duplicates)
+    return changes.Sites(search_groups=owners, search_group_duplicates={
+        key: tuple(part for pair in values.items() for part in pair)
+        for key, values in duplicates.items()
+    })
 
 
 def _moves(places, sites):

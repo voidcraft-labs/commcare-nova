@@ -108,7 +108,11 @@ import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
-import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
+import {
+	caseWriteValueField,
+	isCaseWriteConnection,
+	isLinkedRecordWritePath,
+} from "@/lib/domain/caseWriteViews";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -1878,28 +1882,38 @@ function validateVia(
 		const planned = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		);
-		const firstManualLoad =
-			operation.action === "update" &&
-			operation.target.kind === "expression" &&
-			chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target) === 0 &&
-			formCaseSelections(ctx.doc, ctx.formUuid)[0]?.source.kind === "choose" &&
+		const loadIndex =
+			operation.action === "update" && operation.target.kind === "expression"
+				? chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target)
+				: undefined;
+		const source =
+			loadIndex === undefined
+				? undefined
+				: formCaseSelections(ctx.doc, ctx.formUuid)[loadIndex]?.source;
+		const independentLoad =
+			source !== undefined &&
+			source.kind !== "worker-record" &&
+			(source.kind !== "choose" || source.under === undefined) &&
 			planned?.placement.kind === "advanced";
 		firstAdvancedUserWrite =
-			firstManualLoad &&
+			independentLoad &&
+			source.kind === "choose" &&
+			loadIndex === 0 &&
 			directUserIndex &&
 			write.property !== "case_name" &&
 			write.property !== "owner_id" &&
 			caseWriteValueField(write.value)?.link !== true;
 		if (
-			!firstManualLoad ||
+			!independentLoad ||
 			(!firstAdvancedUserWrite &&
+				!write.fromLinkedRecord &&
 				via.some(
 					(step) => step.identifier !== "parent" && step.identifier !== "host",
 				))
 		)
 			return refuse(
 				"target",
-				"A change can save through a parent or host from this form's own case or its first manually chosen case. You can add a change for the connected case directly.",
+				"A change can save through a link from the form’s own case, an independently chosen case, or a case the form opens automatically. You can add a change for the connected case directly.",
 			);
 	}
 	if (write.fromLinkedRecord) {
@@ -1907,27 +1921,21 @@ function validateVia(
 		const placement = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		)?.placement;
-		const declared = ctx.relations().reached(origin, via);
 		const answerType =
 			answer &&
 			formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
 				?.type;
-		if (declared.types.length === 1)
-			return refuse(
-				"step",
-				`This connection reaches ${declared.types[0]} in the app. You can save to its property through the declared connection.`,
-			);
 		const basic =
 			operation.action === "own" &&
-			ctx.form.type === "followup" &&
+			(ctx.form.type === "followup" || ctx.form.type === "close") &&
 			placement?.kind === "basic";
 		const advanced =
-			operation.action === "update" && placement?.kind === "advanced";
+			(operation.action === "update" || operation.action === "own") &&
+			placement?.kind === "advanced";
 		if (
 			(!basic && !advanced) ||
-			via.length !== 1 ||
-			(via[0].identifier !== "parent" && !directUserIndex) ||
-			via[0].throughCaseType !== undefined ||
+			!isLinkedRecordWritePath(via) ||
+			(basic && via.some((step) => !isCaseWriteConnection(step.identifier))) ||
 			!answer ||
 			answer.link ||
 			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
@@ -1935,13 +1943,13 @@ function validateVia(
 			write.property.length > MAX_CASE_PROPERTY_LENGTH ||
 			!answerType ||
 			answerType === "datetime" ||
-			isStandardCaseListProperty(write.property) ||
-			write.property === "location_id" ||
-			write.property === "hq_user_id"
+			(isStandardCaseListProperty(write.property) &&
+				!isWritableStandardCaseProperty(write.property) &&
+				!isFacetWriteThroughIndex(write))
 		)
 			return refuse(
 				"placement",
-				"This change needs an ordinary answer saved through one connection from the selected record.",
+				"Choose an answer and a connection path that this form can follow from its selected record.",
 			);
 		return undefined;
 	}

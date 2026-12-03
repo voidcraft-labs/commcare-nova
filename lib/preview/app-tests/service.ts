@@ -16,6 +16,7 @@ import {
 } from "@/lib/db/appTests";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { ownRecordValue } from "@/lib/domain";
+import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import { previewPlatformRules } from "../platform";
@@ -89,7 +90,7 @@ async function assertRecordLimit(
 	}>`SELECT count(*)::text AS count FROM cases WHERE app_id = ${scope.appId} AND project_id = ${scope.projectId}`.execute(
 		tx,
 	);
-	if (Number(count.rows[0]?.count) > 2000)
+	if (Number(count.rows[0]?.count) > APP_TEST_RECORD_LIMIT)
 		throw new AppTestActionError(
 			"This test exceeded its record limit. You can start a smaller journey.",
 		);

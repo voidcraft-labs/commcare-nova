@@ -56,6 +56,57 @@ it("distinguishes cancellation, absent primary, empty primary, null mapping, and
 	]);
 });
 
+it("keeps the binary and text destinations when Android returns both under the primary extra", () => {
+	const primary = "content://provider/direct.bin";
+	const name = "odk_intent_data";
+	const file = new File(["primary capture"], "direct.bin");
+	const bundledFile = new File(["bundled capture"], "bundle.bin");
+	const supplied = { ...action, receive: [{ name, question: text }] };
+	const extras = new Map([[name, { value: primary, file }]]);
+	expect(run({ primary, extras }, supplied).writes).toEqual([
+		{ question: invoking, value: primary },
+		{ question: text, value: primary, capture: { file } },
+	]);
+	const nested = "content://provider/bundle.bin";
+	const bundle = new Map([[name, { value: nested, file: bundledFile }]]);
+	expect(run({ primary, extras, bundle }, supplied).writes).toEqual([
+		{ question: invoking, value: primary },
+		{ question: text, value: nested, capture: { file: bundledFile } },
+	]);
+});
+
+it("plays Android enrollment writes in order without receiving discarded template data", () => {
+	const supplied = {
+		...action,
+		receive: [
+			{ name: "right_thumb_template", question: invoking },
+			{ name: "match_guid", question: text },
+		],
+	};
+	expect(
+		run(
+			{
+				deviceIdentity: {
+					success: true,
+					writes: [
+						{ kind: "named", name: "right_thumb_template", value: "AQ==\n" },
+						{ kind: "registration", outcome: "partial" },
+						{ kind: "named", name: "match_guid", value: "" },
+					],
+				},
+			},
+			supplied,
+		),
+	).toEqual({
+		reportedSuccess: true,
+		writes: [
+			{ question: invoking, value: "AQ==\n" },
+			{ question: invoking, value: "partial" },
+			{ question: text, value: "" },
+		],
+	});
+});
+
 it("dispatches by parcel and clears every unscanned Simprints finger with a mapped destination", () => {
 	const app: AndroidAppAction = {
 		...action,

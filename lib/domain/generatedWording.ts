@@ -18,11 +18,13 @@ import {
 	DEFAULT_CASE_SEARCH_TITLE,
 	effectiveCaseSearchConfig,
 	moduleHasCaseListMenuItem,
-	searchInputGroupsWithMembers,
+	searchGroupLabelShares,
+	searchHeadingWordingKeys,
 } from "./modules";
 import { projectProseTemplate } from "./prose";
 import {
 	caseListWordingUnitId,
+	searchInputGroupHintUnitId,
 	searchInputGroupLabelUnitId,
 	type TranslationUnit,
 	type TranslationUnitOwner,
@@ -54,6 +56,7 @@ export const generatedWordingRoles = {
 	searchTitle: "Search screen title",
 	searchDescription: "Search screen description",
 	searchGroupHeading: "Search group heading",
+	searchGroupLookupWording: "Shared Search heading wording",
 	promptLabel: "Search field label",
 	promptHint: "Search field hint",
 	promptRequired: "Search field required message",
@@ -419,7 +422,7 @@ export function generatedWordingUnits(
 			const id = makeTranslationUnitId("module", moduleUuid, slot);
 			const original = all.get(id);
 			add(
-				!search || !original,
+				!search || (role === "searchTitle" && !original),
 				owner,
 				moduleUuid,
 				role,
@@ -429,21 +432,54 @@ export function generatedWordingUnits(
 					: role === "searchTitle"
 						? DEFAULT_CASE_SEARCH_TITLE
 						: "",
-				id,
+				original?.id,
 			);
 		}
-		if (mod.caseListConfig)
-			for (const group of searchInputGroupsWithMembers(mod.caseListConfig)) {
+		const groupShares = new Map(
+			(mod.caseListConfig === undefined
+				? []
+				: searchGroupLabelShares(mod.caseListConfig)
+			).map((share) => [share.group, share]),
+		);
+		const sharedFields = new Map(
+			[...groupShares.values()].map((share) => [share.field.uuid, share]),
+		);
+		const searchGroups = new Map(
+			mod.caseListConfig?.searchInputGroups?.map((group) => [
+				group.uuid,
+				group,
+			]),
+		);
+		for (const group of mod.caseListConfig?.searchInputGroups ?? []) {
+			const share = groupShares.get(group.uuid);
+			const base =
+				share !== undefined && !share.headingWins
+					? makeTranslationUnitId("search-input", share.field.uuid, "label")
+					: searchInputGroupLabelUnitId(group.uuid);
+			add(
+				!search,
+				{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
+				group.uuid,
+				"searchGroupHeading",
+				[...path, "Search", group.label],
+				share !== undefined && !share.headingWins
+					? share.field.label
+					: group.label,
+				base,
+			);
+		}
+		if (mod.caseListConfig !== undefined)
+			for (const [key, group] of searchHeadingWordingKeys(mod.caseListConfig))
 				add(
-					!search || group.inputs.length === 0,
+					!search,
 					{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
-					group.uuid,
-					"searchGroupHeading",
+					moduleUuid,
+					"searchGroupLookupWording",
 					[...path, "Search", group.label],
-					group.label,
-					searchInputGroupLabelUnitId(group.uuid),
+					"",
+					undefined,
+					key,
 				);
-			}
 		for (const input of mod.caseListConfig?.searchInputs ?? []) {
 			const hidden = !search || input.kind === "hidden";
 			const field = {
@@ -469,15 +505,30 @@ export function generatedWordingUnits(
 						? makeTranslationUnitId("system", "search-required", "default")
 						: id;
 				const original = all.get(base);
+				const share = sharedFields.get(input.uuid);
+				const heading =
+					slot === "hint" && share?.headingWins
+						? searchGroups.get(share.winningHeading)
+						: undefined;
+				const effectiveBase =
+					heading === undefined
+						? base
+						: heading.hint === undefined
+							? undefined
+							: searchInputGroupHintUnitId(heading.uuid);
+				const source = heading === undefined ? original?.source : heading.hint;
 
 				add(
-					hidden || !original,
+					!search ||
+						(hidden && slot === "required-message") ||
+						!original ||
+						(slot === "label" && share !== undefined),
 					field,
 					input.uuid,
 					role,
 					fieldPath,
-					typeof original?.source === "string" ? original.source : "",
-					base,
+					typeof source === "string" ? source : "",
+					effectiveBase,
 				);
 			}
 		}

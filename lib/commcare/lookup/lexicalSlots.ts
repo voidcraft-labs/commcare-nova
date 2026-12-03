@@ -3,7 +3,7 @@ import type {
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
 
-interface LookupLexicalSlot {
+export interface LookupLexicalSlot {
 	label: string;
 	wireName: string;
 	target: Record<string, string>;

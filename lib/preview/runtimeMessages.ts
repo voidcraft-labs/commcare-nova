@@ -91,7 +91,8 @@ const english = {
 	selectionSkipped:
 		"{count} selected. {skipped} not selected because the limit is {maximum}.",
 	selectionUnavailable:
-		"The selected cases are no longer available. Choose cases again.",
+		"The selected cases could not be confirmed. You can review or clear your choices.",
+	clearCaseSelection: "Clear selection",
 	selectionChanged:
 		"Selected cases no longer available: {count}. Review the selection before continuing.",
 	selectionCheckFailed: "The selected cases could not be checked. Try again.",
@@ -255,6 +256,8 @@ const english = {
 	addressSearchMinimum:
 		"You can type at least {count} characters to see places",
 	addressNoResults: "No matching places",
+	addressLookupUnavailable:
+		"Address search is unavailable. Try again in a moment.",
 	addressChooseFromList: "Choose an address from the list",
 	clearAddress: "Clear the address",
 	locationGuidance:
@@ -313,8 +316,10 @@ const english = {
 		"{subject} a search answer that was left blank, so a phone stops here. You can search again with that answer filled in.",
 	dataRefusalStartingRange:
 		"Web Apps couldn’t open the starting dates for “{input}”. You can choose two dates or change its calculation in Search fields.",
+	dataRefusalSpinner:
+		"Android found several choices selected in “{input}”. This picker can show only one. You can check the saved values and the choices available to this worker.",
 	dataRefusalStartingChoice:
-		"Search field “{input}” starts on a choice its list doesn't offer. CommCare sets such a choice aside only on a search with more than one field, so a phone won't open this search. You can give “{input}” a starting value its list offers.",
+		"Search field “{input}” starts on a choice its list doesn't offer. CommCare could not finish updating the lists. You can check the starting answers and the filters that determine which choices appear.",
 	dataRefusalWorkerPersona:
 		"{subject} worker information {worker} doesn't have, so a phone stops here. If it reads {worker}'s place, you can give {worker} a place under Users and personas in App setup.",
 	dataRefusalWorkerMe:
@@ -494,7 +499,8 @@ const spanish: Record<RuntimeMessage, string> = {
 	selectionSkipped:
 		"Seleccionados: {count}. Sin seleccionar: {skipped}, porque el límite es {maximum}.",
 	selectionUnavailable:
-		"Los registros seleccionados ya no están disponibles. Puede seleccionar otros registros.",
+		"No se pudieron confirmar los registros seleccionados. Puede revisar o borrar la selección.",
+	clearCaseSelection: "Borrar selección",
 	selectionChanged:
 		"Registros que ya no están disponibles: {count}. Puede revisar la selección antes de continuar.",
 	selectionCheckFailed:
@@ -665,6 +671,8 @@ const spanish: Record<RuntimeMessage, string> = {
 	addressSearching: "Buscando",
 	addressSearchMinimum: "Puedes buscar con al menos {count} caracteres",
 	addressNoResults: "No hay lugares que coincidan",
+	addressLookupUnavailable:
+		"La búsqueda de direcciones no está disponible. Vuelve a intentarlo en un momento.",
 	addressChooseFromList: "Elige una dirección de la lista",
 	clearAddress: "Borrar la dirección",
 	locationGuidance:
@@ -726,6 +734,8 @@ const spanish: Record<RuntimeMessage, string> = {
 		"{subject} una respuesta de búsqueda que quedó en blanco, así que un teléfono se detiene aquí. Puede buscar de nuevo con esa respuesta.",
 	dataRefusalStartingRange:
 		"Web Apps no pudo abrir las fechas iniciales de «{input}». Puede elegir dos fechas o cambiar el cálculo en los campos de búsqueda.",
+	dataRefusalSpinner:
+		"Android encontró varias opciones seleccionadas en «{input}». Este campo solo permite una. Puede revisar los valores guardados y las opciones disponibles para esta persona.",
 	dataRefusalStartingChoice:
 		"El campo de búsqueda «{input}» empieza con una opción que su lista no ofrece. CommCare deja de lado esa opción solo en una búsqueda de más de un campo, así que un teléfono no abrirá esta búsqueda. Puede darle a «{input}» un valor inicial que su lista ofrezca.",
 	dataRefusalWorkerPersona:
@@ -1028,6 +1038,11 @@ export function dataRefusalCopy(
 			return {
 				title,
 				body: body("dataRefusalStartingRange", { input: subject.input }),
+			};
+		case "ambiguous-spinner-answer":
+			return {
+				title,
+				body: body("dataRefusalSpinner", { input: subject.input }),
 			};
 		case "starting-choice":
 			return {

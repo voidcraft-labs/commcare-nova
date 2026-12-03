@@ -15,6 +15,7 @@ import type {
 	PreviewEntryChoice,
 } from "@/lib/session/types";
 import { caseRowToFormPreload } from "./engine/caseDataBindingClient";
+import { carriedFirstMenuSelection } from "./engine/frameLanding";
 import type { CaseDatabaseSnapshot } from "./engine/xpathInstances";
 /**
  * The form screen's after-submit routing decision, as a pure function.
@@ -668,7 +669,10 @@ export function previewMenuSelectionsAfterTargetCases(
 						],
 		};
 		for (const recipient of selected.destinationConsumers ?? [])
-			next[recipient] = next[selected.moduleUuid];
+			next[recipient] = carriedFirstMenuSelection(
+				next[selected.moduleUuid],
+				selected.moduleUuid,
+			);
 	}
 	for (const collection of collections) {
 		const staleModuleUuids = dependentMenuSelectionUuids(

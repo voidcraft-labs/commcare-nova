@@ -96,8 +96,9 @@ def _assert_produced_index(raw, name):
 
 
 @pytest.mark.reader("formplayer")
+@pytest.mark.parametrize("relationship", ["child", "extension"])
 def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
-    hq, formplayer_runner, editor_driver,
+    hq, formplayer_runner, editor_driver, evidence, relationship,
 ):
     from lxml import etree
 
@@ -114,7 +115,8 @@ def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
         app_id = BASE.build(author)
         for menu, form in BASE.vellum:
             ops.builder_save(author, app_id, menu, form)
-        registry.named_change("conditional_open_with_web_only_index")(author, app_id)
+        change = "conditional_open_with_web_only_index" if relationship == "child" else "conditional_extension_with_web_only_index"
+        registry.named_change(change)(author, app_id)
         database = casedata.database_of_restore(_restore())
 
         for name in ("აprobe", "aprobe"):
@@ -124,6 +126,7 @@ def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
                 action = app.modules[1].forms[0].actions.open_cases[0]
                 assert action.open_condition.type == "if"
                 assert action.open_condition.question == "/data/visit_outcome"
+                assert action.case_indices[0].relationship == relationship
                 action.case_indices[0].reference_id = name
                 app.save()
 
@@ -131,7 +134,7 @@ def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
                     with ZipFile(io.BytesIO(served.archive())) as archive:
                         source = etree.fromstring(archive.read("modules-1/forms-0.xml"))
                     link, = source.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
-                    assert link.get("case_type") == "household"
+                    assert (link.get("case_type"), link.get("relationship", "child")) == ("household", relationship)
                     bindings = source.xpath("//*[local-name()='bind']/@nodeset")
                     assert any(f"/index/{name}" in path for path in bindings), bindings
 
@@ -150,6 +153,10 @@ def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
                             assert form.get("status") == "error", form
                             assert "SAXParseException" in form.get("exception", ""), form
                             assert not served.hq.submissions
+                            evidence("conditional-index-open", {
+                                "relationship": relationship, "name": name,
+                                "exception": form["exception"], "submitted": False,
+                            })
                             continue
 
                         assert screen_kind(form) == "form", form
@@ -165,7 +172,9 @@ def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
                         produced, = etree.fromstring(submission.instance).xpath(
                             "//*[local-name()='index']/*[local-name()=$name]", name=name,
                         )
-                        assert (produced.text, produced.get("case_type")) == (HOUSEHOLD, "household")
+                        assert (produced.text, produced.get("case_type"), produced.get("relationship", "child")) == (
+                            HOUSEHOLD, "household", relationship,
+                        )
 
 
 @pytest.mark.reader("formplayer")

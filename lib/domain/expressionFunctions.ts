@@ -356,6 +356,8 @@ export type FunctionArity = Pick<
  * record selection add functions whose arguments have a different scope. */
 export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 	["numeric", { minArgs: 1, maxArgs: 1 }],
+	["string", { minArgs: 1, maxArgs: 1 }],
+	["string-length", { minArgs: 1, maxArgs: 1 }],
 	...[
 		"true",
 		"false",
@@ -393,12 +395,15 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		property: [2, 3],
 		via: [2, 2],
 		field: [1, 2],
-		search: [1, 1],
+		search: [1, 2],
 		user: [1, 1],
 		session: [1, 1],
 		"external-user": [1, 1],
 		"worker-record": [1, 1],
 		"device-records": [0, -1],
+		"record-id": [0, 0],
+		"stored-property": [1, 1],
+		"record-attribute": [1, 1],
 		"device-record-at": [2, 2],
 		"table-rows": [1, -1],
 		"row-value": [2, 2],

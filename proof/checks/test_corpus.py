@@ -926,7 +926,8 @@ def test_every_republish_over_a_persons_saves_was_sent_as_its_document_states():
 # The documents the corpus's fixed floor emits: its producers', workforce, expander and targeted documents that
 # Nova admits, and one a base CommCare HQ made (``proof/hq-apps/``). Every pull request that adds or removes a
 # document writes the count its sources then give.
-FIXED_DOCUMENTS = 560
+# The HQ service-visit app exercises the edited form, its case and a later HQ change.
+FIXED_DOCUMENTS = 561
 
 
 def test_the_corpus_emits_every_document_its_sources_name():

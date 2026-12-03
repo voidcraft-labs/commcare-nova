@@ -53,6 +53,7 @@ export interface HqChangesDigestInput {
 		| "changed-publish-subjects";
 	/** The digest of CommCare HQ's whole normalized source as this request read it. */
 	readonly sourceDigest: string;
+	readonly choiceFixtures?: string;
 	/** The app's head sequence the plan was computed at. */
 	readonly headSeq: number;
 	/** The exact destination, principal and profile changes the explicit review will record. */
@@ -110,6 +111,7 @@ export function hqChangesReviewDigest(input: HqChangesDigestInput): string {
 		}),
 		baselineDigest: input.baselineDigest,
 		sourceDigest: input.sourceDigest,
+		...(input.choiceFixtures && { choiceFixtures: input.choiceFixtures }),
 		headSeq: input.headSeq,
 		...(input.installationReview && {
 			installationReview: input.installationReview,

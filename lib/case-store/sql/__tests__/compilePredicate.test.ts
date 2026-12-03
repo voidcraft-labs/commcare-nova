@@ -157,6 +157,8 @@ it("binds each listed value as its own parameter, and negates the list two-value
 it.each([
 	["dob", ["2026-02-30", "2026-2-1"]],
 	["nickname", ["05", "5.0"]],
+	["age", ["5.0", "05", " 5", "5e0", "5", "five"]],
+	["bmi", ["1.10", "2.50", "2.5", "1e-7"]],
 ] as const)(
 	"compares a list with %s's stored text exactly, never read as its type",
 	(property, items) => {
@@ -165,10 +167,16 @@ it.each([
 		const compiled = compiledWhere(
 			eq(prop("patient", property), valueList(...items)),
 		);
-		expect(compiled.sql).toContain(
-			`"c"."properties"->>'${property}' in (${items.map((_, index) => `$${index + 1}`).join(", ")})`,
-		);
-		expect(compiled.sql).not.toContain("cast(");
+		const list = items.map((_, index) => `$${index + 1}`).join(", ");
+		expect(compiled.sql).toContain(` in (${list})`);
+		if (property === "bmi") {
+			expect(compiled.sql).toContain(`"c"."properties"->'bmi'`);
+			expect(compiled.sql).toContain("public.nova_case_number_text");
+			expect(compiled.sql).toContain("else v #>> '{}'");
+		} else {
+			expect(compiled.sql).toContain(`"c"."properties"->>'${property}'`);
+			expect(compiled.sql).not.toContain("cast(");
+		}
 		expect(compiled.parameters).toEqual(items);
 	},
 );
@@ -200,6 +208,7 @@ it("matches a blank item against an explicitly empty numeric property", () => {
 	const blankOnly = compiledWhere(eq(prop("patient", "age"), valueList("")));
 	expect(blankOnly.sql).toContain(`"c"."properties"->>'age' in ($1)`);
 	expect(blankOnly.parameters).toEqual([""]);
+	expect(blankOnly.sql).not.toContain("coalesce");
 });
 
 it("compares the case type and system text properties by their column's text", () => {

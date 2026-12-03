@@ -208,6 +208,7 @@ def app(
     controls: bool = False,
     callouts=None,
     case_lookup_returns=None,
+    case_lookup_returns_by_detail=None,
     case_lookup_legacy_mode=False,
     questions=None,
     repeat_additions=None,
@@ -218,6 +219,7 @@ def app(
     reopen_restore: bytes | None = None,
     searches=None,
     search_answers=None,
+    checkbox_sequence=None,
 ) -> dict:
     """The ``app`` request on ``archive`` over the served state; with ``delivered``, the device's requests made as
     the worker HQ made and its restore and forms delivered to HQ's own addresses for the worker and the app
@@ -244,13 +246,16 @@ def app(
     terms each list the walk opens is searched for beside the words its rows show (``Lists.java::searched``),
     what each finds held under the list's ``searches`` with fuzzy search as installed, on and off.
     ``case_lookup_returns`` exercises the installed Android lookup action and records the list after each
-    controlled companion reply. ``case_lookup_legacy_mode`` sets the reporting-domain preference only during
+    controlled companion reply. ``case_lookup_returns_by_detail`` sends replies once to each named short
+    detail in a native walk. ``case_lookup_legacy_mode`` sets the reporting-domain preference only during
     the lookup list’s creation, while the test worker keeps its own HQ credentials.
     ``search_answers`` supplies text by query datum and prompt name. The device records the result and answer
     instances its session actually holds after each of those successful searches."""
     from proof.observe import walks
 
     answers = _answers()
+    if checkbox_sequence is not None:
+        answers["searchPrompts"] = {**answers["searchPrompts"], "checkboxSequence": checkbox_sequence}
     if repeat_additions is not None:
         answers["repeats"] = {"add": repeat_additions}
     if questions is not None:
@@ -283,6 +288,8 @@ def app(
         options["callouts"] = callouts
     if case_lookup_returns is not None:
         options["caseLookupReturns"] = case_lookup_returns
+    if case_lookup_returns_by_detail is not None:
+        options["caseLookupReturnsByDetail"] = case_lookup_returns_by_detail
     if case_lookup_legacy_mode:
         options["caseLookupLegacyMode"] = True
     if keys:

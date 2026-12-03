@@ -110,6 +110,7 @@ export async function withAppTestNamespace<T>(
 	if (drift.rows.length)
 		throw new Error("Nova's record storage changed. Start a new test.");
 	const store = new PostgresCaseStore({
+		appTestNamespace: true,
 		db: tx,
 		projectId: args.projectId,
 		actorUserId: args.actorUserId,

@@ -7,6 +7,7 @@ import { caseSearchConfigPatchMutations } from "@/lib/doc/caseSearchConfigPatchM
 import { applyMutations } from "@/lib/doc/mutations";
 import { projectBuilderLanguageMutations } from "@/lib/doc/projectBuilderLanguageMutations";
 import { planSearchInputGroups } from "@/lib/doc/searchInputGroupMutations";
+import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
 	caseListWordingUnitId,
@@ -1064,6 +1065,144 @@ describe("projectBuilderLanguageMutations", () => {
 		expect(next.localization?.translations).toEqual(
 			doc.localization?.translations,
 		);
+	});
+
+	it("keeps a saved Search heading's position when only its label changes", () => {
+		const first = testUuid("search-saved-order-first");
+		const second = testUuid("search-saved-order-second");
+		const doc = produce(fixture(), (draft) => {
+			const list = draft.modules[MODULE]?.caseListConfig;
+			const field = list?.searchInputs[0];
+			if (!list || !field) throw new Error("Expected a Search field.");
+			list.searchInputGroups = [
+				{ uuid: first, label: "Identity", afterInput: null },
+				{ uuid: second, label: "Other information", afterInput: field.uuid },
+			];
+			field.group = second;
+		});
+		const saved = doc.modules[MODULE]?.caseListConfig;
+		if (!saved) throw new Error("Expected the saved Search layout.");
+		const edit = planSearchInputGroups(MODULE, saved, [
+			{ uuid: first, label: "Identity", inputs: [] },
+			{ uuid: second, label: "Edited in Nova", inputs: [SEARCH_INPUT] },
+		]);
+		if ("error" in edit) throw new Error(edit.error);
+		const after = apply(doc, edit.mutations).modules[MODULE]?.caseListConfig;
+		expect(after?.searchInputGroups).toEqual([
+			{ uuid: first, label: "Identity", afterInput: null },
+			{ uuid: second, label: "Edited in Nova", afterInput: SEARCH_INPUT },
+		]);
+		expect(after?.searchInputs).toEqual(saved.searchInputs);
+		const emptied = apply(doc, [
+			{ kind: "removeSearchInput", moduleUuid: MODULE, uuid: SEARCH_INPUT },
+		]).modules[MODULE]?.caseListConfig;
+		expect(emptied?.searchInputs).toEqual([]);
+		expect(emptied?.searchInputGroups).toEqual([
+			{ uuid: first, label: "Identity", afterInput: null },
+			{ uuid: second, label: "Other information", afterInput: null },
+		]);
+	});
+
+	it("keeps unmatched Search fields in place when adding an empty heading", () => {
+		const heading = testUuid("matching-heading");
+		const unmatched = testUuid("unmatched-input");
+		const last = testUuid("last-matching-input");
+		const added = testUuid("new-empty-heading");
+		const doc = produce(fixture(), (draft) => {
+			const list = draft.modules[MODULE]?.caseListConfig;
+			const input = list?.searchInputs[0];
+			if (!list || !input) throw Error("Expected a Search field");
+			list.searchInputGroups = [
+				{ uuid: heading, label: "Identity", afterInput: null },
+			];
+			input.group = heading;
+			list.searchInputs.push(
+				{
+					...input,
+					uuid: unmatched,
+					group: undefined,
+					name: "other",
+					savedGroupKey: "older",
+				},
+				{ ...input, uuid: last, name: "last" },
+			);
+		});
+		const list = doc.modules[MODULE]?.caseListConfig;
+		if (!list) throw Error("Expected Search settings");
+		const planned = planSearchInputGroups(MODULE, list, [
+			{ uuid: heading, label: "Identity", inputs: [SEARCH_INPUT, last] },
+			{ uuid: added, label: "More", inputs: [] },
+		]);
+		if ("error" in planned) throw Error(planned.error);
+		const next = apply(doc, planned.mutations).modules[MODULE]?.caseListConfig;
+		expect(next?.searchInputs).toEqual(list.searchInputs);
+		expect(next?.searchInputGroups).toEqual([
+			{ uuid: heading, label: "Identity", afterInput: null },
+			{ uuid: added, label: "More", afterInput: last },
+		]);
+	});
+
+	it("retains a saved orphan key on an ordinary Search field edit", () => {
+		const heading = testUuid("other-search-heading");
+		const doc = produce(fixture(), (draft) => {
+			const list = draft.modules[MODULE]?.caseListConfig;
+			const field = list?.searchInputs[0];
+			if (!list || !field) throw Error("Expected the retained Search field");
+			list.searchInputGroups = [
+				{ uuid: heading, label: "Other group", afterInput: null },
+			];
+			field.savedGroupKey = "a_heading_hq_no_longer_has";
+		});
+		const current = doc.modules[MODULE]?.caseListConfig?.searchInputs[0];
+		if (!current) throw Error("Expected the retained Search field");
+		const { savedGroupKey: _saved, ...newLabel } = current;
+		const edited = apply(doc, [
+			searchInputUpdateMutation(MODULE, current, {
+				...newLabel,
+				label: "Edited in Nova",
+			}),
+		]);
+		expect(
+			edited.modules[MODULE]?.caseListConfig?.searchInputs[0],
+		).toMatchObject({
+			uuid: current.uuid,
+			label: "Edited in Nova",
+			savedGroupKey: current.savedGroupKey,
+		});
+	});
+
+	it("applies an explicit within-heading reorder despite saved heading positions", () => {
+		const heading = testUuid("saved-search-heading");
+		const nextInput = testUuid("saved-search-field");
+		const doc = produce(fixture(), (draft) => {
+			const list = draft.modules[MODULE]?.caseListConfig;
+			const field = list?.searchInputs[0];
+			if (!list || !field) throw new Error("Expected a Search field.");
+			list.searchInputGroups = [
+				{ uuid: heading, label: "Identity", afterInput: field.uuid },
+			];
+			field.group = heading;
+			list.searchInputs.push({
+				...field,
+				uuid: nextInput,
+				name: "second_check",
+				label: "Second check",
+			});
+		});
+		const saved = doc.modules[MODULE]?.caseListConfig;
+		if (!saved) throw new Error("Expected the saved Search layout.");
+		const edit = planSearchInputGroups(MODULE, saved, [
+			{ uuid: heading, label: "Identity", inputs: [nextInput, SEARCH_INPUT] },
+		]);
+		if ("error" in edit) throw new Error(edit.error);
+		const applied = apply(doc, edit.mutations).modules[MODULE]?.caseListConfig;
+		expect(applied?.searchInputs.map(({ uuid }) => uuid)).toEqual([
+			nextInput,
+			SEARCH_INPUT,
+		]);
+		expect(applied?.searchInputGroups).toMatchObject([
+			{ uuid: heading, label: "Identity" },
+		]);
 	});
 
 	it("clears a Search prompt's translated hint when the worker-language editor removes it, keeping the source", () => {

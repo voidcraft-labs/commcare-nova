@@ -235,8 +235,6 @@ function notOfferedClause(
 			return `${parent} is off the menu`;
 		case "menu-forms-in-menu-above":
 			return `${own} shows its forms in the menu above, so it has no screen of its own`;
-		case "previous-carries-other-case-type":
-			return `on Android another menu could open the returned case as a different record type; First menu starts with a fresh case choice`;
 		case "parent-forms-in-menu-above":
 			return `${parent} shows its forms in the menu above, so it has no screen of its own`;
 		case "menu-opens-with-first-menu-case":

@@ -74,15 +74,16 @@ export function renderColumnCell(
 	) {
 		const action = context.listIconAction;
 		const id = action.groupCaseId ?? row.case_id;
+		const target = action.targetColumn ? action.targetColumn(column) : column;
 		return (
 			<button
 				type="button"
-				disabled={action.disabled || !id}
+				disabled={action.disabled || !id || !target}
 				aria-label={displayed.altText || column.header || displayed.text}
 				className="inline-flex min-h-11 min-w-11 items-center justify-center rounded focus-visible:outline-2 focus-visible:outline-nova-violet"
 				onClick={(event) => {
 					event.stopPropagation();
-					action.run(column, id);
+					if (target) action.run(target, id);
 				}}
 			>
 				{renderPreviewValue(displayed, context.language)}

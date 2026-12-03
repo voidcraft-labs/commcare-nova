@@ -52,6 +52,9 @@ export interface PreviewPlatformRules {
 	/** Formplayer records activity at entry and submission. Android ignores
 	 * the activity keys (proof/formplayer/test_form_activity.py). */
 	readonly recentFormActivity: boolean;
+	/** SelectMultiWidget retains each checked row until rebuilt. Formplayer
+	 * reconstructs the first matching row for each token on every refresh. */
+	readonly retainCheckedChoiceRows: boolean;
 	/** Reopening an incomplete Android form from Home carries its existing
 	 * entry and answers into the new run (proof/android/test_case_blocks.py).
 	 * Web Apps restores its own current session instead. */
@@ -280,6 +283,11 @@ export interface PreviewPlatformRules {
 	 *  the JVM's zone, `Etc/UTC` for Formplayer (manifest
 	 *  `expressions-and-data/int`), and in the device's zone on Android. */
 	readonly dayNumberEpoch: "utc" | "device-zone";
+	/** Core loads indexed fixture multiplicities with storage.iterate(false).
+	 * Formplayer selects IDs through SQLite’s covering index. Android’s
+	 * SqlStorage.iterate(boolean) uses contiguous record IDs for dense
+	 * tables of 1,001 through 99,999 rows. */
+	readonly fixtureIteration: "covering-index" | "dense-id-spans";
 	/** Web Apps `form_entry/question.html` (`help-text-trigger`, a modal);
 	 *  Android `views/widgets/QuestionWidget.java::addHelpPlaceholder`,
 	 *  `::showHelpWithDialog`. */
@@ -615,6 +623,7 @@ export interface PreviewPlatformRules {
 export const PREVIEW_PLATFORM_RULES = {
 	"web-apps": Object.freeze({
 		recentFormActivity: true,
+		retainCheckedChoiceRows: false,
 		resumeDraftAcrossRuns: false,
 		questionProseForms: "extended-first",
 		caseListDeviceLookup:
@@ -667,6 +676,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		formScreens: "one-screen",
 		recalculation: "every-request",
 		dayNumberEpoch: "utc",
+		fixtureIteration: "covering-index",
 		help: "label-icon",
 		helpMediaWithoutText: "hidden",
 		hint: "markdown",
@@ -734,6 +744,7 @@ export const PREVIEW_PLATFORM_RULES = {
 	}),
 	android: Object.freeze({
 		recentFormActivity: false,
+		retainCheckedChoiceRows: true,
 		resumeDraftAcrossRuns: true,
 		questionProseForms: "markdown-first",
 		caseListDeviceLookup:
@@ -786,6 +797,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		formScreens: "field-list-or-question",
 		recalculation: "on-change",
 		dayNumberEpoch: "device-zone",
+		fixtureIteration: "dense-id-spans",
 		help: "info-button",
 		helpMediaWithoutText: "shown",
 		hint: "plain",

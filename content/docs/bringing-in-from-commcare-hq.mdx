@@ -12,7 +12,7 @@ CommCare HQ until you publish from Nova.
 
 You need a CommCare HQ API key saved in Settings, and a project space whose plan
 includes API access. Your account there needs the Edit Apps and Access APIs
-permissions.
+permissions. Some lookup tables also need a worker data read. For example, HQ can send a table to a worker even when its API cannot list the rows. If HQ refuses that read, a project admin can check **Mobile App Access** on your role. If only one platform needs that permission to check the choices workers will see, you can bring the app in for the platform Nova could verify.
 
 Nova needs API access because it is how Nova learns each form's own ID, which is
 what lets things in CommCare HQ that open a form, such as an SMS keyword, keep
@@ -30,6 +30,8 @@ choosing the Project your team shares.
 
 One CommCare HQ app is managed by one Nova app. If someone already brought an
 app in, the list says so: you can open it, or it tells you who to ask.
+
+An indexed lookup can offer different rows on Android and in Web Apps. Nova checks the choices on each platform when you bring in an app. If the choices work only on one platform, the review names the table and offers the platform that can use it. When you bring in later HQ edits, Nova checks again using the app’s current platform setting. If an HQ edit changes a question to use a different table, the review shows the table before you bring the change in. The question keeps its identity.
 
 ## While Nova reads
 
@@ -69,6 +71,8 @@ their assigned rows when the app runs there.
 
 If your Project already has a lookup table by the same name, Nova asks which one
 this app should use and says what each answer does to your other apps.
+
+When you review changes from HQ, the review includes changes to the lookup tables this app reads, even if its forms still match. Bringing the changes in refreshes the table for the Project. If HQ can send a table to workers while its row API is unavailable, Preview uses the current worker copy. Nova keeps the earlier row identities so it can reconnect surviving rows when HQ can list them again.
 
 A question that uses a single fixed row number from a declared lookup table
 keeps that choice when you bring in the app and publish it again.
@@ -237,9 +241,10 @@ Nova can keep a text calculation on a Web Apps Results list when it shows a
 text property from each case found by the menu’s inline Search. The column
 stays on Results and uses the same calculation when you publish again.
 
-Nova keeps a saved starting address on a manual Search screen when the address
-is separate from other fields. This includes a fixed prefix followed by the
-signed-in worker’s username. The address picker opens blank for the worker.
+Nova keeps an address field’s starting calculation. In Web Apps, an automatic
+Search can use the calculated address when the screen opens. For a manual
+Search, the picker opens blank and the request uses the receiving fields.
+Android skips the address picker.
 
 A wording saved on CommCare HQ's app translations page, such as a menu's name
 in one language, the app's name workers see on phones and in Web Apps, or a

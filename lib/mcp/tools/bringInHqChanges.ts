@@ -373,6 +373,7 @@ export function registerBringInHqChanges(
 					outcome = await bringInHqChanges(
 						{
 							...call.scope,
+							dataGrant: ctx.grant,
 							requireOperation: toolWriteGrant(ctx, "bring_in_hq_changes"),
 							requireInstallationManagement: credentialWriteGrant(
 								ctx,

@@ -1,10 +1,11 @@
 import type { SyntaxNode, Tree } from "@lezer/common";
+import { orderedFixtureRows } from "@/lib/commcare/lookup/fixtureIteration";
 import {
 	JAVAROSA_PATH_INITIALIZERS,
 	pathInitializerStringArgument,
 } from "@/lib/commcare/xpath/functionCapabilities";
 import { parser } from "@/lib/commcare/xpath/parser";
-import { toBoolean, toNumber } from "./coerce";
+import { compareEqual, toBoolean, toNumber, xpathToString } from "./coerce";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
 import {
 	applyXPathBinaryOperation,
@@ -15,8 +16,11 @@ import {
 	isXPathCoreNull,
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
+	XPathFixtureIndexTypeError,
+	XPathInvalidPathError,
 	type XPathNode,
 	XPathNodeSet,
+	XPathNodesetCardinalityError,
 	type XPathPathValidity,
 	type XPathRuntimeValue,
 } from "./runtimeValues";
@@ -741,6 +745,148 @@ function hasStructuralContext(ctx: EvalContext): boolean {
 	);
 }
 
+/** TreeUtilities.tryBatchChildFetch compares a leading attribute predicate on a
+ * plain fixture before evaluating the remaining predicates for each row.
+ * InferType is applied only to the stored attribute, never to the right side. */
+export function inferredAttributeMatches(
+	raw: string,
+	other: string,
+	context: EvalContext,
+) {
+	const number = raw === "" || /[^0-9.-]/.test(raw) ? Number.NaN : Number(raw);
+	return compareEqual(
+		Number.isNaN(number) ? raw : number,
+		other,
+		dayNumberEpochOf(context),
+	);
+}
+
+/** Core evaluates an index operand once in the outer context. Remaining
+ * predicates run for each row. The async evaluator supplies its own operand
+ * so a yielding function has the same result on either evaluation path. */
+export function planFixtureComparison(
+	base: XPathNodeSet,
+	eligible: boolean,
+	predicate: SyntaxNode,
+	source: string,
+	context: EvalContext,
+) {
+	if (
+		!eligible ||
+		!base.size ||
+		(predicate.type !== T.EqualsExpr && predicate.type !== T.NotEqualsExpr)
+	)
+		return;
+	const [left, right] = directExpressionChildren(predicate);
+	if (!right) return;
+	const equal = predicate.type === T.EqualsExpr;
+	const result = (rows: XPathNode[]) =>
+		new XPathNodeSet(rows, base.validity, base.schemaNodes, true);
+	if (left?.type === T.NameTest) {
+		const field = source.slice(left.from, left.to);
+		const fixture = base.candidates[0]?.parent();
+		if (!fixture?.indexedFixtureFields?.includes(field)) return;
+		const inequalityField =
+			!equal &&
+			(base.fixtureInequalityField === undefined ||
+				base.fixtureInequalityField === field)
+				? field
+				: null;
+		const key = (row: XPathNode) =>
+			xpathToString(row.children(field)[0]?.value() ?? "");
+		return {
+			right,
+			fallbackOnInvalidPath: false,
+			select(value: XPathRuntimeValue) {
+				const other = unpackXPathRuntimeValue(value);
+				if (typeof other !== "string") throw new XPathFixtureIndexTypeError();
+				const matches = base.candidates.filter(
+					(row) => (key(row) === other) === equal,
+				);
+				// JDBC selects all columns, and Android selects IDs. SQLite
+				// can satisfy Android’s single-field inequality from that
+				// index alone. Equal-key ties follow insertion order.
+				matches.sort(
+					(a, b) =>
+						(a.fixtureSourceIndex ?? a.multiplicity) -
+						(b.fixtureSourceIndex ?? b.multiplicity),
+				);
+				const ordered =
+					fixture.fixtureIndexOnlyQuery && inequalityField
+						? orderedFixtureRows(matches, key)
+						: matches;
+				return new XPathNodeSet(
+					ordered,
+					base.validity,
+					base.schemaNodes,
+					true,
+					inequalityField,
+				);
+			},
+		};
+	}
+	if (!base.candidates[0]?.plainFixtureElement) return;
+	const name = left?.type === T.AttrSpecified && left.getChild(T.NameTest.id);
+	if (
+		!name ||
+		(right.type !== T.StringLiteral &&
+			right.type !== T.NameTest &&
+			!T.Children.has(right.type))
+	)
+		return;
+	const attr = source.slice(name.from, name.to);
+	const parents = new Set(
+		base.candidates.map((candidate) => candidate.parent()),
+	);
+	const rowName = base.candidates[0].name;
+	for (const parent of parents)
+		if (!parent?.children(rowName)[0]?.attributes(attr).length) return;
+	return {
+		right,
+		fallbackOnInvalidPath: true,
+		select(value: XPathRuntimeValue) {
+			const other = xpathToString(value);
+			return result(
+				base.candidates.filter((candidate) => {
+					const raw = candidate.attributes(attr)[0]?.value() ?? "";
+					return (
+						inferredAttributeMatches(xpathToString(raw), other, context) ===
+						equal
+					);
+				}),
+			);
+		},
+	};
+}
+export function fixtureComparisonFallback(error: unknown) {
+	return (
+		error instanceof XPathNodesetCardinalityError ||
+		error instanceof XPathInvalidPathError
+	);
+}
+export function batchFixtureComparison(
+	base: XPathNodeSet,
+	eligible: boolean,
+	predicate: SyntaxNode,
+	source: string,
+	context: EvalContext,
+) {
+	const plan = planFixtureComparison(
+		base,
+		eligible,
+		predicate,
+		source,
+		context,
+	);
+	if (!plan) return;
+	try {
+		return plan.select(evalNode(plan.right, source, context));
+	} catch (error) {
+		if (!plan.fallbackOnInvalidPath || !fixtureComparisonFallback(error))
+			throw error;
+	}
+}
+
 function evalStructuralFilter(
 	node: SyntaxNode,
 	source: string,
@@ -756,6 +902,14 @@ function evalStructuralFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
+	const batch = batchFixtureComparison(
+		base,
+		baseNode.type.name !== "Filtered" || base.batchedFixturePredicate,
+		predicate,
+		source,
+		ctx,
+	);
+	if (batch) return batch;
 	const selected: XPathNode[] = [];
 	for (let index = 0; index < base.candidates.length; index += 1) {
 		const candidate = base.candidates[index];

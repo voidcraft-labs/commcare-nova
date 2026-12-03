@@ -203,7 +203,7 @@ export function caseWriteRowModel(input: CaseWriteRowInput): CaseWriteRowModel {
 				break;
 			case "ancestor":
 				destination = view.fromLinkedRecord
-					? `The record linked by ${view.via?.[0].identifier} · ${property}`
+					? `The record linked by ${view.via?.map((step) => step.identifier).join(", then ")} · ${property}`
 					: view.via === undefined
 						? `${humanizeId(view.caseType)} · ${property}`
 						: `${aboveWords(view.caseType, view.via)} · ${property}`;

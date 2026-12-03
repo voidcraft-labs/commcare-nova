@@ -12,7 +12,6 @@ import {
 	caseSelectionCardinality,
 	effectiveCaseTypes,
 	type FieldKind,
-	isSearchAnswerInput,
 	type Module,
 	menuWithInheritedCaseSettings,
 	moduleUuidOfForm,
@@ -42,6 +41,7 @@ import {
 import { formRecordScope } from "@/lib/domain/formRecordScope";
 import {
 	caseReferenceText,
+	isSearchHashtagAddress,
 	HASHTAG_SEGMENT_SOURCE,
 	readCaseReference,
 } from "@/lib/domain/hashtagSegments";
@@ -308,13 +308,11 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			(formUuid
 				? formExpressionFacts(doc, formUuid)?.searchInputs
 				: undefined) ??
-			(module?.caseListConfig?.searchInputs ?? [])
-				.filter(isSearchAnswerInput)
-				.map((input) => ({
-					uuid: input.uuid,
-					name: input.name,
-					data_type: searchInputRuntimeValueType(input),
-				}));
+			(module?.caseListConfig?.searchInputs ?? []).map((input) => ({
+				uuid: input.uuid,
+				name: input.name,
+				data_type: searchInputRuntimeValueType(input),
+			}));
 		this.tables = options.tables ?? [];
 		const lookupTables = new Map(
 			this.tables.map((table) => [table.id, lookupReadTypes(table)]),
@@ -807,9 +805,14 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			const input = this.inputs.find(
 				(input) => input.uuid === term.searchInputUuid,
 			);
-			return input
-				? `#search/${input.supplierId === undefined ? "" : `${input.supplierId}/`}${input.name}`
-				: undefined;
+			if (!input) return undefined;
+			const qualified = input.supplierId !== undefined;
+			const address = qualified
+				? `${input.supplierId}/${input.name}`
+				: input.name;
+			return isSearchHashtagAddress(address, qualified)
+				? `#search/${address}`
+				: `search(${quote(input.uuid)})`;
 		}
 		if (term.kind === "session-user-property") {
 			const property = this.options.doc.userProperties?.[term.userPropertyUuid];

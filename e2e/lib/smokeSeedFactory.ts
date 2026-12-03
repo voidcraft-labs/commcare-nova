@@ -12,6 +12,7 @@ import {
 import { connectSectionForm } from "@/lib/__tests__/connectSectionForm";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
+	groupedListIconVisits,
 	listIconVisits,
 	visitActionModule,
 } from "@/lib/__tests__/listIconVisits";
@@ -87,6 +88,10 @@ import { buildUrl } from "@/lib/routing/location";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "../../proof/targeted/documents/independentFormChoices";
 import { sharedVisitsBlueprint } from "../../proof/targeted/documents/sharedVisitEntries";
+import {
+	ANDROID_DEVICE_LOOKUP,
+	buildAndroidDeviceLookupBlueprint,
+} from "./androidDeviceLookupSeed";
 import { APP_NOTICES_SEED, appNoticesEntries } from "./appNoticesSeed";
 import { seedBringIn } from "./bringInSeed";
 import {
@@ -1453,11 +1458,42 @@ export async function createSmokeBuilders(
 						properties: { visit_state: "ready" },
 					},
 				});
+			const groupedAppId = await seedRuntimeApp(
+				"Grouped visit actions",
+				(id) => ({
+					...groupedListIconVisits(id, assetId),
+					appName: "Grouped visit actions",
+				}),
+			);
+			const group = await caseStore.insert({
+				appId: groupedAppId,
+				row: {
+					case_type: "visit",
+					case_name: "Group visit",
+					status: "open",
+					properties: { visit_state: "ready" },
+				},
+			});
+			for (const name of ["First visit", "Second visit"])
+				await caseStore.insert({
+					appId: groupedAppId,
+					row: {
+						case_type: "visit",
+						case_name: name,
+						parent_case_id: group.caseId,
+						status: "open",
+						properties: { visit_state: "ready" },
+					},
+				});
 			return {
 				listIconAction: {
 					appId,
 					assetId,
 					bytes: bytes.toString("base64"),
+					groupedRoute: buildUrl(`/build/${groupedAppId}`, {
+						kind: "cases",
+						moduleUuid: visitActionModule,
+					}),
 					route: buildUrl(`/build/${appId}`, {
 						kind: "cases",
 						moduleUuid: visitActionModule,
@@ -1807,6 +1843,33 @@ export async function createSmokeBuilders(
 					},
 				});
 			return { sortBy: { appId, route: sortByRoute(appId) } };
+		},
+		"android-device-lookup": async () => {
+			const seed = ANDROID_DEVICE_LOOKUP;
+			const appId = await seedRuntimeApp(
+				seed.appName,
+				buildAndroidDeviceLookupBlueprint,
+			);
+			for (let i = 0; i < 50; i += 1)
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: seed.caseType,
+						case_name: `Visit ${String(i + 1).padStart(2, "0")}`,
+						status: "open",
+						properties: {},
+					},
+				});
+			const { caseId } = await caseStore.insert({
+				appId,
+				row: {
+					case_type: seed.caseType,
+					case_name: seed.reachedName,
+					status: "open",
+					properties: {},
+				},
+			});
+			return { androidDeviceLookup: { appId, caseId } };
 		},
 		"preview-android-media": async () => {
 			/* One ready AMR row in the seed's Project, written by the production

@@ -90,6 +90,7 @@ export type MediaRefLocation = {
 	readonly language?: string;
 	readonly formerLanguage?: true;
 	readonly translationOverride?: true;
+	readonly iconPackagedByLogo?: true;
 } & (
 	| { readonly kind: "app_logo" }
 	| {
@@ -234,7 +235,14 @@ function* menuFiles(
 			yield {
 				assetId: slots.iconOverride,
 				slotKind: "image",
-				location: { ...icon, language, translationOverride: true },
+				location: {
+					...icon,
+					language,
+					translationOverride: true,
+					...(slots.iconPackagedByLogo && {
+						iconPackagedByLogo: true as const,
+					}),
+				},
 			};
 		if (slots.audioLabelOverride)
 			yield {

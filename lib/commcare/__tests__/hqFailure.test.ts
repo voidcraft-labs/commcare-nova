@@ -34,6 +34,7 @@ const NEEDS: readonly HqPermissionNeed[] = [
 	"edit-apps",
 	"access-apis",
 	"edit-apps-and-access-apis",
+	"mobile-access",
 	"locations",
 ];
 
@@ -180,6 +181,7 @@ describe("classifyHqFailure, first match", () => {
 		"api-access": ["not-a-member", "permission:access-apis"],
 		application: ["not-a-member", "permission:access-apis"],
 		"lookup-tables": ["not-a-member", "permission:access-apis"],
+		"worker-restore": ["not-a-member", "permission:mobile-access"],
 		"lookup-rows": ["not-a-member", "permission:edit-apps-and-access-apis"],
 		"location-types": ["not-a-member", "permission:locations"],
 		locations: ["not-a-member", "permission:locations"],
@@ -231,7 +233,7 @@ describe("hqReadCircumstance", () => {
 			);
 	});
 
-	it("returns exactly the fourteen codes a failed read can be", () => {
+	it("returns exactly the codes a failed read can be", () => {
 		expect([...new Set(everyFailure().map(hqReadCircumstance))].sort()).toEqual(
 			[
 				"hq-gateway-refused",
@@ -240,6 +242,7 @@ describe("hqReadCircumstance", () => {
 				"api-cut-off",
 				"not-a-member",
 				"cannot-edit-apps",
+				"cannot-read-worker-data",
 				"cannot-access-apis",
 				"cannot-read-organization",
 				"app-gone",
@@ -281,6 +284,12 @@ describe("hqReadCircumstance", () => {
 		["plan-lacks-api-access", "api-access", undefined, "plan-lacks-api-access"],
 		["api-cut-off", "lookup-tables", undefined, "api-cut-off"],
 		["not-a-member", "locations", undefined, "not-a-member"],
+		[
+			"permission",
+			"worker-restore",
+			"mobile-access",
+			"cannot-read-worker-data",
+		],
 		["permission", "app-source", "edit-apps", "cannot-edit-apps"],
 		["permission", "app-import", "edit-apps", "cannot-edit-apps"],
 		["permission", "api-access", "access-apis", "cannot-access-apis"],

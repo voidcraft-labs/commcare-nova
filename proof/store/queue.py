@@ -187,7 +187,7 @@ EVERY = "every"
 # products, whole. A package names ``reader`` exactly where its test modules or conftests reach
 # ``proof.checks.readerbundle`` (``proof/lane/test_blocks.py``): its stored verdict then stands for the bundle it ran.
 PACKAGE_DATA = {
-    "proof/android": {"documents": ("proof/android/conftest.py", "DOCUMENTS")},
+    "proof/android": {"documents": ("proof/android/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/checks": {"documents": EVERY, "reader": EVERY},
     "proof/connect": {"documents": ("proof/connect/conftest.py", "DOCUMENTS")},
     "proof/diagnostics": {"documents": ("proof/diagnostics/test_native.py", "DOCUMENTS")},

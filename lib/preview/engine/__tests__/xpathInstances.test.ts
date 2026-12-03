@@ -261,6 +261,7 @@ describe("Preview structural XPath instances", () => {
 							district: "north",
 							score: 7,
 							decimal_zero: 0,
+							decimal_retained: "0.0",
 							active: true,
 						},
 					}),
@@ -319,6 +320,12 @@ describe("Preview structural XPath instances", () => {
 		expect(
 			evaluate(
 				"string(instance('casedb')/casedb/case[@case_id='patient-1']/decimal_zero)",
+				ctx,
+			),
+		).toBe("0.0");
+		expect(
+			evaluate(
+				"string(instance('casedb')/casedb/case[@case_id='patient-1']/decimal_retained)",
 				ctx,
 			),
 		).toBe("0.0");
@@ -485,6 +492,21 @@ describe("Preview structural XPath instances", () => {
 				ctx,
 			),
 		).toBe("1.0E21");
+	});
+
+	it("appends present companion counts after an opening value in frame order", () => {
+		const session = previewSessionValues(null, webAppsDevice());
+		const instance = commcareSessionXPathInstance(
+			session,
+			{ fingerprintquery: "opening" },
+			[0, 3],
+		);
+		const ctx = context(new Map([["commcaresession", instance]]));
+		const value = "instance('commcaresession')/session/data/fingerprintquery";
+		expect(evaluate(`count(${value})`, ctx)).toBe(3);
+		expect(evaluate(`string(${value}[1])`, ctx)).toBe("opening");
+		expect(evaluate(`string(${value}[2])`, ctx)).toBe("0");
+		expect(evaluate(`string(${value}[3])`, ctx)).toBe("3");
 	});
 
 	it("projects commcaresession context, user data, and entry data", () => {

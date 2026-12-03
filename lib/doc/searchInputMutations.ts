@@ -10,7 +10,6 @@ import type {
 } from "@/lib/domain";
 import {
 	isOwnerOnlyCaseSearchConfig,
-	isVisibleSearchInput,
 	searchInputDefault,
 	searchInputScreenExpressions,
 } from "@/lib/domain";
@@ -177,7 +176,7 @@ export function searchInputRemovalDependencies(
 			input.label.trim() || input.name.trim() || "Another search field";
 		if (
 			target.kind === "address" &&
-			isVisibleSearchInput(input) &&
+			input.kind !== "address" &&
 			(input.addressReceiver?.kind === "address" ||
 				input.addressReceiver?.kind === "address-clear") &&
 			input.addressReceiver.source === target.uuid
@@ -326,12 +325,29 @@ export function searchInputUpdateMutation(
 	const retainedDefault =
 		source === "editor" &&
 		current.kind === "address" &&
-		replacement.kind === "address"
+		replacement.kind === "address" &&
+		!Object.hasOwn(replacement, "default")
 			? current.savedDefault
 			: undefined;
+	const updated = structuredClone(replacement);
+	if (
+		source === "editor" &&
+		current.kind !== "hidden" &&
+		current.kind !== "address" &&
+		current.validation?.keepMessage === true &&
+		updated.kind !== "hidden" &&
+		updated.kind !== "address" &&
+		updated.validation?.message !== undefined
+	)
+		updated.validation.keepMessage = true;
 	const { uuid: _uuid, ...searchInput } = {
-		...structuredClone(replacement),
+		...updated,
 		...(retainedDefault !== undefined && { savedDefault: retainedDefault }),
+		...(source === "editor" &&
+			replacement.group === undefined &&
+			current.savedGroupKey !== undefined && {
+				savedGroupKey: current.savedGroupKey,
+			}),
 		uuid: current.uuid,
 	};
 	return {

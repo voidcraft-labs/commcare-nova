@@ -47,6 +47,8 @@ export interface CompareOptions {
 	readonly ruleSet: RuleSet;
 	/** A Save to Case calculate prints the same conditional call it reads. */
 	readonly preserveCond?: true;
+	/** In Search validation the query manager establishes the answer node. */
+	readonly searchAnswerContext?: true;
 	/** Maps a form's own instance id, in the source tree, to Nova's id for the same source. */
 	readonly instanceId?: (id: string) => string;
 	/** Maps HQ's itext id, in the source tree, to Nova's id for the same text unit. */
@@ -194,8 +196,16 @@ function comparable(
 				const left =
 					at.left === undefined ? undefined : normalize(at.left, position);
 				const step = normalize(at.step, position);
+				// The leading self step and the unprefixed child name address
+				// the same node of the current record. Descendant walks differ.
 				if (
-					position.predicate &&
+					options.ruleSet === "record" &&
+					!at.descendant &&
+					left?.kind === "self"
+				)
+					return { ...step, from: at.from, to: at.to };
+				if (
+					(position.predicate || options.searchAnswerContext) &&
 					!at.descendant &&
 					left?.kind === "self" &&
 					step.kind === "self"

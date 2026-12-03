@@ -72,6 +72,7 @@ import {
 	type PreviewPlatformRules,
 	previewPlatformRules,
 } from "../platform";
+import type { ChoiceProjection } from "../xpath/choiceRows";
 import { PreviewXPathRuntimeError } from "../xpath/runtimeError";
 import type { XPathValue } from "../xpath/types";
 import type { XPathRuntime } from "../xpath/workerClient";
@@ -976,7 +977,12 @@ export class EngineController {
 		session: EntrySessionData | undefined,
 	): Pick<
 		FormEngineRuntimeOptions,
-		"sessionData" | "selectedCases" | "searches" | "searchResults" | "device"
+		| "sessionData"
+		| "selectedCases"
+		| "searches"
+		| "searchResults"
+		| "device"
+		| "caseListLookupCounts"
 	> {
 		const doc = this.docStore?.getState();
 		const device =
@@ -985,6 +991,7 @@ export class EngineController {
 		return {
 			...device,
 			sessionData: session.data,
+			caseListLookupCounts: session.caseListLookupCounts,
 			selectedCases: session.selectedCases,
 			...(session.searches === undefined ? {} : { searches: session.searches }),
 			...(session.searchResults === undefined
@@ -1368,7 +1375,10 @@ export class EngineController {
 		const evaluate = async (
 			source: string,
 			path: string,
-			resultMode: "scalar" | "nodeset-values-or-scalar" = "scalar",
+			resultMode:
+				| "scalar"
+				| "nodeset-values-or-scalar"
+				| ChoiceProjection = "scalar",
 			stateOverrides?: Parameters<FormEngineAsyncEvaluator>[3],
 		) => {
 			if (this.xpathRuntime === undefined) {
@@ -1394,6 +1404,7 @@ export class EngineController {
 				throw new Error("The XPath evaluation revision was retired.");
 			}
 			if (!result.ok) throw workerFailureError(result);
+			if (result.choices !== undefined) return result.choices;
 			if (
 				resultMode === "nodeset-values-or-scalar" &&
 				result.nodesetValues !== undefined

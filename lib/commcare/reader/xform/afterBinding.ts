@@ -490,6 +490,9 @@ function settleChoices(
 	for (const [field, proposal] of xform.caseChoices) {
 		const uuid = field.uuid;
 		if (uuid === undefined || doc.fields[uuid] === undefined) continue;
+		const held = doc.fields[uuid];
+		if ("optionsSource" in held && held.optionsSource.kind === "query")
+			continue;
 		const nodeset = proposal.itemset.attribs.nodeset ?? "";
 		const read = readFormSyntax(nodeset);
 		const top = read.ok ? read.node : undefined;

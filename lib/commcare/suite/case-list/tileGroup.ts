@@ -29,47 +29,72 @@
 // The `function` value is the only thing the device validates, and it
 // validates it loosely: `DetailGroupParser::parse` runs
 // `XPathParseTool.parseXPath` and nothing else. Nova narrows it to a
-// single case index or its case type attribute. The index name can include
+// single case index or one of its two case index attributes. The index name can include
 // a hyphen or period after its first character.
 
 import type { Element } from "domhandler";
 import { type WireElementContext, xel } from "@/lib/commcare/elementBuilders";
 import { w } from "@/lib/commcare/xpath/wire/builders";
+import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
-import {
-	type CaseTileGrouping,
-	caseTileGroupingIdentifierSchema,
-} from "@/lib/domain";
+import type { CaseTileGrouping } from "@/lib/domain";
+import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
 
-type GroupingKey = Pick<CaseTileGrouping, "identifier" | "key">;
+type GroupingKey = Pick<
+	CaseTileGrouping,
+	"identifier" | "key" | "test" | "predicates"
+>;
 
-/** The case index supplies either its target ID or its target case type. */
+const INDEX_ATTRIBUTES = {
+	"case-type": "case_type",
+	relationship: "relationship",
+} as const;
+
+function conditionWire(test: CaseTileConnectionTest): WireExpr {
+	switch (test.kind) {
+		case "is":
+		case "is-not":
+			return w.cmp(
+				test.kind === "is" ? "=" : "!=",
+				w.context([
+					test.field === "connected-case"
+						? w.self()
+						: w.attr(INDEX_ATTRIBUTES[test.field]),
+				]),
+				w.str(test.value),
+			);
+		case "all":
+			return w.and(...test.tests.map(conditionWire));
+		case "any":
+			return w.or(...test.tests.map(conditionWire));
+		case "not":
+			return w.not(conditionWire(test.test));
+		case "constant":
+			return w.call(test.matches ? "true" : "false");
+	}
+}
+
+/** Read the same selected index in the group and in its form's session. */
 export function tileGroupIndexSteps(grouping: GroupingKey) {
+	const tests = (grouping.predicates ?? []).map((step) =>
+		step.kind === "position" ? w.num(step.position) : conditionWire(step),
+	);
+	if (grouping.test !== undefined) tests.push(conditionWire(grouping.test));
 	return [
 		w.step("index"),
-		w.step(grouping.identifier),
-		...(grouping.key === "case-type" ? [w.attr("case_type")] : []),
+		grouping.identifier === "*"
+			? w.wildcard(tests)
+			: w.step(grouping.identifier, tests),
+		...(grouping.key === undefined
+			? []
+			: [w.attr(INDEX_ATTRIBUTES[grouping.key])]),
 	];
 }
 
 export function tileGroupSourceIdentifier(grouping: GroupingKey): string {
-	return grouping.key === "case-type"
-		? `${grouping.identifier}/@case_type`
-		: grouping.identifier;
-}
-
-/** HQ stores the suffix as part of the free-text index identifier. */
-export function parseTileGroupSourceIdentifier(
-	value: unknown,
-): GroupingKey | undefined {
-	if (typeof value !== "string") return undefined;
-	const [identifier, attribute, ...tail] = value.split("/");
-	if (!caseTileGroupingIdentifierSchema.safeParse(identifier).success)
-		return undefined;
-	if (attribute === undefined) return { identifier };
-	if (attribute === "@case_type" && tail.length === 0)
-		return { identifier, key: "case-type" };
-	return undefined;
+	return serializeWire(w.context(tileGroupIndexSteps(grouping).slice(1)), {
+		target: "suite",
+	}).text;
 }
 
 /** The group key expression, evaluated per row against the case node and

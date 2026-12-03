@@ -953,3 +953,39 @@ def test_android_case_itemset_keeps_its_lifecycle_scope(android_documents, hq, s
     assert {choice["value"]: choice["label"] for choice in choices} == expected
     (instance,) = sent
     assert _child(etree.fromstring(instance), "clinic").text == choices[0]["value"]
+
+
+@pytest.mark.parametrize("multiple", [False, True], ids=["single", "multiple"])
+def test_android_submits_projected_values_from_a_vellum_query(hq, editor_driver, multiple):
+    from proof.android import observe
+    from proof.editors.conftest import corpus_document
+    from proof.editors.test_case_itemset_readiness import _database, _reopen_queried_choice
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq.check import hq_check
+    from proof.observe import publish
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("android-case-query:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        _reopen_queried_choice(unit, app_id, document, editor_driver, multiple)
+        with formplayer_hq.serve(unit, document, app_id, database=_database()) as served:
+            archive = observe.release_archive(served)
+            for readiness, rows in (
+                ("yes", [("Hill outpost", "code-ready-outpost"), ("North clinic", "code-ready-clinic")]),
+                ("no", [("Riverside clinic", "code-waiting-clinic")]),
+            ):
+                pick = ("1 2" if multiple else "2") if readiness == "yes" else "1"
+                run, sent = _app(
+                    served, archive, f"projected-choice-{readiness}", commands=[FORM], controls=True,
+                    questions={"/data/farmer_name": [readiness], "/data/district": [pick]},
+                )
+                form = _completed_walk(run, FORM)
+                question, = [q for screen in form["screens"] for q in screen["questions"]
+                             if q["reference"] == "/data/district[1]"]
+                assert [(c["label"], c["value"]) for c in question["control"]["choices"]] == rows
+                instance, = sent
+                assert _child(etree.fromstring(instance), "district").text == " ".join(
+                    rows[int(idx) - 1][1] for idx in pick.split()
+                )

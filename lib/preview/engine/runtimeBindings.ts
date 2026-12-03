@@ -1,6 +1,7 @@
 import type { TermBindings } from "@/lib/case-store";
 import { takesMultipleSearchChoices } from "@/lib/domain/modules";
 import type { PreviewSearchSessionValues } from "./identity";
+import { readSearchAnswerKey, searchDraftKey } from "./searchDraftKeys";
 // lib/preview/engine/runtimeBindings.ts
 //
 // Runtime-bindings layer for the running-app case list. Translates
@@ -19,7 +20,6 @@ import {
 	type CasePropertyDataType,
 	type CaseType,
 	DEFAULT_SEARCH_MODE_KIND,
-	isSearchAnswerInput,
 	MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
 	type SearchInputDef,
 	type SearchInputMode,
@@ -131,8 +131,21 @@ export function searchInputValuesFromWire(
 export function withSearchInputExpressionValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
+	encoding?: "tool",
 ): SearchInputValues {
-	const expressionValues = new Map(inputValues);
+	let draft = inputValues;
+	if (encoding === "tool") {
+		const names = new Set(searchInputs.map((input) => input.name));
+		const converted = new Map(inputValues);
+		for (const [key, value] of inputValues) {
+			const canonical = readSearchAnswerKey(key, names);
+			if (key === canonical) continue;
+			converted.delete(key);
+			if (!converted.has(canonical)) converted.set(canonical, value);
+		}
+		draft = converted;
+	}
+	const expressionValues = new Map(draft);
 	for (const input of searchInputs) {
 		if (input.kind !== "address") continue;
 		expressionValues.delete(input.name);
@@ -141,9 +154,9 @@ export function withSearchInputExpressionValues(
 	for (const input of searchInputs) {
 		if (input.kind === "hidden" || input.type !== "date-range") continue;
 		expressionValues.delete(input.name);
-		const from = validDateBound(inputValues.get(`${input.name}:from`));
-		const to = validDateBound(inputValues.get(`${input.name}:to`));
-		const starting = inputValues.get(`${input.name}:starting`);
+		const from = validDateBound(draft.get(searchDraftKey(input.name, "from")));
+		const to = validDateBound(draft.get(searchDraftKey(input.name, "to")));
+		const starting = draft.get(searchDraftKey(input.name, "starting"));
 		if (
 			from !== undefined &&
 			to !== undefined &&
@@ -159,8 +172,7 @@ export function withSearchInputExpressionValues(
 		}
 	}
 	for (const input of searchInputs) {
-		if (input.kind === "hidden" || !searchesForBlank(input, inputValues))
-			continue;
+		if (input.kind === "hidden" || !searchesForBlank(input, draft)) continue;
 		// Web Apps sends a ticked "search for blank" as a blank value before the
 		// answer (`query.js::encodeValue`), and the Search screen's value of the
 		// field holds that request value as it is.
@@ -177,7 +189,7 @@ export function withSearchInputExpressionValues(
 
 /** The key Preview holds a ticked "search for blank" under: `<name>:blank`. */
 export function searchForBlankKey(name: string): string {
-	return `${name}:blank`;
+	return searchDraftKey(name, "blank");
 }
 
 /** Whether the worker asked for cases where this field's property is blank. */
@@ -201,18 +213,19 @@ export function searchesForBlank(
 export function searchInputInstanceValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
+	encoding?: "tool",
 ): SearchInputValues {
 	const values = new Map(
-		withSearchInputExpressionValues(searchInputs, inputValues),
+		withSearchInputExpressionValues(searchInputs, inputValues, encoding),
 	);
 	for (const input of searchInputs) {
 		if (input.kind === "hidden") continue;
 		values.delete(searchForBlankKey(input.name));
 		if (input.type !== "date-range") continue;
-		values.delete(`${input.name}:from`);
-		values.delete(`${input.name}:to`);
-		values.delete(`${input.name}:starting`);
-		values.delete(`${input.name}:opening`);
+		values.delete(searchDraftKey(input.name, "from"));
+		values.delete(searchDraftKey(input.name, "to"));
+		values.delete(searchDraftKey(input.name, "starting"));
+		values.delete(searchDraftKey(input.name, "opening"));
 	}
 	return values;
 }
@@ -287,9 +300,7 @@ export function composeRuntimeFilter(
 		searchInputs,
 		inputValues,
 	);
-	const knownInputUuids = new Set(
-		searchInputs.filter(isSearchAnswerInput).map((input) => input.uuid),
-	);
+	const knownInputUuids = new Set(searchInputs.map((input) => input.uuid));
 	const clauses: Expression[] = [];
 	for (const input of searchInputs) {
 		const clause = clauseForInput(
@@ -467,12 +478,14 @@ function buildRangeClause(
 	caseType: string,
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
 ): Expression | undefined {
-	let lower = validDateBound(inputValues.get(`${input.name}:from`));
-	let upper = validDateBound(inputValues.get(`${input.name}:to`));
+	let lower = validDateBound(
+		inputValues.get(searchDraftKey(input.name, "from")),
+	);
+	let upper = validDateBound(inputValues.get(searchDraftKey(input.name, "to")));
 	let includeMissing = false;
 	const property = prop(caseType, input.property, input.via);
 	if (lower === undefined && upper === undefined) {
-		const starting = inputValues.get(`${input.name}:starting`);
+		const starting = inputValues.get(searchDraftKey(input.name, "starting"));
 		if (starting === undefined) return undefined;
 		const criterion = rawRangeCriterion(starting);
 		if (criterion.kind === "bad-range")
@@ -577,7 +590,7 @@ function searchInputRuntimeBindings(
 	searchInputs: readonly SearchInputDef[],
 ): ReadonlyMap<Uuid, RuntimeInputBinding> {
 	return new Map(
-		searchInputs.filter(isSearchAnswerInput).map((input) => [
+		searchInputs.map((input) => [
 			input.uuid,
 			{
 				uuid: input.uuid,

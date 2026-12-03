@@ -17,6 +17,7 @@ import { type LookupTableId, lookupTableIdSchema } from "../lookupIds";
 import { type LookupRead, lookupReadSchema } from "../lookupRead";
 import { isStandardCaseListProperty } from "../standardCaseProperties";
 import { type Uuid, uuidSchema } from "../uuid";
+import { XML_NCNAME_PATTERN } from "../xmlName";
 import {
 	DISTANCE_UNITS,
 	type DistanceUnit,
@@ -93,6 +94,10 @@ export type FormCasePropertyRef = z.infer<typeof formCasePropertyRefSchema>;
 export const searchInputRefSchema = z.strictObject({
 	kind: z.literal("input"),
 	searchInputUuid: uuidSchema,
+	/** The worker's current answer node in this field's Search validation. */
+	relativeToAnswer: z.literal(true).optional(),
+	/** The original context function saved in a Search validation. */
+	originalSearchContext: z.literal(true).optional(),
 	/** Present when the answer belongs to another menu whose search ran for this form. */
 	supplier: uuidSchema.optional(),
 });
@@ -226,6 +231,31 @@ export const formNodeRefSchema = z.discriminatedUnion("kind", [
 	}),
 ]);
 export type FormNodeRef = z.infer<typeof formNodeRefSchema>;
+export type FormReadTerm = Extract<
+	Term,
+	{ kind: "field" | "form-node" | "repeat-row" }
+>;
+
+/** A leaf's identity is independent of the path spelling that reaches it. */
+export function formReadNode(term: FormReadTerm): FormNodeRef {
+	switch (term.kind) {
+		case "field":
+			return {
+				kind: "field",
+				uuid: term.uuid,
+				...(term.role === undefined ? {} : { role: term.role }),
+			};
+		case "repeat-row":
+			return {
+				kind: "repeat-row",
+				repeat: term.repeat,
+				attribute: term.attribute,
+			};
+		case "form-node":
+			return term.node;
+	}
+}
+
 export type FormStepFilter = {
 	step: Exclude<FormNodeRef, { kind: "form-root" }>;
 	where: [Expression, ...Expression[]];
@@ -300,6 +330,27 @@ export function formPositionField(
 		argument.term.filters === undefined
 	)
 		return argument.term;
+}
+
+/** A named submitted value is one node when present, with its original text. */
+export function submittedAnswerOperand(
+	expression: Expression,
+): Extract<Term, { kind: "input" }> | undefined {
+	const value =
+		expression.kind === "count"
+			? expression.via
+			: expression.kind === "call" &&
+					expression.fn === "string" &&
+					expression.args.length === 1
+				? expression.args[0]
+				: undefined;
+	return value?.kind === "term" &&
+		value.term.kind === "input" &&
+		!value.term.relativeToAnswer &&
+		!value.term.originalSearchContext &&
+		value.term.supplier === undefined
+		? value.term
+		: undefined;
 }
 
 export const formFieldRefSchema = z
@@ -420,6 +471,27 @@ export const searchResultFieldSchema = z.strictObject({
 	name: z.string().regex(XML_ELEMENT_NAME_PATTERN),
 });
 export type SearchResultField = z.infer<typeof searchResultFieldSchema>;
+/** A named property of an untyped row in the worker's restore. The device
+ * supplies this name across record types, including types absent from the app. */
+const restoredPropertySchema = z.strictObject({
+	kind: z.literal("restored-property"),
+	name: z.string().regex(XML_NCNAME_PATTERN),
+	attribute: z.literal(true).optional(),
+});
+export const restoredCaseAttribute = (name: string) =>
+	["external_id", "state", "category"].includes(name);
+const linkDetailSchema = z.enum(["record-type", "relationship"]);
+/** The links on one restored case. An unnamed read selects every link carried
+ * on the device, including links to record types the app does not manage. */
+const restoredLinksSchema = z.strictObject({
+	kind: z.literal("restored-links"),
+	identifier: caseIndexNameSchema.optional(),
+	detail: linkDetailSchema.optional(),
+});
+const choiceRowNodeSchema = z.strictObject({
+	kind: z.literal("choice-row-node"),
+	detail: z.enum(["record-type", "relationship", "group-key"]).optional(),
+});
 export const caseRowTypeTermSchema = z.strictObject({
 	kind: z.literal("case-row-type"),
 });
@@ -487,6 +559,9 @@ export type Term =
 	| Literal
 	| Choice
 	| CaseTypeTerm
+	| z.infer<typeof choiceRowNodeSchema>
+	| z.infer<typeof restoredLinksSchema>
+	| z.infer<typeof restoredPropertySchema>
 	| SearchResultField
 	| CaseRowTypeTerm
 	| CaseIndexTerm
@@ -511,6 +586,9 @@ export const termSchema: z.ZodType<Term> = z.union([
 	literalSchema,
 	choiceSchema,
 	caseTypeTermSchema,
+	choiceRowNodeSchema,
+	restoredLinksSchema,
+	restoredPropertySchema,
 	searchResultFieldSchema,
 	caseRowTypeTermSchema,
 	caseIndexTermSchema,
@@ -751,6 +829,18 @@ export type InstanceArm =
 	| { kind: "locations"; where: Expression[] }
 	| { kind: "worker-groups"; where: Expression[] }
 	| { kind: "selected-cases"; module: Uuid }
+	/** The session slot for companion results in physical order. An opening
+	 * value stored in that slot appears before the numeric counts. */
+	| {
+			kind: "case-list-lookup-counts";
+			position?: number;
+			includesOpeningValue?: true;
+	  }
+	| {
+			kind: "filtered-nodes";
+			of: Expression;
+			where: [Expression, ...Expression[]];
+	  }
 	| { kind: "project"; of: Expression; value: Term };
 export type Expression = ConditionArm | ValueArm | InstanceArm;
 export type ExpressionOfKind<K extends Expression["kind"]> = Expression & {
@@ -812,6 +902,8 @@ const VALUE_KINDS = new Set<string>([
 	"value-list",
 ]);
 const INSTANCE_KINDS = new Set<string>([
+	"case-list-lookup-counts",
+	"filtered-nodes",
 	"cases",
 	"table-rows",
 	"locations",
@@ -835,6 +927,9 @@ const TERM_KINDS = new Set<string>([
 	"literal",
 	"choice",
 	"case-type",
+	"choice-row-node",
+	"restored-links",
+	"restored-property",
 	"search-result-field",
 	"case-row-type",
 	"case-index",
@@ -1119,6 +1214,12 @@ const valueSchemas = [
 	z.strictObject({ kind: z.literal("value-list"), items: manyE }),
 ] as const;
 const instanceSchemas = [
+	z.strictObject({
+		kind: z.literal("case-list-lookup-counts"),
+		includesOpeningValue: z.literal(true).optional(),
+		position: z.number().int().min(1).max(2_147_483_647).optional(),
+	}),
+	z.strictObject({ kind: z.literal("filtered-nodes"), of: E, where: manyE }),
 	z
 		.strictObject({
 			kind: z.literal("cases"),
@@ -1163,6 +1264,8 @@ const instanceSchemas = [
 			(v) =>
 				[
 					"prop",
+					"restored-property",
+					"restored-links",
 					"search-result-field",
 					"case-row-type",
 					"case-index",
@@ -1222,6 +1325,10 @@ export type FieldExpressionSlotRef =
 				| "repeat_count"
 				| "ids_query"
 				| "lookup_options_source"
+				| "choice_rows"
+				| "choice_row_label"
+				| "choice_row_value"
+				| "choice_row_sort"
 				| "assessment_user_score"
 				| "deliver_entity_id"
 				| "deliver_entity_name"
@@ -1311,6 +1418,12 @@ export type ModuleExpressionSlotRef =
 	| {
 			readonly entity: "module";
 			readonly uuid: Uuid;
+			readonly slot: "device_lookup_extra_value";
+			readonly member: { readonly extraUuid: Uuid };
+	  }
+	| {
+			readonly entity: "module";
+			readonly uuid: Uuid;
 			readonly slot: "project_search_parameter";
 			readonly member: { readonly parameterUuid: Uuid };
 	  }
@@ -1322,6 +1435,7 @@ export type ModuleExpressionSlotRef =
 				| "module_badge"
 				| "case_list_filter"
 				| "case_list_action_condition"
+				| "device_lookup_result_key"
 				| "case_form_context_line"
 				| "case_search_filter"
 				| "search_button_display_condition"
@@ -1346,7 +1460,10 @@ export type ModuleExpressionSlotRef =
 			readonly entity: "module";
 			readonly uuid: Uuid;
 			readonly slot: "case_list_column_expression";
-			readonly member: { readonly columnUuid: Uuid };
+			readonly member: {
+				readonly columnUuid: Uuid;
+				readonly branch?: "search-result";
+			};
 	  }
 	| {
 			readonly entity: "module";
@@ -1401,6 +1518,15 @@ export type ProseSlotRef =
 			readonly member: { readonly optionUuid: Uuid };
 	  };
 export type SlotContextRef = ExpressionSlotRef | ProseSlotRef;
+
+export function isQueriedChoiceSlot(slot: SlotContextRef["slot"]): boolean {
+	return (
+		slot === "choice_rows" ||
+		slot === "choice_row_label" ||
+		slot === "choice_row_value" ||
+		slot === "choice_row_sort"
+	);
+}
 
 const PROSE_SLOT_NAMES: ReadonlySet<string> = new Set<ProseSlotRef["slot"]>([
 	"label",
