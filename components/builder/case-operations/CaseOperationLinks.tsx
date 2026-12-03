@@ -409,13 +409,16 @@ function LinkRow({
 
 			<div className="space-y-1.5">
 				<p className="text-[13px] font-medium text-nova-text-secondary">
-					Kind of case at the other end
+					{link.keepTargetId ? "Saved case type label" : "Kind of case at the other end"}
 				</p>
+				{link.keepTargetId && <p className="text-[13px] text-nova-text-muted">
+					The expression supplies the case ID. CommCare keeps this label on the connection.
+				</p>}
 				<CaseTypePicker
 					value={link.targetType}
 					disabled={!canEdit}
 					exclude={RESERVED_CASE_OPERATION_TYPES}
-					ariaLabel="Kind of case at the other end"
+					ariaLabel={link.keepTargetId ? "Saved case type label" : "Kind of case at the other end"}
 					choiceVerdict={targetTypeVerdict}
 					onChange={(targetType) => onChange({ ...link, targetType })}
 				/>

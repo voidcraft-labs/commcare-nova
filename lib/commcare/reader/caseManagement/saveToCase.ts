@@ -99,7 +99,7 @@ import {
 	elementNamespace,
 	VELLUM_NS,
 } from "../../xmlNamespaces";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { w } from "../../xpath/wire/builders";
 import {
 	storedClockValue,
@@ -311,9 +311,8 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-an-optional-date`,
 		MUG,
 	),
-	/** A `case_type` row that gives a case a type holding one of the earlier
-	 *  type's properties as another type (`index.ts::settleCaseChanges`). */
-	retypeConverts: refuse(
+	/** A type update retains values that the new type declares differently. */
+	retypeAcrossDeclarations: take(
 		`${Q}/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type`,
 		MUG,
 	),
@@ -819,6 +818,7 @@ interface ProposedLink {
 	readonly identifier: string;
 	readonly targetType: string;
 	readonly relationship: "child" | "extension";
+	readonly keepTargetId?: true;
 	readonly target:
 		| null
 		| { readonly kind: "op"; readonly path: string }
@@ -891,6 +891,7 @@ export interface ProposedBlock {
 		readonly owner: ProposedOwner;
 		readonly condition: { readonly text: string; readonly site: ClaimSite };
 		readonly keepOwnerTextAfterWrites?: true;
+		readonly nativeUpdate?: { readonly position: number; readonly raw?: true };
 	};
 	readonly closeCondition?: { readonly text: string; readonly site: ClaimSite };
 	readonly place: HqPlace;
@@ -2192,16 +2193,17 @@ function readBlock(
 						calc("case/create/case_name") !== undefined &&
 						untrimmed(calc("case/create/case_name") as string).trimmed &&
 						!laterOwnerGuardIsHeld(xform, block, bind.attribs.relevant);
+					const legacyOwner = guardedOwner || keepOwnerTextAfterWrites;
 					if (
-						(!guardedOwner && !keepOwnerTextAfterWrites) ||
-						target.kind !== "new" ||
-						target.idFrom !== undefined ||
-						target.authoredId !== undefined ||
-						block.repeat !== null ||
-						segments.join("/") !== "operations/block" ||
-						conditionWrapper !== undefined ||
-						ownerCondition !== undefined ||
-						form.form.type !== "survey"
+						legacyOwner &&
+						(target.kind !== "new" ||
+							target.idFrom !== undefined ||
+							target.authoredId !== undefined ||
+							block.repeat !== null ||
+							segments.join("/") !== "operations/block" ||
+							conditionWrapper !== undefined ||
+							ownerCondition !== undefined ||
+							form.form.type !== "survey")
 					)
 						return {
 							ok: false,
@@ -2209,6 +2211,12 @@ function readBlock(
 							at: { element: bind, attribute: "relevant" },
 						};
 					ownerAfterCreate = {
+						...(!legacyOwner && {
+							nativeUpdate: {
+								position: index,
+								...(!untrimmed(text).trimmed && { raw: true as const }),
+							},
+						}),
 						...(keepOwnerTextAfterWrites && {
 							keepOwnerTextAfterWrites: true as const,
 						}),
@@ -2423,6 +2431,7 @@ function readBlock(
 			const key = `case/index/${identifier}`;
 			const text = calc(key);
 			let linkTarget: ProposedLink["target"] = null;
+			let keepTargetId: true | undefined;
 			// A link whose value is the block's own case id links the case to itself,
 			// which Core refuses on every submission (`CaseXmlParser.indexCase`, "cannot
 			// index itself"), a create's as an update's.
@@ -2447,9 +2456,22 @@ function readBlock(
 				);
 				if (read.kind === "worker-record" || read.kind === "new")
 					return { ok: false };
-				linkTarget = read;
+				if (read.kind === "session" && !isSessionDatumPath(linkNode)) {
+					linkTarget = {
+						kind: "expression",
+						text,
+						site: site(key, "calculate"),
+					};
+					keepTargetId = true;
+				} else linkTarget = read;
 			}
-			links.push({ identifier, targetType, relationship, target: linkTarget });
+			links.push({
+				identifier,
+				targetType,
+				relationship,
+				target: linkTarget,
+				...(keepTargetId && { keepTargetId }),
+			});
 		}
 
 	// The condition: a create's on its `case`, an update's or a close's on its group.
@@ -2500,6 +2522,7 @@ function readBlock(
 	if (
 		(ownerLed && !sharedHolds) ||
 		(ownerAfterCreate !== undefined &&
+			ownerAfterCreate.nativeUpdate === undefined &&
 			(closes ||
 				links.length > 0 ||
 				typeCalculation !== undefined ||
@@ -2681,6 +2704,27 @@ function readTarget(
 			return { kind: "expression", text: selected, site };
 	}
 	return { kind: "session", text };
+}
+
+/** A selected case or prior entry-created case is supplied as a session datum. */
+function isSessionDatumPath(node: FormSyntax | undefined): boolean {
+	while (node?.kind === "group") node = node.value;
+	const steps: string[] = [];
+	while (
+		node?.kind === "child" &&
+		!node.descendant &&
+		node.step.kind === "name"
+	) {
+		steps.push(node.step.name);
+		node = node.left;
+	}
+	return (
+		node !== undefined &&
+		literalInstanceId(node)?.value === "commcaresession" &&
+		steps.length === 3 &&
+		steps[1] === "data" &&
+		steps[2] === "session"
+	);
 }
 
 /** The emitter's print of a fixed tree, for a comparison of trees. */
@@ -4549,6 +4593,7 @@ function operationOf(
 			identifier: link.identifier,
 			targetType: link.targetType,
 			relationship: link.relationship,
+			...(link.keepTargetId && { keepTargetId: true as const }),
 			target,
 		} as CaseOperationLink);
 	}
@@ -4600,6 +4645,9 @@ function operationOf(
 			}),
 			...(one.ownerAfterCreate !== undefined && {
 				ownerAfterCreate: {
+					...(one.ownerAfterCreate.nativeUpdate !== undefined && {
+						nativeUpdate: one.ownerAfterCreate.nativeUpdate,
+					}),
 					...(one.ownerAfterCreate.keepOwnerTextAfterWrites && {
 						keepOwnerTextAfterWrites: true as const,
 					}),
@@ -5490,6 +5538,18 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 							: SAVE_TO_CASE_CLAIMS.requiredDateRetype,
 						[MUG],
 					);
+				else if (plan.conversions.length > 0)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.retypeAcrossDeclarations,
+						[MUG],
+					);
+			} else if (plan.conversions.length > 0) {
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.retypeAcrossDeclarations,
+					[MUG],
+				);
 			}
 		}
 	}
