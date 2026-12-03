@@ -799,7 +799,9 @@ function instancePath(
 		const external =
 			supplier?.module === form?.moduleUuid ? undefined : supplier?.module;
 		const input = fields?.find(
-			(input) => input.name === keyed.value && input.supplier === external,
+			(input) =>
+				("wireName" in input ? (input.wireName ?? input.name) : input.name) ===
+					keyed.value && input.supplier === external,
 		);
 		if (input === undefined)
 			refuse(
@@ -1263,10 +1265,36 @@ function bindFormNodePath(
 	const first = path.steps[0];
 	const row = activeRowScope(context);
 	if (
+		path.root?.kind === "call" &&
+		path.root.name === "current" &&
+		path.root.args.length === 0 &&
+		path.steps.length === 0 &&
+		row === undefined &&
+		context.projectedNode === undefined &&
+		context.slot.entity === "module" &&
+		context.slot.slot === "search_input_validation_rule"
+	)
+		return binder.term(
+			{
+				kind: "input",
+				searchInputUuid: context.slot.member.searchInputUuid,
+				originalSearchContext: true,
+			},
+			whole,
+		);
+	if (
 		path.root === undefined &&
-		path.steps.length === 1 &&
-		first?.node.kind === "self" &&
-		first.where.length === 0 &&
+		path.steps.length > 0 &&
+		path.steps.every(
+			({ node, where }) =>
+				where.length === 0 &&
+				(node.kind === "self" ||
+					(node.kind === "axis" &&
+						node.axis === "self" &&
+						node.value.kind === "call" &&
+						node.value.name === "node" &&
+						node.value.args.length === 0)),
+		) &&
 		row === undefined &&
 		context.projectedNode === undefined &&
 		context.slot.entity === "module" &&
@@ -1286,10 +1314,14 @@ function bindFormNodePath(
 			(context.slot.slot !== "choice_rows" &&
 				isQueriedChoiceSlot(context.slot.slot)))
 	) {
+		// Form emission writes the predicate's "." as "./." so HQ keeps
+		// the row context when it processes the expression.
 		if (
 			first?.node.kind === "self" &&
-			path.steps.length === 1 &&
-			first.where.length === 0
+			path.steps.length <= 2 &&
+			path.steps.every(
+				(step) => step.node.kind === "self" && !step.where.length,
+			)
 		)
 			return binder.term({ kind: "choice-row-node" }, whole);
 		if (
@@ -1337,7 +1369,17 @@ function bindFormNodePath(
 		row !== undefined &&
 		row.kind !== "repeat"
 	)
-		return projectedExpression(binder, path.steps, context, whole);
+		return projectedExpression(
+			binder,
+			context.ruleSet === "record" &&
+				first?.node.kind === "self" &&
+				first.where.length === 0 &&
+				path.steps.length > 1
+				? path.steps.slice(1)
+				: path.steps,
+			context,
+			whole,
+		);
 	const form = context.form;
 	const projection = binder.projection;
 	if (form === undefined || projection === undefined)

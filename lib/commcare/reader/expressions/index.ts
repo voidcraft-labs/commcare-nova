@@ -340,6 +340,7 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 		"searchInputUuid",
 		"filterUuid",
 		"optionUuid",
+		"extraUuid",
 	])
 		if (member[key] !== undefined && item.uuid === member[key]) return true;
 	if (
@@ -374,6 +375,14 @@ function slotHolder(
 	if (owner === undefined) return undefined;
 	for (const entry of REGISTRY) {
 		if (entry.entity !== ref.entity || entry.slot !== ref.slot) continue;
+		if (
+			ref.entity === "module" &&
+			ref.slot === "case_list_column_expression" &&
+			(ref.member.branch === "search-result") !==
+				(entry.path ===
+					"caseListConfig.columns[].searchResultCalculation.expression")
+		)
+			continue;
 		const segments = entry.path.split(".");
 		let holder: unknown = owner;
 		for (const segment of segments.slice(0, -1)) {
@@ -505,6 +514,13 @@ function registrationName(
 	const ref = registration.ref;
 	if (ref.entity === "module") {
 		const config = doc.modules[ref.uuid]?.caseListConfig;
+		if (ref.slot === "device_lookup_result_key") return "Lookup result key";
+		if (ref.slot === "device_lookup_extra_value") {
+			const extra = config?.deviceLookup?.extras.find(
+				(item) => "uuid" in item && item.uuid === ref.member.extraUuid,
+			);
+			return extra?.name || "Lookup value";
+		}
 		if (ref.slot === "case_list_sort_expression") {
 			const sort = config?.calculatedSorts?.find(
 				(rule) => rule.uuid === ref.member.sortUuid,

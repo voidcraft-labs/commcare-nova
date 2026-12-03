@@ -95,6 +95,8 @@ export const searchInputRefSchema = z.strictObject({
 	searchInputUuid: uuidSchema,
 	/** The worker's current answer node in this field's Search validation. */
 	relativeToAnswer: z.literal(true).optional(),
+	/** The original context function saved in a Search validation. */
+	originalSearchContext: z.literal(true).optional(),
 	/** Present when the answer belongs to another menu whose search ran for this form. */
 	supplier: uuidSchema.optional(),
 });
@@ -307,6 +309,27 @@ export type FormFieldRef = {
 	spelling?: FieldSpelling;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
+/** A named submitted value is one node when present, with its original text. */
+export function submittedAnswerOperand(
+	expression: Expression,
+): Extract<Term, { kind: "input" }> | undefined {
+	const value =
+		expression.kind === "count"
+			? expression.via
+			: expression.kind === "call" &&
+					expression.fn === "string" &&
+					expression.args.length === 1
+				? expression.args[0]
+				: undefined;
+	return value?.kind === "term" &&
+		value.term.kind === "input" &&
+		!value.term.relativeToAnswer &&
+		!value.term.originalSearchContext &&
+		value.term.supplier === undefined
+		? value.term
+		: undefined;
+}
+
 export const formFieldRefSchema = z
 	.strictObject({
 		kind: z.literal("field"),
@@ -783,6 +806,13 @@ export type InstanceArm =
 	| { kind: "locations"; where: Expression[] }
 	| { kind: "worker-groups"; where: Expression[] }
 	| { kind: "selected-cases"; module: Uuid }
+	/** The session slot for companion results in physical order. An opening
+	 * value stored in that slot appears before the numeric counts. */
+	| {
+			kind: "case-list-lookup-counts";
+			position?: number;
+			includesOpeningValue?: true;
+	  }
 	| {
 			kind: "filtered-nodes";
 			of: Expression;
@@ -849,6 +879,7 @@ const VALUE_KINDS = new Set<string>([
 	"value-list",
 ]);
 const INSTANCE_KINDS = new Set<string>([
+	"case-list-lookup-counts",
 	"filtered-nodes",
 	"cases",
 	"table-rows",
@@ -1160,6 +1191,11 @@ const valueSchemas = [
 	z.strictObject({ kind: z.literal("value-list"), items: manyE }),
 ] as const;
 const instanceSchemas = [
+	z.strictObject({
+		kind: z.literal("case-list-lookup-counts"),
+		includesOpeningValue: z.literal(true).optional(),
+		position: z.number().int().min(1).max(2_147_483_647).optional(),
+	}),
 	z.strictObject({ kind: z.literal("filtered-nodes"), of: E, where: manyE }),
 	z
 		.strictObject({
@@ -1355,6 +1391,12 @@ export type ModuleExpressionSlotRef =
 	| {
 			readonly entity: "module";
 			readonly uuid: Uuid;
+			readonly slot: "device_lookup_extra_value";
+			readonly member: { readonly extraUuid: Uuid };
+	  }
+	| {
+			readonly entity: "module";
+			readonly uuid: Uuid;
 			readonly slot: "project_search_parameter";
 			readonly member: { readonly parameterUuid: Uuid };
 	  }
@@ -1366,6 +1408,7 @@ export type ModuleExpressionSlotRef =
 				| "module_badge"
 				| "case_list_filter"
 				| "case_list_action_condition"
+				| "device_lookup_result_key"
 				| "case_form_context_line"
 				| "case_search_filter"
 				| "search_button_display_condition"
@@ -1390,7 +1433,10 @@ export type ModuleExpressionSlotRef =
 			readonly entity: "module";
 			readonly uuid: Uuid;
 			readonly slot: "case_list_column_expression";
-			readonly member: { readonly columnUuid: Uuid };
+			readonly member: {
+				readonly columnUuid: Uuid;
+				readonly branch?: "search-result";
+			};
 	  }
 	| {
 			readonly entity: "module";

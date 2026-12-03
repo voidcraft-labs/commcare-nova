@@ -227,6 +227,50 @@
 		"gates": []
 	},
 	{
+		"id": "expressions-and-data/companion-lookup-counts",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "The ordered Android lookup counts from an entry’s selection steps",
+		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
+		"valueClass": "ordered-lookup-counts",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: present counts in the order the Android entry frame holds them. A step without a result contributes no node. A lookup with zero keys contributes a zero.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The session path, optionally with the saved one-based position.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/companion-lookup-values",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "A computed opening value shares an entry slot with its Android companion lookup results",
+		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
+		"valueClass": "opening-value-and-ordered-lookup-counts",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the opening value is first and any Android results follow it. Web Apps has the opening value.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "DIFFERENT (only the opening value) / RUNS",
+			"webApps": { "reading": "different", "note": "only the opening value" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The session path and its optional one-based position, with its opening value stored on the entry.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "expressions-and-data/bare-fingerprint-query-without-a-supplier",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
@@ -884,6 +928,33 @@
 			"markers": []
 		},
 		"gates": []
+	},
+	{
+		"id": "expressions-and-data/scoped-search-input-results-read",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "A standard Web Apps Search results calculation reads its submitted field by identity",
+		"surfaceKeys": ["instance-scheme:search-input"],
+		"valueClass": "scoped-results-detail",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the submitted answers are available in a typed Results branch, including cases where a field was not submitted.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (Formplayer keeps the inputs, `QueryScreen.updateSession`; Android sets only the results on the query step, `QueryRequestActivity`, so a read throws)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable",
+				"note": "Formplayer keeps the inputs, `QueryScreen.updateSession`; Android sets only the results on the query step, `QueryRequestActivity`, so a read throws"
+			}
+		},
+		"emission": {
+			"cell": "path",
+			"markers": []
+		},
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "expressions-and-data/search-input-results-read-in-the-search-results-detail",
