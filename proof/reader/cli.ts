@@ -320,6 +320,9 @@ function firstPublishApplication(
 	input: LaneReadInput,
 	target: NonNullable<Request["emitApplication"]>,
 ) {
+	const sourceApplication = JSON.parse(input.application.body ?? "null");
+	const sourceAppId =
+		sourceApplication?.built_from_app_id ?? sourceApplication?.id;
 	const assetPaths = new Map(
 		reading.media?.paths.map(({ assetId, wirePath }) => [assetId, wirePath]),
 	);
@@ -327,7 +330,7 @@ function firstPublishApplication(
 		(reading.media?.files ?? []).map((file) => {
 			const wirePath = assetPaths.get(file.assetId);
 			if (
-				input.appId !== target.appId ||
+				sourceAppId !== target.appId ||
 				wirePath === undefined ||
 				!file.paths.includes(jrFileRef(wirePath))
 			)
