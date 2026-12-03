@@ -31,11 +31,22 @@ export function planSearchInputGroups(
 			savedGroupKey !== undefined && !sectionsByField.has(uuid),
 	);
 	const existing = searchInputGroupsWithMembers(config);
+	const previousById = new Map(existing.map((group) => [group.uuid, group]));
+	const retained = sections.filter((group) => previousById.has(group.uuid));
+	const retainedIds = new Set(retained.map(({ uuid }) => uuid));
+	const previouslyRetained = existing.filter(({ uuid }) =>
+		retainedIds.has(uuid),
+	);
 	const keepPlacement =
 		existing.some((group) => group.afterInput !== undefined) &&
-		existing.length === sections.length &&
-		existing.every((group, index) => {
-			const section = sections[index];
+		sections.every(
+			(group) => previousById.has(group.uuid) || group.inputs.length === 0,
+		) &&
+		existing.every(
+			(group) => retainedIds.has(group.uuid) || group.inputs.length === 0,
+		) &&
+		previouslyRetained.every((group, index) => {
+			const section = retained[index];
 			return (
 				group.uuid === section.uuid &&
 				group.inputs.length === section.inputs.length &&
@@ -44,9 +55,13 @@ export function planSearchInputGroups(
 				)
 			);
 		});
+	let nextGrouped = 0;
+	const unmatched = new Set(keptWithoutHeading.map(({ uuid }) => uuid));
 	const order =
 		sections.length && !keepPlacement
-			? [...keptWithoutHeading.map((input) => input.uuid), ...groupedOrder]
+			? before.map((uuid) =>
+					unmatched.has(uuid) ? uuid : (groupedOrder[nextGrouped++] ?? uuid),
+				)
 			: before;
 	if (
 		sections.length &&
@@ -73,10 +88,28 @@ export function planSearchInputGroups(
 			uuid: moduleUuid,
 			patch: {
 				searchInputGroups: sections.length
-					? sections.map(({ uuid, label, sharedLabelWith }) => {
-							const previous = config.searchInputGroups?.find(
-								(group) => group.uuid === uuid,
+					? sections.map(({ uuid, label, sharedLabelWith }, index) => {
+							const previous = previousById.get(uuid);
+							const following = sections.slice(index + 1);
+							const nextRetained = following.find((section) =>
+								previousById.has(section.uuid),
 							);
+							const firstMember = [sections[index], ...following].find(
+								(section) => section.inputs.length > 0,
+							)?.inputs[0];
+							const firstMemberPosition =
+								firstMember === undefined
+									? order.length
+									: order.indexOf(firstMember);
+							const anchor = keepPlacement
+								? previous !== undefined
+									? previous.afterInput
+									: nextRetained === undefined
+										? (before.at(-1) ?? null)
+										: (previousById.get(nextRetained.uuid)?.afterInput ?? null)
+								: unmatched.size > 0
+									? (order[firstMemberPosition - 1] ?? null)
+									: undefined;
 							const shared =
 								sharedLabelWith === undefined
 									? previous?.sharedLabelWith
@@ -97,10 +130,10 @@ export function planSearchInputGroups(
 									previous?.savedLabelKey !== undefined && {
 										savedLabelKey: previous.savedLabelKey,
 									}),
-								...(keepPlacement &&
-									previous?.afterInput !== undefined && {
-										afterInput: previous.afterInput,
-									}),
+								...(previous?.validationCaptionInput !== undefined && {
+									validationCaptionInput: previous.validationCaptionInput,
+								}),
+								...(anchor !== undefined && { afterInput: anchor }),
 								...(previous?.hint !== undefined && { hint: previous.hint }),
 								...(previous?.hintFallbacks !== undefined && {
 									hintFallbacks: previous.hintFallbacks,

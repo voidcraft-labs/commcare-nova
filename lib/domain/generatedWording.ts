@@ -519,7 +519,10 @@ export function generatedWordingUnits(
 				const source = heading === undefined ? original?.source : heading.hint;
 
 				add(
-					hidden || !original || (slot === "label" && share !== undefined),
+					!search ||
+						(hidden && slot !== "hint") ||
+						!original ||
+						(slot === "label" && share !== undefined),
 					field,
 					input.uuid,
 					role,

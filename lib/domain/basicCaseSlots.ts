@@ -28,6 +28,7 @@
 
 import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
+import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "./casePropertyName";
 import { caseWriteValueField } from "./caseWriteViews";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression } from "./expression/types";
@@ -777,6 +778,14 @@ export function sharingCloses(
 
 // ── Eligibility, slot by slot ───────────────────────────────────────────
 
+function writesCasePropertyBasicEditorCannotKeep(
+	operation: CaseOperation,
+): boolean {
+	return (operation.writes ?? []).some(
+		(write) => !BASIC_CASE_PROPERTY_NAME_PATTERN.test(write.property),
+	);
+}
+
 export const SUBJECT_CANNOT_HOLD: PlacementIneligibility = { reason: "scope" };
 
 export function ownSlotReasons(
@@ -791,6 +800,8 @@ export function ownSlotReasons(
 	);
 	if ((operation.writes ?? []).some((write) => write.condition !== undefined))
 		reasons.push({ reason: "write-condition" });
+	if (writesCasePropertyBasicEditorCannotKeep(operation))
+		reasons.push({ reason: "basic-property-name" });
 	if ((operation.links ?? []).length > 0) reasons.push({ reason: "links" });
 	if (f.registration) {
 		reasons.push(
@@ -840,6 +851,8 @@ export function usercaseSlotReasons(
 		(operation.writes ?? []).some((write) => write.condition !== undefined)
 	)
 		reasons.push({ reason: "write-condition" });
+	if (writesCasePropertyBasicEditorCannotKeep(operation))
+		reasons.push({ reason: "basic-property-name" });
 	return reasons;
 }
 
@@ -897,6 +910,8 @@ export function subcaseReasons(
 		reasons.push({ reason: "name-repeat" });
 	if ((operation.writes ?? []).some((write) => write.condition !== undefined))
 		reasons.push({ reason: "write-condition" });
+	if (writesCasePropertyBasicEditorCannotKeep(operation))
+		reasons.push({ reason: "basic-property-name" });
 	reasons.push(
 		...tagged(
 			stateCondition(f, operation.condition, { own: false, repeat }).reasons,

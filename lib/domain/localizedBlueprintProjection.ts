@@ -217,13 +217,13 @@ export function projectLocalizedModule(
 						input.label !== "" ? input.label : input.name,
 					),
 				};
-				if (next.kind === "hidden") return next;
 				if (next.hint !== undefined) {
 					next.hint = text(
 						makeTranslationUnitId("search-input", input.uuid, "hint"),
 						next.hint,
 					);
 				}
+				if (next.kind === "hidden") return next;
 				if (next.required !== undefined && next.required.noMessage !== true) {
 					// A requirement without its own message reads the system
 					// sentence, localized once for the whole app.
