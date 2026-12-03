@@ -2027,7 +2027,11 @@ export function buildCaseOperations(
 										guardTypePath,
 										casePath.child("create").child("case_type"),
 									)
-								: w.str(caseType),
+								: w.str(
+										operation.placement?.kind === "save-to-case"
+											? (operation.placement.skippedRetypeGuardType ?? caseType)
+											: caseType,
+									),
 						]);
 			let check: WireExpr;
 			if (kind === "type") {

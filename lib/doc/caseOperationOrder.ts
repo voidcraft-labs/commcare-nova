@@ -9,9 +9,11 @@ import {
 	AUTHORED_CASE_ID_VERSION,
 	CASE_LOADING_FORM_TYPES,
 	orderedCaseOperations,
+	skippedRetypeGuardType,
 	targetsCaseIdWithoutTypeAssertion,
 } from "@/lib/domain";
 import {
+	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
 	possibleCaseTypeFormulaOutputs,
 } from "@/lib/domain/caseTypeFormula";
@@ -741,6 +743,8 @@ export function possibleFinalSessionCaseTypes(
 			(operation.target.kind === "session" || aliasFacts.has(operation.uuid))
 		) {
 			for (const result of resultsOf(operation)) conservativeTypes.add(result);
+			const guardType = skippedRetypeGuardType(operation);
+			if (guardType !== undefined) conservativeTypes.add(guardType);
 		}
 	}
 
@@ -754,11 +758,15 @@ export function possibleFinalSessionCaseTypes(
 
 	for (const operation of targetedOperations(physical)) {
 		const results = resultsOf(operation);
+		const fallback = skippedRetypeGuardType(operation);
 		const targetById = targetsCaseIdWithoutTypeAssertion(operation);
 		if (
 			operation.action === "create" ||
 			results.size === 0 ||
-			(!targetById && results.size === 1 && results.has(operation.caseType))
+			(!targetById &&
+				results.size === 1 &&
+				results.has(operation.caseType) &&
+				(fallback === undefined || fallback === operation.caseType))
 		) {
 			continue;
 		}
@@ -787,9 +795,12 @@ export function possibleFinalSessionCaseTypes(
 		}
 		if (operation.condition !== undefined) includeCondition(operation.uuid);
 		const retypeCondition = operation.retypeCondition;
-		if (retypeCondition?.kind === "match-none") continue;
-		if (retypeCondition !== undefined && retypeCondition.kind !== "match-all")
-			requiredFacts.add(`type-change:${operation.uuid}`);
+		if (retypeCondition?.kind === "match-none" && fallback === undefined)
+			continue;
+		const typeFact =
+			retypeCondition !== undefined && retypeCondition.kind !== "match-all"
+				? `type-change:${operation.uuid}`
+				: undefined;
 		if (operation.forEach !== undefined)
 			requiredFacts.add(`repeat-has-rows:${operation.forEach.repeat}`);
 		if (aliasFact !== undefined) requiredFacts.add(aliasFact);
@@ -810,13 +821,25 @@ export function possibleFinalSessionCaseTypes(
 			);
 			const executingTrueFacts = new Set(state.trueFacts);
 			for (const fact of unknownFacts) executingTrueFacts.add(fact);
-			for (const caseType of results) {
+			if (
+				retypeCondition?.kind !== "match-none" &&
+				(typeFact === undefined || !state.falseFacts.has(typeFact))
+			)
+				for (const caseType of results)
+					next.push({
+						caseType,
+						trueFacts:
+							typeFact === undefined
+								? executingTrueFacts
+								: new Set([...executingTrueFacts, typeFact]),
+						falseFacts: state.falseFacts,
+					});
+			if (typeFact !== undefined && !state.trueFacts.has(typeFact))
 				next.push({
-					caseType,
+					caseType: fallback ?? state.caseType,
 					trueFacts: executingTrueFacts,
-					falseFacts: state.falseFacts,
+					falseFacts: new Set([...state.falseFacts, typeFact]),
 				});
-			}
 
 			// Partition the skipped branch by the first unknown fact that is
 			// false. This preserves exact truth facts for later conditions/aliases
@@ -931,11 +954,12 @@ function typesEnteringRepeatedCaseChanges(
 		if (
 			(operation.retype === undefined &&
 				operation.retypeExpression === undefined) ||
-			operation.retypeCondition?.kind === "match-none"
+			(operation.retypeCondition?.kind === "match-none" &&
+				skippedRetypeGuardType(operation) === undefined)
 		)
 			return;
 		const after =
-			possibleCaseOperationWriteTypes(operation, before ?? undefined) ?? null;
+			possibleCaseOperationResultTypes(operation, before ?? undefined) ?? null;
 		current.set(
 			target,
 			operation.condition !== undefined &&
@@ -1201,12 +1225,15 @@ export function analyzeCaseOperationTargetOrder(
 				: results?.size === 1
 					? [...results][0]
 					: "";
+		const skippedGuardType = skippedRetypeGuardType(operation);
 		const changedType =
 			operation.retypeCondition?.kind === "match-none"
-				? undefined
+				? skippedGuardType
 				: operation.retypeCondition !== undefined &&
 						operation.retypeCondition.kind !== "match-all" &&
-						calculated !== operation.caseType
+						(calculated !== operation.caseType ||
+							(skippedGuardType !== undefined &&
+								skippedGuardType !== operation.caseType))
 					? ""
 					: calculated;
 		if (operation.action === "create") {
@@ -1247,7 +1274,7 @@ export function analyzeCaseOperationTargetOrder(
 			const result =
 				previous === undefined
 					? undefined
-					: possibleCaseOperationWriteTypes(operation, before);
+					: possibleCaseOperationResultTypes(operation, before);
 			const mayKeepPriorType =
 				operation.forEach !== undefined ||
 				(operation.condition !== undefined &&

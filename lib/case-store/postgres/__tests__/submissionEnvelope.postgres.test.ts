@@ -3755,14 +3755,15 @@ describe("resolved sequence proof", () => {
 		);
 	});
 
-	it("rejects a guarded retype of a keyed case after a native type change", async () => {
-		const store = makeStore();
-		const caseId = `${PINNED_VECTOR_PREFIX}selected`;
-		await seedPatient(store, caseId, "Earlier patient");
-		const condition = eq(formField(FLAG_FIELD), literal("yes"));
-		const target = { kind: "session" } as const;
-		const result = await rejection(
-			submit(store, {
+	it.each(["yes", "no"])(
+		"replays a guarded retype after a native type change (%s)",
+		async (answer) => {
+			const store = makeStore();
+			const caseId = `${PINNED_VECTOR_PREFIX}selected`;
+			await seedPatient(store, caseId, "Earlier patient");
+			const condition = eq(formField(FLAG_FIELD), literal("yes"));
+			const target = { kind: "session" } as const;
+			const outcome = submit(store, {
 				appId: APP_ID,
 				ordinary: { kind: "none" },
 				operations: rootProgram(
@@ -3774,7 +3775,6 @@ describe("resolved sequence proof", () => {
 								caseType: "patient",
 								target,
 								retype: "patient_v2",
-								retypeCondition: condition,
 								placement: {
 									kind: "save-to-case",
 									path: ["native_type"],
@@ -3797,19 +3797,25 @@ describe("resolved sequence proof", () => {
 							{ directTargetTypes: new Set(["patient", "patient_v2"]) },
 						),
 					],
-					{ sessionCaseId: caseId, formFields: [[FLAG_FIELD, "yes"]] },
+					{ sessionCaseId: caseId, formFields: [[FLAG_FIELD, answer]] },
 				),
-			}),
-		);
-		expect(result.rejection).toMatchObject({
-			kind: "sequence",
-			reason: "authored-key-identity-is-type-stable",
-			operationUuid: OP_B,
-		});
-		expect(await patientRow(store, caseId)).toMatchObject({
-			case_type: "patient",
-		});
-	});
+			});
+			if (answer === "yes") {
+				const result = await rejection(outcome);
+				expect(result.rejection).toMatchObject({
+					kind: "sequence",
+					reason: "authored-key-identity-is-type-stable",
+					operationUuid: OP_B,
+				});
+			} else {
+				await outcome;
+			}
+			expect(await patientRow(store, caseId)).toMatchObject({
+				case_type: "patient",
+				properties: { notes: answer === "yes" ? "original" : "After both" },
+			});
+		},
+	);
 
 	it("rejects a retype of a merged duplicate-repeat authored identity", async () => {
 		const store = makeStore();
