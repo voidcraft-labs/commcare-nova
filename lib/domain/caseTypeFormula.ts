@@ -109,16 +109,15 @@ export function preservesAuthoredCreateType(
 	);
 	if (producerTypes?.size !== 1 || !producerTypes.has(producer.caseType))
 		return false;
+	const consumerTypes = possibleCaseOperationResultTypes(
+		operation,
+		producer.caseType,
+	);
+	if (consumerTypes?.size === 1 && consumerTypes.has(producer.caseType))
+		return true;
 	const fixed = fixedRetypeGuardType(operation);
+	if (fixed !== undefined) return fixed === producer.caseType;
 	const skipped = skippedRetypeGuardType(operation);
-	if (
-		operation.retypeExpression === undefined &&
-		(operation.retype === undefined || operation.retype === producer.caseType)
-	)
-		return (
-			(fixed ?? producer.caseType) === producer.caseType &&
-			(skipped ?? producer.caseType) === producer.caseType
-		);
 	return (
 		caseOperationProtectsAuthoredKey(operation) && skipped === producer.caseType
 	);
