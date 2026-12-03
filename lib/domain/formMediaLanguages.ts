@@ -7,6 +7,7 @@ import {
 	type NavigationMedia,
 	navigationFilesInLanguage,
 	navigationMediaOverride,
+	navigationSilentAudio,
 	storedNavigationFile,
 } from "./navigationMedia";
 import { ownRecordValue, recordFromEntries } from "./records";
@@ -120,11 +121,13 @@ export function rebaseNavigationMedia(
 				"audioLabel",
 				from(tag),
 			);
+			const silentAudioOverride = navigationSilentAudio(carrier, from(tag));
 			if (
 				icon === shared.icon &&
 				audioLabel === shared.audioLabel &&
 				!iconOverride &&
-				!audioLabelOverride
+				!audioLabelOverride &&
+				silentAudioOverride === undefined
 			)
 				continue;
 			next[tag] = {
@@ -134,6 +137,7 @@ export function rebaseNavigationMedia(
 						?.iconPackagedByLogo && { iconPackagedByLogo: true as const }),
 				}),
 				...(audioLabelOverride && { audioLabelOverride }),
+				...(silentAudioOverride !== undefined && { silentAudioOverride }),
 				...(icon !== shared.icon && { icon: icon ?? null }),
 				...(audioLabel !== shared.audioLabel && {
 					audioLabel: audioLabel ?? null,

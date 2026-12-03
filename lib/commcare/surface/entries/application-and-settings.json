@@ -1985,6 +1985,27 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-navigation-audio-without-local-reference",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A navigation audio locale override holds legacy text or a web address in place of a local recording",
+		"surfaceKeys": ["schema:Application.translations"],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android shows the item without playing the ordinary recording. Nova keeps the exact locale value on its navigation item and its language, independently of the ordinary recording. The web address is never downloaded for the audio button.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved translation value under the navigation item’s current generated audio key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-file-not-packaged",
 		"area": "application-and-settings",
 		"section": "Application",

@@ -11,8 +11,10 @@ import {
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import {
+	isSilentNavigationAudio,
 	navigationAssetPackaged,
 	navigationMediaOverride,
+	navigationSilentAudio,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -293,6 +295,10 @@ const generatedMediaClaim = take(
 	"application-and-settings/translations-generated-navigation-file",
 	"schema:Application.translations",
 );
+const generatedSilentAudio = take(
+	"application-and-settings/translations-generated-navigation-audio-without-local-reference",
+	"schema:Application.translations",
+);
 const generatedMediaNotPackaged = refuse(
 	"application-and-settings/translations-generated-navigation-file-not-packaged",
 	"schema:Application.translations",
@@ -323,6 +329,7 @@ const generatedMediaNoEffect = account(
 );
 defineClaims("menus.navMedia", {
 	generatedMediaClaim,
+	generatedSilentAudio,
 	generatedMediaNotPackaged,
 	generatedMenuIconWithoutMapping,
 	generatedMenuIconOnlyInMediaMap,
@@ -331,20 +338,24 @@ defineClaims("menus.navMedia", {
 	generatedMenuAudioOutsideInstallation,
 	generatedMediaNoEffect,
 });
-const acceptedOverrides = new WeakMap<
-	HeldTranslationKey,
-	{
-		language: string;
-		role: "icon" | "audioLabel";
-		path: string;
-		place: HqPlace;
-		carrierClass: string;
-		repeatsStrictAsset?: true;
-		iconPackagedByLogo?: true;
-		assetId?: IconRef;
-		pending?: PendingMedia;
-	}
->();
+type ReadNavigationMediaOverride =
+	| { readonly asset: string; readonly iconPackagedByLogo?: true }
+	| { readonly silentAudio: string };
+
+type AcceptedOverride = {
+	language: string;
+	role: "icon" | "audioLabel";
+	path: string;
+	place: HqPlace;
+	carrierClass: string;
+	repeatsStrictAsset?: true;
+	iconPackagedByLogo?: true;
+	silentAudio?: true;
+	assetId?: IconRef;
+	pending?: PendingMedia;
+};
+
+const acceptedOverrides = new WeakMap<HeldTranslationKey, AcceptedOverride>();
 
 const ordinaryPathsByLanguage = new WeakMap<
 	ReadContext,
@@ -605,6 +616,28 @@ function navigationPathPackaged(
 	);
 }
 
+function adoptedNavigationCarrier(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	{ place, carrierClass }: Pick<AcceptedOverride, "place" | "carrierClass">,
+) {
+	const menu =
+		"menu" in place
+			? ctx.draft.modules.find((one) => one.index === place.menu)
+			: undefined;
+	const module = menu === undefined ? undefined : doc.modules[menu.uuid];
+	const form =
+		place.kind === "form"
+			? menu?.forms.find((one) => one.index === place.form)
+			: undefined;
+	const registration = module?.caseListRegistrationForm;
+	if (form !== undefined) return doc.forms[form.uuid];
+	if (carrierClass === "CaseList") return module?.caseListMenuItem;
+	if (carrierClass === "CaseListForm")
+		return registration?.kind === "always" ? registration : undefined;
+	return module;
+}
+
 export function accountNavigationMediaOverride(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -612,6 +645,18 @@ export function accountNavigationMediaOverride(
 ): boolean {
 	const override = acceptedOverrides.get(held);
 	if (override === undefined) return false;
+	if (override.silentAudio) {
+		const carrier = adoptedNavigationCarrier(ctx, doc, override);
+		if (
+			carrier !== undefined &&
+			navigationSilentAudio(carrier, override.language) === override.path
+		) {
+			held.json.take(held.key, generatedSilentAudio, () => override.path).value;
+		} else {
+			held.json.refuse(held.key, generatedMediaNotPackaged, { name: held.key });
+		}
+		return true;
+	}
 	// HQ decides what to pack from ordinary carriers, even when the asset
 	// index cannot resolve the path. Check that source fact before handoff.
 	const localMenuIcon =
@@ -658,27 +703,8 @@ export function accountNavigationMediaOverride(
 		ctx.facts.pendingMedia.push(override.pending);
 	}
 	if (override.assetId !== undefined) {
-		const { place, carrierClass, role, language, assetId } = override;
-		const menu =
-			"menu" in place
-				? ctx.draft.modules.find((one) => one.index === place.menu)
-				: undefined;
-		const module = menu === undefined ? undefined : doc.modules[menu.uuid];
-		const form =
-			place.kind === "form"
-				? menu?.forms.find((one) => one.index === place.form)
-				: undefined;
-		const registration = module?.caseListRegistrationForm;
-		const carrier =
-			form !== undefined
-				? doc.forms[form.uuid]
-				: carrierClass === "CaseList"
-					? module?.caseListMenuItem
-					: carrierClass === "CaseListForm"
-						? registration?.kind === "always"
-							? registration
-							: undefined
-						: module;
+		const { role, language, assetId } = override;
+		const carrier = adoptedNavigationCarrier(ctx, doc, override);
 		const carrierAsset =
 			carrier === undefined
 				? undefined
@@ -730,11 +756,8 @@ function readOverrides(
 	mediaKind: MediaKind,
 	slot: string,
 	place: HqPlace,
-): Map<string, { asset: string; iconPackagedByLogo?: true }> {
-	const overrides = new Map<
-		string,
-		{ asset: string; iconPackagedByLogo?: true }
-	>();
+): Map<string, ReadNavigationMediaOverride> {
+	const overrides = new Map<string, ReadNavigationMediaOverride>();
 	if (!Object.values(shown).some(Boolean)) return overrides;
 	const app = applicationReading(ctx);
 	const key = `${locale}.${mediaKind === "image" ? "icon" : "audio"}`;
@@ -751,6 +774,18 @@ function readOverrides(
 		if (tag === undefined) continue;
 		const path = held.value;
 		const iconPackagedByLogo = mediaKind === "image" && logoPaths.has(path);
+		if (mediaKind === "audio" && isSilentNavigationAudio(path)) {
+			overrides.set(tag, { silentAudio: path });
+			acceptedOverrides.set(held, {
+				language: tag,
+				role: "audioLabel",
+				path,
+				place,
+				carrierClass,
+				silentAudio: true,
+			});
+			continue;
+		}
 
 		const resolution = ctx.input.media.resolve(path);
 		const strictPath = strictFile(held.language);
@@ -814,7 +849,7 @@ function readMap(
 ): {
 	asset?: string;
 	translations?: Map<string, string | null>;
-	overrides?: Map<string, { asset: string; iconPackagedByLogo?: true }>;
+	overrides?: Map<string, ReadNavigationMediaOverride>;
 	former?: ReadonlyMap<string, string>;
 } {
 	if (!node.used(key)) return {};
@@ -957,6 +992,7 @@ export function readNavMedia(
 			audioLabel?: string | null;
 			iconOverride?: string;
 			audioLabelOverride?: string;
+			silentAudioOverride?: string;
 		}
 	>;
 	readonly mediaByFormerCode?: Record<
@@ -998,6 +1034,7 @@ export function readNavMedia(
 		iconOverride?: string;
 		iconPackagedByLogo?: true;
 		audioLabelOverride?: string;
+		silentAudioOverride?: string;
 	}>([]);
 	for (const [tag, file] of icon.translations ?? []) {
 		byLanguage[tag] = { icon: file };
@@ -1005,14 +1042,21 @@ export function readNavMedia(
 	for (const [tag, file] of audioLabel.translations ?? []) {
 		byLanguage[tag] = { ...byLanguage[tag], audioLabel: file };
 	}
-	for (const [tag, file] of icon.overrides ?? [])
+	for (const [tag, file] of icon.overrides ?? []) {
+		if ("silentAudio" in file) continue;
 		byLanguage[tag] = {
 			...byLanguage[tag],
 			iconOverride: file.asset,
 			...(file.iconPackagedByLogo && { iconPackagedByLogo: true }),
 		};
+	}
 	for (const [tag, file] of audioLabel.overrides ?? [])
-		byLanguage[tag] = { ...byLanguage[tag], audioLabelOverride: file.asset };
+		byLanguage[tag] = {
+			...byLanguage[tag],
+			...("silentAudio" in file
+				? { silentAudioOverride: file.silentAudio }
+				: { audioLabelOverride: file.asset }),
+		};
 	const former = recordFromEntries<{ icon?: string; audioLabel?: string }>([]);
 	for (const [code, file] of icon.former ?? []) {
 		former[code] = { icon: file };
