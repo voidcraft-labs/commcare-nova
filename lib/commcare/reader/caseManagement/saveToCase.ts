@@ -1720,6 +1720,7 @@ function readBlock(
 	if (
 		declaredType === "" &&
 		!parts.has("close") &&
+		!parts.has("index") &&
 		typeBind !== undefined &&
 		createTypeText !== undefined &&
 		caseCondition !== undefined &&
