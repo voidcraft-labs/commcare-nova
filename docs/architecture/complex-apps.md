@@ -885,6 +885,11 @@ HQ receives the submitted type text. Core trims boundary code units when it
 writes the device row, and Preview uses that spelling in its device receipt
 and restored case instance.
 
+A calculated create can link the new case to an earlier creation in the
+same form. The link names the earlier case by identity and declares the
+target's type. The formula chooses the type of the case carrying the link.
+Preview creates both cases and records the link in the submission transaction.
+
 An update can instead calculate the new type in the existing Save to Case
 block. The block's editor type still describes the case it opens. Its update
 changes the type of the same case ID and carries forward its stored properties,
