@@ -317,7 +317,11 @@ function registerActionFor(
 		),
 		...(relevant !== undefined && { relevant }),
 		labelLocaleId: `case_list_form.m${moduleIndexOf(linkContext, hostModuleUuid)}`,
-		...media,
+		icon: media?.icon,
+		audioLabel:
+			media?.audioAddress !== undefined
+				? { address: media.audioAddress }
+				: media?.audioLabel,
 	};
 }
 
@@ -531,7 +535,12 @@ export function compileCczParts(
 		if (!carrier?.mediaByLanguage && !carrier?.mediaByFormerCode) return;
 		if (carrier.icon)
 			menuMediaLocales.set(`${base}.icon`, { carrier, role: "icon" });
-		if (carrier.audioLabel)
+		if (
+			carrier.audioLabel ||
+			Object.values(carrier.mediaByLanguage ?? {}).some(
+				(slots) => slots.ordinaryAudioAddress !== undefined,
+			)
+		)
 			menuMediaLocales.set(`${base}.audio`, { carrier, role: "audioLabel" });
 	}
 
@@ -550,7 +559,9 @@ export function compileCczParts(
 			label,
 			base,
 			media?.icon,
-			media?.audioLabel,
+			media?.audioAddress !== undefined
+				? { address: media.audioAddress }
+				: media?.audioLabel,
 			assets,
 			where,
 			badge,
@@ -1679,8 +1690,14 @@ export function compileCczParts(
 						dir === "default"
 							? localization.navigationMedia(language, menuFile.carrier)
 							: localization.menuMediaOverride(language, menuFile.carrier);
-					if (configured.silentAudio !== undefined) {
-						table.set(localeId, configured.silentAudio);
+					const address =
+						configured.audioAddress ??
+						(dir !== "default"
+							? localization.storedMenuMedia(language, menuFile.carrier)
+									.audioAddress
+							: undefined);
+					if (address !== undefined) {
+						table.set(localeId, address);
 						continue;
 					}
 				}

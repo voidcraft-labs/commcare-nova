@@ -35,6 +35,7 @@ def nav(
     endpoints: Iterable[Mapping] = (),
     device: str = "phone",
     hold_spoken_label: str | None = None,
+    hold_spoken_label_address: str | None = None,
     sent: list | None = None,
 ) -> dict:
     """The ``nav`` request on ``archive`` over the served state, sent as the ``app`` request is
@@ -51,4 +52,6 @@ def nav(
     }
     if hold_spoken_label is not None:
         options["holdSpokenLabel"] = hold_spoken_label
+    if hold_spoken_label_address is not None:
+        options["holdSpokenLabelAddress"] = hold_spoken_label_address
     return observe._read(served, blobs, label, "nav", {"archive": archive}, options, sent=sent)

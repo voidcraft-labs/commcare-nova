@@ -47,11 +47,13 @@ export function PreviewFormChoiceIcon({
  *  whichever menu holds it. */
 export function PreviewFormRow({
 	form,
+	audioAddress,
 	badge,
 	label,
 	index,
 	onClick,
 }: {
+	readonly audioAddress?: string;
 	readonly badge?: string | undefined;
 	readonly form: Pick<Form, "uuid" | "icon" | "type" | "audioLabel">;
 	readonly label: string;
@@ -59,7 +61,11 @@ export function PreviewFormRow({
 	readonly onClick: () => void;
 }) {
 	return (
-		<PreviewMenuChoice audioLabel={form.audioLabel} label={label}>
+		<PreviewMenuChoice
+			audioLabel={form.audioLabel}
+			audioAddress={audioAddress}
+			label={label}
+		>
 			<motion.button
 				type="button"
 				data-menu-screen-form={form.uuid}
@@ -83,17 +89,23 @@ export function PreviewFormRow({
  *  forms (`menuProjection.ts::previewCaseListMenuEntry`). */
 export function PreviewCaseListRow({
 	entry,
+	audioAddress,
 	label,
 	index,
 	onClick,
 }: {
+	readonly audioAddress?: string;
 	readonly entry: Pick<PreviewCaseListMenuEntry, "icon" | "audioLabel">;
 	readonly label: string;
 	readonly index: number;
 	readonly onClick: () => void;
 }) {
 	return (
-		<PreviewMenuChoice audioLabel={entry.audioLabel} label={label}>
+		<PreviewMenuChoice
+			audioLabel={entry.audioLabel}
+			audioAddress={audioAddress}
+			label={label}
+		>
 			<motion.button
 				type="button"
 				data-case-list-menu-entry

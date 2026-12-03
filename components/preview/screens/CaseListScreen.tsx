@@ -454,7 +454,10 @@ export function CaseListScreen({
 	const loc = useLocation();
 	const navigate = useNavigate();
 	const language = useBuilderLanguage();
-	const menuSource = usePreviewMenuSource(language.language);
+	const menuSource = usePreviewMenuSource(
+		language.language,
+		language.profileUuid,
+	);
 	const menuCaseSelections = usePreviewMenuCaseSelections();
 	const setPreviewMenuCaseSelection = useSetPreviewMenuCaseSelection();
 	const previewParentCaseRequest = usePreviewParentCaseRequest();
@@ -4369,7 +4372,7 @@ export function CaseListScreen({
 						return (
 							<PreviewMenuChoice
 								key={form.uuid}
-								audioLabel={menuSource.forms[form.uuid]?.audioLabel}
+								{...menuSource.audioAt(menuSource.doc.forms[form.uuid])}
 								label={localizedFormName}
 							>
 								<Button
@@ -4484,7 +4487,7 @@ export function CaseListScreen({
 					return (
 						<PreviewMenuChoice
 							key={form.uuid}
-							audioLabel={menuSource.forms[form.uuid]?.audioLabel}
+							{...menuSource.audioAt(menuSource.doc.forms[form.uuid])}
 							label={localizedFormName}
 						>
 							<Button
