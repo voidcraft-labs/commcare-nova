@@ -68,6 +68,24 @@ def _visit(case_id, parent_id=None):
     return _case(case_id, _create("visit", "B") + index)
 
 
+def test_hq_normalizes_datetime_case_ids_and_link_targets_together(hq, core_runner):
+    device_id = "2013-03-09T06:30:09.007+03"
+    equivalent = "2013-03-09T03:30:09.007Z"
+    received_id = "2013-03-09T03:30:09.007000Z"
+    with hq_check(CONFIGURATION) as (state, _):
+        result = operations.process_case_blocks(state, _submission(
+            _person(device_id), _visit("visitor", equivalent),
+            _case(equivalent, "<update><note>Matched the original case</note></update>"),
+        ))
+
+    assert result.refusal is None
+    assert [row["@case_id"] for row in result.case_blocks] == [received_id, "visitor", received_id]
+    assert set(result.touched) == {received_id, "visitor"}
+    assert result.touched[received_id].case.case_json["note"] == "Matched the original case"
+    [link] = result.touched["visitor"].case.indices
+    assert link.referenced_id == received_id
+
+
 def test_an_empty_case_id_is_refused_as_hq_refuses_it(hq, core_runner):
     from casexml.apps.case.exceptions import IllegalCaseId
 

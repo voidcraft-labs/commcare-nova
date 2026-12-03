@@ -1280,7 +1280,8 @@ export type FormExpressionSlotRef =
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
-				| "case_operation_rename";
+				| "case_operation_rename"
+				| "case_operation_rename_condition";
 			readonly member: { readonly operationUuid: Uuid };
 	  }
 	| {

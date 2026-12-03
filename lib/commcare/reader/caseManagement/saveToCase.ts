@@ -879,6 +879,7 @@ export interface ProposedBlock {
 	readonly noImplicitUpdate?: true;
 	readonly rawRename?: true;
 	readonly noRenameGuard?: true;
+	readonly renameIndex?: number;
 	readonly noRetypeKeyGuard?: true;
 	readonly keepRetypeKeyGuard?: true;
 	readonly skippedRetypeGuardType?: string;
@@ -910,6 +911,7 @@ export interface ProposedBlock {
 		readonly answer?: DraftField;
 	};
 	readonly retype?: string;
+	readonly renameCondition?: ProposedBlock["retypeCondition"];
 	readonly retypeExpression?: {
 		readonly text: string;
 		readonly site: ClaimSite;
@@ -935,9 +937,13 @@ export interface ProposedBlock {
 	readonly ownerCondition?: { readonly text: string; readonly site: ClaimSite };
 	readonly ownerAfterCreate?: {
 		readonly owner: ProposedOwner;
-		readonly condition: { readonly text: string; readonly site: ClaimSite };
+		readonly condition?: { readonly text: string; readonly site: ClaimSite };
 		readonly keepOwnerTextAfterWrites?: true;
-		readonly nativeUpdate?: { readonly position: number; readonly raw?: true };
+		readonly nativeUpdate?: {
+			readonly position: number;
+			readonly raw?: true;
+			readonly guarded?: true;
+		};
 	};
 	readonly closeCondition?: { readonly text: string; readonly site: ClaimSite };
 	readonly place: HqPlace;
@@ -1626,7 +1632,7 @@ function enclosingRepeat(
 function laterOwnerGuardIsHeld(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
-	condition: string,
+	condition: string | undefined,
 ): boolean {
 	const name = block.path.at(-1);
 	if (name === undefined) return false;
@@ -1650,9 +1656,24 @@ function laterOwnerGuardIsHeld(
 		root.args[0] === undefined
 	)
 		return false;
-	const [first] = conjuncts(root.args[0]);
-	if (first === undefined) return false;
+	const predicates = conjuncts(root.args[0]);
 	const ownerPath = `current()/../../../${name}/case/update/owner_id`;
+	if (condition === undefined) {
+		return [
+			`string-length(${ownerPath}) > 0`,
+			`string-length(${ownerPath}) <= 255`,
+		].every((expected) =>
+			predicates.some((predicate) =>
+				sameXPathText(
+					calculation.slice(predicate.from, predicate.to),
+					expected,
+					{ ruleSet: "form" },
+				),
+			),
+		);
+	}
+	const [first] = predicates;
+	if (first === undefined) return false;
 	return sameXPathText(
 		calculation.slice(first.from, first.to),
 		`not(${condition}) or string-length(${ownerPath}) > 0 and string-length(${ownerPath}) <= 255`,
@@ -2124,6 +2145,8 @@ function readBlock(
 
 	// The update rows.
 	let rename: ProposedBlock["rename"];
+	let renameIndex: number | undefined;
+	let renameCondition: ProposedBlock["renameCondition"];
 	let retype: string | undefined;
 	let retypeIndex: number | undefined;
 	let retypeExpression: ProposedBlock["retypeExpression"];
@@ -2214,24 +2237,33 @@ function readBlock(
 				}
 			}
 			if (property === "case_name") {
+				if (index > 0) renameIndex = index;
 				if (captureAddressOf(ctx, untrimmed(text).text) !== undefined)
 					return fail(OUTSIDE_VOCABULARY);
 				rename = {
 					text: untrimmed(text).text,
 					site: { element: bind, attribute: "calculate" },
 				};
+				if (bind.attribs.relevant !== undefined)
+					renameCondition = {
+						text: bind.attribs.relevant,
+						site: { element: bind, attribute: "relevant" },
+					};
 				continue;
 			}
 			if (property === "owner_id") {
-				if (creates && bind.attribs.relevant !== undefined) {
+				const relevant = bind.attribs.relevant;
+				if (creates) {
 					const guardedOwner =
+						relevant !== undefined &&
 						rows[0] === row &&
 						untrimmed(text).trimmed &&
-						laterOwnerGuardIsHeld(xform, block, bind.attribs.relevant);
+						laterOwnerGuardIsHeld(xform, block, relevant);
 					const sharedName = name?.readsField;
 					// The existing create-name guard checks the same answer after the
 					// device's trim. Keep the text submitted by HQ and the row order.
 					const keepOwnerTextAfterWrites =
+						relevant !== undefined &&
 						rows.length > 1 &&
 						rows.at(-1) === row &&
 						sharedName?.field.kind === "text" &&
@@ -2241,7 +2273,7 @@ function readBlock(
 						text === `/${root}/${fieldIdsOf(sharedName)[0]}` &&
 						calc("case/create/case_name") !== undefined &&
 						untrimmed(calc("case/create/case_name") as string).trimmed &&
-						!laterOwnerGuardIsHeld(xform, block, bind.attribs.relevant);
+						!laterOwnerGuardIsHeld(xform, block, relevant);
 					const legacyOwner = guardedOwner || keepOwnerTextAfterWrites;
 					if (
 						legacyOwner &&
@@ -2264,6 +2296,10 @@ function readBlock(
 							nativeUpdate: {
 								position: index,
 								...(!untrimmed(text).trimmed && { raw: true as const }),
+								...(relevant === undefined &&
+									laterOwnerGuardIsHeld(xform, block, relevant) && {
+										guarded: true as const,
+									}),
 							},
 						}),
 						...(keepOwnerTextAfterWrites && {
@@ -2273,10 +2309,12 @@ function readBlock(
 							element: bind,
 							attribute: "calculate",
 						}),
-						condition: {
-							text: bind.attribs.relevant,
-							site: { element: bind, attribute: "relevant" },
-						},
+						...(relevant !== undefined && {
+							condition: {
+								text: relevant,
+								site: { element: bind, attribute: "relevant" },
+							},
+						}),
 					};
 					continue;
 				}
@@ -2610,6 +2648,8 @@ function readBlock(
 			...(name !== undefined && { name }),
 			...(owner !== undefined && { owner }),
 			...(rename !== undefined && { rename }),
+			...(renameIndex !== undefined && { renameIndex }),
+			...(renameCondition !== undefined && { renameCondition }),
 			...(retype !== undefined && { retype }),
 			...(retypeExpression !== undefined && { retypeExpression }),
 			...(retypeCondition !== undefined && { retypeCondition }),
@@ -2952,7 +2992,7 @@ function sharedOwn(
 	read: NonNullable<BlockRead["proposal"]>,
 	rows: ReadonlyMap<string, SharedRow>,
 ): NonNullable<BlockRead["proposal"]> {
-	const { condition: _group, ...block } = read;
+	const { condition: _group, renameCondition: _namePresence, ...block } = read;
 	const writes = read.writes.map((row): ProposedRow => {
 		const one = rows.get(row.property);
 		const sibling = one?.sibling;
@@ -3424,7 +3464,7 @@ export function readSaveToCaseBlocks(
 			candidate.read = read;
 		}
 		const binds = bindsUnder(xform, read.block.path);
-		if (read.rename !== undefined && read.kind !== "create") {
+		if (read.rename !== undefined) {
 			const calculate = binds.get("case/update/case_name")?.attribs.calculate;
 			const rawRename =
 				calculate !== undefined && !untrimmed(calculate).trimmed;
@@ -3562,7 +3602,8 @@ export function readSaveToCaseBlocks(
 						read.segments.join("/") !== "operations/block" ||
 						read.retype !== undefined ||
 						read.retypeExpression !== undefined ||
-						read.ownerCondition !== undefined
+						read.ownerCondition !== undefined ||
+						read.renameCondition !== undefined
 					)
 						return false;
 					const present = guardKindsBeside(read.block, guards);
@@ -3622,6 +3663,7 @@ export function readSaveToCaseBlocks(
 		firstBlock.target.authoredId === undefined &&
 		firstBlock.ownerCondition === undefined &&
 		firstBlock.ownerAfterCreate === undefined &&
+		firstBlock.rename === undefined &&
 		firstBlock.typeCalculation === undefined &&
 		firstBlock.typeChoice === undefined &&
 		firstBlock.block.repeat === null &&
@@ -3972,8 +4014,9 @@ function claimAccepted(
 		if (one.owner?.kind === "text") note(one.owner.site);
 		if (one.ownerAfterCreate?.owner.kind === "text")
 			note(one.ownerAfterCreate.owner.site);
-		note(one.ownerAfterCreate?.condition.site);
+		note(one.ownerAfterCreate?.condition?.site);
 		if (one.rename?.answer === undefined) note(one.rename?.site);
+		note(one.renameCondition?.site);
 		note(one.condition?.site);
 		note(one.closeCondition?.site);
 		note(one.ownerCondition?.site);
@@ -4401,6 +4444,7 @@ function caseSlot(
 		| "case_operation_type_expression"
 		| "case_operation_retype_expression"
 		| "case_operation_retype_condition"
+		| "case_operation_rename_condition"
 		| "case_operation_owner_condition"
 		| "case_operation_later_owner"
 		| "case_operation_later_owner_condition"
@@ -4503,6 +4547,15 @@ function registerTexts(
 				one.place,
 				RELEVANT,
 			);
+		if (one.action !== "own" && one.renameCondition !== undefined)
+			register(
+				`${op} rename condition`,
+				caseSlot(form.uuid, "case_operation_rename_condition", op),
+				one.renameCondition.text,
+				one.renameCondition.site,
+				one.place,
+				RELEVANT,
+			);
 		if (one.typeChoice !== undefined)
 			register(
 				`${op} type condition`,
@@ -4532,14 +4585,15 @@ function registerTexts(
 					one.place,
 					CALC,
 				);
-			register(
-				`${op} condition to change the owner after creation`,
-				caseSlot(form.uuid, "case_operation_later_owner_condition", op),
-				condition.text,
-				condition.site,
-				one.place,
-				RELEVANT,
-			);
+			if (condition !== undefined)
+				register(
+					`${op} condition to change the owner after creation`,
+					caseSlot(form.uuid, "case_operation_later_owner_condition", op),
+					condition.text,
+					condition.site,
+					one.place,
+					RELEVANT,
+				);
 		}
 		// A registration's own case opens under the form's open condition.
 		if (one.condition !== undefined)
@@ -4763,6 +4817,7 @@ function operationOf(
 		}),
 		...(one.rawRename && { rawRename: true as const }),
 		...(one.noRenameGuard && { noRenameGuard: true as const }),
+		...(one.renameIndex !== undefined && { renameIndex: one.renameIndex }),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
 		}),
@@ -4780,7 +4835,8 @@ function operationOf(
 					caseType: one.caseType,
 					prefix: sourcePrefix,
 					...(newNamespace && { newNamespace: true as const }),
-					...(legacyScopes !== undefined && legacyScopes.length > 0 && { legacyScopes }),
+					...(legacyScopes !== undefined &&
+						legacyScopes.length > 0 && { legacyScopes }),
 					...(legacyAnchor !== undefined && { legacyAnchor }),
 				},
 			}),
@@ -4859,6 +4915,12 @@ function operationOf(
 			}),
 		...((one.action === "create" || one.action === "update") &&
 			one.closes && { closeAfter: true as const }),
+		...((one.action === "create" || one.action === "update") &&
+			one.rename !== undefined && { rename: placeholder("value") }),
+		...((one.action === "create" || one.action === "update") &&
+			one.renameCondition !== undefined && {
+				renameCondition: placeholder("condition"),
+			}),
 	};
 	if (one.action === "own") {
 		// A registration's own arm names the case it creates; any other renames it.
@@ -4904,7 +4966,9 @@ function operationOf(
 							: one.ownerAfterCreate.owner.kind === "meta-user"
 								? actingUser()
 								: placeholder("value"),
-					condition: placeholder("condition"),
+					...(one.ownerAfterCreate.condition !== undefined && {
+						condition: placeholder("condition"),
+					}),
 				},
 			}),
 			caseType: one.caseType,
@@ -4978,8 +5042,6 @@ function operationOf(
 			one.ownerCondition !== undefined && {
 				ownerCondition: placeholder("condition"),
 			}),
-		...(one.action === "update" &&
-			one.rename !== undefined && { rename: placeholder("value") }),
 		...(one.action === "update" &&
 			one.retype !== undefined && { retype: one.retype }),
 		...(one.action === "update" &&

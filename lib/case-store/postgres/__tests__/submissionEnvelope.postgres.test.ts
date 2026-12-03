@@ -525,6 +525,58 @@ describe("authored create identity", () => {
 			expect(earlierTypes).toHaveLength(0);
 		},
 	);
+	it.each([
+		{ flag: "yes", name: "  Renamed by worker  " },
+		{ flag: "no", name: "Original name" },
+	])(
+		"saves a conditional rename and an unconditional second owner with flag $flag",
+		async ({ flag, name }) => {
+			const store = makeStore();
+			const create = envOp(
+				operation({
+					action: "create",
+					target: { kind: "new" },
+					name: term(literal("Original name")),
+					owner: term(literal("team-1")),
+					rename: term(formField(KEY_FIELD)),
+					renameCondition: eq(formField(FLAG_FIELD), literal("yes")),
+					ownerAfterCreate: {
+						value: term(literal("team-2")),
+						nativeUpdate: { position: 1, raw: true },
+					},
+					writes: [{ property: "notes", value: term(formField(FLAG_FIELD)) }],
+					placement: {
+						kind: "save-to-case",
+						path: ["record_change"],
+						rawRename: true,
+						noRenameGuard: true,
+					},
+				}),
+			);
+			const saved = await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([create], {
+					formFields: [
+						[FLAG_FIELD, flag],
+						...(flag === "yes"
+							? [[KEY_FIELD, name] satisfies [string, string]]
+							: []),
+					],
+					sessionCaseId: null,
+				}),
+			});
+			expect(saved.operations).toHaveLength(1);
+			expect(await patientRow(store, saved.operations[0].caseId)).toMatchObject(
+				{
+					case_name: name,
+					owner_id: "team-2",
+					properties: { notes: flag },
+				},
+			);
+		},
+	);
+
 	it("derives the pinned nova-case-v1 vector id and stores the row under it", async () => {
 		const store = makeStore();
 

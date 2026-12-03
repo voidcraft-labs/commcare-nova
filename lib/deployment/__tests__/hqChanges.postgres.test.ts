@@ -7311,7 +7311,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			servedHqApp(source, version, (xml) =>
 				xml
 					.replaceAll(EMITTED_KEYED_PREFIX, otherPrefix)
-					.replace(
+					.replaceAll(
 						"Sample code",
 						version === 3 ? "Checked code" : "Reviewed code",
 					),
