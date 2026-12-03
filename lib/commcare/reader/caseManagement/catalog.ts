@@ -687,12 +687,13 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				const caseType = block.action === "own" ? menuType : block.caseType;
 				noteType(caseTypes, caseType);
 				const initial =
-					block.typeExpression === undefined && caseType
+					block.allocatedTargetTypes ??
+					(block.typeExpression === undefined && caseType
 						? block.typeChoice === undefined ||
 							block.typeChoice.reapplyPrimaryAtEnd
 							? [caseType]
 							: [caseType, block.typeChoice.otherwise]
-						: [];
+						: []);
 				const destinations =
 					block.retypeExpression !== undefined
 						? block.retypeCondition === undefined

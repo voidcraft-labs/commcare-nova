@@ -3661,6 +3661,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A Save to Case update or close points directly to an earlier create whose effective type differs from the editor’s label",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "direct-write-to-earlier-create-with-saved-type-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the form reuses the earlier create’s case ID and preserves the editor’s label, including a blank label. Nova determines the case’s effective type at the write and keeps the write’s condition.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The case-ID expression and editor label stay in their original block.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type",
 		"area": "questions",
 		"section": "Question types",

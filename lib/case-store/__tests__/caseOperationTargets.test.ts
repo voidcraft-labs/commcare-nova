@@ -204,6 +204,40 @@ describe("case-operation runtime target descriptors", () => {
 		});
 	});
 
+	it("closes a resolved case by ID without replacing its rolling type", () => {
+		const close = {
+			operationUuid: "close-created-case",
+			action: "close" as const,
+			target: { caseId: "new-case" },
+			expectedCaseType: "",
+			closesById: true as const,
+		};
+		for (const result of ["outreach", "household"]) {
+			expect(
+				validateResolvedCaseOperationTypeSequence([
+					{
+						operationUuid: "create-case",
+						action: "create",
+						target: { caseId: "new-case" },
+						expectedCaseType: result,
+					},
+					close,
+					{
+						operationUuid: "later-write",
+						action: "update",
+						target: { caseId: "new-case" },
+						expectedCaseType: result,
+					},
+				]),
+			).toEqual({ ok: true });
+		}
+		expect(validateResolvedCaseOperationTypeSequence([close])).toMatchObject({
+			ok: false,
+			reason: "rolling-case-type-mismatch",
+			actualCaseType: "missing",
+		});
+	});
+
 	it("keeps deterministic authored-key identities type-stable", () => {
 		const step = {
 			operationUuid: "retype-keyed",
