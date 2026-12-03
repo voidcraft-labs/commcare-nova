@@ -218,7 +218,6 @@ export interface DraftField {
 		readonly element: Element;
 		readonly original: string;
 		readonly authored: string | undefined;
-		foldedIntoWrite?: true;
 	};
 	/** A Hidden Value holding both a calculate and a default outside every repeat, whose node,
 	 *  and its bind's type where `typeDeferred`, `afterBinding.ts::settleBothSources` claims. */
@@ -1075,6 +1074,10 @@ export function mintFields(ctx: ReadContext): void {
 					if (uuid === undefined) continue;
 					field.field.uuid = uuid;
 					for (const expression of field.expressions) {
+						// Structural stages still see the authored part. The reader
+						// binds the whole constraint after the case operations are placed.
+						if (expression.slot === "validate" && field.scalarConstraint)
+							continue;
 						const ref = draftExpressionRef(field, uuid, expression);
 						if (ref === undefined) continue;
 						ctx.pending.register(
