@@ -32,8 +32,9 @@ import {
 } from "@better-auth/oauth-provider";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
-import { admin, jwt, organization } from "better-auth/plugins";
+import { admin, jwt, oneTimeToken, organization } from "better-auth/plugins";
 import { novaMcpPlugin } from "@/app/api/mcp/auth-plugin";
+import { mintAndroidPreviewGrant } from "./auth/androidPreviewGrant";
 // Custom "Projects" roles + access control, shared with the client config.
 import { ac, MEMBERSHIP_LIMIT, PROJECT_ROLES } from "./auth/projectRoles";
 import { ensurePersonalProject } from "./auth/provisionProject";
@@ -334,6 +335,8 @@ export function createAuth(
 		 */
 		disabledPaths: [
 			"/token",
+			"/one-time-token/generate",
+			"/one-time-token/verify",
 			"/api-key/create",
 			"/api-key/delete",
 			"/api-key/update",
@@ -616,6 +619,13 @@ export function createAuth(
 		 * first-party auth changes.
 		 */
 		plugins: [
+			oneTimeToken({
+				disableClientRequest: true,
+				expiresIn: 1,
+				storeToken: "hashed",
+				generateToken: async (_session, context) =>
+					mintAndroidPreviewGrant(context.headers),
+			}),
 			/**
 			 * Admin plugin — adds `role` to the auth user schema, plus
 			 * banning, impersonation, and user management APIs.

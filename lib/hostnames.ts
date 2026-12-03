@@ -144,6 +144,9 @@ export const HOSTNAME_ALLOWLIST = {
 		"/.well-known/oauth-authorization-server",
 		"/.well-known/openid-configuration",
 		"/android-preview/open",
+		"/android-preview/authorize",
+		"/android-preview/start",
+		"/android-preview/finish",
 		"/accept-invitation",
 		"/admin",
 		"/build",
@@ -193,6 +196,19 @@ const KNOWN_HOSTNAMES: ReadonlySet<string> = new Set(Object.values(HOSTNAMES));
 /** Type predicate: true iff `host` is one of the known hostnames. */
 function isKnownHostname(host: string): host is Hostname {
 	return KNOWN_HOSTNAMES.has(host);
+}
+
+/** A loopback origin enabled explicitly for a signed local proof run. */
+export function isExplicitLocalHarnessHost(host: string): boolean {
+	if (process.env.NOVA_ALLOW_LOCALHOST_HOSTS !== "1") return false;
+	const match = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?$/.exec(
+		host,
+	);
+	if (!match) return false;
+	const port = match[1];
+	if (port === undefined) return true;
+	const numericPort = Number(port);
+	return numericPort >= 1 && numericPort <= 65_535;
 }
 
 /** Classify a normalized host to a known hostname, or `null` if unknown. */
