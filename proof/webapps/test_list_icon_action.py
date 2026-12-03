@@ -79,7 +79,8 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
     with webapps_hq.project(document, "maximum") as project:
         unit = project.unit
         columns = tuple(column.to_json() for column in held_app(unit, project.app_id).modules[0].case_details.short.columns)
-        plain, icon = columns
+        plain = columns[0]
+        icon, = [column for column in columns if column["format"] == "clickable-icon"]
         path = "/modules/0/case_details/short"
         for header_is_action in (False, True):
             with unit.fork():
