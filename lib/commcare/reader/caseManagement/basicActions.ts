@@ -18,8 +18,8 @@ import {
 	captureFieldKinds,
 	type Expression,
 	type FormType,
+	isAdvancedCaseIndexIdentifier,
 	isAdvancedWriteConnection,
-	isCaseOperationLinkIdentifier,
 	isCaseScalarTextProperty,
 	isCaseWriteConnection,
 	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
@@ -484,11 +484,11 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseNamedReference: take(
-		`${F}/basic-subcase-named-index`,
+		`${F}/subcases-reference-id-any-other-value`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseReferenceOther: refuse(
-		`${F}/subcases-reference-id-any-other-value`,
+		`${F}/subcases-reference-id-invalid-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseCondition: take(
@@ -2849,7 +2849,7 @@ function readSubcases(
 				);
 		} else if (
 			typeof reference === "string" &&
-			isCaseOperationLinkIdentifier(reference)
+			isAdvancedCaseIndexIdentifier(reference)
 		)
 			consume(
 				S.take(
@@ -3128,10 +3128,10 @@ const claimedCreateNameBinds = new WeakMap<ReadXForm, Set<Element>>();
 
 /**
  * Drops the `required` of each visible question in `names`, the questions that
- * name a case the form creates, wherever the create is kept (a basic slot, an
- * advanced open action, a Save to Case block): HQ's build, and Nova's emitter
- * with it, writes `required="true()"` on that bind whatever the source holds,
- * so the draft field holds no required of its own there.
+ * name a case the form creates where the action owns the bind. HQ's build
+ * and Nova's emitter stamp `required="true()"` there, so the draft field
+ * holds no required of its own. A standalone block reading the same answer
+ * does not own that rule.
  */
 export function dropCreateNameRequired(
 	ctx: ReadContext,

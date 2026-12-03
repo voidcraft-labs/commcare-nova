@@ -1213,9 +1213,16 @@ function validateLinks(
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) === true;
-		const validFormat = standardName || (advancedName && advancedOpen === true);
+		const placement = advancedName
+			? placementsOfForm().placements.get(operation.uuid)?.placement
+			: undefined;
+		const basicSubcase =
+			placement?.kind === "basic" &&
+			(placement.slot === "subcase" || placement.slot === "subcase-row");
+		const validFormat =
+			standardName || (advancedName && (advancedOpen === true || basicSubcase));
 		const formatMessage = advancedName
-			? "This connection name requires an Advanced open action. Keep the change in that action or choose a name using unaccented letters, digits, underscores, and hyphens."
+			? "This connection name needs a Case Management action. Keep the change in that action or choose a name using unaccented letters, digits, underscores, and hyphens."
 			: CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE;
 		const invalidLinkFormat = !validFormat;
 		const linkTooLong =

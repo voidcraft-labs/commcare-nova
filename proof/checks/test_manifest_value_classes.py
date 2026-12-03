@@ -2527,7 +2527,7 @@ def _settings_and_forms():
                 subcases,
             ),
             accepted(
-                "app", _app([_module([_form_json(subcases=[_subcase()])])]), "schema:FormActions.subcases", subcases
+                "app", _app([_module([_form_json(subcases=[_subcase()])])]), "schema:FormActions.subcases", subcases, standing=manifest_usage.HELD
             ),
         ),
         "forms-and-case-writes/subcases-reference-id-any-other-value": (
@@ -2541,7 +2541,17 @@ def _settings_and_forms():
                 "app",
                 _app([_module([_form_json(subcases=[_subcase(reference_id="")])])]),
                 "schema:FormActions.subcases",
-                subcases,
+                subcases, standing=manifest_usage.HELD,
+            ),
+        ),
+        "forms-and-case-writes/subcases-reference-id-invalid-name": (
+            refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="not a name")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="mother")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
             ),
         ),
         "forms-and-case-writes/subcases-relationship-extension": (

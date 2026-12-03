@@ -2967,21 +2967,43 @@ async function resolveOperationProgram(
 		opening?.cases.rows,
 	);
 
-	// A case id supplied by an entry can also appear as an independently
-	// resolved expression target or another create's allocation. Each
-	// executing create named by the entry requires a fresh row.
-	const entryNamedByCaseId = new Map<string, boolean>();
+	// A native action can share its freshly allocated ID with a source
+	// block that reads that session datum directly. This still requires a
+	// fresh row. A second allocation, or an unrelated supplied/derived ID
+	// that merely has the same spelling, remains a collision.
+	const entryNamedByCaseId = new Map<
+		string,
+		{
+			entryNamed: boolean;
+			onlyOpeningAliases: boolean;
+		}
+	>();
 	for (const [index, allocation] of allocations) {
 		if (!executing[index]) continue;
+		const operation = instances[index].envelope.operation;
+		const expression =
+			operation.action === "create" && operation.target.kind === "new"
+				? operation.target.expr
+				: undefined;
+		const openingAlias =
+			allocation.identity === "exact" &&
+			expression?.kind === "term" &&
+			expression.term.kind === "session-datum" &&
+			(expression.term.datum.kind === "new-case" ||
+				expression.term.datum.kind === "new-child-case");
 		const entryNamed = allocation.entryNamed === true;
 		const prior = entryNamedByCaseId.get(allocation.caseId);
 		if (
 			(entryNamed &&
-				(knownRows.has(allocation.caseId) || prior !== undefined)) ||
-			prior === true
+				(knownRows.has(allocation.caseId) ||
+					(prior !== undefined && !prior.onlyOpeningAliases))) ||
+			(prior?.entryNamed && !openingAlias)
 		)
 			rejectTakenCaseId(allocation.caseId);
-		entryNamedByCaseId.set(allocation.caseId, entryNamed);
+		entryNamedByCaseId.set(allocation.caseId, {
+			entryNamed: entryNamed || prior?.entryNamed === true,
+			onlyOpeningAliases: openingAlias && (prior?.onlyOpeningAliases ?? true),
+		});
 	}
 
 	// Resolve every executing instance's target + links.
@@ -4941,6 +4963,7 @@ async function applyCreateEffect(
 		if (
 			entry.exactCreateId ||
 			entry.keyedCreateId ||
+			entry.entryNamed ||
 			(operation.retype !== undefined &&
 				operation.retype !== operation.caseType)
 		) {

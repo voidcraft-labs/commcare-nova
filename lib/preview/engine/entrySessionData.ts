@@ -20,6 +20,7 @@ import type { CompletedFormSearch } from "./xpathInstances";
 import {
 	caseListSessionDatums,
 	entryDatumIds,
+	entryDatumRefs,
 	entrySessionDatums,
 	formLinkProjectionContext,
 	owningModuleOf,
@@ -418,7 +419,7 @@ export function entrySessionData(
 	for (const row of ids) {
 		const datum = values.get(row.id);
 		if (row.scalar && datum !== undefined)
-			for (const ref of row.refs) {
+			for (const ref of entryDatumRefs(row)) {
 				const key = datumRefKey(ref);
 				if (!Object.hasOwn(datumsByRef, key)) datumsByRef[key] = datum.value;
 			}

@@ -38,6 +38,7 @@ import { asUuid } from "@/lib/domain/uuid";
 import {
 	type EntryDatumId,
 	entryDatumIds,
+	entryDatumRefs,
 	formLinkProjectionContext,
 } from "../formLinkProjection";
 import { bindLookupRead, lookupReadSyntax } from "../lookup/readPath";
@@ -717,14 +718,15 @@ function instancePath(
 					`instance('${leaf.name}')/results/value`,
 				);
 			const hint = expressionTerm(binder.hint(whole));
+			const refs = entryDatumRefs(datum);
 			const ref =
 				hint?.kind === "session-datum" &&
-				datum.refs.some((ref) => datumRefKey(ref) === datumRefKey(hint.datum))
+				refs.some((ref) => datumRefKey(ref) === datumRefKey(hint.datum))
 					? hint.datum
-					: (datum.refs.find(
+					: (refs.find(
 							(ref) =>
 								ref.kind === "new-child-case" && ref.operation !== undefined,
-						) ?? datum.refs[0]);
+						) ?? refs[0]);
 			return binder.term({ kind: "session-datum", datum: ref }, whole);
 		}
 		refuse(

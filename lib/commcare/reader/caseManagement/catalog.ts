@@ -62,7 +62,7 @@ import {
 import { declaredTypeHolds } from "../../validator/rules/fieldKindMatchesPropertyType";
 import { rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
-import { defineClaims, refuse } from "../claims";
+import { defineClaims, refuse, take } from "../claims";
 import type { DraftApp, DraftForm, ReadContext } from "../context";
 import {
 	agreedComparedTypes,
@@ -866,6 +866,10 @@ function reportedPairs(ctx: ReadContext): Set<string> {
 }
 
 const WRITER_CLAIMS = defineClaims("caseManagement.catalog", {
+	mixedNumberOpening: take(
+		"forms-and-case-writes/whole-number-starting-answer-from-free-text",
+		"schema:Form.actions",
+	),
 	otherPair: refuse(`forms-and-case-writes/any-other-mixed-writer-pair`, null),
 });
 
@@ -924,6 +928,34 @@ export function settleWriterTypes(
 			finding(caseType, property, WRITER_CLAIMS.otherPair);
 		}
 	}
+	for (const module of app.modules)
+		for (const form of module.forms) {
+			if (form.docType !== "Form") continue;
+			for (const assignment of doc.forms[form.uuid]?.openingAssignments ?? []) {
+				if (doc.fields[assignment.field]?.kind !== "int") continue;
+				const caseType = openingAssignmentPropertyType(
+					doc,
+					form.uuid,
+					assignment,
+				);
+				if (caseType === undefined) continue;
+				const agreement = inference.propertyTypes
+					.get(caseType)
+					?.get(assignment.property);
+				const origin = agreement?.origin;
+				if (
+					origin?.kind !== "joined" ||
+					!origin.types.includes("text") ||
+					!origin.types.includes("int")
+				)
+					continue;
+				form.json.takePart(
+					"actions",
+					assignment.field,
+					WRITER_CLAIMS.mixedNumberOpening,
+				);
+			}
+		}
 	for (const verdict of verdicts) {
 		const { caseType, property } = verdict.writer;
 		if (NOT_CATALOGUED.has(caseType)) continue;

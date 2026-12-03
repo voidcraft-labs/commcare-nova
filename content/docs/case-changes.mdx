@@ -19,6 +19,11 @@ A condition on a case change can use an answer from a repeat that can only
 have one row. For example, a form can close a case when the answer in its
 one departure row is **Yes**. With no departure row, that answer is blank.
 
+An older HQ registration can set aside a case ID when it opens and use that
+ID in a separate case change. Nova keeps that setup when you edit and
+republish the form. If two changes open cases of the same type, each keeps
+the ID the original form assigned it.
+
 For an approval time that must survive later edits, save it in a dedicated
 property that holds a date and time. A date property holds only the calendar
 day: a date and time question saved to one keeps the day it was answered on,
