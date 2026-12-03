@@ -1810,7 +1810,8 @@ export class PostgresCaseStore implements CaseStore {
 
 	async readSubmittedCaseDatabaseJournal(args: {
 		readonly appId: string;
-		readonly first: string;
+		readonly first?: string;
+		readonly forIdentityProjection?: true;
 		readonly last: string;
 		readonly openingCarryScope: string;
 	}): Promise<readonly DeviceCaseDatabase[]> {
@@ -1827,10 +1828,24 @@ export class PostgresCaseStore implements CaseStore {
 			.where("device_journal_order", "is not", null);
 		const orderOf = (entry: string) =>
 			journal.select("device_journal_order").where("entry_key", "=", entry);
-		const rows = await journal
+		const range = journal.where(
+			"device_journal_order",
+			"<=",
+			orderOf(args.last),
+		);
+		const entries = args.first
+			? range.where("device_journal_order", ">=", orderOf(args.first))
+			: range;
+		const hasIdentityChanges = entries
+			.select(sql<number>`1`.as("held"))
+			.where(sql<boolean>`jsonb_path_exists(result, '$.caseDatabasePatch.rows[*].deviceReceivedCaseId')
+				or jsonb_array_length(coalesce(result->'caseDatabasePatch'->'unsyncedReceivedCaseIds', '[]')) > 0`)
+			.limit(1);
+		const selected = args.forIdentityProjection
+			? entries.where((eb) => eb.exists(hasIdentityChanges))
+			: entries;
+		const rows = await selected
 			.select("result")
-			.where("device_journal_order", ">=", orderOf(args.first))
-			.where("device_journal_order", "<=", orderOf(args.last))
 			.orderBy("device_journal_order", "asc")
 			.execute();
 		return rows.flatMap(({ result }) => {
@@ -3229,14 +3244,13 @@ export class PostgresCaseStore implements CaseStore {
 					args.webActivity,
 					"submitted",
 				);
-			await completeSubmissionReceipt(trx, {
+			return completeSubmissionReceipt(trx, {
 				appId: args.appId,
 				projectId: this.requireProjectId(),
 				actorUserId: this.requireActorUserId(),
 				receipt: args.submissionReceipt,
 				result,
 			});
-			return result;
 		});
 	}
 

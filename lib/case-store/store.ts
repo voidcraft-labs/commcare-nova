@@ -1251,7 +1251,8 @@ export interface CaseStore extends SchemaCaseStore {
 	/** Committed device patches from the first through the last acknowledged entry. */
 	readSubmittedCaseDatabaseJournal(args: {
 		readonly appId: string;
-		readonly first: string;
+		readonly first?: string;
+		readonly forIdentityProjection?: true;
 		readonly last: string;
 		readonly openingCarryScope: string;
 	}): Promise<readonly DeviceCaseDatabase[]>;

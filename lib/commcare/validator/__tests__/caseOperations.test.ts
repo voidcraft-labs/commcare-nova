@@ -40,6 +40,8 @@ import {
 	literal,
 	lt,
 	match,
+	neq,
+	not,
 	now,
 	or,
 	ownerLocationAtLevel,
@@ -824,6 +826,39 @@ describe("distinct targets of keyed creates", () => {
 					forEach: sameRepeat,
 					condition: eq(formField(REPEAT_A_TEXT), literal("register")),
 				},
+			]),
+		).toContainEqual({
+			operationUuid: CREATE,
+			kind: "authored-create-after-noncreate",
+		});
+	});
+
+	it("keeps mutually exclusive equality, inequality and compound root guards", () => {
+		const { doc, formUuid } = fixture();
+		const otherMode = neq(formField(TEXT), literal("new"));
+		const createCase = create({
+			condition: not(otherMode),
+			target: { kind: "new", expr: term(literal("shared-record")) },
+		});
+		const renameCase = update({
+			caseType: createCase.caseType,
+			condition: otherMode,
+			target: { kind: "expression", expr: term(literal("shared-record")) },
+			rename: term(literal("Changed name")),
+		});
+		expect(
+			caseOperationWireOrderViolationDetails(doc, formUuid, [
+				renameCase,
+				createCase,
+			]),
+		).toEqual([]);
+		expect(
+			caseOperationWireOrderViolationDetails(doc, formUuid, [
+				{
+					...renameCase,
+					condition: or(otherMode, eq(formField(TEXT), literal("new"))),
+				},
+				createCase,
 			]),
 		).toContainEqual({
 			operationUuid: CREATE,
