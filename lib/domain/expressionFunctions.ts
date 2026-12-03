@@ -392,7 +392,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		link: [1, 2],
 		property: [2, 3],
 		via: [2, 2],
-		field: [1, 1],
+		field: [1, 2],
 		search: [1, 1],
 		user: [1, 1],
 		session: [1, 1],

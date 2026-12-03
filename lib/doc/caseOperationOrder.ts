@@ -180,6 +180,7 @@ export function caseEffectLayout(
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	appendedRoot?: readonly Uuid[],
+	includeGeneratedOnly = false,
 ): readonly CaseEffectLayoutNode[] | undefined {
 	const { children, parents } = submissionLayout(
 		formUuid,
@@ -191,7 +192,8 @@ export function caseEffectLayout(
 		const field = doc.fields[uuid];
 		if (field?.kind === "case_change") positions.set(field.operationUuid, uuid);
 	}
-	if (positions.size === 0 && !appendedRoot?.length) return undefined;
+	if (positions.size === 0 && !appendedRoot?.length && !includeGeneratedOnly)
+		return undefined;
 
 	const appendedIds = new Set(appendedRoot);
 	const positioned = new Map<Uuid, CaseOperation>();
@@ -859,6 +861,125 @@ export function caseOperationExpressionSnapshotTypes(
 }
 
 /** Check target order and derive the facts needed by the case executor. */
+type CaseTypeFlow = ReadonlySet<string> | null;
+type DirectCaseTypes = Map<Uuid | "session", CaseTypeFlow>;
+
+/** Types a named case can have at each physical use. A repeated row has an
+ * entry from before the repeat and an entry from every possible prior row.
+ * Join those at its boundary, while an operation inside the row sees only
+ * branches that reach that point. Null denotes an open type calculation. */
+function typesEnteringRepeatedCaseChanges(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+): ReadonlyMap<Uuid, CaseTypeFlow> {
+	const incoming = new Map<Uuid, CaseTypeFlow>();
+	if (
+		!operations.some(
+			(op) => op.forEach && (op.retype !== undefined || op.retypeExpression),
+		)
+	)
+		return incoming;
+	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
+	if (layout === undefined) return incoming;
+	const flow: DirectCaseTypes = new Map();
+	const caseType = moduleCaseTypeForForm(doc, formUuid);
+	const own = ownOperationOf(operations);
+	if (caseType !== undefined) {
+		flow.set("session", new Set([caseType]));
+		if (own && doc.forms[formUuid]?.type === "registration")
+			flow.set(own.uuid, new Set([caseType]));
+	}
+	const join = (
+		left: CaseTypeFlow | undefined,
+		right: CaseTypeFlow,
+	): CaseTypeFlow =>
+		left === undefined
+			? right
+			: left === null || right === null
+				? null
+				: new Set([...left, ...right]);
+	const equal = (left: CaseTypeFlow | undefined, right: CaseTypeFlow) =>
+		left === right ||
+		(left != null &&
+			right !== null &&
+			left.size === right.size &&
+			[...left].every((type) => right.has(type)));
+	const apply = (current: DirectCaseTypes, operation: CaseOperation) => {
+		if (
+			operation.action === "own" ||
+			operation.condition?.kind === "match-none"
+		)
+			return;
+		if (operation.action === "create") {
+			current.set(
+				operation.uuid,
+				possibleCaseOperationWriteTypes(operation, operation.caseType) ?? null,
+			);
+			return;
+		}
+		const target =
+			operation.target.kind === "session"
+				? "session"
+				: operation.target.kind === "op"
+					? operation.target.opUuid
+					: undefined;
+		if (target === undefined) return;
+		const before = current.get(target);
+		if (before === undefined) return;
+		incoming.set(operation.uuid, join(incoming.get(operation.uuid), before));
+		if (
+			(operation.retype === undefined &&
+				operation.retypeExpression === undefined) ||
+			operation.retypeCondition?.kind === "match-none"
+		)
+			return;
+		const after =
+			possibleCaseOperationWriteTypes(operation, before ?? undefined) ?? null;
+		current.set(
+			target,
+			operation.condition !== undefined &&
+				operation.condition.kind !== "match-all"
+				? join(before, after)
+				: after,
+		);
+	};
+	const walk = (
+		nodes: readonly CaseEffectLayoutNode[],
+		current: DirectCaseTypes,
+	) => {
+		for (const node of nodes) {
+			if (node.kind === "positioned") {
+				apply(current, node.operation);
+			} else if (node.kind === "generated") {
+				for (const operation of node.operations) apply(current, operation);
+			} else {
+				const rowEntry = new Map(current);
+				let grew: boolean;
+				do {
+					grew = false;
+					const rowExit = new Map(rowEntry);
+					walk(node.children, rowExit);
+					// A create that first appears inside this row has a new ID
+					// on the next row and cannot supply a case outside its scope.
+					for (const [key, before] of rowEntry) {
+						const after = rowExit.get(key);
+						if (after === undefined) continue;
+						const merged = join(before, after);
+						if (!equal(before, merged)) {
+							rowEntry.set(key, merged);
+							grew = true;
+						}
+					}
+				} while (grew);
+				for (const [key, types] of rowEntry) current.set(key, types);
+			}
+		}
+	};
+	walk(layout, flow);
+	return incoming;
+}
+
 export function analyzeCaseOperationTargetOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -873,6 +994,11 @@ export function analyzeCaseOperationTargetOrder(
 	>;
 } {
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
+	const repeatedInputs = typesEnteringRepeatedCaseChanges(
+		doc,
+		formUuid,
+		operations,
+	);
 	const state: TargetTypeState[] = [];
 	const typeChangingTargets: TypeChangingTargetState[] = [];
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
@@ -930,24 +1056,32 @@ export function analyzeCaseOperationTargetOrder(
 				state.push(known);
 			}
 		}
-		const directAlternatives =
-			slot === "target" && (target.kind === "op" || target.kind === "session")
+		const direct =
+			slot === "target" && (target.kind === "op" || target.kind === "session");
+		const traced = direct ? repeatedInputs.get(operationUuid) : undefined;
+		const actual = traced?.size === 1 ? [...traced][0] : known?.caseType;
+		const directAlternatives = !direct
+			? undefined
+			: traced === undefined
 				? known?.possibleTypes
-				: undefined;
-		if (directAlternatives !== undefined)
+				: (traced ?? undefined);
+		if (
+			directAlternatives !== undefined &&
+			(directAlternatives.size > 1 || traced === undefined)
+		)
 			directTargetTypes.set(operationUuid, directAlternatives);
 		if (
 			known !== undefined &&
-			expectedType !== known.caseType &&
+			expectedType !== actual &&
 			!directAlternatives?.has(expectedType)
 		) {
 			violations.push({
 				operationUuid,
 				slot,
 				expectedType,
-				actualType: known.caseType,
+				actualType: actual ?? known.caseType,
 				kind: "known-identity",
-				retyped: known.caseType !== known.snapshotCaseType,
+				retyped: actual !== known.snapshotCaseType,
 			});
 		} else if (known !== undefined) {
 			const needed =
@@ -1129,7 +1263,10 @@ export function analyzeCaseOperationTargetOrder(
 				!targetsCaseIdWithoutTypeAssertion(operation) &&
 				!repeatedRetypeTargetsFreshCorrelatedCase(operation, createsByUuid)
 			) {
-				if (alternatives !== undefined)
+				const typesAtEntry = repeatedInputs.get(operation.uuid);
+				if (typesAtEntry !== undefined && typesAtEntry !== null)
+					directTargetTypes.set(operation.uuid, typesAtEntry);
+				else if (alternatives !== undefined && typesAtEntry === undefined)
 					directTargetTypes.set(operation.uuid, alternatives);
 				else
 					violations.push({

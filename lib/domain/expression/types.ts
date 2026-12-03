@@ -281,11 +281,11 @@ export type FormFieldRef = {
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
 
-/** A position relative to a live form node. An absolute path may select a
- * different row and must be evaluated as a nodeset instead. */
-export function relativeFormPositionField(
+/** A named form node used to locate its live row. Core contextualizes the
+ * absolute spelling within the operation's enclosing repeat as well. */
+export function formPositionField(
 	expression: Expression,
-): Uuid | undefined {
+): FormFieldRef | undefined {
 	if (
 		expression.kind !== "call" ||
 		expression.fn !== "position" ||
@@ -293,10 +293,13 @@ export function relativeFormPositionField(
 	)
 		return;
 	const argument = expression.args[0];
-	if (argument.kind !== "term" || argument.term.kind !== "field") return;
-	const { uuid, role, spelling, filters } = argument.term;
-	if (role === undefined && filters === undefined && spelling !== "absolute")
-		return uuid;
+	if (
+		argument.kind === "term" &&
+		argument.term.kind === "field" &&
+		argument.term.role === undefined &&
+		argument.term.filters === undefined
+	)
+		return argument.term;
 }
 
 export const formFieldRefSchema = z

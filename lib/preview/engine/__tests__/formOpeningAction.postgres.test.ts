@@ -364,6 +364,20 @@ const typeFormulaCases: {
 		rounds: 2,
 		repeatNote: "Round 2 completed",
 	},
+	...[
+		"selected-repeat-absolute-position-retype",
+		"selected-repeat-enclosing-position-retype",
+	].map((fixture) => ({
+		fixture,
+		answer: "  Reviewed visit  ",
+		storedType: "visit",
+		savedName: "  Reviewed visit  ",
+		selected: true as const,
+		explicitId: "selected-before-type-change",
+		existingType: "case",
+		rounds: 2,
+		repeatNote: "Round 2 completed",
+	})),
 	...[0, 2].map((rounds) => ({
 		fixture: "selected-repeat-then-property",
 		answer: "  Reviewed visit  ",
