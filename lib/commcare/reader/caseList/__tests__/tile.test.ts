@@ -343,12 +343,15 @@ describe("tiles", () => {
 		const reading = await readLists(doc, { firstPassOnly: false });
 		expect(closedCodes(reading)).toEqual([]);
 		expect(listOf(reading).tile?.grouping).toEqual(grouping);
-		expect(reading.app.modules[0].case_details.short.case_tile_group).toMatchObject({
-			index_identifier: "*[@case_type = 'visit'][1.9][@relationship = 'child']/@relationship",
+		expect(
+			reading.app.modules[0].case_details.short.case_tile_group,
+		).toMatchObject({
+			index_identifier:
+				"*[@case_type = 'visit'][1.9][@relationship = 'child']/@relationship",
 		});
 	});
 
-	it("points to the heading when there is no body under a valid connection", async () => {
+	it("keeps a heading with no body under a valid connection", async () => {
 		const name = plainColumn(uuid(1), "case_name", "Name", {
 			tile: tileCell(0, 0, 12, 1),
 		});
@@ -369,15 +372,11 @@ describe("tiles", () => {
 				};
 			},
 		});
-		expect(closedCodes(reading)).toEqual([
-			"menus-and-case-lists/case-tile-group-header-covers-all-cells",
-		]);
-		expect(reading.findings).toMatchObject([
-			{
-				code: "menus-and-case-lists/case-tile-group-header-covers-all-cells",
-				place: { kind: "case-list", name: "Patients" },
-			},
-		]);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).tile?.grouping).toEqual({
+			identifier: "my-parent",
+			headerRows: 2,
+		});
 	});
 
 	it.each([

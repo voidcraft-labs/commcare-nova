@@ -713,6 +713,11 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} opens another app to answer the question. This needs Android.`,
 		alternative: "let the worker enter the answer directly",
 	},
+	"advanced-case-property-name-requires-android": {
+		lead: (subject) =>
+			`${subject} saves a case property with a name Web Apps can't open.`,
+		alternative: "use a property name with ASCII characters",
+	},
 	"advanced-index-name-requires-android": {
 		lead: (subject) =>
 			`${subject} writes a connection name with non-ASCII characters. Web Apps can't open this form.`,
@@ -778,6 +783,11 @@ const PLATFORM_BUILDER_COPY = {
 		lead: (subject) =>
 			`${subject} has a Search field assigned to a missing heading. Web Apps cannot display the screen.`,
 		alternative: "put that field under an existing heading",
+	},
+	"search-original-validation-context": {
+		lead: (subject) =>
+			`${subject} uses the original context in a Search check. Web Apps stops when it runs that check.`,
+		alternative: "check the field’s current answer",
 	},
 	"search-missing-heading-wording": {
 		lead: (subject) =>
@@ -1373,6 +1383,10 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "The Android lookup needs an action, a lookup name, and a name for each value sent and each response. You can check these in Edit lookup.";
 			case "confidence-property":
 				return "The Android lookup can match by a text property when the list shows one record type. You can choose an available text property or match by Record ID.";
+			case "extra-formula":
+				return "The Android lookup sends its values before a worker chooses a case. You can edit the calculation to use information available then.";
+			case "confidence-formula":
+				return "The Android lookup needs a calculation that can supply a key for each case. You can open Edit lookup to check which values it uses.";
 			default:
 				return "The Android lookup settings need attention. You can open Edit lookup to review them.";
 		}
@@ -1477,12 +1491,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`A position on ${q(modName(e))}'s tile needs its own field shown in Results. Choose one for it, or turn the named tile off.`,
 	CASE_LIST_TILE_COLUMN_NOT_PLACED: (e) =>
 		`An item shown in ${q(modName(e))} has no place on the tile yet. Put it on the layout, or hide it from the case list.`,
-	CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE: (e) =>
-		`${q(modName(e))} gives its group header every row of the tile, so nothing is left to show for each case. Give the header fewer rows, or make the tile taller.`,
-	CASE_LIST_TILE_GROUP_CELL_STRADDLES_HEADER: (e) =>
-		`An item on ${q(modName(e))}'s tile crosses the group header boundary. Move or resize it so it sits fully inside the header or fully below it.`,
-	CASE_LIST_TILE_GROUP_HEADER_EMPTY: (e) =>
-		`Nothing sits in ${q(modName(e))}'s group header, so every group would open with an empty band. Move a field the group shares into the header, or give the header fewer rows.`,
 	MULTI_SELECT_SEARCH_ON_CLEAR: (e) =>
 		`${q(modName(e))} can choose matching cases automatically once Search on clear is off.`,
 	MULTI_SELECT_NO_BATCH_CONSUMER: (e) =>
@@ -2102,7 +2110,9 @@ const USER_MESSAGE_BY_CODE: Record<
 			property,
 			e.details?.problem === "closes_case"
 				? "closes_case"
-				: "stops_form_builder",
+				: e.details?.problem === "invalid_property_name"
+					? "invalid_property_name"
+					: "stops_form_builder",
 		)}`;
 	},
 	FIELD_SUBMISSION_PLACEMENT: (e) =>
@@ -2418,9 +2428,11 @@ const USER_MESSAGE_BY_CODE: Record<
 	XPATH_MANY_VALUES: (e) =>
 		e.details?.reason === "selected-cases"
 			? `${formulaSubject(e)} reads every case chosen in ${q(det(e, "menuName", "its menu"))} where it needs one value. You can count or join them.`
-			: e.details?.prose === "true"
-				? `The text of ${q(fieldName(e))} in ${q(formName(e))} shows an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`}, where it can show only one. You can move the question into the repeat, or show a hidden value that counts or joins the entries.`
-				: `${formulaSubject(e)} reads an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`} where it needs one value. You can count or join the entries, or read just one of them.`,
+			: e.details?.reason === "lookup-counts"
+				? `${formulaSubject(e)} reads every lookup count where it needs one value. You can count the results or choose a position.`
+				: e.details?.prose === "true"
+					? `The text of ${q(fieldName(e))} in ${q(formName(e))} shows an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`}, where it can show only one. You can move the question into the repeat, or show a hidden value that counts or joins the entries.`
+					: `${formulaSubject(e)} reads an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`} where it needs one value. You can count or join the entries, or read just one of them.`,
 	XPATH_TIME_ORDERING: (e) => {
 		const where =
 			e.location.formName === undefined
