@@ -3562,13 +3562,17 @@ export function readSaveToCaseBlocks(
 			const value = binds.get(key)?.attribs.calculate;
 			return value !== undefined && !untrimmed(value).trimmed;
 		};
-		const rawName = raw("case/create/case_name");
+		const nameFromTrimmedAnswer =
+			read.name?.answer !== undefined &&
+			!read.segments.includes("selected-case");
+		const rawName = !nameFromTrimmedAnswer && raw("case/create/case_name");
 		const rawOwner = raw("case/create/owner_id");
 		const noTextGuard = !guardKinds.includes("text");
-		if (rawName || rawOwner || noTextGuard)
+		if (nameFromTrimmedAnswer || rawName || rawOwner || noTextGuard)
 			candidate.read = {
 				...read,
 				createScalars: {
+					...(nameFromTrimmedAnswer && { nameFromTrimmedAnswer: true }),
 					...(rawName && { rawName: true }),
 					...(rawOwner && { rawOwner: true }),
 					...(noTextGuard && { noTextGuard: true }),
@@ -5007,7 +5011,10 @@ function operationOf(
 		uuid: one.uuid,
 		id: one.id,
 		...(writes.length > 0 && { writes }),
-		...(one.name?.answer === undefined && { placement }),
+		...(one.name?.answer === undefined ||
+		!one.segments.includes("selected-case")
+			? { placement }
+			: {}),
 		...(one.action !== "own" &&
 			one.closeCondition !== undefined && {
 				closeCondition: placeholder("condition"),

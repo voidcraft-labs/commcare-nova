@@ -49,16 +49,21 @@ def _survey_run(core_runner, app, form, answers, *, restore=None):
     return runs[0]
 
 
+@pytest.mark.parametrize("index_name", ["parent", "household_ref"])
 def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, index_name,
 ):
     import json
     from pathlib import Path
 
+    from corehq import privileges
     from proof.editors import pages, vellum
     from proof.editors.conftest import write_evidence
     from proof.hq.configuration import Configuration
     from proof.hq.conftest import nova_shaped_upload
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
 
     fixture = (Path(__file__).resolve().parents[1] / "hq-reads"
                / "targeted-migration-extension-children" / "app-source.json")
@@ -66,6 +71,12 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
     source = answer["body"]
     if isinstance(source, str):
         source = json.loads(source)
+    if index_name != "parent":
+        for menu in source["modules"]:
+            for form in menu["forms"]:
+                for child in form.get("actions", {}).get("subcases", []):
+                    if child["case_type"] == "contact":
+                        child["reference_id"] = index_name
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})) as (state, record):
         with state.operation("adopt-old-extension-source", b"retained-extension"):
             result = operations.apply_upload(state, nova_shaped_upload(source, source["name"]))
@@ -88,32 +99,74 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
             assert xml.xpath("//*[local-name()='nova_subcase_0']/*[local-name()='case']/*[local-name()='index']/*/@relationship") == ["extension"]
         current = operations.held_app(state, app_id)
         assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in current.modules] == original
-        build = compare.build(state, app_id, record)
-        assert not build.errors, build.errors
-        with admitted(core_runner, arrange(build.files, tmp_path)) as opened:
-            assert opened["admitted"], opened["problems"]
-            for form, answer_paths in zip(forms, (
-                ["patient_name", "episode_name", "contact_name"], ["enrolled_name", "enrolled_episode"],
-            ), strict=True):
-                run = _survey_run(core_runner, opened["app"], form, {
-                    f"/data/{path}": f"Kept {path}" for path in answer_paths
-                })
-                write_evidence(f"legacy-extension-{form.unique_id}", run)
-                assert run["end"] == "submitted", run
-                raw, _ = unmarked_submission(run)
-                xml = etree.fromstring(raw)
-                [extension] = xml.xpath("//*[local-name()='nova_subcase_0']/*[local-name()='case']")
-                parent_id = extension.findtext(f"{CASE}index/{CASE}parent")
-                case_id = extension.get("case_id")
-                assert parent_id and case_id and case_id != parent_id
-                assert len(xml.xpath(f"//*[@case_id='{case_id}']/*[local-name()='create']")) == 1
-                assert extension.find(f"{CASE}index/{CASE}parent").get("relationship") == "extension"
-                result = operations.process_case_blocks(state, raw)
-                assert result.refusal is None, result.refusal
-                child = result.touched[case_id].case
-                assert child.type == "episode" and child.name == f"Kept {answer_paths[1]}"
-                [link] = child.indices
-                assert (link.referenced_id, link.relationship) == (parent_id, "extension")
+        def verify_worker(stage):
+            build = compare.build(state, app_id, record)
+            assert not build.errors, build.errors
+            with admitted(core_runner, arrange(build.files, tmp_path / stage)) as opened:
+                assert opened["admitted"], opened["problems"]
+                for form, answer_paths in zip(forms, (
+                    ["patient_name", "episode_name", "contact_name"], ["enrolled_name", "enrolled_episode"],
+                ), strict=True):
+                    run = _survey_run(core_runner, opened["app"], form, {
+                        f"/data/{path}": f"Kept {path}" for path in answer_paths
+                    })
+                    write_evidence(f"legacy-extension-{stage}-{form.unique_id}", run)
+                    assert run["end"] == "submitted", run
+                    raw, _ = unmarked_submission(run)
+                    xml = etree.fromstring(raw)
+                    [extension] = xml.xpath("//*[local-name()='nova_subcase_0']/*[local-name()='case']")
+                    parent_id = extension.findtext(f"{CASE}index/{CASE}parent")
+                    case_id = extension.get("case_id")
+                    assert parent_id and case_id and case_id != parent_id
+                    assert len(xml.xpath(f"//*[@case_id='{case_id}']/*[local-name()='create']")) == 1
+                    assert extension.find(f"{CASE}index/{CASE}parent").get("relationship") == "extension"
+                    result = operations.process_case_blocks(state, raw)
+                    assert result.refusal is None, result.refusal
+                    child = result.touched[case_id].case
+                    assert child.type == "episode" and child.name == f"Kept {answer_paths[1]}"
+                    [link] = child.indices
+                    assert (link.referenced_id, link.relationship) == (parent_id, "extension")
+                    if "contact_name" in answer_paths:
+                        [contact] = [one.case for one in result.touched.values() if one.case.type == "contact"]
+                        [connection] = contact.indices
+                        assert (connection.identifier, connection.referenced_id, connection.relationship) == (
+                            index_name, parent_id, "child",
+                        )
+
+        verify_worker("original")
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "legacy-extension@example.invalid", edit_locations=True)
+            replies = retain.app_reads(author, app_id, credential)
+            data, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(replies, data, media, BASE, claims="full")
+        source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
+        write_evidence("legacy-extension-reader-source", source)
+        request = {"id": "legacy-extension-source", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [reading] = retain.run_bundle([request])
+        assert reading["kind"] == "read", reading.get("findings")
+        [question] = [field for field in reading["held"][0]["found"]["fields"].values()
+                      if field["id"] == "episode_name"]
+        [publication] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": state.domain, "mutations": [{
+                "kind": "updateField", "uuid": question["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": "Episode name reviewed in Nova"}]}},
+            }],
+        }}])
+        application = publication["application"]
+        with author.step("publish-older-extension"):
+            result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        for form in forms:
+            saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+            assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+        edited = operations.held_app(state, app_id)
+        assert "Episode name reviewed in Nova" in edited.get_form(forms[0].unique_id).source
+        assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in edited.modules] == original
+        verify_worker("republished")
 
 
 @pytest.mark.parametrize(
