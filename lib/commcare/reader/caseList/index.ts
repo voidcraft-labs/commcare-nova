@@ -159,6 +159,8 @@ export function readCaseLists(ctx: ReadContext, app: DraftApp): void {
 }
 
 /** The menus `readCaseListsSteps` reads between two stops. */
+import { parseTileGroupSourceIdentifier } from "./tileGroupingSyntax";
+
 const MENUS_READ_PER_STEP = 100;
 
 /** `readCaseLists`, stopping after every `MENUS_READ_PER_STEP` menus and before the numeric
@@ -1061,7 +1063,11 @@ function listDifference(
 		isJsonObject(group) &&
 		typeof group.index_identifier === "string" &&
 		group.index_identifier !== ""
-			? [group.index_identifier, group.header_rows]
+			? [
+					parseTileGroupSourceIdentifier(group.index_identifier) ??
+						group.index_identifier,
+					group.header_rows,
+				]
 			: null;
 	if (!sameJson(identifier(groupA), identifier(groupB)))
 		return "schema:Detail.case_tile_group";
@@ -1294,8 +1300,31 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
-		for (const joined of reading.joined.columns) {
+		const resultBindings = new Set<string>();
+		for (const i of ctx.pending.of("module", module.uuid)) {
+			const next = registrations[i];
+			if (
+				next.ref.entity !== "module" ||
+				next.ref.slot !== "case_list_column_expression"
+			)
+				continue;
+			if (ctx.pending.outcome(i).expression !== undefined)
+				resultBindings.add(
+					JSON.stringify([
+						next.ref.member.columnUuid,
+						next.ref.member.branch ?? null,
+					]),
+				);
+		}
+		for (const [index, joined] of reading.joined.columns.entries()) {
 			if (!joined.proposal.resultFormula) continue;
+			const uuid = reading.uuids[index];
+			if (
+				!resultBindings.has(JSON.stringify([uuid, "search-result"])) ||
+				(joined.proposal.expression !== undefined &&
+					!resultBindings.has(JSON.stringify([uuid, null])))
+			)
+				continue;
 			joined.proposal.json.take(
 				"field",
 				COLUMN_CLAIMS.searchResultCalculation,

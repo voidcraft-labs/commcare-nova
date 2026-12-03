@@ -35,24 +35,50 @@
 import type { Element } from "domhandler";
 import { type WireElementContext, xel } from "@/lib/commcare/elementBuilders";
 import { w } from "@/lib/commcare/xpath/wire/builders";
+import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
-import {
-	type CaseTileGrouping,
-	caseTileGroupingIdentifierSchema,
-} from "@/lib/domain";
+import type { CaseTileGrouping } from "@/lib/domain";
+import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
 
-type GroupingKey = Pick<CaseTileGrouping, "identifier" | "key">;
+type GroupingKey = Pick<CaseTileGrouping, "identifier" | "key" | "test">;
 
 const INDEX_ATTRIBUTES = {
 	"case-type": "case_type",
 	relationship: "relationship",
 } as const;
 
+function conditionWire(test: CaseTileConnectionTest): WireExpr {
+	switch (test.kind) {
+		case "is":
+		case "is-not":
+			return w.cmp(
+				test.kind === "is" ? "=" : "!=",
+				w.context([
+					test.field === "connected-case"
+						? w.self()
+						: w.attr(INDEX_ATTRIBUTES[test.field]),
+				]),
+				w.str(test.value),
+			);
+		case "all":
+			return w.and(...test.tests.map(conditionWire));
+		case "any":
+			return w.or(...test.tests.map(conditionWire));
+		case "not":
+			return w.not(conditionWire(test.test));
+		case "constant":
+			return w.call(test.matches ? "true" : "false");
+	}
+}
+
 /** Read the same selected index in the group and in its form's session. */
 export function tileGroupIndexSteps(grouping: GroupingKey) {
 	return [
 		w.step("index"),
-		w.step(grouping.identifier),
+		w.step(
+			grouping.identifier,
+			grouping.test === undefined ? [] : [conditionWire(grouping.test)],
+		),
 		...(grouping.key === undefined
 			? []
 			: [w.attr(INDEX_ATTRIBUTES[grouping.key])]),
@@ -60,24 +86,9 @@ export function tileGroupIndexSteps(grouping: GroupingKey) {
 }
 
 export function tileGroupSourceIdentifier(grouping: GroupingKey): string {
-	return grouping.key === undefined
-		? grouping.identifier
-		: `${grouping.identifier}/@${INDEX_ATTRIBUTES[grouping.key]}`;
-}
-
-/** HQ stores the suffix as part of the free-text index identifier. */
-export function parseTileGroupSourceIdentifier(
-	value: unknown,
-): GroupingKey | undefined {
-	if (typeof value !== "string") return undefined;
-	const [identifier, attribute, ...tail] = value.split("/");
-	if (!caseTileGroupingIdentifierSchema.safeParse(identifier).success)
-		return undefined;
-	if (attribute === undefined) return { identifier };
-	if (tail.length > 0) return undefined;
-	if (attribute === "@case_type") return { identifier, key: "case-type" };
-	if (attribute === "@relationship") return { identifier, key: "relationship" };
-	return undefined;
+	return serializeWire(w.context(tileGroupIndexSteps(grouping).slice(1)), {
+		target: "suite",
+	}).text;
 }
 
 /** The group key expression, evaluated per row against the case node and

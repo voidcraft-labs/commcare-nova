@@ -2301,11 +2301,12 @@ at every site:
   (`SUITE_STACK_QUERY_INVALID`) and scopes the session-query rules to
   non-stack queries.
 
-The three refusals mirror HQ's build validator (`helpers/validators.py`)
-because every Nova-uploaded module carries a `search_config` shell, which is
-what its `non-unique instance name` checks key on: `FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`
-(inline needs a case datum on every entry), `FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION`
-(there is no action for `relevant` to gate), and
+In a menu with both registration and follow-up forms, a worker chooses the form
+first. The follow-up entry runs the query before the case datum and the ordinary
+registration entry opens without that query. Preview determines which searches
+are available from the chosen entry. The validation includes
+`FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION` (there is no action for
+`relevant` to gate) and
 `FORMS_READ_SEARCH_UNIQUE_INSTANCE` (navigation and selection parents using inline search need distinct effective
 results names from their child, even when the child has no Search action).
 An ordinary Search action keeps its own remote-request instance. An inline

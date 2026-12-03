@@ -203,9 +203,7 @@ describe("an edit that withdraws a search its forms read", () => {
 	});
 
 	it("refuses adding a registration form with the Forms read the search it withdraws", () => {
-		// A registration menu form leaves the module no case-first entry
-		// (`FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`), so the batch that adds
-		// one also turns Forms read the search off.
+		// The refusal is for withdrawing Search from the existing follow-up.
 		expect(
 			refusals([
 				{

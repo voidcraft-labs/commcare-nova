@@ -25,7 +25,6 @@ import {
 	type WireStringSource,
 } from "@/lib/domain";
 import type { DatumRef } from "@/lib/domain/expression/types";
-import { searchInputRequestKey } from "@/lib/domain/modules";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import type { LookupWireNaming } from "../../lookup/naming";
 import type {
@@ -135,8 +134,8 @@ export function buildInlineSearch(args: {
 
 /**
  * The translation units behind the Search screen's own locale ids: the
- * title (`case_search.m{N}.inputs`), the optional description, and each
- * prompt's label. Shared by the `<remote-request>` and the inline shape,
+ * title (`case_search.m{N}.inputs`) and the optional description. Prompt
+ * wording belongs to the ordered prompt emission. Shared by the `<remote-request>` and the inline shape,
  * which reference the same ids from their `<query>`.
  */
 export function searchScreenTranslationUnits(
@@ -145,7 +144,7 @@ export function searchScreenTranslationUnits(
 	caseSearchConfig: OrdinaryCaseSearchConfig,
 ): Record<string, WireStringSource> {
 	const moduleId = `m${moduleIndex}`;
-	const units: Record<string, WireStringSource> = {
+	return {
 		// A search with no title holds its unit blank, so each language's
 		// table writes the title that language shows, blank or its own.
 		[`case_search.${moduleId}.inputs`]: makeTranslationUnitId(
@@ -163,9 +162,4 @@ export function searchScreenTranslationUnits(
 				}
 			: {}),
 	};
-	for (const input of mod.caseListConfig?.searchInputs ?? []) {
-		units[`search_property.${moduleId}.${searchInputRequestKey(input)}`] =
-			makeTranslationUnitId("search-input", input.uuid, "label");
-	}
-	return units;
 }

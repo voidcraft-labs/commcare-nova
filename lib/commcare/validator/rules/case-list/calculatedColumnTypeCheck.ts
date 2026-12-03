@@ -227,6 +227,7 @@ export function calculatedColumnTypeCheck(
 		}
 		if (
 			readsRestoredCaseCount(column.expression) &&
+			column.searchResultCalculation === undefined &&
 			!ordinaryDeviceCaseList(doc, moduleUuid)
 		)
 			errors.push(
