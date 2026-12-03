@@ -174,6 +174,7 @@ def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
             replies = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
         source = retain.reading_input(replies, data, media, BASE, claims="full")
+        write_evidence(f"bounded-repeat-reader-source-{count}", source)
         request = {"id": f"bounded-repeat-{count}", "mode": "first-read", "input": source,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
         [reading] = retain.run_bundle([request])
