@@ -14,6 +14,7 @@
 
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
+	caseCreateNameFields,
 	caseScalarTextGuardIsChecked,
 	caseScalarTextGuards,
 } from "@/lib/domain/caseScalarTextGuard";
@@ -42,6 +43,7 @@ import {
 	type PlacementSubject,
 	placedBasic,
 	planPlacements,
+	readsTrimmedSibling,
 } from "../../placement";
 import { inventoryIndex } from "../../surface/inventory";
 import {
@@ -71,11 +73,13 @@ import {
 import { appPlace } from "../place";
 import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
+import { sameXPathText } from "../syntaxCompare";
 import { heldWorkerSlugs, holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
 import { absolutePath } from "../xform/generated";
 import {
 	ADVANCED_CLAIMS,
+	advancedCaseNameReads,
 	advancedKindBlockClaim,
 	claimParentIndicesAgainstSelections,
 	listFormRulesPlace,
@@ -601,6 +605,39 @@ export function registerScalarConstraints(ctx: ReadContext): void {
 		}
 }
 
+/** A sibling generated for the external ID says nothing about the case name.
+ * Use the actual question path of each saved case-name action. */
+function caseNameSources(doc: BlueprintDoc, form: DraftForm) {
+	const willReadSibling = readsTrimmedSibling(doc, form.uuid);
+	const proposals = [
+		...(basicCaseReading(form)?.operations ?? [])
+			.filter(({ inactive }) => !inactive)
+			.map(({ uuid, name, writes }) => ({
+				uuid,
+				values: [
+					name,
+					...writes
+						.filter(({ property }) => property === "case_name")
+						.map(({ value }) => value),
+				],
+			})),
+		...advancedCaseNameReads(form),
+	];
+	const sources = new Map<Uuid, boolean>();
+	for (const { uuid, values } of proposals) {
+		if (!willReadSibling(uuid)) continue;
+		for (const value of values) {
+			const field = value?.field.uuid;
+			if (field !== undefined)
+				sources.set(
+					field,
+					sources.get(field) !== false && value?.trimmed === true,
+				);
+		}
+	}
+	return sources;
+}
+
 /** Fold the exact automatic suffix back into the case write once its final
  * bound operation is known. Otherwise the saved validation belongs to the
  * question, including after an HQ edit moves the write somewhere else. */
@@ -609,6 +646,7 @@ export function settleScalarConstraints(ctx: ReadContext): void {
 	if (!doc) return;
 	const changes = new Map<Uuid, Expression | undefined>();
 	const savedNameChecks = new Set<Uuid>();
+	const savedRequired = new Set<Uuid>();
 	for (const menu of ctx.draft.modules)
 		for (const form of menu.forms) {
 			if (form.xform === null || doc.forms[form.uuid] === undefined) continue;
@@ -619,9 +657,11 @@ export function settleScalarConstraints(ctx: ReadContext): void {
 				),
 			);
 			if (fields.length === 0) continue;
-			const guards = caseScalarTextGuards(doc, form.uuid, {
-				placedBasic: placedBasic(doc, form.uuid),
-			});
+			const nameSources = caseNameSources(doc, form);
+			const retargeted = new Set<string>();
+			const placement = { placedBasic: placedBasic(doc, form.uuid) };
+			const guards = caseScalarTextGuards(doc, form.uuid, placement);
+			const createNames = caseCreateNameFields(doc, form.uuid, placement);
 			for (const field of fields) {
 				const uuid = field.uuid;
 				const held = field.scalarConstraint;
@@ -629,13 +669,22 @@ export function settleScalarConstraints(ctx: ReadContext): void {
 					continue;
 				const guard = guards.get(uuid);
 				const built = doc.fields[uuid];
-				if (
-					guard === "reject" &&
-					field.scalarCheck !== "reject" &&
-					trimmed.has(absolutePath(field.node, field.node.rootName))
-				) {
-					savedNameChecks.add(uuid);
-					continue;
+				if (guard === "reject") {
+					const usesTrimmedName = nameSources.get(uuid);
+					const required = form.xform.binds.get(field.node)?.logic.required;
+					if (
+						usesTrimmedName === true &&
+						createNames.has(uuid) &&
+						(required === undefined || !sameXPathText(required, "true()"))
+					)
+						savedRequired.add(uuid);
+					if (usesTrimmedName === true && field.scalarCheck !== "reject") {
+						savedNameChecks.add(uuid);
+						continue;
+					}
+					const path = absolutePath(field.node, field.node.rootName);
+					if (usesTrimmedName === false && trimmed.has(path))
+						retargeted.add(path);
 				}
 				if (
 					!guard ||
@@ -660,9 +709,21 @@ export function settleScalarConstraints(ctx: ReadContext): void {
 						);
 				}
 			}
+			if (retargeted.size > 0) form.retargetedCaseNames = [...retargeted];
 		}
-	if (changes.size === 0 && savedNameChecks.size === 0) return;
+	if (
+		changes.size === 0 &&
+		savedNameChecks.size === 0 &&
+		savedRequired.size === 0
+	)
+		return;
 	ctx.doc = withCandidate(doc, (draft) => {
+		for (const uuid of savedRequired) {
+			const field = draft.fields[uuid];
+			if (field && caseScalarTextGuardIsChecked(field.kind)) {
+				Object.assign(field, { caseNameUsesSavedRequired: true });
+			}
+		}
 		for (const uuid of savedNameChecks) {
 			const field = draft.fields[uuid];
 			if (field && caseScalarTextGuardIsChecked(field.kind)) {
