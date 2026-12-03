@@ -1070,7 +1070,7 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
                 ("utc_time", "family", local_ids[1], "<update><utc_seen/></update>",
                  [("update/utc_seen", "'utc'")]),
                 ("visit", "visit", "visit-with-datetime-index",
-                 '<index><parent case_type="family"/></index>',
+                 '<index><parent case_type="family" relationship="child"/></index>',
                  [("index/parent", "/data/utc_time/case/@case_id")]),
             ):
                 create = "<create><case_type/><case_name/><owner_id/></create>"
