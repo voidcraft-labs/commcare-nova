@@ -1174,8 +1174,6 @@ function validateLinks(
 		if (link.relationshipQuestion !== undefined) {
 			const field = ctx.doc.fields[link.relationshipQuestion];
 			const scope = ctx.fields.get(link.relationshipQuestion);
-			const repeat =
-				operation.action === "own" ? undefined : operation.forEach?.repeat;
 			const allowed =
 				link.relationship === "child" &&
 				operation.action === "create" &&
@@ -1190,18 +1188,14 @@ function validateLinks(
 				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
 				(field?.kind === "text" || field?.kind === "single_select") &&
 				scope !== undefined &&
-				operationCanReadFormField(
-					scope.repeat,
-					repeat,
-					repeat === undefined ? undefined : ctx.fields.get(repeat)?.repeatPath,
-				);
+				scope.repeat === undefined;
 			if (!allowed)
 				errors.push(
 					opError(
 						ctx,
 						operation,
 						"CASE_OPERATION_LINK_INVALID",
-						"Choose a Text or Single choice question from the same row or an outer scope to set the relationship for this case change.",
+						"Choose a Text or Single choice question outside a repeat to set the relationship for this case change. CommCare HQ clears a relationship question inside a repeat when you save Case Management.",
 						{
 							reason: "relationship-question" satisfies LinkInvalidReason,
 							linkIdentifier: link.identifier,

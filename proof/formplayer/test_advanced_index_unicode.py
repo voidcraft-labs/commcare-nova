@@ -277,7 +277,7 @@ def test_installed_android_submits_advanced_unicode_index(hq, evidence):
     ("select1", "child", None, "shared"),
 ], ids=["text-child", "text-extension", "select1-child", "select1-extension",
         "second-fixed-link", "second-dynamic-link", "conditional-on", "conditional-off",
-        "create-and-close", "two-rows-one-answer", "two-rows-different-answers",
+        "create-and-close", "two-rows-one-answer", "editor-clears-repeat-answer",
         "explicit-owner", "case-sharing"])
 def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
     hq, formplayer_runner, editor_driver, evidence, source_kind, answer, other_link, mode,
@@ -368,6 +368,18 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         form = operations.held_app(state, app_id).get_form(form_id)
         action = form.actions.open_cases[0]
         [link, *additional] = action.case_indices
+        if row_answer:
+            # The Advanced Case Management question list excludes repeats.
+            # Saving the actual editor clears a stored repeat question.
+            assert (link.reference_id, link.relationship, link.relationship_question) == (
+                "attached_household", "question", "",
+            )
+            assert action.repeat_context == "/data/rounds"
+            evidence("relationship-question-cleared-by-hq-editor", {
+                "supplied": relationship_path, "stored": link.relationship_question,
+                "repeat": action.repeat_context,
+            })
+            return
         assert (link.reference_id, link.relationship, link.relationship_question) == (
             "attached_household", "question", relationship_path,
         )
@@ -404,11 +416,9 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                             form = web.form_request("new-repeat", session, ix=button["ix"])
                         form["session_id"] = session
                     questions = {question["caption"]: question for question in _questions(form["tree"])}
-                    entered = {}
-                    if not row_answer:
-                        connection = questions["Connection"]
-                        submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
-                        entered[connection["ix"]] = submitted
+                    connection = questions["Connection"]
+                    submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
+                    entered = {connection["ix"]: submitted}
                     expected_relations = {}
                     if in_repeat:
                         rows = [question for question in _questions(form["tree"]) if question["caption"] == "Row detail"]
@@ -416,12 +426,7 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                         for index, question in enumerate(rows, 1):
                             name = f"Repeat member {index}"
                             entered[question["ix"]] = name
-                            expected_relations[name] = ("child" if index == 1 else "extension") if row_answer else answer
-                        if row_answer:
-                            links = [question for question in _questions(form["tree"]) if question["caption"] == "Row connection"]
-                            assert len(links) == 2, form["tree"]
-                            for link, selected in zip(links, expected_relations.values(), strict=True):
-                                entered[link["ix"]] = str(link["choices"].index(selected.title()) + 1)
+                            expected_relations[name] = answer
                     elif mode != "conditional-off":
                         expected_relations["New member"] = answer
                     reply = web.submit(form["session_id"], {
