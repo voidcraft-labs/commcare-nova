@@ -118,6 +118,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 		`${A}case-tile-group-by-filtered-connection`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
+	groupWildcardOrPosition: take(
+		`${A}case-tile-group-by-wildcard-or-position`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
 	groupRows: take(
 		`${A}detail-case-tile-group-index-identifier-header-rows`,
 		"schema:CaseTileGroupConfig.header_rows",
@@ -700,11 +704,13 @@ export function readTile(
 				config.grouping = {
 					...cursor.take(
 						"index_identifier",
-						groupKey.test !== undefined
-							? T.groupTest
-							: groupKey.key === undefined
-								? T.groupIdentifier
-								: T.groupIndexAttribute,
+						groupKey.identifier === "*" || groupKey.predicates !== undefined
+							? T.groupWildcardOrPosition
+							: groupKey.test !== undefined
+								? T.groupTest
+								: groupKey.key === undefined
+									? T.groupIdentifier
+									: T.groupIndexAttribute,
 						() => groupKey,
 					).value,
 					headerRows: cursor.take("header_rows", T.groupRows, Number).value,

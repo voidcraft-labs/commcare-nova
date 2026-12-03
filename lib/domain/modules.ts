@@ -43,7 +43,10 @@ import {
 } from "./casePropertyName";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { CASE_SELECTION_MAXIMUM } from "./caseSelectionLimits";
-import { caseTileConnectionTestSchema } from "./caseTileConnectionTest";
+import {
+	caseTileConnectionPredicateSchema,
+	caseTileConnectionTestSchema,
+} from "./caseTileConnectionTest";
 import { COMMCARE_DATE_PATTERN_REGEX } from "./commCareDatePattern";
 import { detailTabSpans, detailTabsSchema } from "./detailTabSchema";
 import { entryPointSchema } from "./entryPoints";
@@ -3374,11 +3377,13 @@ export const caseTileGroupingIdentifierSchema = z
 
 export const caseTileGroupingSchema = z.strictObject({
 	/** The connection to group by, such as parent or site.parent. */
-	identifier: caseTileGroupingIdentifierSchema,
+	identifier: z.union([caseTileGroupingIdentifierSchema, z.literal("*")]),
 	/** A group can share a connected case, its type, or its connection kind. */
 	key: z.enum(["case-type", "relationship"]).optional(),
 	/** A nonmatching connection gives the case an empty group key. */
 	test: caseTileConnectionTestSchema.optional(),
+	/** Positional predicates run in order relative to connection filters. */
+	predicates: z.array(caseTileConnectionPredicateSchema).min(1).optional(),
 	/**
 	 * Rows of the tile that form the group header, counted from the
 	 * top. Always stored and always emitted: the two sides default

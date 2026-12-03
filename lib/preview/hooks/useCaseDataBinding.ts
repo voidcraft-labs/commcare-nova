@@ -24,7 +24,10 @@ import { useMemo } from "react";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { BlueprintDoc, CaseListConfig, CaseType } from "@/lib/domain";
-import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
 import type { Expression } from "@/lib/domain/expression";
 import type { CaseListSortChoice } from "@/lib/preview/caseListSortMenu";
 import {
@@ -609,6 +612,7 @@ export function useMissingConnectionCount(args: {
 	caseType: string | undefined;
 	identifier: string | undefined;
 	test?: CaseTileConnectionTest;
+	predicates?: readonly CaseTileConnectionPredicate[];
 }): {
 	state: LoadingState<LoadCaseCountResult>;
 	fetching: boolean;
@@ -623,9 +627,10 @@ export function useMissingConnectionCount(args: {
 				...ids,
 				identifier: identifier ?? "",
 				test: args.test,
+				predicates: args.predicates,
 			}),
 		settledKind: "count",
-		variant: `missing-connection:${JSON.stringify([identifier, args.test])}`,
+		variant: `missing-connection:${JSON.stringify([identifier, args.test, args.predicates])}`,
 		errorMessage: "Failed to count cases.",
 	});
 }

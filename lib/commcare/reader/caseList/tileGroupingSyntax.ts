@@ -4,6 +4,7 @@ import {
 } from "@/lib/domain";
 import type {
 	CaseTileConnectionField,
+	CaseTileConnectionPredicate,
 	CaseTileConnectionTest,
 } from "@/lib/domain/caseTileConnectionTest";
 import type { FormSyntax } from "../../xpath/formSyntax";
@@ -61,11 +62,25 @@ function combineTests(
 	};
 }
 
-/** Parse the path stored by HQ's Case List editor. A named index denotes
- *  at most one connection, so its successive tests can be conjoined. */
+function predicate(node: FormSyntax): CaseTileConnectionPredicate | undefined {
+	if (node.kind === "group") return predicate(node.value);
+	if (node.kind === "number" && Number.isFinite(node.value))
+		return { kind: "position", position: node.value };
+	if (
+		node.kind === "negative" &&
+		node.value.kind === "number" &&
+		Number.isFinite(node.value.value)
+	)
+		return { kind: "position", position: -node.value.value || 0 };
+	return connectionTest(node);
+}
+
+/** Parse the connection step stored by HQ's Case List editor. */
 export function parseTileGroupSourceIdentifier(
 	value: unknown,
-): Pick<CaseTileGrouping, "identifier" | "key" | "test"> | undefined {
+):
+	| Pick<CaseTileGrouping, "identifier" | "key" | "test" | "predicates">
+	| undefined {
 	if (typeof value !== "string") return;
 	const read = sharedFormSyntax(value);
 	if (!read.ok || !read.node) return;
@@ -78,23 +93,27 @@ export function parseTileGroupSourceIdentifier(
 		key = attribute;
 		selection = selection.left;
 	}
-	const tests: CaseTileConnectionTest[] = [];
+	const predicates: CaseTileConnectionPredicate[] = [];
 	while (selection.kind === "filter") {
-		const test = connectionTest(selection.where);
-		if (test === undefined) return;
-		tests.unshift(test);
+		const step = predicate(selection.where);
+		if (step === undefined) return;
+		predicates.unshift(step);
 		selection = selection.base;
 	}
 	if (
 		selection.kind !== "name" ||
-		!caseTileGroupingIdentifierSchema.safeParse(selection.name).success
+		(selection.name !== "*" &&
+			!caseTileGroupingIdentifierSchema.safeParse(selection.name).success)
 	)
 		return;
+	const tests = predicates.filter((step) => step.kind !== "position");
 	return {
 		identifier: selection.name,
 		...(key && { key }),
-		...(tests.length > 0 && {
-			test: tests.length === 1 ? tests[0] : combineTests("all", tests),
-		}),
+		...(tests.length !== predicates.length
+			? { predicates }
+			: tests.length > 0 && {
+					test: tests.length === 1 ? tests[0] : combineTests("all", tests),
+				}),
 	};
 }
