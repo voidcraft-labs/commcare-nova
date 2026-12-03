@@ -58,7 +58,7 @@ function ownOperationOf(
 interface TargetTypeState {
 	readonly target: KnownTarget;
 	caseType: string;
-	/** Finite alternatives held by a direct reference to a create. */
+	/** Finite alternatives for an ID that an earlier block may have retyped. */
 	possibleTypes?: ReadonlySet<string>;
 	/** Type this identity has in the immutable pre-submission casedb snapshot.
 	 * Retypes advance `caseType` only; XForm target selectors must keep filtering
@@ -752,10 +752,11 @@ export function possibleFinalSessionCaseTypes(
 
 	for (const operation of targetedOperations(physical)) {
 		const results = resultsOf(operation);
+		const targetById = targetsCaseIdWithoutTypeAssertion(operation);
 		if (
 			operation.action === "create" ||
 			results.size === 0 ||
-			(results.size === 1 && results.has(operation.caseType))
+			(!targetById && results.size === 1 && results.has(operation.caseType))
 		) {
 			continue;
 		}
@@ -787,13 +788,15 @@ export function possibleFinalSessionCaseTypes(
 		if (retypeCondition?.kind === "match-none") continue;
 		if (retypeCondition !== undefined && retypeCondition.kind !== "match-all")
 			requiredFacts.add(`type-change:${operation.uuid}`);
+		if (operation.forEach !== undefined)
+			requiredFacts.add(`repeat-has-rows:${operation.forEach.repeat}`);
 		if (aliasFact !== undefined) requiredFacts.add(aliasFact);
 		if (neverExecutes) continue;
 
 		const next: SessionCaseTypeState[] = [];
 		for (const state of states) {
 			if (
-				state.caseType !== operation.caseType ||
+				(!targetById && state.caseType !== operation.caseType) ||
 				[...requiredFacts].some((fact) => state.falseFacts.has(fact))
 			) {
 				next.push(state);
@@ -863,7 +866,7 @@ export function analyzeCaseOperationTargetOrder(
 ): {
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
-	readonly allocatedTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
+	readonly directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
 	readonly expressionSnapshotTypes: ReadonlyMap<
 		Uuid,
 		CaseOperationExpressionSnapshotTypes
@@ -903,7 +906,7 @@ export function analyzeCaseOperationTargetOrder(
 		CaseOperationExpressionSnapshotTypes
 	>();
 
-	const allocatedTargetTypes = new Map<Uuid, ReadonlySet<string>>();
+	const directTargetTypes = new Map<Uuid, ReadonlySet<string>>();
 	const allocationGuards = new Map<Uuid, ReadonlySet<Uuid>>();
 	const assertType = (
 		operationUuid: Uuid,
@@ -928,11 +931,11 @@ export function analyzeCaseOperationTargetOrder(
 			}
 		}
 		const directAlternatives =
-			slot === "target" && target.kind === "op"
+			slot === "target" && (target.kind === "op" || target.kind === "session")
 				? known?.possibleTypes
 				: undefined;
 		if (directAlternatives !== undefined)
-			allocatedTargetTypes.set(operationUuid, directAlternatives);
+			directTargetTypes.set(operationUuid, directAlternatives);
 		if (
 			known !== undefined &&
 			expectedType !== known.caseType &&
@@ -950,7 +953,9 @@ export function analyzeCaseOperationTargetOrder(
 			const needed =
 				target.kind === "op"
 					? (allocationGuards.get(target.opUuid) ?? known.guardUuids)
-					: known.guardUuids;
+					: directAlternatives !== undefined
+						? []
+						: known.guardUuids;
 			for (const guardUuid of needed) requiredGuards.add(guardUuid);
 		}
 
@@ -1097,25 +1102,11 @@ export function analyzeCaseOperationTargetOrder(
 			);
 		} else if (operation.target.kind !== "new") {
 			if (changedType === undefined) continue;
-			if (
-				changedType !== operation.caseType &&
-				operation.forEach !== undefined &&
-				!targetsCaseIdWithoutTypeAssertion(operation) &&
-				!repeatedRetypeTargetsFreshCorrelatedCase(operation, createsByUuid)
-			) {
-				violations.push({
-					operationUuid: operation.uuid,
-					slot: "target",
-					expectedType: operation.caseType,
-					actualType: changedType,
-					kind: "repeat-alias",
-					retyped: true,
-				});
-			}
-			const previous =
-				operation.target.kind === "op"
-					? findTargetState(state, operation.target)
-					: undefined;
+			const direct =
+				operation.target.kind === "op" || operation.target.kind === "session";
+			const previous = direct
+				? findTargetState(state, operation.target)
+				: undefined;
 			const before =
 				previous?.possibleTypes ??
 				(previous?.caseType ? new Set([previous.caseType]) : undefined);
@@ -1123,20 +1114,41 @@ export function analyzeCaseOperationTargetOrder(
 				previous === undefined
 					? undefined
 					: possibleCaseOperationWriteTypes(operation, before);
-			const maybeSkipped =
-				operation.condition !== undefined &&
-				operation.condition.kind !== "match-all";
-			const alternatives = maybeSkipped
+			const mayKeepPriorType =
+				operation.forEach !== undefined ||
+				(operation.condition !== undefined &&
+					operation.condition.kind !== "match-all");
+			const alternatives = mayKeepPriorType
 				? before !== undefined && result !== undefined
 					? new Set([...before, ...result])
 					: undefined
 				: result;
+			if (
+				changedType !== operation.caseType &&
+				operation.forEach !== undefined &&
+				!targetsCaseIdWithoutTypeAssertion(operation) &&
+				!repeatedRetypeTargetsFreshCorrelatedCase(operation, createsByUuid)
+			) {
+				if (alternatives !== undefined)
+					directTargetTypes.set(operation.uuid, alternatives);
+				else
+					violations.push({
+						operationUuid: operation.uuid,
+						slot: "target",
+						expectedType: operation.caseType,
+						actualType: changedType,
+						kind: "repeat-alias",
+						retyped: true,
+					});
+			}
 			rememberTargetState(
 				state,
 				operation.target,
-				changedType,
+				alternatives?.size === 1 ? [...alternatives][0] : changedType,
 				outputGuards,
-				alternatives,
+				alternatives !== undefined && alternatives.size > 1
+					? alternatives
+					: undefined,
 			);
 			rememberTypeChangingTarget(
 				typeChangingTargets,
@@ -1188,7 +1200,7 @@ export function analyzeCaseOperationTargetOrder(
 			}
 		}
 	}
-	return { violations, guards, expressionSnapshotTypes, allocatedTargetTypes };
+	return { violations, guards, expressionSnapshotTypes, directTargetTypes };
 }
 
 /**

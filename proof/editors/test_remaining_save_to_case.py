@@ -416,11 +416,13 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         }
 
 
-@pytest.mark.parametrize(("repeated", "write_note"), [
-    (False, False), (True, False), (True, True),
-], ids=["one-write", "rows-share-the-selected-id", "rows-retype-and-save-to-the-selected-id"])
+@pytest.mark.parametrize(("repeated", "write_note", "only_first_row", "write_after_repeat"), [
+    (False, False, False, False), (True, False, False, False), (True, True, False, False),
+    (True, False, True, False), (True, True, True, False), (True, False, False, True),
+], ids=["one-write", "rows-share-the-selected-id", "rows-retype-and-save-to-the-selected-id",
+        "only-the-first-row-retypes", "all-rows-write-but-only-the-first-retypes", "write-after-optional-repeat"])
 def test_selected_case_keeps_a_later_rename_after_its_type_changes(
-    hq, core_runner, editor_driver, tmp_path, repeated, write_note,
+    hq, core_runner, editor_driver, tmp_path, repeated, write_note, only_first_row, write_after_repeat,
 ):
     from dataclasses import replace
 
@@ -440,9 +442,14 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
-        witness = "selected-repeat-write-retype" if write_note else (
-            "selected-repeat-retype-rename" if repeated else "selected-retype-rename"
-        )
+        witness = {
+            (False, False, False, False): "selected-retype-rename",
+            (True, False, False, False): "selected-repeat-retype-rename",
+            (True, True, False, False): "selected-repeat-write-retype",
+            (True, False, True, False): "selected-repeat-first-retype",
+            (True, True, True, False): "selected-repeat-write-conditional-retype",
+            (True, False, False, True): "selected-repeat-then-property",
+        }[repeated, write_note, only_first_row, write_after_repeat]
 
         def form_source(name):
             source = XFormBuilder(name)
@@ -468,10 +475,15 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
                 rows = repeated and block == "new_type"
                 parent = data.find("{*}changes") if rows else data
                 writes = f"<{leaf}/>"
+                if rows and only_first_row:
+                    expression += ' relevant="position(current()/../../../..) = 0"'
                 calculates = [(f"update/{leaf}", expression)]
                 if rows and write_note:
                     writes += "<source_note/>"
                     calculates.append(("update/source_note", 'calculate="current()/../../../../row_note"'))
+                if block == "rename" and write_after_repeat:
+                    writes += "<source_note/>"
+                    calculates.append(("update/source_note", 'calculate="/data/visit_name"'))
                 content, binds = _block(block, saved_type, f"<update>{writes}</update>", MENU_CASE,
                                         calculates, group="/data/changes" if rows else "/data")
                 data_xml = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'
@@ -497,7 +509,7 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             assert rename.get(f"{VELLUM}case_type") == "visit"
             return saved
 
-        def worker(stage):
+        def worker(stage, row_count=2):
             current = operations.held_app(state, app_id).get_form(form_id)
             assert current.unique_id == form_id and current.xmlns == xmlns
             built = compare.build(state, app_id, record)
@@ -506,7 +518,7 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
                 assert application["admitted"], application["problems"]
                 answers = {"/data/visit_name": "  Reviewed visit  "}
                 if repeated:
-                    answers["/data/row_count"] = "2"
+                    answers["/data/row_count"] = str(row_count)
                     answers["/data/changes/row_note"] = "Round completed"
                 run = _survey_run(core_runner, application["app"], current,
                                   answers, restore=etree.tostring(restore))
@@ -515,11 +527,12 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             submitted = etree.fromstring(payload)
             effects = [(etree.QName(wrapper).localname, wrapper.find(f"{CASE}case"))
                        for wrapper in submitted.xpath("//*[local-name()='new_type' or local-name()='rename']")]
-            assert [kind for kind, _ in effects] == ["new_type"] * (2 if repeated else 1) + ["rename"]
-            for kind, case in effects:
+            assert [kind for kind, _ in effects] == ["new_type"] * (row_count if repeated else 1) + ["rename"]
+            for index, (kind, case) in enumerate(effects):
                 assert case.get("case_id") == chosen_id
                 if kind == "new_type":
-                    assert case.findtext(f"{CASE}update/{CASE}case_type") == "visit"
+                    expected_type = None if only_first_row and index == 1 else "visit"
+                    assert case.findtext(f"{CASE}update/{CASE}case_type") == expected_type
                     if write_note:
                         assert case.findtext(f"{CASE}update/{CASE}source_note") == "Round completed"
                 else:
@@ -532,18 +545,24 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             server = after.touched[chosen_id].case
             device = etree.fromstring(form_step(run)["caseDb"].encode())
             [row] = device.xpath("case[@case_id=$key]", key=chosen_id)
-            assert server.type == row.get("case_type") == "visit"
+            expected_type = "case" if repeated and row_count == 0 else "visit"
+            assert server.type == row.get("case_type") == expected_type
             assert server.name == "  Reviewed visit  "
             assert row.findtext("{*}case_name") == "Reviewed visit"
             assert server.case_json["legacy_value"] == row.findtext("legacy_value") == "007"
             if write_note:
                 assert server.case_json["source_note"] == row.findtext("source_note") == "Round completed"
-            write_evidence(f"{witness}-{stage}", {
+            if write_after_repeat:
+                assert server.case_json["source_note"] == "  Reviewed visit  "
+                assert row.findtext("source_note") == "Reviewed visit"
+            write_evidence(f"{witness}-{stage}-{row_count}", {
                 "id": chosen_id, "type": server.type, "name": server.name, "legacy": server.case_json["legacy_value"],
             })
 
         open_and_save()
         worker("hq-source")
+        if write_after_repeat:
+            worker("hq-source-zero", row_count=0)
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             credential = operations.seed_api_user(state, "selected-rename@example.invalid", edit_locations=True)
             captured = retain.app_reads(author, app_id, credential)
@@ -572,3 +591,5 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
         assert result.status == 200 and result.response["success"], result
         assert edit in open_and_save().stored_source
         worker("nova-reopened")
+        if write_after_repeat:
+            worker("nova-reopened-zero", row_count=0)
