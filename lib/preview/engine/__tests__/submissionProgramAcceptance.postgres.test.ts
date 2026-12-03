@@ -438,6 +438,15 @@ describe("engine → builder → executor acceptance", () => {
 			index: "child_ref",
 			shared: true,
 		},
+		{
+			fixture: "-external-id-required",
+			episodeSlot: "case_id_new_episode_1",
+			contactSlot: "case_id_new_contact_2",
+			contactType: "contact",
+			index: "parent",
+			shared: false,
+			externalId: true,
+		},
 	])(
 		"uses the retained registration's allocated extension ID in signed Preview ($fixture)",
 		async ({
@@ -447,6 +456,7 @@ describe("engine → builder → executor acceptance", () => {
 			contactType,
 			index,
 			shared,
+			externalId,
 		}) => {
 			const source = JSON.parse(
 				readFileSync(
@@ -557,8 +567,17 @@ describe("engine → builder → executor acceptance", () => {
 				complete: true,
 			});
 			engine.setValue("/data/patient_name", "New patient");
-			engine.setValue("/data/episode_name", "  First Visit  ");
 			engine.setValue("/data/contact_name", "Family contact");
+			if (externalId) {
+				expect(question.required).toMatchObject({ kind: "neq" });
+				expect(engine.validateAll()).toBe(false);
+				engine.setValue("/data/patient_name", "Skip");
+				engine.setValue("/data/episode_name", "  ");
+				expect(engine.validateAll()).toBe(false);
+				engine.setValue("/data/patient_name", "New patient");
+			}
+			engine.setValue("/data/episode_name", "  First Visit  ");
+			if (externalId) expect(engine.validateAll()).toBe(true);
 			const mutation = engine.computeSubmissionMutation({
 				entryKey: ENTRY_KEY,
 			});
@@ -587,6 +606,12 @@ describe("engine → builder → executor acceptance", () => {
 			await store.applySubmission(args);
 			const after = await restore();
 			expect(after.rows).toHaveLength(shared ? 3 : 4);
+			if (externalId)
+				expect(
+					after.rows.find((row) => row.case_id === patientId),
+				).toMatchObject({
+					external_id: "First Visit",
+				});
 			for (const [caseId, type, name] of [
 				[patientId, "patient", "New patient"],
 				...(shared ? [] : [[episodeId, "episode", "First Visit"]]),

@@ -888,6 +888,13 @@ save resets it to a child relationship and changes the export columns it
 generates for the inactive slot. The separately authored active Save to Case
 extension keeps its relationship through both editors.
 
+A question can keep a case validation after an HQ builder moves the write to
+another question. For example, a former case-name question may become an
+external ID and still reject an answer made up of spaces. Nova keeps a check
+that the current case write does not supply as ordinary question validation.
+When the current write derives the same check, the reader holds it through
+the write. An independently authored Required condition stays on its question.
+
 Separate Save to Case blocks can use the same HQ key namespace. They address
 the same case when their answers yield the same key, including across forms.
 Publishing back to the source app uses its exact namespace. Preview keeps a
