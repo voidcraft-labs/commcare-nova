@@ -107,7 +107,14 @@ export function retargetCaseOperationLink(
 	precedingOperations: readonly CaseOperation[],
 	initialSessionCaseType: string | undefined,
 ): CaseOperationLink {
-	if (link.keepTargetId && target?.kind === "expression") return { ...link, target };
+	if (
+		link.keepTargetId &&
+		(target?.kind === "expression" ||
+			(target?.kind === "op" &&
+				link.target?.kind === "op" &&
+				target.opUuid === link.target.opUuid))
+	)
+		return { ...link, target };
 	const { keepTargetId: _savedId, ...next } = link;
 	if (target === null) return { ...next, target };
 
