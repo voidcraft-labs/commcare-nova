@@ -133,6 +133,7 @@ export function caseOperationDependencyUuids(
 		operation.name,
 		operation.owner,
 		operation.rename,
+		operation.renameCondition,
 		operation.closeCondition,
 		operation.ownerCondition,
 		operation.ownerAfterCreate?.value,

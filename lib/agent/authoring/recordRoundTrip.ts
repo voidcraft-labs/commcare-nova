@@ -97,6 +97,8 @@ function formReadSite(
 			return site([...at, "ownerAfterCreate", "condition"]);
 		case "case_operation_rename":
 			return site([...at, "rename"]);
+		case "case_operation_rename_condition":
+			return site([...at, "renameCondition"]);
 		case "case_operation_write_value":
 		case "case_operation_write_condition": {
 			if (!("property" in member)) return undefined;

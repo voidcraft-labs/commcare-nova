@@ -154,6 +154,7 @@ export function referencedFieldUuids(
 	expression(operation.retypeCondition);
 	expression(operation.closeCondition);
 	expression(operation.rename);
+	expression(operation.renameCondition);
 	for (const write of operation.writes ?? []) {
 		expression(write.value);
 		expression(write.condition);

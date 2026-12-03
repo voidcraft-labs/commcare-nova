@@ -369,6 +369,14 @@ export function applyFormMutation(
 							delete prospective.retypeExpression;
 							delete prospective.retypeCondition;
 						}
+						if (
+							(prospective.action !== "update" &&
+								prospective.action !== "create") ||
+							(Object.hasOwn(patch, "rename") &&
+								!Object.hasOwn(patch, "renameCondition") &&
+								(patch.rename === null || patch.rename === undefined))
+						)
+							delete prospective.renameCondition;
 						// Saving a name or owner only when changed means nothing once
 						// the patch stops saving that name or owner. A flag the patch
 						// itself sets stays for the gate to judge.

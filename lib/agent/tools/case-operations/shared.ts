@@ -412,6 +412,12 @@ const createOperationInputSchema = z
 			.optional()
 			.describe("Repeat field UUID; omit to run once per submission"),
 		name: valueSchema,
+		rename: valueSchema.optional(),
+		renameCondition: conditionSchema
+			.optional()
+			.describe(
+				"When the new name is saved after creation. Other changes still run.",
+			),
 		owner: valueSchema.optional(),
 		ownerCondition: conditionSchema
 			.optional()
@@ -421,11 +427,11 @@ const createOperationInputSchema = z
 		ownerAfterCreate: z
 			.strictObject({
 				value: valueSchema,
-				condition: conditionSchema,
+				condition: conditionSchema.optional(),
 			})
 			.optional()
 			.describe(
-				"An optional owner change when this condition holds, after a fresh case has been created with its initial owner.",
+				"Change the owner after a fresh case has been created with its initial owner. An optional condition controls the second assignment.",
 			),
 		ownerOnlyIfChanged: ownerOnlyIfChangedInputSchema,
 		writes: z.array(writeInputSchema).optional(),
@@ -474,6 +480,9 @@ const updateOperationInputSchema = z
 			),
 		ownerOnlyIfChanged: ownerOnlyIfChangedInputSchema,
 		rename: valueSchema.optional(),
+		renameCondition: conditionSchema
+			.optional()
+			.describe("When the new name is saved. Other changes still run."),
 		renameOnlyIfChanged: renameOnlyIfChangedInputSchema,
 		writes: z
 			.array(
@@ -641,6 +650,10 @@ export function resolveCaseOperationInput(
 				...(input.closeAfter === true && { closeAfter: true }),
 				target: input.target,
 				name: input.name,
+				...(input.rename !== undefined && { rename: input.rename }),
+				...(input.renameCondition !== undefined && {
+					renameCondition: input.renameCondition,
+				}),
 				...(input.owner !== undefined && { owner: input.owner }),
 				...(input.ownerCondition !== undefined && {
 					ownerCondition: input.ownerCondition,
@@ -667,6 +680,9 @@ export function resolveCaseOperationInput(
 					ownerOnlyIfChanged: input.ownerOnlyIfChanged,
 				}),
 				...(input.rename !== undefined && { rename: input.rename }),
+				...(input.renameCondition !== undefined && {
+					renameCondition: input.renameCondition,
+				}),
 				...(input.renameOnlyIfChanged !== undefined && {
 					renameOnlyIfChanged: input.renameOnlyIfChanged,
 				}),

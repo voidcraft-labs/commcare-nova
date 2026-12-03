@@ -2787,6 +2787,7 @@ export class PostgresCaseStore implements CaseStore {
 			caseId?: string;
 			ownerId?: string;
 			allowEmptyName?: true;
+			keepNameText?: true;
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			caseIdTaken?: () => never;
@@ -2825,11 +2826,13 @@ export class PostgresCaseStore implements CaseStore {
 			...args.row,
 			index_history_complete: args.origin !== "existing-record",
 			cleared_index_identifiers: [],
-			case_name: normalizedCaseScalar(
-				"case_name",
-				args.row.case_name,
-				args.allowEmptyName ? "allow" : "reject",
-			),
+			case_name: args.keepNameText
+				? args.row.case_name
+				: normalizedCaseScalar(
+						"case_name",
+						args.row.case_name,
+						args.allowEmptyName ? "allow" : "reject",
+					),
 			...(args.row.external_id === null || args.row.external_id === undefined
 				? { external_id: null }
 				: {
@@ -3332,6 +3335,7 @@ export class PostgresCaseStore implements CaseStore {
 					...(a.caseId === undefined ? {} : { caseId: a.caseId }),
 					...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
 					...(a.allowEmptyName && { allowEmptyName: true as const }),
+					...(a.keepNameText && { keepNameText: true as const }),
 					...(a.neutralTextProperties !== undefined && {
 						neutralTextProperties: a.neutralTextProperties,
 					}),
