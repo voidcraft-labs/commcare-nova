@@ -416,12 +416,14 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         }
 
 
+@pytest.mark.parametrize("repeated", [False, True], ids=["one-write", "rows-share-the-selected-id"])
 def test_selected_case_keeps_a_later_rename_after_its_type_changes(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, repeated,
 ):
     from dataclasses import replace
 
     from corehq import privileges
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.editors import vellum
     from proof.editors.conftest import write_evidence
@@ -429,7 +431,6 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import retain
-    from proof.matrix.bases.hq_case_management import _source
     from proof.matrix.bases.new_app import BASE as CASE_LIST
     from proof.matrix.variants.questions import MENU_CASE, _block
 
@@ -437,8 +438,18 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
-        ops.upload_form_source(author, app_id, 0, 1, _source(("visit_name", "Visit name", "string")),
-                               "write-visit-name")
+        witness = "selected-repeat-retype-rename" if repeated else "selected-retype-rename"
+
+        def form_source(name):
+            source = XFormBuilder(name)
+            source.new_question("visit_name", "Visit name", "string")
+            if repeated:
+                source.new_question("row_count", "How many rounds?", "int")
+                repeat = source.new_group("changes", "Rounds", "repeatGroup", repeat_count="/data/row_count")
+                repeat.new_question("row_note", "Round note", "string")
+            return source.tostring(xml_declaration=True).decode("utf-8")
+
+        ops.upload_form_source(author, app_id, 0, 1, form_source, "write-visit-name")
 
         def add_case_changes(source, _form):
             [model] = source.xpath("//*[local-name()='model']")
@@ -450,10 +461,12 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
                 ("new_type", "case", "case_type", "calculate=\"'visit'\""),
                 ("rename", "visit", "case_name", 'calculate="/data/visit_name"'),
             ):
+                rows = repeated and block == "new_type"
+                parent = data.find("{*}changes") if rows else data
                 content, binds = _block(block, saved_type, f"<update><{leaf}/></update>", MENU_CASE,
-                                        [(f"update/{leaf}", expression)], group="/data")
+                                        [(f"update/{leaf}", expression)], group="/data/changes" if rows else "/data")
                 data_xml = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'
-                data.extend(etree.fromstring(data_xml.encode())[:])
+                parent.extend(etree.fromstring(data_xml.encode())[:])
                 bind_xml = f'<nodes xmlns="{etree.QName(model).namespace}">{binds}</nodes>'
                 model.extend(etree.fromstring(bind_xml.encode())[:])
 
@@ -482,17 +495,24 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             assert not built.errors, built.errors
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
                 assert application["admitted"], application["problems"]
+                answers = {"/data/visit_name": "  Reviewed visit  "}
+                if repeated:
+                    answers["/data/row_count"] = "2"
+                    answers["/data/changes/row_note"] = "Round completed"
                 run = _survey_run(core_runner, application["app"], current,
-                                  {"/data/visit_name": "  Reviewed visit  "}, restore=etree.tostring(restore))
+                                  answers, restore=etree.tostring(restore))
             assert run["end"] == "submitted", run
             payload, _ = unmarked_submission(run)
             submitted = etree.fromstring(payload)
-            for block_name, leaf, value in (("new_type", "case_type", "visit"), ("rename", "case_name", "  Reviewed visit  ")):
-                [block] = submitted.xpath("//*[local-name()=$name]", name=block_name)
-                case = block.find(f"{CASE}case")
+            effects = [(etree.QName(wrapper).localname, wrapper.find(f"{CASE}case"))
+                       for wrapper in submitted.xpath("//*[local-name()='new_type' or local-name()='rename']")]
+            assert [kind for kind, _ in effects] == ["new_type"] * (2 if repeated else 1) + ["rename"]
+            for kind, case in effects:
                 assert case.get("case_id") == chosen_id
-                assert case.findtext(f"{CASE}update/{CASE}{leaf}") == value
-                if block_name == "rename":
+                if kind == "new_type":
+                    assert case.findtext(f"{CASE}update/{CASE}case_type") == "visit"
+                else:
+                    assert case.findtext(f"{CASE}update/{CASE}case_name") == "  Reviewed visit  "
                     assert case.find(f"{CASE}update/{CASE}case_type") is None
             before = operations.process_case_blocks(state, _submission(initial))
             assert before.refusal is None
@@ -505,7 +525,7 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             assert server.name == "  Reviewed visit  "
             assert row.findtext("{*}case_name") == "Reviewed visit"
             assert server.case_json["legacy_value"] == row.findtext("legacy_value") == "007"
-            write_evidence(f"selected-retype-rename-{stage}", {
+            write_evidence(f"{witness}-{stage}", {
                 "id": chosen_id, "type": server.type, "name": server.name, "legacy": server.case_json["legacy_value"],
             })
 
@@ -516,9 +536,9 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             captured = retain.app_reads(author, app_id, credential)
             project, media = retain.project_data_reads(author, app_id, credential)
         source = retain.reading_input(captured, project, media, CASE_LIST, claims="full")
-        write_evidence("selected-retype-rename-reader-source", source)
+        write_evidence(f"{witness}-reader-source", source)
         [reading] = retain.run_bundle([{
-            "id": "selected-retype-rename", "mode": "first-read", "input": source,
+            "id": witness, "mode": "first-read", "input": source,
             "holds": [{"key": "app", "pointer": "", "value": None}],
         }])
         assert reading["kind"] == "read", reading
@@ -526,7 +546,7 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
                    if question["id"] == "visit_name"]
         edit = "Name this visit"
         [edited] = retain.run_bundle([{
-            "id": "selected-retype-rename-edit", "mode": "first-read", "input": source,
+            "id": f"{witness}-edit", "mode": "first-read", "input": source,
             "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
                 "kind": "updateField", "uuid": field, "targetKind": "text",
                 "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},

@@ -1100,6 +1100,7 @@ export function analyzeCaseOperationTargetOrder(
 			if (
 				changedType !== operation.caseType &&
 				operation.forEach !== undefined &&
+				!targetsCaseIdWithoutTypeAssertion(operation) &&
 				!repeatedRetypeTargetsFreshCorrelatedCase(operation, createsByUuid)
 			) {
 				violations.push({
