@@ -484,7 +484,10 @@ function RelationshipMenu({
 	const questions = open
 		? fields.filter(
 				(field) =>
-					field.dataType === "text" || field.dataType === "single_select",
+					field.dataType === "text" ||
+					field.dataType === "single_select" ||
+					field.dataType === "multi_select" ||
+					field.dataType === undefined,
 			)
 		: [];
 	const choices = [

@@ -275,10 +275,12 @@ def test_installed_android_submits_advanced_unicode_index(hq, evidence):
     ("select1", "mixed", "child", "row-answer"),
     ("select1", "extension", "child", "explicit-owner"),
     ("select1", "child", None, "shared"),
+    ("hidden", "extension", "child", "plain"),
+    ("select", "child", None, "plain"),
 ], ids=["text-child", "text-extension", "select1-child", "select1-extension",
         "second-fixed-link", "second-dynamic-link", "conditional-on", "conditional-off",
         "create-and-close", "two-rows-one-answer", "editor-clears-repeat-answer",
-        "explicit-owner", "case-sharing"])
+        "explicit-owner", "case-sharing", "calculated-hidden", "single-checked-choice"])
 def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
     hq, formplayer_runner, editor_driver, evidence, source_kind, answer, other_link, mode,
 ):
@@ -312,8 +314,10 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         xform.new_question("notes", "Notes", "string")
         if source_kind == "text":
             xform.new_question("connection", "Connection", "string", required="true()")
+        elif source_kind == "hidden":
+            xform.new_question("connection", None, None, calculate=f"'{answer}'")
         elif not row_answer:
-            xform.new_question("connection", "Connection", "select1", required="true()",
+            xform.new_question("connection", "Connection", source_kind, required="true()",
                                choices=choices)
         if other_link == "question":
             xform.new_question("secondary", "Secondary connection", "select1", required="true()",
@@ -416,9 +420,11 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                             form = web.form_request("new-repeat", session, ix=button["ix"])
                         form["session_id"] = session
                     questions = {question["caption"]: question for question in _questions(form["tree"])}
-                    connection = questions["Connection"]
-                    submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
-                    entered = {connection["ix"]: submitted}
+                    entered = {}
+                    if source_kind != "hidden":
+                        connection = questions["Connection"]
+                        submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
+                        entered[connection["ix"]] = submitted
                     expected_relations = {}
                     if in_repeat:
                         rows = [question for question in _questions(form["tree"]) if question["caption"] == "Row detail"]

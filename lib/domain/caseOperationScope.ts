@@ -69,6 +69,16 @@ export function formFieldCanKeyCreate(field: {
 	return field.dataType === "text" || field.dataType === "single_select";
 }
 
+/** These answers can submit `child` or `extension` as their text. */
+export function formFieldCanSetCaseRelationship(kind: string | undefined) {
+	return (
+		kind === "text" ||
+		kind === "single_select" ||
+		kind === "multi_select" ||
+		kind === "hidden"
+	);
+}
+
 /** An outer answer supplies the same key to each row of this repeat within
  * its own enclosing row. A sibling repeat has no such binding. */
 export function formFieldSharesCreateKey(

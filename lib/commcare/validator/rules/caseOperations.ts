@@ -56,6 +56,7 @@ import {
 	type Form,
 	fixedCaseTypeOf,
 	formFieldCanKeyCreate,
+	formFieldCanSetCaseRelationship,
 	formFieldCorrelatesWithCreate,
 	formFieldSharesCreateKey,
 	hasUpdateOnlyCaseFacets,
@@ -1186,7 +1187,7 @@ function validateLinks(
 					(open) => open.operationUuid === operation.uuid,
 				) &&
 				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
-				(field?.kind === "text" || field?.kind === "single_select") &&
+				formFieldCanSetCaseRelationship(field?.kind) &&
 				scope !== undefined &&
 				scope.repeat === undefined;
 			if (!allowed)
@@ -1195,7 +1196,7 @@ function validateLinks(
 						ctx,
 						operation,
 						"CASE_OPERATION_LINK_INVALID",
-						"Choose a Text or Single choice question outside a repeat to set the relationship for this case change. CommCare HQ clears a relationship question inside a repeat when you save Case Management.",
+						"Choose a question outside repeats that can submit child or extension. CommCare HQ clears relationship questions inside repeats when you save Case Management.",
 						{
 							reason: "relationship-question" satisfies LinkInvalidReason,
 							linkIdentifier: link.identifier,

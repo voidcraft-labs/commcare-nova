@@ -3374,7 +3374,9 @@ async function resolveOperationProgram(
 		for (const [linkIndex, link] of (operation.links ?? []).entries()) {
 			let relationship = link.relationship;
 			if (link.relationshipQuestion !== undefined) {
-				const answer = instance.formFields.get(link.relationshipQuestion);
+				const answer = evaluatedText(
+					instance.formFields.get(link.relationshipQuestion),
+				);
 				if (answer !== "child" && answer !== "extension")
 					throw new SubmissionRejectedError({
 						kind: "expression",

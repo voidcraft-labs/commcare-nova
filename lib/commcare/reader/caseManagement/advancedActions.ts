@@ -23,6 +23,7 @@ import {
 	type FormCaseSelection,
 	type FormSelectionSource,
 	type FormType,
+	formFieldCanSetCaseRelationship,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	ownCaseOperationId,
@@ -2779,7 +2780,8 @@ function readOrdinaryAdvancedActions(
 					const sourceInScope =
 						field === undefined || repeatOfField(field) === undefined;
 					if (
-						(field?.kind === "text" || field?.kind === "single_select") &&
+						field !== undefined &&
+						formFieldCanSetCaseRelationship(field.kind) &&
 						!field.standIn &&
 						sourceInScope &&
 						!namesOpen &&

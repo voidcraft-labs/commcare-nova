@@ -295,7 +295,7 @@ const linkInputSchema = z.strictObject({
 	relationshipQuestion: uuidSchema
 		.optional()
 		.describe(
-			"For an eligible Advanced create, use an answer from a Text or Single choice question outside repeats. The value is child or extension. Use child in the relationship field when this question decides the relationship.",
+			"For an eligible Advanced create, a Text, Single choice, Multiple choice or Hidden value outside repeats can decide the link relationship. The value sent must be child or extension. Use child in the relationship field when a question decides it.",
 		),
 });
 
