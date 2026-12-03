@@ -70,6 +70,7 @@ from proof.checks.manifest_value_classes import (
     _basic_multi_select_maximum,
     _guarded_lookup_count,
     lookup_with_affixed_result_key,
+    lookup_with_computed_result_key,
     keyed_repeat_beside_root_close,
     link_carries_first_menu_case,
     bounded_flat_close_maximum,
@@ -532,6 +533,9 @@ AUTOMATIC_MULTI = "menus-and-case-lists/detail-auto-select-multi-select"
 LOCATION_WRITE = "forms-and-case-writes/update-keys-location-id-hq-user-id"
 LOCATION_UPDATE_KEY = "schema:UpdateCaseAction.update"
 PASSIVE_LABEL_WRITE = "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label"
+EARLIER_OR_OPEN_PASSIVE_LABEL = "forms-and-case-writes/a-root-passive-label-on-an-earlier-load-or-an-open-action"
+GROUPED_PASSIVE_LABEL = "forms-and-case-writes/a-passive-label-in-a-group-on-an-advanced-case-action"
+REPEATED_PASSIVE_LABEL = "forms-and-case-writes/a-passive-label-in-an-advanced-case-opening-repeat"
 OTHER_ADVANCED_LABEL = "forms-and-case-writes/an-advanced-load-s-update-or-preload-or-an-open-action-s-name-or"
 LABEL_WRITE_PATH = "schema:ConditionalCaseUpdate.question_path"
 HYPHEN_TAG = "forms-and-case-writes/case-tag-holding-a-hyphen"
@@ -875,6 +879,57 @@ def _automatic_multiple_case_selection(use):
             and pair.get("short") is at.owner and at.owner.get("multi_select") is True and at.value is True)
 
 
+def _advanced_earlier_or_open_passive_label(use, *, grouped=False, repeated=False):
+    at = use.at
+    if not isinstance(at, manifest_usage.JsonAt):
+        return False
+    form = at.nearest("AdvancedForm")
+    if form is None:
+        return False
+    load, opened = at.nearest("LoadUpdateAction"), at.nearest("AdvancedOpenCaseAction")
+    actions = form.get("actions") or {}
+    loads = actions.get("load_update_cases") or ()
+    chosen = [row for row in loads if isinstance(row, dict) and not row.get("auto_select")]
+    if load is not None:
+        if (not chosen or (not grouped and chosen[-1] is load) or load.get("auto_select")
+                or load.get("case_type") in (None, "", "commcare-user")):
+            return False
+    elif opened is None:
+        return False
+    if use.key == "schema:AdvancedOpenCaseAction.name_update":
+        path = at.value.get("question_path") if isinstance(at.value, dict) else None
+    else:
+        owner = load if load is not None else opened
+        prop = next((key for key, value in (owner.get("case_properties") or {}).items() if value is at.owner), None)
+        if (prop is None or "/" in prop or prop in HQ_CASE_RESERVED_WORDS
+                or prop in {"name", "owner_id", "case_name", "external_id", "location_id", "hq_user_id"}
+                or at.owner.get("update_mode") != "always"):
+            return False
+        path = at.value
+    form_source = at.app.xform(form)
+    if not isinstance(path, str) or form_source is None:
+        return False
+    source = form_source.node(path)
+    controls = form_source.controls.get(path, ())
+    if source is None or isinstance(source, tuple) or len(controls) != 1:
+        return False
+    (control,) = controls
+    submits_at_root = source.getparent() is form_source.data_root and control.getparent().tag.endswith("}body")
+    repeat = next((ancestor for ancestor in control.iterancestors() if ancestor.tag.endswith("}repeat")), None)
+    if repeated:
+        context = (opened or {}).get("repeat_context")
+        path = repeat.get("nodeset") if repeat is not None else None
+        if not context or not path or form_source.node(path) is not form_source.node(context):
+            return False
+    elif repeat is not None or grouped == submits_at_root:
+        return False
+    return (control.tag.endswith("}trigger")
+            and control.get("appearance") in {"minimal", "selectable"}
+            and not (source.text or "").strip()
+            and not any(element.tag.endswith("}setvalue") and element.get("ref") == path
+                        for element in form_source.model.iter()))
+
+
 def _advanced_own_label_write(use):
     """Judge the direct root trigger on the form's own ordinary chosen case."""
     at = use.at
@@ -920,34 +975,14 @@ def _advanced_own_label_write(use):
     if ((load.get("close_condition") or {}).get("type") in {"if", "always"}
             and control.get("appearance") not in {"minimal", "selectable"}):
         return OTHER_ADVANCED_LABEL
-    preloads = [
-        (row, prop)
+    is_preloaded = any(
+        source is form_source.node(path)
         for row in loads
         if isinstance(row, dict) and isinstance(row.get("preload"), dict)
-        for path, prop in row["preload"].items()
-        if source is form_source.node(path)
-    ]
-    if preloads:
-        initial_load, _ = preloads[0]
-        from_earlier_choice = (
-            len(loads) == len(choices) == 2
-            and choices[0] is initial_load
-            and choices[1] is load
-            and initial_load.get("case_type") not in (None, "", "commcare-user")
-        )
-        selected_sources = (
-            len(preloads) == 1 and (initial_load is load or from_earlier_choice)
-            or len(preloads) == 2 and from_earlier_choice and preloads[1][0] is load
-        )
-        ordinary_properties = all(
-            isinstance(prop, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", prop)
-            and prop not in HQ_CASE_RESERVED_WORDS
-            and prop not in {"name", "owner_id", "case_name", "external_id", "location_id", "hq_user_id"}
-            for _, prop in preloads
-        )
-        if (not selected_sources or not ordinary_properties
-                or control.get("appearance") not in {"minimal", "selectable"}):
-            return OTHER_ADVANCED_LABEL
+        for path in row["preload"]
+    )
+    if is_preloaded and control.get("appearance") not in {"minimal", "selectable"}:
+        return OTHER_ADVANCED_LABEL
     kept = {None, "", "minimal", "selectable", "floating-good", "floating-caution", "floating-bad"}
     return PASSIVE_LABEL_WRITE if control.get("appearance") in kept else OTHER_ADVANCED_LABEL
 
@@ -978,7 +1013,7 @@ def _forms_variant_uses(found, held, entries):
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
-        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, GROUPED_PASSIVE_LABEL, REPEATED_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
     }.intersection(entries)
     if not wanted:
         return
@@ -989,6 +1024,18 @@ def _forms_variant_uses(found, held, entries):
         if (UNICODE_PRIMARY_ROOT in wanted and use.key == "xform:model/instance/*"
                 and _unicode_primary_root(use, held)):
             yield Decided(use, manifest_usage.HELD, (by_id[UNICODE_PRIMARY_ROOT],))
+        if (EARLIER_OR_OPEN_PASSIVE_LABEL in wanted
+                and use.key in (LABEL_WRITE_PATH, "schema:AdvancedOpenCaseAction.name_update")
+                and _advanced_earlier_or_open_passive_label(use)):
+            yield Decided(use, manifest_usage.HELD, (by_id[EARLIER_OR_OPEN_PASSIVE_LABEL],))
+        if (GROUPED_PASSIVE_LABEL in wanted
+                and use.key in (LABEL_WRITE_PATH, "schema:AdvancedOpenCaseAction.name_update")
+                and _advanced_earlier_or_open_passive_label(use, grouped=True)):
+            yield Decided(use, manifest_usage.HELD, (by_id[GROUPED_PASSIVE_LABEL],))
+        if (REPEATED_PASSIVE_LABEL in wanted
+                and use.key in (LABEL_WRITE_PATH, "schema:AdvancedOpenCaseAction.name_update")
+                and _advanced_earlier_or_open_passive_label(use, repeated=True)):
+            yield Decided(use, manifest_usage.HELD, (by_id[REPEATED_PASSIVE_LABEL],))
         if wanted.intersection((PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL)) and use.key == LABEL_WRITE_PATH:
             if (entry := _advanced_own_label_write(use)) in wanted:
                 status = manifest_usage.HELD if entry == PASSIVE_LABEL_WRITE else manifest_usage.HELD_NEW
@@ -1113,6 +1160,7 @@ DIRECT_HOST_TEXT_FILTER = "menus-and-case-lists/detail-filter-matching-the-direc
 TILE_GROUP_CONNECTION_ATTRIBUTE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
 FLAT_CLOSE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-close"
 AFFIXED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-affixed-result-key"
+COMPUTED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-row-result-expression"
 FLAT_FOLLOWUP_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-followup"
 OTHER_101_MAXIMUM = "menus-and-case-lists/detail-max-select-value-101-outside-flat-close"
 OTHER_LARGE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-above-100"
@@ -1141,9 +1189,17 @@ def _empty_search_check_messages(found, held):
         ):
             continue
         test = tree(use.at.value)
-        answer = changes.lowercase_search_answer(test)
-        name = answer[1] if answer is not None else changes.quote_guard_answer(test)
-        if name is not None and name == prompt.get("name"):
+        regex_answer = changes.regex_search_answer(test)
+        search = use.at.nearest("CaseSearch")
+        declared_fields = {
+            field.get("name") for field in (search.get("properties") or [])
+            if isinstance(field, dict) and not field.get("is_group")
+        } if search is not None else {prompt.get("name")}
+        guarded_answer = changes.quote_guard_answer(test)
+        checks_known_answer = (
+            regex_answer is not None and regex_answer[1] in declared_fields
+        ) or (guarded_answer is not None and guarded_answer == prompt.get("name"))
+        if checks_known_answer:
             yield Decided(
                 manifest_usage.Use("schema:Assertion.text", use.artifact, use.where.removesuffix("/test") + "/text"),
                 manifest_usage.HELD,
@@ -1193,6 +1249,16 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 Decided(use, manifest_usage.HELD, (entry,))
                 for use in found.uses
                 if use.key == "schema:Detail.lookup_field_template" and lookup_with_affixed_result_key(use, held)
+            )
+
+        if COMPUTED_LOOKUP_RESULT_KEY in entries:
+            entry = _entries_by_id(held)[COMPUTED_LOOKUP_RESULT_KEY]
+            decided.extend(
+                Decided(use, manifest_usage.HELD, (entry,))
+                for use in found.uses
+                if use.key in ("schema:Detail.lookup_field_template", "schema:Detail.lookup_field_header",
+                               "schema:Detail.lookup_display_results")
+                and lookup_with_computed_result_key(use, held)
             )
 
         if TILE_GROUP_CONNECTION_ATTRIBUTE in entries:

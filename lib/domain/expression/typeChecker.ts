@@ -56,6 +56,7 @@ import {
 	choiceRowsAlwaysEmpty,
 	type ExpressionContext,
 	type FormExpressionFacts,
+	projectedNodeKind,
 	pushRowScope,
 	type RecordQueryContext,
 	type RecordQueryRowScope,
@@ -169,7 +170,8 @@ export type ScalarHeld = Exclude<Held, object | "sequence">;
 /** Why a node-set holds several values by the app's shape. */
 export type StructuralSource =
 	| { readonly reason: "repeat"; readonly repeat: Uuid }
-	| { readonly reason: "selected-cases"; readonly module: Uuid };
+	| { readonly reason: "selected-cases"; readonly module: Uuid }
+	| { readonly reason: "lookup-counts" };
 export interface NodeType {
 	readonly data: ExpressionType;
 	readonly held: Held;
@@ -699,7 +701,9 @@ function manyValuesError(
 		message:
 			source.reason === "repeat"
 				? `This reads an answer from every entry of the repeat "${repeat ?? "repeat"}" where it needs one value. You can count or join the entries, or read just one of them.`
-				: "This reads every case chosen in its menu where it needs one value. You can count or join them.",
+				: source.reason === "lookup-counts"
+					? "This reads every lookup count where it needs one value. You can count the results or choose a position."
+					: "This reads every case chosen in its menu where it needs one value. You can count or join them.",
 	};
 }
 /** Apply the consumption rule to a node's recorded children: refuse a
@@ -1332,10 +1336,19 @@ function admission(
 		if (ctx.caseListLookupCountSource !== expression.module)
 			return refusal(
 				"arm-unavailable",
-				"This form needs to open directly from one case list with a companion lookup before it can read the lookup count.",
+				"This form needs one case list that can supply the companion lookup count each time it opens.",
 				"case-list-lookup-count-source",
 			);
 	}
+	if (
+		expression.kind === "case-list-lookup-counts" &&
+		!profile.caseListSearchText
+	)
+		return refusal(
+			"arm-unavailable",
+			"You can read the companion lookup counts in a form question.",
+			"case-list-lookup-count-slot",
+		);
 	if (expression.kind === "case-list-search-text") {
 		const refused = caseListSearchTextAdmission(ctx);
 		if (refused !== undefined) return refused;
@@ -3288,12 +3301,16 @@ function inferNode(
 				!("profile" in ctx) ||
 				ctx.ruleSet !== "form" ||
 				(!isQueriedChoiceSlot(ctx.slot.slot) &&
-					expression.of.kind !== "selected-cases")
+					expression.of.kind !== "selected-cases" &&
+					!["lookup-count", "lookup-value"].includes(
+						projectedNodeKind(expression.of),
+					))
 			) {
 				errors.push({
 					path: [],
 					code: "arm-unavailable",
-					message: "This row filter belongs to a choice query in a form.",
+					message:
+						"This filter needs a choice query or a companion lookup result.",
 				});
 				return undefined;
 			}
@@ -3495,6 +3512,14 @@ function inferNode(
 			return scalar("text");
 		case "case-list-lookup-count":
 			return scalar("int");
+		case "case-list-lookup-counts": {
+			const data = expression.includesOpeningValue ? "text" : "int";
+			return expression.position === undefined
+				? severalNodes(nodes(data, "string", "many"), {
+						reason: "lookup-counts",
+					})
+				: nodes(data, "string", "one");
+		}
 		case "value-list":
 			for (const [index, item] of expression.items.entries())
 				read(item, ["items", index]);
@@ -3914,9 +3939,10 @@ function inferTerm(
 		}
 		case "input": {
 			if (
-				term.relativeToAnswer &&
+				(term.relativeToAnswer || term.originalSearchContext) &&
 				!("bindings" in ctx) &&
-				(term.supplier !== undefined ||
+				((term.relativeToAnswer && term.originalSearchContext) ||
+					term.supplier !== undefined ||
 					ctx.slot.entity !== "module" ||
 					ctx.slot.slot !== "search_input_validation_rule" ||
 					ctx.slot.member.searchInputUuid !== term.searchInputUuid ||
@@ -4210,7 +4236,7 @@ function inferTerm(
 				(ctx.projectedNode ||
 					(ctx.slot.slot !== "choice_rows" &&
 						isQueriedChoiceSlot(ctx.slot.slot)))
-				? nodes("text", "string")
+				? nodes(ctx.projectedNode === "lookup-count" ? "int" : "text", "string")
 				: fail("row-scope", "This expression reads one choice row.");
 		case "restored-property": {
 			if (
@@ -4492,6 +4518,11 @@ function propertyType(
 	fail: (code: CheckErrorCode, message: string) => undefined,
 	root?: string,
 ): NodeType | undefined {
+	if ("profile" in ctx && !isPortableName(property, ctx.platforms))
+		return fail(
+			"operation-context-value",
+			`A worker platform for this app cannot read the case property "${property}".`,
+		);
 	const type = ctx.facts.caseTypes.find(
 		(candidate) => candidate.name === caseType,
 	);

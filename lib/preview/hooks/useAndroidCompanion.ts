@@ -66,7 +66,9 @@ export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 
 	async function start(
 		owner: Uuid,
-		request: AndroidCompanionLaunch,
+		request:
+			| AndroidCompanionLaunch
+			| ((signal: AbortSignal) => Promise<AndroidCompanionLaunch>),
 		receive: (
 			result: AndroidCompanionResult,
 			signal: AbortSignal,
@@ -81,7 +83,10 @@ export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 		setLink(undefined);
 		setError(undefined);
 		try {
-			const opened = await openAndroidCompanion(frame, owner, request, signal);
+			const payload =
+				typeof request === "function" ? await request(signal) : request;
+			if (signal.aborted) return;
+			const opened = await openAndroidCompanion(frame, owner, payload, signal);
 			attempt.opened = opened;
 			if (signal.aborted) return;
 			setLink(opened.link);

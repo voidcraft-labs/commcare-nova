@@ -51,8 +51,9 @@ if SOURCE:
         records = _records(document, core_runner, editor_driver)
         places = parity.claim_places_of(document, records)
         found = source.differences(document, records)
-        held, ids = changes.declared(document, "source", found, places=places)
-        kept = changes.undeclared(document, "source", found, places=places)
+        sites = source.search_guard_sites(document, records) if "search-value-guards" in document.first_publish_places else changes.NO_SITES
+        held, ids = changes.declared(document, "source", found, places=places, sites=sites)
+        kept = changes.undeclared(document, "source", found, places=places, sites=sites)
         cases.hold(
             "source",
             document,
