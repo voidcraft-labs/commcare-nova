@@ -63,6 +63,7 @@ import {
 	caseOperationRunsPerSelectedCase,
 	casePropertyDataTypes,
 	caseWriteValueField,
+	caseIdOriginPrefix,
 	deriveAuthoredCaseId,
 	fixedRetypeGuardType,
 	isFacetWriteThroughIndex,
@@ -637,6 +638,12 @@ function allocateCreateIdentities(
 				formUuid: program.formUuid,
 				operationUuid: operation.uuid,
 				caseType: operation.caseType,
+				retainedPrefix: caseIdOriginPrefix(
+					operation.placement?.kind === "save-to-case"
+						? operation.placement.keyedCaseOrigin
+						: undefined,
+					operation.caseType,
+				),
 			},
 			key,
 		);
@@ -1363,8 +1370,10 @@ interface ResolvedInstance {
 	readonly deviceCaseType?: string;
 	/** The emitted guard repeats the declared type after a skipped type leaf. */
 	readonly retypeFromGuard?: string;
-	/** A create with the id the entry's session minted for it. */
+	/** A create with the exact id it calculated. */
 	readonly exactCreateId?: boolean;
+	/** A deterministic create's block assigns its type on every submission. */
+	readonly keyedCreateId?: true;
 	readonly entryNamed?: boolean;
 	readonly preparedName?: string;
 	readonly preparedRename?: string;
@@ -3676,6 +3685,9 @@ async function resolveOperationProgram(
 			...(allocations.get(index)?.identity === "exact" && {
 				exactCreateId: true,
 			}),
+			...(allocations.get(index)?.identity === "derived" && {
+				keyedCreateId: true,
+			}),
 			...(allocations.get(index)?.entryNamed === true
 				? { entryNamed: true }
 				: {}),
@@ -3724,7 +3736,9 @@ async function resolveOperationProgram(
 			},
 			expectedCaseType: operation.caseType,
 			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
-			...(entry.exactCreateId && { createsWithExplicitId: true }),
+			...((entry.exactCreateId || entry.keyedCreateId) && {
+				createsWithExplicitId: true,
+			}),
 			...(caseOperationProtectsAuthoredKey(authored) &&
 				!skippedRetypes.has(entry.index) && {
 					protectsAuthoredKey: true,
@@ -4330,10 +4344,10 @@ async function applyCreateEffect(
 		(operation.placement.createScalars?.rawName === true ||
 			operation.placement.createScalars?.noTextGuard === true);
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
-		// A native create with an explicit ID sets the type and merges its
-		// leaves onto the existing row. Nova's derived keys already carry a type.
+		// Core and HQ set the type on a create even when its ID already exists.
 		if (
 			entry.exactCreateId ||
+			entry.keyedCreateId ||
 			(operation.retype !== undefined &&
 				operation.retype !== operation.caseType)
 		) {
@@ -4414,10 +4428,10 @@ async function applyCreateEffect(
 		// read. A row already holding it, in any tenant, refuses the whole
 		// submission inside this transaction rather than merging; an exact
 		// retry of a saved entry replays its receipt before reaching here.
-		...(entry.entryNamed || entry.exactCreateId
+		...(entry.entryNamed || entry.exactCreateId || entry.keyedCreateId
 			? {
 					caseIdTaken: () => {
-						if (entry.exactCreateId)
+						if (entry.exactCreateId || entry.keyedCreateId)
 							throw new SubmissionRejectedError({
 								kind: "target",
 								operationUuid: operation.uuid,
