@@ -134,6 +134,8 @@ export interface PendingRegistry {
 
 /** The registry a reading holds, with the one write the expression stage makes. */
 export interface AnsweredPendingRegistry extends PendingRegistry {
+	/** Record a slot bound when its registrar split a combined source expression. */
+	replaceOutcome(index: number, outcome: PendingOutcome): void;
 	/** The same itemset attribute, now interpreted as its full row selection. */
 	registerFullChoiceRows(index: number, text: string): void;
 	/**
@@ -161,7 +163,7 @@ const NOTHING_BOUND: PendingOutcome = Object.freeze({
 export function pendingRegistry(): AnsweredPendingRegistry {
 	const expressions: PendingExpression[] = [];
 	const sites: { readonly at: ClaimSite; readonly event?: DefaultEvent }[] = [];
-	let outcomes: readonly PendingOutcome[] = [];
+	let outcomes: PendingOutcome[] = [];
 	const byEntity = new Map<string, number[]>();
 	const entityKey = (entity: string, uuid: string) => `${entity}/${uuid}`;
 	const byAttribute = new WeakMap<object, Map<string, number>>();
@@ -216,6 +218,10 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 		outcome(index) {
 			inRange(index);
 			return outcomes[index] ?? NOTHING_BOUND;
+		},
+		replaceOutcome(index, outcome) {
+			inRange(index);
+			outcomes[index] = outcome;
 		},
 		answer(bound, claims, levels) {
 			const own = new Map<number, ExpressionClaim>();

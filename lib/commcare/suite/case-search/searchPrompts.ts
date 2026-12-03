@@ -843,7 +843,7 @@ export function promptCheckText(
 				"validation-message",
 			),
 		});
-	if (runtimeValidation)
+	if (runtimeValidation && !authored?.keepMessage)
 		parts.push({
 			text: runtimeValidation.message,
 			unit: makeTranslationUnitId(

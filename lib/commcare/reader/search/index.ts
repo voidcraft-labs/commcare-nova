@@ -77,6 +77,7 @@ import {
 	applyExpressionCircumstance,
 	applyExpressionClaim,
 	provisionalDocument,
+	recordExpressionRewrite,
 	refusalDeferred,
 	replaceDeferredRefusal,
 	settleDeferredRefusal,
@@ -1809,6 +1810,11 @@ function settleUntoldChecks(
 	if (!source) return;
 	for (const [key, group] of groups) {
 		const sentence = group[0].ending.message.message;
+		const knownJoin = group.some(({ ending, texts }) =>
+			ending.whole
+				? !!texts[source]
+				: texts[source]?.endsWith(` ${sentence}`) === true,
+		);
 		const texts = recordFromEntries(
 			codes.flatMap((code) => {
 				const alone = group.find(
@@ -1822,7 +1828,7 @@ function settleUntoldChecks(
 				return text ? [[code, text] as const] : [];
 			}),
 		);
-		if (Object.keys(texts).length > 0)
+		if (knownJoin && Object.keys(texts).length > 0)
 			ctx.translations.set(
 				makeTranslationUnitId("system", "search-validation", key),
 				"text",
@@ -1845,13 +1851,20 @@ function settleUntoldChecks(
 			const usesNativeMessage =
 				(ending.whole || rule !== undefined) &&
 				codes.every((code) => (stored[code] ?? "") === "");
+			const joined =
+				knownJoin && codes.every((code) => ownMessages[code]?.trim());
+			const keepOwnMessage =
+				rule !== undefined &&
+				!joined &&
+				codes.every((code) => stored[code]?.trim());
+			const fieldMessages = keepOwnMessage ? stored : ownMessages;
 			let kept =
 				usesNativeMessage ||
 				(ending.whole
 					? codes.every(
 							(code) => stored[code] !== "" && stored[code] === texts[code],
 						)
-					: !!rule && codes.every((code) => ownMessages[code]?.trim()));
+					: rule !== undefined && (joined || keepOwnMessage));
 			if (kept && rule) {
 				const registration = ctx.pending.list()[index];
 				const { deferRefusal: _defer, ...own } = registration;
@@ -1860,11 +1873,21 @@ function settleUntoldChecks(
 					[{ ...own, text: rule }],
 					expressionEnvOf(ctx),
 				);
-				if (!result.bound[0]) kept = false;
+				const expression = result.bound[0];
+				if (expression === undefined) kept = false;
 				else {
 					ctx.doc = result.doc;
-					for (const claim of result.claims)
-						if (claim.source === 0) applyExpressionClaim(ctx, claim, point);
+					const claims = result.claims.filter((claim) => claim.source === 0);
+					const level = result.levels.get(0);
+					ctx.pending.replaceOutcome(index, {
+						expression,
+						claims,
+						claim: claims.find((claim) => claim.key === own.key),
+						...(level === undefined ? {} : { level }),
+					});
+					for (const claim of claims) applyExpressionClaim(ctx, claim, point);
+					for (const { source, ...rewrite } of result.rewrites)
+						if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
 				}
 			}
 			if (!kept) {
@@ -1903,7 +1926,10 @@ function settleUntoldChecks(
 				if (ending.whole && !usesNativeMessage) delete input.validation;
 				else if (input.validation) {
 					if (usesNativeMessage) delete input.validation.message;
-					else input.validation.message = ownMessages[source];
+					else {
+						input.validation.message = fieldMessages[source];
+						if (keepOwnMessage) input.validation.keepMessage = true;
+					}
 				}
 			});
 			if (!ending.whole && !usesNativeMessage)
@@ -1914,7 +1940,7 @@ function settleUntoldChecks(
 						"validation-message",
 					),
 					"text",
-					translatedTexts(ctx, ownMessages),
+					translatedTexts(ctx, fieldMessages),
 				);
 			replaceDeferredRefusal(ctx, index);
 			if (ending.whole)
