@@ -2,12 +2,9 @@
  * The refusals behind a menu whose forms read the search
  * (`caseSearchConfig.formsReadSearch`), which lowers to CommCare's inline
  * search: the search runs inside every case-loading entry, the browse list
- * goes away, and the results instance is named `results:inline`.
+ * goes away, and the default results instance is named `results:inline`.
+ * The entry that selects the case can belong to a form chosen from a mixed menu.
  *
- *   - `FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`: the search runs as each
- *     case form opens only when the menu's first screen selects a case, so
- *     every menu form must work on an existing case, or the menu is a case
- *     list with no forms.
  *   - `FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION`: the inline shape has
  *     no Search button on a list, so a condition on that button has nowhere
  *     to land.
@@ -37,33 +34,12 @@ import {
 	effectiveCaseSearchConfig,
 	type Module,
 	moduleFormsReadSearch,
-	moduleIsBareCaseList,
-	moduleIsCaseFirst,
 	moduleParent,
 	searchOpensOnList,
 	type Uuid,
 } from "@/lib/domain";
 import { parentSelectModuleUuid } from "../../../formLinkProjection";
 import { type ValidationError, validationError } from "../../errors";
-
-export function formsReadSearchRequiresCaseFirstModule(
-	mod: Module,
-	moduleUuid: Uuid,
-	doc: BlueprintDoc,
-): ValidationError[] {
-	if (!moduleFormsReadSearch(mod)) return [];
-	const hasCaseType = mod.caseType !== undefined && mod.caseType !== "";
-	if (moduleIsBareCaseList(doc, moduleUuid) && hasCaseType) return [];
-	if (moduleIsCaseFirst(doc, moduleUuid)) return [];
-	return [
-		validationError(
-			"FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE",
-			"module",
-			`Module "${mod.name}" has its forms read the search, which runs the search as each case form opens, so the menu's first screen has to choose a case, and it doesn't: the menu needs a case type and only forms that work on an existing case, or no forms at all. You can move its registration or survey forms to another menu, or turn off Forms read the search (formsReadSearch null), so the menu searches first and each form reads the case it opens.`,
-			{ moduleUuid, moduleName: mod.name },
-		),
-	];
-}
 
 export function formsReadSearchNoButtonDisplayCondition(
 	mod: Module,

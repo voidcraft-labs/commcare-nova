@@ -74,7 +74,6 @@ import { caseSearchConfigRequiresCaseType } from "./case-search/caseSearchConfig
 import { excludedOwnerIdsTypeCheck } from "./case-search/excludedOwnerIdsTypeCheck";
 import {
 	formsReadSearchNoButtonDisplayCondition,
-	formsReadSearchRequiresCaseFirstModule,
 	formsReadSearchUniqueInstance,
 	formsReadSearchWithListFirst,
 } from "./case-search/formsReadSearch";
@@ -423,7 +422,6 @@ export const MODULE_RULES: readonly ModuleRule[] = [
 	caseSearchConfigRequiresCaseType,
 	// Forms read the search lowers to CommCare's inline search; these are
 	// the shapes it cannot carry.
-	formsReadSearchRequiresCaseFirstModule,
 	formsReadSearchNoButtonDisplayCondition,
 	formsReadSearchUniqueInstance,
 	formsReadSearchWithListFirst,

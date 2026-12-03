@@ -813,8 +813,12 @@ change the **Search results name** in Search’s **More settings**, or in
 the parent search has no answer from that search. A submenu that only groups
 forms does not run a parent search.
 
-A form in a menu whose forms read the search can read what the search found,
-for example how many cases it returned, with
+When a menu has both a registration and a follow-up form, Web Apps first asks
+workers to choose a form. The follow-up opens Search before case selection.
+A registration that starts without choosing a case opens directly.
+
+A form that opens through Search can read what it found, for example how many
+cases it returned, with
 `count(instance('results:inline')/results/case[not(commcare_is_related_case = true())])`.
 CommCare's search returns up to 500 cases, and Preview reads the same 500.
 Cases CommCare adds only to show related details aren't part of what the
