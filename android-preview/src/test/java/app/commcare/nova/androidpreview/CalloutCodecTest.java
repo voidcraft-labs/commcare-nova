@@ -4,6 +4,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 
+import org.commcare.commcaresupportlibrary.identity.BiometricIdentifier;
+import org.commcare.commcaresupportlibrary.identity.IdentityResponseBuilder;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -11,6 +13,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -70,4 +74,25 @@ public class CalloutCodecTest {
         assertEquals(1, result.getJSONArray("bundle").length());
         assertEquals("bundle value", result.getJSONArray("bundle").getJSONObject(0).getString("value"));
     }
+
+    @Test
+    public void keepsUnmappedEnrollmentDataOnTheDevice() throws Exception {
+        JSONObject request = new JSONObject().put("kind", "form")
+                .put("responseKeys", new JSONArray().put("right_thumb_template"))
+                .put("captureKeys", new JSONArray());
+        Intent returned = IdentityResponseBuilder.registrationResponse("unmapped-guid", Map.of(
+                BiometricIdentifier.RIGHT_THUMB, new byte[] {1},
+                BiometricIdentifier.LEFT_THUMB, new byte[] {2})).build();
+        JSONObject result = CalloutCodec.result(RuntimeEnvironment.getApplication(), request, returned);
+        JSONObject identity = result.getJSONObject("identity");
+        assertTrue(identity.getBoolean("success"));
+        JSONArray writes = identity.getJSONArray("writes");
+        assertEquals(2, writes.length());
+        assertEquals("right_thumb_template", writes.getJSONObject(0).getString("name"));
+        assertEquals("AQ==\n", writes.getJSONObject(0).getString("value"));
+        assertEquals("partial", writes.getJSONObject(1).getString("outcome"));
+        assertFalse(result.toString().contains("unmapped-guid"));
+        assertFalse(result.toString().contains("left_thumb_template"));
+    }
+
 }
