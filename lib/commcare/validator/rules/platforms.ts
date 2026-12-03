@@ -21,6 +21,7 @@ import {
 	platformRefusalMessage,
 	unavailablePlatform,
 } from "@/lib/domain";
+import { generatedSearchChecks } from "../../generatedSearchWording";
 import { type ValidationError, validationError } from "../errors";
 
 /** A feature the app holds that reads unavailable on a platform it declares
@@ -38,9 +39,11 @@ export function platformFeatureAvailability(
 		),
 	);
 	if (features.size === 0) return [];
-	return platformFeatureUses(doc, { features }).map((use) =>
-		platformFeatureError(doc, use, platforms),
-	);
+	return platformFeatureUses(doc, {
+		features,
+		activeSearchValidationCaptions: (module) =>
+			new Set(generatedSearchChecks(doc, module).keys()),
+	}).map((use) => platformFeatureError(doc, use, platforms));
 }
 
 function platformFeatureError(

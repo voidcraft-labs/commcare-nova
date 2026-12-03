@@ -3681,6 +3681,34 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/advanced-case-property-unicode-name",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "An Advanced Case Management action saves a property with a Unicode name Android reads",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_properties",
+			"schema:AdvancedOpenCaseAction.case_properties"
+		],
+		"valueClass": "advanced-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD** when Android can address the exact property name and Advanced Case Management keeps the write.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes the generated submission instance as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keep the exact action key and generate the same case property.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

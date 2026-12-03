@@ -23,6 +23,7 @@ import {
 import { afterSubmitCanGoHome } from "./afterSubmit";
 import type { BlueprintDoc } from "./blueprint";
 import { advancedCaseIndexNeedsAndroid } from "./caseOperationIdentifiers";
+import { advancedCasePropertyNeedsAndroid } from "./casePropertyName";
 import {
 	type EntryPointTarget,
 	entryPointInventory,
@@ -274,6 +275,9 @@ export function platformFeatureUses(
 	doc: BlueprintDoc,
 	options: {
 		readonly features?: ReadonlySet<PlatformFeatureId>;
+		readonly activeSearchValidationCaptions?: (
+			module: Uuid,
+		) => ReadonlySet<Uuid>;
 		readonly lookupTables?: LookupTypeIndex;
 	} = {},
 ): PlatformFeatureUse[] {
@@ -404,6 +408,7 @@ export function platformFeatureUses(
 				wanted,
 				expressionUses,
 				searchTitleTranslated(doc, moduleUuid),
+				options.activeSearchValidationCaptions,
 			),
 		);
 		if (
@@ -518,6 +523,18 @@ export function platformFeatureUses(
 							);
 				}
 			}
+
+			if (wanted("advanced-case-property-name-requires-android"))
+				for (const operation of form.caseOperations ?? [])
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (advancedCasePropertyNeedsAndroid(write.property))
+							formUses.push(
+								slotUse(
+									"advanced-case-property-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
 
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(
@@ -665,6 +682,7 @@ function moduleUses(
 	expressionUses: ExpressionUses,
 	/** Whether a language other than the source shows a search title of its own. */
 	titleTranslated: boolean,
+	activeSearchValidationCaptions?: (module: Uuid) => ReadonlySet<Uuid>,
 ): PlatformFeatureUse[] {
 	const owner: PlatformFeatureOwner = { kind: "module", moduleUuid };
 	const list = module.caseListConfig;
@@ -834,17 +852,24 @@ function moduleUses(
 			);
 		if (wanted("search-missing-heading-wording")) {
 			const localization = effectiveAppLocalization(doc.localization);
-			const missing = [...searchHeadingWordingKeys(list).keys()].some((key) => {
-				const id = generatedWordingId(
-					moduleUuid,
-					"searchGroupLookupWording",
-					key,
-				);
-				return !localization.languageOrder.some((language) => {
-					const value = languageEntries(localization, language)?.[id]?.value;
-					return typeof value === "string" && value !== "";
-				});
-			});
+			const checks = list.searchInputGroups.some(
+				({ validationCaptionInput }) => validationCaptionInput !== undefined,
+			)
+				? activeSearchValidationCaptions?.(moduleUuid)
+				: undefined;
+			const missing = [...searchHeadingWordingKeys(list, checks).keys()].some(
+				(key) => {
+					const id = generatedWordingId(
+						moduleUuid,
+						"searchGroupLookupWording",
+						key,
+					);
+					return !localization.languageOrder.some((language) => {
+						const value = languageEntries(localization, language)?.[id]?.value;
+						return typeof value === "string" && value !== "";
+					});
+				},
+			);
 			if (
 				missing ||
 				list.searchInputGroups.some(

@@ -615,6 +615,8 @@ def test_hq_and_web_apps_keep_repeated_headings_with_the_same_key(
     "wording-from-hint", "wording-from-required-message", "wording-from-check-message", "shared-saved-caption",
     "group-key-with-equals", "group-key-with-trailing-space",
     "wording-from-check-original-context", "wording-from-check-self-path",
+    "wording-from-other-heading-hint", "wording-from-hidden-hint", "wording-from-app-translation-only",
+    "ungrouped-first", "ungrouped-middle", "ungrouped-last",
 ])
 def test_hq_build_uses_the_saved_search_group_keys(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, layout,
@@ -656,6 +658,12 @@ def test_hq_build_uses_the_saved_search_group_keys(
         rows = [row.to_json() for row in app.get_module(0).search_config.properties]
         if layout == "field-under-a-different-heading":
             rows[1]["group_key"] = rows[2]["group_key"]
+        elif layout.startswith("ungrouped-"):
+            index = {"ungrouped-first": 0, "ungrouped-middle": 2, "ungrouped-last": len(rows)}[layout]
+            rows.insert(index, {
+                "doc_type": "CaseSearchProperty", "name": "ward",
+                "label": {"en": "Ward"}, "exclude": True,
+            })
         elif layout == "group-key-with-no-heading":
             rows[1]["group_key"] = "older_unlabeled_group"
         elif layout in opaque_keys:
@@ -667,6 +675,25 @@ def test_hq_build_uses_the_saved_search_group_keys(
                 rows.append({"doc_type": "CaseSearchProperty", "name": rows[0]["group_key"],
                              "label": {"en": "Heading from another field"}, "group_key": rows[2]["group_key"],
                              "exclude": True})
+        elif layout == "wording-from-other-heading-hint":
+            rows[0].update(name="ward", group_key="ward", hint={"en": "Details from the first heading"})
+            rows[1]["group_key"] = "ward"
+            rows[2].update(name="caption", group_key="ward.hint")
+            rows[3]["group_key"] = "ward.hint"
+        elif layout in ("wording-from-hidden-hint", "wording-from-app-translation-only"):
+            key = "district.hint" if layout == "wording-from-hidden-hint" else f"{rows[1]['name']}.hint"
+            rows[0].update(name="caption", group_key=key)
+            rows[1]["group_key"] = key
+            if layout == "wording-from-hidden-hint":
+                rows.append({
+                    "doc_type": "CaseSearchProperty", "name": "district", "group_key": rows[2]["group_key"],
+                    "label": {"en": "District"}, "hint": {"en": "District details"},
+                    "hidden": True, "exclude": True,
+                })
+            else:
+                translations = {code: dict(entries) for code, entries in app.translations.items()}
+                translations.setdefault("en", {})[f"search_property.m0.{key}"] = "Translated details"
+                ops.set_json(author, app_id, "/translations", translations)
         elif layout.startswith("wording-from-"):
             label = {"en": "Heading from the field message"}
             if layout == "wording-from-hint":
@@ -698,7 +725,19 @@ def test_hq_build_uses_the_saved_search_group_keys(
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
         properties = operations.held_app(unit, app_id).get_module(0).search_config.properties
-        assert [(row.name, row.group_key) for row in properties] == [(row["name"], row["group_key"]) for row in rows]
+        assert [(row.name, row.group_key) for row in properties] == [(row["name"], row.get("group_key")) for row in rows]
+        if layout.startswith("ungrouped-"):
+            with pytest.raises(webapps_hq.ReleaseRefused) as refused:
+                with project.released(formplayer_runner):
+                    pytest.fail("HQ built the app with an ungrouped Search field")
+            errors = refused.value.__cause__.errors
+            assert [(error["type"], error["property"]) for error in errors] == [
+                ("invalid grouping from ungrouped search property", "ward"),
+            ]
+            evidence(f"search-uses-saved-group-keys-{layout}", {
+                "saved": [row.to_json() for row in properties], "buildErrors": errors,
+            })
+            return
         with project.released(formplayer_runner) as release:
             run = Session(release, editor_driver).run([
                 *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
@@ -745,6 +784,11 @@ def test_hq_build_uses_the_saved_search_group_keys(
                                                    "prompts": ["Name", "Record name"]},
             "only-fields-with-group-keys": {"headings": [], "prompts": ["Name", "Record name"]},
             "wording-from-hint": {"headings": ["Heading from the field message", "Case details"], "prompts": ["Name", "Record name"]},
+            "wording-from-other-heading-hint": {"headings": [rows[0]["label"]["en"], "Details from the first heading"],
+                                                 "prompts": ["Name", "Record name"]},
+            "wording-from-hidden-hint": {"headings": ["District details", "Case details"], "prompts": ["Name", "Record name"]},
+            "wording-from-app-translation-only": {"headings": ["Translated details", "Case details"],
+                                                   "prompts": ["Name", "Record name"]},
             "wording-from-required-message": {"headings": ["Heading from the field message", "Case details"], "prompts": ["Name", "Record name"]},
             "wording-from-check-message": {"headings": ["Heading from the field message", "Case details"], "prompts": ["Name", "Record name"]},
             "wording-from-check-self-path": {"headings": ["Heading from the field message", "Case details"], "prompts": ["Name", "Record name"]},
@@ -844,6 +888,35 @@ def test_hq_build_uses_the_saved_search_group_keys(
                     visible_after["prompts"] = ["Edited in Nova", "Record name"]
                 elif layout == "shared-saved-caption":
                     visible_after["headings"] = ["Edited in Nova", "Heading from app translations"]
-                elif layout != "headings-only":
+                elif layout not in ("headings-only", "wording-from-other-heading-hint"):
                     visible_after["headings"] = [*expected[layout]["headings"][:-1], "Edited in Nova"]
                 assert run.value(-1) == visible_after
+                if layout == "field-under-a-different-heading":
+                    before_hq_edit, _ = read("published")
+                    menu_id = project.module_id(0)
+                    path, save_path = pages._urls(unit, pages.CASE_SEARCH, app_id, menu_id)
+                    editor_steps = pages._steps(pages.CASE_SEARCH, path, save_path)
+                    answers = pages.HQAnswers(unit, unit)
+                    editor_driver.run([
+                        *editor_steps[:2],
+                        {"eval": """() => {
+                            const tbody = document.querySelector('tbody[data-bind^="foreach: search_properties"]');
+                            const button = tbody.closest('.card').querySelector('button[data-bind="click: addProperty"]');
+                            button.click();
+                            const field = [...tbody.querySelectorAll('input[data-bind="value: name"]')].at(-1);
+                            field.value = 'added_in_hq';
+                            field.dispatchEvent(new Event('change', {bubbles: true}));
+                        }"""},
+                        *editor_steps[2:],
+                    ], answer=answers, deadline=120)
+                    answers.check()
+                    hq_rows = operations.held_app(unit, app_id).get_module(0).search_config.properties
+                    assert hq_rows[-1].name == "added_in_hq"
+                    assert hq_rows[1].group_key == hq_rows[0].group_key
+                    after_hq_edit, reviewed = read("later-hq-edit", expected=before_hq_edit, reviewChanges=True)
+                    before = before_hq_edit["modules"][module]["caseListConfig"]["searchInputGroups"]
+                    after = after_hq_edit["modules"][module]["caseListConfig"]
+                    assert [group["uuid"] for group in after["searchInputGroups"]] == [group["uuid"] for group in before]
+                    assert after["searchInputs"][-1]["name"] == "added_in_hq"
+                    assert reviewed.get("review")
+
