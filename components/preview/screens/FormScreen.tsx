@@ -419,6 +419,8 @@ function describeSubmissionRejection(
 			return rejection.reason === "blank"
 				? "Nothing was saved: a case automation on this form needs its identifying answer filled in before it can create or find its case."
 				: `Nothing was saved: a case automation's identifying answer is too long (the limit is ${rejection.maxKeyLength} characters). Shorten it and submit again.`;
+		case "authored-key-conflict":
+			return "Nothing was saved. Older Preview cases share this identifying answer. An app editor can review the cases before this form updates one of them.";
 		case "text-value": {
 			const facet =
 				rejection.facet === "owner"

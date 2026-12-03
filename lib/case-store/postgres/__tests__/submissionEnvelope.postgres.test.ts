@@ -31,6 +31,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	actingUser,
@@ -401,6 +402,129 @@ async function patientRow(store: PostgresCaseStore, caseId: string) {
 // ---------------------------------------------------------------
 
 describe("authored create identity", () => {
+	it.each([
+		{ name: "no prior case" },
+		{ name: "the same type", existingType: "patient" },
+		{ name: "another type", existingType: "patient_v2" },
+		{ name: "one legacy ID", existingType: "patient_v2", legacy: true },
+		{
+			name: "conflicting old and new IDs",
+			existingType: "patient",
+			conflict: true,
+		},
+	])(
+		"merges separate imported keyed blocks with $name",
+		async ({ existingType, legacy, conflict }) => {
+			const store = makeStore();
+			const prefix = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:";
+			const legacyScopes = [OP_A, OP_B].map((operationUuid) => ({
+				formUuid: FORM_UUID,
+				operationUuid,
+				caseType: "patient",
+			}));
+			const canonical =
+				authoredCaseIdPrefix({
+					appId: APP_ID,
+					formUuid: FORM_UUID,
+					operationUuid: OP_A,
+					caseType: "patient",
+					retainedPrefix: prefix,
+				}) + "one";
+			const earlier =
+				authoredCaseIdPrefix({
+					appId: APP_ID,
+					formUuid: FORM_UUID,
+					operationUuid: OP_B,
+					caseType: "patient",
+				}) + "one";
+			const expected = legacy ? earlier : canonical;
+			if (existingType) {
+				for (const id of conflict ? [expected, earlier] : [expected]) {
+					await store.insert({
+						appId: APP_ID,
+						row: {
+							case_id: id,
+							case_type: existingType,
+							case_name: "Earlier name",
+							status: "closed",
+							properties: { notes: "Saved earlier" },
+						},
+					});
+				}
+			}
+			const creates = ([OP_A, OP_B] as const).map((uuid, index) =>
+				envOp(
+					operation({
+						uuid,
+						id: `restore_${index}`,
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new", idFrom: KEY_FIELD },
+						name: term(
+							literal(
+								index === 0 ? "First block" : "Same case from the next block",
+							),
+						),
+						placement: {
+							kind: "save-to-case",
+							path: [`restore_${index}`],
+							keyedCaseOrigin: { caseType: "patient", prefix, legacyScopes },
+						},
+					}),
+				),
+			);
+			const save = submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram(creates, {
+					formFields: [[KEY_FIELD, "one"]],
+					sessionCaseId: null,
+				}),
+			});
+			if (conflict) {
+				const error = await rejection(save);
+				expect(error.rejection).toMatchObject({
+					kind: "authored-key-conflict",
+				});
+				const kept = await store.query({
+					appId: APP_ID,
+					caseType: "patient",
+					reading: SEARCH_READING,
+					includeHeld: true,
+				});
+				expect(
+					kept.map(({ case_id, case_name }) => [case_id, case_name]).sort(),
+				).toEqual(
+					[
+						[canonical, "Earlier name"],
+						[earlier, "Earlier name"],
+					].sort(),
+				);
+				return;
+			}
+			await save;
+			const cases = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				includeHeld: true,
+			});
+			expect(cases).toHaveLength(1);
+			expect(cases[0]).toMatchObject({
+				case_id: expected,
+				case_name: "Same case from the next block",
+				status: existingType ? "closed" : "open",
+				properties: existingType ? { notes: "Saved earlier" } : {},
+			});
+			const earlierTypes = await store.query({
+				appId: APP_ID,
+				caseType: "patient_v2",
+				reading: SEARCH_READING,
+				includeHeld: true,
+			});
+			expect(earlierTypes).toHaveLength(0);
+		},
+	);
 	it("derives the pinned nova-case-v1 vector id and stores the row under it", async () => {
 		const store = makeStore();
 

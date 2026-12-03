@@ -57,6 +57,7 @@ import {
 	hasUpdateOnlyCaseFacets,
 	RESERVED_CASE_OPERATION_TYPES,
 } from "@/lib/domain/forms";
+import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import {
 	caseOperationLinkNameProblem,
@@ -4720,6 +4721,7 @@ function operationOf(
 	one: ProposedBlock,
 	byPath: ReadonlyMap<string, Uuid>,
 	ownerChoice: "absent" | "acting-user",
+	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
 ): CaseOperation | undefined {
 	const repeat = one.block.repeat?.uuid;
 	const scopeLength =
@@ -4729,6 +4731,10 @@ function operationOf(
 		string,
 		...string[],
 	];
+	const legacyScopes =
+		one.target.kind === "new" && one.target.idPrefix !== undefined
+			? sharedKeys.get(one.target.idPrefix)
+			: undefined;
 	const placement = {
 		kind: "save-to-case" as const,
 		...(repeat !== undefined && { repeat }),
@@ -4752,6 +4758,15 @@ function operationOf(
 			skippedRetypeGuardType: one.skippedRetypeGuardType,
 		}),
 		...(one.retypeIndex !== undefined && { retypeIndex: one.retypeIndex }),
+		...(one.action === "create" &&
+			one.target.kind === "new" &&
+			one.target.idPrefix !== undefined && {
+				keyedCaseOrigin: {
+					caseType: one.caseType,
+					prefix: one.target.idPrefix,
+					...(legacyScopes !== undefined && { legacyScopes }),
+				},
+			}),
 		...(one.createScalars !== undefined && {
 			createScalars: one.createScalars,
 		}),
@@ -4986,13 +5001,14 @@ function createPaths(form: DraftForm, reading: FormBlocks): Map<string, Uuid> {
 export function writeSaveToCaseOperations(
 	ctx: ReadContext,
 	form: DraftForm,
+	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
 ): void {
 	const reading = READINGS.get(form);
 	if (reading === undefined) return;
 	const byPath = createPaths(form, reading);
 	const operations: CaseOperation[] = [];
 	for (const one of reading.proposals) {
-		const operation = operationOf(one, byPath, "absent");
+		const operation = operationOf(one, byPath, "absent", sharedKeys);
 		if (operation === undefined) {
 			ctx.accounting.finding(SAVE_TO_CASE_CLAIMS.outsideShape, one.place);
 			continue;
@@ -5048,6 +5064,42 @@ function keyedCaseIdPrefixes(ctx: ReadContext): Map<Uuid, string> {
 				if (one.target.kind === "new" && one.target.idPrefix !== undefined)
 					prefixes.set(one.uuid, one.target.idPrefix);
 	return prefixes;
+}
+
+/** Repeated use of a source namespace denotes one key space across forms. */
+export function readSharedKeyedCaseScopes(
+	ctx: ReadContext,
+): ReadonlyMap<string, KeyedCaseScope[]> {
+	const groups = new Map<string, Map<string, KeyedCaseScope>>();
+	const add = (prefix: string, scope: KeyedCaseScope) => {
+		const members = groups.get(prefix) ?? new Map<string, KeyedCaseScope>();
+		members.set(
+			JSON.stringify([scope.formUuid, scope.operationUuid, scope.caseType]),
+			scope,
+		);
+		groups.set(prefix, members);
+	};
+	for (const [prefix, scopes] of ctx.input.knownSharedCaseKeys ?? [])
+		for (const scope of scopes) add(prefix, scope);
+	for (const module of ctx.draft.modules)
+		for (const form of module.forms)
+			for (const one of READINGS.get(form)?.proposals ?? [])
+				if (one.target.kind === "new" && one.target.idPrefix !== undefined)
+					add(one.target.idPrefix, {
+						formUuid: form.uuid,
+						operationUuid: one.uuid,
+						caseType: one.caseType,
+					});
+	const shared = new Map<string, KeyedCaseScope[]>();
+	for (const [prefix, scopes] of groups)
+		if (scopes.size > 1)
+			shared.set(
+				prefix,
+				[...scopes]
+					.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+					.map(([, scope]) => scope),
+			);
+	return shared;
 }
 
 /** Each keyed create `doc` holds that was read from a block, with the prefix

@@ -76,6 +76,7 @@ import {
 	operationTarget,
 	orderedCaseOperations,
 	organizationLevelsOf,
+	sharedCaseIdOriginPrefix,
 	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
@@ -1469,6 +1470,12 @@ export function buildCaseOperations(
 								formUuid,
 								operationUuid: operation.uuid,
 								caseType,
+								retainedPrefix: sharedCaseIdOriginPrefix(
+									operation.placement?.kind === "save-to-case"
+										? operation.placement.keyedCaseOrigin
+										: undefined,
+									caseType,
+								),
 							},
 							boundFieldPath(fields, target.idFrom, repeat, caseIdPath),
 							keyedCaseIdPrefixes?.get(operation.uuid),

@@ -327,6 +327,10 @@ export type SubmissionRejection =
 			readonly maxKeyLength: number;
 	  }
 	| {
+			readonly kind: "authored-key-conflict";
+			readonly operationUuid: string;
+	  }
+	| {
 			readonly kind: "text-value";
 			readonly operationUuid: string;
 			readonly facet:
