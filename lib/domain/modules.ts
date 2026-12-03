@@ -1760,9 +1760,10 @@ export const searchInputModeSchema = z.union([
 export type SearchInputMode = z.infer<typeof searchInputModeSchema>;
 export type ScalarSearchInputMode = z.infer<typeof scalarSearchInputModeSchema>;
 
-/** Keys in the app's Search wording and grouping tables. */
+/** Locale keys follow a fixed prefix. Python strips trailing whitespace; a
+ * trailing BOM survives both HQ's writer and Core's Java reader. */
 export const SEARCH_LABEL_KEY_PATTERN =
-	/^(?![\s\S]*(?<!\\)#)[^=\p{Cc}\p{Cs}\uFFFE\uFFFF]*[^=\s\p{Cc}\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
+	/^(?![\s\S]*(?<!\\)#)[^=\p{Cc}\p{Cs}\uFFFE\uFFFF]*[^=\p{White_Space}\p{Cc}\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
 
 /** An assignment is an XML attribute and can differ from its wording key. */
 export const SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN =
@@ -1892,6 +1893,8 @@ export const searchInputGroupSchema = z.strictObject({
 		.regex(SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN)
 		.optional(),
 	savedLabelKey: z.string().regex(SEARCH_LABEL_KEY_PATTERN).optional(),
+	/** A heading reads the wording emitted by this field's derived Search check. */
+	validationCaptionInput: uuidSchema.optional(),
 	/** Saved placement when HQ puts a heading somewhere other than before its own fields. */
 	afterInput: uuidSchema.nullable().optional(),
 	/** Imported headings can leave a language absent or explicitly blank.
@@ -1958,9 +1961,7 @@ export const searchInputValidationSchema = z.strictObject({
 export type SearchInputValidation = z.infer<typeof searchInputValidationSchema>;
 
 /**
- * Slots every prompt a worker can see may carry. The hidden arm sits on the
- * bare `searchInputBase`: a prompt nobody sees cannot be hinted, required, or
- * checked, so those states are unrepresentable rather than validated away.
+ * Slots every prompt a worker can see may carry.
  */
 const visibleSearchInputBase = searchInputBase
 	.extend({
@@ -2226,6 +2227,8 @@ export type ProjectParameterSearchInput =
 export const hiddenSearchInputSchema = searchInputBase
 	.extend({
 		kind: z.literal("hidden"),
+		/** A hidden hint can supply another row’s caption through the shared wording table. */
+		hint: z.string().min(1).optional(),
 		addressReceiver: searchAddressReceiverSchema.optional(),
 		/** HQ keeps this checkbox setting even when Web Apps hides the entire row. */
 		allowBlank: z.literal(true).optional(),
@@ -4138,6 +4141,17 @@ export const caseListConfigSchema = z
 					message:
 						"Keep the saved grouping key with this heading's separate wording key.",
 				});
+			if (
+				group.validationCaptionInput !== undefined &&
+				(group.savedGroupKey === undefined ||
+					!searchFieldIds.has(group.validationCaptionInput))
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["searchInputGroups", index, "validationCaptionInput"],
+					message:
+						"Choose the Search field that supplies this heading’s check wording.",
+				});
 			const shared = group.sharedLabelWith;
 			if (shared === undefined) continue;
 			if (!searchFieldIds.has(shared) || group.sharedHeadingKey !== undefined)
@@ -4401,25 +4415,39 @@ export function searchInputGroupKeyIdentity(group: SearchInputGroup): string {
 /** A saved heading can look up wording under a key that no Search row writes.
  * An app translation can supply it. The first heading using a missing key
  * owns that one string, even when the key appears on several heading rows. */
-export function searchHeadingWordingKeys(config: {
-	searchInputGroups?: readonly SearchInputGroup[];
-	searchInputs: readonly SearchInputDef[];
-}): ReadonlyMap<string, SearchInputGroup> {
+export function searchHeadingWordingKeys(
+	config: {
+		searchInputGroups?: readonly SearchInputGroup[];
+		searchInputs: readonly SearchInputDef[];
+	},
+	activeValidationCaptions?: ReadonlySet<Uuid>,
+): ReadonlyMap<string, SearchInputGroup> {
 	const supplied = new Set<string>();
+	const validationOwners = new Set(
+		(config.searchInputGroups ?? []).flatMap((group) =>
+			group.validationCaptionInput === undefined
+				? []
+				: [group.validationCaptionInput],
+		),
+	);
 	for (const input of config.searchInputs) {
 		const name = searchInputRequestKey(input);
 		supplied.add(name);
-		supplied.add(`${name}.hint`);
+		if (input.hint !== undefined) supplied.add(`${name}.hint`);
 		if (input.kind === "hidden") continue;
 		if (input.required !== undefined) supplied.add(`${name}.required.text`);
-		if (input.validation?.message !== undefined)
+		if (
+			input.validation?.message !== undefined ||
+			(validationOwners.has(input.uuid) &&
+				(activeValidationCaptions?.has(input.uuid) ?? true))
+		)
 			supplied.add(`${name}.validation.0.text`);
 	}
 	for (const group of config.searchInputGroups ?? []) {
 		const labelKey = group.savedLabelKey ?? group.savedGroupKey;
 		if (labelKey !== undefined) {
 			supplied.add(labelKey);
-			supplied.add(`${labelKey}.hint`);
+			if (group.hint !== undefined) supplied.add(`${labelKey}.hint`);
 		}
 	}
 	const missing = new Map<string, SearchInputGroup>();

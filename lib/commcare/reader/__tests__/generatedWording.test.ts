@@ -778,6 +778,149 @@ it("uses a later Search heading's own hint for the field sharing its key", async
 	});
 });
 
+it("keeps the hint key a later Search heading reads for its caption", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	Object.assign(rows[0], {
+		name: "ward",
+		group_key: "ward",
+		hint: { en: "Keep this hint" },
+	});
+	rows[1].group_key = "ward";
+	Object.assign(rows[2], { name: "caption", group_key: "ward.hint" });
+	rows[3].group_key = "ward.hint";
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const emitted = expandDoc(doc).modules[0].search_config.properties;
+	expect(emitted[0]).toMatchObject({
+		name: "ward",
+		group_key: "ward",
+		hint: { en: "Keep this hint" },
+	});
+	expect(emitted[2]).toMatchObject({ name: "caption", group_key: "ward.hint" });
+	const worker = projectWorkerModule(
+		doc,
+		doc.localization?.sourceLanguage ?? "eng",
+		module,
+	)?.caseListConfig;
+	expect(worker?.searchInputGroups?.[1].label).toBe("Keep this hint");
+});
+
+it.each(["hidden hint", "translation on a blank hint"])(
+	"keeps Search heading wording supplied by a %s",
+	async (source) => {
+		const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+		const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+		const rows = menus[0].search_config.properties;
+		const key = `${rows[1].name}.hint`;
+		Object.assign(rows[0], { name: "caption", group_key: key });
+		rows[1].group_key = key;
+		delete rows[1].hint;
+		if (source === "hidden hint") {
+			rows[1].hidden = true;
+			rows[1].exclude = true;
+			rows[1].hint = { en: "District details" };
+		} else {
+			const translations = body.translations as Record<
+				string,
+				Record<string, string>
+			>;
+			(translations.en ??= {})[`search_property.m0.${key}`] =
+				"District details";
+		}
+		const result = readHqApp(
+			await inputFor(body, {
+				appStrings: (doc) => localAppStringTable(doc, []),
+			}),
+			{ claims: "full" },
+		);
+		if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+		const { doc } = result.draft;
+		if (source === "hidden hint")
+			expect(
+				expandDoc(doc).modules[0].search_config.properties[1].hint,
+			).toEqual({
+				en: "District details",
+			});
+		expect(
+			localAppStringTable(doc, []).languages.en[`search_property.m0.${key}`],
+		).toBe("District details");
+		const worker = projectWorkerModule(
+			doc,
+			doc.localization?.sourceLanguage ?? "eng",
+			doc.moduleOrder[0],
+		);
+		expect(worker?.caseListConfig?.searchInputGroups?.[0].label).toBe(
+			"District details",
+		);
+	},
+);
+
+it("reads the wording of a generated Search guard as a heading caption", async () => {
+	const seed = localizationWireFixture("prompts");
+	const originalModule = seed.modules[seed.moduleOrder[0]];
+	const list = originalModule.caseListConfig;
+	if (!list) throw Error("Expected Search settings");
+	const seedWithoutAuthoredValidation: BlueprintDoc = {
+		...seed,
+		modules: {
+			...seed.modules,
+			[originalModule.uuid]: {
+				...originalModule,
+				caseListConfig: {
+					...list,
+					searchInputs: list.searchInputs.map((one) => {
+						if (one.kind === "hidden" || one.name !== "status") return one;
+						const { validation: _validation, ...rest } = one;
+						return rest;
+					}),
+				},
+			},
+		},
+	};
+	const body = exportedBody(seedWithoutAuthoredValidation);
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	const guard = rows.find((row) => row.name === "status")?.validations?.[0];
+	const caption = guard?.text.en;
+	if (!caption) throw Error("Expected the actual generated validation message");
+	for (const row of rows) row.group_key = "status.validation.0.text";
+	rows.unshift({
+		name: "caption",
+		group_key: "status.validation.0.text",
+		label: { en: "Stored label" },
+		is_group: true,
+	});
+	const reading = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (reading.kind !== "read") throw Error(JSON.stringify(reading.findings));
+	const { doc } = reading.draft;
+	const module = doc.moduleOrder[0];
+	const adopted = doc.modules[module]?.caseListConfig;
+	expect(adopted?.searchInputGroups?.[0].validationCaptionInput).toBe(
+		adopted?.searchInputs.find((one) => one.name === "status")?.uuid,
+	);
+	expect(
+		localAppStringTable(doc, []).languages.en[
+			"search_property.m0.status.validation.0.text"
+		],
+	).toBe(caption);
+	const worker = projectWorkerModule(
+		doc,
+		doc.localization?.sourceLanguage ?? "eng",
+		module,
+	);
+	expect(worker?.caseListConfig?.searchInputGroups?.[0].label).toBe(caption);
+});
+
 it("keeps a menu badge override separate from its ordinary badge in the editor and the worker", async () => {
 	const source = localizationWireFixture("bilingual");
 	const uuid = source.moduleOrder[0];

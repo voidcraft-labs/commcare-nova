@@ -1115,7 +1115,6 @@ export function collectTranslationUnits(
 					context: { moduleName: module.name },
 				}),
 			);
-			if (input.kind === "hidden") continue;
 			const inputOwner = {
 				kind: "search-input" as const,
 				moduleUuid,
@@ -1139,6 +1138,7 @@ export function collectTranslationUnits(
 					}),
 				);
 			}
+			if (input.kind === "hidden") continue;
 			// A requirement with no message at all, and a check with none of its
 			// own, which shows CommCare's sentence, have no text to translate.
 			if (input.required !== undefined && input.required.noMessage !== true) {

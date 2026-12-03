@@ -1102,6 +1102,45 @@ describe("projectBuilderLanguageMutations", () => {
 		]);
 	});
 
+	it("keeps unmatched Search fields in place when adding an empty heading", () => {
+		const heading = testUuid("matching-heading");
+		const unmatched = testUuid("unmatched-input");
+		const last = testUuid("last-matching-input");
+		const added = testUuid("new-empty-heading");
+		const doc = produce(fixture(), (draft) => {
+			const list = draft.modules[MODULE]?.caseListConfig;
+			const input = list?.searchInputs[0];
+			if (!list || !input) throw Error("Expected a Search field");
+			list.searchInputGroups = [
+				{ uuid: heading, label: "Identity", afterInput: null },
+			];
+			input.group = heading;
+			list.searchInputs.push(
+				{
+					...input,
+					uuid: unmatched,
+					group: undefined,
+					name: "other",
+					savedGroupKey: "older",
+				},
+				{ ...input, uuid: last, name: "last" },
+			);
+		});
+		const list = doc.modules[MODULE]?.caseListConfig;
+		if (!list) throw Error("Expected Search settings");
+		const planned = planSearchInputGroups(MODULE, list, [
+			{ uuid: heading, label: "Identity", inputs: [SEARCH_INPUT, last] },
+			{ uuid: added, label: "More", inputs: [] },
+		]);
+		if ("error" in planned) throw Error(planned.error);
+		const next = apply(doc, planned.mutations).modules[MODULE]?.caseListConfig;
+		expect(next?.searchInputs).toEqual(list.searchInputs);
+		expect(next?.searchInputGroups).toEqual([
+			{ uuid: heading, label: "Identity", afterInput: null },
+			{ uuid: added, label: "More", afterInput: last },
+		]);
+	});
+
 	it("applies an explicit within-heading reorder despite saved heading positions", () => {
 		const heading = testUuid("saved-search-heading");
 		const nextInput = testUuid("saved-search-field");
