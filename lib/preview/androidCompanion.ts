@@ -70,6 +70,7 @@ export async function openAndroidCompanion(
 		);
 	};
 	return {
+		id: opened.id,
 		// The claim is a fragment. It stays out of HTTP logs and referrers.
 		link: `/android-preview/open#${opened.claim}`,
 		read: async (nextSignal: AbortSignal) =>

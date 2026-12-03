@@ -28,8 +28,17 @@ import type { Kysely } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
 import type { CaseTileConnectionPredicate } from "@/lib/domain/caseTileConnectionTest";
-import { eq, literal, prop, term } from "@/lib/domain/expression/builders";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	eq,
+	ifExpr,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { TileGroupingAmbiguityError } from "../../errors";
@@ -164,6 +173,60 @@ const byName: SortKey[] = [
 		blanks: "first",
 	},
 ];
+
+it("pages Android companion matches after restore and preserves duplicate-key order", async () => {
+	const store = makeStore();
+	await seed(store);
+	await dbHandle.pool.query(
+		"UPDATE cases SET owner_id = $1 WHERE app_id = $2 AND case_name = $3",
+		["another-worker", APP_ID, "Eve"],
+	);
+	const name = term(prop("visit", "case_name"));
+	const key = {
+		kind: "expression" as const,
+		expression: ifExpr(
+			eq(name, term(literal("Dot"))),
+			term(literal("Ben")),
+			name,
+		),
+	};
+	const matches = new Map([
+		["Eve", "inaccessible"],
+		["Ben", "first"],
+		["Ada", "second"],
+		["absent", "no case"],
+	]);
+	const args = {
+		appId: APP_ID,
+		caseType: "visit",
+		reading: CASEDB_READING,
+		caseTypeSchemas: schemas(),
+		restoreScope: { ownerIds: ["owner-a"] },
+		sort: byName,
+		limit: 2,
+	};
+	const first = await store.queryAndroidCalloutMatches(args, key, matches);
+	expect(first.totalCount).toBe(3);
+	expect(
+		first.rows.map(({ case_name, calculated }) => [
+			case_name,
+			calculated["android-callout-strength"],
+		]),
+	).toEqual([
+		["Ben", "first"],
+		["Dot", "first"],
+	]);
+	const last = await store.queryAndroidCalloutMatches(
+		{ ...args, offset: 8 },
+		key,
+		matches,
+	);
+	expect(last.offset).toBe(2);
+	expect(last.rows.map(({ case_name }) => case_name)).toEqual(["Ada"]);
+	expect(
+		await store.queryAndroidCalloutMatches(args, undefined, matches),
+	).toEqual({ rows: [], totalCount: 0, offset: 0 });
+});
 
 describe("PostgresCaseStore.queryGrouped", () => {
 	it("clusters by first appearance under the user's sort", async () => {

@@ -35,6 +35,16 @@
 
 "use client";
 
+import { uuidSchema } from "@/lib/domain/uuid";
+import {
+	ANDROID_COMPANION_VERSION,
+	androidCompanionListFrame,
+} from "@/lib/preview/engine/androidCompanionProtocol";
+import {
+	androidListLookupExtraValues,
+	androidListLookupResult,
+} from "@/lib/preview/engine/androidListLookup";
+import { useAndroidCompanion } from "@/lib/preview/hooks/useAndroidCompanion";
 import { Icon } from "@iconify/react/offline";
 import tablerArrowRight from "@iconify-icons/tabler/arrow-right";
 import tablerChevronLeft from "@iconify-icons/tabler/chevron-left";
@@ -1435,6 +1445,106 @@ export function CaseListScreen({
 	}, [routeCaseReplaced, moduleUuid, navigate, setPreviewSelectedCase]);
 
 	const previewPersonaUuid = usePreviewPersonaUuid();
+	const lookup = config?.deviceLookup;
+	const lookupRun = uuidSchema.safeParse(previewSessionId).data;
+	const lookupFrame =
+		moduleUuid &&
+		androidCompanionListFrame(
+			moduleUuid,
+			previewPersonaUuid,
+			stepSession.chosenCaseIds,
+		);
+	const [lookupMatch, setLookupMatch] = useState<{
+		frame: string;
+		run: string;
+		receipt: Uuid;
+	}>();
+	const [lookupUsesText, setLookupUsesText] = useState<{
+		frame: string;
+		run: string;
+	}>();
+	const handoff = useAndroidCompanion(
+		platformRules.caseListDeviceLookup &&
+			accessPhase === "authorized" &&
+			lookup &&
+			appId &&
+			lookupRun &&
+			lookupFrame &&
+			(step === "browse" || step === "results")
+			? { appId, previewRun: lookupRun, frame: lookupFrame }
+			: undefined,
+	);
+	const lookupMatchesHere =
+		lookupMatch?.frame === lookupFrame && lookupMatch?.run === lookupRun
+			? lookupMatch
+			: undefined;
+	const lookupTextHere =
+		lookupUsesText?.frame === lookupFrame && lookupUsesText?.run === lookupRun;
+	const activeLookup = lookupTextHere ? undefined : lookupMatchesHere;
+	const lastAutomaticLookup = useRef<string | undefined>(undefined);
+	const requestLookup = async () => {
+		if (
+			!lookup ||
+			!moduleUuid ||
+			!lookupFrame ||
+			!lookupRun ||
+			!identity ||
+			handoff.pending
+		)
+			return;
+		await handoff.start(
+			moduleUuid,
+			{
+				protocol: ANDROID_COMPANION_VERSION,
+				kind: "case-list",
+				action: lookup.action,
+				extras: androidListLookupExtraValues(lookup, searchSession.context),
+				responseKeys: lookup.responses,
+			},
+			async (result, signal, receipt) => {
+				if (result.kind === "unavailable") {
+					if (result.reason === "cancelled") return;
+					throw new Error(
+						result.reason === "not-installed"
+							? "The lookup app is not installed on this Android device."
+							: "The lookup app did not return a result Preview could use.",
+					);
+				}
+				if (result.kind !== "case-list") return;
+				const projected = androidListLookupResult(
+					{ ...result, extras: new Map(result.extras) },
+					lookup.responses,
+				);
+				if (signal.aborted || projected.kind === "unchanged") return;
+				if (projected.kind === "text") {
+					setLookupUsesText({ frame: lookupFrame, run: lookupRun });
+					setFilterBox({ text: projected.text, edited: true });
+					return;
+				}
+				setLookupUsesText(undefined);
+				setLookupMatch({ frame: lookupFrame, run: lookupRun, receipt });
+				return true; // Keep the verified receipt with the list's selection step.
+			},
+		);
+	};
+	const automaticLookupKey =
+		lookup?.automatic &&
+		lookupFrame &&
+		lookupRun &&
+		identity &&
+		handoff.available &&
+		(step === "browse" || step === "results")
+			? JSON.stringify([lookupRun, lookupFrame, lookup.action])
+			: undefined;
+	useEffect(() => {
+		if (
+			!automaticLookupKey ||
+			lastAutomaticLookup.current === automaticLookupKey
+		)
+			return;
+		lastAutomaticLookup.current = automaticLookupKey;
+		void requestLookup();
+	}, [automaticLookupKey, requestLookup]);
 	// What this worker's device holds is derived from their assignment and the
 	// place tree, and neither is an argument to the read. Sign both into the
 	// request so an assignment edit or a place move re-asks instead of serving
@@ -1795,6 +1905,10 @@ export function CaseListScreen({
 		reload: reloadCases,
 	} = useCases({
 		appId,
+		...(activeLookup && {
+			androidLookupReceipt: activeLookup.receipt,
+			previewRun: previewSessionId,
+		}),
 		/* No results query runs where the list does not exist yet: on the
 		 * Search step until the worker's search completes, while the step
 		 * waits for the Search action's condition, on Results before the
@@ -2521,7 +2635,8 @@ export function CaseListScreen({
 					moduleUuid ?? "missing",
 					"search-subtitle",
 				),
-			) as string | undefined) ?? searchConfig?.searchScreenSubtitle,
+			) as string | undefined) ??
+			searchConfig?.searchScreenSubtitle,
 	});
 	const localizedSearchValidationMessages = useMemo(
 		() =>
@@ -4110,20 +4225,39 @@ export function CaseListScreen({
 				accessPhase === "authorized" &&
 				config?.deviceLookup && (
 					<div className="mb-4 space-y-1">
-						<Button type="button" variant="outline" disabled>
-							{config.deviceLookup.icon !== undefined && (
-								<ProjectMediaImage
-									assetId={config.deviceLookup.icon}
-									alt=""
-									className="size-5 shrink-0 object-contain"
-								/>
-							)}
-							{config.deviceLookup.label}
-						</Button>
-						<p className="text-sm text-nova-text-muted">
-							Open this case list on an Android device with its companion app to
-							use this lookup.
-						</p>
+						{handoff.link ? (
+							<a
+								href={handoff.link}
+								target="_blank"
+								rel="noreferrer"
+								className="text-nova-violet underline"
+							>
+								{config.deviceLookup.label}
+							</a>
+						) : (
+							<Button
+								type="button"
+								variant="outline"
+								disabled={!handoff.available || handoff.pending}
+								onClick={requestLookup}
+							>
+								{config.deviceLookup.icon !== undefined && (
+									<ProjectMediaImage
+										assetId={config.deviceLookup.icon}
+										alt=""
+										className="size-5 shrink-0 object-contain"
+									/>
+								)}
+								{config.deviceLookup.label}
+							</Button>
+						)}
+						{!handoff.available && (
+							<p className="text-sm text-nova-text-muted">
+								Open Preview on an Android device with the Nova companion to use
+								this lookup.
+							</p>
+						)}
+						{handoff.error && <p role="alert">{handoff.error}</p>}
 						{config.deviceLookup.resultHeading !== undefined && (
 							<dl className="flex flex-wrap gap-x-2 text-sm">
 								<dt className="text-nova-text-muted">Lookup results heading</dt>
@@ -4254,6 +4388,8 @@ export function CaseListScreen({
 					<ListFilterBox
 						value={filterText}
 						onChange={(text) => {
+							if (lookupFrame && lookupRun)
+								setLookupUsesText({ frame: lookupFrame, run: lookupRun });
 							setFilterBox({ text, edited: true });
 							const sortAfter = caseListSortAfterFilterText(
 								sortChoice,
