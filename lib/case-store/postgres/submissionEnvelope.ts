@@ -67,6 +67,7 @@ import {
 	isFacetWriteThroughIndex,
 	isParentUserWritePath,
 	normalizeCaseScalarTextValue,
+	operationGuardKinds,
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
@@ -1359,6 +1360,8 @@ interface ResolvedInstance {
 	readonly neutralTextProperties?: ReadonlySet<string>;
 	/** Core trims the type even when HQ received the original text. */
 	readonly deviceCaseType?: string;
+	/** The emitted guard repeats the declared type after a skipped type leaf. */
+	readonly retypeFromGuard?: string;
 	/** A create with the id the entry's session minted for it. */
 	readonly exactCreateId?: boolean;
 	readonly entryNamed?: boolean;
@@ -3635,12 +3638,26 @@ async function resolveOperationProgram(
 					links.length > 0 ||
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
-		if (operation.action === "create" || operation.retype !== undefined)
+		const authored = openedInstance.envelope.operation;
+		const retypeFromGuard =
+			authored.action === "update" &&
+			skippedRetypes.has(index) &&
+			operationGuardKinds(authored).length > 0
+				? authored.placement?.kind === "save-to-case"
+					? (authored.placement.skippedRetypeGuardType ?? authored.caseType)
+					: authored.caseType
+				: undefined;
+		if (
+			operation.action === "create" ||
+			operation.retype !== undefined ||
+			retypeFromGuard !== undefined
+		)
 			caseTypesAfterEffects.set(
 				target.caseId,
-				operation.retype ?? operation.caseType,
+				retypeFromGuard ?? operation.retype ?? operation.caseType,
 			);
 		resolvedInstances.push({
+			...(retypeFromGuard !== undefined && { retypeFromGuard }),
 			instance,
 			index,
 			executed: true,
@@ -3730,6 +3747,15 @@ async function resolveOperationProgram(
 						],
 			),
 		});
+		if (entry.retypeFromGuard !== undefined)
+			typeSteps.push({
+				operationUuid: operation.uuid,
+				action: "update",
+				target: { caseId: entry.caseId },
+				targetById: true,
+				expectedCaseType: operation.caseType,
+				resultCaseType: entry.retypeFromGuard,
+			});
 		for (const [caseId, caseType] of entry.linkedTargetTypes ?? []) {
 			typeSteps.push({
 				operationUuid: operation.uuid,
@@ -4067,6 +4093,20 @@ async function applyOperationEffects(
 
 		for (const link of entry.links) {
 			await applyLinkEffect(trx, host, appId, entry.caseId, link);
+		}
+
+		if (entry.retypeFromGuard !== undefined) {
+			keepDeviceText(entry.caseId, "case_type", undefined);
+			await trx
+				.updateTable("cases as c")
+				.set({
+					case_type: entry.retypeFromGuard,
+					...submittedCaseStamp(host.actingUserId),
+				})
+				.where("c.app_id", "=", appId)
+				.where("c.case_id", "=", entry.caseId)
+				.where("c.project_id", "=", host.projectId)
+				.execute();
 		}
 
 		// A recognized targeted action advances its timestamp even when
