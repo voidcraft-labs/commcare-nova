@@ -258,3 +258,91 @@ def test_installed_android_submits_advanced_unicode_index(hq, evidence):
             created = receipt["cases"][case_id]
             assert created["type"] == "requisition" and receipt["instanceID"] in created["forms"], receipt
             evidence("advanced-unicode-android-submitted", {"name": name, "caseType": created["type"]})
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize(("source_kind", "answer"), [
+    ("text", "child"), ("text", "extension"), ("select1", "child"), ("select1", "extension"),
+])
+def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
+    hq, formplayer_runner, editor_driver, evidence, source_kind, answer,
+):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.form_processor.models import CommCareCase
+    from lxml import etree
+
+    from proof.editors.test_advanced_label_write import _restore, HOUSEHOLD, MEMBER
+    from proof.formplayer.test_receiving_answers import _questions
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_advanced import BASE
+    from proof.observe import casedata
+
+    def source(name):
+        xform = XFormBuilder(name)
+        xform.new_question("visited_on", "Visited on", "date")
+        xform.new_question("age_seen", "Age on record", "int")
+        xform.new_question("notes", "Notes", "string")
+        if source_kind == "text":
+            xform.new_question("connection", "Connection", "string", required="true()")
+        else:
+            xform.new_question("connection", "Connection", "select1", required="true()",
+                               choices={"child": "Child", "extension": "Extension"})
+        return xform.tostring(xml_declaration=True).decode()
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE"})
+    with hq_check(config) as (state, _):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = BASE.build(author)
+        ops.upload_form_source(author, app_id, 1, 0, source, "separate-relationship-question")
+        ops.builder_save(author, app_id, 1, 0)
+        change = next(row.change for row in registry.load_variants() if row.id == "hq-advanced/open-relationship-by-question")
+        ops.set_json(author, app_id, change["pointer"], change["value"])
+        app = operations.held_app(state, app_id)
+        app.cloudcare_enabled = True
+        form = app.modules[1].forms[0]
+        link = form.actions.open_cases[0].case_indices[0]
+        link.relationship_question = "/data/connection"
+        link.reference_id = "attached_household"
+        form_id = form.unique_id
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        form = operations.held_app(state, app_id).get_form(form_id)
+        link, = form.actions.open_cases[0].case_indices
+        assert (link.reference_id, link.relationship, link.relationship_question) == (
+            "attached_household", "question", "/data/connection",
+        )
+        database = casedata.database_of_restore(_restore())
+        with serve(state, None, app_id, runner=formplayer_runner, database=database, platforms={"web-apps"}) as served:
+            with served.run("dynamic-relationship"):
+                web = apps.web(formplayer_runner, served)
+                menu = _open_command(web, web.navigate(), "Member visits")
+                household = web.navigate([*map(str, menu["selections"]), HOUSEHOLD])
+                member = web.navigate([*map(str, household["selections"]), MEMBER])
+                form = _open_command(web, member, "Untitled Form") if screen_kind(member) == "commands" else member
+                assert screen_kind(form) == "form", form
+                questions = {question["caption"]: question for question in _questions(form["tree"])}
+                connection = questions["Connection"]
+                submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
+                reply = web.submit(form["session_id"], {
+                    questions["Visited on"]["ix"]: "2026-01-30",
+                    questions["Notes"]["ix"]: "New member",
+                    connection["ix"]: submitted,
+                })
+                assert reply["status"] == "success", reply
+                submission, = served.hq.submissions
+                root = etree.fromstring(submission.instance)
+                [index] = root.xpath("//*[local-name()='index']/*[local-name()='attached_household']")
+                assert (index.text, index.get("relationship")) == (HOUSEHOLD, answer)
+                created = CommCareCase.objects.get_case(index.getparent().getparent().get("case_id"), state.domain)
+                [stored] = created.indices
+                worker_id = root.xpath("string(//*[local-name()='meta']/*[local-name()='userID'])")
+                assert worker_id
+                assert (stored.identifier, stored.referenced_id, stored.relationship, created.owner_id) == (
+                    "attached_household", HOUSEHOLD, answer, "-" if answer == "extension" else worker_id,
+                )
+                evidence("dynamic-relationship-from-separate-field", {
+                    "source": source_kind, "relationship": stored.relationship, "target": stored.referenced_id,
+                    "owner": created.owner_id, "name": created.name,
+                })
