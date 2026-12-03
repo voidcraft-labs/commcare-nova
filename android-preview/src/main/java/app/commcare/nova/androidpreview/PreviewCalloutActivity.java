@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -168,7 +169,11 @@ public final class PreviewCalloutActivity extends Activity {
             try (var output = connection.getOutputStream()) {
                 output.write(bytes);
             }
-            if (connection.getResponseCode() != expected) throw new java.io.IOException("Android handoff failed");
+			int statusCode = connection.getResponseCode();
+			if (statusCode != expected) {
+				if (BuildConfig.DEBUG) Log.w("NovaPreviewCallout", "Device request returned " + statusCode);
+				throw new java.io.IOException("Android handoff failed");
+			}
             if (expected == 204) return "";
             try (InputStream stream = connection.getInputStream()) {
                 return new String(CalloutCodec.read(stream, BODY_LIMIT), StandardCharsets.UTF_8);
