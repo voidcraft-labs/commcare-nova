@@ -416,9 +416,11 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         }
 
 
-@pytest.mark.parametrize("repeated", [False, True], ids=["one-write", "rows-share-the-selected-id"])
+@pytest.mark.parametrize(("repeated", "write_note"), [
+    (False, False), (True, False), (True, True),
+], ids=["one-write", "rows-share-the-selected-id", "rows-retype-and-save-to-the-selected-id"])
 def test_selected_case_keeps_a_later_rename_after_its_type_changes(
-    hq, core_runner, editor_driver, tmp_path, repeated,
+    hq, core_runner, editor_driver, tmp_path, repeated, write_note,
 ):
     from dataclasses import replace
 
@@ -438,7 +440,9 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
-        witness = "selected-repeat-retype-rename" if repeated else "selected-retype-rename"
+        witness = "selected-repeat-write-retype" if write_note else (
+            "selected-repeat-retype-rename" if repeated else "selected-retype-rename"
+        )
 
         def form_source(name):
             source = XFormBuilder(name)
@@ -463,8 +467,13 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             ):
                 rows = repeated and block == "new_type"
                 parent = data.find("{*}changes") if rows else data
-                content, binds = _block(block, saved_type, f"<update><{leaf}/></update>", MENU_CASE,
-                                        [(f"update/{leaf}", expression)], group="/data/changes" if rows else "/data")
+                writes = f"<{leaf}/>"
+                calculates = [(f"update/{leaf}", expression)]
+                if rows and write_note:
+                    writes += "<source_note/>"
+                    calculates.append(("update/source_note", 'calculate="current()/../../../../row_note"'))
+                content, binds = _block(block, saved_type, f"<update>{writes}</update>", MENU_CASE,
+                                        calculates, group="/data/changes" if rows else "/data")
                 data_xml = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'
                 parent.extend(etree.fromstring(data_xml.encode())[:])
                 bind_xml = f'<nodes xmlns="{etree.QName(model).namespace}">{binds}</nodes>'
@@ -511,6 +520,8 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
                 assert case.get("case_id") == chosen_id
                 if kind == "new_type":
                     assert case.findtext(f"{CASE}update/{CASE}case_type") == "visit"
+                    if write_note:
+                        assert case.findtext(f"{CASE}update/{CASE}source_note") == "Round completed"
                 else:
                     assert case.findtext(f"{CASE}update/{CASE}case_name") == "  Reviewed visit  "
                     assert case.find(f"{CASE}update/{CASE}case_type") is None
@@ -525,6 +536,8 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             assert server.name == "  Reviewed visit  "
             assert row.findtext("{*}case_name") == "Reviewed visit"
             assert server.case_json["legacy_value"] == row.findtext("legacy_value") == "007"
+            if write_note:
+                assert server.case_json["source_note"] == row.findtext("source_note") == "Round completed"
             write_evidence(f"{witness}-{stage}", {
                 "id": chosen_id, "type": server.type, "name": server.name, "legacy": server.case_json["legacy_value"],
             })
