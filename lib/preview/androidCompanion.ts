@@ -65,6 +65,19 @@ export function androidPreviewCalloutBridge() {
 	return host.NovaPreviewCallout;
 }
 
+/** The signed Android host can play the recording with the native player,
+ * including HTTP recordings that a browser on Nova's HTTPS page may block. */
+export function playAndroidPreviewNavigationRecording(
+	address: string,
+): boolean {
+	const host = window as Window & {
+		NovaPreviewRecording?: { postMessage: (address: string) => void };
+	};
+	if (!host.NovaPreviewRecording) return false;
+	host.NovaPreviewRecording.postMessage(address);
+	return true;
+}
+
 export async function openAndroidCompanion(
 	frame: AndroidCompanionFrame,
 	owner: z.infer<typeof uuidSchema>,

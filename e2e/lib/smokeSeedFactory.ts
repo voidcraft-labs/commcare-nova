@@ -1869,9 +1869,25 @@ export async function createSmokeBuilders(
 					properties: {},
 				},
 			});
+			// HQ gives a navigation label a suite audio slot when the carrier has
+			// an ordinary recording. The installed Preview plays its locale's URL.
+			const bytes = amrNb();
+			const contentHash = createHash("sha256").update(bytes).digest("hex");
+			const { assetId: sharedRecording } = await createReadyAsset({
+				owner: SEED.userId,
+				project_id: seedProjectId,
+				contentHash,
+				mimeType: "audio/amr",
+				kind: "audio",
+				extension: ".amr",
+				sizeBytes: bytes.length,
+				gcsObjectKey: gcsObjectKeyFor(seedProjectId, contentHash, ".amr"),
+				originalFilename: "visits.amr",
+				mediaFormat: "amr",
+			});
 			const automaticAppId = await seedRuntimeApp(
 				`${seed.appName} Automatic`,
-				(id) => buildAndroidDeviceLookupBlueprint(id, true),
+				(id) => buildAndroidDeviceLookupBlueprint(id, true, sharedRecording),
 			);
 			const workerCases = await withProjectContext(
 				seedProjectId,
