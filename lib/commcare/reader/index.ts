@@ -27,6 +27,7 @@ import {
 	compareEntryFacts,
 	compareEntryFactsSteps,
 	readCaseManagement,
+	registerScalarConstraints,
 	settleCaseManagement,
 	settleCaseManagementSteps,
 	writeCaseOperations,
@@ -121,6 +122,7 @@ const REGISTRATION_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 		(ctx) => compareEntryFactsSteps(ctx, ctx.draft),
 	],
 	[(ctx) => registerLinkExpressions(ctx, ctx.draft)],
+	[registerScalarConstraints],
 ];
 
 const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
