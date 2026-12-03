@@ -3470,12 +3470,13 @@ export function readSaveToCaseBlocks(
 				calculate !== undefined && !untrimmed(calculate).trimmed;
 			const noRenameGuard = !guardKinds.includes("text");
 			if (rawRename || noRenameGuard)
-				candidate.read = {
+				read = {
 					...read,
 					...(rawRename && { rawRename: true as const }),
 					...(noRenameGuard && { noRenameGuard: true as const }),
 				};
 		}
+		candidate.read = read;
 		if (read.kind !== "create") continue;
 		const raw = (key: string) => {
 			const value = binds.get(key)?.attribs.calculate;
