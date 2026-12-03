@@ -38,10 +38,12 @@ If a create can reuse a case ID, it must always send its owner. A conditional
 update after opening the existing case can change that owner when the condition
 holds.
 
-An update can change a case’s type when the new type can keep its saved
-values. A date can become text and keeps the original date string, such as
-`2026-04-17`. Other changes that need to convert existing values still
-require compatible property types.
+When a case changes type, its saved values stay with it. If the new type
+declares a property as a number, an older value such as `007` keeps its
+spelling and reads as 7 in a numeric comparison. An older text value such as
+`blue` stays in the record and reads as nonnumeric. A case change can copy a
+saved value with its spelling intact. A worker entering a new numeric answer
+still needs to enter a number.
 
 A survey can also create a case with text, then change its type and replace
 that text with a date in the same submission. You can use a required,
