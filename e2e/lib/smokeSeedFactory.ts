@@ -1752,7 +1752,12 @@ export async function createSmokeBuilders(
 				`${seed.appName} Automatic`,
 				(id) => buildAndroidDeviceLookupBlueprint(id, true),
 			);
-			await caseStore.insert({
+			const workerCases = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				seed.worker.uuid,
+			);
+			await workerCases.insert({
 				appId: automaticAppId,
 				row: {
 					case_type: seed.caseType,
@@ -1761,7 +1766,7 @@ export async function createSmokeBuilders(
 					properties: {},
 				},
 			});
-			await caseStore.insert({
+			await workerCases.insert({
 				appId: automaticAppId,
 				row: {
 					case_type: seed.caseType,
