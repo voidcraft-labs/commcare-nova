@@ -1610,6 +1610,28 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
+	it("keeps the false branch of a conditional guard on a keyed create", () => {
+		const keyed = create({ target: { kind: "new", idFrom: TEXT } });
+		const guarded = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: CREATE },
+			retype: "client",
+			retypeCondition: eq(formField(TEXT), literal("retype")),
+		});
+		expect(codesFor([keyed, guarded])).toEqual([]);
+		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
+			keyed,
+			{
+				...guarded,
+				placement: {
+					kind: "save-to-case",
+					path: ["guarded_change"],
+					skippedRetypeGuardType: "client",
+				},
+			},
+		]);
+	});
+
 	it("rejects ambiguous and cross-repeat create references", () => {
 		expectCode("CASE_OPERATION_AMBIGUOUS_REFERENCE", [
 			create({ forEach: { repeat: REPEAT_A } }),

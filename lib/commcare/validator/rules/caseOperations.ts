@@ -129,6 +129,10 @@ import {
 } from "@/lib/domain/expression/walk";
 import { keepsHiddenClock } from "@/lib/domain/fieldValueType";
 import {
+	caseOperationProtectsAuthoredKey,
+	skippedRetypeGuardType,
+} from "@/lib/domain/forms";
+import {
 	caseOperationIdNameProblem,
 	caseOperationLinkNameProblem,
 	caseOperationNameSentence,
@@ -900,7 +904,13 @@ function validateOperation(
 			producer?.action === "create" &&
 			producer.target.kind === "new" &&
 			producer.target.idFrom !== undefined &&
-			operation.retype !== producer.caseType
+			operation.retype !== producer.caseType &&
+			// The true branch is rejected before any write. The false branch
+			// is safe only if the guard saves the producer's original type.
+			!(
+				caseOperationProtectsAuthoredKey(operation) &&
+				skippedRetypeGuardType(operation) === producer.caseType
+			)
 		) {
 			errors.push(
 				opError(
