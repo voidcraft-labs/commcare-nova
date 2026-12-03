@@ -75,6 +75,7 @@ import { caseOperationConditionalGuardUuids } from "@/lib/doc/caseOperationOrder
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	caseOperationProtectsAuthoredKey,
 	caseScalarTextGuards,
 	caseScalarTextSiblings,
 	expressionSlotValue,
@@ -308,17 +309,7 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 		(operation.links ?? []).some((link) => link.target?.kind === "expression")
 	)
 		kinds.push("type");
-	if (
-		operation.action === "update" &&
-		((operation.retype !== undefined &&
-			operation.retype !== operation.caseType) ||
-			(operation.retypeExpression !== undefined &&
-				!(
-					operation.placement?.kind === "save-to-case" &&
-					operation.placement.noRetypeKeyGuard
-				)))
-	)
-		kinds.push("retype");
+	if (caseOperationProtectsAuthoredKey(operation)) kinds.push("retype");
 	const withoutNativeTextGuard =
 		operation.action === "create" &&
 		operation.placement?.kind === "save-to-case" &&

@@ -243,199 +243,203 @@ describe("Preview structural XPath instances", () => {
 		}
 	});
 
-	it("projects the device casedb attributes, properties, and parent index", () => {
-		const openedAt = new Date(2026, 7, 1, 12);
-		const modifiedAt = new Date(2026, 7, 2, 12);
-		const instance = caseDatabaseXPathInstance(
-			{
-				rows: [
-					row({ case_id: "household-1", case_type: "household" }),
-					row({
-						case_id: "patient-1",
-						parent_case_id: "household-1",
-						external_id: "ext-1",
-						opened_on: openedAt,
-						modified_on: modifiedAt,
-						properties: {
-							district: "north",
-							score: 7,
-							decimal_zero: 0,
-							active: true,
-						},
-					}),
-				],
-				indices: [
-					{
-						case_id: "patient-1",
-						ancestor_id: "household-1",
-						identifier: "parent",
-						relationship: "child",
-						depth: 1,
-						target_case_type: "household",
-					},
-					{
-						case_id: "patient-1",
-						ancestor_id: "host-1",
-						identifier: "host_case",
-						relationship: "extension",
-						depth: 1,
-						target_case_type: "host",
-					},
-				],
-			},
-			[
+	it.each(["patient", "  patient  "])(
+		"projects the device casedb attributes, properties, and parent index from case type %j",
+		(storedType) => {
+			const openedAt = new Date(2026, 7, 1, 12);
+			const modifiedAt = new Date(2026, 7, 2, 12);
+			const instance = caseDatabaseXPathInstance(
 				{
-					name: "patient",
-					properties: [
+					rows: [
+						row({ case_id: "household-1", case_type: "household" }),
+						row({
+							case_id: "patient-1",
+							case_type: storedType,
+							parent_case_id: "household-1",
+							external_id: "ext-1",
+							opened_on: openedAt,
+							modified_on: modifiedAt,
+							properties: {
+								district: "north",
+								score: 7,
+								decimal_zero: 0,
+								active: true,
+							},
+						}),
+					],
+					indices: [
 						{
-							name: "decimal_zero",
-							label: proseText("Decimal zero"),
-							data_type: "decimal",
+							case_id: "patient-1",
+							ancestor_id: "household-1",
+							identifier: "parent",
+							relationship: "child",
+							depth: 1,
+							target_case_type: "household",
+						},
+						{
+							case_id: "patient-1",
+							ancestor_id: "host-1",
+							identifier: "host_case",
+							relationship: "extension",
+							depth: 1,
+							target_case_type: "host",
 						},
 					],
 				},
-			],
-		);
-		const ctx = context(new Map([["casedb", instance]]));
-		const patientNode = instance
-			.root()
-			.children("casedb")[0]
-			?.children("case")
-			.find((node) => node.attributes("case_id")[0]?.value() === "patient-1");
-		const opened = patientNode?.children("date_opened")[0]?.value();
-		const modified = patientNode?.children("last_modified")[0]?.value();
-		expect(opened).toBeInstanceOf(XPathDate);
-		expect((opened as XPathDate).timeMilliseconds).toBeNull();
-		expect(modified).toBeInstanceOf(XPathDate);
-		expect((modified as XPathDate).timeMilliseconds).toBeNull();
+				[
+					{
+						name: "patient",
+						properties: [
+							{
+								name: "decimal_zero",
+								label: proseText("Decimal zero"),
+								data_type: "decimal",
+							},
+						],
+					},
+				],
+			);
+			const ctx = context(new Map([["casedb", instance]]));
+			const patientNode = instance
+				.root()
+				.children("casedb")[0]
+				?.children("case")
+				.find((node) => node.attributes("case_id")[0]?.value() === "patient-1");
+			const opened = patientNode?.children("date_opened")[0]?.value();
+			const modified = patientNode?.children("last_modified")[0]?.value();
+			expect(opened).toBeInstanceOf(XPathDate);
+			expect((opened as XPathDate).timeMilliseconds).toBeNull();
+			expect(modified).toBeInstanceOf(XPathDate);
+			expect((modified as XPathDate).timeMilliseconds).toBeNull();
 
-		expect(
-			evaluate(
-				"count(instance('casedb')/casedb/case[@case_type='patient'])",
-				ctx,
-			),
-		).toBe(1);
-		expect(
-			evaluate(
-				"string(instance('casedb')/casedb/case[@case_id='patient-1']/decimal_zero)",
-				ctx,
-			),
-		).toBe("0.0");
-		expect(
-			evaluate(
-				"instance('casedb')/casedb/case[@case_id='patient-1']/district",
-				ctx,
-			),
-		).toBe("north");
-		expect(
-			evaluate(
-				"instance('casedb')/casedb/case[@case_id='patient-1']/@external_id",
-				ctx,
-			),
-		).toBe("ext-1");
-		expect(
-			evaluate(
-				"count(instance('casedb')/casedb/case[@case_id='household-1']/@external_id)",
-				ctx,
-			),
-		).toBe(0);
-		expect(
-			evaluate(
-				"count(instance('casedb')/casedb/case[@case_id='patient-1']/@category) + count(instance('casedb')/casedb/case[@case_id='patient-1']/@state)",
-				ctx,
-			),
-		).toBe(0);
-		expect(
-			evaluate(
-				"string(instance('casedb')/casedb/case[@case_id='patient-1']/@category) = '' and string(instance('casedb')/casedb/case[@case_id='patient-1']/@state) = ''",
-				ctx,
-			),
-		).toBe(true);
-		expect(
-			evaluate(
-				"string(instance('casedb')/casedb/case[@case_id='patient-1']/external_id)",
-				ctx,
-			),
-		).toBe("ext-1");
-		expect(
-			evaluate(
-				"count(instance('casedb')/casedb/case[@case_id='patient-1']/missing_property)",
-				ctx,
-			),
-		).toBe(0);
-		expect(
-			evaluate(
-				"number(instance('casedb')/casedb/case[@case_id='patient-1']/score) = 7 and instance('casedb')/casedb/case[@case_id='patient-1']/active = true()",
-				ctx,
-			),
-		).toBe(true);
-		expect(
-			evaluate(
-				"index-of(instance('casedb')/casedb/case[@case_id='patient-1']/score, '7')",
-				ctx,
-			),
-		).toBe(0);
-		expect(
-			evaluate(
-				"index-of(instance('casedb')/casedb/case[@case_id='patient-1']/active, 'true')",
-				ctx,
-			),
-		).toBe(0);
-		expect(
-			evaluate(
-				"string(instance('casedb')/casedb/case[@case_id='patient-1']/date_opened)",
-				ctx,
-			),
-		).toBe("2026-08-01");
-		expect(
-			evaluate(
-				"number(instance('casedb')/casedb/case[@case_id='patient-1']/date_opened) = number(date('2026-08-01'))",
-				ctx,
-			),
-		).toBe(true);
-		expect(
-			evaluate(
-				"string(instance('casedb')/casedb/case[@case_id='patient-1']/last_modified)",
-				ctx,
-			),
-		).toBe("2026-08-02");
-		expect(
-			evaluate(
-				"number(instance('casedb')/casedb/case[@case_id='patient-1']/last_modified) = number(date('2026-08-02'))",
-				ctx,
-			),
-		).toBe(true);
-		expect(
-			evaluate(
-				"count(instance('casedb')/casedb/case[@case_id='household-1']/index) + count(instance('casedb')/casedb/case[@case_id='household-1']/attachment)",
-				ctx,
-			),
-		).toBe(2);
-		expect(
-			evaluate(
-				"instance('casedb')/casedb/case[@case_id='patient-1']/index/parent[@case_type='household']",
-				ctx,
-			),
-		).toBe("household-1");
-		expect(
-			evaluate(
-				"instance('casedb')/casedb/case[@case_id='patient-1']/index/host_case[@relationship='extension'][@case_type='host']",
-				ctx,
-			),
-		).toBe("host-1");
-		expect(
-			evaluate(
-				"count(instance('casedb')/casedb/case[@case_id='patient-1']/index/not_yet_written)",
-				ctx,
-			),
-		).toBe(0);
-		expect(
-			evaluate(
-				"count(instance('casedb')/casedb/case[@case_id='patient-1']/index/not_yet_written/@case_type) + count(instance('casedb')/casedb/case[@case_id='patient-1']/index/not_yet_written/@relationship)",
-				ctx,
-			),
-		).toBe(0);
-	});
+			expect(
+				evaluate(
+					"count(instance('casedb')/casedb/case[@case_type='patient'])",
+					ctx,
+				),
+			).toBe(1);
+			expect(
+				evaluate(
+					"string(instance('casedb')/casedb/case[@case_id='patient-1']/decimal_zero)",
+					ctx,
+				),
+			).toBe("0.0");
+			expect(
+				evaluate(
+					"instance('casedb')/casedb/case[@case_id='patient-1']/district",
+					ctx,
+				),
+			).toBe("north");
+			expect(
+				evaluate(
+					"instance('casedb')/casedb/case[@case_id='patient-1']/@external_id",
+					ctx,
+				),
+			).toBe("ext-1");
+			expect(
+				evaluate(
+					"count(instance('casedb')/casedb/case[@case_id='household-1']/@external_id)",
+					ctx,
+				),
+			).toBe(0);
+			expect(
+				evaluate(
+					"count(instance('casedb')/casedb/case[@case_id='patient-1']/@category) + count(instance('casedb')/casedb/case[@case_id='patient-1']/@state)",
+					ctx,
+				),
+			).toBe(0);
+			expect(
+				evaluate(
+					"string(instance('casedb')/casedb/case[@case_id='patient-1']/@category) = '' and string(instance('casedb')/casedb/case[@case_id='patient-1']/@state) = ''",
+					ctx,
+				),
+			).toBe(true);
+			expect(
+				evaluate(
+					"string(instance('casedb')/casedb/case[@case_id='patient-1']/external_id)",
+					ctx,
+				),
+			).toBe("ext-1");
+			expect(
+				evaluate(
+					"count(instance('casedb')/casedb/case[@case_id='patient-1']/missing_property)",
+					ctx,
+				),
+			).toBe(0);
+			expect(
+				evaluate(
+					"number(instance('casedb')/casedb/case[@case_id='patient-1']/score) = 7 and instance('casedb')/casedb/case[@case_id='patient-1']/active = true()",
+					ctx,
+				),
+			).toBe(true);
+			expect(
+				evaluate(
+					"index-of(instance('casedb')/casedb/case[@case_id='patient-1']/score, '7')",
+					ctx,
+				),
+			).toBe(0);
+			expect(
+				evaluate(
+					"index-of(instance('casedb')/casedb/case[@case_id='patient-1']/active, 'true')",
+					ctx,
+				),
+			).toBe(0);
+			expect(
+				evaluate(
+					"string(instance('casedb')/casedb/case[@case_id='patient-1']/date_opened)",
+					ctx,
+				),
+			).toBe("2026-08-01");
+			expect(
+				evaluate(
+					"number(instance('casedb')/casedb/case[@case_id='patient-1']/date_opened) = number(date('2026-08-01'))",
+					ctx,
+				),
+			).toBe(true);
+			expect(
+				evaluate(
+					"string(instance('casedb')/casedb/case[@case_id='patient-1']/last_modified)",
+					ctx,
+				),
+			).toBe("2026-08-02");
+			expect(
+				evaluate(
+					"number(instance('casedb')/casedb/case[@case_id='patient-1']/last_modified) = number(date('2026-08-02'))",
+					ctx,
+				),
+			).toBe(true);
+			expect(
+				evaluate(
+					"count(instance('casedb')/casedb/case[@case_id='household-1']/index) + count(instance('casedb')/casedb/case[@case_id='household-1']/attachment)",
+					ctx,
+				),
+			).toBe(2);
+			expect(
+				evaluate(
+					"instance('casedb')/casedb/case[@case_id='patient-1']/index/parent[@case_type='household']",
+					ctx,
+				),
+			).toBe("household-1");
+			expect(
+				evaluate(
+					"instance('casedb')/casedb/case[@case_id='patient-1']/index/host_case[@relationship='extension'][@case_type='host']",
+					ctx,
+				),
+			).toBe("host-1");
+			expect(
+				evaluate(
+					"count(instance('casedb')/casedb/case[@case_id='patient-1']/index/not_yet_written)",
+					ctx,
+				),
+			).toBe(0);
+			expect(
+				evaluate(
+					"count(instance('casedb')/casedb/case[@case_id='patient-1']/index/not_yet_written/@case_type) + count(instance('casedb')/casedb/case[@case_id='patient-1']/index/not_yet_written/@relationship)",
+					ctx,
+				),
+			).toBe(0);
+		},
+	);
 
 	it("uses retained schema types for case types no longer in the Blueprint", () => {
 		const instance = caseDatabaseXPathInstance({

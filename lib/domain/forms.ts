@@ -452,6 +452,23 @@ export const RESERVED_CASE_OPERATION_TYPES: ReadonlySet<string> = new Set([
 	"user-owner-mapping-case",
 ]);
 
+/** Whether an update carries the worker guard that keeps a calculated
+ * create's deterministic ID tied to its original type. */
+export function caseOperationProtectsAuthoredKey(
+	operation: CaseOperation,
+): boolean {
+	return (
+		operation.action === "update" &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRetypeKeyGuard
+		) &&
+		(operation.retypeExpression !== undefined ||
+			(operation.retype !== undefined &&
+				operation.retype !== operation.caseType))
+	);
+}
+
 /**
  * The indices a write walks from its operation's case to the case it saves
  * to, each step the one a `prop` read's `ancestor` arm takes. Absent: the

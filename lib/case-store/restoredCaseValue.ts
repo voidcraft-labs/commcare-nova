@@ -50,8 +50,11 @@ export function restoreRetainedCaseClocks<
 		...snapshot,
 		legacyTimeTagsKnown: true,
 		rows: snapshot.rows.map((row) => {
-			const stored = snapshot.propertyTypes?.[row.case_type];
-			const authored = declared.get(row.case_type);
+			const restoredType = normalizeCaseScalarTextValue(row.case_type);
+			const stored =
+				snapshot.propertyTypes?.[row.case_type] ??
+				snapshot.propertyTypes?.[restoredType];
+			const authored = declared.get(restoredType);
 			if (!stored && !authored) return row;
 			const tags = Object.entries(row.properties).filter(
 				([key, value]) =>
@@ -101,7 +104,9 @@ export function withSnapshotDecimals<
 		]),
 	);
 	return rows.map((row) => {
-		const decimals = byType.get(row.case_type);
+		const decimals =
+			byType.get(row.case_type) ??
+			byType.get(normalizeCaseScalarTextValue(row.case_type));
 		return decimals === undefined ? row : withDeviceDecimals(row, decimals);
 	});
 }

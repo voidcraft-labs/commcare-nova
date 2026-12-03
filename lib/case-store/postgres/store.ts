@@ -2078,7 +2078,11 @@ export class PostgresCaseStore implements CaseStore {
 		caseTypes: readonly string[],
 		boundedFlatClose?: true,
 	): Promise<Record<string, Readonly<Record<string, CasePropertyDataType>>>> {
-		const names = [...new Set(caseTypes)].sort();
+		const names = [
+			...new Set(
+				caseTypes.flatMap((type) => [type, normalizeCaseScalarTextValue(type)]),
+			),
+		].sort();
 		if (names.length === 0) return {};
 		const schemas = trx
 			.selectFrom("case_type_schemas")
@@ -2092,16 +2096,24 @@ export class PostgresCaseStore implements CaseStore {
 					sql`payload.case_type asc`,
 				)
 			: await projection.execute();
-		const propertyTypes: Record<
+		const propertyTypes = new Map<
 			string,
 			Readonly<Record<string, CasePropertyDataType>>
-		> = {};
+		>();
 		for (const row of schemaRows) {
-			propertyTypes[row.case_type] = Object.fromEntries(
-				decodeStoredCaseSchema(appId, row.case_type, row.schema).dataTypes,
+			propertyTypes.set(
+				row.case_type,
+				Object.fromEntries(
+					decodeStoredCaseSchema(appId, row.case_type, row.schema).dataTypes,
+				),
 			);
 		}
-		return propertyTypes;
+		for (const type of caseTypes) {
+			if (propertyTypes.has(type)) continue;
+			const restored = propertyTypes.get(normalizeCaseScalarTextValue(type));
+			if (restored !== undefined) propertyTypes.set(type, restored);
+		}
+		return Object.fromEntries(propertyTypes);
 	}
 
 	/**
@@ -3619,6 +3631,15 @@ export class PostgresCaseStore implements CaseStore {
 					neutralTextProperties: args.neutralTextProperties,
 				});
 				mergedProperties = { ...existing.properties, ...incoming };
+			} else if (validator !== undefined && submitted) {
+				// A received form changes only its own leaves. A previous type change can
+				// leave older text on a property the current type declares as numeric.
+				this.assertValidProperties(validator, {
+					appId: args.appId,
+					caseType: schemaType,
+					properties: incoming,
+				});
+				mergedProperties = { ...existing.properties, ...incoming };
 			} else if (validator !== undefined) {
 				const inherited: Record<string, unknown> = {};
 				for (const [key, value] of Object.entries(existing.properties)) {
@@ -3633,11 +3654,7 @@ export class PostgresCaseStore implements CaseStore {
 					caseType: schemaType,
 					properties: mergedProperties,
 				});
-				if (
-					submitted ||
-					validator.linkedOnly ||
-					args.preserveExistingProperties
-				)
+				if (validator.linkedOnly || args.preserveExistingProperties)
 					mergedProperties = { ...existing.properties, ...mergedProperties };
 			}
 		}
