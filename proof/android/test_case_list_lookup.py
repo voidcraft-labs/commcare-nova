@@ -919,6 +919,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
         {"key": "force_xpath_parsing", "value": "yes"},
         {"key": "mode", "value": "3  *  4"},
         {"key": "tag", "value": "concat( 'visit-', substr('north', 0, 2) )"},
+        {"key": "region", "value": "North district"},
     ]
     with hq_check(CONFIGURATION) as (state, _):
         app_id, menu_id = _lookup_case_list(
@@ -1027,6 +1028,10 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
 
 
 @pytest.mark.parametrize(("extras", "expected"), [
+    (
+        [{"key": "region", "value": "North district"}, {"key": "mode", "value": "'visit'"}],
+        {"region": "North district", "mode": "'visit'"},
+    ),
     (
         [{"key": "mode", "value": "'first'"}, {"key": "mode", "value": "'last'"}],
         {"mode": "'last'"},

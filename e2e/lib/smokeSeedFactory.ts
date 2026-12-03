@@ -1896,6 +1896,15 @@ export async function createSmokeBuilders(
 					properties: {},
 				},
 			});
+			await caseStore.insert({
+				appId: automaticAppId,
+				row: {
+					case_type: seed.caseType,
+					case_name: "Outside this worker’s restore",
+					status: "open",
+					properties: {},
+				},
+			});
 			return { androidDeviceLookup: { appId, caseId, automaticAppId } };
 		},
 		"preview-android-media": async () => {

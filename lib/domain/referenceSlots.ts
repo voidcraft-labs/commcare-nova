@@ -2678,6 +2678,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.extras[].compactSum": "wire-token",
 	"caseListConfig.deviceLookup.extras[].savedSpelling": "wire-token",
 	"caseListConfig.deviceLookup.extras[].shadowedText": "wire-token",
+	"caseListConfig.deviceLookup.extras[].legacyText": "wire-token",
 	"caseListConfig.deviceLookup.extras[].uuid": "identity",
 	"caseListConfig.deviceLookup.extras[].name": "wire-token",
 	"caseListConfig.deviceLookup.extras[].value": "data-literal",
