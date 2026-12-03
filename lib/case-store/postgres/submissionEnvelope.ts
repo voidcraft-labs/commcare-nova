@@ -150,7 +150,7 @@ import {
 import type { FormFieldBindingValue, TermBindings } from "../sql/compileTerm";
 import type { Database, JsonObject, JsonValue } from "../sql/database";
 import { resolveViewerTimeZone } from "../sql/viewerTimeZone";
-import type { CaseUpdate } from "../store";
+import type { CaseIndexRow, CaseRow, CaseUpdate } from "../store";
 import type {
 	ApplySubmissionArgs,
 	CaseOperationProgram,
@@ -1758,6 +1758,7 @@ export async function executeSubmissionEnvelope(
 		readonly deviceModifiedIds: ReadonlySet<string>;
 		readonly deviceWrites: ReadonlyMap<string, DeviceCaseWrites>;
 		readonly deviceUnchangedTimes: ReadonlyMap<string, Date | null>;
+		readonly receivedDevicePatch?: ReceivedCaseDevicePatch;
 	}
 > {
 	const deviceExternalIds: DeviceExternalIds = new Map();
@@ -1808,12 +1809,14 @@ export async function executeSubmissionEnvelope(
 		selectedCaseIds,
 		currentAccess,
 		opening?.submittedCaseIds,
+		opening?.cases.rows,
 	);
 	if (prepared.flatClose)
 		await host.checkFlatCloseSelection(trx, prepared.flatClose);
 	const operationRecords: OperationEffectRecord[] = [];
 	const reachedWriteCaseIds = new Set<string>();
 	let registeredCaseId: string | undefined;
+	let receivedDevicePatch: ReceivedCaseDevicePatch | undefined;
 
 	if (operations !== undefined && !prepared.flatClose?.withoutEffects) {
 		const program = await resolveOperationProgram(
@@ -1953,6 +1956,25 @@ export async function executeSubmissionEnvelope(
 				});
 			}
 		}
+		const receivedIds = receivedSubmissionIdentities(
+			program.resolved,
+			opening?.cases.rows ?? [],
+			opening?.submittedCaseIds ?? [],
+		);
+		const knownReceived = opening?.cases.rows.flatMap((row) =>
+			row.deviceReceivedCaseId !== undefined &&
+			receivedIds.get(row.case_id) === row.deviceReceivedCaseId
+				? [row.deviceReceivedCaseId]
+				: [],
+		);
+		const receivedRows = await loadTargetRows(
+			trx,
+			host,
+			args.appId,
+			{ unheldIds: [], anyIds: [...receivedIds.values()] },
+			currentAccess,
+			knownReceived,
+		);
 		await applyOperationEffects(
 			trx,
 			host,
@@ -1963,7 +1985,23 @@ export async function executeSubmissionEnvelope(
 			deviceOwners,
 			deviceCaseIdLeaves,
 			devicePropertySpellings,
+			receivedIds,
+			receivedRows,
 		);
+		if (receivedIds.size > 0) {
+			const { submittedOn } = await trx
+				.selectNoFrom(sql<Date>`now()`.as("submittedOn"))
+				.executeTakeFirstOrThrow();
+			receivedDevicePatch = projectReceivedCaseIdentities(
+				args.appId,
+				host.actingUserId,
+				submittedOn,
+				opening?.cases.rows ?? [],
+				program.resolved,
+				receivedIds,
+				deviceOwners,
+			);
+		}
 	}
 
 	const ordinary = args.ordinary;
@@ -1983,6 +2021,227 @@ export async function executeSubmissionEnvelope(
 		deviceModifiedIds,
 		deviceWrites,
 		deviceUnchangedTimes,
+		receivedDevicePatch,
+	};
+}
+
+/** HQ applies the received IDs. Core continues to refer to the lexical IDs
+ * in the form and its unsynced case database. Only a signed receipt can carry
+ * a previously resolved pair into another form. */
+function receivedSubmissionIdentities(
+	resolved: readonly ResolvedInstance[],
+	openedRows: readonly CaseRow[],
+	submittedCaseIds: readonly string[],
+): ReadonlyMap<string, string> {
+	const submitted = new Set(submittedCaseIds);
+	const ids = new Map<string, string>();
+	for (const row of openedRows) {
+		if (row.deviceReceivedCaseId !== undefined && submitted.has(row.case_id)) {
+			ids.set(row.case_id, row.deviceReceivedCaseId);
+		}
+	}
+	for (const entry of resolved) {
+		if (!entry.executed || !entry.exactCreateId || entry.mergesExisting)
+			continue;
+		const received = receivedCaseDatetimeText(entry.caseId);
+		if (received !== entry.caseId) ids.set(entry.caseId, received);
+	}
+	return ids;
+}
+
+function receiveOperationIdentities(
+	entry: ResolvedInstance,
+	identities: ReadonlyMap<string, string>,
+	receivedRows: ReadonlyMap<string, SessionAnchor>,
+): ResolvedInstance {
+	const received = (id: string) => identities.get(id) ?? id;
+	const caseId = received(entry.caseId);
+	const stored = receivedRows.get(caseId);
+	return {
+		...entry,
+		caseId,
+		mergesExisting:
+			entry.mergesExisting ||
+			(entry.exactCreateId === true && stored !== undefined),
+		links: entry.links.map((link) => ({
+			...link,
+			targetCaseId:
+				link.targetCaseId === null ? null : received(link.targetCaseId),
+		})),
+		viaWrites: entry.viaWrites.map((write) => ({
+			...write,
+			caseId: received(write.caseId),
+		})),
+		emptyLinkedCaseIds: entry.emptyLinkedCaseIds?.map(received),
+	};
+}
+
+/** The device's separate rows when several lexical IDs share an HQ row. */
+export interface ReceivedCaseDevicePatch {
+	readonly rows: readonly CaseRow[];
+	readonly unsynced: readonly string[];
+	readonly indices: readonly {
+		readonly caseId: string;
+		readonly identifier: string;
+		readonly edge: CaseIndexRow | null;
+	}[];
+}
+
+function projectReceivedCaseIdentities(
+	appId: string,
+	worker: string,
+	submittedOn: Date,
+	opened: readonly CaseRow[],
+	resolved: readonly ResolvedInstance[],
+	identities: ReadonlyMap<string, string>,
+	deviceOwners: ReadonlyMap<string, DeviceOwner>,
+): ReceivedCaseDevicePatch {
+	const cases = new Map(opened.map((row) => [row.case_id, row]));
+	const changed = new Set<string>();
+	const sawOnDevice = new Set(cases.keys());
+	const indices = new Map<string, ReceivedCaseDevicePatch["indices"][number]>();
+	const save = (row: CaseRow) => {
+		cases.set(row.case_id, row);
+		changed.add(row.case_id);
+	};
+	const writeRow = (
+		caseId: string,
+		writes: readonly SubmittedCaseProperty[],
+	) => {
+		const row = cases.get(caseId);
+		if (!row || !identities.has(caseId)) return;
+		const props = { ...row.properties };
+		const tags = { ...row.legacy_time_tags };
+		const next: CaseRow = {
+			...row,
+			properties: props,
+			legacy_time_tags: tags,
+			modified_on: submittedOn,
+			deviceLocalModifiedOn: true,
+		};
+		for (const write of writes) {
+			const value = write.deviceValue ?? write.value;
+			delete tags[write.property];
+			switch (write.property) {
+				case "external_id":
+					next.external_id = storedText(value);
+					break;
+				case "location_id":
+					next.location_id = storedText(value);
+					break;
+				case "case_name":
+					next.case_name = normalizeCaseScalarTextValue(storedText(value));
+					break;
+				case "owner_id":
+					next.owner_id = normalizeCaseScalarTextValue(storedText(value));
+					break;
+				default:
+					props[write.property] = value;
+			}
+		}
+		save(next);
+	};
+	for (const entry of resolved) {
+		if (!entry.executed) continue;
+		const { caseId } = entry;
+		const operation = entry.instance.envelope.operation;
+		if (operation.action === "create") sawOnDevice.add(caseId);
+		const received = identities.get(caseId);
+		if (received !== undefined && entry.deviceCaseAction) {
+			const original = cases.get(caseId);
+			const resultType =
+				entry.deviceCaseType ??
+				operation.retype ??
+				(operation.action === "create"
+					? operation.caseType
+					: (original?.case_type ?? operation.caseType));
+			const base: CaseRow = original ?? {
+				app_id: appId,
+				case_id: caseId,
+				case_type: resultType,
+				case_name: "",
+				status: "open",
+				opened_on: submittedOn,
+				modified_on: submittedOn,
+				closed_on: null,
+				owner_id: worker,
+				modified_by: worker,
+				parent_case_id: null,
+				external_id: null,
+				location_id: null,
+				properties: {},
+				deviceLocalOpenedOn: true,
+			};
+			const preparedName = entry.preparedRename ?? entry.preparedName;
+			save({
+				...base,
+				deviceReceivedCaseId: received,
+				case_type: entry.retypeFromGuard ?? resultType,
+				...(preparedName !== undefined && {
+					case_name: normalizeCaseScalarTextValue(preparedName),
+				}),
+				...(entry.closes && { status: "closed", closed_on: submittedOn }),
+				modified_on: submittedOn,
+				deviceLocalModifiedOn: true,
+			});
+			writeRow(caseId, entry.writes);
+		}
+		for (const write of entry.viaWrites) writeRow(write.caseId, [write]);
+		for (const id of entry.emptyLinkedCaseIds ?? []) {
+			if (identities.has(id)) writeRow(id, []);
+		}
+		for (const link of entry.links) {
+			const target = link.targetCaseId;
+			const key = JSON.stringify([caseId, link.identifier]);
+			if (
+				received === undefined &&
+				(target === null || !identities.has(target)) &&
+				!indices.has(key)
+			)
+				continue;
+			const edge: CaseIndexRow | null =
+				target === null
+					? null
+					: {
+							case_id: caseId,
+							ancestor_id: target,
+							identifier: link.identifier,
+							target_case_type: link.targetType,
+							relationship: link.relationship,
+							depth: 1,
+						};
+			indices.delete(key);
+			indices.set(key, { caseId, identifier: link.identifier, edge });
+			if (link.identifier === "parent" && received !== undefined) {
+				const row = cases.get(caseId);
+				if (row) save({ ...row, parent_case_id: target });
+			}
+		}
+	}
+	const rows = [...changed].flatMap((id) => {
+		const row = cases.get(id);
+		if (!row) return [];
+		const owner = deviceOwners.get(id);
+		const props = row.properties;
+		return [
+			{
+				...row,
+				...(owner !== undefined && { owner_id: owner.value }),
+				...(owner !== undefined &&
+					Object.hasOwn(props, "userid") && {
+						properties: { ...props, userid: owner.value ?? "" },
+					}),
+				...(row.external_id === "" && { deviceEmptyExternalId: true as const }),
+				...(row.location_id === "" && { deviceEmptyLocationId: true as const }),
+			},
+		];
+	});
+	return {
+		rows,
+		indices: [...indices.values()],
+		unsynced: [...new Set(identities.values())].filter(
+			(id) => !sawOnDevice.has(id),
+		),
 	};
 }
 
@@ -2631,6 +2890,7 @@ async function resolveOperationProgram(
 		},
 		currentAccess,
 		opening?.submittedCaseIds,
+		opening?.cases.rows,
 	);
 
 	// A case id supplied by an entry can also appear as an independently
@@ -3488,6 +3748,7 @@ async function resolveOperationProgram(
 					{ unheldIds: [reached], anyIds: [] },
 					currentAccess,
 					opening?.submittedCaseIds,
+					opening?.cases.rows,
 				);
 				const destination = current.get(reached);
 				const expected = instance.envelope.viaCaseTypes?.get(writeIndex);
@@ -3941,37 +4202,17 @@ async function loadSelectedCaseAnchors(
 	caseIds: readonly string[],
 	currentAccess?: RestoreScopeQuery,
 	submittedCaseIds: readonly string[] = [],
+	openedRows: readonly CaseRow[] = [],
 ): Promise<ReadonlyMap<string, SessionAnchor>> {
 	if (caseIds.length === 0) return new Map();
-	const select = (ids: readonly string[], restrict: boolean) => {
-		const selected = (currentAccess?.creator ?? trx)
-			.selectFrom("cases as c")
-			.select(["c.case_id", "c.case_type"])
-			.where("c.app_id", "=", appId)
-			.where("c.case_id", "in", ids)
-			.where("c.project_id", "=", host.projectId)
-			.where(workerRowAvailable(host.actingUserId))
-			.orderBy("c.case_id")
-			.forUpdate("c");
-		return (
-			(restrict ? currentAccess?.restrict(selected, "c") : undefined) ??
-			selected
-		).execute();
-	};
-	// A case the device holds from this actor's own unsynced submission is
-	// its to write though the current restore omits it (one it closed).
-	const held = new Set(submittedCaseIds);
-	const restricted = caseIds.filter((id) => !held.has(id));
-	const exempt = caseIds.filter((id) => held.has(id));
-	const rows = [
-		...(restricted.length ? await select(restricted, true) : []),
-		...(exempt.length ? await select(exempt, false) : []),
-	];
-	const byId = new Map(
-		rows.map((row) => [
-			row.case_id,
-			{ caseId: row.case_id, caseType: row.case_type },
-		]),
+	const byId = await loadTargetRows(
+		trx,
+		host,
+		appId,
+		{ unheldIds: [], anyIds: caseIds },
+		currentAccess,
+		submittedCaseIds,
+		openedRows,
 	);
 	for (const caseId of caseIds) {
 		const row = byId.get(caseId);
@@ -4013,11 +4254,20 @@ async function loadTargetRows(
 	ids: { unheldIds: readonly string[]; anyIds: readonly string[] },
 	currentAccess?: RestoreScopeQuery,
 	submittedCaseIds: readonly string[] = [],
+	openedRows: readonly CaseRow[] = [],
 ): Promise<ReadonlyMap<string, { caseId: string; caseType: string }>> {
 	const rows = new Map<string, { caseId: string; caseType: string }>();
 	// A case the device holds from this actor's own unsynced submission is
 	// its to write though the current restore omits it (one it closed).
 	const submitted = new Set(submittedCaseIds);
+
+	const aliases = new Map(
+		openedRows.flatMap((row) =>
+			row.deviceReceivedCaseId !== undefined && submitted.has(row.case_id)
+				? [[row.case_id, row] as const]
+				: [],
+		),
+	);
 	const load = async (
 		caseIds: readonly string[],
 		excludeHeld: boolean,
@@ -4027,13 +4277,18 @@ async function loadTargetRows(
 			(id) => submitted.has(id) !== restrict,
 		);
 		if (distinct.length === 0) return;
+		const storedIds = [
+			...new Set(
+				distinct.map((id) => aliases.get(id)?.deviceReceivedCaseId ?? id),
+			),
+		];
 		let qb = (currentAccess?.creator ?? trx)
 			.selectFrom("cases as c")
 			.select(["c.case_id", "c.case_type"])
 			.where("c.app_id", "=", appId)
 			.where("c.project_id", "=", host.projectId)
 			.where(workerRowAvailable(host.actingUserId))
-			.where("c.case_id", "in", distinct)
+			.where("c.case_id", "in", storedIds)
 			.orderBy("c.case_id")
 			.forUpdate("c");
 		if (currentAccess && restrict) qb = currentAccess.restrict(qb, "c");
@@ -4049,8 +4304,17 @@ async function loadTargetRows(
 				),
 			);
 		}
-		for (const row of await qb.execute()) {
-			rows.set(row.case_id, { caseId: row.case_id, caseType: row.case_type });
+		const stored = new Map(
+			(await qb.execute()).map((row) => [row.case_id, row]),
+		);
+		for (const id of distinct) {
+			const alias = aliases.get(id);
+			const row = stored.get(alias?.deviceReceivedCaseId ?? id);
+			if (row)
+				rows.set(id, {
+					caseId: id,
+					caseType: alias?.case_type ?? row.case_type,
+				});
 		}
 	};
 	await load(ids.unheldIds, true);
@@ -4074,6 +4338,8 @@ async function applyOperationEffects(
 	deviceOwners: Map<string, DeviceOwner>,
 	deviceCaseIdLeaves: Set<string>,
 	devicePropertySpellings: DevicePropertySpellings,
+	receivedIds: ReadonlyMap<string, string>,
+	receivedRows: ReadonlyMap<string, SessionAnchor>,
 ): Promise<void> {
 	// Ids this envelope has already created: a later duplicate-key
 	// create of the SAME submission (duplicate repeat values) merges
@@ -4097,7 +4363,14 @@ async function applyOperationEffects(
 			if (!kept) devicePropertySpellings.set(caseId, spellings);
 		} else if (kept) delete kept[property];
 	};
-	for (const entry of resolved) {
+	for (const submitted of resolved) {
+		const entry =
+			receivedIds.size === 0
+				? submitted
+				: receiveOperationIdentities(submitted, receivedIds, receivedRows);
+		const localId = submitted.caseId;
+		const externalIds = localId === entry.caseId ? device : new Map();
+
 		if (!entry.executed) {
 			if (entry.childlessBlock && entry.snapshotCaseType !== undefined)
 				await stampModified(trx, host, appId, entry.caseId);
@@ -4105,12 +4378,12 @@ async function applyOperationEffects(
 		}
 		const operation = entry.instance.envelope.operation;
 		if (operation.action === "create" || operation.retype !== undefined)
-			keepDeviceText(entry.caseId, "case_type", entry.deviceCaseType);
+			keepDeviceText(localId, "case_type", entry.deviceCaseType);
 		const name = entry.preparedRename ?? entry.preparedName;
 		if (name !== undefined) {
 			const deviceName = normalizeCaseScalarTextValue(name);
 			keepDeviceText(
-				entry.caseId,
+				localId,
 				"case_name",
 				receivedCaseDatetimeText(name) === deviceName ? undefined : deviceName,
 			);
@@ -4147,12 +4420,12 @@ async function applyOperationEffects(
 			(!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
 			entry.preparedOwner;
 		if (earlyOwner !== undefined)
-			deviceOwners.set(entry.caseId, { value: earlyOwner });
+			deviceOwners.set(localId, { value: earlyOwner });
 		for (const write of entry.writes) {
-			keepDeviceText(entry.caseId, write.property, write.deviceValue);
-			if (write.property === "case-id") deviceCaseIdLeaves.add(entry.caseId);
+			keepDeviceText(localId, write.property, write.deviceValue);
+			if (write.property === "case-id") deviceCaseIdLeaves.add(localId);
 			if (write.property === "userid")
-				deviceOwners.set(entry.caseId, {
+				deviceOwners.set(localId, {
 					value: storedText(write.deviceValue ?? write.value),
 				});
 		}
@@ -4160,9 +4433,9 @@ async function applyOperationEffects(
 			entry.instance.envelope.sharedOwnerFollowsUserId &&
 			entry.preparedOwner !== undefined
 		)
-			deviceOwners.set(entry.caseId, { value: entry.preparedOwner });
+			deviceOwners.set(localId, { value: entry.preparedOwner });
 		if (ownerAfterWrites && entry.preparedLaterOwner !== undefined)
-			deviceOwners.set(entry.caseId, { value: entry.preparedLaterOwner });
+			deviceOwners.set(localId, { value: entry.preparedLaterOwner });
 
 		if (operation.action === "create") {
 			await applyCreateEffect(
@@ -4172,7 +4445,7 @@ async function applyOperationEffects(
 				entry,
 				operation,
 				createdInEnvelope,
-				device,
+				externalIds,
 			);
 			if (entry.preparedLaterOwner !== undefined)
 				await setOwner(
@@ -4203,7 +4476,14 @@ async function applyOperationEffects(
 					],
 				});
 			}
-			await applyMutationEffect(trx, host, appId, entry, operation, device);
+			await applyMutationEffect(
+				trx,
+				host,
+				appId,
+				entry,
+				operation,
+				externalIds,
+			);
 		}
 
 		if (entry.closes) {
@@ -4221,7 +4501,7 @@ async function applyOperationEffects(
 		}
 
 		if (entry.retypeFromGuard !== undefined) {
-			keepDeviceText(entry.caseId, "case_type", undefined);
+			keepDeviceText(localId, "case_type", undefined);
 			await trx
 				.updateTable("cases as c")
 				.set({
@@ -4266,18 +4546,19 @@ async function applyOperationEffects(
 		for (const id of entry.emptyLinkedCaseIds ?? [])
 			await stampModified(trx, host, appId, id);
 		const blocks = new Map<string, ResolvedViaWrite[]>();
-		for (const write of entry.viaWrites) {
+		for (const write of submitted.viaWrites) {
 			const block = blocks.get(write.path);
 			if (block) block.push(write);
 			else blocks.set(write.path, [write]);
 		}
 		for (const writes of blocks.values()) {
-			const caseId = writes[0].caseId;
+			const localTargetId = writes[0].caseId;
+			const caseId = receivedIds.get(localTargetId) ?? localTargetId;
 			for (const write of writes) {
-				keepDeviceText(caseId, write.property, write.deviceValue);
-				if (write.property === "case-id") deviceCaseIdLeaves.add(caseId);
+				keepDeviceText(localTargetId, write.property, write.deviceValue);
+				if (write.property === "case-id") deviceCaseIdLeaves.add(localTargetId);
 				if (write.property === "owner_id" || write.property === "userid")
-					deviceOwners.set(caseId, {
+					deviceOwners.set(localTargetId, {
 						value: storedText(write.deviceValue ?? write.value),
 					});
 			}
@@ -4290,7 +4571,8 @@ async function applyOperationEffects(
 				),
 			);
 			const { patch, scalars } = part;
-			await noteDeviceExternalId(trx, host, appId, caseId, part, device);
+			if (caseId === localTargetId)
+				await noteDeviceExternalId(trx, host, appId, caseId, part, device);
 			if (
 				Object.keys(patch).length > 0 ||
 				Object.keys(scalars).length > 0 ||
@@ -4962,6 +5244,7 @@ async function lockParentUserWrite(
 		{ unheldIds: ids, anyIds: [] },
 		currentAccess,
 		opening.submittedCaseIds,
+		opening.cases.rows,
 	);
 	ids.forEach((id, index) => {
 		const row = rows.get(id);
@@ -5030,6 +5313,7 @@ async function lockLinkedRecord(
 		{ unheldIds: [origin, edge.ancestor_id], anyIds: [] },
 		currentAccess,
 		opening.submittedCaseIds,
+		opening.cases.rows,
 	);
 	const current = rows.get(edge.ancestor_id);
 	if (!current || !rows.has(origin)) return reject("not-found-or-out-of-scope");
