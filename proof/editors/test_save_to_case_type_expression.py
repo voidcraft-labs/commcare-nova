@@ -85,7 +85,8 @@ def _built_archive(state, app_id, record, directory):
 
 def _observe(
     state, core_runner, app, form, answer, *,
-    guard=False, retype=False, inline_retype=False, writes_total=False, closes=False, links=False,
+    guard=False, retype=False, inline_retype=False, writes_total=False, writes_status=False,
+    closes=False, links=False, expected_id=None,
 ):
     table = load_answer_table()
     table["novaKinds"]["type-selection"] = [answer]
@@ -93,6 +94,9 @@ def _observe(
     if writes_total:
         table["novaKinds"]["visit-total"] = ["21"]
         questions["/data/total"] = "visit-total"
+    if writes_status:
+        table["novaKinds"]["visit-status"] = ["active"]
+        questions["/data/status_choice"] = "visit-status"
     trace = core_runner.session(
         app,
         restore=TEMPLATE_RESTORE.read_bytes(),
@@ -133,6 +137,8 @@ def _observe(
     result = operations.process_case_blocks(state, submission)
     assert result.refusal is None
     server = result.touched[generated.get(case_id, case_id)].case
+    if expected_id is not None:
+        assert case_id == device.get("case_id") == server.case_id == expected_id
     if closes:
         assert case.find(f"{{{CASE}}}close") is not None
         assert device.get("status") == "closed"
@@ -475,7 +481,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
                 )
 
 
-@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked"])
+@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked", "typed-authored-id", "typed-choice-write"])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
 ):
@@ -494,11 +500,13 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Outreach visits")
         _pages.new_survey_module(author, app_id, name="Visits")
-        typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked"}
+        typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked", "typed-authored-id", "typed-choice-write"}
         closes = mode == "typed-closed"
         links = mode == "typed-linked"
+        authored_id = mode == "typed-authored-id"
+        writes_status = mode == "typed-choice-write"
         named_types = {"house": "household", "field": "outreach"}
-        if not (closes or links):
+        if not (closes or links or authored_id or writes_status):
             named_types["other"] = "facility"
         if typed_branches:
             from corehq.apps.app_manager.xform_builder import XFormBuilder
@@ -509,6 +517,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 registration = XFormBuilder(name)
                 registration.new_question("case_name", "Case name", "string")
                 registration.new_question("total", "Visit total", "int")
+                if writes_status:
+                    registration.new_question("status_choice", "Visit status", "select1", choices={"active": "Active", "ended": "Ended"})
                 return registration.tostring(xml_declaration=True).decode("utf-8")
 
             for menu, name in enumerate(named_types.values(), start=1):
@@ -516,7 +526,9 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 _pages.delete_form(author, app_id, menu, 1)
                 ops.upload_form_source(author, app_id, menu, 0, registration_source, f"{name}-registration")
                 _pages.save_case_actions(
-                    author, app_id, menu, 0, name_path="/data/case_name", updates={"visit_total": "/data/total"},
+                    author, app_id, menu, 0, name_path="/data/case_name", updates={
+                        "visit_total": "/data/total", **({"status_choice": "/data/status_choice"} if writes_status else {}),
+                    },
                 )
 
         def identities():
@@ -532,7 +544,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         initial_type = "'visit'" if retype else "concat('initial_', /data/selection)" if inline_retype else "/data/selection"
         if typed_branches:
             initial_type = (
-                "if(/data/selection = 'house', 'household', 'outreach')" if closes or links else
+                "if(/data/selection = 'house', 'household', 'outreach')" if closes or links or authored_id or writes_status else
                 "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
             )
         source = etree.fromstring(_source(
@@ -542,6 +554,11 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         update = etree.SubElement(case, f"{{{CASE}}}update")
         etree.SubElement(update, f"{{{CASE}}}source_category")
         model, = source.xpath("//*[local-name()='model']")
+        explicit_id = "visit-assigned-code"
+        id_calculation = "concat('visit-', 'assigned-code')"
+        if authored_id:
+            action, = model.xpath("*[@ref='/data/make_case/case/@case_id']")
+            action.set("value", id_calculation)
         etree.SubElement(model, f"{{{XFORMS}}}bind",
                          nodeset="/data/make_case/case/update/source_category",
                          calculate="concat('Category: ', /data/selection)")
@@ -568,6 +585,16 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             etree.SubElement(total_question, f"{{{XFORMS}}}label").text = "Visit total"
             etree.SubElement(update, f"{{{CASE}}}visit_total")
             etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/visit_total", calculate="/data/total")
+            if writes_status:
+                root.insert(2, etree.Element(f"{{{data_namespace}}}status_choice"))
+                status = etree.SubElement(body, f"{{{XFORMS}}}select1", ref="/data/status_choice")
+                etree.SubElement(status, f"{{{XFORMS}}}label").text = "Visit status"
+                for value in ("active", "ended"):
+                    item = etree.SubElement(status, f"{{{XFORMS}}}item")
+                    etree.SubElement(item, f"{{{XFORMS}}}label").text = value.capitalize()
+                    etree.SubElement(item, f"{{{XFORMS}}}value").text = value
+                etree.SubElement(update, f"{{{CASE}}}status_choice")
+                etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/status_choice", calculate="/data/status_choice")
         if links:
             root = case.getparent().getparent()
             parent = etree.Element(f"{{{etree.QName(root).namespace}}}parent_case")
@@ -609,6 +636,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             if links:
                 assert source.xpath("//*[local-name()='parent_case']/*[local-name()='case']/*[local-name()='create']")
                 assert source.xpath("//*[local-name()='linked_parent']/@relationship") == ["child"]
+            if authored_id:
+                assert source.xpath("//*[local-name()='setvalue' and @ref='/data/make_case/case/@case_id']/@value") == [id_calculation]
             return saved.stored_source
 
         def worker(stage):
@@ -619,11 +648,15 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 for answer in named_types if typed_branches else answers:
                     emitted, device, stored, name, owner_id, closed, properties = _observe(
                         state, core_runner, admission["app"], form, answer,
-                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches, closes=closes, links=links,
+                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches, writes_status=writes_status,
+                        closes=closes, links=links,
+                        expected_id=explicit_id if authored_id else None,
                     )
                     if typed_branches:
                         assert (emitted, device, stored) == (named_types[answer],) * 3
                         assert properties["visit_total"] == "21"
+                        if writes_status:
+                            assert properties["status_choice"] == "active"
                     elif conditional and answer == "same":
                         assert (emitted, device, stored) == (None, "visit", "visit")
                     else:

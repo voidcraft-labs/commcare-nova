@@ -1295,6 +1295,35 @@ describe("engine → builder → executor acceptance", () => {
 				.set({ case_type: "district" })
 				.where("case_id", "=", "district-b")
 				.execute();
+			await connect("district-b", "district");
+			await db
+				.updateTable("cases")
+				.set({ case_type: "  district  " })
+				.where("case_id", "=", "district-b")
+				.execute();
+			const padded = await submit("restored-type-spelling");
+			expect(
+				padded.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === "district-b",
+				),
+			).toMatchObject({
+				case_type: "district",
+				properties: { contact: "keep", [property]: answer },
+			});
+			expect(
+				await db
+					.selectFrom("cases")
+					.select("case_type")
+					.where("case_id", "=", "district-b")
+					.executeTakeFirstOrThrow(),
+			).toEqual({
+				case_type: "  district  ",
+			});
+			await db
+				.updateTable("cases")
+				.set({ case_type: "district" })
+				.where("case_id", "=", "district-b")
+				.execute();
 
 			for (const [caseId, type] of [
 				["district-b", "district"],
@@ -3280,6 +3309,52 @@ describe("engine → builder → executor acceptance", () => {
 			}
 		},
 	);
+
+	it("lets a follow-up write only its submitted leaves after a case retains nonnumeric text on a number property", async () => {
+		const { doc, formUuid } = acceptanceDoc(({ note }) => [
+			{
+				uuid: OP_ROOT,
+				id: "visit_write",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [{ property: "visit_note", value: term(formField(note)) }],
+			},
+		]);
+		const type = doc.caseTypes?.find(({ name }) => name === "patient");
+		if (type === undefined) throw new Error("Expected a patient type");
+		type.properties.push({
+			name: "score",
+			label: proseText("Score"),
+			data_type: "integer",
+		});
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		await sql`UPDATE cases SET properties = '{"score":"not measured"}'::jsonb
+			WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(dbHandle.db);
+		const engine = engineFor(doc, formUuid);
+		engine.setValue("/data/note", "ordinary follow-up");
+		const receipt = await submit(doc, engine, store);
+		expect(
+			receipt.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			)?.properties,
+		).toMatchObject({
+			score: "not measured",
+			visit_note: "ordinary follow-up",
+		});
+		expect(
+			(
+				await sql`SELECT properties FROM cases WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(
+					dbHandle.db,
+				)
+			).rows,
+		).toEqual([
+			{
+				properties: { score: "not measured", visit_note: "ordinary follow-up" },
+			},
+		]);
+	});
 
 	it.each([
 		{ nextType: "patient", deviceType: "patient" },

@@ -3619,6 +3619,15 @@ export class PostgresCaseStore implements CaseStore {
 					neutralTextProperties: args.neutralTextProperties,
 				});
 				mergedProperties = { ...existing.properties, ...incoming };
+			} else if (validator !== undefined && submitted) {
+				// A received form changes only its own leaves. A previous type change can
+				// leave older text on a property the current type declares as numeric.
+				this.assertValidProperties(validator, {
+					appId: args.appId,
+					caseType: schemaType,
+					properties: incoming,
+				});
+				mergedProperties = { ...existing.properties, ...incoming };
 			} else if (validator !== undefined) {
 				const inherited: Record<string, unknown> = {};
 				for (const [key, value] of Object.entries(existing.properties)) {
@@ -3633,11 +3642,7 @@ export class PostgresCaseStore implements CaseStore {
 					caseType: schemaType,
 					properties: mergedProperties,
 				});
-				if (
-					submitted ||
-					validator.linkedOnly ||
-					args.preserveExistingProperties
-				)
+				if (validator.linkedOnly || args.preserveExistingProperties)
 					mergedProperties = { ...existing.properties, ...mergedProperties };
 			}
 		}
