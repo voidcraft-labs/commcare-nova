@@ -1397,21 +1397,33 @@ describe("a detail's callout and tabs", () => {
 		},
 	);
 
-	it("refuses a lookup key built from two record properties", async () => {
-		const reading = await readDetails((short) => {
-			Object.assign(short, {
-				lookup_enabled: true,
-				lookup_action: "org.example.MATCH",
-				lookup_name: "Find a match",
-				lookup_extras: [{ key: "mode", value: "'scan'" }],
-				lookup_responses: [{ key: "first" }],
-				lookup_display_results: true,
-				lookup_field_template: "concat('Key: ', scan_id, notes)",
-				lookup_field_header: { en: "Confidence" },
+	it.each(["Confidence", ""])(
+		"holds a lookup key using multiple record values with the heading %j",
+		async (heading) => {
+			const reading = await readDetails((short) => {
+				Object.assign(short, {
+					lookup_enabled: true,
+					lookup_action: "org.example.MATCH",
+					lookup_name: "Find a match",
+					lookup_extras: [{ key: "mode", value: "'scan'" }],
+					lookup_responses: [{ key: "first" }],
+					lookup_display_results: true,
+					lookup_field_template: "concat('Key: ', scan_id, notes)",
+					lookup_field_header: { en: heading },
+				});
+			}, false);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).deviceLookup).toMatchObject({
+				resultHeading: heading,
+				resultFormula: { kind: "concat" },
 			});
-		});
-		expect(closedCodes(reading)).toEqual([`${M}lookup-enabled-lookup-action`]);
-	});
+			const doc = reading.ctx.doc;
+			if (!doc) throw new Error("The lookup did not settle.");
+			const short = (await emittedApp(doc)).modules[0].case_details.short;
+			expect(short.lookup_display_results).toBe(true);
+			expect(short.lookup_field_header).toEqual({ en: heading });
+		},
+	);
 
 	it.each([
 		["1 + 2", undefined],

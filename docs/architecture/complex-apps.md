@@ -2314,6 +2314,12 @@ case list could not resolve. An empty keyed reply supplies a count of zero. Web
 Apps opens the ordinary list. A browser without a device handoff can show the
 lookup requirement or use the form’s sample answer controls.
 
+Android displays lookup scores with a named or blank column heading. A saved
+blank translation map entry produces a locale element that Core can install.
+HQ emits a header without a text element when the whole map is absent or
+empty. Core refuses that build. Nova emits a map for the enabled column even
+when every language has a blank heading.
+
 Unclaimed and unreturned requests expire after five minutes. The browser retires
 settled form and text lookup handoffs. Completed keyed lookups retain a scoped
 receipt for up to 24 hours so a form opened from that list can read the result.

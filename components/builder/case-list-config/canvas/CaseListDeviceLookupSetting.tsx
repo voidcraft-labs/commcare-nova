@@ -278,10 +278,6 @@ export function CaseListDeviceLookupSetting({
 							),
 							responses: draft.responses.map(({ name }) => name),
 						});
-						if (draft.resultHeading?.trim() === "") {
-							setError("Add a heading for the match confidence column.");
-							return;
-						}
 						if (!parsed.success) {
 							setError(
 								parsed.error.issues.some(
@@ -397,8 +393,8 @@ export function CaseListDeviceLookupSetting({
 							<LookupInput
 								label={
 									resultColumnHidden
-										? "Heading for row layout"
-										: "Confidence column heading"
+										? "Heading for row layout (optional)"
+										: "Confidence column heading (optional)"
 								}
 								value={draft.resultHeading}
 								onChange={(resultHeading) =>

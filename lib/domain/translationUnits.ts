@@ -252,7 +252,6 @@ const NONBLANK_TRANSLATION_ROLES: ReadonlySet<TranslationUnitRole> = new Set([
 	"case-list-sort-label",
 	"case-list-empty-text",
 	"case-list-select-text",
-	"case-list-lookup-result-heading",
 	"search-screen-title",
 	"search-screen-subtitle",
 	"search-input-label",

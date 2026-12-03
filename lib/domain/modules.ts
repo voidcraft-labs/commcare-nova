@@ -4013,7 +4013,8 @@ export const caseListDeviceLookupSchema = z
 		action: deviceLookupName,
 		label: deviceLookupName,
 		icon: mediaAssetIdSchema.optional(),
-		resultHeading: caseListWordingSchema.optional(),
+		// A present, empty heading still draws the result column on Android.
+		resultHeading: z.string().trim().optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
 		resultFormula: valueSchema.optional(),
 		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),

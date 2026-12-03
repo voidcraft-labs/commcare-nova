@@ -882,7 +882,8 @@ def test_lookup_count_comes_from_the_selected_native_frame(hq, android_documents
             write_evidence(f"native-companion-lookup-count-{carrier}", seen)
 
 
-def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver):
+@pytest.mark.parametrize("heading", ["Match", ""], ids=["named-heading", "blank-heading"])
+def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
     """The same app evaluates an editable calculation on every eligible Android row."""
     from corehq import privileges
     from proof.editors import pages
@@ -914,7 +915,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver):
     ]
     with hq_check(CONFIGURATION) as (state, _):
         app_id, menu_id = _lookup_case_list(
-            state, editor_driver, extras=extras, result_template=expression,
+            state, editor_driver, extras=extras, result_heading=heading, result_template=expression,
         )
         author = Authoring(state, {}, "hq-case-lists", operation=state.operation)
 
@@ -951,12 +952,13 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver):
             computed, original = observations
             assert computed["sent"] == {"mode": "12", "tag": "visit-no"}
             assert sorted(computed["after"]) == ["Juniper", "Oak"]
-            assert "Match" in _view_texts(computed["scoreHeader"])
+            assert ("Match" in _view_texts(computed["scoreHeader"])) is bool(heading)
             assert sorted(_view_texts(computed["scoreRows"])) == ["Juniper", "Oak", "★★★★★", "★★★★★"]
             assert original["after"] == []
 
         stored = save()
         assert stored.lookup_field_template == expression and stored.lookup_extras == extras
+        assert stored.lookup_field_header == {"en": heading}
         observe_matches("computed-lookup-key-hq-authored", expression, "id:41", "card-41")
         original_identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
                                for menu in operations.held_app(state, app_id).modules]
@@ -980,6 +982,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver):
             doc, _ = read("computed-lookup-key-source")
             module_uuid = doc["moduleOrder"][0]
             lookup = doc["modules"][module_uuid]["caseListConfig"]["deviceLookup"]
+            assert lookup["resultHeading"] == heading
             formula = lookup["resultFormula"]
             first, *rest = formula["parts"]
             assert first == {"kind": "term", "term": {"kind": "literal", "value": "id:"}}
@@ -1001,6 +1004,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver):
                     for menu in operations.held_app(state, app_id).modules] == original_identities
             stored = save()
             assert stored.lookup_extras == extras, stored.lookup_extras
+            assert stored.lookup_field_header == {"en": heading}
             emitted = stored.lookup_field_template
             assert "visit:" in emitted and "scan_id" in emitted
             observe_matches("computed-lookup-key-nova-republished", emitted, "visit:41", "id:41")

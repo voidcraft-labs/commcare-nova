@@ -10212,7 +10212,7 @@
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Android needs a heading to install this case list. Adding a name for the lookup results column in CommCare HQ supplies it."
+				"named": "Android needs a heading entry to install this case list. Saving a lookup results column heading in CommCare HQ supplies it. The text can be blank."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
