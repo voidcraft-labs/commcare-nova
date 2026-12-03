@@ -318,7 +318,9 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
                     properties=(("scan_id", "7"),))
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (household, member, other))
     config = replace(base.configuration,
-                     flags=base.configuration.flags | CONFIGURATION.flags | {"CASE_SEARCH_ADVANCED"},
+                     flags=base.configuration.flags | CONFIGURATION.flags | {
+                         "CASE_SEARCH_ADVANCED", "SYNC_SEARCH_CASE_CLAIM",
+                     },
                      privileges=base.configuration.privileges | CONFIGURATION.privileges,
                      case_search_enabled=True)
     template = "scan_id"
