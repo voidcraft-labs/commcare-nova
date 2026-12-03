@@ -632,6 +632,44 @@ def test_tile_index_selector_cardinality(hq, formplayer_runner, editor_driver, w
         ]
 
 
+@pytest.mark.parametrize("selector, reverse, shares_child_group", [
+    ("*[1]/@relationship", False, True),
+    ("*[1]/@relationship", True, False),
+    ("*[2]/@relationship", True, True),
+    ("*[@relationship = 'child'][1]/@relationship", True, True),
+    ("*[1][@relationship = 'child']/@relationship", True, False),
+], ids=["first-child", "first-extension", "second-child", "filter-then-position", "position-then-filter"])
+def test_tile_index_position_uses_device_connection_order(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, selector, reverse, shares_child_group,
+):
+    document = webapps_documents[GROUP_FILTER]
+    original = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    child = ("parent", "household", "targeted-kijiji-household", "child")
+    extension = ("my.parent", "household", "targeted-riverside-household", "extension")
+    ada = (extension, child) if reverse else (child, extension)
+    # Ben shares Ada's child key exactly when Ada selected a child. Both
+    # cases have two connections so the second-position witness can group them.
+    ben = (extension, child) if selector.startswith("*[2]") else (child, extension)
+    database = replace(original, cases=tuple(
+        replace(case, indices={"Ada": ada, "Ben": ben}.get(case.name, ()))
+        if case.case_type == "visit" else case for case in original.cases
+    ))
+    with webapps_hq.project(document, "maximum") as project:
+        _edit_tile_group_identifier(project, editor_driver, selector)
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+            ])
+    [screen] = run.screens
+    answers = [response.json() for response in run.answered("navigate_menu")]
+    evidence("tile-index-position", {"selector": selector, "screen": screen, "answers": answers})
+    assert not run.page_errors and not run.dialogs
+    assert screen["list"]["tiles"] is True, answers
+    cards = [_card(row) for row in screen["list"]["rows"]]
+    assert cards[0][0] == "row-targeted-ada-visit"
+    assert ("Ben" in cards[0][1]) is shares_child_group, cards
+
+
 def _to_visits(scenario):
     return steps.path(steps.open_app(f"Tile {scenario}"), steps.choose("Visits"), steps.choose("Record visit"))
 
