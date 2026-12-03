@@ -2,6 +2,7 @@
 
 import copy
 import json
+from pathlib import Path
 
 from lxml import etree
 
@@ -25,6 +26,22 @@ def _identity(unit, app_id):
     menu = app.get_module(0)
     form = menu.get_form(0)
     return app._id, menu.unique_id, form.unique_id, form.xmlns
+
+
+def publish_service_visit_receipt(unit, app_id):
+    """Send the app file asserted against Nova's production publish after signed Preview."""
+    from proof.hq.conftest import nova_shaped_upload
+
+    directory = Path(__file__).resolve().parents[1] / "hq-reads" / "worker-choice-journeys"
+    capture = json.loads((directory / "service-visit-journey.json").read_text())
+    assert json.loads(capture["opening"]["application"]["body"])["id"] == app_id
+    payload = json.loads((directory / "service-visit-journey-update.json").read_text())
+    _, expected_menu, expected_form, _ = _identity(unit, app_id)
+    menu, = payload["modules"]
+    form, = menu["forms"]
+    assert (menu["unique_id"], form["unique_id"]) == (expected_menu, expected_form)
+    uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
+    assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
 
 
 def database():
@@ -95,8 +112,7 @@ def test_service_visit_edited_in_nova_reopens_submits_and_takes_a_later_hq_edit(
         original = _identity(unit, app_id)
         source = _reads(unit, app_id)
         with unit.operation("service-visits:nova-edit", DOCUMENT.encode()):
-            refusal, lookups = publish.update(unit, app_id, document.edit.exports["minimum"].update, "service-visit-edit")
-            assert refusal is None and (lookups is None or lookups["errors"] == []), (refusal, lookups)
+            publish_service_visit_receipt(unit, app_id)
         authoring = Authoring(unit, {}, base=DOCUMENT, operation=unit.operation, driver=editor_driver)
         for _ in range(2):
             reopened = ops.builder_save(authoring, app_id, 0, 0)

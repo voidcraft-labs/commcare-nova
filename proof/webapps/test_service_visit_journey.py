@@ -5,7 +5,8 @@ from contextlib import nullcontext
 import pytest
 from lxml import etree
 
-from proof.editors.test_service_visit_journey import DOCUMENT, EDIT, _identity, database
+from proof.editors.test_service_visit_journey import DOCUMENT, EDIT, _identity, database, publish_service_visit_receipt
+from proof.hq.check import hq_check
 from proof.matrix import ops
 from proof.matrix.authoring import Authoring
 from proof.observe import publish
@@ -23,12 +24,15 @@ def test_published_service_visit_saves_the_clinic_and_service_on_each_client(
     from proof.android.test_form_reads import FORM, _app, _completed_walk
 
     document = webapps_documents[DOCUMENT]
-    with webapps_hq.authored_project(document, "A") as project:
-        unit, app_id = project.unit, project.app_id
+    export = document.exports["minimum"]
+    with hq_check(export.configuration.hq()) as (unit, _):
+        with unit.operation("service-visits:source", DOCUMENT.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        project = webapps_hq.Project(document, export, unit, app_id)
         original = _identity(unit, app_id)
         with unit.operation("service-visits:nova-edit", DOCUMENT.encode()):
-            refused, _ = publish.update(unit, app_id, document.edit.exports["minimum"].update, "service-visit-edit")
-            assert refused is None
+            publish_service_visit_receipt(unit, app_id)
         author = Authoring(unit, {}, base=DOCUMENT, operation=unit.operation, driver=editor_driver)
         reopened = ops.builder_save(author, app_id, 0, 0)
         assert not reopened.question_errors() and EDIT in reopened.stored_source
