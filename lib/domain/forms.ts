@@ -918,24 +918,37 @@ export function isOwnCaseOperation(
 
 /**
  * A close or a fixed-column change routed by a selected or allocated ID
- * needs the row itself. A type assignment with no property writes does not
- * depend on which type a previous row left on that same case.
+ * needs the row itself. An unconditional type assignment also defines the
+ * schema for any properties saved directly in that block, regardless of
+ * which type a previous block left on the case.
  */
 export function targetsCaseIdWithoutTypeAssertion(
 	operation: CaseOperation,
 ): boolean {
+	if (
+		operation.action === "own" ||
+		operation.action === "create" ||
+		(operation.target.kind !== "op" && operation.target.kind !== "session") ||
+		operation.links?.length
+	)
+		return false;
+	const assignsType =
+		operation.retype !== undefined || operation.retypeExpression !== undefined;
+	if (
+		operation.target.kind === "session" &&
+		assignsType &&
+		(operation.retypeCondition === undefined ||
+			operation.retypeCondition.kind === "match-all") &&
+		!operation.writes?.some((write) => write.via !== undefined)
+	)
+		return true;
 	return (
-		operation.action !== "own" &&
-		operation.action !== "create" &&
-		(operation.target.kind === "op" || operation.target.kind === "session") &&
 		!operation.writes?.length &&
-		!operation.links?.length &&
 		(operation.action === "close" ||
 			operation.closeAfter === true ||
 			operation.rename !== undefined ||
 			operation.owner !== undefined ||
-			operation.retype !== undefined ||
-			operation.retypeExpression !== undefined)
+			assignsType)
 	);
 }
 

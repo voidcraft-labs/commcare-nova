@@ -94,6 +94,7 @@ const typeFormulaCases: {
 	savedName?: string;
 	selected?: true;
 	rounds?: number;
+	repeatNote?: string;
 }[] = [
 	{
 		fixture: "open-case-type-from-answer",
@@ -342,6 +343,17 @@ const typeFormulaCases: {
 		existingType: "case",
 		rounds: 2,
 	},
+	{
+		fixture: "selected-repeat-write-retype",
+		answer: "  Reviewed visit  ",
+		storedType: "visit",
+		savedName: "  Reviewed visit  ",
+		selected: true,
+		explicitId: "selected-before-type-change",
+		existingType: "case",
+		rounds: 2,
+		repeatNote: "Round 2 completed",
+	},
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
@@ -368,6 +380,7 @@ it.each(typeFormulaCases)(
 		savedName = "Case from calculation",
 		selected,
 		rounds,
+		repeatNote,
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
@@ -649,6 +662,13 @@ it.each(typeFormulaCases)(
 					[app, project, explicitId],
 				);
 				expect(retained.rows).toEqual([{ older_value: "007" }]);
+			}
+			if (repeatNote !== undefined) {
+				const saved = await pool.query(
+					"SELECT properties->>'source_note' AS note FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
+					[app, project, explicitId],
+				);
+				expect(saved.rows).toEqual([{ note: repeatNote }]);
 			}
 			if (answerLinkType !== undefined) {
 				expect(stored.find((row) => row.case_id === "case_one")).toMatchObject({
