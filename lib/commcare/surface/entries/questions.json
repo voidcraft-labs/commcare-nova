@@ -3661,6 +3661,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-saved-rename-keeps-its-native-text",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A Save to Case update calculates the name of the case it reaches",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "save-to-case-rename-native-text",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved rename retains its calculation and any text guard. Core trims the submitted name and HQ retains the submitted spelling.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The case ID and the rename calculate stay in their original block.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label",
 		"area": "questions",
 		"section": "Question types",
