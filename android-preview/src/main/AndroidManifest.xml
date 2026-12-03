@@ -4,7 +4,10 @@
         android:allowBackup="false"
         android:label="Nova Android Preview"
         android:usesCleartextTraffic="${novaPreviewCleartext}">
-        <activity android:name=".PreviewCalloutActivity" android:exported="true">
+        <activity
+            android:name=".PreviewCalloutActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true">
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
