@@ -1861,9 +1861,12 @@ def test_hq_date_range_with_a_parent_path_does_not_search_the_parent(
     assert not (worker.screens[-1].get("list") or {}).get("rows"), observed
 
 
-@pytest.mark.parametrize("widget", ["text", "lookup", "multi-select", "checkboxes"])
+@pytest.mark.parametrize(("widget", "compound"), [
+    ("text", False), ("lookup", False), ("multi-select", False), ("checkboxes", False),
+    ("text", True), ("multi-select", True),
+], ids=["text", "lookup", "multi-select", "checkboxes", "compound-text", "compound-multi-select"])
 def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, widget,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, widget, compound,
 ):
     from corehq import privileges
 
@@ -1910,9 +1913,11 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
         if multi_widget:
             ops.set_json(author, app_id, f"/modules/0/search_config/properties/{prompt_index}/input_", multi_widget)
         module = operations.held_app(unit, app_id).modules[0]
-        before = module.case_details.long.columns[-1].field
-        ops.set_json(author, app_id, f"/modules/0/case_details/long/columns/{len(module.case_details.long.columns)-1}/field",
-                     before.replace(f"'{property_name}'", f"'{request_key}'"))
+        before = module.case_details.long.columns[-1].field.replace(f"'{property_name}'", f"'{request_key}'")
+        if compound:
+            before = before.replace("concat('Entered [',", "concat(./case_name, ' Entered [',")
+        ops.set_json(author, app_id, f"/modules/0/case_details/long/columns/{len(module.case_details.long.columns)-1}/field", before)
+        witness = f"physical-related-prompt-{'compound-' if compound else ''}{widget}"
         def identities():
             return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
                     for menu in operations.held_app(unit, app_id).modules]
@@ -1921,12 +1926,12 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
         menu_id = original_ids[0][0]
 
         def open_settings():
-            for page in (pages.CASE_SEARCH, pages.CASE_LIST):
+            for page in (pages.CASE_SEARCH, pages.CASE_LIST, pages.CASE_DETAIL):
                 saved = pages.fresh_section_save(editor_driver, unit, page, app_id, menu_id)
                 assert saved.save and saved.save.status == 200 and not saved.refused, saved
 
         def worker(stage, prefix):
-            with project.released(formplayer_runner, database=data, label=f"physical-related-prompt-{widget}-{stage}") as release:
+            with project.released(formplayer_runner, database=data, label=f"{witness}-{stage}") as release:
                 run = Session(release, editor_driver).run([
                     *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
                     *steps.type_prompt(0, "Related village witness"), *steps.type_prompt(prompt_index, chosen), *steps.run_search(),
@@ -1938,10 +1943,11 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
             submitted = [entry["inputs"] for request in requests if request["searched"]
                          for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
             observed = {"screens": run.screens, "requests": requests, "errors": run.page_errors, "dialogs": run.dialogs}
-            evidence(f"physical-related-prompt-{widget}-{stage}", observed)
+            evidence(f"{witness}-{stage}", observed)
             assert not run.page_errors and not run.dialogs, observed
             assert len(submitted) == 1 and submitted[0][request_key] == submitted_value, observed
-            assert {"header": "Submitted village", "value": f"{prefix}{submitted_value}]"} in run.screens[-1]["detail"]["rows"], observed
+            row_prefix = f"{client.name} " if compound else ""
+            assert {"header": "Submitted village", "value": f"{row_prefix}{prefix}{submitted_value}]"} in run.screens[-1]["detail"]["rows"], observed
 
         open_settings()
         worker("source", "Entered [")
@@ -1955,9 +1961,9 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
                 source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
                 source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
                 if stage == "source":
-                    evidence(f"physical-related-prompt-{widget}-reader-source", source)
+                    evidence(f"{witness}-reader-source", source)
                 [result] = retain.run_bundle([{
-                    "id": f"physical-related-prompt-{widget}-{stage}", "mode": "first-read", "input": source,
+                    "id": f"{witness}-{stage}", "mode": "first-read", "input": source,
                     "holds": [{"key": "app", "pointer": "", "value": None}], **options,
                 }])
                 assert result["kind"] == "read", result.get("findings")
@@ -1967,10 +1973,25 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
             def detail_column(doc):
                 config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
                 [found] = [column for column in config["columns"] if column["header"] == "Submitted village"]
-                [prompt] = [prompt for prompt in config["searchInputs"]
-                            if prompt["uuid"] == found["searchResultDetail"]["inputUuid"]]
-                assert prompt["property"] == property_name, prompt
+                [prompt] = [prompt for prompt in config["searchInputs"] if prompt["property"] == property_name]
+                if compound:
+                    assert prompt["uuid"] in json.dumps(found["searchResultCalculation"]["expression"])
+                else:
+                    assert prompt["uuid"] == found["searchResultDetail"]["inputUuid"]
                 return found
+
+            def prefix_in(column, prefix):
+                if not compound:
+                    return {"searchResultDetail": {**column["searchResultDetail"], "prefix": prefix}}
+                rendered = json.dumps(column["searchResultCalculation"])
+                assert " Entered [" in rendered
+                return {"searchResultCalculation": json.loads(rendered.replace(" Entered [", f" {prefix}"))}
+
+            def check_prefix(column, prefix):
+                if compound:
+                    assert f" {prefix}" in json.dumps(column["searchResultCalculation"])
+                else:
+                    assert column["searchResultDetail"]["prefix"] == prefix
 
             adopted, _ = read("source")
             detail = detail_column(adopted)
@@ -1979,7 +2000,7 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
                 "mutations": [{
                     "kind": "updateColumn", "moduleUuid": adopted["moduleOrder"][0], "uuid": detail["uuid"],
                     "column": {**{key: detail[key] for key in ("kind", "header", "expression")},
-                               "searchResultDetail": {**detail["searchResultDetail"], "prefix": "Searched ["}},
+                               **prefix_in(detail, "Searched [")},
                 }],
             })
             application = result["application"]
@@ -1989,7 +2010,7 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
             open_settings()
             assert identities() == original_ids
             published, _ = read("published")
-            assert detail_column(published)["searchResultDetail"]["prefix"] == "Searched ["
+            check_prefix(detail_column(published), "Searched [")
             worker("reopened", "Searched [")
 
             refreshed = operations.held_app(unit, app_id)
@@ -2000,7 +2021,7 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
             open_settings()
             _, changed = read("later-hq-edit", expected=published, reviewChanges=True)
             assert changed["review"]["kind"] == "changes", changed["review"]
-            assert detail_column(changed["review"]["target"])["searchResultDetail"]["prefix"] == "Checked in HQ ["
+            check_prefix(detail_column(changed["review"]["target"]), "Checked in HQ [")
 
 
 @pytest.mark.parametrize("input_type", ["select1", "select", "checkbox"])
@@ -2128,6 +2149,147 @@ def test_hidden_choice_defaults_reach_both_search_result_views(
             revised = review["target"]["modules"][menu]["caseListConfig"]["columns"]
             [updated] = [column for column in revised if column["uuid"] == details["uuid"]]
             assert updated["searchResultDetail"]["prefix"] == "Checked in HQ ["
+
+
+@pytest.mark.parametrize("shared_header", [False, True], ids=["search-only-list", "distinct-formulas-same-header"])
+def test_search_result_calculation_combines_the_row_with_two_submitted_fields(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, shared_header,
+):
+    from corehq import privileges
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import enable_address_search
+
+    document = webapps_documents["hq-search"]
+    data = casedata.document_case_database(document)
+    client = dataclasses.replace(
+        next(case for case in data.cases if case.case_type == "client"),
+        name="Two Search inputs", properties=(("village", "north"), ("last_visit", "2025-01-01"), ("district", "d1")),
+    )
+    data = dataclasses.replace(data, cases=(client,))
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    district = "instance('search-input:results')/input/field[@name = 'district']"
+    result = f"concat(./case_name, ': ', string({village}), ': ', if(count({district}) > 0, string({district}), 'any district'))"
+    detail = f"if(count(current()/../../results) > 0, {result}, concat('Local: ', ./case_name))"
+    list_formula = detail.replace("': '", "' | '", 1) if shared_header else result
+    witness = "distinct-result-formulas-same-header" if shared_header else "compound-result-formula"
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        registry.named_change("standalone_search_detail_with_multiple_choices")(author, project.app_id)
+        app = operations.held_app(project.unit, project.app_id)
+        [column] = [column for column in app.modules[0].case_details.long.columns
+                    if column.header.get("en") == "Submitted village"]
+        column.header = {"en": "Search inputs"}
+        column.field = detail
+        if shared_header:
+            app.modules[0].case_details.short.columns[1].header = {"en": "Search inputs"}
+        app.save()
+        ops.set_json(author, project.app_id, "/modules/0/case_details/short/columns/1/field", list_formula)
+        unit, app_id = project.unit, project.app_id
+        sections = tuple((page, project.module_id(0)) for page in (pages.CASE_SEARCH, pages.CASE_LIST, pages.CASE_DETAIL))
+
+        def worker(release, stage, detail_separator):
+            for submitted, shown in (("", "any district"), ("d1", "d1")):
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    *steps.type_prompt(0, client.name), *steps.type_prompt(1, "north"),
+                    *(steps.type_prompt(5, submitted) if submitted else []), *steps.run_search(),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                    *steps.click(f"#menu-region [id='row-{client.case_id}']"),
+                    {"until": "webapps/detail", "arg": {"selections": ["0", None]}}, steps.SCREEN,
+                ])
+                observed = {"screens": run.screens, "errors": run.page_errors, "dialogs": run.dialogs, "requests": _menu_requests(run)}
+                evidence(f"{witness}-{stage}-{submitted or 'absent'}", observed)
+                assert not run.page_errors and not run.dialogs, observed
+                list_separator = " | " if shared_header else ": "
+                wanted = f"{client.name}{list_separator}north: {shown}"
+                [row] = run.screens[-2]["list"]["rows"]
+                assert row["id"] == f"row-{client.case_id}" and row["cells"][1]["text"] == wanted, observed
+                shown_detail = f"{client.name}{detail_separator}north: {shown}"
+                assert {"header": "Search inputs", "value": shown_detail} in run.screens[-1]["detail"]["rows"], observed
+
+
+        def identities():
+            app = operations.held_app(unit, app_id)
+            return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in app.modules]
+
+        original_ids = identities()
+        with project.released(
+            formplayer_runner, database=data, driver=editor_driver, saves=sections,
+            label="result-formula-combines-row-and-prompts",
+        ) as release:
+            saved = release.doc["modules"][0]["case_details"]
+            assert saved["short"]["columns"][1]["field"] == list_formula
+            assert any(column["field"] == detail for column in saved["long"]["columns"])
+            worker(release, "source", ": ")
+
+        def save():
+            for page, menu in sections:
+                saved = pages.fresh_section_save(editor_driver, unit, page, app_id, menu)
+                assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("result-formula-api-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
+                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                if stage == "source":
+                    evidence(f"{witness}-source", source)
+                [found] = retain.run_bundle([{
+                    "id": f"{witness}-{stage}", "mode": "first-read", "input": source,
+                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                }])
+                assert found["kind"] == "read", found.get("findings")
+                raw = found["held"][0]["found"]
+                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, found
+
+            original, _ = read("source")
+            menu = original["moduleOrder"][0]
+            config = original["modules"][menu]["caseListConfig"]
+            columns = [item for item in config["columns"] if item.get("searchResultCalculation")]
+            [column] = [item for item in columns if item.get("visibleInDetail", True)]
+            [short] = [item for item in columns if item.get("visibleInList", True) and not item.get("notOnList")]
+            assert short["uuid"] != column["uuid"]
+            result_branch = column["searchResultCalculation"]
+            first_separator = result_branch["expression"]["parts"][1]
+            assert first_separator["term"]["value"] == ": "
+            first_separator["term"]["value"] = " / "
+            _, publication = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{
+                    "kind": "updateColumn", "moduleUuid": menu, "uuid": column["uuid"],
+                    "column": {**{key: column[key] for key in ("kind", "header", "expression")},
+                               "searchResultCalculation": result_branch},
+                }],
+            })
+            application = publication["application"]
+            with author.step("publish-result-formula-to-original-app"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+            save()
+            assert identities() == original_ids
+            published, _ = read("published")
+            with project.released(formplayer_runner, database=data, label="put-result-formula-back") as release:
+                worker(release, "published", " / ")
+            app = operations.held_app(unit, app_id)
+            [in_hq] = [item for item in app.modules[0].case_details.long.columns if item.header.get("en") == "Search inputs"]
+            in_hq.field = in_hq.field.replace(" / ", " checked ")
+            app.save()
+            save()
+            _, later = read("later-hq-edit", expected=published, reviewChanges=True)
+            review = later["review"]
+            assert review["kind"] == "changes", review
+            [after] = [item for item in review["target"]["modules"][menu]["caseListConfig"]["columns"] if item["uuid"] == column["uuid"]]
+            assert after["searchResultCalculation"]["expression"]["parts"][1]["term"]["value"] == " checked "
 
 
 @pytest.mark.parametrize("input_type", ["select", "checkbox"])

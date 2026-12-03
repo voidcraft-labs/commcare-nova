@@ -6,6 +6,7 @@ import type { QueryExecutorProvider } from "kysely";
 import { z } from "zod";
 import { lockCurrentProjectGrant } from "@/lib/auth/dataGrant";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
+import type { CalculatedValue } from "@/lib/case-store/store";
 import {
 	AppAccessError,
 	resolveAppScopeInTransaction,
@@ -58,8 +59,17 @@ export interface SearchResultDetailAnswer {
 
 /** Only a case actually offered for selection by this response can reopen
  * its Details. The primary roster includes matches the device filtered out. */
+export interface SearchResultDetailCalculation {
+	readonly caseId: string;
+	readonly values: readonly {
+		readonly columnUuid: Uuid;
+		readonly value: CalculatedValue;
+	}[];
+}
+
 export interface SearchResultDetailFrame {
 	readonly visibleCaseIds: readonly string[];
+	readonly calculations?: readonly SearchResultDetailCalculation[];
 	readonly answers: readonly SearchResultDetailAnswer[];
 }
 
@@ -189,25 +199,53 @@ export async function keepSearchResultDetail(
 function encodeSearchResultDetail(frame: SearchResultDetailFrame): string {
 	const prefix = '{"visibleCaseIds":[';
 	const middle = '],"answers":[';
+	const calculationPrefix =
+		frame.calculations === undefined ? "" : '],"calculations":[';
 	const suffix = "]}";
-	let bytes = prefix.length + middle.length + suffix.length;
+	let bytes =
+		prefix.length + middle.length + calculationPrefix.length + suffix.length;
 	const add = (chunk: string, index: number) => {
 		bytes += Buffer.byteLength(chunk, "utf8") + (index === 0 ? 0 : 1);
 		if (bytes > MAX_SEARCH_DETAIL_FRAME_BYTES)
 			throw new SearchDetailFrameTooLarge();
 		return chunk;
 	};
-	const ids = frame.visibleCaseIds.map((id, index) => {
+	const encodeId = (id: string, index: number) => {
 		if (id.length > MAX_SEARCH_DETAIL_FRAME_BYTES)
 			throw new SearchDetailFrameTooLarge();
 		return add(JSON.stringify(id), index);
-	});
+	};
+	const ids = frame.visibleCaseIds.map(encodeId);
 	const answers = frame.answers.map(({ inputUuid, answer }, index) => {
 		if ((answer?.length ?? 0) > MAX_SEARCH_DETAIL_FRAME_BYTES)
 			throw new SearchDetailFrameTooLarge();
 		return add(JSON.stringify({ inputUuid, answer }), index);
 	});
-	return prefix + ids.join(",") + middle + answers.join(",") + suffix;
+	const calculations =
+		frame.calculations
+			?.map(({ caseId, values }, index) =>
+				add(
+					JSON.stringify({
+						caseId,
+						values: values.map(({ columnUuid, value }) => ({
+							columnUuid,
+							value,
+							...(value instanceof Date && { date: true }),
+						})),
+					}),
+					index,
+				),
+			)
+			.join(",") ?? "";
+	return (
+		prefix +
+		ids.join(",") +
+		middle +
+		answers.join(",") +
+		calculationPrefix +
+		calculations +
+		suffix
+	);
 }
 
 async function keepSearchResponse(
@@ -268,12 +306,47 @@ export async function readKeptSearchResultDetails(
 	receipt: string | undefined,
 	caseId: string,
 ): Promise<readonly SearchResultDetailAnswer[] | undefined> {
+	return (
+		await readKeptSearchResultDetailFrame(scope, context, receipt, caseId)
+	)?.answers;
+}
+
+export async function readKeptSearchResultDetailFrame(
+	scope: SearchResultDetailScope,
+	context: Context,
+	receipt: string | undefined,
+	caseId: string,
+): Promise<SearchResultDetailFrame | undefined> {
+	type EncodedFrame = Omit<SearchResultDetailFrame, "calculations"> & {
+		readonly calculations?: readonly {
+			readonly caseId: string;
+			readonly values: readonly (SearchResultDetailCalculation["values"][number] & {
+				readonly date?: true;
+			})[];
+		}[];
+	};
 	const frame = (await readKeptSearchResponse(
 		{ kind: "detail", scope },
 		context,
 		receipt,
-	)) as SearchResultDetailFrame | undefined;
-	return frame?.visibleCaseIds.includes(caseId) ? frame.answers : undefined;
+	)) as EncodedFrame | undefined;
+	if (!frame?.visibleCaseIds.includes(caseId)) return undefined;
+	const calculation = frame.calculations?.find((row) => row.caseId === caseId);
+	return {
+		visibleCaseIds: frame.visibleCaseIds,
+		answers: frame.answers,
+		...(calculation && {
+			calculations: [
+				{
+					caseId,
+					values: calculation.values.map(({ columnUuid, value, date }) => ({
+						columnUuid,
+						value: date && typeof value === "string" ? new Date(value) : value,
+					})),
+				},
+			],
+		}),
+	};
 }
 
 async function readKeptSearchResponse(

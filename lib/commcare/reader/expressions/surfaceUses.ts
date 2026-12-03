@@ -369,6 +369,13 @@ function instanceClass(
 				return "query-build";
 			// The legacy id is provided only while the query is built.
 			if (!id.includes(":")) return "legacy-after-query";
+			if (
+				id === "search-input:results" &&
+				context.slot.entity === "module" &&
+				context.slot.slot === "case_list_column_expression" &&
+				context.slot.member.branch === "search-result"
+			)
+				return "scoped-results-detail";
 			if (inModule)
 				return facts.menu === "inline"
 					? "inline-search-list"

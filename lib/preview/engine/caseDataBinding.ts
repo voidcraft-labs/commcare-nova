@@ -210,6 +210,7 @@ import {
 	searchInputSubmissionErrors,
 } from "./searchInputValidation";
 import {
+	hasSubmittedSearchResultAnswers,
 	searchResultDetailProjection,
 	submittedSearchResultDetailAnswers,
 } from "./searchResultDetailProjection";
@@ -217,7 +218,7 @@ import {
 	keepSearchResult,
 	keepSearchResultDetail,
 	readKeptSearchResult,
-	readKeptSearchResultDetails,
+	readKeptSearchResultDetailFrame,
 	SearchDetailFrameTooLarge,
 } from "./searchResultReceipt";
 import {
@@ -1072,8 +1073,10 @@ export async function loadCasesAction(
 				.searchResultDetailText
 				? searchResultDetailColumns(doc, module)
 				: [];
-		const detailColumns = resultColumns.filter(
-			(column) => !("onList" in column && column.onList),
+		const detailColumns = resultColumns.filter((column) =>
+			"onDetail" in column
+				? column.onDetail
+				: !("onList" in column && column.onList),
 		);
 		const listColumns = resultColumns.filter(
 			(column) => "onList" in column && column.onList,
@@ -1083,6 +1086,15 @@ export async function loadCasesAction(
 				? { appId, moduleUuid, caseType, submission }
 				: undefined;
 		const answers = prepared.read.inputValues;
+		const submittedAnswers =
+			answers === undefined
+				? undefined
+				: submittedSearchResultDetailAnswers(
+						resultColumns,
+						answers,
+						args.defaultSearch === true,
+						module?.caseListConfig?.searchInputs,
+					);
 		let retain: Parameters<typeof readCases>[2];
 		if (scope && module && moduleFormsReadSearch(module))
 			retain = {
@@ -1094,48 +1106,67 @@ export async function loadCasesAction(
 						searchResultsSnapshotFromInstance(instance),
 					),
 			};
-		else if (scope && answers && detailColumns.length > 0) {
+		else if (scope && submittedAnswers && detailColumns.length > 0) {
 			const previewRun = args.previewRun;
 			if (previewRun === undefined)
 				return {
 					kind: "error",
 					message: "Preview restarted. You can run Search again.",
 				};
+			const calculatedIds = detailColumns.flatMap((column) =>
+				"inputUuids" in column ? [column.columnUuid] : [],
+			);
 			retain = {
 				kind: "detail",
-				keep: (visibleCaseIds) =>
-					keepSearchResultDetail({ ...scope, previewRun }, prepared.context, {
-						visibleCaseIds,
-						answers: [
-							...submittedSearchResultDetailAnswers(
-								detailColumns,
-								answers,
-								args.defaultSearch === true,
-								module?.caseListConfig?.searchInputs,
-							),
-						].map(([inputUuid, answer]) => ({ inputUuid, answer })),
-					}),
+				keep: (visibleCaseIds, rows) => {
+					const visible = new Set(visibleCaseIds);
+					return keepSearchResultDetail(
+						{ ...scope, previewRun },
+						prepared.context,
+						{
+							visibleCaseIds,
+							...(calculatedIds.length > 0 && {
+								calculations: rows
+									.filter((row) => visible.has(row.case_id))
+									.map((row) => ({
+										caseId: row.case_id,
+										values: calculatedIds.map((columnUuid) => ({
+											columnUuid,
+											value: row.calculated[columnUuid] ?? null,
+										})),
+									})),
+							}),
+							answers: [...submittedAnswers].map(([inputUuid, answer]) => ({
+								inputUuid,
+								answer,
+							})),
+						},
+					);
+				},
 			};
 		}
 		if (!args.automaticSelection) {
-			const result = await readCases(prepared.store, prepared.read, retain);
-			if (
-				result.kind !== "rows" ||
-				prepared.read.reading !== SEARCH_READING ||
-				args.caseIds !== undefined ||
-				answers === undefined ||
-				listColumns.length === 0
-			)
+			const projectedAnswers =
+				prepared.read.reading === SEARCH_READING &&
+				args.caseIds === undefined &&
+				resultColumns.length > 0
+					? submittedAnswers
+					: undefined;
+			const result = await readCases(
+				prepared.store,
+				{
+					...prepared.read,
+					resultSearchAnswers: projectedAnswers,
+				},
+				retain,
+			);
+			if (result.kind !== "rows" || projectedAnswers === undefined)
 				return result;
 			const calculated = searchResultDetailProjection(
 				listColumns,
-				submittedSearchResultDetailAnswers(
-					listColumns,
-					answers,
-					args.defaultSearch === true,
-					module?.caseListConfig?.searchInputs,
-				),
+				projectedAnswers,
 			);
+			if (calculated === undefined) return result;
 			return {
 				...result,
 				rows: result.rows.map((row) => ({
@@ -1858,9 +1889,13 @@ export async function loadCaseDataAction(
 						const columns = searchResultDetailColumns(
 							environment.doc,
 							menu,
-						).filter((column) => !("onList" in column && column.onList));
+						).filter((column) =>
+							"onDetail" in column
+								? column.onDetail
+								: !("onList" in column && column.onList),
+						);
 						if (columns.length === 0) return;
-						const answers = await readKeptSearchResultDetails(
+						const frame = await readKeptSearchResultDetailFrame(
 							{
 								appId,
 								moduleUuid: menu.uuid,
@@ -1872,13 +1907,28 @@ export async function loadCaseDataAction(
 							resultDetail.receipt,
 							caseId,
 						);
-						if (!answers) return;
-						return searchResultDetailProjection(
-							columns,
-							new Map(
-								answers.map(({ inputUuid, answer }) => [inputUuid, answer]),
-							),
+						if (!frame) return;
+						const byInput = new Map(
+							frame.answers.map(({ inputUuid, answer }) => [inputUuid, answer]),
 						);
+						const values = new Map(
+							frame.calculations?.[0]?.values.map(({ columnUuid, value }) => [
+								columnUuid,
+								value,
+							]),
+						);
+						if (
+							!hasSubmittedSearchResultAnswers(columns, byInput) ||
+							columns.some(
+								(column) =>
+									"inputUuids" in column && !values.has(column.columnUuid),
+							)
+						)
+							return;
+						return {
+							...Object.fromEntries(values),
+							...searchResultDetailProjection(columns, byInput),
+						};
 					})();
 		if (resultDetail !== undefined && resultProjection === undefined)
 			return {

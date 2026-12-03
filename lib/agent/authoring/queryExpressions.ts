@@ -648,11 +648,11 @@ function compiler(bindings: QueryBindings) {
 				interval: interval.endsWith("s") ? interval : `${interval}s`,
 			};
 		}
-		if (name === "numeric" || name === "string-length") {
+		if (name === "numeric" || name === "string-length" || name === "string") {
 			arity(name, args);
 			return {
 				kind: "call",
-				fn: name === "numeric" ? "number" : "string-length",
+				fn: name === "numeric" ? "number" : name,
 				args: [value(args[0])],
 			};
 		}
@@ -745,13 +745,17 @@ function compiler(bindings: QueryBindings) {
 		}
 		if (name === "count") {
 			arity(name, args);
+			const operand = args[0];
 			if (
-				args[0]?.kind === "call" &&
-				["device-records", "cases", "table-rows"].includes(args[0].name)
+				(operand.kind === "reference" && operand.namespace === "search") ||
+				(operand.kind === "call" &&
+					["device-records", "cases", "table-rows", "search"].includes(
+						operand.name,
+					))
 			) {
 				if (args.length !== 1)
 					throw new AuthoringInputError(
-						"Put the condition inside the records or table rows being counted.",
+						"Give count() one Search field or put the condition inside the records or table rows being counted.",
 					);
 				return { kind: "count", via: value(args[0]) };
 			}

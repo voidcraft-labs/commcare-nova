@@ -224,7 +224,12 @@ function moduleReadSite(
 			);
 			return column < 0
 				? undefined
-				: site(list, ["columns", column, "expression"]);
+				: site(
+						list,
+						ref.member.branch === "search-result"
+							? ["columns", column, "searchResultCalculation", "expression"]
+							: ["columns", column, "expression"],
+					);
 		}
 	}
 	const input = (list?.searchInputs ?? []).findIndex(
