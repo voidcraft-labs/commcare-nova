@@ -70,6 +70,9 @@ function journey() {
 			throw new Error("The search read is not grouped.");
 		},
 		readCaseDatabasePatch: async () => ({ rows: [], indices: [] }),
+		readPhysicalCaseLinks: async () => {
+			throw new Error("The search read uses no received-ID aliases.");
+		},
 		// The server's result instance: the search's records, read once a search.
 		readSearchResultInstance: async () => {
 			searchReads += 1;

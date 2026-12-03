@@ -2644,6 +2644,7 @@ describe("readCaseData", () => {
 			readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 			readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 			readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
+			readPhysicalCaseLinks: (a) => store.readPhysicalCaseLinks(a),
 			readSearchResultInstance: (a) => store.readSearchResultInstance(a),
 			querySearchResults: (...args) => store.querySearchResults(...args),
 			readSubmittedCaseDatabaseJournal: (a) =>

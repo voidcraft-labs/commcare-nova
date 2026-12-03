@@ -239,6 +239,100 @@ it.each(["family", "member"])(
 	},
 );
 
+it("opens the secondary type offered by an ordinary menu in signed Preview", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic secondary record type");
+	const app = "signed-secondary-menu-type";
+	const doc = buildDoc({
+		appId: app,
+		caseTypes: ["family", "member", "office"].map((name) => ({
+			name,
+			properties: [],
+		})),
+		modules: [
+			{
+				name: "People",
+				caseType: "family",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					additionalCaseTypes: ["member"],
+				},
+				forms: [
+					{
+						type: "followup",
+						name: "Follow up",
+						fields: [{ kind: "text", id: "note", label: "Note" }],
+					},
+				],
+			},
+			{
+				name: "Members",
+				caseType: "member",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						type: "followup",
+						name: "Review a member",
+						fields: [{ kind: "text", id: "comment", label: "Comment" }],
+					},
+				],
+			},
+		],
+	});
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	await h.pool().query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await h.pool().query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		SELECT $1,$2,'case-'||type,type,type,'open',$3,'{}'::jsonb
+		FROM unnest(ARRAY['family','member','office']) AS type`,
+		[app, project, member.id],
+	);
+	const [module] = doc.moduleOrder;
+	const [form] = doc.formOrder[module];
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "view",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error("The case list needs its saved app.");
+	const blueprintDigest = await blueprintRevisionDigest(
+		hydratePersistedBlueprint(context.blueprint),
+	);
+	const open = (type: string) =>
+		readFormOpeningAction(
+			{
+				app,
+				module,
+				form,
+				run: testUuid("secondary-menu-run"),
+				entry: testUuid(`secondary-menu-${type}`),
+				blueprintDigest,
+				bound: [`case-${type}`],
+			},
+			device,
+		);
+	for (const type of ["family", "member"]) {
+		expect(await open(type)).toMatchObject({
+			kind: "opening",
+			projection: { complete: true, primaryCaseIds: [`case-${type}`] },
+		});
+	}
+	expect((await open("office")).kind).toBe("record-unavailable");
+});
+
 const recordedTypeAnswer = "  east region  ";
 const typeFormulaCases: {
 	fixture: string;

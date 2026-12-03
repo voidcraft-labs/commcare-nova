@@ -3654,6 +3654,7 @@ export function schemaHealingCaseStore(
 		readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 		readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 		readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
+		readPhysicalCaseLinks: (a) => store.readPhysicalCaseLinks(a),
 		readSearchResultInstance: (a) =>
 			heal(() => store.readSearchResultInstance(a)),
 		querySearchResults: (...args) =>
