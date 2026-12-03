@@ -429,20 +429,7 @@ const cases: readonly (readonly [
 				visitCreate({ links: [sessionLink("parent", "visit")] }),
 			]),
 	],
-	[
-		"an update whose case type is not the type its case was created with",
-		"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-		DECLARED_TYPE,
-		() =>
-			app("followup", [
-				own,
-				visitCreate(),
-				update({
-					target: { kind: "op", opUuid: VISIT },
-					writes: [{ property: "outcome", value: answer, condition: onYes }],
-				}),
-			]),
-	],
+
 	...(
 		[
 			["a create of a type longer than 255 characters", LONG_TYPE, "create"],
@@ -564,6 +551,27 @@ describe("Save to Case blocks the gate refuses on their own", () => {
 			expect(outcome.findings.map((one) => one.code)).toEqual([entry]);
 			expect(outcome.findings[0]?.place).toMatchObject({ kind: "question" });
 		});
+
+	it("keeps the editor's type label on a conditional write to an earlier create", async () => {
+		const requested = update({
+			target: { kind: "op", opUuid: VISIT },
+			writes: [{ property: "outcome", value: answer, condition: onYes }],
+		});
+		const doc = app("followup", [own, visitCreate(), requested]);
+		expect(gateCodes(doc)).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const read = outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(one) => one.id === requested.id,
+		);
+		expect(read).toMatchObject({
+			caseType: "visit",
+			placement: { kind: "save-to-case", editorCaseType: requested.caseType },
+			writes: [{ property: "outcome", condition: expect.any(Object) }],
+		});
+	});
 
 	it("reads an unlink of a type no other change names into a document that declares it", async () => {
 		const doc = app("followup", [

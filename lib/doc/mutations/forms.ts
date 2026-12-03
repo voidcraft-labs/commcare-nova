@@ -515,12 +515,19 @@ export function applyFormMutation(
 						 * Assign these keys directly so a granular unlink remains a
 						 * complete CaseOperationLink and composes with concurrent edits
 						 * to its type or relationship. */
+						const previousOpUuid =
+							link.target?.kind === "op" ? link.target.opUuid : undefined;
 						for (const [key, value] of Object.entries(semantic.patch)) {
 							if (value !== undefined) {
 								(link as unknown as Record<string, unknown>)[key] = value;
 							}
 						}
-						if (link.target?.kind !== "expression") delete link.keepTargetId;
+						if (
+							link.target?.kind !== "expression" &&
+							(link.target?.kind !== "op" ||
+								link.target.opUuid !== previousOpUuid)
+						)
+							delete link.keepTargetId;
 						form.caseOperations = operations;
 						return;
 					}
