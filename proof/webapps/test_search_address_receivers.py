@@ -138,7 +138,7 @@ def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
 
 @pytest.mark.parametrize("active", [True, False], ids=["published-topic", "unused-topic"])
 @pytest.mark.parametrize("widget", ["date", "daterange", "checkbox", "barcode_scan", "address"])
-def test_address_receivers_follow_the_native_widget(
+def test_editor_drops_address_receivers_on_widgets_without_a_receiver_setting(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, active, widget,
 ):
     from corehq.apps.app_manager.models.case_search import CaseSearchProperty
@@ -162,10 +162,15 @@ def test_address_receivers_follow_the_native_widget(
         menu.search_config.properties = [CaseSearchProperty.wrap(field) for field in fields]
         app.cloudcare_enabled = source["cloudcare_enabled"]
         app.save()
-        result = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_LIST, project.app_id, menu.unique_id)
+        held = operations.held_app(project.unit, project.app_id).get_module(0).search_config.properties
+        before_save = next(field for field in held if field.name == name)
+        assert before_save.receiver_expression == selector
+        result = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
         assert result.save and result.save.status == 200 and not result.refused, result
         held = operations.held_app(project.unit, project.app_id).get_module(0).search_config.properties
-        assert next(field for field in held if field.name == name).receiver_expression == selector
+        after_save = next(field for field in held if field.name == name)
+        assert (after_save.appearance, after_save.input_) == (before_save.appearance, before_save.input_)
+        assert after_save.receiver_expression is None
 
         with project.released(formplayer_runner, database=database) as release:
             run = Session(release, editor_driver).run([
@@ -184,14 +189,8 @@ def test_address_receivers_follow_the_native_widget(
         "widget": widget, "active": active, "values": values,
         "pageErrors": run.page_errors, "screens": run.screens,
     })
-    if widget == "barcode_scan":
-        assert not run.page_errors
-        assert values[selector] == ("Upper valley" if active else "")
-    elif active:
-        assert len(run.page_errors) == 1 and "split" in str(run.page_errors[0]), run.page_errors
-    else:
-        assert not run.page_errors
-        assert selector not in values
+    assert not run.page_errors
+    assert selector not in values
 
 
 @pytest.mark.parametrize(("matched", "excluded"), [
