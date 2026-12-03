@@ -96,7 +96,7 @@ export function resolveSearchResultDetailRoute(
 		(input) => input.uuid === branch.inputUuid,
 	);
 	if (
-		(prompt?.kind !== "simple" && prompt?.kind !== "advanced") ||
+		prompt === undefined ||
 		!canPrint(branch.prefix) ||
 		!canPrint(branch.suffix)
 	)
@@ -135,7 +135,6 @@ export function searchResultCalculationCanRun(
 		!result ||
 		!config ||
 		effectiveCaseSearchConfig(module) === undefined ||
-		moduleFormsReadSearch(module) ||
 		projectSearchOf(module) ||
 		column.searchResultDetail ||
 		column.sort ||

@@ -18,6 +18,7 @@ import {
 	type BlueprintDoc,
 	hiddenSearchFieldRefusal,
 	type Module,
+	searchInputRequestKey,
 	type Uuid,
 } from "@/lib/domain";
 import { type ValidationError, validationError } from "../../errors";
@@ -28,10 +29,24 @@ export function hiddenSearchField(
 	_doc: BlueprintDoc,
 ): ValidationError[] {
 	const inputs = mod.caseListConfig?.searchInputs ?? [];
+	const captions = new Set([
+		...inputs.map(searchInputRequestKey),
+		...(mod.caseListConfig?.searchInputGroups ?? []).map(
+			(group) => group.savedGroupKey,
+		),
+	]);
 	const errors: ValidationError[] = [];
 	inputs.forEach((input, i) => {
-		if (input.kind === "hidden" || input.hidden !== true) return;
-		const reason = hiddenSearchFieldRefusal(input);
+		if (
+			input.kind === "hidden" ||
+			input.kind === "address" ||
+			input.hidden !== true
+		)
+			return;
+		const reason = hiddenSearchFieldRefusal(
+			input,
+			captions.has(`${searchInputRequestKey(input)}.hint`),
+		);
 		if (reason === undefined) return;
 		errors.push(
 			validationError(
