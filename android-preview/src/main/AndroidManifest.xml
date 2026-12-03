@@ -5,6 +5,29 @@
         android:label="Nova Android Preview"
         android:usesCleartextTraffic="${novaPreviewCleartext}">
         <activity
+            android:name=".PreviewHostActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="${novaPreviewScheme}"
+                    android:host="${novaPreviewHost}"
+                    android:path="/android-preview/start" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="${novaPreviewScheme}"
+                    android:host="${novaPreviewHost}"
+                    android:path="/android-preview/finish" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name=".PreviewCalloutActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true">

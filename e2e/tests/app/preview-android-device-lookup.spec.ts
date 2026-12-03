@@ -1,30 +1,52 @@
 import { execFile as execChild } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
-import { request } from "@playwright/test";
+import {
+	_android,
+	type BrowserContext,
+	type Page,
+	request,
+} from "@playwright/test";
 import { ANDROID_DEVICE_LOOKUP } from "../../lib/androidDeviceLookupSeed";
 import { expect, seedFor, test } from "../../lib/appFixtures";
-import { openBuilder } from "../../lib/pageLoads";
+import { openBuilder, reloadPage } from "../../lib/pageLoads";
 
 const execFile = promisify(execChild);
 const nativeDeviceOrigin = process.env.NOVA_PROOF_ANDROID_DEVICE_ORIGIN;
 
-async function runExternalAndroidActivity(href: string, payload: object) {
+const companion = "app.commcare.nova.androidpreview";
+
+function deviceOrigin(): URL {
 	const origin = new URL(nativeDeviceOrigin ?? "");
 	if (origin.origin !== "http://127.0.0.1:3000")
 		throw new Error(
 			"The synthetic Android companion must use the emulator's loopback.",
 		);
+	return origin;
+}
+
+async function writeCompanionFixture(payload: object) {
 	const encoded = Buffer.from(JSON.stringify(payload)).toString("base64");
 	await execFile("adb", [
 		"shell",
-		"run-as app.commcare.nova.androidpreview.proof sh -c " +
-			`'mkdir -p files && printf %s ${encoded} | base64 -d > files/lookup-result.json'`,
+		`run-as ${companion}.proof sh -c 'mkdir -p files && printf %s ${encoded} | base64 -d > files/lookup-result.json'`,
 	]);
+}
+
+async function launchCompanion(href: string, activity: string) {
+	const url = new URL(href, deviceOrigin());
 	const launched = await execFile("adb", [
 		"shell",
-		`am start -W -a android.intent.action.VIEW -d '${new URL(href, origin).href}' -p app.commcare.nova.androidpreview`,
-	]);
+		`am start -W -a android.intent.action.VIEW -d '${url.href}' -n ${companion}/.${activity}`,
+	]).catch(() => {
+		throw new Error("Android did not open the companion activity.");
+	});
 	expect(launched.stdout).toContain("Status: ok");
+}
+
+async function runExternalAndroidActivity(href: string, payload: object) {
+	await writeCompanionFixture(payload);
+	await launchCompanion(href, "PreviewCalloutActivity");
 }
 
 test.use({
@@ -131,5 +153,158 @@ test("an Android lookup matches a barcode beyond page one, ranks keyed results a
 		).toHaveCount(0);
 	} finally {
 		await device.dispose();
+	}
+});
+
+test("Android Preview connects only the device holding the one-use verifier", {
+	tag: "@seed:android-device-lookup",
+}, async ({ page, scenario, baseURL }) => {
+	const {
+		androidDeviceLookup: { appId },
+	} = seedFor(scenario, "android-device-lookup");
+	if (!baseURL)
+		throw new Error("The signed smoke test needs Nova's nonproduction origin.");
+	const origin = new URL(baseURL).origin;
+	const host = "/api/android-preview/host";
+	const verifier = randomBytes(32).toString("base64url");
+	const challenge = createHash("sha256").update(verifier).digest("base64url");
+	const emptyStorage = { cookies: [], origins: [] };
+	const anonymous = await request.newContext({
+		baseURL,
+		storageState: emptyStorage,
+	});
+	const connected = await request.newContext({
+		baseURL,
+		storageState: emptyStorage,
+	});
+	try {
+		const wrongOrigin = await page.request.post(host, {
+			headers: { Origin: "https://example.invalid" },
+			data: { app: appId, challenge },
+		});
+		expect(wrongOrigin.status()).toBe(403);
+		const unsigned = await anonymous.post(host, {
+			headers: { Origin: origin },
+			data: { app: appId, challenge },
+		});
+		expect(unsigned.status()).toBe(401);
+		const missingApp = await page.request.post(host, {
+			headers: { Origin: origin },
+			data: { app: "b1933e98-c7ac-418d-9ae2-830b2eb922d5", challenge },
+		});
+		expect(missingApp.status()).toBe(404);
+		const authorized = await page.request.post(host, {
+			headers: { Origin: origin },
+			data: { app: appId, challenge },
+		});
+		expect(authorized.status()).toBe(200);
+		const { token }: { token: string } = await authorized.json();
+		expect(authorized.headers()["cache-control"]).toBe("no-store");
+
+		const stolen = await anonymous.post(host, {
+			form: { token, verifier: randomBytes(32).toString("base64url") },
+			maxRedirects: 0,
+		});
+		expect(stolen.status()).toBe(401);
+		expect(stolen.headers()["set-cookie"]).toBeUndefined();
+		const unscoped = await anonymous.post("/api/auth/one-time-token/verify", {
+			data: { token },
+			maxRedirects: 0,
+		});
+		expect(unscoped.status()).toBe(404);
+
+		const complete = await connected.post(host, {
+			form: { token, verifier },
+			maxRedirects: 0,
+		});
+		expect(complete.status()).toBe(303);
+		expect(complete.headers().location).toBe(`/build/${appId}`);
+		expect(await complete.text()).toBe("");
+		const signed = await connected.get("/api/auth/get-session");
+		const original = await page.request.get("/api/auth/get-session");
+		const {
+			user: { id },
+		}: { user: { id: string } } = await original.json();
+		expect(await signed.json()).toMatchObject({ user: { id } });
+
+		const replay = await anonymous.post(host, {
+			form: { token, verifier },
+			maxRedirects: 0,
+		});
+		expect(replay.status()).toBe(401);
+		expect(replay.headers()["set-cookie"]).toBeUndefined();
+	} finally {
+		await Promise.all([anonymous.dispose(), connected.dispose()]);
+	}
+});
+
+test("the signed Android host automatically starts a companion when the worker opens the list", {
+	tag: "@seed:android-device-lookup",
+}, async ({ page, scenario }) => {
+	test.skip(
+		!nativeDeviceOrigin,
+		"This journey requires the Android proof emulator.",
+	);
+	const {
+		androidDeviceLookup: { automaticAppId },
+	} = seedFor(scenario, "android-device-lookup");
+	const [device] = await _android.devices();
+	let chrome: BrowserContext | undefined;
+	try {
+		chrome = await device.launchBrowser();
+		const storage = await page.context().storageState();
+		await chrome.addCookies(
+			storage.cookies.map((cookie) => ({
+				...cookie,
+				domain: deviceOrigin().hostname,
+			})),
+		);
+		await launchCompanion(
+			`/android-preview/start?app=${automaticAppId}`,
+			"PreviewHostActivity",
+		);
+		let authorize: Page | undefined;
+		await expect
+			.poll(() => {
+				authorize = chrome
+					?.pages()
+					.find((tab) => tab.url().includes("/android-preview/authorize?"));
+				return authorize !== undefined;
+			})
+			.toBe(true);
+		if (!authorize)
+			throw new Error("The Android browser did not open the connection page.");
+		await reloadPage(authorize);
+		await authorize
+			.getByRole("button", { name: "Connect this device" })
+			.click();
+		const returnToPreview = authorize.getByRole("link", {
+			name: "Return to Android Preview",
+		});
+		await expect(returnToPreview).toBeVisible();
+		const href = await returnToPreview.getAttribute("href");
+		if (!href) throw new Error("The browser did not authorize the device.");
+		await launchCompanion(href, "PreviewHostActivity");
+
+		const host = await device.webView({ pkg: companion });
+		const runtime = await host.page();
+		await runtime.waitForURL(`**/build/${automaticAppId}`);
+		await runtime.getByRole("button", { name: "Preview", exact: true }).click();
+		const preview = runtime.locator("main[data-preview-scroll-container]");
+		await preview.getByRole("button", { name: "Start", exact: true }).click();
+		await writeCompanionFixture({ barcode: ANDROID_DEVICE_LOOKUP.reachedName });
+		await preview.getByRole("button", { name: /^Visits/ }).click();
+		const rows = preview.locator("[data-case-result-row]");
+		await expect(rows).toHaveCount(1);
+		await expect(rows.first()).toContainText(ANDROID_DEVICE_LOOKUP.reachedName);
+		await expect(
+			preview.getByText("Unmatched visit", { exact: true }),
+		).toHaveCount(0);
+	} finally {
+		try {
+			await chrome?.close();
+		} finally {
+			await device.close();
+		}
 	}
 });

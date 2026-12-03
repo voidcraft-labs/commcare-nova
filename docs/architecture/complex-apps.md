@@ -2196,6 +2196,17 @@ that opened it. The form additionally checks the invoking question and
 repeat row before applying the returned answers. A cancellation leaves
 the question unchanged.
 
+The installed Android Preview host keeps the worker screen in a foreground
+Android activity. A browser connection starts with an app ID and the hash of
+a private verifier generated on the device. After the signed-in browser
+confirms the connection, a one-minute grant returns via the verified App Link.
+The host redeems it once with the original verifier. Nova checks the session
+and Project access before it attaches the signed session to the host’s
+same-origin WebView. Android Preview can then start an automatic case-list
+lookup as the worker enters the list. Android invokes the same companion
+action used for a manual lookup. Nova signs the reply for the invoking
+Preview frame.
+
 A browser without the companion can use the form's sample answer controls.
 Android itself determines which installed app receives an action and
 whether that app returns an answer. Android does not grant access to an
