@@ -27,7 +27,10 @@ export const lookupEvaluateExtrasControl = {
 
 /** Values the companion receives before the worker chooses a case. */
 function deviceLookupExtraWire(
-	extra: Exclude<DeviceLookupExtra, { shadowedText: string }>,
+	extra: Exclude<
+		DeviceLookupExtra,
+		{ shadowedText: string } | { legacyText: string }
+	>,
 	expressions: ModuleExpressionContexts,
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
@@ -86,6 +89,10 @@ export function deviceLookupArgumentRows(
 		if (extra === undefined) continue;
 		if ("shadowedText" in extra) {
 			rows.push({ key: extra.name, protocolText: extra.shadowedText });
+			continue;
+		}
+		if ("legacyText" in extra) {
+			rows.push({ key: extra.name, protocolText: extra.legacyText });
 			continue;
 		}
 		const expression = deviceLookupExtraWire(

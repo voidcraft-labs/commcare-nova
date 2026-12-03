@@ -22,6 +22,9 @@ android {
     }
 
     testOptions.unitTests.includeAndroidResources = true
+    testOptions.unitTests.all {
+        systemProperty "robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2"
+    }
 
     buildFeatures {
         buildConfig true
