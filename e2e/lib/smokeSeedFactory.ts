@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { UIMessage } from "ai";
 import { betterAuth } from "better-auth";
 import { sql } from "kysely";
@@ -83,6 +84,7 @@ import { applyOrganizationCommitIntegrity } from "@/lib/organization/commitInteg
 import { writeManagedPlacesInTransaction } from "@/lib/organization/managed";
 import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
 import { buildUrl } from "@/lib/routing/location";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "../../proof/targeted/documents/independentFormChoices";
 import { sharedVisitsBlueprint } from "../../proof/targeted/documents/sharedVisitEntries";
 import { APP_NOTICES_SEED, appNoticesEntries } from "./appNoticesSeed";
@@ -1606,6 +1608,93 @@ export async function createSmokeBuilders(
 				people,
 				entryUuid: entry.uuid,
 				parentUuid: entry.shadowOf.form,
+			};
+		},
+		"received-case-identities": async () => {
+			const source = JSON.parse(
+				await readFile(
+					"proof/hq-reads/worker-choice-journeys/datetime-shaped-case-identities-family.json",
+					"utf8",
+				),
+			) as LaneReadInput;
+			const imported = await readForLane(source);
+			if (imported.kind !== "read")
+				throw new Error("Could not read the retained HQ clock IDs.");
+			const seed = imported.doc;
+			const caseTypes = seed.caseTypes;
+			if (!caseTypes?.some((type) => type.name === "family"))
+				throw new Error(
+					"The retained clock form does not create family cases.",
+				);
+			const originalMenu = seed.modules[seed.moduleOrder[0]];
+			const registration = seed.forms[seed.formOrder[originalMenu.uuid][0]];
+			const appId = await seedRuntimeApp("Clock ID journeys", (appId) => {
+				const visit = buildDoc({
+					appId,
+					caseTypes: [
+						{
+							name: "family",
+							properties: [{ name: "followed_note", label: "Follow-up note" }],
+						},
+					],
+					modules: [
+						{
+							name: "Clock families",
+							caseType: "family",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									type: "followup",
+									name: "Clock follow-up",
+									fields: [
+										f({
+											kind: "text",
+											id: "followed_note",
+											label: "Follow-up note",
+											caseWrite: {
+												caseType: "family",
+												property: "followed_note",
+											},
+										}),
+									],
+								},
+							],
+						},
+					],
+				});
+				const property = visit.caseTypes?.[0].properties;
+				if (!property)
+					throw new Error("The follow-up fixture needs its case property.");
+				return {
+					...seed,
+					appId,
+					caseTypes: caseTypes.map((type) =>
+						type.name === "family"
+							? { ...type, properties: [...type.properties, ...property] }
+							: type,
+					),
+					moduleOrder: [...seed.moduleOrder, ...visit.moduleOrder],
+					modules: { ...seed.modules, ...visit.modules },
+					forms: { ...seed.forms, ...visit.forms },
+					formOrder: { ...seed.formOrder, ...visit.formOrder },
+					fields: { ...seed.fields, ...visit.fields },
+					fieldParent: { ...seed.fieldParent, ...visit.fieldParent },
+					fieldOrder: { ...seed.fieldOrder, ...visit.fieldOrder },
+				};
+			});
+			return {
+				appId,
+				registrationRoute: buildUrl(
+					`/build/${appId}`,
+					{
+						kind: "form",
+						moduleUuid: originalMenu.uuid,
+						formUuid: registration.uuid,
+					},
+					seed,
+				),
 			};
 		},
 		"independent-form-choices": async () => {
