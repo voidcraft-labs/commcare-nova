@@ -1755,6 +1755,7 @@ export async function createSmokeBuilders(
 			await caseStore.insert({
 				appId: automaticAppId,
 				row: {
+					owner_id: seed.worker.uuid,
 					case_type: seed.caseType,
 					case_name: seed.reachedName,
 					status: "open",
@@ -1764,6 +1765,7 @@ export async function createSmokeBuilders(
 			await caseStore.insert({
 				appId: automaticAppId,
 				row: {
+					owner_id: seed.worker.uuid,
 					case_type: seed.caseType,
 					case_name: "Unmatched visit",
 					status: "open",

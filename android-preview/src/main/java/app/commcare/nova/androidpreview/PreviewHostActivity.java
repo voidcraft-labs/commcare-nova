@@ -106,7 +106,6 @@ public final class PreviewHostActivity extends Activity {
         String requestedInstallation = location.getQueryParameter("installation");
         if (requestedApp == null || !requestedApp.matches(APP_PATTERN)
                 || (requestedWorker != null && !requestedWorker.matches(APP_PATTERN))
-                || (requestedLanguage != null && !requestedLanguage.matches("[a-zA-Z0-9-]{1,63}"))
                 || (requestedInstallation != null && !requestedInstallation.matches(APP_PATTERN))) {
             status("Open an app in Nova to start Android Preview.");
             return;

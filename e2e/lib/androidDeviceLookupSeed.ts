@@ -10,6 +10,7 @@ export const ANDROID_DEVICE_LOOKUP = {
 	action: "org.nova.proof.IDENTIFY",
 	button: "Scan identifier",
 	reachedName: "Zebra Quartz",
+	worker: { uuid: testUuid("android-lookup-worker"), name: "Practice scanner" },
 } as const;
 
 export function buildAndroidDeviceLookupBlueprint(
@@ -17,7 +18,7 @@ export function buildAndroidDeviceLookupBlueprint(
 	automatic = false,
 ) {
 	const seed = ANDROID_DEVICE_LOOKUP;
-	return buildDoc({
+	const doc = buildDoc({
 		appId,
 		appName: automatic ? `${seed.appName} Automatic` : seed.appName,
 		appSettings: {
@@ -48,7 +49,23 @@ export function buildAndroidDeviceLookupBlueprint(
 						label: seed.button,
 						action: seed.action,
 						resultHeading: "Match strength",
-						extras: [{ name: "purpose", value: "Visit" }],
+						extras: [
+							{ name: "purpose", value: "Visit" },
+							...(automatic
+								? [
+										{
+											name: "worker",
+											expression: {
+												kind: "term" as const,
+												term: {
+													kind: "session-context" as const,
+													field: "username" as const,
+												},
+											},
+										},
+									]
+								: []),
+						],
 						responses: ["barcode"],
 					},
 				},
@@ -62,4 +79,11 @@ export function buildAndroidDeviceLookupBlueprint(
 			},
 		],
 	});
+	return automatic
+		? {
+				...doc,
+				personas: { [seed.worker.uuid]: seed.worker },
+				personaOrder: [seed.worker.uuid],
+			}
+		: doc;
 }
