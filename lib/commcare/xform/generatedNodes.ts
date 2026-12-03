@@ -306,7 +306,9 @@ export function writesFixedTextColumn(write: { property: string }): boolean {
 export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 	const kinds: GuardKind[] = [];
 	if (
-		(operation.links ?? []).some((link) => link.target?.kind === "expression")
+		(operation.links ?? []).some(
+			(link) => link.target?.kind === "expression" && !link.keepTargetId,
+		)
 	)
 		kinds.push("type");
 	if (caseOperationProtectsAuthoredKey(operation)) kinds.push("retype");

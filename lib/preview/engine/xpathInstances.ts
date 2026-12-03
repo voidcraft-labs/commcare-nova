@@ -513,7 +513,9 @@ function caseElement(
 				...CASE_INDEX_TEMPLATE,
 				children: indices.map((index) => ({
 					name: index.identifier,
-					value: index.ancestor_id,
+					// Core trims restored index element text, while HQ keeps the
+					// exact target identifier and case_id attributes stay exact.
+					value: normalizeCaseScalarTextValue(index.ancestor_id),
 					attributes: {
 						case_type: index.target_case_type,
 						relationship: index.relationship,

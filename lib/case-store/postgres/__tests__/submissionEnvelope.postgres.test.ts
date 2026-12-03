@@ -156,8 +156,7 @@ const VISIT: CaseType = {
 		{ name: "outcome", label: proseText("Outcome"), data_type: "text" },
 	],
 };
-// Declares only `notes` — a patient row carrying `age` cannot retype
-// here without parking, so the wirePortable runtime check rejects it.
+// A retained age can survive a move to this type, which only declares notes.
 const NARROW: CaseType = {
 	name: "narrow",
 	properties: [{ name: "notes", label: proseText("Notes"), data_type: "text" }],
@@ -4508,21 +4507,22 @@ describe("retype", () => {
 		},
 	);
 
-	it("keeps a pre-existing unparseable value when the typed retype fails", async () => {
-		const store = makeStore();
-		const properties = { seen_on: "blue", notes: "retained text" };
-		await store.insert({
-			appId: APP_ID,
-			row: {
-				case_id: SESSION_CASE_ID,
-				case_type: "patient_v2",
-				case_name: "Existing",
-				status: "open",
-				properties: JSON.stringify(properties),
-			},
-		});
-		const err = await rejection(
-			submit(store, {
+	it.each(["007", "blue"])(
+		"keeps %j when a case moves to a type that declares the property as a date",
+		async (seenOn) => {
+			const store = makeStore();
+			const properties = { seen_on: seenOn, notes: "retained text" };
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: SESSION_CASE_ID,
+					case_type: "patient_v2",
+					case_name: "Existing",
+					status: "open",
+					properties: JSON.stringify(properties),
+				},
+			});
+			await submit(store, {
 				appId: APP_ID,
 				ordinary: { kind: "none" },
 				operations: rootProgram([
@@ -4536,67 +4536,51 @@ describe("retype", () => {
 						}),
 					),
 				]),
-			}),
-		);
-		expect(err.rejection).toMatchObject({
-			kind: "retype-not-portable",
-			operationUuid: OP_A,
-			failures: expect.arrayContaining([
-				{ path: "/seen_on", message: 'must match format "date"' },
-			]),
-		});
-		if (err.rejection.kind !== "retype-not-portable")
-			throw new Error("Expected the typed retype to refuse.");
-		expect(new Set(err.rejection.failures.map(({ path }) => path))).toEqual(
-			new Set(["/seen_on"]),
-		);
-		expect(
-			await store.query({
-				reading: SEARCH_READING,
-				appId: APP_ID,
-				caseType: "patient_v2",
-			}),
-		).toMatchObject([{ case_id: SESSION_CASE_ID, properties }]);
-		expect(
-			await store.query({
-				reading: SEARCH_READING,
-				appId: APP_ID,
-				caseType: "patient",
-			}),
-		).toEqual([]);
-	});
+			});
+			expect(
+				await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "patient_v2",
+				}),
+			).toEqual([]);
+			expect(
+				await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "patient",
+				}),
+			).toMatchObject([{ case_id: SESSION_CASE_ID, properties }]);
+		},
+	);
 
-	it("rejects a retype whose retained document the destination schema cannot hold", async () => {
+	it("keeps a previously saved property when the destination type does not declare it", async () => {
 		const store = makeStore();
-		// `age` survives the retype but `narrow` declares only `notes` —
-		// executing it would need parking, which the wirePortable subset
-		// forbids.
 		await seedSessionPatient(store, { notes: "kept", age: 30 });
 
-		const err = await rejection(
-			submit(store, {
-				appId: APP_ID,
-				ordinary: { kind: "none" },
-				operations: rootProgram([
-					envOp(
-						operation({
-							uuid: OP_A,
-							action: "update",
-							caseType: "patient",
-							target: { kind: "session" },
-							retype: "narrow",
-						}),
-					),
-				]),
-			}),
-		);
-		expect(err.rejection).toMatchObject({
-			kind: "retype-not-portable",
-			toCaseType: "narrow",
+		await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: rootProgram([
+				envOp(
+					operation({
+						uuid: OP_A,
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						retype: "narrow",
+					}),
+				),
+			]),
 		});
-		expect((await patientRow(store, SESSION_CASE_ID))?.case_type).toBe(
-			"patient",
-		);
+		const rows = await store.query({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "narrow",
+		});
+		expect(rows).toMatchObject([
+			{ case_id: SESSION_CASE_ID, properties: { notes: "kept", age: 30 } },
+		]);
 	});
 });
 

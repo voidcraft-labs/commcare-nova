@@ -45,6 +45,7 @@ import {
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import { signFormOpening } from "../signedFormOpening";
+import { caseDatabaseXPathInstance } from "../xpathInstances";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const member = vi.hoisted(() => ({
@@ -83,6 +84,11 @@ const typeFormulaCases: {
 	linked?: true;
 	explicitId?: string;
 	existingType?: string;
+	owner?: string;
+	answerLinkType?: string;
+	answerLinkId?: string;
+	seedExactLinkId?: true;
+	statusChoice?: string;
 }[] = [
 	{
 		fixture: "open-case-type-from-answer",
@@ -156,6 +162,80 @@ const typeFormulaCases: {
 		explicitId: "visit-assigned-code",
 		existingType: "  household  ",
 	},
+	{
+		fixture: "open-case-fixed-after-calculated",
+		answer: "house",
+		storedType: "facility",
+		total: 21,
+	},
+	{
+		fixture: "open-case-outside-catalog-constant",
+		answer: "house",
+		storedType: "east region",
+	},
+	{
+		fixture: "open-case-grouped-constant",
+		answer: "house",
+		storedType: "household",
+	},
+	{
+		fixture: "open-case-typed-owner-condition",
+		answer: "house",
+		storedType: "household",
+		total: 21,
+	},
+	{
+		fixture: "open-case-typed-owner-condition",
+		answer: "field",
+		storedType: "outreach",
+		total: 21,
+		owner: "outreach-peer",
+	},
+	{
+		fixture: "open-case-typed-choice-write",
+		answer: "house",
+		storedType: "household",
+		total: 21,
+		statusChoice: "active",
+	},
+	{
+		fixture: "open-case-typed-choice-write",
+		answer: "field",
+		storedType: "outreach",
+		total: 21,
+		statusChoice: "ended",
+	},
+	{
+		fixture: "open-case-typed-answer-link",
+		answer: "house",
+		storedType: "household",
+		total: 21,
+		answerLinkType: "test_case",
+	},
+	{
+		fixture: "open-case-typed-answer-link",
+		answer: "field",
+		storedType: "outreach",
+		total: 21,
+		answerLinkType: "outreach",
+	},
+	{
+		fixture: "open-case-typed-answer-link",
+		answer: "field",
+		storedType: "refused padded ID",
+		total: 21,
+		answerLinkType: "outreach",
+		answerLinkId: "  case_one  ",
+	},
+	{
+		fixture: "open-case-typed-answer-link",
+		answer: "field",
+		storedType: "outreach",
+		total: 21,
+		answerLinkType: "outreach",
+		answerLinkId: "  case_one  ",
+		seedExactLinkId: true,
+	},
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
@@ -172,6 +252,11 @@ it.each(typeFormulaCases)(
 		linked,
 		explicitId,
 		existingType,
+		owner,
+		answerLinkType,
+		answerLinkId,
+		seedExactLinkId,
+		statusChoice,
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
@@ -232,6 +317,20 @@ it.each(typeFormulaCases)(
 				VALUES ($1,$2,$3,$4,'Previous visit','open',$5,'{"older_value":"007"}')`,
 				[app, project, explicitId, existingType, member.id],
 			);
+		}
+		if (answerLinkType !== undefined) {
+			await pool.query(
+				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+				VALUES ($1,$2,'case_one',$3,'Existing case','open',$4,'{}')`,
+				[app, project, answerLinkType, member.id],
+			);
+			if (seedExactLinkId) {
+				await pool.query(
+					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+					VALUES ($1,$2,$3,$4,'Case with spaces in its ID','open',$5,'{}')`,
+					[app, project, answerLinkId, answerLinkType, member.id],
+				);
+			}
 		}
 		const device = androidDevice();
 		const context = await resolveAuthorizedPreviewContext({
@@ -300,6 +399,17 @@ it.each(typeFormulaCases)(
 				expect(await engine.setValueAtAsync("/data/total", String(total))).toBe(
 					true,
 				);
+			if (statusChoice !== undefined)
+				expect(
+					await engine.setValueAtAsync("/data/status_choice", statusChoice),
+				).toBe(true);
+			if (answerLinkType !== undefined)
+				expect(
+					await engine.setValueAtAsync(
+						"/data/existing_link",
+						answerLinkId ?? "case_one",
+					),
+				).toBe(true);
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: [] },
 				request.entry,
@@ -320,9 +430,27 @@ it.each(typeFormulaCases)(
 				undefined,
 				request.run,
 			);
+			if (answerLinkId !== undefined && !seedExactLinkId) {
+				expect(result).toMatchObject({
+					kind: "submission-rejected",
+					rejection: {
+						kind: "target",
+						reason: "not-found-or-out-of-scope",
+						slot: "link:chosen_record",
+					},
+				});
+				expect((await readCases()).map((row) => row.case_id)).toEqual(
+					[...before.map((row) => row.case_id), "case_one"].sort(),
+				);
+				return;
+			}
 			if (result.kind !== "survey") throw new Error(JSON.stringify(result));
 			const workerRows = result.caseDatabasePatch?.rows ?? [];
-			expect(workerRows).toHaveLength(linked ? 2 : 1);
+			expect(
+				workerRows.filter(
+					(row) => row.case_id !== "case_one" && row.case_id !== answerLinkId,
+				),
+			).toHaveLength(linked ? 2 : 1);
 			const created = workerRows.find(
 				(row) => row.case_name === "Case from calculation",
 			);
@@ -330,14 +458,27 @@ it.each(typeFormulaCases)(
 				...(explicitId && { case_id: explicitId }),
 				case_type: storedType.trim(),
 				case_name: "Case from calculation",
+				owner_id: owner ?? member.id,
 				...(closed && { status: "closed" }),
 			});
 			const stored = await readCases();
+			if (statusChoice !== undefined) {
+				const result = await pool.query(
+					"SELECT properties->>'status_choice' AS choice FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
+					[app, project, created?.case_id],
+				);
+				expect(result.rows).toEqual([{ choice: statusChoice }]);
+			}
 			expect(stored.filter((row) => row.case_type === "commcare-user")).toEqual(
 				before,
 			);
 			expect(
-				stored.filter((row) => row.case_type !== "commcare-user"),
+				stored.filter(
+					(row) =>
+						row.case_type !== "commcare-user" &&
+						row.case_id !== "case_one" &&
+						row.case_id !== answerLinkId,
+				),
 			).toHaveLength(linked ? 2 : 1);
 			expect(
 				stored.find((row) => row.case_name === "Case from calculation"),
@@ -382,6 +523,42 @@ it.each(typeFormulaCases)(
 					[app, project, explicitId],
 				);
 				expect(retained.rows).toEqual([{ older_value: "007" }]);
+			}
+			if (answerLinkType !== undefined) {
+				expect(stored.find((row) => row.case_id === "case_one")).toMatchObject({
+					case_type: answerLinkType,
+					case_name: "Existing case",
+				});
+				const edges = await pool.query(
+					`SELECT idx.ancestor_id, idx.target_case_type, idx.relationship FROM case_indices AS idx
+					JOIN cases AS source ON source.case_id = idx.case_id
+					WHERE source.app_id=$1 AND source.project_id=$2 AND idx.case_id=$3
+					AND idx.identifier='chosen_record' AND idx.depth=1`,
+					[app, project, created?.case_id],
+				);
+				expect(edges.rows).toEqual([
+					{
+						ancestor_id: answerLinkId ?? "case_one",
+						target_case_type: "test_case",
+						relationship: "child",
+					},
+				]);
+				const workerCase = caseDatabaseXPathInstance(
+					result.caseDatabasePatch ?? null,
+				)
+					.root()
+					.children("casedb")[0]
+					?.children("case")
+					.find(
+						(node) =>
+							node.attributes("case_id")[0]?.value() === created?.case_id,
+					);
+				expect(
+					workerCase
+						?.children("index")[0]
+						?.children("chosen_record")[0]
+						?.value(),
+				).toBe("case_one");
 			}
 			const schema = await pool.query(
 				"SELECT case_type FROM case_type_schemas WHERE app_id=$1 AND case_type=$2",

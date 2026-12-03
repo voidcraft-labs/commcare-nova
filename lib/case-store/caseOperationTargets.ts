@@ -102,7 +102,8 @@ export interface ResolvedCaseOperationTypeStep {
 	readonly links?: readonly {
 		readonly slot: string;
 		readonly target: ResolvedCaseOperationTypeTarget;
-		readonly expectedCaseType: string;
+		/** A direct native index has a declared wire type but no type selector. */
+		readonly expectedCaseType?: string;
 	}[];
 }
 
@@ -171,6 +172,7 @@ export function validateResolvedCaseOperationTypeSequence(
 					caseId: step.target.caseId,
 				};
 			}
+			if (link.expectedCaseType === undefined) continue;
 			const linkType =
 				rollingTypes.get(link.target.caseId) ?? link.target.snapshotCaseType;
 			if (!matchesRestoredType(linkType, link.expectedCaseType)) {

@@ -3315,8 +3315,6 @@ export class PostgresCaseStore implements CaseStore {
 						neutralTextProperties: a.neutralTextProperties,
 					}),
 				}),
-			declaredProperties: async (trx, appId, caseType) =>
-				(await this.getValidator(appId, caseType, trx)).declared,
 			insertCase: (trx, a) =>
 				this.insertRowInTransaction(trx, {
 					appId: a.appId,
