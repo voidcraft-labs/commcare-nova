@@ -2932,6 +2932,7 @@ export async function submitFormAction(
 			identity,
 			"edit",
 		);
+		assertAndroidPreviewProject(session, scope.projectId);
 		const binding = projection.formOpening;
 		const committed = hydratePersistedBlueprint(authorized.app.blueprint);
 		const module = moduleUuidOfForm(committed, projection.formUuid);
