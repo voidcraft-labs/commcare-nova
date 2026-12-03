@@ -630,7 +630,11 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             worker("nova-reopened-zero", row_count=0)
 
 
-@pytest.mark.parametrize("guard_shape", ["stored-guard-fallback", "vellum-drops-case-relevance", "same-form-key", "same-form-key-no-sibling"])
+@pytest.mark.parametrize("guard_shape", [
+    "stored-guard-fallback", "vellum-drops-case-relevance", "same-form-key", "same-form-key-no-sibling",
+    "same-form-key-shared-prefix", "same-form-key-existing-same-type", "same-form-key-existing-other-type",
+    "same-form-key-equal-overlap", "same-form-key-fixed-type-formula",
+])
 def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, tmp_path, guard_shape):
     from dataclasses import replace
 
@@ -649,6 +653,11 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     omit_inactive = guard_shape == "vellum-drops-case-relevance"
     same_form_key = guard_shape.startswith("same-form-key")
     siblings = guard_shape != "same-form-key-no-sibling"
+    shared_prefix = guard_shape == "same-form-key-shared-prefix"
+    equal_overlap = guard_shape == "same-form-key-equal-overlap"
+    fixed_type_formula = guard_shape == "same-form-key-fixed-type-formula"
+    existing_type = {"same-form-key-existing-same-type": "case",
+                     "same-form-key-existing-other-type": "visit"}.get(guard_shape)
     configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
@@ -685,7 +694,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                 identifier = (f"if(string-length({key}) &gt; 0 and string-length({key}) &lt;= 205, "
                               f"concat('{key_prefix}', {key}), '')")
                 first = ("first_change", "case", "<create><case_type/><case_name/><owner_id/></create>", identifier, [
-                    ("create/case_type", "calculate=\"'case'\""),
+                    ("create/case_type", "calculate=\"concat('ca', 'se')\"" if fixed_type_formula else "calculate=\"'case'\""),
                     ("create/case_name", "calculate=\"'New record'\""),
                     ("create/owner_id", 'calculate="/data/meta/userID"'),
                 ])
@@ -694,8 +703,19 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             updates = [("update/case_type", f"calculate=\"'visit'\" relevant=\"{decision}\"")]
             if siblings:
                 updates.append(("update/source_note", "calculate=\"'Kept sibling'\""))
+            if equal_overlap:
+                name, case_type, create, identifier, writes = first
+                first = (name, case_type, create + "<update><source_note/></update>", identifier,
+                         [*writes, ("update/source_note", "calculate=\"'Kept sibling'\"")])
+            producers = [first]
+            if shared_prefix:
+                name, case_type, create, identifier, writes = first
+                producers.append(("second_create", case_type, create, identifier, [
+                    (path, expression.replace("New record", "Same case from the next block"))
+                    for path, expression in writes
+                ]))
             for name, case_type, inner, identifier, writes in [
-                first,
+                *producers,
                 ("try_again", "case", f"<update>{leaves}</update>", update_target, updates),
                 (guard, "visit", "<update><case_type/></update>",
                  f"if(not(starts-with({target}, 'nova-case-v1:')) or not({decision}), {target}, '')",
@@ -741,6 +761,11 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
                     restore.append(etree.fromstring(seed.encode()))
                     case_id = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:one" if same_form_key else selected_id
+                    existing = None
+                    if existing_type:
+                        existing = _case(case_id, _create(existing_type, "Before the keyed create").replace("u-1", "test_uuid")
+                                         + "<update><retained_text>Kept from the previous type</retained_text></update>")
+                        restore.append(etree.fromstring(existing.encode()))
                     answers = {"/data/decision": decision}
                     if same_form_key:
                         answers["/data/row_count"] = "2"
@@ -758,12 +783,22 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         transaction = etree.fromstring(submission)
                         ids = [block.get("case_id") for block in transaction.iter(f"{CASE}case")
                                if block.find(f"{CASE}create") is not None]
-                        assert ids == [case_id, case_id], ids
+                        assert ids == [case_id] * (4 if shared_prefix else 2), ids
                     before = operations.process_case_blocks(state, _submission(seed))
                     assert before.refusal is None
-                    after = operations.process_case_blocks(state, submission, cases=[before.touched[selected_id].case])
+                    existing_cases = [before.touched[selected_id].case]
+                    if existing:
+                        initial = operations.process_case_blocks(state, _submission(existing))
+                        assert initial.refusal is None
+                        existing_cases.append(initial.touched[case_id].case)
+                    after = operations.process_case_blocks(state, submission, cases=existing_cases)
                     assert after.refusal is None
                     observed = after.touched[case_id].case
+                    if shared_prefix:
+                        assert set(after.touched) == {case_id}
+                        assert observed.name == "Same case from the next block"
+                    if existing:
+                        assert observed.case_json["retained_text"] == "Kept from the previous type"
                     expected_type = "visit" if omit_inactive or decision == "yes" else "case"
                     assert observed.type == expected_type
                     if siblings:
@@ -773,6 +808,10 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
                     [row] = device.xpath("case[@case_id=$case_id]", case_id=case_id)
                     assert row.get("case_type") == expected_type
+                    if shared_prefix:
+                        assert row.findtext("case_name") == "Same case from the next block"
+                    if existing:
+                        assert row.findtext("retained_text") == "Kept from the previous type"
 
         worker("source")
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):

@@ -8,9 +8,9 @@ import type {
 import {
 	AUTHORED_CASE_ID_VERSION,
 	CASE_LOADING_FORM_TYPES,
+	caseIdOriginPrefix,
 	fixedRetypeGuardType,
 	orderedCaseOperations,
-	preservesAuthoredCreateType,
 	skippedRetypeGuardType,
 	targetsCaseIdWithoutTypeAssertion,
 } from "@/lib/domain";
@@ -18,6 +18,7 @@ import {
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
 	possibleCaseTypeFormulaOutputs,
+	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
 import { firstModuleListingForm } from "@/lib/domain/formMembership";
@@ -535,16 +536,26 @@ function keyedCreateOrderMatters(
 		create.writes?.some((write) => (write.via?.length ?? 0) > 0)
 	)
 		return true;
-	const createdProperties = new Set(
-		create.writes?.map((write) => write.property),
+	const createdProperties = new Map(
+		create.writes?.map((write) => [write.property, write.value]),
 	);
-	return writes.some(
-		({ property }) =>
-			createdProperties.has(property) ||
+	return writes.some(({ property, value }) => {
+		if (
 			CASE_SCALAR_PROPERTY_NAMES.has(property) ||
 			property === "name" ||
-			property === "hq_user_id",
-	);
+			property === "hq_user_id"
+		)
+			return true;
+		const createdValue = createdProperties.get(property);
+		if (createdValue === undefined) return false;
+		// Two repeat instances need not evaluate the same expression to
+		// the same value. A literal is invariant across the iterations.
+		return !(
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			deepEqual(createdValue, value)
+		);
+	});
 }
 
 /** Repeat scopes whose runtime iterations enclose each operation scope,
@@ -1498,8 +1509,22 @@ function caseOperationTargetsProvablyDistinct(
 			operation.target.expr !== undefined
 		);
 	};
-	if (leftOp !== undefined && rightOp !== undefined)
-		return leftOp !== rightOp && !exactCreate(leftOp) && !exactCreate(rightOp);
+	if (leftOp !== undefined && rightOp !== undefined) {
+		const prefixOf = (uuid: Uuid) => {
+			const create = createsByUuid.get(uuid);
+			return create?.action === "create" &&
+				create.placement?.kind === "save-to-case"
+				? caseIdOriginPrefix(create.placement.keyedCaseOrigin, create.caseType)
+				: undefined;
+		};
+		const leftPrefix = prefixOf(leftOp);
+		return (
+			leftOp !== rightOp &&
+			!exactCreate(leftOp) &&
+			!exactCreate(rightOp) &&
+			(leftPrefix === undefined || leftPrefix !== prefixOf(rightOp))
+		);
+	}
 	if (leftOp !== undefined && generatedCreate(createsByUuid.get(leftOp))) {
 		return true;
 	}

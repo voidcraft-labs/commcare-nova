@@ -4752,6 +4752,14 @@ function operationOf(
 			skippedRetypeGuardType: one.skippedRetypeGuardType,
 		}),
 		...(one.retypeIndex !== undefined && { retypeIndex: one.retypeIndex }),
+		...(one.action === "create" &&
+			one.target.kind === "new" &&
+			one.target.idPrefix !== undefined && {
+				keyedCaseOrigin: {
+					caseType: one.caseType,
+					prefix: one.target.idPrefix,
+				},
+			}),
 		...(one.createScalars !== undefined && {
 			createScalars: one.createScalars,
 		}),
