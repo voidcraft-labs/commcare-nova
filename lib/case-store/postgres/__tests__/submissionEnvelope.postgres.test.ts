@@ -20,6 +20,7 @@ import { Kysely, PostgresDialect, type PostgresPool, sql } from "kysely";
 import { Client, Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
 import {
 	type CaseOperation,
@@ -401,6 +402,82 @@ async function patientRow(store: PostgresCaseStore, caseId: string) {
 // ---------------------------------------------------------------
 
 describe("authored create identity", () => {
+	it.each([undefined, "patient", "patient_v2"] as const)(
+		"merges separate imported keyed blocks into one case with an existing type of %s",
+		async (existingType) => {
+			const store = makeStore();
+			const prefix = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:";
+			const expected =
+				authoredCaseIdPrefix({
+					appId: APP_ID,
+					formUuid: FORM_UUID,
+					operationUuid: OP_A,
+					caseType: "patient",
+					retainedPrefix: prefix,
+				}) + "one";
+			if (existingType) {
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: expected,
+						case_type: existingType,
+						case_name: "Earlier name",
+						status: "closed",
+						properties: { notes: "Saved earlier" },
+					},
+				});
+			}
+			const creates = ([OP_A, OP_B] as const).map((uuid, index) =>
+				envOp(
+					operation({
+						uuid,
+						id: `restore_${index}`,
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new", idFrom: KEY_FIELD },
+						name: term(
+							literal(
+								index === 0 ? "First block" : "Same case from the next block",
+							),
+						),
+						placement: {
+							kind: "save-to-case",
+							path: [`restore_${index}`],
+							keyedCaseOrigin: { caseType: "patient", prefix },
+						},
+					}),
+				),
+			);
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram(creates, {
+					formFields: [[KEY_FIELD, "one"]],
+					sessionCaseId: null,
+				}),
+			});
+			const cases = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				includeHeld: true,
+			});
+			expect(cases).toHaveLength(1);
+			expect(cases[0]).toMatchObject({
+				case_id: expected,
+				case_name: "Same case from the next block",
+				status: existingType ? "closed" : "open",
+				properties: existingType ? { notes: "Saved earlier" } : {},
+			});
+			const earlierTypes = await store.query({
+				appId: APP_ID,
+				caseType: "patient_v2",
+				reading: SEARCH_READING,
+				includeHeld: true,
+			});
+			expect(earlierTypes).toHaveLength(0);
+		},
+	);
 	it("derives the pinned nova-case-v1 vector id and stores the row under it", async () => {
 		const store = makeStore();
 

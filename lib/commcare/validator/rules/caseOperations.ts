@@ -104,7 +104,10 @@ import {
 	isWorkerRecordUpdate,
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
-import { possibleCaseOperationWriteTypes } from "@/lib/domain/caseTypeFormula";
+import {
+	possibleCaseOperationWriteTypes,
+	preservesAuthoredCreateType,
+} from "@/lib/domain/caseTypeFormula";
 import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import {
 	activeRowScope,
@@ -128,7 +131,7 @@ import {
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
 import { keepsHiddenClock } from "@/lib/domain/fieldValueType";
-import { preservesAuthoredCreateType } from "@/lib/domain/forms";
+
 import {
 	caseOperationIdNameProblem,
 	caseOperationLinkNameProblem,

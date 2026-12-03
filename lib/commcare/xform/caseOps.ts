@@ -58,6 +58,7 @@ import {
 import {
 	AUTHORED_CASE_ID_VERSION,
 	authoredCaseIdPrefix,
+	caseIdOriginPrefix,
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
@@ -1469,6 +1470,12 @@ export function buildCaseOperations(
 								formUuid,
 								operationUuid: operation.uuid,
 								caseType,
+								retainedPrefix: caseIdOriginPrefix(
+									operation.placement?.kind === "save-to-case"
+										? operation.placement.keyedCaseOrigin
+										: undefined,
+									caseType,
+								),
 							},
 							boundFieldPath(fields, target.idFrom, repeat, caseIdPath),
 							keyedCaseIdPrefixes?.get(operation.uuid),

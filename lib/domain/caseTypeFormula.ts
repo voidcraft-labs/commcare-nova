@@ -3,6 +3,7 @@ import { visitAssignmentOutputs } from "./expression/typeChecker";
 import type { Expression } from "./expression/types";
 import {
 	type CaseOperation,
+	caseOperationProtectsAuthoredKey,
 	fixedRetypeGuardType,
 	skippedRetypeGuardType,
 } from "./forms";
@@ -85,4 +86,41 @@ function resolveCaseOperationTypes(
 	return whenSkipped === undefined || changed === undefined
 		? undefined
 		: new Set([...whenSkipped, ...changed]);
+}
+
+/** The guard rejects an active change of a keyed case. On a successful
+ * submission its inactive branch and the producer's complete block must
+ * leave one type before the two effects can trade places across rows. */
+export function preservesAuthoredCreateType(
+	operation: CaseOperation,
+	producer: CaseOperation,
+): boolean {
+	if (
+		operation.action !== "update" ||
+		producer.action !== "create" ||
+		producer.target.kind !== "new" ||
+		producer.target.idFrom === undefined ||
+		operation.target.kind !== "op" ||
+		operation.target.opUuid !== producer.uuid
+	)
+		return false;
+	const producerTypes = possibleCaseOperationResultTypes(
+		producer,
+		producer.caseType,
+	);
+	if (producerTypes?.size !== 1 || !producerTypes.has(producer.caseType))
+		return false;
+	const fixed = fixedRetypeGuardType(operation);
+	const skipped = skippedRetypeGuardType(operation);
+	if (
+		operation.retypeExpression === undefined &&
+		(operation.retype === undefined || operation.retype === producer.caseType)
+	)
+		return (
+			(fixed ?? producer.caseType) === producer.caseType &&
+			(skipped ?? producer.caseType) === producer.caseType
+		);
+	return (
+		caseOperationProtectsAuthoredKey(operation) && skipped === producer.caseType
+	);
 }
