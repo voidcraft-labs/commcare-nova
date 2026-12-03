@@ -90,7 +90,7 @@ function useDeviceJournal() {
 			const state = session?.getState();
 			return state?.previewing &&
 				state.previewUnsyncedEntries?.run === state.previewSessionId &&
-				state.previewUnsyncedEntries.hasCaseAliases === true
+				state.previewUnsyncedEntries.hasLocalCases === true
 				? state.previewUnsyncedEntries
 				: undefined;
 		},

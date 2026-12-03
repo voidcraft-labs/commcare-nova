@@ -144,14 +144,15 @@ export async function completeSubmissionReceipt(
 	const scope = args.receipt.openingCarryScope;
 	let result = args.result;
 	// The app's relationship write lock orders device receipts with their effects.
-	// Exact replays return the original order and accumulated case-identity state.
+	// Exact replays return the original order and accumulated local case state.
 	if (scope !== undefined) {
 		const latest = await trx
 			.selectFrom("form_submission_intents")
 			.select([
 				"device_journal_order",
-				sql<boolean>`result->>'deviceJournalHasCaseAliases' = 'true'`.as(
-					"has_case_aliases",
+				sql<boolean>`(result->>'deviceJournalHasLocalCases' = 'true'
+					or result->>'deviceJournalHasCaseAliases' = 'true')`.as(
+					"has_local_cases",
 				),
 			])
 			.where("app_id", "=", args.appId)
@@ -163,16 +164,20 @@ export async function completeSubmissionReceipt(
 			.limit(1)
 			.executeTakeFirst();
 		const patch = result.caseDatabasePatch;
-		const caseAliases =
-			latest?.has_case_aliases ||
+		const localCases =
+			latest?.has_local_cases ||
 			patch?.unsyncedReceivedCaseIds?.length ||
-			patch?.rows.some((row) => row.deviceReceivedCaseId !== undefined);
+			patch?.rows.some(
+				(row) =>
+					row.deviceReceivedCaseId !== undefined ||
+					row.deviceDiffersFromRestore,
+			);
 		result = {
 			...result,
 			deviceJournalOrder: String(
 				BigInt(latest?.device_journal_order ?? "0") + BigInt(1),
 			),
-			...(caseAliases && { deviceJournalHasCaseAliases: true }),
+			...(localCases && { deviceJournalHasLocalCases: true }),
 		};
 	}
 
