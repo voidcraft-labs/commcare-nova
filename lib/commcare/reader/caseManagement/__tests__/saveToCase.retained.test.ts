@@ -37,8 +37,12 @@ interface BlockPlace {
 
 /** Every block the form stage finds in a retained source, and the whole reading's findings of the
  *  new entry, each by its place. */
-async function blocksAndFindings(read: string) {
+async function blocksAndFindings(
+	read: string,
+	edit?: (body: Record<string, unknown>) => void,
+) {
 	const body = retainedSourceBody(`${read}/app-source`);
+	edit?.(body);
 	const firstPass = await readCasesOfBody(body);
 	const blocks: BlockPlace[] = firstPass.forms.flatMap((form) =>
 		(form.xform?.saveToCaseBlocks ?? []).map((block) => ({
@@ -97,7 +101,7 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 		);
 	});
 
-	it("keeps the retained Discharge form's conditional close beside its own change", async () => {
+	it("reports the unbounded repeat read on the form that makes it", async () => {
 		const { blocks, outside, outcome } = await blocksAndFindings(
 			"targeted-migration-case-writes",
 		);
@@ -120,6 +124,36 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 				),
 			).toEqual([]);
 		expect(outside).toEqual([]);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "account")
+			throw new Error("The retained read is unbounded.");
+		expect(outcome.findings).toEqual([
+			expect.objectContaining({
+				place: expect.objectContaining({ kind: "form", menu: 1, form: 3 }),
+				detail: expect.objectContaining({ reason: "many-values:repeat" }),
+			}),
+		]);
+	});
+
+	it("keeps the retained Discharge form's conditional close beside its own change", async () => {
+		const { outcome } = await blocksAndFindings(
+			"targeted-migration-case-writes",
+			(body) => {
+				const attachments = body._attachments as Record<string, string>;
+				const comparison = "/data/rounds/departed = &apos;yes&apos;";
+				const [key] = Object.keys(attachments).filter((key) =>
+					attachments[key].includes(comparison),
+				);
+				if (key === undefined)
+					throw new Error("The retained formula is missing.");
+				// Repair the sibling in this copy so the reader can return the
+				// document. The untouched source keeps its own assertion above.
+				attachments[key] = attachments[key].replace(
+					comparison,
+					`count(/data/rounds/departed[. = &apos;yes&apos;]) &gt; 0`,
+				);
+			},
+		);
 		expect(outcome.defects).toEqual([]);
 		if (outcome.kind !== "read")
 			throw new Error(JSON.stringify(outcome.findings));
