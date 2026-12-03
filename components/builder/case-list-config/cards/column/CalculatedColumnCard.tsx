@@ -86,6 +86,17 @@ export function CalculatedColumnCard({
 		module &&
 		appSettings.runsOnlyOn === "web-apps" &&
 		searchResultCalculationCanRun(module, proposedResult);
+	const searchOnlyCalculation =
+		resultCalculation === undefined
+			? undefined
+			: { ...resultCalculation, searchOnly: true as const };
+	const canLimitToSearch =
+		module &&
+		searchOnlyCalculation &&
+		searchResultCalculationCanRun(module, {
+			...value,
+			searchResultCalculation: searchOnlyCalculation,
+		});
 	const searchPrompt =
 		searchResult && "prefix" in searchResult ? searchResult : undefined;
 	const boundPromptUuid =
@@ -409,6 +420,34 @@ export function CalculatedColumnCard({
 						currentCaseType={ctx.currentCaseType}
 						userProperties={ctx.userProperties}
 					/>
+					{resultCalculation.searchOnly ? (
+						<Button
+							type="button"
+							variant="outline"
+							onClick={() => {
+								const { searchOnly: _searchOnly, ...withFallback } =
+									resultCalculation;
+								onChange({ ...value, searchResultCalculation: withFallback });
+							}}
+						>
+							Add calculation outside Search
+						</Button>
+					) : (
+						canLimitToSearch && (
+							<Button
+								type="button"
+								variant="outline"
+								onClick={() =>
+									onChange({
+										...value,
+										searchResultCalculation: searchOnlyCalculation,
+									})
+								}
+							>
+								Use only after Search
+							</Button>
+						)
+					)}
 					<Button
 						type="button"
 						variant="ghost"
