@@ -862,8 +862,7 @@ export function* expandDocSteps(
 					alwaysOffered.target?.kind === "chosen-parent"
 						? "case_list"
 						: "default",
-				media_image: media.media_image,
-				media_audio: media.media_audio,
+				...media,
 			};
 		}
 

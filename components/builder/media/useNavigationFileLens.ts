@@ -9,6 +9,7 @@ import {
 	navigationAudioAddress,
 	navigationFilesInLanguage,
 	navigationMediaOverride,
+	ordinaryNavigationAudioAddress,
 } from "@/lib/domain/navigationMedia";
 
 export function useNavigationFileLens<T extends IconRef>(
@@ -42,7 +43,8 @@ export function useNavigationFileLens<T extends IconRef>(
 						: "Use shared spoken label",
 		clearAudioAddressLabel:
 			carrier !== undefined &&
-			navigationAudioAddress(carrier, language) !== undefined
+			(navigationAudioAddress(carrier, language) !== undefined ||
+				ordinaryNavigationAudioAddress(carrier, language) !== undefined)
 				? "Use shared spoken label"
 				: undefined,
 		emptyAudioReading:

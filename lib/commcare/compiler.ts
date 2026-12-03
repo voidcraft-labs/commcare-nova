@@ -1597,11 +1597,25 @@ export function compileCczParts(
 	// The suite is read once; its structure is checked once, and each
 	// app-string table below is held to it.
 	const oracleSuite = readSuiteForOracle(suiteXml);
+	const retainedUnavailableAudio = new Map<string, ReadonlySet<string>>();
+	for (const [locale, { carrier, role }] of menuMediaLocales) {
+		if (role !== "audioLabel") continue;
+		const addresses = new Set(
+			[
+				...Object.values(carrier.mediaByLanguage ?? {}),
+				...Object.values(carrier.mediaByFormerCode ?? {}),
+			].flatMap(({ ordinaryAudioAddress }) =>
+				ordinaryAudioAddress === undefined ? [] : [ordinaryAudioAddress],
+			),
+		);
+		if (addresses.size > 0) retainedUnavailableAudio.set(locale, addresses);
+	}
 	const suiteErrors = [
 		...validateSuiteStructure(oracleSuite),
 		...validateSuiteStrings(oracleSuite, new Set(Object.keys(appStrings)), {
 			appStringValues: new Map(Object.entries(appStrings)),
 			manifest: bundledWirePaths,
+			retainedUnavailableAudio,
 		}),
 	];
 	if (suiteErrors.length > 0) {
@@ -1685,33 +1699,26 @@ export function compileCczParts(
 		for (const [localeId, source] of Object.entries(appStrings)) {
 			const menuFile = menuMediaLocales.get(localeId);
 			if (menuFile && assets) {
+				const configured =
+					dir === "default"
+						? localization.navigationMedia(language, menuFile.carrier)
+						: localization.menuMediaOverride(language, menuFile.carrier);
+				const ordinary =
+					dir === "default"
+						? undefined
+						: localization.ordinaryMenuMedia(language, menuFile.carrier);
 				if (menuFile.role === "audioLabel") {
-					const configured =
-						dir === "default"
-							? localization.navigationMedia(language, menuFile.carrier)
-							: localization.menuMediaOverride(language, menuFile.carrier);
 					const address =
 						configured.audioAddress ??
-						(dir !== "default"
-							? localization.storedMenuMedia(language, menuFile.carrier)
-									.audioAddress
+						(configured.audioLabel === undefined
+							? ordinary?.audioAddress
 							: undefined);
 					if (address !== undefined) {
 						table.set(localeId, address);
 						continue;
 					}
 				}
-				const value =
-					dir === "default"
-						? localization.navigationMedia(language, menuFile.carrier)[
-								menuFile.role
-							]
-						: (localization.menuMediaOverride(language, menuFile.carrier)[
-								menuFile.role
-							] ??
-							localization.storedMenuMedia(language, menuFile.carrier)[
-								menuFile.role
-							]);
+				const value = configured[menuFile.role] ?? ordinary?.[menuFile.role];
 				if (value && value !== "blank")
 					table.set(
 						localeId,
@@ -1759,6 +1766,7 @@ export function compileCczParts(
 			{
 				appStringValues: installed,
 				manifest: bundledWirePaths,
+				retainedUnavailableAudio,
 			},
 		);
 		if (localizedSuiteErrors.length > 0) {

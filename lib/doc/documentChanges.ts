@@ -171,6 +171,7 @@ export const MENU_KEY_PARTS = {
 	audioLabel: "settings",
 	mediaByLanguage: "settings",
 	mediaByFormerCode: "settings",
+	sharedMediaInAllLanguages: "settings",
 	heldKind: "settings",
 } as const satisfies Record<keyof Module, MenuPart | null>;
 
@@ -239,6 +240,7 @@ export const FORM_KEY_PARTS = {
 	audioLabel: "settings",
 	mediaByLanguage: "settings",
 	mediaByFormerCode: "settings",
+	sharedMediaInAllLanguages: "settings",
 	dataRootName: "settings",
 	automaticSubmissionText: "settings",
 	skipAutomaticSyncText: "settings",

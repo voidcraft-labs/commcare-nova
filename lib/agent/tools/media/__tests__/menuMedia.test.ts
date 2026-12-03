@@ -97,6 +97,26 @@ describe("setMenuMedia", () => {
 		expect(mod?.audioLabel).toBe(ASSET_AUDIO);
 	});
 
+	it("keeps a saved recording address when only the icon is changed", async () => {
+		const doc = makeMediaDoc();
+		const address = "https://media.example.invalid/welcome.mp3";
+		doc.modules[MOD_A] = {
+			...doc.modules[MOD_A],
+			audioLabel: ASSET_AUDIO,
+			mediaByLanguage: { eng: { audioAddressOverride: address } },
+		};
+		const h = makeMediaFixture({ doc });
+		const result = await h.runTool(setMenuMediaTool, {
+			items: [{ target: "module", moduleUuid: MOD_A, icon: "household" }],
+		});
+		expect(result.result).toMatchObject({ ok: true });
+		expect(applyOverWire(doc, result.mutations).modules[MOD_A]).toMatchObject({
+			icon: "nova-icon:household",
+			audioLabel: ASSET_AUDIO,
+			mediaByLanguage: { eng: { audioAddressOverride: address } },
+		});
+	});
+
 	it("sets icon + audio label on a form tile", async () => {
 		const h = makeMediaFixture();
 		await h.runTool(setMenuMediaTool, {
