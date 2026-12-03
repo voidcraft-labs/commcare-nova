@@ -2823,7 +2823,7 @@ function submissionResultFromEnvelope(
 				? {
 						deviceJournal: {
 							order: result.deviceJournalOrder,
-							hasCaseAliases: result.deviceJournalHasCaseAliases,
+							hasLocalCases: result.deviceJournalHasLocalCases,
 						},
 					}
 				: {};

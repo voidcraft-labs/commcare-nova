@@ -12,6 +12,7 @@ import {
 	FlatClosePayloadTooLargeError,
 } from "../flatCloseBudget";
 import { searchSupportingIds } from "./searchSupportingIds";
+
 // lib/case-store/postgres/store.ts
 //
 // `PostgresCaseStore` — the only implementation of the `CaseStore`
@@ -83,6 +84,7 @@ import {
 	paddedTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
+import { aliasLinkDigest } from "../aliasLinkWitness";
 import {
 	AutomationHostAmbiguityError,
 	CaseNotFoundError,
@@ -1847,7 +1849,7 @@ export class PostgresCaseStore implements CaseStore {
 	async readSubmittedCaseDatabaseJournal(args: {
 		readonly appId: string;
 		readonly first?: string;
-		readonly forIdentityProjection?: true;
+		readonly forLocalProjection?: true;
 		readonly last: string;
 		readonly openingCarryScope: string;
 	}): Promise<readonly DeviceCaseDatabase[]> {
@@ -1872,13 +1874,14 @@ export class PostgresCaseStore implements CaseStore {
 		const entries = args.first
 			? range.where("device_journal_order", ">=", orderOf(args.first))
 			: range;
-		const hasIdentityChanges = entries
+		const hasLocalChanges = entries
 			.select(sql<number>`1`.as("held"))
 			.where(sql<boolean>`jsonb_path_exists(result, '$.caseDatabasePatch.rows[*].deviceReceivedCaseId')
+				or jsonb_path_exists(result, '$.caseDatabasePatch.rows[*] ? (@.deviceDiffersFromRestore == true)')
 				or jsonb_array_length(coalesce(result->'caseDatabasePatch'->'unsyncedReceivedCaseIds', '[]')) > 0`)
 			.limit(1);
-		const selected = args.forIdentityProjection
-			? entries.where((eb) => eb.exists(hasIdentityChanges))
+		const selected = args.forLocalProjection
+			? entries.where((eb) => eb.exists(hasLocalChanges))
 			: entries;
 		const rows = await selected
 			.select("result")
@@ -3176,13 +3179,14 @@ export class PostgresCaseStore implements CaseStore {
 						: [],
 				),
 			);
+			const restored = await this.readCaseDatabasePatchInTransaction(trx, {
+				appId: args.appId,
+				projectId: this.requireProjectId(),
+				caseIds: affectedCaseIds,
+				...(prepared.flatClose && { boundedFlatClose: true }),
+			});
 			const storedPatch = devicePatch(
-				await this.readCaseDatabasePatchInTransaction(trx, {
-					appId: args.appId,
-					projectId: this.requireProjectId(),
-					caseIds: affectedCaseIds,
-					...(prepared.flatClose && { boundedFlatClose: true }),
-				}),
+				restored,
 				deviceExternalIds,
 				devicePropertySpellings,
 				deviceOwners,
@@ -3265,6 +3269,7 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 				caseDatabasePatch: {
 					...patch,
+					rows: markUnrestoredCaseRows(patch, restored),
 					...(patch.rows.length > 0 && { legacyTimeTagsKnown: true }),
 				},
 			};
@@ -6517,6 +6522,46 @@ function assertFlatCloseCaseBytes(patch: DeviceCaseDatabase): void {
 		throw new FlatClosePayloadTooLargeError();
 }
 
+/** An ordinary case ID can still have local text or links that the server
+ * will restore differently. Pin those rows in the same authenticated journal
+ * used for lexical ID aliases. */
+function markUnrestoredCaseRows(
+	patch: DeviceCaseDatabase,
+	restored: DeviceCaseDatabase,
+): readonly CaseRow[] {
+	const byId = new Map(restored.rows.map((row) => [row.case_id, row]));
+	const byCase = (indices: DeviceCaseDatabase["indices"]) => {
+		const links = new Map<string, Map<string, string>>();
+		for (const edge of indices) {
+			const current = links.get(edge.case_id) ?? new Map<string, string>();
+			current.set(edge.identifier, aliasLinkDigest(edge));
+			links.set(edge.case_id, current);
+		}
+		return links;
+	};
+	const localLinks = byCase(patch.indices);
+	const serverLinks = byCase(restored.indices);
+	return patch.rows.map((row) => {
+		const received = byId.get(row.case_id);
+		if (received === undefined) return row;
+		const {
+			deviceDiffersFromRestore: _previous,
+			deviceLocalOpenedOn: _localOpened,
+			deviceLocalModifiedOn: _localModified,
+			...local
+		} = row;
+		return row.deviceLocalOpenedOn ||
+			row.deviceLocalModifiedOn ||
+			!isDeepStrictEqual(local, received) ||
+			!isDeepStrictEqual(
+				localLinks.get(row.case_id),
+				serverLinks.get(row.case_id),
+			)
+			? { ...row, deviceDiffersFromRestore: true }
+			: row;
+	});
+}
+
 /** Restore the device's own case IDs and edges before sealing the receipt. */
 function applyReceivedCaseDevicePatch(
 	base: DeviceCaseDatabase,
@@ -6801,23 +6846,38 @@ function devicePatch(
  */
 function publicCaseRow<T extends object>(
 	row: T,
-): Omit<T, PrivateCaseColumn | "legacy_time_tags"> &
+): Omit<
+	T,
+	PrivateCaseColumn | "legacy_time_tags" | "__nova_device_case_metadata"
+> &
 	Pick<CaseRow, "legacy_time_tags"> {
 	const {
 		project_id: _project,
 		index_history_complete: _complete,
 		cleared_index_identifiers: _clears,
 		legacy_time_tags,
+		__nova_device_case_metadata: device,
 		...visible
 	} = row as T &
 		Partial<Record<PrivateCaseColumn, unknown>> &
-		Pick<CaseRow, "legacy_time_tags">;
+		Pick<CaseRow, "legacy_time_tags"> & {
+			readonly __nova_device_case_metadata?: Pick<
+				CaseRow,
+				| "deviceLocalOpenedOn"
+				| "deviceLocalModifiedOn"
+				| "deviceReceivedCaseId"
+				| "deviceDiffersFromRestore"
+				| "deviceEmptyExternalId"
+				| "deviceEmptyLocationId"
+			> | null;
+		};
 	const properties = (row as { properties?: JsonObject }).properties;
 	const liveClockTags = Object.entries(legacy_time_tags ?? {}).filter(
 		([key, value]) => properties?.[key] === value,
 	);
 	return {
 		...visible,
+		...device,
 		...(liveClockTags.length > 0 && {
 			legacy_time_tags: Object.fromEntries(liveClockTags),
 		}),

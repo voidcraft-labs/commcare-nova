@@ -445,7 +445,7 @@ export interface SubmissionEnvelopeResult {
 	 *  this release belongs in the currently requested device journal. */
 	readonly openingCarryScope?: string;
 	readonly deviceJournalOrder?: string;
-	readonly deviceJournalHasCaseAliases?: true;
+	readonly deviceJournalHasLocalCases?: true;
 }
 
 function hasInvalidCreatedChildren(value: unknown): boolean {
