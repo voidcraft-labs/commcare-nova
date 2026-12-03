@@ -356,6 +356,7 @@ async function runFormSnapshot(
 							({ name, value }) => [name, value],
 						),
 					),
+					"tool",
 				),
 			},
 		);

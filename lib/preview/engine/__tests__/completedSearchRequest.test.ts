@@ -151,12 +151,12 @@ describe("completedSearchRequest", () => {
 
 	it("sends the blank before the answer where the box is ticked", () => {
 		expect(
-			sent([village], { village: "Kibera", "village:blank": "true" }),
+			sent([village], { village: "Kibera", "=blank:village": "true" }),
 		).toEqual([["village", ["", "Kibera"]]]);
 	});
 
 	it("sends a blank alone where the box is ticked with no answer", () => {
-		expect(sent([village], { "village:blank": "true" })).toEqual([
+		expect(sent([village], { "=blank:village": "true" })).toEqual([
 			["village", [""]],
 		]);
 	});
@@ -185,7 +185,7 @@ describe("completedSearchRequest", () => {
 		expect(
 			sent([plain as SearchInputDef], {
 				village: "Kibera",
-				"village:blank": "true",
+				"=blank:village": "true",
 			}),
 		).toEqual([["village", ["Kibera"]]]);
 	});

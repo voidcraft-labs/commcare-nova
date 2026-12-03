@@ -329,6 +329,29 @@ export function bindFormSyntax(
 		node: Extract<FormSyntax, { kind: "call" }>,
 		ctx: ExpressionContext,
 	): Expression {
+		if (!scope.reading && node.name === "search") {
+			const identity = node.args[0];
+			const input =
+				node.args.length === 1 && identity?.kind === "string"
+					? (ctx.form?.searchInputs ?? ctx.profile.searchInputs).find(
+							({ uuid }) => uuid === identity.value,
+						)
+					: undefined;
+			if (input === undefined)
+				refuse(
+					"unknown-search-input",
+					node,
+					"Choose a Search field available to this form.",
+				);
+			return term(
+				{
+					kind: "input",
+					searchInputUuid: input.uuid,
+					...(input.supplier !== undefined && { supplier: input.supplier }),
+				},
+				node,
+			);
+		}
 		if (!scope.reading && node.name === "case-list-lookup-count") {
 			const module = ctx.caseListLookupCountSource;
 			if (node.args.length !== 0 || module === undefined)

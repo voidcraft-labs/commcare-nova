@@ -2438,11 +2438,32 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/prompt-key-containing-an-apostrophe",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A Search field name containing an apostrophe",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "prompt-key-containing-an-apostrophe",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core places each field name in a single-quoted XPath reference when Search opens. It cannot read an apostrophe as part of that literal key, including on an excluded field.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core cannot resolve the field by its saved name."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/prompt-key-outside-nova-s-name-grammar",
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) holding an unsupported ancestor path or any other character outside `^[A-Za-z_][A-Za-z0-9_-]*$`, or, on a prompt without `exclude`, a case property Nova cannot name (`_x`, `date-opened`, `external-id`)",
+		"item": "`name` (prompt key) holding an unsupported ancestor path, a key that cannot be written as a locale key, or, on a prompt without `exclude`, a case property Nova cannot name (`_x`, `date-opened`, `external-id`)",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.name",
 			"parser:QueryPromptParser/prompt@key",

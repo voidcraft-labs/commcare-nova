@@ -894,6 +894,37 @@ async function documentOf(edit: (body: JsonObject) => void) {
 	};
 }
 
+it("uses the exact saved Search keys for excluded worker fields", async () => {
+	const keys = [
+		"1st_zone",
+		"region.name",
+		"region:name",
+		"region name",
+		"region/name",
+		"région",
+	];
+	const { doc } = await documentOf((body) => {
+		for (const [index, key] of keys.entries())
+			promptsOf(body).push({
+				doc_type: "CaseSearchProperty",
+				name: key,
+				label: { en: `Field ${index + 1}` },
+				exclude: true,
+			});
+	});
+	const inputs = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs;
+	expect(inputs?.slice(-keys.length).map(({ name }) => name)).toEqual(keys);
+	expect(promptsOf(exportedBody(doc)).slice(-keys.length)).toEqual(
+		keys.map((name, index) =>
+			expect.objectContaining({
+				name,
+				exclude: true,
+				label: expect.objectContaining({ en: `Field ${index + 1}` }),
+			}),
+		),
+	);
+});
+
 it("keeps a worker case type field when a sibling condition reads its answer", async () => {
 	const { doc } = await documentOf((body) => renameFirst(body, "case_type"));
 	const inputs = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs;
