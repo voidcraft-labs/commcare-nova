@@ -101,6 +101,7 @@ describe("case-store harness — schema", () => {
 				// The record's link history: whether every link change since it was
 				// created is known, and the links known cleared.
 				"index_history_complete",
+				"legacy_time_tags",
 				"cleared_index_identifiers",
 			]),
 		);

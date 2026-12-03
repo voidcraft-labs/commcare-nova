@@ -151,6 +151,7 @@ describe("materializeCaseStoreSchemas — multi-case-type completion", () => {
 		expect(beforeIndexes.map(({ name }) => name)).toEqual([
 			"cases_app_type_idx",
 			"cases_pkey",
+			"cases_project_app_restored_type_idx",
 			"cases_project_app_type_idx",
 		]);
 		expect(beforeIndexes.every(({ valid, plain }) => valid && plain)).toBe(

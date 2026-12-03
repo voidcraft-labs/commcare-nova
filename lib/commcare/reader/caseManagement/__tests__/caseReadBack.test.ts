@@ -32,6 +32,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDoc, blueprintDocSchema, type Uuid } from "@/lib/domain";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { rewriteExpressionSlotValues } from "@/lib/domain/referenceSlots";
 import { type CorpusDocument, lookupContextOf } from "@/proof/corpus/documents";
 import { publishFindings } from "@/proof/corpus/editBatches";
@@ -96,6 +97,45 @@ function caseFacts(doc: BlueprintDoc) {
 			),
 		}),
 	) as unknown;
+}
+
+/** Reading the generated form learns the saved key namespace. Assert the
+ * exact source namespace alongside the existing cases and slot comparison. */
+function withPublishedKeyOrigins(doc: BlueprintDoc): BlueprintDoc {
+	const forms = { ...doc.forms };
+	for (const form of Object.values(forms)) {
+		if (!form.caseOperations?.length) continue;
+		forms[form.uuid] = {
+			...form,
+			caseOperations: form.caseOperations.map((operation) => {
+				if (
+					operation.action !== "create" ||
+					operation.target.kind !== "new" ||
+					operation.target.idFrom === undefined ||
+					operation.placement?.kind !== "save-to-case" ||
+					operation.placement.keyedCaseOrigin !== undefined
+				)
+					return operation;
+				const caseType = operation.caseType;
+				return {
+					...operation,
+					placement: {
+						...operation.placement,
+						keyedCaseOrigin: {
+							caseType,
+							prefix: authoredCaseIdPrefix({
+								appId: doc.appId,
+								formUuid: form.uuid,
+								operationUuid: operation.uuid,
+								caseType,
+							}),
+						},
+					},
+				};
+			}),
+		};
+	}
+	return { ...doc, forms };
 }
 
 /** The first place two values differ, as a path and both sides. */
@@ -201,7 +241,7 @@ async function caseDifference(
 		doc,
 	);
 	const difference = firstDifference(
-		caseFacts(want),
+		caseFacts(withPublishedKeyOrigins(want)),
 		caseFacts(outcome.draft.doc),
 	);
 	if (difference !== "") return difference;
