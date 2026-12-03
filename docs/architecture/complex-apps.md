@@ -827,6 +827,17 @@ each repeat iteration. Multiple-selection submissions run form-level operations
 once, then session-targeted operations per selected case; choosing only one row
 does not change that mode. Both evaluate expressions before applying effects.
 
+A type change retains stored properties, including ones missing from the
+destination's declarations. A later write validates its submitted leaves
+against the destination that actually receives them. Copies of restored values
+retain their lexical spelling. A new numeric answer still uses its declared
+numeric rules. For a native link that takes its target ID directly from a
+formula, the submitted ID and the saved type label are independent. HQ stores
+the exact ID and label. Core trims the link element's value when it reads the
+case database and keeps the case's own ID attribute as written. Preview keeps
+the exact edge in Postgres and applies Core's rule when it projects the worker's
+case instance.
+
 Pre-effect ordering does not establish current-at-submit reads. Preview operation
 record expressions use the current submission transaction while form-answer
 bindings retain the submitted entry's values. Native expressions can retain an
