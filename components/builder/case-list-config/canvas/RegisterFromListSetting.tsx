@@ -421,7 +421,6 @@ export function RegisterFromListSetting({
 														registrationOf: moduleUuid,
 														language: lens.language,
 														icon: icon ?? null,
-														audioLabel: lens.audioLabel ?? null,
 													},
 												])
 											}
@@ -435,6 +434,7 @@ export function RegisterFromListSetting({
 											value={lens.audioLabel}
 											reading={lens.reading("audioLabel")}
 											emptyReading={lens.emptyAudioReading}
+											clearEmptyLabel={lens.clearAudioAddressLabel}
 											removalLabel={lens.removalLabel("audioLabel")}
 											kind="audio"
 											slotKey={`register:${moduleUuid}:audioLabel:${lens.language}`}
@@ -446,7 +446,6 @@ export function RegisterFromListSetting({
 														uuid: stored.formUuid,
 														registrationOf: moduleUuid,
 														language: lens.language,
-														icon: lens.icon ?? null,
 														audioLabel: audioLabel ?? null,
 													},
 												])

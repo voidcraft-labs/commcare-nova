@@ -11,6 +11,7 @@ export const ANDROID_DEVICE_LOOKUP = {
 	caseType: "visit",
 	action: "org.nova.proof.IDENTIFY",
 	button: "Scan identifier",
+	recordingAddress: "http://127.0.0.1:3009/visits.wav",
 	reachedName: "Zebra Quartz",
 	reachedKey: "visit:Quartz",
 	worker: { uuid: testUuid("android-lookup-worker"), name: "Practice scanner" },
@@ -30,12 +31,18 @@ export function buildAndroidDeviceLookupBlueprint(
 			showSavedForms: false,
 			showIncompleteForms: false,
 			runsOnlyOn: "android",
+			...(automatic && { firstMenuLayout: "grid" }),
 		},
 		caseTypes: [{ name: seed.caseType, properties: [] }],
 		modules: [
 			{
 				uuid: seed.moduleUuid,
 				name: seed.moduleName,
+				...(automatic && {
+					mediaByLanguage: {
+						eng: { audioAddressOverride: seed.recordingAddress },
+					},
+				}),
 				caseType: seed.caseType,
 				caseListConfig: {
 					columns: [
