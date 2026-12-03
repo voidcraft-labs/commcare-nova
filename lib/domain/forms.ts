@@ -558,6 +558,8 @@ export const caseOperationLinkSchema = z.strictObject({
 	relationship: z.enum(["child", "extension"]),
 	/** A required answer chooses the relationship of a held Advanced create. */
 	relationshipQuestion: uuidSchema.optional(),
+	/** A native Save to Case index submits the calculated ID directly. */
+	keepTargetId: z.literal(true).optional(),
 });
 export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;
 
@@ -643,6 +645,12 @@ const ownerAfterCreateSchema = z.strictObject({
 	value: valueSchema,
 	condition: conditionSchema,
 	keepOwnerTextAfterWrites: z.literal(true).optional(),
+	nativeUpdate: z
+		.strictObject({
+			position: z.number().int().nonnegative(),
+			raw: z.literal(true).optional(),
+		})
+		.optional(),
 });
 export type OwnerAfterCreate = z.infer<typeof ownerAfterCreateSchema>;
 
@@ -737,6 +745,11 @@ export function canSetOwnerAfterCreate(
 	formType: FormType,
 	singleOperation: boolean,
 ): boolean {
+	if (
+		operation.action === "create" &&
+		operation.ownerAfterCreate?.nativeUpdate !== undefined
+	)
+		return operation.placement?.kind === "save-to-case";
 	return (
 		formType === "survey" &&
 		singleOperation &&

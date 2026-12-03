@@ -115,7 +115,6 @@ import {
 import {
 	CaptureSubmissionRejectedError,
 	CaseNotFoundError,
-	CasePropertiesValidationError,
 	SubmissionRejectedError,
 } from "../errors";
 import {
@@ -188,13 +187,6 @@ export interface SubmissionEnvelopeHost {
 			neutralTextProperties?: ReadonlySet<string>;
 		},
 	): Promise<void>;
-	/** The schema row's declared property names — the retype shed's
-	 * source-side orphan proof. */
-	declaredProperties(
-		trx: Transaction<Database>,
-		appId: string,
-		caseType: string,
-	): Promise<ReadonlySet<string>>;
 	/** Single-row insert core: validation, creation stamps, parent
 	 * edge — with the envelope's explicit id and owner override. */
 	insertCase(
@@ -1402,6 +1394,7 @@ export interface ResolvedLink {
 	/** Null = remove the identifier's edge. */
 	readonly targetCaseId: string | null;
 	readonly snapshotCaseType?: string;
+	readonly keepTargetId?: true;
 }
 
 const MAX_SELECTED_CASES = 100;
@@ -2498,14 +2491,19 @@ async function resolveOperationProgram(
 				executing[index] && allocation.identity === "exact",
 		)
 		.map(([, allocation]) => allocation.caseId);
-	for (const [index] of instances.entries()) {
+	for (const [index, instance] of instances.entries()) {
 		if (!executing[index]) continue;
 		const bag = valuesByInstance.get(index);
 		if (bag?.target !== undefined) {
 			expressionIds.push(evaluatedText(bag.target));
 		}
-		for (const value of bag?.links.values() ?? []) {
-			expressionIds.push(evaluatedText(value));
+		for (const [position, value] of bag?.links ?? []) {
+			const id = evaluatedText(value);
+			expressionIds.push(
+				instance.envelope.operation.links?.[position]?.keepTargetId
+					? normalizeCaseScalarTextValue(id)
+					: id,
+			);
 		}
 	}
 	const opening = program.openingReads;
@@ -2571,6 +2569,7 @@ async function resolveOperationProgram(
 		const bag = valuesByInstance.get(index);
 		if (
 			operation.ownerAfterCreate !== undefined &&
+			operation.ownerAfterCreate.nativeUpdate === undefined &&
 			(allocations.get(index)?.identity !== "fresh" ||
 				program.entryCaseKeys?.has(operation.uuid) === true)
 		)
@@ -2914,7 +2913,10 @@ async function resolveOperationProgram(
 				ownerFromRelationship =
 					answer === "extension" ? UNOWNED_OWNER_ID : host.actingUserId;
 			}
-			if (link.target === null) {
+			const directId = link.keepTargetId
+				? normalizeCaseScalarTextValue(evaluatedText(bag?.links.get(linkIndex)))
+				: undefined;
+			if (link.target === null || directId === "") {
 				links.push({
 					identifier: link.identifier,
 					relationship,
@@ -2924,6 +2926,34 @@ async function resolveOperationProgram(
 				continue;
 			}
 			const slot = `link:${link.identifier}` as const;
+			if (directId !== undefined) {
+				const restored = knownRows.get(directId);
+				if (restored === undefined && !entryNamedByCaseId.has(directId))
+					throw new SubmissionRejectedError({
+						kind: "target",
+						operationUuid: operation.uuid,
+						slot,
+						reason: "not-found-or-out-of-scope",
+					});
+				if (
+					restored !== undefined &&
+					matchesRestoredType(restored.caseType, USERCASE_CASE_TYPE)
+				)
+					throw new SubmissionRejectedError({
+						kind: "target",
+						operationUuid: operation.uuid,
+						slot,
+						reason: "managed-worker-record",
+					});
+				links.push({
+					identifier: link.identifier,
+					relationship,
+					targetType: link.targetType,
+					targetCaseId: directId,
+					keepTargetId: true,
+				});
+				continue;
+			}
 			const resolveLinkTarget = (): {
 				caseId: string;
 				snapshotCaseType?: string;
@@ -3117,7 +3147,16 @@ async function resolveOperationProgram(
 		const preparedLaterOwner =
 			operation.ownerAfterCreate === undefined || skippedLaterOwners.has(index)
 				? undefined
-				: prepareText("owner", evaluatedText(bag?.laterOwner));
+				: prepareText(
+						"owner",
+						evaluatedText(bag?.laterOwner),
+						operation.ownerAfterCreate.nativeUpdate === undefined
+							? "reject"
+							: "allow",
+						operation.ownerAfterCreate.nativeUpdate?.raw
+							? "native-raw"
+							: undefined,
+					);
 		let preparedRename =
 			operation.rename === undefined ||
 			(instance.envelope.blankSavesNothing &&
@@ -3637,7 +3676,9 @@ async function resolveOperationProgram(
 										? {}
 										: { snapshotCaseType: link.snapshotCaseType }),
 								},
-								expectedCaseType: link.targetType,
+								...(link.keepTargetId
+									? {}
+									: { expectedCaseType: link.targetType }),
 							},
 						],
 			),
@@ -3889,8 +3930,21 @@ async function applyOperationEffects(
 
 		// The device applies create's owner, then update's facets and custom
 		// leaves in wire order. A late owner binding runs after those leaves.
+		const nativeOwner = operation.ownerAfterCreate?.nativeUpdate;
+		const priorTypeRow =
+			nativeOwner !== undefined &&
+			operation.retype !== undefined &&
+			operation.placement?.kind === "save-to-case" &&
+			(operation.placement.retypeIndex ?? 0) < nativeOwner.position;
+		const userIdPosition =
+			operation.writes?.findIndex(
+				(write) => write.property === "userid" && write.via === undefined,
+			) ?? -1;
 		const ownerAfterWrites =
-			operation.ownerAfterCreate?.keepOwnerTextAfterWrites;
+			operation.ownerAfterCreate?.keepOwnerTextAfterWrites ||
+			(nativeOwner !== undefined &&
+				userIdPosition >= 0 &&
+				userIdPosition < nativeOwner.position - Number(priorTypeRow));
 		const earlyOwner =
 			(!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
 			entry.preparedOwner;
@@ -4335,21 +4389,8 @@ async function applyMutationEffect(
 	}
 }
 
-/**
- * The wirePortable retype, applied with the operation's writes and
- * rename as one unit — exactly the single `<update>` block the wire
- * emits, where the case ends as the DESTINATION type carrying the
- * written properties. Nova's storage invariant holds in two separately
- * reported steps: the RETAINED document (the stored properties minus
- * source-schema orphans and the proven fresh case's required date
- * replacement) must validate under the destination schema — failure is the
- * wirePortable rejection (`retype-not-portable`) — and the FINAL
- * document (retained properties plus emitted writes) must also validate, where a failure is genuine invalid
- * write data and surfaces as the standard
- * `CasePropertiesValidationError`. The richer conversion/parking plan
- * (`planCaseRetype().safe`) stays dormant until a shared wire
- * representation exists.
- */
+/** A native type update atomically merges the submitted leaves and keeps the
+ * existing values. The destination schema validates only leaves being saved. */
 async function applyRetypeEffect(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -4361,7 +4402,7 @@ async function applyRetypeEffect(
 	const operationUuid = entry.instance.envelope.operation.uuid;
 	const row = await trx
 		.selectFrom("cases as c")
-		.select(["c.case_type", "c.properties"])
+		.select("c.properties")
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", entry.caseId)
 		.where("c.project_id", "=", host.projectId)
@@ -4369,18 +4410,6 @@ async function applyRetypeEffect(
 		.executeTakeFirst();
 	if (row === undefined) throw new CaseNotFoundError(entry.caseId);
 
-	const computed =
-		entry.exactCreateId === true ||
-		entry.instance.envelope.operation.retypeExpression !== undefined ||
-		(entry.instance.envelope.operation.action === "create" &&
-			entry.instance.envelope.operation.typeExpression !== undefined);
-	const sourceDeclared = computed
-		? undefined
-		: await host.declaredProperties(
-				trx,
-				appId,
-				normalizeCaseScalarTextValue(row.case_type),
-			);
 	const part = partitionWrites(entry.writes);
 	const { patch, scalars } = part;
 	const requiredOverwrite = entry.instance.envelope.requiredDateRetypeProperty;
@@ -4408,41 +4437,12 @@ async function applyRetypeEffect(
 			],
 		});
 	}
-	const retained: JsonObject = {};
-	for (const [key, value] of Object.entries(row.properties)) {
-		if (
-			key !== overwritten &&
-			(sourceDeclared === undefined || sourceDeclared.has(key))
-		)
-			retained[key] = value;
-	}
-	try {
-		if (!computed)
-			await host.validateProperties(trx, {
-				appId,
-				caseType: toCaseType,
-				properties: retained,
-			});
-	} catch (err) {
-		if (err instanceof CasePropertiesValidationError) {
-			throw new SubmissionRejectedError({
-				kind: "retype-not-portable",
-				operationUuid,
-				caseId: entry.caseId,
-				toCaseType,
-				failures: err.failures,
-			});
-		}
-		throw err;
-	}
-
 	await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
-	const finalDocument: JsonObject = { ...retained, ...patch };
 	if (Object.keys(patch).length > 0) {
 		await host.validateProperties(trx, {
 			appId,
 			caseType: toCaseType,
-			properties: computed ? patch : finalDocument,
+			properties: patch,
 			...(entry.neutralTextProperties !== undefined && {
 				neutralTextProperties: entry.neutralTextProperties,
 			}),
@@ -4452,7 +4452,7 @@ async function applyRetypeEffect(
 		.updateTable("cases as c")
 		.set({
 			case_type: toCaseType,
-			properties: JSON.stringify(finalDocument),
+			properties: JSON.stringify({ ...row.properties, ...patch }),
 			legacy_time_tags: sql<string>`c.legacy_time_tags - ${Object.keys(patch)}::text[]`,
 			...(entry.preparedRename === undefined
 				? {}

@@ -13,7 +13,6 @@
  */
 
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { planCaseRetype } from "@/lib/domain/caseRetype";
 import {
 	caseScalarTextGuardIsChecked,
 	caseScalarTextGuards,
@@ -970,21 +969,9 @@ function settleCaseChanges(
 			case "CAPTURE_CASE_WRITE_STANDARD_PROPERTY":
 				if (block !== undefined) refuseBlock(block.uuid, OUTSIDE_VOCABULARY);
 				break;
-			case "CASE_OPERATION_RETYPE_UNSAFE": {
-				if (block === undefined || block.action !== "update") break;
-				// The gate's own plan tells the two causes apart: a change of the
-				// type of a case a create keyed by an answer makes, whose next
-				// submission's create gives the case its earlier type again, and a
-				// type that holds a property the earlier type holds as another type.
-				const plan =
-					block.retype === undefined
-						? undefined
-						: planCaseRetype(doc, block.caseType, block.retype);
-				if (plan === undefined || plan.wirePortable)
-					atForm.add(ORDER_CLAIMS.typeChange);
-				else refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.retypeConverts);
+			case "CASE_OPERATION_RETYPE_UNSAFE":
+				if (block?.action === "update") atForm.add(ORDER_CLAIMS.typeChange);
 				break;
-			}
 		}
 	}
 	const placeOf = (uuid: Uuid) =>
@@ -1003,15 +990,6 @@ function settleCaseChanges(
 		const place = placeOf(uuid);
 		if (!ctx.accounting.hasFindingAt(place)) {
 			ctx.accounting.finding(claim, place);
-			if (claim === SAVE_TO_CASE_CLAIMS.retypeConverts) {
-				const block = saveToCaseReading(form)?.proposals.find(
-					(one) => one.uuid === uuid,
-				)?.block;
-				if (block !== undefined)
-					form.xform?.cursor.within({ element: block.element }, claim, [
-						"mug:SaveToCase",
-					]);
-			}
 		}
 	}
 }
