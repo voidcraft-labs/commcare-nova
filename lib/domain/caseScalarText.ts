@@ -10,6 +10,10 @@
  */
 export const MAX_CASE_SCALAR_TEXT_LENGTH = 255;
 
+/** The equivalent boundary expression used by CommCare's replace(). */
+export const CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN =
+	"^[\\x00-\\x20]+|[\\x00-\\x20]+$";
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: exact Java String.trim U+0000..U+0020 contract.
 const CASE_SCALAR_BOUNDARY_CODE_UNITS = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g;
 

@@ -11,8 +11,16 @@
 // and Preview's form engine both read this one derivation.
 
 import type { BlueprintDoc } from "./blueprint";
+import {
+	CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN,
+	MAX_CASE_SCALAR_TEXT_LENGTH,
+} from "./caseScalarText";
 import { formCaseWriteViews } from "./caseWriteViews";
-import { type FieldKind, fieldKindCarriesValidation } from "./fields";
+import {
+	type Field,
+	type FieldKind,
+	fieldKindCarriesValidation,
+} from "./fields";
 import type { Uuid } from "./uuid";
 
 /**
@@ -56,6 +64,41 @@ export function isCaseScalarTextProperty(property: string): boolean {
  */
 export function caseScalarTextGuardIsChecked(kind: FieldKind): boolean {
 	return fieldKindCarriesValidation(kind);
+}
+
+/** A retained question can already check its own trimmed text. Preserve
+ * its validation, including whether it accepts whitespace before the case
+ * write trims it. An arbitrary validation never suppresses the write's check. */
+export function questionChecksTrimmedCaseText(field: Field): boolean {
+	if (!("validate" in field) || field.validate === undefined) return false;
+	const validate = field.validate;
+	const lengthCheck =
+		validate.kind === "and" ? validate.clauses.at(-1) : validate;
+	if (
+		lengthCheck?.kind !== "lte" ||
+		lengthCheck.right.kind !== "term" ||
+		lengthCheck.right.term.kind !== "literal" ||
+		lengthCheck.right.term.value !== MAX_CASE_SCALAR_TEXT_LENGTH ||
+		lengthCheck.left.kind !== "call" ||
+		lengthCheck.left.fn !== "string-length" ||
+		lengthCheck.left.args.length !== 1
+	)
+		return false;
+	const [trim] = lengthCheck.left.args;
+	if (trim.kind !== "call" || trim.fn !== "replace" || trim.args.length !== 3)
+		return false;
+	const [answer, pattern, replacement] = trim.args;
+	return (
+		answer.kind === "term" &&
+		answer.term.kind === "field" &&
+		answer.term.uuid === field.uuid &&
+		pattern.kind === "term" &&
+		pattern.term.kind === "literal" &&
+		pattern.term.value === CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN &&
+		replacement.kind === "term" &&
+		replacement.term.kind === "literal" &&
+		replacement.term.value === ""
+	);
 }
 
 /** One form's guarded questions, its create-name questions and the

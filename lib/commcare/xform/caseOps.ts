@@ -85,6 +85,7 @@ import {
 	ownOrCreateBlockShape,
 	type SaveToCaseBlockSegment,
 } from "@/lib/domain/basicCaseSlots";
+import { CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN } from "@/lib/domain/caseScalarText";
 import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import type {
 	Expression,
@@ -132,8 +133,6 @@ const CASE_TRANSACTION_XMLNS = "http://commcarehq.org/case/transaction/v2";
 const SESSION_CASE_ID = sessionDatum("case_id");
 const META_TIME_END = w.form(["meta", "timeEnd"]);
 const META_USER_ID = w.form(["meta", "userID"]);
-const CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN =
-	"^[\\x00-\\x20]+|[\\x00-\\x20]+$";
 
 /**
  * On-device half of the shared authored-key identity contract. Invalid keys
