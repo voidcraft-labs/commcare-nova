@@ -635,7 +635,7 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
     "same-form-key-shared-prefix", "same-form-key-existing-same-type", "same-form-key-existing-other-type",
     "same-form-key-equal-overlap", "same-form-key-fixed-type-formula",
     "same-form-key-equal-root-answer", "same-form-key-fixed-consumer-type",
-    "same-form-key-native-order-diverges",
+    "same-form-key-native-order-diverges", "same-form-key-disjoint-external-id",
 ])
 def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, tmp_path, guard_shape):
     from dataclasses import replace
@@ -655,7 +655,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     omit_inactive = guard_shape == "vellum-drops-case-relevance"
     same_form_key = guard_shape.startswith("same-form-key")
     order_diverges = guard_shape == "same-form-key-native-order-diverges"
-    siblings = guard_shape != "same-form-key-no-sibling" and not order_diverges
+    disjoint_external_id = guard_shape == "same-form-key-disjoint-external-id"
+    siblings = guard_shape != "same-form-key-no-sibling" and not order_diverges and not disjoint_external_id
     shared_prefix = guard_shape == "same-form-key-shared-prefix"
     shared_answer = guard_shape == "same-form-key-equal-root-answer"
     equal_overlap = guard_shape == "same-form-key-equal-overlap" or shared_answer
@@ -707,6 +708,9 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             leaves = "<case_type/>" + ("<source_note/>" if siblings else "")
             updates = [("update/case_type", "calculate=\"concat('ca', 'se')\"" if fixed_consumer_type
                         else f"calculate=\"'visit'\" relevant=\"{decision}\"")]
+            if disjoint_external_id:
+                leaves = "<external_id/>"
+                updates = [("update/external_id", 'calculate="concat(\' external-\', position(/data/changes), \' \')"')]
             if order_diverges:
                 name, case_type, create, identifier, writes = first
                 first = (name, case_type, create + "<update><case_type/></update>", identifier,
@@ -733,7 +737,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                  f"if(not(starts-with({target}, 'nova-case-v1:')) or not({decision}), {target}, '')",
                  [("update/case_type", f'calculate="{guard_type}"')]),
             ]:
-                if (fixed_consumer_type or order_diverges) and name == guard:
+                if (fixed_consumer_type or order_diverges or disjoint_external_id) and name == guard:
                     continue
                 content, binds = _block(name, case_type, inner, identifier, writes, group=group)
                 container.extend(etree.fromstring(f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'.encode())[:])
@@ -788,7 +792,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     keyed = case_id.startswith("nova-case-v1:")
                     identity = "keyed" if keyed else "unkeyed"
                     write_evidence(f"guard-{stage}-{guard_shape}-{identity}-{decision}", run)
-                    if decision == "yes" and keyed and not (fixed_consumer_type or order_diverges):
+                    if decision == "yes" and keyed and not (fixed_consumer_type or order_diverges or disjoint_external_id):
                         assert run["end"] == "submission-refused", run
                         continue
                     assert run["end"] == "submitted", run
@@ -821,7 +825,9 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         assert observed.name == "Same case from the next block"
                     if existing:
                         assert observed.case_json["retained_text"] == "Kept from the previous type"
-                    expected_type = "visit" if omit_inactive or (decision == "yes" and not fixed_consumer_type) else "case"
+                    expected_type = "visit" if omit_inactive or (
+                        decision == "yes" and not fixed_consumer_type and not disjoint_external_id
+                    ) else "case"
                     assert observed.type == expected_type
                     if siblings:
                         assert observed.case_json["source_note"] == (decision if shared_answer else "Kept sibling")
@@ -830,6 +836,9 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
                     [row] = device.xpath("case[@case_id=$case_id]", case_id=case_id)
                     assert row.get("case_type") == expected_type
+                    if disjoint_external_id:
+                        assert observed.external_id == " external-1 "
+                        assert row.findtext("external_id") == "external-1"
                     if shared_prefix:
                         assert row.findtext("case_name") == "Same case from the next block"
                     if existing:
@@ -857,6 +866,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         if same_form_key:
             assert guarded["target"]["kind"] == "op"
             assert ("noRetypeKeyGuard" in guarded["placement"]) is fixed_consumer_type
+            if disjoint_external_id:
+                assert [row["property"] for row in guarded["writes"]] == ["external_id"]
         else:
             assert guarded["placement"]["keepRetypeKeyGuard"] is True
         if omit_inactive:
