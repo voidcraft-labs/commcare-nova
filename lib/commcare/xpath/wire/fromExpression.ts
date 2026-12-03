@@ -512,6 +512,7 @@ function term(input: Term, ctx: Context): WireExpr {
 			const result =
 				input.kind === "field" &&
 				input.role === undefined &&
+				input.spelling !== "relative" &&
 				input.filters === undefined
 					? bindings.formFields?.get(input.uuid)
 					: undefined;
