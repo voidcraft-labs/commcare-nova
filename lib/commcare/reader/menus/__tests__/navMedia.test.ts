@@ -32,6 +32,7 @@ import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
 import { localAppStringTable } from "../../../appStrings";
 import { expandDoc } from "../../../expander";
 import type { AssetManifest } from "../../../multimedia/assetWirePath";
+import { missingNavigationLogoCarriers } from "../../../targetLogoRefs";
 import { runValidation } from "../../../validator/runner";
 import {
 	readerInput,
@@ -45,6 +46,8 @@ import { type AppJson, formNamed, inSpanish, moduleNamed } from "./menuReading";
 
 const MENU_ICON = "jr://file/commcare/image/menu.png";
 const OTHER_ICON = "jr://file/commcare/image/other.png";
+const LOGO_SLOT = "hq_logo_android_home";
+const LOGO_ICON = `jr://file/commcare/logo/data/${LOGO_SLOT}.png`;
 const MENU_ICON_ALIAS = "jr://file/commcare/image/menu-alias.png";
 const FORM_AUDIO = "jr://file/commcare/audio/visit.mp3";
 const OTHER_AUDIO = "jr://file/commcare/audio/translated.mp3";
@@ -61,6 +64,11 @@ const ASSETS: Readonly<Record<string, ReaderMediaResolution>> = {
 		mediaKind: "image",
 	},
 	[OTHER_ICON]: {
+		kind: "asset",
+		assetId: testMediaAssetId("other-icon"),
+		mediaKind: "image",
+	},
+	[LOGO_ICON]: {
 		kind: "asset",
 		assetId: testMediaAssetId("other-icon"),
 		mediaKind: "image",
@@ -639,6 +647,70 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(body.translations?.en["modules.m0.icon"]).toBe(OTHER_ICON);
 	});
 
+	it("holds a translated icon delivered only by the target's uploaded logo", async () => {
+		const mapped = {
+			media_type: "CommCareImage",
+			multimedia_id: "uploaded-image",
+		};
+		const logoRefs = {
+			[LOGO_SLOT]: { path: LOGO_ICON, m_id: "uploaded-image" },
+		};
+		const outcome = await readWithMedia(app(), (json) => {
+			json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+			json.multimedia_map = { [LOGO_ICON]: mapped };
+			(json as Record<string, unknown>).logo_refs = logoRefs;
+			overriding(json, { "modules.m0.icon": LOGO_ICON });
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The menu did not read.");
+		const doc = outcome.draft.doc;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const assetId = testMediaAssetId("other-icon");
+		expect(menu.mediaByLanguage?.eng).toMatchObject({
+			iconOverride: assetId,
+			iconPackagedByLogo: true,
+		});
+		const languages = effectiveAppLocalization(doc.localization);
+		expect(
+			navigationFilesInLanguage(menu, "eng", languages, ["eng"]).icon,
+		).toBe(assetId);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const manifest = new Map(manifestFor(doc));
+		const asset = manifest.get(assetId);
+		if (!asset)
+			throw new Error("The translated icon needs its packaged bytes.");
+		manifest.set(assetId, {
+			...asset,
+			wirePath: LOGO_ICON.replace("jr://file/", ""),
+		});
+		expect(
+			expandDoc(doc, { assets: manifest }).translations?.en["modules.m0.icon"],
+		).toBe(LOGO_ICON);
+		const source = await sourceFromBody({
+			...retainedSourceBody("shell/app-source"),
+			logo_refs: logoRefs,
+			multimedia_map: { [LOGO_ICON]: mapped },
+		});
+		expect(missingNavigationLogoCarriers(doc, manifest, source)).toEqual([]);
+		expect(
+			missingNavigationLogoCarriers(doc, manifest, { ...source, logoRefs: {} }),
+		).toHaveLength(1);
+		expect(
+			missingNavigationLogoCarriers(doc, manifest, {
+				...source,
+				multimediaMap: [],
+			}),
+		).toHaveLength(1);
+		expect(
+			missingNavigationLogoCarriers(
+				doc,
+				manifest,
+				source,
+				new Set([LOGO_ICON]),
+			),
+		).toHaveLength(1);
+	});
+
 	it("reads the same document after publishing two paths mapped to the same strict asset", async () => {
 		const original = await readWithMedia(app(), (json) => {
 			const menu = json.modules[0];
@@ -688,16 +760,22 @@ describe("an override of a generated media key in `translations`", () => {
 		]);
 	});
 
-	it("does not count a default-for-all fallback as a named language's package", async () => {
-		const outcome = await readWithMedia(app(), (json) => {
-			const menu = json.modules[0];
-			menu.media_image = { en: MENU_ICON, es: MENU_ICON };
-			const form = menu.forms[0] as Record<string, unknown>;
-			form.media_image = { en: OTHER_ICON };
-			form.use_default_image_for_all = true;
-			json.translations = { es: { "modules.m0.icon": OTHER_ICON } };
-		});
-		expect(findings(outcome)).toEqual([
+	it("counts the ordinary file in a full installation and checks each named profile", async () => {
+		const read = (separate: boolean) =>
+			readWithMedia(app(), (json) => {
+				const menu = json.modules[0];
+				menu.media_image = { en: MENU_ICON, es: MENU_ICON };
+				const form = menu.forms[0] as Record<string, unknown>;
+				form.media_image = { en: OTHER_ICON };
+				form.use_default_image_for_all = true;
+				json.translations = { es: { "modules.m0.icon": OTHER_ICON } };
+				if (separate)
+					json.build_profiles = {
+						spanish: { name: "Spanish", langs: ["es"] },
+					};
+			});
+		expect(findings(await read(false))).toEqual([]);
+		expect(findings(await read(true))).toEqual([
 			"application-and-settings/translations-generated-navigation-file-not-packaged",
 		]);
 	});

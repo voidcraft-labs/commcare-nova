@@ -1763,14 +1763,17 @@ export type ScalarSearchInputMode = z.infer<typeof scalarSearchInputModeSchema>;
 /** Locale keys follow a fixed prefix. Python strips trailing whitespace; a
  * trailing BOM survives both HQ's writer and Core's Java reader. */
 export const SEARCH_LABEL_KEY_PATTERN =
-	/^(?![\s\S]*(?<!\\)#)[^=\p{Cc}\p{Cs}\uFFFE\uFFFF]*[^=\p{White_Space}\p{Cc}\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: Exclude XML control characters while retaining an interior tab.
+	/^(?![\s\S]*(?<!\\)#)[^=\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF]*[^=\p{White_Space}\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
 
 /** An assignment is an XML attribute and can differ from its wording key. */
 export const SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN =
-	/^[^\p{Cc}\p{Cs}\uFFFE\uFFFF]+(?![\s\S])/u;
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: Exclude XML control characters while retaining an interior tab.
+	/^[^\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF]+(?![\s\S])/u;
 
 /** Core places each Search answer key inside single quotes when it opens the prompt. */
 export const SEARCH_INPUT_NAME_PATTERN =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: Exclude XML control characters while retaining an interior tab.
 	/^(?![\s\S]*(?<!\\)#)[^='\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF]*[^='\p{White_Space}\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
 
 /** The sentence a Search field's name outside the pattern is refused with. */
@@ -1802,10 +1805,20 @@ export const SEARCH_ADDRESS_PARTS = [
 	"country_short",
 ] as const;
 
+/** Web Apps puts the whole name in an unescaped CSS ID selector. */
+export function isSearchAddressFieldName(name: string): boolean {
+	return (
+		SEARCH_INPUT_NAME_PATTERN.test(name) &&
+		/^(?:--|-[A-Za-z_\u0080-\u{10FFFF}]|[A-Za-z_\u0080-\u{10FFFF}])[A-Za-z0-9_\u0080-\u{10FFFF}-]*$/u.test(
+			name,
+		)
+	);
+}
+
 /** A saved Web Apps subscription to one event name with no component separator.
  * An address picker on the same screen must not publish to this name. */
 export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
-	/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/;
+	/^[A-Za-z0-9_\u0080-\u{10FFFF}]+(?:\|\|[A-Za-z0-9_\u0080-\u{10FFFF}]+)*$/u;
 
 // Web Apps splits at hyphens and at pairs of vertical bars. Inside the
 // quoted attribute selector it treats spaces, accents and punctuation as text.
@@ -1843,7 +1856,7 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	}),
 	z.strictObject({
 		kind: z.literal("unsubscribed"),
-		topic: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+		topic: z.string().regex(/^[A-Za-z0-9_\u0080-\u{10FFFF}]+$/u),
 		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 		fields: z.string().regex(ADDRESS_FIELDS),
 	}),
@@ -1858,10 +1871,10 @@ export type SearchAddressReceiver = z.infer<typeof searchAddressReceiverSchema>;
 //
 // `name` is written as an attribute value (`<prompt key="X">`), a string
 // literal (`instance('search-input:results')/input/field[@name='X']`),
-// the last segment of a locale id (`search_property.m<N>.X`) and a
-// hashtag segment (`#search/X`), each of which takes a hyphen, so a name
-// can equal any case property's name. CommCare HQ checks no grammar on a
-// search property's name (`views/modules.py::_update_search_properties`).
+// and a locale key (`search_property.m<N>.X`). A key can hold interior
+// spaces, punctuation or non-ASCII text. Its case-matching path is separate.
+// HQ's Search editor preserves the literal key
+// (`views/modules.py::_update_search_properties`).
 const searchInputBase = z.strictObject({
 	uuid: uuidSchema,
 	name: z
@@ -1958,6 +1971,8 @@ export type SearchInputRequired = z.infer<typeof searchInputRequiredSchema>;
 export const searchInputValidationSchema = z.strictObject({
 	rule: conditionSchema,
 	message: z.string().min(1).optional(),
+	/** Read HQ's existing message when a transport guard shares the check. */
+	keepMessage: z.literal(true).optional(),
 });
 export type SearchInputValidation = z.infer<typeof searchInputValidationSchema>;
 
@@ -2270,9 +2285,9 @@ export type SavedSearchAddressDefault = z.infer<
 export const addressSearchInputSchema = searchInputBase.extend({
 	name: z
 		.string()
-		.regex(
-			/^[A-Za-z_][A-Za-z0-9_]*$/,
-			"Use letters, numbers or underscores in an address field name.",
+		.refine(
+			isSearchAddressFieldName,
+			"Use a name that Web Apps can read as the address field's ID. A name like home_address works.",
 		),
 	kind: z.literal("address"),
 	type: z.literal("address"),
@@ -2286,7 +2301,9 @@ export const addressSearchInputSchema = searchInputBase.extend({
 	hidden: z.never().optional(),
 	addressReceiver: z.never().optional(),
 	hint: z.string().min(1).optional(),
-	allowBlank: z.never().optional(),
+	/** Web Apps can display the saved checkbox on an address picker. The
+	 * picker sends no answer directly, whether the box is ticked or not. */
+	allowBlank: z.literal(true).optional(),
 });
 export type AddressSearchInput = z.infer<typeof addressSearchInputSchema>;
 
@@ -3223,8 +3240,9 @@ export function searchForBlankRefusal(
  */
 export function hiddenSearchFieldRefusal(
 	input: VisibleSearchInputDef,
+	hintSuppliesCaption = false,
 ): string | undefined {
-	if (input.hint !== undefined)
+	if (input.hint !== undefined && !hintSuppliesCaption)
 		return "A field Web Apps hides can't show a hint. Remove the hint, or leave the field shown.";
 	if (input.required !== undefined || input.validation !== undefined)
 		return "Nobody in Web Apps can answer a field it hides, so a hidden field can't be required or checked. Remove the requirement and the check, or leave the field shown.";
@@ -3875,9 +3893,9 @@ export function menuOffersRecordType(
 
 /** A case list can open a companion on Android and use its returned text to search. */
 const deviceLookupName = z.string().trim().min(1);
-const deviceLookupExtraName = deviceLookupName.refine(
-	(name) => name !== "force_xpath_parsing",
-);
+const deviceLookupExtraName = z
+	.string()
+	.refine((name) => name !== "force_xpath_parsing");
 export const CASE_LIST_LOOKUP_WORKER_FIELDS = ["username", "userid"] as const;
 export type CaseListLookupWorkerField =
 	(typeof CASE_LIST_LOOKUP_WORKER_FIELDS)[number];
@@ -3889,9 +3907,21 @@ const deviceLookupSumOperand = z.strictObject({
 	}),
 });
 const deviceLookupExtraSchema = z.union([
-	z.strictObject({ name: deviceLookupExtraName, value: z.string() }),
+	z.strictObject({ name: deviceLookupExtraName, shadowedText: z.string() }),
 	z.strictObject({
 		name: deviceLookupExtraName,
+		value: z.string(),
+		savedSpelling: z.string().optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		uuid: uuidSchema,
+		formula: valueSchema,
+		savedSpelling: z.string().optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		savedSpelling: z.string().optional(),
 		expression: z.strictObject({
 			kind: z.literal("term"),
 			term: z.strictObject({
@@ -3903,6 +3933,7 @@ const deviceLookupExtraSchema = z.union([
 	z.strictObject({
 		name: deviceLookupExtraName,
 		compactSum: z.literal(true).optional(),
+		savedSpelling: z.string().optional(),
 		expression: z
 			.strictObject({
 				kind: z.literal("arith"),
@@ -3955,15 +3986,33 @@ export const caseListDeviceLookupSchema = z
 		icon: mediaAssetIdSchema.optional(),
 		resultHeading: caseListWordingSchema.optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
+		resultFormula: valueSchema.optional(),
 		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),
 		automatic: z.literal(true).optional(),
 		evaluateExtras: z.literal(true).optional(),
-		extras: z.array(deviceLookupExtraSchema).min(1),
-		responses: z.array(deviceLookupName).min(1),
+		evaluationControls: z
+			.array(
+				z.strictObject({
+					before: z.number().int().nonnegative(),
+					value: z.string(),
+				}),
+			)
+			.min(1)
+			.optional(),
+		extras: z.array(deviceLookupExtraSchema),
+		responses: z.array(z.string().min(1)).min(1),
 	})
 	.superRefine(
 		(
-			{ extras, responses, resultHeading, resultProperty, resultKeyAffixes },
+			{
+				extras,
+				resultHeading,
+				resultProperty,
+				resultKeyAffixes,
+				resultFormula,
+				evaluateExtras,
+				evaluationControls,
+			},
 			ctx,
 		) => {
 			if (resultKeyAffixes !== undefined && resultHeading === undefined)
@@ -3980,18 +4029,49 @@ export const caseListDeviceLookupSchema = z
 					message:
 						"Show match confidence to choose a property for the returned key.",
 				});
-			const names = extras.map(({ name }) => name);
-			if (new Set(names).size !== names.length)
+			if (
+				resultFormula !== undefined &&
+				(resultHeading === undefined ||
+					resultProperty !== undefined ||
+					resultKeyAffixes !== undefined)
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["resultFormula"],
+					message:
+						"Show match confidence and choose one way to find the returned record.",
+				});
+			const last = new Map(extras.map(({ name }, index) => [name, index]));
+			extras.forEach((extra, index) => {
+				if ("shadowedText" in extra && last.get(extra.name) === index)
+					ctx.addIssue({
+						code: "custom",
+						path: ["extras", index, "shadowedText"],
+						message:
+							"This value becomes active when the later row is removed. You can choose a source for it or remove this row too.",
+					});
+			});
+			if (!extras.length && !evaluateExtras && !evaluationControls?.length)
 				ctx.addIssue({
 					code: "custom",
 					path: ["extras"],
-					message: "Give each value sent to the app a different name.",
+					message: "Add a value to send to the companion.",
 				});
-			if (new Set(responses).size !== responses.length)
+			if (
+				evaluationControls &&
+				(evaluateExtras ||
+					evaluationControls.some(
+						(control, index) =>
+							control.before > extras.length ||
+							(index > 0 &&
+								control.before < evaluationControls[index - 1].before),
+					))
+			)
 				ctx.addIssue({
 					code: "custom",
-					path: ["responses"],
-					message: "Use each response name once.",
+					path: ["evaluationControls"],
+					message:
+						"Keep the saved Android evaluation settings in their lookup order.",
 				});
 		},
 	);
@@ -4211,15 +4291,6 @@ export const caseListConfigSchema = z
 				lastGroup = position;
 			}
 		}
-		if (
-			config.deviceLookup?.resultHeading !== undefined &&
-			config.tile !== undefined
-		)
-			ctx.addIssue({
-				code: "custom",
-				path: ["deviceLookup", "resultHeading"],
-				message: "Show lookup confidence in a case list with rows.",
-			});
 		if (config.deviceLookup && config.tile?.namedSlots)
 			ctx.addIssue({
 				code: "custom",
@@ -4421,7 +4492,11 @@ export function searchHeadingWordingKeys(
 		searchInputGroups?: readonly SearchInputGroup[];
 		searchInputs: readonly SearchInputDef[];
 	},
-	activeValidationCaptions?: ReadonlySet<Uuid>,
+	options: {
+		readonly activeValidationCaptions?: ReadonlySet<Uuid>;
+		/** HQ emits blank hints and blank required text for existing rows. */
+		readonly includeImplicitBlanks?: true;
+	} = {},
 ): ReadonlyMap<string, SearchInputGroup> {
 	const supplied = new Set<string>();
 	const validationOwners = new Set(
@@ -4434,13 +4509,18 @@ export function searchHeadingWordingKeys(
 	for (const input of config.searchInputs) {
 		const name = searchInputRequestKey(input);
 		supplied.add(name);
-		if (input.hint !== undefined) supplied.add(`${name}.hint`);
+		if (input.hint !== undefined || options.includeImplicitBlanks)
+			supplied.add(`${name}.hint`);
 		if (input.kind === "hidden") continue;
-		if (input.required !== undefined) supplied.add(`${name}.required.text`);
+		if (
+			input.required !== undefined &&
+			(input.required.noMessage !== true || options.includeImplicitBlanks)
+		)
+			supplied.add(`${name}.required.text`);
 		if (
 			input.validation?.message !== undefined ||
-			(validationOwners.has(input.uuid) &&
-				(activeValidationCaptions?.has(input.uuid) ?? true))
+			(options.activeValidationCaptions?.has(input.uuid) ??
+				validationOwners.has(input.uuid))
 		)
 			supplied.add(`${name}.validation.0.text`);
 	}
@@ -4448,7 +4528,8 @@ export function searchHeadingWordingKeys(
 		const labelKey = group.savedLabelKey ?? group.savedGroupKey;
 		if (labelKey !== undefined) {
 			supplied.add(labelKey);
-			if (group.hint !== undefined) supplied.add(`${labelKey}.hint`);
+			if (group.hint !== undefined || options.includeImplicitBlanks)
+				supplied.add(`${labelKey}.hint`);
 		}
 	}
 	const missing = new Map<string, SearchInputGroup>();

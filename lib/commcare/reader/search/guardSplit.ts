@@ -114,7 +114,8 @@ function guardCarriers(
 			if (
 				input.kind !== "hidden" &&
 				input.validation !== undefined &&
-				input.validation.message === undefined
+				(input.validation.message === undefined ||
+					input.validation.keepMessage === true)
 			)
 				continue;
 			const guard = guards.get(input.name);

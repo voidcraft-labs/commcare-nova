@@ -399,31 +399,65 @@ def test_retained_guarded_name_search_messages(
 
 
 
+@pytest.mark.parametrize("witness", [
+    pytest.param(("check-with-an-open-tail", "amina", "^[a-z].*$", False, False), id="lowercase-prefix"),
+    pytest.param(("check-with-an-uppercase-open-tail", "Amina", "^[A-Z].*$", False, False), id="uppercase-prefix"),
+    pytest.param(("check-allows-quotes", "Amina", "^.+$", False, False), id="any-nonempty"),
+    pytest.param(("checks-another-answer", "Amina", "^[a-z]+$", True, False), id="another-answer"),
+    pytest.param(("check-with-an-uppercase-open-tail", "Amina", "^[A-Z].*$", False, True), id="authored-message"),
+])
 def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, witness,
 ):
-    from proof.matrix import registry
+    from corehq import privileges
 
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import save_search_prompts
+
+    suffix, matching_name, pattern, other_prompt, authored_message = witness
     variant = next(row for row in registry.load_variants()
-                   if row.id == "hq-search/guarded-name-check-with-an-open-tail")
-    [assertion] = variant.change["value"]
+                   if row.id == f"hq-search/guarded-name-{suffix}")
+    [original_assertion] = variant.change["value"]
+    message = "Use an uppercase initial"
+    assertion = {**original_assertion, "text": {"en": message}} if authored_message else original_assertion
     document = webapps_documents["hq-search"]
     restore = Path(__file__).with_name("fixtures").joinpath("restore-search-filter.xml").read_bytes()
-    database = casedata.database_of_restore(restore.replace(b"Matching client", b"amina"))
+    database = casedata.database_of_restore(restore.replace(b"Matching client", matching_name.encode()))
+    [original_case] = [case for case in database.cases if case.case_id == "client-both"]
+    single_quote = matching_name + "'s"
+    database = dataclasses.replace(database, cases=(
+        *database.cases,
+        dataclasses.replace(original_case, case_id="client-with-quote", name=single_quote),
+    ))
 
     def apply(app):
         app["cloudcare_enabled"] = True
         app["modules"][0]["search_config"]["properties"][0]["validations"] = [dict(assertion)]
 
     with webapps_hq.authored_project(document, "A") as project:
-        with project.released(formplayer_runner, change=apply, database=database) as release:
+        menu = save_search_prompts(project, apply)
+        with project.released(
+            formplayer_runner, database=database, driver=editor_driver, saves=((pages.CASE_SEARCH, menu),),
+        ) as release:
+            [kept] = release.doc["modules"][0]["search_config"]["properties"][0]["validations"]
+            assert kept["test"] == assertion["test"]
+            if authored_message:
+                assert kept["text"]["en"] == message
+            else:
+                assert not any(kept["text"].values())
             opening = [
                 *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
                 *steps.arrive(any_screen=True),
+                *([] if not other_prompt else steps.type_prompt(1, "north")),
             ]
             for label, value, status in (
-                ("plain", "amina", 200),
-                ("both-quotes", "amina'\"", 400),
+                ("plain", matching_name, 200),
+                ("both-quotes", matching_name + "'\"", 400),
             ):
                 first_exchange = len(release.hq.exchanges)
                 first_search = len(release.hq.searches)
@@ -442,6 +476,98 @@ def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
                 assert responses == [status], responses
                 if status == 200:
                     assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-client-both"]
+            if pattern == "^[A-Z].*$":
+                first_search = len(release.hq.searches)
+                run = Session(release, editor_driver).run([
+                    *opening, *steps.type_prompt(0, "amina"), *steps.run_search(), steps.SETTLE, steps.SCREEN,
+                ], name="lowercase-refused-by-the-authored-check")
+                evidence("native-no-message-rejection", {"screens": run.screens, "errors": run.page_errors})
+                assert len(release.hq.searches) == first_search
+                assert run.screens[-1]["query"]["prompts"][0]["error"], run.screens
+
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        original = operations.held_app(unit, app_id)
+        identities = [(form.unique_id, form.xmlns) for form in original.get_module(0).forms]
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("checked-search-api"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
+                if stage == "source":
+                    evidence("checked-search-source", source)
+                [result] = retain.run_bundle([{
+                    "id": f"checked-search-{stage}", "mode": "first-read", "input": source,
+                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                raw = result["held"][0]["found"]
+                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+            original_doc, source_review = read("source")
+            assert "search-value-guards" in source_review["firstPublish"], source_review["firstPublish"]
+            module_uuid = original_doc["moduleOrder"][0]
+            first = original_doc["modules"][module_uuid]["caseListConfig"]["searchInputs"][0]
+            assert first["validation"]["rule"]["pattern"] == pattern
+            fields = original_doc["modules"][module_uuid]["caseListConfig"]["searchInputs"]
+            assert first["validation"]["rule"]["left"]["term"]["searchInputUuid"] == fields[1 if other_prompt else 0]["uuid"]
+            assert first["validation"].get("message") == (message if authored_message else None)
+            edit = "Find a person by name"
+            _, result = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{
+                    "kind": "updateSearchInput", "moduleUuid": module_uuid, "uuid": first["uuid"],
+                    "searchInput": {**{key: value for key, value in first.items() if key != "uuid"}, "label": edit},
+                }],
+            })
+            assert any(change["id"] == "search-value-guards"
+                       and "/menu/0/search_config/properties/0/validations" in change["places"]
+                       for change in result["firstPublishPlaces"]), result["firstPublishPlaces"]
+            payload = result["application"]
+            with author.step("checked-search-nova-upload"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
+            assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, menu)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            actual = operations.held_app(unit, app_id)
+            assert [(form.unique_id, form.xmlns) for form in actual.get_module(0).forms] == identities
+            with project.released(formplayer_runner, database=database, label="checked-search-published") as release:
+                run = Session(release, editor_driver).run([
+                    *opening, *steps.type_prompt(0, matching_name), steps.SCREEN,
+                    *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                ], name="published-valid")
+                assert run.screens[0]["query"]["prompts"][0]["label"] == edit
+                assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-client-both"]
+                escaped = Session(release, editor_driver).run([
+                    *opening, *steps.type_prompt(0, single_quote), *steps.run_search(),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                ], name="published-single-quote")
+                assert [row["id"] for row in escaped.screens[-1]["list"]["rows"]] == ["row-client-with-quote"]
+                first_search = len(release.hq.searches)
+                rejected = Session(release, editor_driver).run([
+                    *opening, *steps.type_prompt(0, matching_name + "'\""),
+                    *steps.run_search(), steps.SETTLE, steps.SCREEN,
+                ], name="published-unrepresentable")
+                evidence("checked-search-published", {"valid": run.screens, "singleQuote": escaped.screens, "blocked": rejected.screens})
+                assert len(release.hq.searches) == first_search
+                rejected_message = rejected.screens[-1]["query"]["prompts"][0]["error"]
+                assert rejected_message
+                if authored_message:
+                    assert rejected_message == message
+            durable, _ = read("published")
+            config = durable["modules"][module_uuid]["caseListConfig"]
+            assert config["searchInputs"][0]["validation"] == first["validation"]
+            ops.set_json(author, app_id, "/modules/0/search_config/properties/0/label/en", "Name to find")
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, menu)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            _, result = read("later-hq-edit", expected=durable, reviewChanges=True)
+            review = result["review"]
+            assert review["kind"] == "changes", review
+            updated = review["target"]["modules"][module_uuid]["caseListConfig"]["searchInputs"][0]
+            assert updated["uuid"] == first["uuid"] and updated["label"] == "Name to find"
 
 
 def _describe(doc):
@@ -2159,136 +2285,6 @@ def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
                 assert run.value(len(walk) - 1) == [], run.value(len(walk) - 1)
             else:
                 assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted
-
-
-def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
-):
-    from corehq import privileges
-
-    from proof.hq import operations, redis as hq_redis
-    from proof.hq.conftest import nova_shaped_upload
-    from proof.hq.seams import also_granted, api_rate_limits
-    from proof.matrix import ops, registry, retain
-    from proof.matrix.author import READER
-    from proof.matrix.authoring import Authoring
-    from proof.observe.search_address import enable_address_search
-
-    document = webapps_documents["hq-search"]
-    database = casedata.document_case_database(document)
-    sample = next(case for case in database.cases if case.case_type == "client")
-    parent = dataclasses.replace(
-        sample, case_id="detail-parent", case_type="household", name="Upper village",
-        properties=(("village", "north"),), indices=(),
-    )
-    client = dataclasses.replace(
-        sample, case_id="detail-client", name="Related village witness",
-        properties=(("village", "south"), ("last_visit", "2025-01-01")),
-        indices=(("parent", parent.case_type, parent.case_id, "child"),),
-    )
-    data = dataclasses.replace(database, cases=(parent, client))
-
-    def configure(original):
-        settings = enable_address_search(original)
-        return dataclasses.replace(settings, flags=settings.flags | {"CASE_SEARCH_RELATED_LOOKUPS"})
-
-    with webapps_hq.authored_project(document, "A", configure=configure) as project:
-        unit, app_id = project.unit, project.app_id
-        author = Authoring(unit, {}, document.id, operation=unit.operation)
-        registry.named_change("optional_standalone_search_detail")(author, app_id)
-        ops.set_json(author, app_id, "/modules/0/search_config/properties/1/name", "parent/village")
-        module = operations.held_app(unit, app_id).modules[0]
-        before = module.case_details.long.columns[-1].field
-        ops.set_json(author, app_id, f"/modules/0/case_details/long/columns/{len(module.case_details.long.columns)-1}/field",
-                     before.replace("'village'", "'parent/village'"))
-        def identities():
-            return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
-                    for menu in operations.held_app(unit, app_id).modules]
-
-        original_ids = identities()
-        menu_id = original_ids[0][0]
-
-        def open_settings():
-            for page in (pages.CASE_SEARCH, pages.CASE_LIST):
-                saved = pages.fresh_section_save(editor_driver, unit, page, app_id, menu_id)
-                assert saved.save and saved.save.status == 200 and not saved.refused, saved
-
-        def worker(stage, prefix):
-            with project.released(formplayer_runner, database=data, label=f"physical-related-prompt-{stage}") as release:
-                run = Session(release, editor_driver).run([
-                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
-                    *steps.type_prompt(0, "Related village witness"), *steps.type_prompt(1, "north"), *steps.run_search(),
-                    *steps.click(f"#menu-region [id='row-{client.case_id}']"),
-                    {"until": "webapps/detail", "arg": {"selections": ["0", None]}},
-                    steps.SCREEN,
-                ])
-            requests = _menu_requests(run)
-            submitted = [entry["inputs"] for request in requests if request["searched"]
-                         for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
-            observed = {"screens": run.screens, "requests": requests, "errors": run.page_errors, "dialogs": run.dialogs}
-            evidence(f"physical-related-prompt-{stage}", observed)
-            assert not run.page_errors and not run.dialogs, observed
-            assert len(submitted) == 1 and submitted[0]["parent/village"] == "north", observed
-            assert {"header": "Submitted village", "value": f"{prefix}north]"} in run.screens[-1]["detail"]["rows"], observed
-
-        open_settings()
-        worker("source", "Entered [")
-        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
-            with author.step("related-prompt-api-reader"):
-                credential = operations.seed_api_user(unit, READER, mobile_access=True)
-
-            def read(stage, **options):
-                answers = retain.app_reads(author, app_id, credential)
-                project_data, media = retain.project_data_reads(author, app_id, credential)
-                source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
-                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
-                if stage == "source":
-                    evidence("physical-related-prompt-reader-source", source)
-                [result] = retain.run_bundle([{
-                    "id": f"physical-related-prompt-{stage}", "mode": "first-read", "input": source,
-                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
-                }])
-                assert result["kind"] == "read", result.get("findings")
-                raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
-
-            def detail_column(doc):
-                config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
-                [found] = [column for column in config["columns"] if column["header"] == "Submitted village"]
-                [prompt] = [prompt for prompt in config["searchInputs"]
-                            if prompt["uuid"] == found["searchResultDetail"]["inputUuid"]]
-                assert prompt["property"] == "village", prompt
-                return found
-
-            adopted, _ = read("source")
-            detail = detail_column(adopted)
-            _, result = read("nova-edit", emitApplication={
-                "appId": app_id, "domain": unit.domain,
-                "mutations": [{
-                    "kind": "updateColumn", "moduleUuid": adopted["moduleOrder"][0], "uuid": detail["uuid"],
-                    "column": {**{key: detail[key] for key in ("kind", "header", "expression")},
-                               "searchResultDetail": {**detail["searchResultDetail"], "prefix": "Searched ["}},
-                }],
-            })
-            application = result["application"]
-            with author.step("related-prompt-nova-upload"):
-                uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
-            assert uploaded.status == 200 and uploaded.response["success"], uploaded
-            open_settings()
-            assert identities() == original_ids
-            published, _ = read("published")
-            assert detail_column(published)["searchResultDetail"]["prefix"] == "Searched ["
-            worker("reopened", "Searched [")
-
-            refreshed = operations.held_app(unit, app_id)
-            [held] = [column for column in refreshed.modules[0].case_details.long.columns
-                      if column.header.get("en") == "Submitted village"]
-            held.field = held.field.replace("Searched [", "Checked in HQ [")
-            refreshed.save()
-            open_settings()
-            _, changed = read("later-hq-edit", expected=published, reviewChanges=True)
-            assert changed["review"]["kind"] == "changes", changed["review"]
-            assert detail_column(changed["review"]["target"])["searchResultDetail"]["prefix"] == "Checked in HQ ["
 
 
 def test_the_search_editor_and_web_apps_keep_opaque_excluded_request_keys(

@@ -329,9 +329,25 @@ export function searchInputUpdateMutation(
 		!Object.hasOwn(replacement, "default")
 			? current.savedDefault
 			: undefined;
+	const updated = structuredClone(replacement);
+	if (
+		source === "editor" &&
+		current.kind !== "hidden" &&
+		current.kind !== "address" &&
+		current.validation?.keepMessage === true &&
+		updated.kind !== "hidden" &&
+		updated.kind !== "address" &&
+		updated.validation?.message !== undefined
+	)
+		updated.validation.keepMessage = true;
 	const { uuid: _uuid, ...searchInput } = {
-		...structuredClone(replacement),
+		...updated,
 		...(retainedDefault !== undefined && { savedDefault: retainedDefault }),
+		...(source === "editor" &&
+			replacement.group === undefined &&
+			current.savedGroupKey !== undefined && {
+				savedGroupKey: current.savedGroupKey,
+			}),
 		uuid: current.uuid,
 	};
 	return {

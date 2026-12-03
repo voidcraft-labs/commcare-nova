@@ -2693,6 +2693,74 @@
 		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
+		"id": "case-search/address-picker-redundant-input",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address appearance beside the same legacy address input",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "redundant-address-input",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: The address appearance defines the same widget. The Case Search editor drops the duplicate input on save.",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/legacy-address-input-without-address-appearance",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A legacy address input without the address appearance",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "legacy-input-only-address-picker",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: The Case Search editor saves this legacy address input as a text field, and Web Apps loses the map.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "the Case Search editor saves the legacy address input as text, and Web Apps loses the map"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/address-picker-name-begins-with-a-digit",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address picker whose name begins with a digit",
+		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
+		"valueClass": "native-address-picker-with-a-leading-digit",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ saves and builds the field. Web Apps cannot attach the address picker because it uses the name as an unescaped CSS ID selector.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps uses the digit-led address name as a CSS selector and cannot attach the address picker"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/appearance-address-geocoder-broadcast-emitted-input-address",
 		"area": "case-search",
 		"section": "Case search",
@@ -3882,6 +3950,25 @@
 			"cell": "—",
 			"markers": []
 		},
+		"gates": []
+	},
+	{
+		"id": "case-search/validation-calls-original-context",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A Search validation that calls `current()` directly",
+		"surfaceKeys": ["schema:Assertion.test"],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android sends the answer without running the check. Formplayer refuses to evaluate this call in the Search check.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / IGNORED",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "ignored" }
+		},
+		"emission": { "cell": "the saved validation", "markers": [] },
 		"gates": []
 	},
 	{
