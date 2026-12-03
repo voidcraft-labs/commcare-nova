@@ -448,7 +448,16 @@ describe("engine → builder → executor acceptance", () => {
 			contactType: "contact",
 			index: "parent",
 			shared: false,
-			blankCaseName: true,
+			blankCaseName: "  ",
+		},
+		{
+			fixture: "",
+			episodeSlot: "case_id_new_episode_1",
+			contactSlot: "case_id_new_contact_2",
+			contactType: "contact",
+			index: "parent",
+			shared: false,
+			blankCaseName: "",
 		},
 		{
 			fixture: "-external-id-required",
@@ -477,34 +486,39 @@ describe("engine → builder → executor acceptance", () => {
 					"utf8",
 				),
 			) as LaneReadInput;
-			const sourceApplication = blankCaseName
-				? (() => {
-						if (source.source.body === undefined)
-							throw new Error("Expected the saved HQ source.");
-						const application = JSON.parse(source.source.body) as {
-							_attachments: Record<string, string>;
-						};
-						const [attachment] = Object.keys(application._attachments);
-						const xml = parseXml(application._attachments[attachment]);
-						const name = findOne(
-							(node) =>
-								node.name === "bind" &&
-								node.attribs.nodeset === "/data/patient_name",
-							xml.children,
-						);
-						if (!name) throw new Error("Expected the original HQ name bind.");
-						const lengthCheck =
-							"string-length(replace(., '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')) <= 255";
-						expect(name.attribs.constraint).toContain(lengthCheck);
-						// A builder kept the length check and added a different validation.
-						name.attribs.constraint = `${lengthCheck} and . != 'blocked'`;
-						application._attachments[attachment] = serializeXml(xml);
-						return {
-							...source,
-							source: { ...source.source, body: JSON.stringify(application) },
-						};
-					})()
-				: source;
+			const sourceApplication =
+				blankCaseName !== undefined
+					? (() => {
+							if (source.source.body === undefined)
+								throw new Error("Expected the saved HQ source.");
+							const application = JSON.parse(source.source.body) as {
+								_attachments: Record<string, string>;
+							};
+							const [attachment] = Object.keys(application._attachments);
+							const xml = parseXml(application._attachments[attachment]);
+							const name = findOne(
+								(node) =>
+									node.name === "bind" &&
+									node.attribs.nodeset === "/data/patient_name",
+								xml.children,
+							);
+							if (!name) throw new Error("Expected the original HQ name bind.");
+							const lengthCheck =
+								"string-length(replace(., '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')) <= 255";
+							expect(name.attribs.constraint).toContain(lengthCheck);
+							// A builder kept the length check and added a different validation.
+							name.attribs.constraint = `${lengthCheck} and . != 'blocked'`;
+							if (blankCaseName === "") {
+								delete name.attribs.required;
+								delete name.attribs["vellum:requiredCondition"];
+							}
+							application._attachments[attachment] = serializeXml(xml);
+							return {
+								...source,
+								source: { ...source.source, body: JSON.stringify(application) },
+							};
+						})()
+					: source;
 			const reading = await readForLane({
 				...sourceApplication,
 				claims: "counts",
@@ -610,10 +624,7 @@ describe("engine → builder → executor acceptance", () => {
 				caseCreateIds: engine.initialCreateIds(),
 				complete: true,
 			});
-			engine.setValue(
-				"/data/patient_name",
-				blankCaseName ? "  " : "New patient",
-			);
+			engine.setValue("/data/patient_name", blankCaseName ?? "New patient");
 			engine.setValue("/data/contact_name", "Family contact");
 			if (externalId) {
 				expect(question.required).toMatchObject({ kind: "neq" });
@@ -624,7 +635,8 @@ describe("engine → builder → executor acceptance", () => {
 				engine.setValue("/data/patient_name", "New patient");
 			}
 			engine.setValue("/data/episode_name", "  First Visit  ");
-			if (externalId || blankCaseName) expect(engine.validateAll()).toBe(true);
+			if (externalId || blankCaseName !== undefined)
+				expect(engine.validateAll()).toBe(true);
 			const mutation = engine.computeSubmissionMutation({
 				entryKey: ENTRY_KEY,
 			});
@@ -660,7 +672,11 @@ describe("engine → builder → executor acceptance", () => {
 					external_id: "First Visit",
 				});
 			for (const [caseId, type, name] of [
-				[patientId, "patient", blankCaseName ? "" : "New patient"],
+				[
+					patientId,
+					"patient",
+					blankCaseName === undefined ? "New patient" : "",
+				],
 				...(shared ? [] : [[episodeId, "episode", "First Visit"]]),
 				[contactId, contactType, "Family contact"],
 				[SESSION_CASE, "patient", "Unrelated patient"],

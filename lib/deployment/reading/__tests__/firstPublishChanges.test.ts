@@ -1846,6 +1846,39 @@ describe("where each change stands", () => {
 		expect(all.length).toBe(one.length * count);
 		expect(all.every(([key]) => key.length === 64)).toBe(true);
 	});
+	it("reports a case name newly pointed at a trimmed value already used for the external ID", async () => {
+		const reading = await readAs(
+			registrationDoc(),
+			onMenu((menu) => {
+				const form = menu.forms[0];
+				const actions = form.actions as Record<string, unknown>;
+				const open = actions.open_case as Record<string, unknown>;
+				open.name_update = {
+					...(open.name_update as Record<string, unknown>),
+					question_path: "/data/name",
+				};
+				open.external_id = "/data/nova_trimmed_name";
+			}),
+		);
+		const facts = factsOf(reading);
+		expect(
+			facts.generated.added.some(({ purpose }) => purpose === "trimmed"),
+		).toBe(false);
+		expect(firstPublishChangesFor(facts).ids).toContain("case-names-checked");
+		const subjects = publishChangeSubjects(facts, ["case-names-checked"]).get(
+			"case-names-checked",
+		);
+		expect([...(subjects?.values() ?? [])]).toEqual([
+			"/form/0.0/xform/data/name",
+		]);
+		const name = Object.values(facts.doc.fields).find(
+			({ id }) => id === "name",
+		);
+		expect(name).toBeDefined();
+		expect(name).not.toHaveProperty("caseNameUsesSavedValidation");
+		expect(name).not.toHaveProperty("caseNameUsesSavedRequired");
+	});
+
 	it("bounds each case writer subject and keeps unrelated actions and attachments out of its approval", async () => {
 		const facts = await PAIRS["case-names-checked"].on();
 		const read = (input: FirstPublishFacts) => [
