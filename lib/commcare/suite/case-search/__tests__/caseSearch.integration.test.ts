@@ -145,10 +145,12 @@ it.each(["remote", "inline"] as const)(
 			),
 		);
 		expect(locale.attributes).toEqual({ id: "case_search.m0.description" });
-		for (const dir of ["default", "en"]) {
-			const lines = zip.readAsText(`${dir}/app_strings.txt`).split("\n");
-			expect(lines).toContain("case_search.m0.description= ");
-		}
+		const defaults = zip.readAsText("default/app_strings.txt").split("\n");
+		const named = zip.readAsText("en/app_strings.txt").split("\n");
+		expect(defaults).toContain("case_search.m0.description= ");
+		expect(
+			named.some((line) => line.startsWith("case_search.m0.description=")),
+		).toBe(false);
 	},
 );
 
