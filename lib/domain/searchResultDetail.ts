@@ -156,9 +156,8 @@ export function searchResultCalculationCanRun(
 		!result.searchOnly ||
 		(startsWithSearch(module) &&
 			module.caseListMenuItem === undefined &&
-			column.visibleInDetail === false &&
-			column.visibleInList !== false &&
-			column.notOnList !== true)
+			(column.visibleInDetail !== false ||
+				(column.visibleInList !== false && column.notOnList !== true)))
 	);
 }
 

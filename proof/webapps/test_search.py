@@ -2218,9 +2218,15 @@ def test_hidden_choice_defaults_reach_both_search_result_views(
             assert updated["searchResultDetail"]["prefix"] == "Checked in HQ ["
 
 
-@pytest.mark.parametrize("shared_header", [False, True], ids=["search-only-list", "distinct-formulas-same-header"])
+@pytest.mark.parametrize(("shared_header", "result_only_detail"), [
+    (False, False),
+    (True, False),
+    (False, True),
+    (True, True),
+], ids=["search-only-list", "distinct-formulas-same-header", "search-only-detail",
+        "search-only-list-and-detail-same-header"])
 def test_search_result_calculation_combines_the_row_with_two_submitted_fields(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, shared_header,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, shared_header, result_only_detail,
 ):
     from corehq import privileges
 
@@ -2242,9 +2248,10 @@ def test_search_result_calculation_combines_the_row_with_two_submitted_fields(
     village = "instance('search-input:results')/input/field[@name = 'village']"
     district = "instance('search-input:results')/input/field[@name = 'district']"
     result = f"concat(./case_name, ': ', string({village}), ': ', if(count({district}) > 0, string({district}), 'any district'))"
-    detail = f"if(count(current()/../../results) > 0, {result}, concat('Local: ', ./case_name))"
+    guarded = f"if(count(current()/../../results) > 0, {result}, concat('Local: ', ./case_name))"
+    detail = result if result_only_detail else guarded
     list_formula = detail.replace("': '", "' | '", 1) if shared_header else result
-    witness = "distinct-result-formulas-same-header" if shared_header else "compound-result-formula"
+    witness = f"compound-result-formula-{shared_header}-{result_only_detail}"
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         registry.named_change("standalone_search_detail_with_multiple_choices")(author, project.app_id)
@@ -2327,6 +2334,7 @@ def test_search_result_calculation_combines_the_row_with_two_submitted_fields(
             [short] = [item for item in columns if item.get("visibleInList", True) and not item.get("notOnList")]
             assert short["uuid"] != column["uuid"]
             result_branch = column["searchResultCalculation"]
+            assert result_branch.get("searchOnly", False) is result_only_detail
             first_separator = result_branch["expression"]["parts"][1]
             assert first_separator["term"]["value"] == ": "
             first_separator["term"]["value"] = " / "
@@ -2349,7 +2357,9 @@ def test_search_result_calculation_combines_the_row_with_two_submitted_fields(
                 worker(release, "published", " / ")
             app = operations.held_app(unit, app_id)
             [in_hq] = [item for item in app.modules[0].case_details.long.columns if item.header.get("en") == "Search inputs"]
-            in_hq.field = "cond" + in_hq.field.removeprefix("if").replace(" / ", " checked ")
+            in_hq.field = in_hq.field.replace(" / ", " checked ")
+            if not result_only_detail:
+                in_hq.field = "cond" + in_hq.field.removeprefix("if")
             app.save()
             save()
             _, later = read("later-hq-edit", expected=published, reviewChanges=True)

@@ -2039,7 +2039,7 @@ function readColumn(
 		const result = readSearchResultFormula(field.text, {
 			roster: "results",
 			inputInstance: options.calculatedSearchInputInstance,
-			searchOnly: screen === "short",
+			searchOnly: options.standaloneResultDetailText || screen === "short",
 		});
 		if (result) {
 			const mapped =
