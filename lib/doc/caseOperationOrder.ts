@@ -10,6 +10,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	fixedRetypeGuardType,
 	orderedCaseOperations,
+	preservesAuthoredCreateType,
 	skippedRetypeGuardType,
 	targetsCaseIdWithoutTypeAssertion,
 } from "@/lib/domain";
@@ -523,7 +524,9 @@ function keyedCreateOrderMatters(
 		operation.caseType !== create.caseType ||
 		operation.rename !== undefined ||
 		operation.owner !== undefined ||
-		operation.retype !== undefined ||
+		((operation.retype !== undefined ||
+			operation.retypeExpression !== undefined) &&
+			!preservesAuthoredCreateType(operation, create)) ||
 		operation.closeAfter ||
 		(operation.links?.length ?? 0) > 0 ||
 		writes.length === 0 ||
