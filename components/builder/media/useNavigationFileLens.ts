@@ -19,6 +19,7 @@ export function useNavigationFileLens<T extends IconRef>(
 		carrier === undefined
 			? undefined
 			: navigationMediaOverride(carrier, role, language);
+	const projected = navigationFilesInLanguage(carrier ?? {}, language, app);
 	return {
 		language,
 		reading: (role: "icon" | "audioLabel") => {
@@ -38,6 +39,10 @@ export function useNavigationFileLens<T extends IconRef>(
 					: role === "icon"
 						? "Use shared icon"
 						: "Use shared spoken label",
-		...navigationFilesInLanguage(carrier ?? {}, language, app),
+		emptyAudioReading:
+			projected.silentAudio === undefined
+				? undefined
+				: "The saved audio can’t play on Android. You can attach a recording.",
+		...projected,
 	};
 }

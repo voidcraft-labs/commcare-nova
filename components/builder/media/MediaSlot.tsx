@@ -339,6 +339,7 @@ function MediaSlotAtAddress({
 
 interface SingleAssetSlotBase {
 	reading?: string;
+	emptyReading?: string;
 	removalLabel?: string | null;
 	kind: MediaKind;
 	/** Stable identity of this carrier slot: see `MediaSlotProps.slotKey`.
@@ -453,8 +454,10 @@ function SingleAssetAtAddress(props: SingleAssetSlotProps) {
 					}}
 				/>
 			)}
-			{value && props.reading && (
-				<span className="text-xs text-nova-text-muted">{props.reading}</span>
+			{(value ? props.reading : props.emptyReading) && (
+				<span className="text-xs text-nova-text-muted">
+					{value ? props.reading : props.emptyReading}
+				</span>
 			)}
 			{staged && (
 				<StagedUploadChip
