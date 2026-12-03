@@ -1049,7 +1049,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
         [{"key": "", "value": "'unnamed'"}, {"key": "mode", "value": "'named'"}],
         {"": "'unnamed'", "mode": "'named'"},
     ),
-], ids=["duplicate-extra", "leading-control", "duplicate-control", "empty-key"])
+], ids=["active-legacy-text", "duplicate-extra", "leading-control", "duplicate-control", "empty-key"])
 def test_case_list_lookup_keeps_physical_rows_and_uses_the_last_value_by_key(
     hq, editor_driver, extras, expected,
 ):
