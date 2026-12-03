@@ -63,6 +63,7 @@ import {
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CaseTarget,
+	caseIdScopeWithOrigin,
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
 	caseWriteValueField,
@@ -76,7 +77,6 @@ import {
 	operationTarget,
 	orderedCaseOperations,
 	organizationLevelsOf,
-	sharedCaseIdOriginPrefix,
 	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
@@ -1465,18 +1465,17 @@ export function buildCaseOperations(
 			const idValue =
 				target.kind === "new" && target.idFrom !== undefined
 					? authoredCaseIdCalculation(
-							{
-								appId: doc.appId,
-								formUuid,
-								operationUuid: operation.uuid,
-								caseType,
-								retainedPrefix: sharedCaseIdOriginPrefix(
-									operation.placement?.kind === "save-to-case"
-										? operation.placement.keyedCaseOrigin
-										: undefined,
+							caseIdScopeWithOrigin(
+								{
+									appId: doc.appId,
+									formUuid,
+									operationUuid: operation.uuid,
 									caseType,
-								),
-							},
+								},
+								operation.placement?.kind === "save-to-case"
+									? operation.placement.keyedCaseOrigin
+									: undefined,
+							),
 							boundFieldPath(fields, target.idFrom, repeat, caseIdPath),
 							keyedCaseIdPrefixes?.get(operation.uuid),
 						)

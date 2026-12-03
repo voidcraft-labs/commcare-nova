@@ -46,7 +46,7 @@ import type { BlueprintDoc } from "@/lib/domain";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import {
 	authoredCaseIdPrefix,
-	sharedCaseIdOriginPrefix,
+	caseIdScopeWithOrigin,
 } from "@/lib/domain/caseOperationIdentity";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
 import { columnFieldText, projectSearchOf } from "@/lib/domain/modules";
@@ -276,18 +276,19 @@ function derivedPrefix(
 	const placement = doc.forms?.[create.formUuid]?.caseOperations?.find(
 		(operation) => operation.uuid === create.operationUuid,
 	)?.placement;
-	return authoredCaseIdPrefix({
-		appId: doc.appId,
-		formUuid: create.formUuid,
-		operationUuid: create.operationUuid,
-		caseType: create.caseType,
-		retainedPrefix: sharedCaseIdOriginPrefix(
+	return authoredCaseIdPrefix(
+		caseIdScopeWithOrigin(
+			{
+				appId: doc.appId,
+				formUuid: create.formUuid,
+				operationUuid: create.operationUuid,
+				caseType: create.caseType,
+			},
 			placement?.kind === "save-to-case"
 				? placement.keyedCaseOrigin
 				: undefined,
-			create.caseType,
 		),
-	});
+	);
 }
 
 /**
