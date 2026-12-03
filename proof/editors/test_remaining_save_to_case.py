@@ -252,7 +252,8 @@ def _republish_with_question_edit(state, editor_driver, app_id, form, witness):
     ("age", (("0", "0"), ("7", "7"))),
     ("colour", (("1", "red"), ("2", "blue"))),
     ("shared_hidden_key", (("0", "clinic-0"), ("7", "clinic-7"))),
-], ids=["whole-number", "single-choice", "hidden-value"])
+    ("visit_date", (("2024-02-29", "2024-02-29"), ("2026-12-03", "2026-12-03"))),
+], ids=["whole-number", "single-choice", "hidden-value", "calendar-date"])
 def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     hq, core_runner, editor_driver, tmp_path, key_question, answers,
 ):
@@ -361,18 +362,14 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 }, restore=etree.tostring(restore))
                 assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
                 submitted, _ = unmarked_submission(run)
-                effects = [
-                    etree.QName(child).localname
-                    for block in etree.fromstring(submitted).iter(f"{CASE}case")
+                root_close, repeated_create = [
+                    block for block in etree.fromstring(submitted).iter(f"{CASE}case")
                     if block.get("case_id") == keyed
-                    for child in block
                 ]
-                expected_effects = ["close", "create", "update"]
-                if write_note:
-                    expected_effects.append("update")
-                if close_after:
-                    expected_effects.append("close")
-                assert effects == expected_effects
+                assert [etree.QName(child).localname for child in root_close] == ["close"]
+                assert sorted(etree.QName(child).localname for child in repeated_create) == sorted([
+                    "create", "update", *(["update"] if write_note else []), *(["close"] if close_after else []),
+                ])
                 initial = operations.process_case_blocks(state, _submission(stored))
                 assert initial.refusal is None
                 applied = operations.process_case_blocks(

@@ -460,8 +460,10 @@ describe("both readings of one app", () => {
 			source: _nowSource,
 			modules: _nowModules,
 			media: _nowMedia,
+			knownKeyedCaseMembership,
 			...nowShared
 		} = now;
+		expect(knownKeyedCaseMembership).toEqual(new Map());
 		expect(Object.keys(nowShared).sort()).toEqual(
 			Object.keys(baseShared).sort(),
 		);

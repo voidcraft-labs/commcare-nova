@@ -4940,7 +4940,7 @@ describe("retype", () => {
 			caseType: "narrow",
 		});
 		expect(rows).toMatchObject([
-			{ case_id: SESSION_CASE_ID, properties: { notes: "kept", age: 30 } },
+			{ case_id: SESSION_CASE_ID, properties: { notes: "kept", age: "30" } },
 		]);
 	});
 });

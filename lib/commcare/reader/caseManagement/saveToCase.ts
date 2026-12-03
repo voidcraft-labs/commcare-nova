@@ -3561,7 +3561,8 @@ export function readSaveToCaseBlocks(
 		};
 		const rawName = raw("case/create/case_name");
 		const rawOwner = raw("case/create/owner_id");
-		const noTextGuard = !guardKinds.includes("text");
+		const noTextGuard =
+			read.action === "create" && !guardKinds.includes("text");
 		if (rawName || rawOwner || noTextGuard)
 			candidate.read = {
 				...read,
