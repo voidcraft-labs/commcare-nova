@@ -63,6 +63,12 @@ import { derivedFormXmlns, derivedUniqueId } from "@/lib/commcare/wireIdentity";
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
+import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
+import {
+	findDataElement,
+	findModelElement,
+	parseXForm,
+} from "@/lib/commcare/xform/domSplice";
 import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
 import {
 	hydratePersistedBlueprint,
@@ -7135,10 +7141,11 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				});
 			});
 		const listed = await review(edited);
-		expect(listed).toMatchObject({ kind: "nothing", reason: "reads-the-same" });
-		if (listed.kind !== "nothing" || listed.reviewDigest === null)
+		expect(listed.kind).toBe("changes");
+		if (listed.kind !== "changes" || listed.reviewDigest === null)
 			throw new Error("The review gave no digest to send.");
 		expect(listed.hqChanges).toEqual([
+			"The form “Register” in the menu “Patients”: what it saves to cases",
 			expect.stringMatching(
 				/^In CommCare HQ, “Register” now files the cases it makes from an answer under a new case id\. /,
 			),
@@ -7166,7 +7173,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		expect(again.kind).toBe("changed");
 		expect(await heldPrefixes()).toEqual([EMITTED_KEYED_PREFIX]);
 
-		expect((await bringIn(edited)).kind).toBe("recorded");
+		expect((await bringIn(edited)).kind).toBe("brought-in");
 		expect(await heldPrefixes()).toEqual([EDITED]);
 		expect(await review(edited, false)).toMatchObject({
 			kind: "nothing",
@@ -7183,6 +7190,84 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			.join("\n");
 		expect(forms).toContain(EDITED);
 		expect(forms).not.toContain(EMITTED_KEYED_PREFIX);
+	});
+
+	it("retains the Preview key when HQ renames its keyed case block", async () => {
+		const source = keyedCreateApp();
+		const appId = await broughtIn(source, servedKeyedApp(2));
+		const keyedPlacement = (doc: BlueprintDoc) => {
+			for (const form of Object.values(doc.forms)) {
+				for (const operation of form.caseOperations ?? []) {
+					if (
+						operation.action === "create" &&
+						operation.target.kind === "new" &&
+						operation.target.idFrom !== undefined &&
+						operation.placement?.kind === "save-to-case"
+					)
+						return { form, operation, placement: operation.placement };
+				}
+			}
+			throw new Error("A retained keyed create is required.");
+		};
+		const before = keyedPlacement(await headDocOf(appId));
+		const tag = before.placement.path.at(-1);
+		if (tag === undefined) throw new Error("The keyed block has no name.");
+		const renamed = "renamed_sample";
+		let changedBlock = false;
+		const renamedForm = servedHqApp(source, 3, (xml) => {
+			const saved = xml
+				.replaceAll(`nova_keyed_${tag}`, `nova_keyed_${renamed}`)
+				.replaceAll(`nova_guard_${tag}_text`, `nova_guard_${renamed}_text`)
+				.replaceAll(`<${tag}>`, `<${renamed}>`)
+				.replaceAll(`<${tag} `, `<${renamed} `)
+				.replaceAll(`<${tag}/>`, `<${renamed}/>`)
+				.replaceAll(`</${tag}>`, `</${renamed}>`)
+				.replaceAll(`/${tag}/case`, `/${renamed}/case`);
+			changedBlock ||= saved !== xml;
+			return saved;
+		});
+		expect(changedBlock).toBe(true);
+		const edited = {
+			...renamedForm,
+			source: changedAnswer(renamedForm.source, (body) => {
+				const [menu] = body.modules as {
+					forms: {
+						unique_id: string;
+						case_references_data: { save: unknown };
+					}[];
+				}[];
+				const [form] = menu.forms;
+				const attachments = body._attachments as Record<string, string>;
+				const renamedXml = parseXForm(attachments[`${form.unique_id}.xml`]);
+				const data = findDataElement(renamedXml);
+				const model = findModelElement(renamedXml);
+				if (!data || !model) throw new Error("The renamed form needs a model.");
+				form.case_references_data.save = caseSaveReferencesOf(model, data);
+				return body;
+			}),
+		};
+
+		const { outcome } = await reviewAndBringIn(appId, source, edited);
+		expect(outcome.kind).toBe("brought-in");
+		const after = keyedPlacement(await headDocOf(appId));
+		expect(after.placement.path.at(-1)).toBe(renamed);
+		expect(after.operation.uuid).not.toBe(before.operation.uuid);
+		expect(after.placement.keyedCaseOrigin).toMatchObject({
+			prefix: EMITTED_KEYED_PREFIX,
+			legacyAnchor: {
+				caseType: before.operation.caseType,
+				formUuid: before.form.uuid,
+				operationUuid: before.operation.uuid,
+			},
+		});
+		expect(
+			(await readTargetIdentity(scope(appId), KEY_TARGET)).keyedCaseIds,
+		).toEqual([
+			expect.objectContaining({
+				prefix: EMITTED_KEYED_PREFIX,
+				operationUuid: after.operation.uuid,
+			}),
+		]);
 	});
 
 	/* A person typed `case_name` for the patients' name column in CommCare HQ's
