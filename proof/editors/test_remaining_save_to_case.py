@@ -628,3 +628,164 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
         worker("nova-reopened")
         if write_after_repeat:
             worker("nova-reopened-zero", row_count=0)
+
+
+@pytest.mark.parametrize("guard_shape", ["stored-guard-fallback", "vellum-drops-case-relevance", "same-form-key"])
+def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, tmp_path, guard_shape):
+    from dataclasses import replace
+
+    from corehq import privileges
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.bases.new_app import BASE as CASE_LIST
+    from proof.matrix.variants.questions import MENU_CASE, _block
+
+    omit_inactive = guard_shape == "vellum-drops-case-relevance"
+    same_form_key = guard_shape == "same-form-key"
+    configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
+    with hq_check(configuration) as (state, record):
+        author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
+        app_id = CASE_LIST.build(author)
+
+        def source(name):
+            form = XFormBuilder(name)
+            form.new_question("decision", "Change the type again?", "string")
+            if same_form_key:
+                form.new_question("seed_key", "Record key", "string")
+            return form.tostring(xml_declaration=True).decode("utf-8")
+
+        ops.upload_form_source(author, app_id, 0, 1, source, "guarded-type-change")
+
+        def add_case_changes(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance']/*")
+            xf = etree.QName(model).namespace
+            model.insert(1, etree.Element(f"{{{xf}}}instance", id="commcaresession", src="jr://instance/session"))
+            decision = "/data/decision = 'yes'"
+            guard = "nova_guard_try_again_retype"
+            target = "current()/../../../try_again/case/@case_id"
+            guard_type = "'visit'" if omit_inactive else f"if({decision}, 'visit', 'case')"
+            first = ("first_change", "case", "<update><case_type/></update>", MENU_CASE,
+                     [("update/case_type", "calculate=\"'visit'\"")])
+            update_target = MENU_CASE
+            if same_form_key:
+                key = "/data/seed_key"
+                key_prefix = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:"
+                identifier = (f"if(string-length({key}) &gt; 0 and string-length({key}) &lt;= 205, "
+                              f"concat('{key_prefix}', {key}), '')")
+                first = ("first_change", "case", "<create><case_type/><case_name/><owner_id/></create>", identifier, [
+                    ("create/case_type", "calculate=\"'case'\""),
+                    ("create/case_name", "calculate=\"'New record'\""),
+                    ("create/owner_id", 'calculate="/data/meta/userID"'),
+                ])
+                update_target = "current()/../../../first_change/case/@case_id"
+            for name, case_type, inner, identifier, writes in [
+                first,
+                ("try_again", "case", "<update><case_type/><source_note/></update>", update_target,
+                 [("update/case_type", f"calculate=\"'visit'\" relevant=\"{decision}\""),
+                  ("update/source_note", "calculate=\"'Kept sibling'\"")]),
+                (guard, "visit", "<update><case_type/></update>",
+                 f"if(not(starts-with({target}, 'nova-case-v1:')) or not({decision}), {target}, '')",
+                 [("update/case_type", f'calculate="{guard_type}"')]),
+            ]:
+                content, binds = _block(name, case_type, inner, identifier, writes, group="/data")
+                data.extend(etree.fromstring(f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'.encode())[:])
+                model.extend(etree.fromstring(f'<nodes xmlns="{xf}">{binds}</nodes>'.encode())[:])
+            if omit_inactive:
+                etree.SubElement(model, f"{{{xf}}}bind", nodeset=f"/data/{guard}/case", relevant=decision)
+
+        ops.set_form_source(author, app_id, 0, 1, add_case_changes, what="guard a second change of the selected case type")
+        form = operations.held_app(state, app_id).get_module(0).get_form(1)
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors
+        if omit_inactive:
+            xml = etree.fromstring(saved.stored_source.encode())
+            guard_parent = xml.xpath("//*[local-name()='bind' and @nodeset='/data/nova_guard_try_again_retype/case']")
+            assert not any(bind.get("relevant") for bind in guard_parent)
+        form_id, xmlns = form.unique_id, form.xmlns
+
+        def worker(stage):
+            form = operations.held_app(state, app_id).get_form(form_id)
+            assert form.unique_id == form_id and form.xmlns == xmlns
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                cases = [
+                    ("nova-case-v1:synthetic-keyed:seed", "no"),
+                    ("native-unkeyed-visit", "yes"),
+                    ("nova-case-v1:synthetic-keyed:seed", "yes"),
+                ]
+                if same_form_key:
+                    cases = [("native-selected-anchor", decision) for decision in ("no", "yes")]
+                for selected_id, decision in cases:
+                    seed = _case(selected_id, _create("case", "Earlier name").replace("u-1", "test_uuid"))
+                    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                    restore.append(etree.fromstring(seed.encode()))
+                    case_id = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:one" if same_form_key else selected_id
+                    answers = {"/data/decision": decision}
+                    if same_form_key:
+                        answers["/data/seed_key"] = "one"
+                    run = _survey_run(core_runner, application["app"], form, answers, restore=etree.tostring(restore))
+                    keyed = case_id.startswith("nova-case-v1:")
+                    identity = "keyed" if keyed else "unkeyed"
+                    write_evidence(f"guard-{stage}-{guard_shape}-{identity}-{decision}", run)
+                    if decision == "yes" and keyed:
+                        assert run["end"] == "submission-refused", run
+                        continue
+                    assert run["end"] == "submitted", run
+                    submission, _ = unmarked_submission(run)
+                    before = operations.process_case_blocks(state, _submission(seed))
+                    assert before.refusal is None
+                    after = operations.process_case_blocks(state, submission, cases=[before.touched[selected_id].case])
+                    assert after.refusal is None
+                    observed = after.touched[case_id].case
+                    expected_type = "visit" if omit_inactive or decision == "yes" else "case"
+                    assert observed.type == expected_type
+                    assert observed.case_json["source_note"] == "Kept sibling"
+                    device = etree.fromstring(form_step(run)["caseDb"].encode())
+                    [row] = device.xpath("case[@case_id=$case_id]", case_id=case_id)
+                    assert row.get("case_type") == expected_type
+
+        worker("source")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "guard-journey@example.invalid", edit_locations=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project, media = retain.project_data_reads(author, app_id, credential)
+        reading = retain.reading_input(answers, project, media, CASE_LIST, claims="full")
+        write_evidence(f"guarded-retype-{guard_shape}-reader-source", reading)
+        [held] = retain.run_bundle([{"id": "guarded-retype-fallback", "mode": "first-read", "input": reading,
+                                   "holds": [{"key": "app", "pointer": "", "value": None}]}])
+        assert held["kind"] == "read", held.get("findings")
+        doc = held["held"][0]["found"]
+        [guarded] = [effect for form in doc["forms"].values() for effect in form.get("caseOperations", ())
+                     if effect["id"] == "try_again"]
+        if same_form_key:
+            assert guarded["target"]["kind"] == "op"
+            assert "noRetypeKeyGuard" not in guarded["placement"]
+        else:
+            assert guarded["placement"]["keepRetypeKeyGuard"] is True
+        if omit_inactive:
+            assert guarded["placement"]["fixedRetypeGuardType"] == "visit"
+        elif not same_form_key:
+            assert guarded["placement"]["skippedRetypeGuardType"] == "case"
+        [question] = [field for field in doc["fields"].values() if field["id"] == "decision"]
+        edited = "Apply the second change?"
+        [publication] = retain.run_bundle([{"id": "guarded-retype-fallback-edit", "mode": "first-read", "input": reading,
+            "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                "kind": "updateField", "uuid": question["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edited}]}},
+            }]}}])
+        application = publication["application"]
+        result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
+        assert reopened.loaded and reopened.saved and not reopened.page_errors
+        assert edited in reopened.stored_source
+        worker("reopened")

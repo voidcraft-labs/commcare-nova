@@ -92,6 +92,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
+import { fixedRetypeGuardType } from "@/lib/domain/forms";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { caseTypeHopMap } from "../caseTypeDepths";
 import { w } from "../xpath/wire/builders";
@@ -2012,23 +2013,31 @@ export function buildCaseOperations(
 				computedGuardTypePath === undefined
 					? w.str(guardType)
 					: originalContextWirePath(guardTypePath, computedGuardTypePath);
+			const fixedGuardType = fixedRetypeGuardType(operation);
 			const typeInGuard =
-				operation.retypeCondition === undefined
-					? changedType
-					: w.call("if", [
-							emitExpression(
-								operation.retypeCondition,
-								guardTypePath,
-								ownSlot("case_operation_retype_condition"),
-							),
-							changedType,
-							create
-								? originalContextWirePath(
-										guardTypePath,
-										casePath.child("create").child("case_type"),
-									)
-								: w.str(caseType),
-						]);
+				fixedGuardType !== undefined
+					? w.str(fixedGuardType)
+					: operation.retypeCondition === undefined
+						? changedType
+						: w.call("if", [
+								emitExpression(
+									operation.retypeCondition,
+									guardTypePath,
+									ownSlot("case_operation_retype_condition"),
+								),
+								changedType,
+								create
+									? originalContextWirePath(
+											guardTypePath,
+											casePath.child("create").child("case_type"),
+										)
+									: w.str(
+											operation.placement?.kind === "save-to-case"
+												? (operation.placement.skippedRetypeGuardType ??
+														caseType)
+												: caseType,
+										),
+							]);
 			let check: WireExpr;
 			if (kind === "type") {
 				check = w.and(...typeTests);

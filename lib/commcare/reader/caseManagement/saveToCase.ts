@@ -879,6 +879,9 @@ export interface ProposedBlock {
 	readonly rawRename?: true;
 	readonly noRenameGuard?: true;
 	readonly noRetypeKeyGuard?: true;
+	readonly keepRetypeKeyGuard?: true;
+	readonly skippedRetypeGuardType?: string;
+	readonly fixedRetypeGuardType?: string;
 	readonly retypeIndex?: number;
 	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
 	readonly block: ReadSaveToCaseBlock;
@@ -2870,12 +2873,11 @@ function refusedGuardOwner(
 	return undefined;
 }
 
-/** The kinds of the guards that stand beside `block` under its operation's
- *  name (`guardOf`'s names), in `GUARD_KINDS` order. */
-function guardKindsBeside(
+function guardBeside(
 	block: ReadSaveToCaseBlock,
 	guards: readonly ReadSaveToCaseBlock[],
-): GuardKind[] {
+	kind: GuardKind,
+): ReadSaveToCaseBlock | undefined {
 	const path = block.path;
 	const name = path.at(-1) as string;
 	const parent = path.slice(0, -1).join("/");
@@ -2884,26 +2886,52 @@ function guardKindsBeside(
 		isAllocatedName(path.at(-2) as string, generatedBaseName("keyed", name))
 			? path.slice(0, -2).join("/")
 			: undefined;
-	return GUARD_KINDS.filter((kind) =>
-		guards.some((guard) => {
-			if (
-				!isAllocatedName(
-					guard.path.at(-1) as string,
-					generatedBaseName("guard", name, kind),
-				)
+	return guards.find((guard) => {
+		if (
+			!isAllocatedName(
+				guard.path.at(-1) as string,
+				generatedBaseName("guard", name, kind),
 			)
-				return false;
-			const heldParent = guard.path.slice(0, -1).join("/");
-			if (heldParent === parent || heldParent === keyedParent) return true;
-			const wrapper = guard.path.at(-2);
-			const outer = guard.path.slice(0, -2).join("/");
-			return (
-				wrapper !== undefined &&
-				isAllocatedName(wrapper, generatedBaseName("condition", name)) &&
-				(outer === parent || outer === keyedParent)
-			);
-		}),
+		)
+			return false;
+		const heldParent = guard.path.slice(0, -1).join("/");
+		if (heldParent === parent || heldParent === keyedParent) return true;
+		const wrapper = guard.path.at(-2);
+		const outer = guard.path.slice(0, -2).join("/");
+		return (
+			wrapper !== undefined &&
+			isAllocatedName(wrapper, generatedBaseName("condition", name)) &&
+			(outer === parent || outer === keyedParent)
+		);
+	});
+}
+
+function guardKindsBeside(
+	block: ReadSaveToCaseBlock,
+	guards: readonly ReadSaveToCaseBlock[],
+): GuardKind[] {
+	return GUARD_KINDS.filter(
+		(kind) => guardBeside(block, guards, kind) !== undefined,
 	);
+}
+
+function heldRetypeGuardType(
+	xform: ReadXForm,
+	guard: ReadSaveToCaseBlock,
+): { kind: "fixed" | "skipped"; caseType: string } | undefined {
+	const bind = bindsUnder(xform, guard.path).get("case/update/case_type");
+	const tree = parse(bind?.attribs.calculate);
+	const type =
+		tree?.kind === "call" && tree.name === "if" && tree.args.length === 3
+			? tree.args[2]
+			: tree;
+	if (
+		type?.kind !== "string" ||
+		caseOperationCaseTypeNameProblem(type.value) !== undefined ||
+		RESERVED_CASE_OPERATION_TYPES.has(type.value)
+	)
+		return undefined;
+	return { kind: tree === type ? "fixed" : "skipped", caseType: type.value };
 }
 
 function sameKinds(a: readonly GuardKind[], b: readonly GuardKind[]): boolean {
@@ -3132,18 +3160,32 @@ function caseTypesAfterChanges(
 ): readonly string[] {
 	let actual = initial;
 	for (const change of changes) {
-		const result =
+		const active =
 			change.retypeExpression !== undefined
 				? namedCaseTypesOf(change.retypeExpression.text)
 				: change.retype === undefined
 					? undefined
 					: [change.retype];
-		if (
-			result === undefined ||
-			isCall(change.condition?.text, "false") ||
-			isCall(change.retypeCondition?.text, "false")
-		)
+		const typeCondition = change.retypeCondition?.text;
+		const alwaysChanges =
+			typeCondition === undefined || isCall(typeCondition, "true");
+		const fallback =
+			change.fixedRetypeGuardType ??
+			(alwaysChanges ? undefined : change.skippedRetypeGuardType);
+		if (active === undefined || isCall(change.condition?.text, "false"))
 			continue;
+		const mainSkipped = isCall(typeCondition, "false");
+		if (mainSkipped && fallback === undefined) continue;
+		const result =
+			change.fixedRetypeGuardType !== undefined
+				? [change.fixedRetypeGuardType]
+				: fallback === undefined
+					? active
+					: mainSkipped
+						? [fallback]
+						: active.length > 0
+							? [...new Set([...active, fallback])]
+							: [];
 		// This pass precedes field identity minting. The draft repeat node
 		// already identifies the same iteration without conflating it with root.
 		const inScope =
@@ -3153,8 +3195,7 @@ function caseTypesAfterChanges(
 			(change.kind === "create" ||
 				change.condition === undefined ||
 				isCall(change.condition.text, "true")) &&
-			(change.retypeCondition === undefined ||
-				isCall(change.retypeCondition.text, "true"));
+			(alwaysChanges || fallback !== undefined);
 		actual = alwaysRetypes
 			? result
 			: actual.length > 0 && result.length > 0
@@ -3223,7 +3264,16 @@ export function readSaveToCaseBlocks(
 		questionPlace(form.place as Extract<HqPlace, { kind: "form" }>, block.path);
 	const earlierCreates = new Map<string, true>();
 	const proposed: { read: NonNullable<BlockRead["proposal"]> }[] = [];
-	const guards: ReadSaveToCaseBlock[] = [];
+	const guards = xform.saveToCaseBlocks.filter((block) => {
+		const role = xform.roles.get(
+			xform.nodes.get(block.path.join("/")) as DataNode,
+		);
+		return (
+			block.refusal === undefined &&
+			role?.kind === "case-region" &&
+			role.container === "guard"
+		);
+	});
 	// A block's name is its operation's id, which no two changes of a form
 	// share (the gate's `CASE_OPERATION_DUPLICATE_ID`): no document prints two
 	// blocks of one name, so a later block of an earlier one's name, in another
@@ -3249,10 +3299,7 @@ export function readSaveToCaseBlocks(
 			xform.nodes.get(block.path.join("/")) as DataNode,
 		);
 		const place = placeOf(block);
-		if (role?.kind === "case-region" && role.container === "guard") {
-			guards.push(block);
-			continue;
-		}
+		if (role?.kind === "case-region" && role.container === "guard") continue;
 		const name = block.path[block.path.length - 1] as string;
 		if (names.has(name)) {
 			reading.failed.push({
@@ -3288,7 +3335,29 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
-		const proposal = read.proposal;
+		let proposal = read.proposal;
+		if (proposal.kind === "update" && proposal.retypeCondition !== undefined) {
+			const { block: heldBlock } = proposal;
+			const types = GUARD_KINDS.flatMap((kind) => {
+				const guard = guardBeside(heldBlock, guards, kind);
+				const type = guard && heldRetypeGuardType(xform, guard);
+				return type === undefined ? [] : [type];
+			});
+			const [firstType] = types;
+			if (
+				firstType !== undefined &&
+				types.every(
+					(type) =>
+						type.kind === firstType.kind &&
+						type.caseType === firstType.caseType,
+				)
+			) {
+				proposal =
+					firstType.kind === "fixed"
+						? { ...proposal, fixedRetypeGuardType: firstType.caseType }
+						: { ...proposal, skippedRetypeGuardType: firstType.caseType };
+			}
+		}
 		if (proposal.kind === "create")
 			earlierCreates.set(
 				`/${root}/${[...block.path, "case", "@case_id"].join("/")}`,
@@ -3342,11 +3411,15 @@ export function readSaveToCaseBlocks(
 	for (const candidate of proposed) {
 		let { read } = candidate;
 		const guardKinds = guardKindsBeside(read.block, guards);
-		if (
-			(read.retypeExpression !== undefined || read.retype !== undefined) &&
-			!guardKinds.includes("retype")
-		) {
-			read = { ...read, noRetypeKeyGuard: true };
+		if (read.retypeExpression !== undefined || read.retype !== undefined) {
+			if (!guardKinds.includes("retype"))
+				read = { ...read, noRetypeKeyGuard: true };
+			else if (read.retype !== undefined && read.retype === read.caseType)
+				read = { ...read, keepRetypeKeyGuard: true };
+			if (read.skippedRetypeGuardType === read.caseType) {
+				const { skippedRetypeGuardType: _derived, ...rest } = read;
+				read = rest;
+			}
 			candidate.read = read;
 		}
 		const binds = bindsUnder(xform, read.block.path);
@@ -4670,6 +4743,13 @@ function operationOf(
 		...(one.noRenameGuard && { noRenameGuard: true as const }),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
+		}),
+		...(one.keepRetypeKeyGuard && { keepRetypeKeyGuard: true as const }),
+		...(one.fixedRetypeGuardType !== undefined && {
+			fixedRetypeGuardType: one.fixedRetypeGuardType,
+		}),
+		...(one.skippedRetypeGuardType !== undefined && {
+			skippedRetypeGuardType: one.skippedRetypeGuardType,
 		}),
 		...(one.retypeIndex !== undefined && { retypeIndex: one.retypeIndex }),
 		...(one.createScalars !== undefined && {
