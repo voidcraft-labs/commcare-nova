@@ -827,6 +827,15 @@ each repeat iteration. Multiple-selection submissions run form-level operations
 once, then session-targeted operations per selected case; choosing only one row
 does not change that mode. Both evaluate expressions before applying effects.
 
+A signed opening can carry a sealed selection across a linked form. Its
+authorization holds the source menu, case order, worker, Project and app.
+The destination applies its own selection limit when the opening is verified.
+A form's activity notice uses the same verified selection and contributes
+one activity event for the submission. A separate form evaluation that takes
+case IDs directly retains its input bound. The submission transaction checks
+current access before writing any selected case. An error on the last write
+rolls back the whole batch.
+
 Pre-effect ordering does not establish current-at-submit reads. Preview operation
 record expressions use the current submission transaction while form-answer
 bindings retain the submitted entry's values. Native expressions can retain an
@@ -1025,6 +1034,12 @@ share HQ-authored sources, the multipart updates sent to their original app, and
 source returned after a later HQ editor save. Each exercises the copied values
 `007` and `blue`, a newly answered `21`, and a calculated fallback of `12`. The HQ
 proof observes each submitted transaction, the retyped case and its unchanged neighbors.
+
+A case type change also keeps existing Date-property text in its submitted
+spelling. A false write condition leaves that text on the case. A relevant
+new Date answer replaces it using the form's ordinary Date validation. An
+optional Date question can submit a present empty leaf. Postgres and
+pinned Formplayer submissions cover these outcomes and keep nearby records intact.
 
 ### Case identity storage
 
@@ -1709,22 +1724,65 @@ have no effect on the result the worker already opened.
 
 #### Search headings
 
-A Search heading has a UUID and its own translation unit. Each field belongs
-to one heading when the screen is grouped. Reordering or removing a heading
-changes the field sequence with it in one mutation batch. The heading never
-becomes a Search request parameter.
+A Search heading has a UUID and its own translation unit. In a grouped
+screen, a field can use a heading or keep an imported assignment whose
+heading is absent. Changing the order of headings and their fields is one
+mutation batch. Adding an empty heading leaves the field sequence intact.
+The heading never becomes a Search request parameter.
 
 CommCare HQ's Case List editor derives a group key from the heading's physical
-row position. Nova emits the same keys and restores a populated heading by
-its member field identity when HQ reorders the screen. Generated wording
-follows that heading when several saved keys move at the same time. A dormant
+row position. It also reassigns fields by position when the list of rows
+changes. Nova allocates generated group keys around active field names and
+matches populated headings by their first physical field. This keeps the
+heading's identity when HQ renumbers groups or reassigns members after
+adding another field. Generated wording follows that heading when several
+saved keys move at the same time. A dormant
 translation at the new key cannot replace the heading's live wording.
 Imported heading labels distinguish a missing translation from a saved blank.
 A named locale reads the label in the app's language order. The installation's
 default locale uses the profile's language order. Nova preserves the source
 label map when it publishes and follows the same fallback in Preview. Web
-Apps renders collapsible headings and keeps their answers when collapsed.
-Android renders the fields in the same order.
+Apps renders named groups as collapsible headings and keeps their answers when
+collapsed. A blank heading keeps the fields visible without a collapse control.
+An imported heading sharing a label key with a field keeps that link by the
+field's identity. HQ takes the ordinary label from the later physical row and
+uses the same generated wording for both controls. The HQ editor applies
+the winning label and hint to both rows on save. If a retained source
+holds distinct copy before that save, its two authored labels
+remain available to their respective editors. Android renders the fields in
+the same order.
+
+An imported heading can sit apart from the fields that name it. The
+document stores its position relative to a field and keeps the assignment
+separately. Web Apps opens each consecutive run of fields under their
+assigned heading. A wording edit leaves the physical rows where HQ saved
+them. Every row keeps its identity even when two headings read one locale
+entry.
+
+A screen with saved headings and no fields keeps its headings for editing and
+publishing. Web Apps shows no headings without fields to group. An unfiltered
+screen with only headings sends no synthetic query row.
+
+Some saved headings use a different key for their assignment and their
+ordinary caption. The heading reads wording from its assignment key. A
+field label, hint, error message, another heading or an app translation can
+supply that wording. A hidden field's saved hint stays when another row uses
+it as a caption. An app translation can supply a hint key even when the
+ordinary hint is blank. The wording emitted by a generated Search check stays
+with that field's wording unit. If a Web Apps edit would remove the caption
+source, the commit gate requires a replacement.
+When there are headings, Web Apps also needs every field's saved group key
+to identify an actual heading. Android shows the fields in order even when
+either lookup fails. HQ's release validator rejects a field with no group key
+when any heading is present. Nova reports the field during import.
+
+In a Search field's validation, `.` reads that field's current answer. Nova
+keeps the reference by field UUID and publishes the native spelling. Preview
+reads the same answer from the live Search draft. Required conditions run
+without a current answer node and may refer to Search answers by field.
+Formplayer stops when a check evaluates a bare `current()` call. Android
+sends the answer without evaluating Search checks. A declaration that
+includes Web Apps therefore requires an executable check.
 
 #### Starting dates on a Search field
 
