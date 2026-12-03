@@ -37,6 +37,7 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
+	effectiveCaseSearchConfig,
 	localizeTranslationUnit,
 	makeTranslationUnitId,
 	snapshotTranslationUnits,
@@ -46,6 +47,7 @@ import {
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import {
+	hiddenSearchInputDef,
 	imageMapColumn,
 	imageMapEntry,
 	plainColumn,
@@ -123,6 +125,56 @@ it("keeps source and secondary wording on the exact generated output", async () 
 		[submit]: "Guardar visita",
 		[header]: "Age",
 	});
+});
+
+it("keeps generated Search wording when the description has no base and the field is hidden in Web Apps", async () => {
+	const source = structuredClone(localizationWireFixture("prompts"));
+	const list = source.modules[source.moduleOrder[0]].caseListConfig;
+	if (!list) throw Error("The fixture needs a Search screen");
+	list.searchInputs.push(
+		hiddenSearchInputDef(
+			testUuid("generated-hidden-label"),
+			"zone",
+			"Saved zone",
+			undefined,
+		),
+	);
+	const raw = exportedBody(source);
+	const entries = raw.translations as Record<string, Record<string, string>>;
+	const subtitleKey = "case_search.m0.description";
+	const labelKey = "search_property.m0.zone";
+	entries.es[subtitleKey] = "Busque una visita";
+	entries.en[labelKey] = "Worker zone";
+	const result = readHqApp(
+		await inputFor(raw, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const doc = result.draft.doc;
+	const menu = doc.moduleOrder[0];
+	const author = doc.modules[menu];
+	expect(
+		effectiveCaseSearchConfig(author)?.searchScreenSubtitle,
+	).toBeUndefined();
+	expect(
+		author.caseListConfig?.searchInputs.find((field) => field.name === "zone"),
+	).toMatchObject({
+		kind: "hidden",
+		label: "Saved zone",
+	});
+	const spanish = projectWorkerModule(doc, "spa", menu);
+	const english = projectWorkerModule(doc, "eng", menu);
+	if (!spanish || !english) throw Error("The worker needs the Search menu");
+	expect(effectiveCaseSearchConfig(spanish)?.searchScreenSubtitle).toBe(
+		entries.es[subtitleKey],
+	);
+	expect(
+		english.caseListConfig?.searchInputs.find((field) => field.name === "zone")
+			?.label,
+	).toBe(entries.en[labelKey]);
+	const next = expandDoc(doc);
+	expect(next.translations?.es[subtitleKey]).toBe(entries.es[subtitleKey]);
+	expect(next.translations?.en[labelKey]).toBe(entries.en[labelKey]);
 });
 
 it("keeps Search group worker wording on the route’s group when menus and groups move", async () => {

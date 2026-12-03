@@ -619,6 +619,10 @@ def _describe(doc):
     doc["modules"][0]["search_config"]["description"] = {"en": DESCRIPTION}
 
 
+def _describe_with_generated_wording(doc):
+    doc.setdefault("translations", {}).setdefault("en", {})["case_search.m0.description"] = DESCRIPTION
+
+
 def _query_answers(run):
     """Formplayer's search screens of a run, as it answered them."""
     answers = [exchange.json() for exchange in run.answered("navigate_menu")]
@@ -635,6 +639,7 @@ def test_web_apps_shows_no_description_for_an_empty_one_or_a_non_breaking_space_
             "nova": ({}, to_the_search),
             "saved": ({"saves": ((pages.CASE_LIST, project.module_id(0)),)}, [*TO_THE_MENU, steps.SCREEN]),
             "described": ({"change": _describe}, to_the_search),
+            "generated-description": ({"change": _describe_with_generated_wording}, to_the_search),
         }
         observed = {}
         for name, (made, path) in sides.items():
@@ -650,13 +655,16 @@ def test_web_apps_shows_no_description_for_an_empty_one_or_a_non_breaking_space_
                 }
         evidence("search-description", observed)
         nova, saved, described = observed["nova"], observed["saved"], observed["described"]
-        assert [side["pageErrors"] for side in observed.values()] == [[], [], []]
+        assert all(not side["pageErrors"] for side in observed.values())
 
         # What each app stores, and what Formplayer hands the client for it.
         assert nova["stored"] == {"description": {"en": ""}, "auto_launch": True}
         assert saved["stored"] == {"description": {"en": ""}, "auto_launch": True}
         assert nova["formplayer"] == [NBSP] and saved["formplayer"] == [NBSP]
         assert described["formplayer"] == [DESCRIPTION]
+        generated = observed["generated-description"]
+        assert generated["stored"] == nova["stored"]
+        assert generated["formplayer"] == described["formplayer"]
 
         # The client shows no description for either, and shows the one that has text.
         assert nova["search"] is not None and saved["search"] is not None
@@ -664,6 +672,7 @@ def test_web_apps_shows_no_description_for_an_empty_one_or_a_non_breaking_space_
         assert saved["search"]["description"] is None
         assert described["search"]["description"]["text"].strip() == DESCRIPTION
         assert described["search"]["description"]["visible"] is True
+        assert generated["search"]["description"] == described["search"]["description"]
         # The same prompts either way.
         assert nova["search"]["prompts"] == saved["search"]["prompts"] == described["search"]["prompts"]
 
