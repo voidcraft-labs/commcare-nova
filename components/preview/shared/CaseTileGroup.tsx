@@ -29,7 +29,7 @@
 
 "use client";
 
-import type { CaseProperty } from "@/lib/domain";
+import type { CaseProperty, Column } from "@/lib/domain";
 import type { GroupedTileProjection } from "@/lib/preview/caseTileGrouping";
 import type { TileResultsColumn } from "@/lib/preview/caseTileRendering";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
@@ -56,6 +56,31 @@ export function CaseTileGroup({
 	readonly groupCaseId?: string;
 	readonly className?: string;
 }) {
+	const action = displayContext.listIconAction;
+	const headerAction = action && { ...action, groupCaseId: groupCaseId ?? "" };
+	const bodyAction = headerAction && {
+		...headerAction,
+		// Web Apps tests for .group-rows, while the body template uses
+		// .group-row. The event reads the header action at the body's physical
+		// position and sends the group key, including for a later member.
+		targetColumn: (
+			column: Parameters<
+				NonNullable<ColumnDisplayContext["listIconAction"]>["run"]
+			>[0],
+		) => {
+			const position = projection.body.cells.findIndex(
+				(cell) => cell.columnUuid === column.uuid,
+			);
+			const header = projection.header.cells[position];
+			const target =
+				header &&
+				columns.find((placed) => placed.column.uuid === header.columnUuid)
+					?.column;
+			return target?.kind === "image-map" && target.entryPointUuid
+				? target
+				: undefined;
+		},
+	};
 	return (
 		/* The group is one box covering the whole row, so it carries
 		 * `CaseTile`'s pass-through rule at ITS root for the same reason the
@@ -77,17 +102,7 @@ export function CaseTileGroup({
 						columns={columns}
 						row={rows[0]}
 						caseProperties={caseProperties}
-						displayContext={
-							displayContext.listIconAction && groupCaseId
-								? {
-										...displayContext,
-										listIconAction: {
-											...displayContext.listIconAction,
-											groupCaseId,
-										},
-									}
-								: displayContext
-						}
+						displayContext={{ ...displayContext, listIconAction: headerAction }}
 						surface="results"
 					/>
 				</div>
@@ -110,7 +125,7 @@ export function CaseTileGroup({
 							columns={columns}
 							row={row}
 							caseProperties={caseProperties}
-							displayContext={{ ...displayContext, listIconAction: undefined }}
+							displayContext={{ ...displayContext, listIconAction: bodyAction }}
 							surface="results"
 						/>
 					))}

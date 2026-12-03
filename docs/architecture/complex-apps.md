@@ -838,6 +838,15 @@ case database and keeps the case's own ID attribute as written. Preview keeps
 the exact edge in Postgres and applies Core's rule when it projects the worker's
 case instance.
 
+A signed opening can carry a sealed selection across a linked form. Its
+authorization holds the source menu, case order, worker, Project and app.
+The destination applies its own selection limit when the opening is verified.
+A form's activity notice uses the same verified selection and contributes
+one activity event for the submission. A separate form evaluation that takes
+case IDs directly retains its input bound. The submission transaction checks
+current access before writing any selected case. An error on the last write
+rolls back the whole batch.
+
 Pre-effect ordering does not establish current-at-submit reads. Preview operation
 record expressions use the current submission transaction while form-answer
 bindings retain the submitted entry's values. Native expressions can retain an
@@ -1098,6 +1107,12 @@ share HQ-authored sources, the multipart updates sent to their original app, and
 source returned after a later HQ editor save. Each exercises the copied values
 `007` and `blue`, a newly answered `21`, and a calculated fallback of `12`. The HQ
 proof observes each submitted transaction, the retyped case and its unchanged neighbors.
+
+A case type change also keeps existing Date-property text in its submitted
+spelling. A false write condition leaves that text on the case. A relevant
+new Date answer replaces it using the form's ordinary Date validation. An
+optional Date question can submit a present empty leaf. Postgres and
+pinned Formplayer submissions cover these outcomes and keep nearby records intact.
 
 ### Case identity storage
 
@@ -1713,7 +1728,11 @@ builds the screen's query manager before the automatic search runs
 (`QueryScreen.init`), reading every choice list, so a choice list that refuses
 (a table with no rows) stops the menu before any search, and Preview opens the
 screen only once the lookup data it reads has arrived
-(`lib/preview/engine/searchRunState.ts::searchScreenOpeningCovered`); a crumb
+(`lib/preview/engine/searchRunState.ts::searchScreenOpeningCovered`). The automatic
+Web Apps request sends no prompt filters. Core's initialized query input still
+has its configured values, including a present empty value, so a calculated
+Details field can read them. Preview signs the prompt data separately from the
+request's filter and holds it with the offered result. A crumb
 above the list, Home, a submitted form and a new Preview session drop it with
 the address's query data, and the menu runs its default search again. A
 Search action's search, on a menu whose forms do not read it, lets go by the
@@ -1782,22 +1801,72 @@ have no effect on the result the worker already opened.
 
 #### Search headings
 
-A Search heading has a UUID and its own translation unit. Each field belongs
-to one heading when the screen is grouped. Reordering or removing a heading
-changes the field sequence with it in one mutation batch. The heading never
-becomes a Search request parameter.
+A Search heading has a UUID and its own translation unit. In a grouped
+screen, a field can use a heading or keep an imported assignment whose
+heading is absent. Changing the order of headings and their fields is one
+mutation batch. Adding an empty heading leaves the field sequence intact.
+The heading never becomes a Search request parameter.
 
 CommCare HQ's Case List editor derives a group key from the heading's physical
-row position. Nova emits the same keys and restores a populated heading by
-its member field identity when HQ reorders the screen. Generated wording
-follows that heading when several saved keys move at the same time. A dormant
+row position. It also reassigns fields by position when the list of rows
+changes. Nova allocates generated group keys around active field names and
+matches populated headings by their first physical field. This keeps the
+heading's identity when HQ renumbers groups or reassigns members after
+adding another field. Generated wording follows that heading when several
+saved keys move at the same time. A dormant
 translation at the new key cannot replace the heading's live wording.
 Imported heading labels distinguish a missing translation from a saved blank.
 A named locale reads the label in the app's language order. The installation's
 default locale uses the profile's language order. Nova preserves the source
 label map when it publishes and follows the same fallback in Preview. Web
-Apps renders collapsible headings and keeps their answers when collapsed.
-Android renders the fields in the same order.
+Apps renders named groups as collapsible headings and keeps their answers when
+collapsed. A blank heading keeps the fields visible without a collapse control.
+An imported heading sharing a label key with a field keeps that link by the
+field's identity. HQ takes the ordinary label from the later physical row and
+uses the same generated wording for both controls. The HQ editor applies
+the winning label and hint to both rows on save. If a retained source
+holds distinct copy before that save, its two authored labels
+remain available to their respective editors. Android renders the fields in
+the same order.
+
+An imported heading can sit apart from the fields that name it. The
+document stores its position relative to a field and keeps the assignment
+separately. Web Apps opens each consecutive run of fields under their
+assigned heading. A wording edit leaves the physical rows where HQ saved
+them. Every row keeps its identity even when two headings read one locale
+entry.
+
+A screen with saved headings and no fields keeps its headings for editing and
+publishing. Web Apps shows no headings without fields to group. An unfiltered
+screen with only headings sends no synthetic query row.
+
+Some saved headings use a different key for their assignment and their
+ordinary caption. The heading reads wording from its assignment key. A
+field label, hint, error message, another heading or an app translation can
+supply that wording. A hidden field's saved hint stays when another row uses
+it as a caption. An app translation can supply a hint key even when the
+ordinary hint is blank. The wording emitted by a generated Search check stays
+with that field's wording unit. If a Web Apps edit would remove the caption
+source, the commit gate requires a replacement.
+When there are headings, Web Apps also needs every field's saved group key
+to identify an actual heading. Android shows the fields in order even when
+either lookup fails. HQ's release validator rejects a field with no group key
+when any heading is present. Nova reports the field during import.
+
+In a Search field's validation, `.` reads that field's current answer. Nova
+keeps the reference by field UUID and publishes the native spelling. Preview
+reads the same answer from the live Search draft. Required conditions run
+without a current answer node and may refer to Search answers by field.
+Formplayer stops when a check evaluates a bare `current()` call. Android
+sends the answer without evaluating Search checks. A declaration that
+includes Web Apps therefore requires an executable check.
+
+The Search prompt has one validation slot on Core. When publication needs
+a transport guard, Nova keeps the authored condition and checks both
+conditions there. An imported condition keeps its saved message or uses
+Core's usual message when its text is blank. Comparing import and export
+uses the production guard at the actual field plus the original condition.
+The publish review names the added guard at that field.
 
 #### Starting dates on a Search field
 
@@ -2184,28 +2253,51 @@ and reports a dangling or incompatible source at the selection that needs repair
 
 ### Android Preview handoff
 
-Android Preview sends a form's installed-app action through a Nova companion
-on Android. The browser must be signed in to the app's Project, and the
-action and named inputs and outputs must still be in the saved app. The
-link sends a one-use claim to a verified Android App Link. The companion
-invokes Android's activity-result interface with the authored payload.
-The companion exchanges the launch claim for a separate return credential
-and keeps both outside the external app's Intent. The browser only reads
-the reply for the app, Project, signed-in session, Preview run and frame
-that opened it. The form additionally checks the invoking question and
-repeat row before applying the returned answers. A cancellation leaves
-the question unchanged.
+Android Preview can send a form action or case-list lookup to the Nova companion
+on Android. The browser is signed in to the app’s Project. The server verifies
+that the saved app still declares the action and named inputs and outputs. A link
+carries a one-use launch claim in its URL fragment. Android verifies the App Link
+against the companion’s signing certificate. The companion exchanges the claim
+for a separate return credential, then invokes Android’s activity-result
+interface with the authored payload. The external app receives neither
+credential. The server stores credential digests and authenticates the reply by
+possession of the return credential.
 
-A browser without the companion can use the form's sample answer controls.
-Android itself determines which installed app receives an action and
-whether that app returns an answer. Android does not grant access to an
-arbitrary file address returned as text.
+The browser reads the reply for the app, Project, signed-in session, Preview run
+and invocation frame that opened it. The form checks the invoking question and
+repeat row before applying returned answers. A returned file can be staged only
+for a mapped capture field at its authorized repeat path. The companion opens
+files it can read on the device and streams them to the ordinary attachment
+upload boundary. A usable write includes the confirmed attachment identity. A
+cancellation keeps the current answers and list state.
 
-The browser deletes each completed or cancelled handoff. Five-minute
-expiry also makes abandoned requests unusable and covers closed or offline
-tabs. Issuance and the capture cleanup job retire expired rows in bounded
-batches. Moving the app, signing out or revoking Project membership makes
-outstanding device credentials unusable.
+A text lookup scans the case list available to that worker, including cases past
+the visible page. A keyed reply ranks matching cases in received order and keeps
+the distinct returned keys for the form’s opening context, including keys the
+case list could not resolve. An empty keyed reply supplies a count of zero. Web
+Apps opens the ordinary list. A browser without a device handoff can show the
+lookup requirement or use the form’s sample answer controls.
+
+Unclaimed and unreturned requests expire after five minutes. The browser retires
+settled form and text lookup handoffs. Completed keyed lookups retain a scoped
+receipt for up to 24 hours so a form opened from that list can read the result.
+Issuance and the capture cleanup job reclaim expired rows in bounded batches.
+Moving the app, signing out or removing Project membership invalidates outstanding
+device credentials.
+
+For a release, sign `app.commcare.nova.androidpreview` with the intended
+distribution certificate and configure its public SHA-256 fingerprint as
+`NOVA_ANDROID_PREVIEW_CERT_SHA256` for the Nova app service. Set
+`NOVA_ANDROID_PREVIEW_INSTALL_URL` to the HTTPS distribution page for the
+signed companion. Verify that `/.well-known/assetlinks.json` returns that package and fingerprint without a
+redirect, and that Android opens `/android-preview/open` in the installed release
+APK. Then run a synthetic form return and list lookup before distributing the
+companion. The emulator proof builds a separate debug handler on a loopback
+origin. The debug handler stays outside release APKs. To suspend device handoffs,
+withdraw the companion from distribution, clear its public association, and
+restore the last verified app release if needed. The handoff rows expire through
+the existing cleanup job. Confirmed files follow the ordinary attachment retention
+and recovery policy.
 
 ### Grouped case tiles
 

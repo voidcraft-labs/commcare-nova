@@ -86,6 +86,9 @@ export type ColumnDisplayContext = {
 	readonly listIconAction?: {
 		readonly disabled: boolean;
 		readonly groupCaseId?: string;
+		readonly targetColumn?: (
+			column: Extract<Column, { kind: "image-map" }>,
+		) => Extract<Column, { kind: "image-map" }> | undefined;
 		readonly run: (
 			column: Extract<Column, { kind: "image-map" }>,
 			id: string,

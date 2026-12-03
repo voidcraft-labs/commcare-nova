@@ -39,21 +39,28 @@ export function* moduleCaseProperties(
 	const list = mod.caseListConfig;
 	const lookup = list?.deviceLookup;
 	if (lookup?.resultProperty !== undefined) {
-		const caseType = menuWithInheritedCaseSettings(
-			doc,
-			mod.uuid,
-			mod,
-		)?.caseType;
-		if (caseType !== undefined)
+		const menu = menuWithInheritedCaseSettings(doc, mod.uuid, mod);
+		if (menu?.caseType !== undefined) {
+			const property = lookup.resultProperty;
+			const available = new Set(
+				requestedRecordTypes(menu.caseType, menu.caseListConfig),
+			);
+			const owners = effectiveCaseTypes(doc).flatMap((type) =>
+				available.has(type.name) &&
+				type.properties.some(({ name }) => name === property)
+					? [type.name]
+					: [],
+			);
 			yield {
 				slot: "case_list_lookup_result_property",
-				name: lookup.resultProperty,
-				types: [caseType],
+				name: property,
+				types: owners.length > 0 ? owners : [menu.caseType],
 				throughRelation: false,
 				rename(name) {
 					lookup.resultProperty = name;
 				},
 			};
+		}
 	}
 	if (!mod.caseType) return;
 	let relations: readonly CaseType[] | undefined;

@@ -98,12 +98,7 @@ function localizedMenuMedia(
 			? mod.caseListRegistrationForm
 			: undefined,
 	]) {
-		const problem = navigationMediaProblem(
-			carrier,
-			app,
-			doc,
-			carrier === mod && mod.heldKind !== "advanced",
-		);
+		const problem = navigationMediaProblem(carrier, app, doc);
 		if (problem)
 			return [
 				validationError(
