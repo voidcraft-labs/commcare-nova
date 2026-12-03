@@ -17,7 +17,7 @@ async function runExternalAndroidActivity(href: string, payload: object) {
 	const encoded = Buffer.from(JSON.stringify(payload)).toString("base64");
 	await execFile("adb", [
 		"shell",
-		"run-as app.commcare.nova.androidpreview.test sh -c " +
+		"run-as app.commcare.nova.androidpreview.proof sh -c " +
 			`'mkdir -p files && printf %s ${encoded} | base64 -d > files/lookup-result.json'`,
 	]);
 	const launched = await execFile("adb", [
