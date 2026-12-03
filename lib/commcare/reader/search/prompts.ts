@@ -28,6 +28,7 @@ import {
 	DEFAULT_SEARCH_MODE_KIND,
 	isParentPathSearchProperty,
 	isSearchAddressClearComponent,
+	isSearchAddressFieldName,
 	normalizeSharedSearchHeadingKeys,
 	type OrdinarySearchInputOptions,
 	SAVED_ADDRESS_WORKER_FIELDS,
@@ -225,6 +226,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
 		"schema:CaseSearchProperty.appearance",
 	),
+	addressLeadingDigit: refuse(
+		`${S}address-picker-name-begins-with-a-digit`,
+		"schema:CaseSearchProperty.appearance",
+	),
 	addressRequired: refuse(
 		`${S}appearance-address-with-required-or-validations`,
 		"schema:CaseSearchProperty.appearance",
@@ -325,11 +330,13 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}input-no-runtime-names`,
 		"schema:CaseSearchProperty.input_",
 	),
-	/** `input_: address`, which HQ's build writes as the prompt's `input` as it does an address
-	 *  appearance (`remote_requests.py::build_query_prompts`). */
+	addressDuplicateInput: drop(
+		`${S}address-picker-redundant-input`,
+		"schema:CaseSearchProperty.input_",
+	),
 	inputAddress: refuse(
-		`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-		"parser:QueryPromptParser/prompt@input",
+		`${S}legacy-address-input-without-address-appearance`,
+		"schema:CaseSearchProperty.input_",
 	),
 	itemsetRichLabel: take(
 		`${S}itemset-refs-to-item-attributes-attr-or-property-qualified`,
@@ -626,7 +633,7 @@ const RECEIVER_REFUSED_APPEARANCES = new Set([
 
 function receiverSelector(source: unknown): RegExpExecArray | null {
 	return typeof source === "string"
-		? /^([A-Za-z_][A-Za-z0-9_]*)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?$/.exec(
+		? /^([A-Za-z0-9_\u0080-\u{10FFFF}]+)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?$/u.exec(
 				source,
 			)
 		: null;
@@ -742,6 +749,46 @@ function carriesWidget(prompt: JsonCursor): boolean {
  * (`PromptReading.refused`); a group's own entry, which is no field, has no reading.
  */
 /** Read physical heading rows separately from the fields that send answers. */
+/** Workers group fields by their saved key, independent of where the
+ * editor holds each heading. Keep the physical row order when they differ. */
+function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
+	const first = new Map<string, JsonCursor>();
+	for (const row of prompts) {
+		const key = row.peek("group_key");
+		if (
+			row.peek("is_group") === true &&
+			typeof key === "string" &&
+			key &&
+			!first.has(key)
+		)
+			first.set(key, row);
+	}
+	const last = new Map<string, JsonCursor>();
+	const members = new Map<JsonCursor, JsonCursor[]>();
+	const afterPrompt = new Map<JsonCursor, JsonCursor | null>();
+	let previousField: JsonCursor | null = null;
+	let previousHeading: JsonCursor | undefined;
+	let differs = false;
+	for (const row of prompts) {
+		const key = row.peek("group_key");
+		if (row.peek("is_group") === true) {
+			if (typeof key === "string" && key) last.set(key, row);
+			afterPrompt.set(row, previousField);
+			previousHeading = row;
+			continue;
+		}
+		previousField = row;
+		const heading =
+			typeof key === "string" ? (last.get(key) ?? first.get(key)) : undefined;
+		if (heading === undefined) continue;
+		if (heading !== previousHeading) differs = true;
+		const rows = members.get(heading);
+		if (rows === undefined) members.set(heading, [row]);
+		else rows.push(row);
+	}
+	return { members, afterPrompt: differs ? afterPrompt : undefined };
+}
+
 function readSearchGroups(
 	ctx: ReadContext,
 	module: DraftModule,
@@ -749,6 +796,8 @@ function readSearchGroups(
 	place: HqPlace,
 ) {
 	const groups: SearchInputGroup[] = [];
+	const placement = searchHeadingPlacement(prompts);
+	const headingAnchors = new Map<Uuid, JsonCursor | null>();
 	const fields = prompts.filter((row) => row.peek("is_group") !== true);
 	const fieldNames = new Set(fields.map((row) => row.peek("name")));
 	const sharedLabels = new Map<Uuid, string>();
@@ -770,16 +819,7 @@ function readSearchGroups(
 			refused = true;
 			continue;
 		}
-		const members: JsonCursor[] = [];
-		for (let next = index + 1; next < prompts.length; next++) {
-			const member = prompts[next];
-			if (member.peek("is_group") === true) break;
-			if (member.peek("group_key") !== key) {
-				refused = true;
-				continue;
-			}
-			members.push(member);
-		}
+		const members = placement.members.get(row) ?? [];
 		const codes = appCodes(ctx);
 		const copy = promptText(
 			ctx,
@@ -813,6 +853,8 @@ function readSearchGroups(
 			continue;
 		}
 		groupKeys.set(uuid, key);
+		const anchor = placement.afterPrompt?.get(row);
+		if (anchor !== undefined) headingAnchors.set(uuid, anchor);
 		const firstHeading = headingsByKey.get(key);
 		if (firstHeading === undefined) headingsByKey.set(key, { uuid, index });
 		row.take("is_group", P.group, Boolean).value;
@@ -882,6 +924,7 @@ function readSearchGroups(
 			}),
 		),
 		sharedLabels,
+		headingAnchors,
 		memberships,
 		headingRefusals,
 		refused:
@@ -1066,6 +1109,9 @@ export function readSearchPrompts(
 			},
 		};
 	});
+	const inputIds = new Map(
+		linkedPrompts.map((prompt) => [prompt.cursor, prompt.uuid]),
+	);
 	return {
 		prompts: linkedPrompts,
 		groups: groupReading.groups.map((group) => {
@@ -1074,9 +1120,13 @@ export function readSearchPrompts(
 				name === undefined
 					? undefined
 					: linkedPrompts.find(({ cursor }) => cursor.peek("name") === name);
-			return field === undefined
-				? group
-				: { ...group, sharedLabelWith: field.uuid };
+			const anchor = groupReading.headingAnchors.get(group.uuid);
+			const afterInput = anchor == null ? anchor : inputIds.get(anchor);
+			return {
+				...group,
+				...(field !== undefined && { sharedLabelWith: field.uuid }),
+				...(afterInput !== undefined && { afterInput }),
+			};
 		}),
 		groupRefused: groupReading.refused,
 	};
@@ -1134,12 +1184,11 @@ function canReadAddressPrompt(prompt: JsonCursor): boolean {
 	const itemset = prompt.peek("itemset");
 	return (
 		typeof prompt.peek("name") === "string" &&
-		/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(prompt.peek("name"))) &&
+		isSearchAddressFieldName(String(prompt.peek("name"))) &&
 		prompt.peek("is_group") !== true &&
 		prompt.peek("appearance") === "address" &&
-		!prompt.peek("input_") &&
+		(!prompt.peek("input_") || prompt.peek("input_") === "address") &&
 		prompt.peek("hidden") !== true &&
-		prompt.peek("allow_blank_value") !== true &&
 		!prompt.peek("receiver_expression") &&
 		(!isJsonObject(required) || !required.test) &&
 		(!Array.isArray(validations) || validations.length === 0) &&
@@ -1157,7 +1206,9 @@ function relatedPromptKey(key: string) {
 	const parts = key.split("/");
 	const property = parts.pop();
 	const [first, ...rest] = parts;
-	return first && property && parts.every(isAdvancedCaseIndexIdentifier) &&
+	return first &&
+		property &&
+		parts.every(isAdvancedCaseIndexIdentifier) &&
 		isParentPathSearchProperty(property)
 		? { property, first, rest, hops: parts.length }
 		: undefined;
@@ -1181,7 +1232,8 @@ function parentPathPromptBinding(prompt: JsonCursor):
 	const key = prompt.peek("name");
 	if (typeof key !== "string") return undefined;
 	const related = relatedPromptKey(key);
-	if (related === undefined || prompt.peek("exclude") === true) return undefined;
+	if (related === undefined || prompt.peek("exclude") === true)
+		return undefined;
 	const { property, first, rest, hops } = related;
 	const widget = prompt.peek("input_");
 	const nameClaim =
@@ -1198,9 +1250,7 @@ function parentPathPromptBinding(prompt: JsonCursor):
 					widget === "select1" ||
 					widget === "select" ||
 					widget === "checkbox"
-				? PARENT_PROMPT_CLAIMS[
-						Math.min(hops, PARENT_PROMPT_CLAIMS.length) - 1
-					]
+				? PARENT_PROMPT_CLAIMS[Math.min(hops, PARENT_PROMPT_CLAIMS.length) - 1]
 				: undefined;
 	if (!nameClaim) return undefined;
 	return {
@@ -1371,7 +1421,12 @@ function readPrompt(
 				(!exclude && !settingsPrompt && isReservedSearchInputName(name))
 	)
 		refuseWith("name", P.nameReserved);
-	else if (!projectService && !exclude && prompt.peek("input_") === "daterange" && relatedPromptKey(name))
+	else if (
+		!projectService &&
+		!exclude &&
+		prompt.peek("input_") === "daterange" &&
+		relatedPromptKey(name)
+	)
 		refuseWith("name", P.relatedDateRange);
 	else if (parentBinding === undefined && !SEARCH_INPUT_NAME_PATTERN.test(name))
 		refuseWith("name", P.nameOutside);
@@ -1498,7 +1553,7 @@ function readPrompt(
 	// second value (`case_search/models.py::SearchCriteria._validate_multiple_terms`), so a ticked
 	// box beside an answer stops the search ("Multiple values are only supported for simple text
 	// and range searches"), while the box alone searches every owner.
-	if (allowsBlank && !hidden && !exclude && name === "owner_id")
+	if (allowsBlank && !address && !hidden && !exclude && name === "owner_id")
 		refuseWith("allow_blank_value", P.allowBlankOwner);
 	if (hidden && checked) {
 		hiddenRefused = true;
@@ -1517,7 +1572,11 @@ function readPrompt(
 	} else if (appearance === "address" && !inputOverAddress && !address)
 		addressRefused = refuseWith(
 			"appearance",
-			checked ? P.addressRequired : P.address,
+			checked
+				? P.addressRequired
+				: /^[0-9]/.test(name)
+					? P.addressLeadingDigit
+					: P.address,
 		);
 	const validations = prompt.peek("validations");
 	// An address field's checks are the address finding's, which names them: HQ's Case List page
@@ -1898,11 +1957,19 @@ function readPrompt(
 				}
 			}
 		} else if (input === "address") {
-			// HQ's build writes it as the prompt's `input`, as it does an address appearance: the
-			// address field's finding, once where the appearance already gave it.
-			if (addressRefused !== undefined)
+			if (address) {
+				prompt.drop("input_", P.addressDuplicateInput);
+				sameState(
+					ctx,
+					P.addressDuplicateInput.entry,
+					`${prompt.pointer}/input_`,
+					"list-settings-respelled",
+				);
+			} else if (addressRefused !== undefined) {
 				cover(prompt, ["input_", "itemset"], addressRefused);
-			else cover(prompt, ["itemset"], refuseWith("input_", P.inputAddress));
+			} else {
+				cover(prompt, ["itemset"], refuseWith("input_", P.inputAddress));
+			}
 		} else if (input === undefined || input === null)
 			prompt.takeDefault("input_", P.text);
 		else if (input !== "")
@@ -2304,6 +2371,7 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			...(hint !== "" && { hint }),
+			...(allowBlank && { allowBlank: true as const }),
 			...(exclude && { excludeFromRequest: true }),
 			...(defaultIndex !== undefined && {
 				default: pendingPlaceholder("value"),

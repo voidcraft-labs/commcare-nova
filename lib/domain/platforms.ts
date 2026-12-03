@@ -221,6 +221,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"answer-name-requires-android",
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
+	"advanced-case-property-name-requires-android",
 	"web-apps-form-behavior",
 	"case-list-android-lookup",
 	"case-list-icon-actions",
@@ -240,6 +241,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"connect-app",
 	"case-list-search-text",
 	"case-list-lookup-count",
+	"case-list-lookup-values",
 	"window-width",
 	"location-question",
 	"barcode-question",
@@ -324,6 +326,7 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"answer-name-requires-android",
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
+	"advanced-case-property-name-requires-android",
 	"case-list-icon-actions",
 	"case-list-here",
 	"worker-distance",
@@ -391,6 +394,21 @@ export const PLATFORM_FEATURES: Readonly<
 			what: "writes a connection name with non-ASCII characters",
 			why: "Web Apps cannot open a form that writes this connection name.",
 			alternative: "use a connection name with ASCII characters",
+		},
+	},
+	"advanced-case-property-name-requires-android": {
+		label: "Advanced case property names with non-ASCII characters",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "it cannot open a form that writes this property name",
+			remedy: "Use Android for a form that saves this property.",
+		},
+		android: { reading: "runs" },
+		refusal: {
+			what: "writes a case property name with non-ASCII characters",
+			why: "Web Apps cannot open a form that writes this property.",
+			alternative: "run the app on Android",
 		},
 	},
 	"datetime-question": {
@@ -660,6 +678,18 @@ export const PLATFORM_FEATURES: Readonly<
 			what: "reads the companion lookup count",
 			why: "Only Android can receive the companion app’s result.",
 			alternative: "take the read out",
+		},
+	},
+	"case-list-lookup-values": {
+		label: "Opening value and companion results",
+		channel: "expression",
+		webApps: {
+			reading: "different",
+			note: "only the computed opening value is available",
+		},
+		android: {
+			reading: "runs",
+			note: "the opening value comes before any returned counts",
 		},
 	},
 	"case-list-search-text": {
@@ -1518,6 +1548,10 @@ export function expressionLeafFeature(
 	if (expression.kind === "here") return "case-list-here";
 	if (expression.kind === "case-list-lookup-count")
 		return "case-list-lookup-count";
+	if (expression.kind === "case-list-lookup-counts")
+		return expression.includesOpeningValue
+			? "case-list-lookup-values"
+			: "case-list-lookup-count";
 	if (expression.kind === "case-list-search-text")
 		return "case-list-search-text";
 	if (

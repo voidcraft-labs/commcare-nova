@@ -585,3 +585,110 @@ def test_hq_and_web_apps_keep_repeated_headings_with_the_same_key(
             assert seen[last_shared]["label"] == "Edited again in HQ"
             assert [group["uuid"] for group in seen] == [group["uuid"] for group in groups]
         evidence(f"repeated-search-headings-{layout}-published", {"before": before, "after": after, "forms": forms})
+
+
+@pytest.mark.parametrize("layout", ["field-under-a-different-heading", "group-key-with-no-heading", "heading-name-differs", "headings-only"])
+def test_hq_build_uses_the_saved_search_group_keys(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, layout,
+):
+    from proof.editors import pages
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        app = operations.held_app(unit, app_id)
+        rows = [row.to_json() for row in app.get_module(0).search_config.properties]
+        if layout == "field-under-a-different-heading":
+            rows[1]["group_key"] = rows[2]["group_key"]
+        elif layout == "group-key-with-no-heading":
+            rows[1]["group_key"] = "older_unlabeled_group"
+        elif layout == "heading-name-differs":
+            rows[0]["name"] = "label_key_only"
+        else:
+            rows = [row for row in rows if row.get("is_group")]
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        properties = operations.held_app(unit, app_id).get_module(0).search_config.properties
+        assert [(row.name, row.group_key) for row in properties] == [(row["name"], row["group_key"]) for row in rows]
+        with project.released(formplayer_runner) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                {"eval": """() => {
+                    const words = (selector) => [...document.querySelectorAll(selector)]
+                        .filter(el => el.getClientRects().length).map(el => el.textContent.trim());
+                    return {headings: words('.search-query-group-header-label'),
+                            prompts: words('#query-list-contents .query-caption label')};
+                }"""},
+            ])
+        assert not run.page_errors and not run.dialogs
+        visible = run.value(-1)
+        evidence(f"search-uses-saved-group-keys-{layout}", {
+            "saved": [row.to_json() for row in properties], "visible": visible,
+            "screens": run.screens, "consoleErrors": run.console_errors,
+            "formplayer": [exchange.json() for exchange in run.answered("navigate_menu")],
+        })
+        assert visible["prompts"] == ([] if layout == "headings-only" else ["Name", "Record name"])
+        if layout == "field-under-a-different-heading":
+            assert visible["headings"] == ["Case details"]
+            from corehq import privileges
+
+            from proof.hq import redis as hq_redis
+            from proof.hq.conftest import nova_shaped_upload
+            from proof.hq.seams import also_granted, api_rate_limits
+            from proof.matrix import retain
+            from proof.matrix.author import READER
+
+            ids = [(form.unique_id, form.xmlns) for form in app.get_module(0).forms]
+            expected_rows = [(row.name, row.group_key) for row in properties]
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                with author.step("search-heading-placement:api"):
+                    credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+                def read(stage, **options):
+                    answers = retain.app_reads(author, app_id, credential)
+                    project_data, media = retain.project_data_reads(author, app_id, credential)
+                    inputs = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+                    if stage == "source":
+                        evidence("search-heading-placement-source", inputs)
+                    (result,) = retain.run_bundle([{
+                        "id": f"search-heading-placement-{stage}", "mode": "first-read", "input": inputs,
+                        "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                    }])
+                    assert result["kind"] == "read", result.get("findings")
+                    raw = result["held"][0]["found"]
+                    return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+                original, _ = read("source")
+                module = original["moduleOrder"][0]
+                config = original["modules"][module]["caseListConfig"]
+                first, second = config["searchInputGroups"]
+                assert not first["afterInput"] and second["afterInput"] == config["searchInputs"][0]["uuid"]
+                assert [field["group"] for field in config["searchInputs"]] == [second["uuid"]] * 2
+                _, edited = read("edit", emitApplication={
+                    "appId": app_id, "domain": unit.domain,
+                    "mutations": [{"kind": "setCaseListMeta", "uuid": module, "patch": {
+                        "searchInputGroups": [first, {**second, "label": "Edited in Nova"}],
+                    }}],
+                })
+                payload = edited["application"]
+                with author.step("search-heading-placement:publish"):
+                    uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id=app_id))
+                assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+                reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit)
+                assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+                published = operations.held_app(unit, app_id).get_module(0)
+                assert [(form.unique_id, form.xmlns) for form in published.forms] == ids
+                assert [(row.name, row.group_key) for row in published.search_config.properties] == expected_rows
+                assert published.search_config.properties[2].label["en"] == "Edited in Nova"
+                with project.released(formplayer_runner) as release:
+                    run = Session(release, editor_driver).run([
+                        *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                        {"eval": """() => [...document.querySelectorAll('.search-query-group-header-label')]
+                            .filter(el => el.getClientRects().length).map(el => el.textContent.trim())"""},
+                    ])
+                assert not run.page_errors and not run.dialogs
+                assert run.value(-1) == ["Edited in Nova"]

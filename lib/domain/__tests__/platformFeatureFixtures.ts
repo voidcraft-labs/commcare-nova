@@ -175,14 +175,17 @@ function calculated(calculate: string): BlueprintDoc {
 }
 
 /** The use of a hidden value's calculate, at the root of its expression. */
-function calculateUse(feature: PlatformFeatureId): PlatformFeatureUse {
+function calculateUse(
+	feature: PlatformFeatureId,
+	path: readonly (string | number)[] = [],
+): PlatformFeatureUse {
 	return {
 		feature,
 		owner: FIELD_OWNER,
 		site: {
 			kind: "expression",
 			ref: { entity: "field", uuid: FIXTURE_FIELD, slot: "calculate" },
-			path: [],
+			path,
 		},
 	};
 }
@@ -453,6 +456,24 @@ function advancedConnectionProducer(identifier: string): BlueprintDoc {
 							target: { kind: "session" },
 						},
 					],
+				},
+			];
+		},
+	});
+}
+
+function advancedPropertyProducer(property: string): BlueprintDoc {
+	return survey([], {
+		configure(doc) {
+			doc.forms[FIXTURE_FORM].caseOperations = [
+				{
+					uuid: FIXTURE_OPEN,
+					id: "open_member",
+					action: "create",
+					caseType: "member",
+					name: term(literal("Member")),
+					target: { kind: "new" },
+					writes: [{ property, value: term(literal("Reviewed")) }],
 				},
 			];
 		},
@@ -799,6 +820,27 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		without: () => followupCalculated("0"),
 		use: calculateUse("case-list-lookup-count"),
 	},
+	"case-list-lookup-values": {
+		with: () =>
+			caseApp({
+				fields: [
+					f({
+						kind: "hidden",
+						id: "value",
+						uuid: FIXTURE_FIELD,
+						calculate: {
+							kind: "count",
+							via: {
+								kind: "case-list-lookup-counts",
+								includesOpeningValue: true,
+							},
+						},
+					}),
+				],
+			}),
+		without: () => followupCalculated("0"),
+		use: calculateUse("case-list-lookup-values", ["count", "via"]),
+	},
 	"case-list-search-text": {
 		with: () =>
 			followupCalculated(
@@ -1115,6 +1157,15 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"answer-root-name-requires-android",
 			FORM_OWNER,
 			"dataRootName",
+		),
+	},
+	"advanced-case-property-name-requires-android": {
+		with: () => advancedPropertyProducer("aЖ١"),
+		without: () => advancedPropertyProducer("aZ1"),
+		use: slotUse(
+			"advanced-case-property-name-requires-android",
+			FORM_OWNER,
+			`caseOperations[${FIXTURE_OPEN}].writes[0]`,
 		),
 	},
 	"advanced-index-name-requires-android": {
