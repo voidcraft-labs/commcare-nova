@@ -9,6 +9,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare, vellum
+from proof.editors.conftest import write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
@@ -64,15 +65,18 @@ def test_saved_close_uses_the_selected_case_with_a_different_editor_label(hq, co
                 assert record.type == "case" and record.closed is closes
 
 
-@pytest.mark.parametrize(("condition", "count", "closes"), [
-    ("/data/rounds/departed = 'yes'", 0, False),
-    ("/data/rounds/departed = 'yes'", 1, True),
-    ("/data/rounds/departed = 'yes'", 2, None),
-    ("count(/data/rounds/departed[. = 'yes']) > 0", 2, True),
-], ids=["no-row", "one-row", "several-rows-refused", "counted-match"])
+@pytest.mark.parametrize(("condition", "answers", "closes"), [
+    ("/data/rounds/departed = 'yes'", (), False),
+    ("/data/rounds/departed = 'yes'", ("yes",), True),
+    ("/data/rounds/departed = 'yes'", ("yes", "yes"), True),
+    ("/data/rounds/departed = 'yes'", ("yes", "no"), True),
+    ("/data/rounds/departed = 'yes'", ("no", "yes"), False),
+    ("count(/data/rounds/departed[. = 'yes']) > 0", ("no", "yes"), True),
+], ids=["no-row", "one-row", "matching-rows", "first-matches", "second-matches", "counted-match"])
 def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
-    hq, core_runner, editor_driver, tmp_path, condition, count, closes,
+    hq, core_runner, editor_driver, tmp_path, condition, answers, closes,
 ):
+    count = len(answers)
     config = replace(BASE.configuration, privileges={"VELLUM_SAVE_TO_CASE"})
     with hq_check(config) as (unit, _):
         author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
@@ -92,7 +96,13 @@ def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
             })
             row = etree.SubElement(data, f"{d}rounds", {f"{JR}template": ""})
             etree.SubElement(row, f"{d}departed")
-            etree.SubElement(model, f"{x}bind", {"nodeset": "/data/rounds/departed", "type": "xsd:string"})
+            attrs = {"nodeset": "/data/rounds/departed", "type": "xsd:string"}
+            if answers:
+                attrs["constraint"] = " or ".join(
+                    f"(position(..) = {index} and . = '{answer}')"
+                    for index, answer in enumerate(answers, 1)
+                )
+            etree.SubElement(model, f"{x}bind", attrs)
             group = etree.SubElement(body, f"{x}group")
             etree.SubElement(group, f"{x}label").text = "Rounds"
             repeat = etree.SubElement(group, f"{x}repeat", {
@@ -115,7 +125,7 @@ def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(seeded.encode()))
         table = load_answer_table()
-        table["novaKinds"]["departed-witness"] = ["yes"]
+        table["novaKinds"]["departed-witness"] = ["yes", "no"]
         table["repeats"]["add"] = 0
         with admitted(core_runner, arrange(build.files, tmp_path)) as opened:
             assert opened["admitted"], opened["problems"]
@@ -125,13 +135,11 @@ def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
             )
             [run] = [run for run in trace["runs"]
                      if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
-            if closes is None:
-                assert run["end"] != "submitted" and "XPath nodeset has more than one node" in str(run), run
-                return
+            write_evidence("repeat-close-worker", run)
             assert run["end"] == "submitted", run
             body, _ = unmarked_submission(run)
             payload = etree.fromstring(body)
-            assert len(payload.findall("{*}rounds")) == count
+            assert tuple(payload.xpath("./*[local-name()='rounds']/*[local-name()='departed']/text()")) == answers
             [effect] = payload.findall(f".//{{*}}again/{CASE}case")
             assert effect.get("case_id") == selected_id
             assert (effect.find(f"{CASE}close") is not None) is closes
