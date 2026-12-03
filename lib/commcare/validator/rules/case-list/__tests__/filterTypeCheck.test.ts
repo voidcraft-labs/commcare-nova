@@ -45,7 +45,7 @@ function candidate(filter: Expression) {
 	return doc;
 }
 describe("case-list filter type admission", () => {
-	it("admits bounded current type counts as a whole ordinary list filter", () => {
+	it("admits restored collection counts and arithmetic in a device list filter", () => {
 		const restoredRows: Extract<Expression, { kind: "cases" }> = {
 			kind: "cases",
 			source: "casedb",
@@ -78,16 +78,9 @@ describe("case-list filter type admission", () => {
 					gt(restored, arith("div", term(literal(2)), filteredRestored)),
 				),
 			),
-		).toMatchObject([{ code: "CASE_LIST_FILTER_TYPE_ERROR" }]);
-		expect(findings(candidate(gt(restored, literal(2.5))))).toMatchObject([
-			{
-				code: "CASE_LIST_FILTER_TYPE_ERROR",
-				details: { checkReason: "device-list-restored-type-presence" },
-			},
-		]);
-		expect(findings(candidate(gt(filteredRestored, literal(0))))).toMatchObject(
-			[{ code: "CASE_LIST_FILTER_TYPE_ERROR" }],
-		);
+		).toEqual([]);
+		expect(findings(candidate(gt(restored, literal(2.5))))).toEqual([]);
+		expect(findings(candidate(gt(filteredRestored, literal(0))))).toEqual([]);
 	});
 
 	it.each(["nickname", "case_name"])(
