@@ -178,6 +178,7 @@ import {
 	executeSubmissionEnvelope,
 	type LinkedPropertyWrite,
 	prepareSubmissionEnvelope,
+	type ReceivedCaseDevicePatch,
 	type SubmissionEnvelopeHost,
 	submittedCaseStamp,
 } from "./submissionEnvelope";
@@ -2962,6 +2963,7 @@ export class PostgresCaseStore implements CaseStore {
 				deviceModifiedIds,
 				deviceWrites,
 				deviceUnchangedTimes,
+				receivedDevicePatch,
 				...effects
 			} = await executeSubmissionEnvelope(
 				trx,
@@ -3046,7 +3048,7 @@ export class PostgresCaseStore implements CaseStore {
 				deviceWrites,
 				opening === undefined ? undefined : this.requireOwnerId(),
 			);
-			const combined =
+			const base =
 				fromOpening.length === 0 && openedWrittenRows.size === 0
 					? caseDatabasePatch
 					: {
@@ -3072,18 +3074,28 @@ export class PostgresCaseStore implements CaseStore {
 								...caseDatabasePatch.propertyTypes,
 							},
 						};
+			const combined =
+				receivedDevicePatch === undefined
+					? base
+					: applyReceivedCaseDevicePatch(base, opening, receivedDevicePatch);
 			for (const row of caseDatabasePatch.rows)
 				if (deviceUnchangedTimes.has(row.case_id))
 					unchangedIds.push(row.case_id);
+			const unchangedDeviceIds = [
+				...new Set([
+					...unchangedIds,
+					...(receivedDevicePatch?.unchanged ?? []),
+				]),
+			];
 			const patch: DeviceCaseDatabase =
-				unchangedIds.length === 0
+				unchangedDeviceIds.length === 0
 					? combined
 					: {
 							...combined,
 							unchangedCaseIds:
-								unchangedIds.length === combined.rows.length
+								unchangedDeviceIds.length === combined.rows.length
 									? "all"
-									: unchangedIds,
+									: unchangedDeviceIds,
 						};
 			// The bounded budget limits selected case data. An all-unchanged
 			// marker is fixed receipt metadata, even for a large selection.
@@ -6347,6 +6359,56 @@ function submissionCaseTypes(args: ApplySubmissionArgs): string[] {
 function assertFlatCloseCaseBytes(patch: DeviceCaseDatabase): void {
 	if (Buffer.byteLength(JSON.stringify(patch), "utf8") > FLAT_CLOSE_CASE_BYTES)
 		throw new FlatClosePayloadTooLargeError();
+}
+
+/** Restore the device's own case IDs and edges before sealing the receipt. */
+function applyReceivedCaseDevicePatch(
+	base: DeviceCaseDatabase,
+	opening: DeviceCaseDatabase | undefined,
+	received: ReceivedCaseDevicePatch,
+): DeviceCaseDatabase {
+	const rows = new Map(base.rows.map((row) => [row.case_id, row]));
+	const replacedIds = new Set(received.rows.map((row) => row.case_id));
+	for (const row of received.rows) rows.set(row.case_id, row);
+
+	const edges = new Map<
+		string,
+		Map<string, DeviceCaseDatabase["indices"][number]>
+	>();
+	const add = (edge: DeviceCaseDatabase["indices"][number]) => {
+		let forCase = edges.get(edge.case_id);
+		if (forCase === undefined) {
+			forCase = new Map();
+			edges.set(edge.case_id, forCase);
+		}
+		forCase.set(edge.identifier, edge);
+	};
+	for (const edge of base.indices) {
+		if (!replacedIds.has(edge.case_id)) add(edge);
+	}
+	for (const edge of opening?.indices ?? []) {
+		if (replacedIds.has(edge.case_id)) add(edge);
+	}
+	for (const { caseId, identifier, edge } of received.indices) {
+		edges.get(caseId)?.delete(identifier);
+		if (edge !== null) add(edge);
+		if (identifier === "parent") {
+			const source = rows.get(caseId);
+			if (source)
+				rows.set(caseId, {
+					...source,
+					parent_case_id: edge?.ancestor_id ?? null,
+				});
+		}
+	}
+	return {
+		...base,
+		rows: [...rows.values()],
+		indices: [...edges.values()].flatMap((forCase) => [...forCase.values()]),
+		...(received.unsynced.length > 0 && {
+			unsyncedReceivedCaseIds: received.unsynced,
+		}),
+	};
 }
 
 /** Apply the submitted leaves to the device record, using the signed opening when supplied. The server

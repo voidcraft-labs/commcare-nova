@@ -10,16 +10,25 @@ export function overlayCaseDatabasePatch(
 	patch: CaseDatabaseSnapshot,
 ): CaseDatabaseSnapshot {
 	const affected = new Map(patch.rows.map((row) => [row.case_id, row]));
-	const existing = new Set(entry.rows.map((row) => row.case_id));
+	const unsynced = new Set([
+		...(entry.unsyncedReceivedCaseIds ?? []),
+		...(patch.unsyncedReceivedCaseIds ?? []),
+	]);
+	for (const caseId of affected.keys()) unsynced.delete(caseId);
+	const visible = entry.rows.filter((row) => !unsynced.has(row.case_id));
+	const existing = new Set(visible.map((row) => row.case_id));
 	return {
 		rows: [
-			...entry.rows.map((row) => affected.get(row.case_id) ?? row),
+			...visible.map((row) => affected.get(row.case_id) ?? row),
 			...patch.rows.filter((row) => !existing.has(row.case_id)),
 		],
 		indices: [
-			...entry.indices.filter((index) => !affected.has(index.case_id)),
+			...entry.indices.filter(
+				(index) => !affected.has(index.case_id) && !unsynced.has(index.case_id),
+			),
 			...patch.indices,
 		],
+		...(unsynced.size > 0 && { unsyncedReceivedCaseIds: [...unsynced] }),
 		...(entry.propertyTypes !== undefined || patch.propertyTypes !== undefined
 			? { propertyTypes: { ...entry.propertyTypes, ...patch.propertyTypes } }
 			: {}),

@@ -57,6 +57,8 @@ export interface CaseDatabaseSnapshot {
 	readonly workerGroups?: readonly import("@/lib/domain/workerGroups").WorkerGroupRow[];
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	/** Server-created identities suppressed by the signed run's submission receipts. */
+	readonly unsyncedReceivedCaseIds?: readonly string[];
 	readonly legacyTimeTagsKnown?: true;
 	/** Stored-schema types survive case-type retirement and let Preview preserve
 	 * the exact Java lexical form of typed JSONB values. */

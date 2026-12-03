@@ -132,6 +132,8 @@ export type CaseRow = Omit<
 	/** The device still holds a scalar leaf that HQ's fresh restore omits when empty. */
 	readonly deviceEmptyExternalId?: true;
 	readonly deviceEmptyLocationId?: true;
+	/** The authorized HQ row for a local ID whose submitted spelling changed on receipt. */
+	readonly deviceReceivedCaseId?: string;
 };
 
 /** One direct case-index edge whose source and ancestor both belong to the
@@ -151,6 +153,8 @@ export interface DeviceCaseDatabase {
 	/** Receipt rows carried from the opening without a device case action.
 	 * A later opening can retain them only while the worker can see them. */
 	readonly unchangedCaseIds?: readonly string[] | "all";
+	/** New HQ IDs the device has not seen. A subsequent sync loads them from HQ. */
+	readonly unsyncedReceivedCaseIds?: readonly string[];
 	/** Exact retained stored-schema types for every projected case type. Optional
 	 * only because durable submission receipts written before this slot exist. */
 	readonly propertyTypes?: Readonly<
