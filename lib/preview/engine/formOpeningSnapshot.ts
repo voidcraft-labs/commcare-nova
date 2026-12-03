@@ -139,6 +139,8 @@ export interface FormOpeningProjection {
 	 * (`afterSubmission`), held there until sync though a restore may omit
 	 * them (a case it closed). */
 	readonly submittedCaseIds?: readonly string[];
+	/** Receipt identities kept in the sealed opening for the next manual choice. */
+	readonly submittedEntryKeys?: readonly string[];
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;

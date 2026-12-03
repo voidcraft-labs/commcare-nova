@@ -165,6 +165,7 @@ import type {
 } from "../submission";
 import { parseSubmissionEnvelopeResult } from "../submission";
 import { clearCaseIndices, replaceCaseIndex } from "./caseIndexWrites";
+import { withSubmittedDeviceCases } from "./deviceCaseRead";
 import { caseSchemaIndexLockScope } from "./indexIdentity";
 import { retireCaseTypeSchemasInTransaction } from "./schemaRetirement";
 import {
@@ -1190,6 +1191,20 @@ export class PostgresCaseStore implements CaseStore {
 		return { qb, ctx, exprCtx, calcAliases };
 	}
 
+	private async deviceCaseReadDb(db: Kysely<Database>, args: QueryArgs) {
+		if (!args.deviceCasePatch) return db;
+		if (!args.restoreScope || args.searchPopulation)
+			throw new Error(
+				"A submitted device case patch requires a local restore scope.",
+			);
+		return withSubmittedDeviceCases(
+			db,
+			args.appId,
+			this.requireProjectId(),
+			args.deviceCasePatch,
+		);
+	}
+
 	/** Every completed search reads its authorized candidates, certifies and
 	 * caps the server set, then selects from the resulting device instance.
 	 * A refusal is raised before count, pagination, or a selection write. */
@@ -1209,8 +1224,10 @@ export class PostgresCaseStore implements CaseStore {
 		const population = args.searchPopulation;
 		const request = population?.request;
 		if (population === undefined || request === undefined) {
-			const readRows = (db: Kysely<Database>) =>
-				read(this.buildCaseSelect(args, db), db);
+			const readRows = async (db: Kysely<Database>) => {
+				const selectionDb = await this.deviceCaseReadDb(db, args);
+				return read(this.buildCaseSelect(args, selectionDb), selectionDb);
+			};
 			if (transaction !== undefined) return readRows(transaction);
 			// A case row and the declaration that formats its numbers must
 			// describe the same committed schema, including during retypes.
@@ -1512,7 +1529,10 @@ export class PostgresCaseStore implements CaseStore {
 				limit: maximum,
 				offset: undefined,
 			};
-			const built = this.buildCaseSelect(read, tx);
+			const built = this.buildCaseSelect(
+				read,
+				await this.deviceCaseReadDb(tx, read),
+			);
 			const population = boundedFlatClose
 				? built.qb.where("c.status", "is distinct from", "closed")
 				: built.qb;
@@ -2417,11 +2437,17 @@ export class PostgresCaseStore implements CaseStore {
 		// count with a limited `query` against the same predicate, so
 		// any divergence between the two compile paths would surface
 		// as a count vs row-list mismatch.
-		if (args.searchPopulation?.request !== undefined) {
+		if (
+			args.searchPopulation?.request !== undefined ||
+			args.deviceCasePatch !== undefined
+		) {
 			return this.withCaseSelect(
 				{
 					...args,
-					reading: { ...args.reading, columns: "results" },
+					reading: {
+						...args.reading,
+						columns: args.deviceCasePatch ? "casedb" : "results",
+					},
 				},
 				async ({ qb }) => {
 					const counted = await qb
