@@ -3455,15 +3455,11 @@ export function tileCellIsGroupBody(
  * emits no `<style>`, so it is not on the tile and must not widen this
  * arithmetic either.
  *
- * For Web Apps, pass the shown cells whose value should only appear on
- * Android. A cut must keep every one of them in the heading.
- *
  * Empty when the tile has no shown cell, and empty for a one-row tile:
  * a single row has no room for both a header and a body.
  */
 export function tileGroupHeaderRowChoices(
 	cells: readonly TileCell[],
-	androidOnlyCells: readonly TileCell[] = [],
 ): readonly number[] {
 	if (cells.length === 0) return [];
 	const occupiedRows = Math.max(...cells.map(tileCellBottomEdge));
@@ -3475,8 +3471,6 @@ export function tileGroupHeaderRowChoices(
 				tileCellBottomEdge(cell) > headerRows,
 		);
 		if (straddles) continue;
-		if (androidOnlyCells.some((cell) => tileCellIsGroupBody(cell, headerRows)))
-			continue;
 		if (!cells.some((cell) => tileCellIsGroupHeader(cell, headerRows)))
 			continue;
 		choices.push(headerRows);

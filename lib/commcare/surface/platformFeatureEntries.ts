@@ -283,6 +283,8 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"raw-grouped-tile-body-field": [
 		"menus-and-case-lists/android-only-value-in-a-grouped-tile-body",
+		"menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
+		"menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
 	],
 	"tile-grouping": [
 		"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
