@@ -811,9 +811,7 @@ function textDeviceLookup(
 			automatic !== null &&
 			typeof automatic !== "boolean") ||
 		typeof action !== "string" ||
-		action.trim() !== action ||
 		typeof label !== "string" ||
-		label.trim() !== label ||
 		!Array.isArray(rawExtras) ||
 		!Array.isArray(rawResponses)
 	)
@@ -893,7 +891,10 @@ function textDeviceLookup(
 			});
 			continue;
 		}
-		if (!parsed.ok || parsed.node === undefined) return undefined;
+		if (!parsed.ok || parsed.node === undefined) {
+			extras.push({ name: entry.key, legacyText: source });
+			continue;
+		}
 		const uuid = ctx.accounting.identity(
 			ctx.identities.claim(key, detail.pointer),
 			detail.place,

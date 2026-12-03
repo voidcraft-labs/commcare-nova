@@ -213,8 +213,10 @@ import {
 	androidCompanionListFrameTexts,
 } from "@/lib/preview/engine/androidCompanionProtocol";
 import {
+	androidCalloutLegacyProject,
 	androidListLookupExtraValues,
 	androidListLookupResult,
+	androidLookupEvaluatesArguments,
 } from "@/lib/preview/engine/androidListLookup";
 import {
 	loadCasesAction,
@@ -245,7 +247,10 @@ import {
 	awaitsPreviewIdentity,
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
-import { predicateLookupsCovered } from "@/lib/preview/engine/lookupEvaluation";
+import {
+	expressionLookupsCovered,
+	predicateLookupsCovered,
+} from "@/lib/preview/engine/lookupEvaluation";
 import { previewParentCaseListHasDetails } from "@/lib/preview/engine/parentCaseSelection";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { useBuilderFormEngine } from "@/lib/preview/engine/provider";
@@ -258,7 +263,10 @@ import {
 } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { searchOutcomeFromLoad } from "@/lib/preview/engine/searchPhase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
-import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
+import {
+	usePreviewLookupReload,
+	usePreviewLookupStatus,
+} from "@/lib/preview/engine/useLookupPreviewData";
 import {
 	useDeviceCaseDatabaseLoad,
 	useNavigationDeviceCases,
@@ -723,6 +731,7 @@ export function CaseListScreen({
 		[engine, moduleUuid],
 	);
 	const lookupStatus = usePreviewLookupStatus();
+	const retryLookupData = usePreviewLookupReload();
 	const navigationDeviceCases = useNavigationDeviceCases(menuSource.caseTypes);
 	const deviceCaseLoad = useDeviceCaseDatabaseLoad();
 	/* The session at this list's step: the datums chosen before it, which
@@ -1547,6 +1556,27 @@ export function CaseListScreen({
 	const filtersCompleteLookupList =
 		platformRules.caseListDeviceLookup && lookupTextHere;
 	const lastAutomaticLookup = useRef<string | undefined>(undefined);
+	const legacyPlainText = androidCalloutLegacyProject(searchSession);
+	const lookupArgumentFormulas =
+		lookup && androidLookupEvaluatesArguments(lookup, legacyPlainText)
+			? lookup.extras.flatMap((extra) =>
+					"formula" in extra ? [extra.formula] : [],
+				)
+			: [];
+	const lookupWaitsForCases =
+		navigationDeviceCases.snapshot === null &&
+		lookupArgumentFormulas.some((expression) =>
+			expressionReadsCaseDatabase(expression, menuSource.doc),
+		);
+	const lookupWaitsForTables = lookupArgumentFormulas.some(
+		(expression) =>
+			!expressionLookupsCovered(expression, searchEnvironment.lookup),
+	);
+	const lookupWaiting = lookupWaitsForCases || lookupWaitsForTables;
+	const lookupCasesFailed =
+		lookupWaitsForCases && deviceCaseLoad.status === "error";
+	const lookupTablesFailed =
+		lookupWaitsForTables && lookupStatus.kind === "error";
 	const requestLookup = async () => {
 		if (
 			!lookup ||
@@ -1554,6 +1584,7 @@ export function CaseListScreen({
 			!lookupFrame ||
 			!lookupRun ||
 			!identity ||
+			lookupWaiting ||
 			handoff.pending
 		)
 			return;
@@ -1571,7 +1602,7 @@ export function CaseListScreen({
 					sessionData: stepSession.data,
 					caseDatabase: navigationDeviceCases.snapshot,
 					lookupData: searchEnvironment.lookup,
-					legacyPlainText: false,
+					legacyPlainText,
 					evaluate: (xpath) =>
 						engine.evaluateSearchScreenXPath(moduleUuid, xpath, signal),
 				}),
@@ -1613,6 +1644,7 @@ export function CaseListScreen({
 	const startAutomaticLookup = useEffectEvent(requestLookup);
 	const automaticLookupKey =
 		lookup?.automatic &&
+		!lookupWaiting &&
 		lookupFrame &&
 		lookupRun &&
 		identity &&
@@ -4586,7 +4618,9 @@ export function CaseListScreen({
 							<Button
 								type="button"
 								variant="outline"
-								disabled={!handoff.available || handoff.pending}
+								disabled={
+									!handoff.available || handoff.pending || lookupWaiting
+								}
 								onClick={requestLookup}
 							>
 								{config.deviceLookup.icon !== undefined && (
@@ -4604,6 +4638,23 @@ export function CaseListScreen({
 								Open Preview on an Android device with the Nova companion to use
 								this lookup.
 							</p>
+						)}
+						{lookupCasesFailed && (
+							<CasesLoadFailureNotice
+								onRetry={deviceCaseLoad.retry}
+								deviceCasesFailed
+							/>
+						)}
+						{lookupTablesFailed && (
+							<CaseListEmptyNotice
+								title="Lookup data couldn’t load"
+								description="Try again to load the choices this lookup uses."
+								tone="error"
+								action={{
+									label: message("tryAgain"),
+									onClick: retryLookupData,
+								}}
+							/>
 						)}
 						{handoff.error && <p role="alert">{handoff.error}</p>}
 						{lookupMatchesHere && (activeLookup || filterText === "") && (

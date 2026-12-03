@@ -372,9 +372,12 @@ test("the signed Android host automatically starts a companion when the worker o
 				return reply.kind === "ready";
 			});
 			await preview.getByRole("button", { name: /^Visits/ }).click();
-			expect(
-				(await opened).request().postDataJSON()?.request.extras,
-			).toContainEqual(["worker", ANDROID_DEVICE_LOOKUP.worker.name]);
+			const sent = (await opened).request().postDataJSON()?.request.extras;
+			expect(sent).toContainEqual([
+				"worker",
+				ANDROID_DEVICE_LOOKUP.worker.name,
+			]);
+			expect(sent).toContainEqual(["restored_visits", "2"]);
 			expect(await (await handoff).json()).toMatchObject({
 				kind: "ready",
 				result: { kind: "case-list", extras: [["barcode", barcode]] },
