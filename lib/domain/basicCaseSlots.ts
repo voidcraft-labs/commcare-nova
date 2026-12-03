@@ -32,7 +32,6 @@ import {
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
 } from "./caseWriteViews";
-import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
 import { type Field, isCaptureField, isContainer } from "./fields";
