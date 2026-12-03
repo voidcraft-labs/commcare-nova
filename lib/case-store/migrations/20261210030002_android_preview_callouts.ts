@@ -10,6 +10,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		session_id text NOT NULL,
 		preview_run uuid NOT NULL,
 		frame text NOT NULL,
+		owner_uuid uuid NOT NULL,
 		launch_kind text NOT NULL CHECK (launch_kind IN ('case-list', 'form')),
 		launch_digest text UNIQUE,
 		return_digest text UNIQUE,

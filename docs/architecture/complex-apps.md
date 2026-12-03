@@ -2182,6 +2182,31 @@ the context. Project compatibility checks the capabilities required for the
 selected layout and line. The source reader keeps a reachable local fallback
 and reports a dangling or incompatible source at the selection that needs repair.
 
+### Android Preview handoff
+
+Android Preview sends a form's installed-app action through a Nova companion
+on Android. The browser must be signed in to the app's Project, and the
+action and named inputs and outputs must still be in the saved app. The
+link sends a one-use claim to a verified Android App Link. The companion
+invokes Android's activity-result interface with the authored payload.
+The companion exchanges the launch claim for a separate return credential
+and keeps both outside the external app's Intent. The browser only reads
+the reply for the app, Project, signed-in session, Preview run and frame
+that opened it. The form additionally checks the invoking question and
+repeat row before applying the returned answers. A cancellation leaves
+the question unchanged.
+
+A browser without the companion can use the form's sample answer controls.
+Android itself determines which installed app receives an action and
+whether that app returns an answer. Android does not grant access to an
+arbitrary file address returned as text.
+
+The browser deletes each completed or cancelled handoff. Five-minute
+expiry also makes abandoned requests unusable and covers closed or offline
+tabs. Issuance and the capture cleanup job retire expired rows in bounded
+batches. Moving the app, signing out or revoking Project membership makes
+outstanding device credentials unusable.
+
 ### Grouped case tiles
 
 A tile can also GROUP its cases: `caseListConfig.tile.grouping` carries an

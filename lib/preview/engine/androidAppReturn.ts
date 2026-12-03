@@ -1,5 +1,6 @@
 import type { AndroidAppAction } from "@/lib/domain/fields/androidApp";
 import type { Uuid } from "@/lib/domain/uuid";
+import type { DeviceIdentityReturn } from "./androidCompanionProtocol";
 
 type MatchStrength =
 	| "five_stars"
@@ -56,6 +57,7 @@ interface Registration {
 /** These are independent returned parcels. Android checks for a recognized
  * parcel before interpreting an ordinary primary answer or result bundle. */
 export interface AndroidAppReturn {
+	readonly deviceIdentity?: DeviceIdentityReturn;
 	readonly registration?: Registration;
 	readonly verification?: AndroidAppMatch;
 	readonly identification?: readonly AndroidAppMatch[];
@@ -158,6 +160,26 @@ export function androidAppWrites(
 		named("match_strength", item.strength);
 	};
 	if (result === null) return { writes, reportedSuccess: false };
+	if (result.deviceIdentity) {
+		for (const write of result.deviceIdentity.writes) {
+			switch (write.kind) {
+				case "named":
+					named(write.name, write.value);
+					break;
+				case "registration":
+					primary(messages.registration(write.outcome));
+					break;
+				case "scanned":
+					primary(messages.scanned(write.count));
+					break;
+				case "verification":
+					primary(write.stars);
+					break;
+			}
+		}
+		return { writes, reportedSuccess: result.deviceIdentity.success };
+	}
+
 	if (result.registration) {
 		const { guid, templates } = result.registration;
 		named("guid", guid);
@@ -205,7 +227,10 @@ export function androidAppWrites(
 	// simultaneously be named as a destination (e.g. a typed copy).
 	const direct = new Map(result.extras);
 	if (result.primary !== undefined)
-		direct.set("odk_intent_data", { value: result.primary });
+		direct.set("odk_intent_data", {
+			...direct.get("odk_intent_data"),
+			value: result.primary,
+		});
 	const response = direct.get("odk_intent_data")?.value;
 	primary(response ?? "");
 	let mapped = false;

@@ -8,7 +8,6 @@ import { LabeledSelect } from "@/components/shadcn/labeled-select";
 import { BUILT_IN_ANDROID_APP_ACTIONS } from "@/lib/domain/fields/androidApp";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { androidCompanionFormResult } from "@/lib/preview/androidCompanion";
-import { ANDROID_COMPANION_VERSION } from "@/lib/preview/engine/androidCompanionProtocol";
 import {
 	type AndroidAppMatch,
 	type AndroidAppResultValue,
@@ -16,6 +15,7 @@ import {
 	IDENTITY_TEMPLATE_NAMES,
 	SIMPRINTS_TEMPLATE_NAMES,
 } from "@/lib/preview/engine/androidAppReturn";
+import { ANDROID_COMPANION_VERSION } from "@/lib/preview/engine/androidCompanionProtocol";
 import { useAndroidCompanion } from "@/lib/preview/hooks/useAndroidCompanion";
 import { useEngineController } from "@/lib/preview/hooks/useEngineController";
 import {
@@ -299,6 +299,11 @@ export function AndroidAppField({
 					onClick={handoff.available ? openOnDevice : open}
 				>
 					{handoff.available ? "Prepare Android app" : "Open Android app"}
+				</Button>
+			)}
+			{handoff.available && !handoff.pending && (
+				<Button type="button" variant="ghost" disabled={busy} onClick={open}>
+					Try a sample result
 				</Button>
 			)}
 			{handoff.error && <p role="alert">{handoff.error}</p>}

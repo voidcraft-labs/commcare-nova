@@ -70,6 +70,7 @@ export async function openAndroidCompanion(
 		);
 	};
 	return {
+		id: opened.id,
 		// The claim is a fragment. It stays out of HTTP logs and referrers.
 		link: `/android-preview/open#${opened.claim}`,
 		read: async (nextSignal: AbortSignal) =>
@@ -111,30 +112,10 @@ export function androidCompanionFormResult(
 			),
 		);
 	}
-	function asRegistration(
-		registration: NonNullable<FormResult["registration"]>,
-	) {
-		return {
-			guid: registration.guid,
-			templates: new Map(
-				registration.templates.map(({ name, base64 }) => [
-					name,
-					Uint8Array.from(atob(base64), (byte) => byte.charCodeAt(0)),
-				]),
-			),
-		};
-	}
 	return {
 		...(Object.hasOwn(result, "primary") && { primary: result.primary }),
 		...(result.extras && { extras: asValues(result.extras) }),
 		...(result.bundle && { bundle: asValues(result.bundle) }),
-		...(result.registration && {
-			registration: asRegistration(result.registration),
-		}),
-		...(result.simprintsRegistration && {
-			simprintsRegistration: asRegistration(result.simprintsRegistration),
-		}),
-		...(result.verification && { verification: result.verification }),
-		...(result.identification && { identification: result.identification }),
+		...(result.identity && { deviceIdentity: result.identity }),
 	};
 }

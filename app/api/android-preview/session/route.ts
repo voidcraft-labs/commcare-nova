@@ -21,6 +21,8 @@ import {
 	androidCompanionLaunch,
 } from "@/lib/preview/engine/androidCompanionProtocol";
 
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+
 const browserCommand = z.discriminatedUnion("operation", [
 	androidCompanionFrame.extend({
 		operation: z.literal("open"),
@@ -41,12 +43,14 @@ function retainsCallout(
 	doc: ReturnType<typeof hydratePersistedBlueprint>,
 	owner: z.infer<typeof uuidSchema>,
 	request: AndroidCompanionLaunch,
+	frame: string,
 ): boolean {
 	if (!declaredPlatforms(doc).includes("android")) return false;
 	if (request.kind === "case-list") {
 		const lookup = doc.modules[owner]?.caseListConfig?.deviceLookup;
 		if (
 			lookup?.action !== request.action ||
+			!frame.startsWith(`list:${canonicalJsonDigest(lookup)}:`) ||
 			lookup.responses.length !== request.responseKeys.length ||
 			lookup.responses.some((key, index) => key !== request.responseKeys[index])
 		)
@@ -117,7 +121,7 @@ export async function POST(request: Request): Promise<Response> {
 				"view",
 			);
 			const doc = hydratePersistedBlueprint(auth.app.blueprint);
-			if (!retainsCallout(doc, input.owner, input.request))
+			if (!retainsCallout(doc, input.owner, input.request, input.frame))
 				throw new ApiError(
 					"This Android action changed. Open it again in Preview.",
 					409,
@@ -126,6 +130,7 @@ export async function POST(request: Request): Promise<Response> {
 				await createAndroidPreviewCallout(
 					audience(auth.projectId),
 					input.request,
+					input.owner,
 				),
 			);
 		}

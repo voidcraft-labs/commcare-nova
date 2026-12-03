@@ -1,21 +1,39 @@
 import { z } from "zod";
+import type { CaseListDeviceLookup } from "@/lib/domain/modules";
 import { uuidSchema } from "@/lib/domain/uuid";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 
 export const ANDROID_COMPANION_VERSION = 1;
 export const ANDROID_COMPANION_BODY_LIMIT = 2 * 1024 * 1024;
 export const androidCompanionSecret = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 
-const match = z.strictObject({
-	guid: z.string(),
-	confidence: z.number().int().min(-2_147_483_648).max(2_147_483_647),
-	strength: z.enum([
-		"one_star",
-		"two_stars",
-		"three_stars",
-		"four_stars",
-		"five_stars",
-	]),
+const deviceIdentityAnswer = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("verification"), stars: z.string() }),
+	z.strictObject({
+		kind: z.literal("registration"),
+		outcome: z.enum(["success", "partial", "failed"]),
+	}),
+	z.strictObject({
+		kind: z.literal("scanned"),
+		count: z.number().int().nonnegative(),
+	}),
+]);
+
+const deviceIdentity = z.strictObject({
+	success: z.boolean(),
+	writes: z.array(
+		z.union([
+			deviceIdentityAnswer,
+			z.strictObject({
+				kind: z.literal("named"),
+				name: z.string(),
+				value: z.string(),
+			}),
+		]),
+	),
 });
+
+export type DeviceIdentityReturn = z.infer<typeof deviceIdentity>;
 
 const namedValue = z.strictObject({
 	name: z.string(),
@@ -27,11 +45,6 @@ const namedValue = z.strictObject({
 			base64: z.string().refine((value) => value.length % 4 === 0),
 		})
 		.optional(),
-});
-
-const registration = z.strictObject({
-	guid: z.string().nullable(),
-	templates: z.array(z.strictObject({ name: z.string(), base64: z.string() })),
 });
 
 const protocols = {
@@ -72,10 +85,7 @@ export const androidCompanionResult = z.discriminatedUnion("kind", [
 		primary: z.string().nullable().optional(),
 		extras: z.array(namedValue).optional(),
 		bundle: z.array(namedValue).optional(),
-		registration: registration.optional(),
-		simprintsRegistration: registration.optional(),
-		verification: match.optional(),
-		identification: z.array(match).optional(),
+		identity: deviceIdentity.optional(),
 	}),
 ]);
 
@@ -88,3 +98,36 @@ export const androidCompanionFrame = z.strictObject({
 export type AndroidCompanionLaunch = z.infer<typeof androidCompanionLaunch>;
 export type AndroidCompanionResult = z.infer<typeof androidCompanionResult>;
 export type AndroidCompanionFrame = z.infer<typeof androidCompanionFrame>;
+
+async function sha256(text: string): Promise<string> {
+	const digest = await globalThis.crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(text),
+	);
+	return Array.from(new Uint8Array(digest), (byte) =>
+		byte.toString(16).padStart(2, "0"),
+	).join("");
+}
+
+export function androidCompanionListFrameTexts(
+	moduleUuid: string,
+	personaUuid: string | undefined,
+	chosenCaseIds: Readonly<Record<string, string>> | undefined,
+	lookup: CaseListDeviceLookup,
+): readonly [string, string] {
+	return [
+		canonicalJsonText(lookup),
+		canonicalJsonText([moduleUuid, personaUuid ?? null, chosenCaseIds ?? {}]),
+	];
+}
+
+export async function androidCompanionListFrame(
+	definitionText: string,
+	choicesText: string,
+): Promise<string> {
+	const [definition, choices] = await Promise.all([
+		sha256(definitionText),
+		sha256(choicesText),
+	]);
+	return `list:${definition}:${choices}`;
+}
