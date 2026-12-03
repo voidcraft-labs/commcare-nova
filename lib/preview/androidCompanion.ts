@@ -92,26 +92,14 @@ export function androidCompanionFormResult(
 	function asValues(values: NonNullable<FormResult["extras"]>) {
 		return new Map(
 			values.map(
-				({ name, value, capture }): [string, AndroidAppResultValue] => [
+				({ name, value, captures }): [string, AndroidAppResultValue] => [
 					name,
-					{
-						value,
-						...(capture && {
-							file: new File(
-								[
-									Uint8Array.from(atob(capture.base64), (byte) =>
-										byte.charCodeAt(0),
-									),
-								],
-								capture.name,
-								{ type: capture.mime },
-							),
-						}),
-					},
+					{ value, ...(captures && { staged: captures }) },
 				],
 			),
 		);
 	}
+
 	return {
 		...(Object.hasOwn(result, "primary") && { primary: result.primary }),
 		...(result.extras && { extras: asValues(result.extras) }),

@@ -229,6 +229,23 @@ export function AndroidAppField({
 								.map(({ name }) => name),
 						),
 					],
+					...(maySetCapture && {
+						captureScope: {
+							entryKey,
+							targets: opened.destinations.flatMap(
+								({ capture, name, question, path }) =>
+									capture
+										? [
+												{
+													name,
+													fieldUuid: question,
+													instancePath: path,
+												},
+											]
+										: [],
+							),
+						},
+					}),
 				},
 				async (result, signal) => {
 					if (result.kind === "unavailable") {
