@@ -18,6 +18,7 @@ import type {
 	WebFormActivityEntry,
 	WebFormActivityNotice,
 } from "@/lib/domain/webFormActivity";
+import type { DeviceReceiptRange } from "./deviceJournal";
 import type { EntrySessionData } from "./entrySessionData";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { LookupFixtureDataWire } from "./lookupDataBinding";
@@ -141,6 +142,7 @@ export interface FormOpeningProjection {
 	readonly submittedCaseIds?: readonly string[];
 	/** Receipt identities kept in the sealed opening for the next manual choice. */
 	readonly submittedEntryKeys?: readonly string[];
+	readonly submittedReceiptRange?: DeviceReceiptRange;
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;

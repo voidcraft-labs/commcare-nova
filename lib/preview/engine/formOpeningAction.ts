@@ -37,6 +37,7 @@ import { readCaseDatabaseSnapshot } from "./caseDataBindingHelpers";
 import type { ParentCaseSelection } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import { previewDataRefusalOf } from "./dataRefusal";
+import { deviceReceiptRangeSchema } from "./deviceJournal";
 import {
 	caseListStepSession,
 	entrySessionData,
@@ -63,11 +64,14 @@ import {
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
 import {
-	openingCarryScope,
 	signFormOpening,
 	signReceiptRunTransition,
 	verifyFormOpening,
 } from "./signedFormOpening";
+import {
+	readDeviceJournalPatches,
+	submittedDeviceCaseRead,
+} from "./submittedDeviceCaseRead";
 import {
 	evaluateFormOpeningActions,
 	InvalidWebActivityWindowError,
@@ -99,6 +103,7 @@ const requestSchema = z.strictObject({
 	/** The form entries the device submitted since it last synced, oldest
 	 * first: it holds each one's committed patch. */
 	afterSubmission: z.array(z.string().min(1)).max(32).optional(),
+	receiptRange: deviceReceiptRangeSchema.optional(),
 });
 
 function validSelectionIds(ids: readonly string[], maximum: number): boolean {
@@ -210,6 +215,14 @@ async function readOpening(
 		const previous =
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
+		if (args.receiptRange && args.afterSubmission?.length) return reopen;
+		const receiptRange = previous?.submittedReceiptRange ?? args.receiptRange;
+		const entryKeys = previous?.submittedEntryKeys ?? args.afterSubmission;
+		const journal = receiptRange
+			? { run: args.run, ...receiptRange }
+			: entryKeys?.length
+				? { run: args.run, entries: entryKeys }
+				: undefined;
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
 		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
 			if (
@@ -218,9 +231,12 @@ async function readOpening(
 				args.choice ||
 				args.carried?.length ||
 				Object.keys(args.parentChoices ?? {}).length ||
-				args.afterSubmission?.length ||
 				(previous &&
-					(!previous.boundedFlatClose || !args.restore || args.bound)) ||
+					(!previous.boundedFlatClose ||
+						!args.restore ||
+						args.bound ||
+						args.afterSubmission?.length ||
+						args.receiptRange)) ||
 				(!previous && (args.restore || args.resumeInto))
 			)
 				return reopen;
@@ -246,19 +262,34 @@ async function readOpening(
 				expiresAt <= Date.now()
 			)
 				return unavailable;
+			const deviceCasePatch = await submittedDeviceCaseRead(
+				args.app,
+				context,
+				journal,
+			);
 			const cases = await context.store.readFlatCloseSelection({
 				appId: args.app,
 				caseIds,
 				caseType: profile.caseType,
 				restoreScope: context.restoreScope,
+				deviceCasePatch,
 				...(!previous &&
 					profile.selection.autoSelect && {
 						automaticMaximum: profile.previewMaximum,
 					}),
 			});
 			if (!cases) return unavailable;
+			const submittedCaseIds = cases.rows.flatMap((row) =>
+				row.deviceReceivedCaseId !== undefined &&
+				(row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn)
+					? [row.case_id]
+					: [],
+			);
 			const projection: FormOpeningProjection = previous ?? {
 				cases: openingCaseData(cases),
+				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
+				...(receiptRange && { submittedReceiptRange: receiptRange }),
+				...(submittedCaseIds.length > 0 && { submittedCaseIds }),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: caseIds,
@@ -288,6 +319,8 @@ async function readOpening(
 				args.bound ||
 				args.parentChoices ||
 				args.carried ||
+				args.afterSubmission?.length ||
+				args.receiptRange ||
 				(args.restore ? args.choice : prior.complete || !args.choice)
 			)
 				return reopen;
@@ -386,14 +419,11 @@ async function readOpening(
 			 * actor's own receipts, laid over it in order. */
 			let restored = restore;
 			let visibleCaseIds: ReadonlySet<string> | undefined;
-			const carryScope = openingCarryScope(audience);
-			for (const entryKey of args.afterSubmission ?? []) {
-				const submitted = await context.store.readSubmittedCaseDatabasePatch({
-					appId: args.app,
-					entryKey,
-					openingCarryScope: carryScope,
-				});
-				if (submitted === undefined) return reopen;
+			const patches = journal
+				? await readDeviceJournalPatches(args.app, context, journal)
+				: [];
+			if (!patches) return reopen;
+			for (const submitted of patches) {
 				const unchanged = new Set(
 					submitted.unchangedCaseIds === "all"
 						? submitted.rows.map((row) => row.case_id)
@@ -435,9 +465,8 @@ async function readOpening(
 					webActivityRestoreStartedAt,
 				}),
 				cases: openingCaseData(cases),
-				...(args.afterSubmission?.length && {
-					submittedEntryKeys: args.afterSubmission,
-				}),
+				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
+				...(receiptRange && { submittedReceiptRange: receiptRange }),
 				lookup: lookup.data,
 				choices: [],
 				primaryCaseIds: [],
@@ -505,9 +534,7 @@ async function readOpening(
 				caseType: list.caseType,
 				moduleUuid: module,
 				caseIds: toChoose,
-				...(prior.submittedEntryKeys?.length && {
-					deviceJournal: { run: args.run, entries: prior.submittedEntryKeys },
-				}),
+				...(journal && { deviceJournal: journal }),
 				blueprint: listed,
 				caseListConfig: list.caseListConfig,
 				excludedOwnerIdsExpression: list.caseSearchConfig?.excludedOwnerIds,

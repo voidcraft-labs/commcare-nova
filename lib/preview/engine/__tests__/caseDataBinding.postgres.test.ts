@@ -2641,10 +2641,13 @@ describe("readCaseData", () => {
 		const flaky: CaseStore = {
 			query: (a) => store.query(a),
 			holdsDeviceCases: (a) => store.holdsDeviceCases(a),
+			readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 			readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 			readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
 			readSearchResultInstance: (a) => store.readSearchResultInstance(a),
 			querySearchResults: (...args) => store.querySearchResults(...args),
+			readSubmittedCaseDatabaseJournal: (a) =>
+				store.readSubmittedCaseDatabaseJournal(a),
 			readSubmittedCaseDatabasePatch: (a) =>
 				store.readSubmittedCaseDatabasePatch(a),
 			queryGrouped: (a) => store.queryGrouped(a),

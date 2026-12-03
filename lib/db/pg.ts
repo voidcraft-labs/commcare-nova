@@ -2006,6 +2006,12 @@ export interface FormSubmissionIntentsTable {
 	/** Null exists only inside the transaction while the envelope executes. */
 	result: JSONColumnType<Record<string, unknown> | null, string | null, string>;
 	created_at: Timestamp;
+	/** Null for historical receipts and submissions outside a device run. */
+	device_journal_order: ColumnType<
+		string | null,
+		number | null | undefined,
+		number | null
+	>;
 }
 
 /** One bounded fixed-minute initiation counter per Project actor. */

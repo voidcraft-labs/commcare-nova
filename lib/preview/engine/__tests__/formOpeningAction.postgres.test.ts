@@ -30,7 +30,7 @@ import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransactio
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import { previewCaseChoiceOf } from "../../searchClaims";
-import { submitFormAction } from "../caseDataBinding";
+import { loadCasesAction, submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { EngineController } from "../engineController";
 import {
@@ -44,7 +44,7 @@ import {
 } from "../formOpeningSnapshot";
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
-import { signFormOpening } from "../signedFormOpening";
+import { openingCarryScope, signFormOpening } from "../signedFormOpening";
 import { caseDatabaseXPathInstance } from "../xpathInstances";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -1473,9 +1473,14 @@ it("rejects an over-limit bound selection before reading the signed worker resto
 	}
 });
 
-it.each([false, true])(
-	"signs and atomically closes an ordered flat selection without restoring unrelated records (automatic %s)",
-	async (automatic) => {
+it.each([
+	{ automatic: false, lexical: false },
+	{ automatic: true, lexical: false },
+	{ automatic: false, lexical: true },
+	{ automatic: true, lexical: true },
+])(
+	"signs and atomically closes an ordered flat selection (automatic: $automatic, lexical ID: $lexical)",
+	async ({ automatic, lexical }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic flat close secret");
 		const app = "bounded-flat-close-app";
 		const doc = buildDoc({
@@ -1533,17 +1538,101 @@ it.each([false, true])(
 			run: testUuid("bounded-flat-close-run"),
 			blueprintDigest: await blueprintRevisionDigest(doc),
 		};
-		const selected = automatic
-			? ["training-1", "training-2"]
-			: ["training-2", "training-1"];
 		const device = webAppsDevice();
+		const lexicalId = "2013-03-09T06:30:09.007+03";
+		const receivedId = "2013-03-09T03:30:09.007000Z";
+		const first = lexical ? lexicalId : "training-1";
+		const selected = automatic ? [first, "training-2"] : ["training-2", first];
+		let receiptRange: { first: string; last: string } | undefined;
+		if (lexical) {
+			await pool.query(
+				"UPDATE cases SET case_id=$2, opened_on='2026-01-01' WHERE app_id=$1 AND case_id='training-1'",
+				[app, receivedId],
+			);
+			const context = await resolveAuthorizedPreviewContext({
+				appId: app,
+				device,
+				required: "edit",
+			});
+			if (context.kind !== "ready" || !context.sessionId)
+				throw new Error("The bounded selection has no authorized worker.");
+			const stored = await context.store.readCaseDatabasePatch({
+				appId: app,
+				caseIds: [receivedId],
+			});
+			const row = stored.rows[0];
+			if (!row)
+				throw new Error("The case server did not receive the test case.");
+			const carry = openingCarryScope({
+				app,
+				project,
+				actor: member.id,
+				session: context.sessionId,
+				worker: context.identity.ownerId,
+				persona: null,
+				device: context.device,
+				run: request.run,
+			});
+			const patch = {
+				...stored,
+				rows: [
+					{ ...row, case_id: lexicalId, deviceReceivedCaseId: receivedId },
+				],
+				unsyncedReceivedCaseIds: [receivedId],
+			};
+			const entries = Array.from({ length: 36 }, (_, i) =>
+				testUuid(`flat-close-journal-${i}`),
+			);
+			for (const [i, id] of entries.entries()) {
+				await pool.query(
+					`INSERT INTO form_submission_intents
+					(app_id,project_id,created_by,entry_key,form_uuid,app_mutation_seq,request_digest,result,device_journal_order)
+					VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8)`,
+					[
+						app,
+						project,
+						member.id,
+						id,
+						request.form,
+						"0".repeat(64),
+						{
+							openingCarryScope: carry,
+							primaryCaseIds: [],
+							createdChildren: [],
+							operations: [],
+							caseDatabasePatch: i === 0 ? patch : { rows: [], indices: [] },
+						},
+						i + 1,
+					],
+				);
+			}
+			receiptRange = { first: entries[0], last: entries.at(-1) ?? entries[0] };
+			const noJournal = await readFormOpeningAction(
+				{ ...request, bound: selected },
+				device,
+			);
+			expect(noJournal.kind).toBe("record-unavailable");
+			// Place both endpoints after the first receipt, as Sync would.
+			expect(
+				(
+					await readFormOpeningAction(
+						{
+							...request,
+							bound: selected,
+							receiptRange: { ...receiptRange, first: entries[1] },
+						},
+						device,
+					)
+				).kind,
+			).toBe("record-unavailable");
+		}
 		const readRestore = vi.spyOn(
 			PostgresCaseStore.prototype,
 			"readDeviceCaseDatabase",
 		);
 		try {
 			const opened = await readFormOpeningAction(
-				{ ...request, bound: selected },
+				{ ...request, bound: selected, receiptRange },
 				device,
 			);
 			if (opened.kind !== "opening")
@@ -1554,13 +1643,31 @@ it.each([false, true])(
 				opened.projection.cases.rows.map((row) => row.case_id).toSorted(),
 			).toEqual(selected.toSorted());
 			if (automatic) {
+				const listed = await loadCasesAction({
+					appId: app,
+					caseType: "person",
+					device,
+					moduleUuid: module,
+					blueprint: doc,
+					caseListConfig: doc.modules[module].caseListConfig,
+					automaticSelection: true,
+					...(receiptRange && {
+						deviceJournal: { run: request.run, ...receiptRange },
+					}),
+				});
+				expect(listed.kind).toBe("rows");
+				if (listed.kind === "rows")
+					expect(listed.rows.map((row) => row.case_id)).toEqual(selected);
 				await pool.query(
 					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 				VALUES ($1,$2,'later','person','Newly available','open',$3,'{}')`,
 					[app, project, member.id],
 				);
 				expect(
-					await readFormOpeningAction({ ...request, bound: selected }, device),
+					await readFormOpeningAction(
+						{ ...request, bound: selected, receiptRange },
+						device,
+					),
 				).toMatchObject({ kind: "record-unavailable" });
 			}
 			expect(
@@ -1647,10 +1754,10 @@ it.each([false, true])(
 			expect(await submit(selected, opened.evidence)).toEqual(closed);
 			const stored = await pool.query<{ case_id: string; status: string }>(
 				"SELECT case_id,status FROM cases WHERE app_id=$1 AND case_id=ANY($2) ORDER BY case_id",
-				[app, [...selected, "unrelated"]],
+				[app, [lexical ? receivedId : first, "training-2", "unrelated"]],
 			);
 			expect(stored.rows).toEqual([
-				{ case_id: "training-1", status: "closed" },
+				{ case_id: lexical ? receivedId : first, status: "closed" },
 				{ case_id: "training-2", status: "closed" },
 				{ case_id: "unrelated", status: "open" },
 			]);
@@ -2642,6 +2749,16 @@ it("carries the submission into its continuing device run even when the signed e
 		{ ...following, afterSubmission: [request.entry] },
 		device,
 	);
+	const orderedReceipt = await readFormOpeningAction(
+		{
+			...following,
+			receiptRange: { first: request.entry, last: request.entry },
+		},
+		device,
+	);
+	expect(orderedReceipt.kind).toBe("opening");
+	if (orderedReceipt.kind === "opening")
+		expect(orderedReceipt.projection.primaryCaseIds).toEqual(["training-2"]);
 	if (afterSubmission.kind !== "opening")
 		throw new Error(
 			`Could not open after the submission: ${afterSubmission.kind}`,
