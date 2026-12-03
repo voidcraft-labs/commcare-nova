@@ -2259,11 +2259,8 @@ function readBlock(
 			if (property === "owner_id") {
 				const relevant = bind.attribs.relevant;
 				if (creates) {
-					const guardedOwner =
-						relevant !== undefined &&
-						rows[0] === row &&
-						untrimmed(text).trimmed &&
-						laterOwnerGuardIsHeld(xform, block, relevant);
+					const value = untrimmed(text);
+					const guardedOwner = laterOwnerGuardIsHeld(xform, block, relevant);
 					const sharedName = name?.readsField;
 					// The existing create-name guard checks the same answer after the
 					// device's trim. Keep the text submitted by HQ and the row order.
@@ -2271,6 +2268,7 @@ function readBlock(
 						relevant !== undefined &&
 						rows.length > 1 &&
 						rows.at(-1) === row &&
+						writes.length > 0 &&
 						sharedName?.field.kind === "text" &&
 						name !== undefined &&
 						name.keepNameText !== true &&
@@ -2278,39 +2276,18 @@ function readBlock(
 						text === `/${root}/${fieldIdsOf(sharedName)[0]}` &&
 						calc("case/create/case_name") !== undefined &&
 						untrimmed(calc("case/create/case_name") as string).trimmed &&
-						!laterOwnerGuardIsHeld(xform, block, relevant);
-					const legacyOwner = guardedOwner || keepOwnerTextAfterWrites;
-					if (
-						legacyOwner &&
-						(target.kind !== "new" ||
-							target.idFrom !== undefined ||
-							target.authoredId !== undefined ||
-							block.repeat !== null ||
-							segments.join("/") !== "operations/block" ||
-							conditionWrapper !== undefined ||
-							ownerCondition !== undefined ||
-							form.form.type !== "survey")
-					)
-						return {
-							ok: false,
-							claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-							at: { element: bind, attribute: "relevant" },
-						};
+						!guardedOwner;
+					const nativeUpdate = {
+						position: index,
+						...(!value.trimmed && { raw: true as const }),
+						...(guardedOwner && { guarded: true as const }),
+					};
 					ownerAfterCreate = {
-						...(!legacyOwner && {
-							nativeUpdate: {
-								position: index,
-								...(!untrimmed(text).trimmed && { raw: true as const }),
-								...(relevant === undefined &&
-									laterOwnerGuardIsHeld(xform, block, relevant) && {
-										guarded: true as const,
-									}),
-							},
-						}),
+						nativeUpdate,
 						...(keepOwnerTextAfterWrites && {
 							keepOwnerTextAfterWrites: true as const,
 						}),
-						owner: readOwner(untrimmed(text).text, root, {
+						owner: readOwner(value.text, root, {
 							element: bind,
 							attribute: "calculate",
 						}),
@@ -2624,16 +2601,7 @@ function readBlock(
 						),
 					);
 	} else sharedHolds = false;
-	if (
-		(ownerLed && !sharedHolds) ||
-		(ownerAfterCreate !== undefined &&
-			ownerAfterCreate.nativeUpdate === undefined &&
-			(closes ||
-				links.length > 0 ||
-				typeCalculation !== undefined ||
-				choiceType !== undefined ||
-				retype !== undefined))
-	) {
+	if (ownerLed && !sharedHolds) {
 		const ownerBind = bindAt("case/update/owner_id");
 		return {
 			ok: false,
