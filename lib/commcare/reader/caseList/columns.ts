@@ -282,11 +282,11 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}raw-value-in-a-named-case-tile`,
 		"schema:DetailColumn.format",
 	),
-	invisibleGroupedBody: refuse(
+	invisibleGroupedBody: take(
 		`${A}invisible-text-in-a-web-apps-grouped-tile-body`,
 		"schema:DetailColumn.format",
 	),
-	addressGroupedBody: refuse(
+	addressGroupedBody: take(
 		`${A}address-in-a-web-apps-grouped-tile-body`,
 		"schema:DetailColumn.format",
 	),
@@ -1861,19 +1861,6 @@ function readColumn(
 		typeof column.peek("format") === "string"
 			? (column.peek("format") as string)
 			: "plain";
-	if (options.widthZeroValueShowsInWebApps) {
-		const address = format === "address";
-		column.refuse(
-			"format",
-			address ? C.addressGroupedBody : C.invisibleGroupedBody,
-			{
-				reason: address
-					? "Web Apps displays this map value below the group heading."
-					: "Web Apps displays this Search Only value below the group heading.",
-			},
-		);
-		return undefined;
-	}
 	const others =
 		claimOtherKeys(
 			column,
@@ -2092,9 +2079,11 @@ function readColumn(
 			: hiddenOnList
 				? options.namedTile
 					? C.namedInvisible
-					: options.inTile
-						? C.invisibleInTile
-						: C.invisible
+					: options.widthZeroValueShowsInWebApps
+						? C.invisibleGroupedBody
+						: options.inTile
+							? C.invisibleInTile
+							: C.invisible
 				: C.plain;
 		// A load behavior is a calculated value's, so an attribute column that keeps one reads as
 		// the calculation it is (below), which Nova writes back with the behavior.
@@ -2257,9 +2246,11 @@ function readColumn(
 					"format",
 					options.namedTile
 						? C.namedInvisible
-						: options.inTile
-							? C.invisibleInTile
-							: C.invisible,
+						: options.widthZeroValueShowsInWebApps
+							? C.invisibleGroupedBody
+							: options.inTile
+								? C.invisibleInTile
+								: C.invisible,
 					String,
 				).value;
 			return proposal(
@@ -2427,11 +2418,13 @@ function readColumn(
 		// cell and Web Apps hides it on ordinary tiles and group headings.
 		column.take(
 			"format",
-			count > 1
-				? C.severalAddressAdvanced
-				: options.inTile && screen === "short"
-					? C.invisibleInTile
-					: C.address,
+			options.widthZeroValueShowsInWebApps
+				? C.addressGroupedBody
+				: count > 1
+					? C.severalAddressAdvanced
+					: options.inTile && screen === "short"
+						? C.invisibleInTile
+						: C.address,
 			String,
 		).value;
 		return proposal({

@@ -2220,10 +2220,12 @@ Three facts shape everything above the wire:
   `cloudcare/.../formplayer/menus/views.js::CaseTileGroupedListView.initialize`
   computes `isHeaderRow = (y) => y < groupHeaderRows` and never splits a cell, so
   a field crossing the line is drawn wholly in the heading, from the group's
-  first case. The validator refuses that, a heading covering every occupied row,
-  and a heading no field sits in;
-  `lib/domain/modules.ts::tileGroupHeaderRowChoices` is the constructive twin the
-  builder offers, pinned against those refusals in both directions.
+  first case. Zero draws only the body, and a heading covering every occupied
+  row draws only the heading. A negative depth keeps the server's group order
+  and gives every case its own selectable tile. The editor accepts the signed
+  integer range Core reads. A Search Only or Address cell retains its zero-width
+  format and its grid placement. Web Apps displays its saved value as Markdown
+  in the body, and hides it in the heading and in ungrouped tiles.
 - **A group is ONE choice, and it opens the group's first case.** That same
   `initialize` clones the models and removes every non-first one from the
   rendered collection, and

@@ -496,6 +496,7 @@ export function buildCaseWorkspaceBlueprint(appId: string): BlueprintDoc {
 								visibleInList: true,
 								visibleInDetail: true,
 								tile: tileCell(3, 1, 3, 1, {
+									androidOnly: true,
 									horizontalAlign: "right",
 									fontSize: "small",
 								}),

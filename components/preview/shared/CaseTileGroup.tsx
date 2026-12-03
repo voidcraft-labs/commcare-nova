@@ -106,6 +106,7 @@ export function CaseTileGroup({
 						<CaseTile
 							key={row.case_id}
 							projection={projection.body}
+							groupedBody
 							columns={columns}
 							row={row}
 							caseProperties={caseProperties}
