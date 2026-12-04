@@ -85,17 +85,31 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 				textWire({ kind: "connection", field: test.field }),
 				w.str(test.value),
 			);
-		case "match-text":
-			return w.call(test.operation, [
-				textWire(test.value),
-				textWire(test.pattern),
-			]);
+		case "match-text": {
+			const value = textWire(test.value);
+			const pattern = textWire(test.pattern);
+			return test.operation === "=" || test.operation === "!="
+				? w.cmp(
+						test.operation,
+						w.call("string", [value]),
+						w.call("string", [pattern]),
+					)
+				: w.call(test.operation, [value, pattern]);
+		}
 		case "all":
 			return w.and(...test.tests.map(conditionWire));
 		case "any":
 			return w.or(...test.tests.map(conditionWire));
 		case "not":
 			return w.not(conditionWire(test.test));
+		case "text-present":
+			return w.call("boolean", [textWire(test.value)]);
+		case "choose":
+			return w.call("if", [
+				conditionWire(test.when),
+				conditionWire(test.yes),
+				conditionWire(test.no),
+			]);
 		case "constant":
 			return w.call(test.matches ? "true" : "false");
 	}

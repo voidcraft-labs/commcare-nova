@@ -431,6 +431,82 @@ describe("tiles", () => {
 	});
 
 	it.each([
+		"child::a[. = @case_type]/attribute::relationship",
+		"./a[. = @case_type]/./@relationship",
+	])("keeps the connection selection in %s", async (identifier) => {
+		const grouping = {
+			identifier: "a",
+			key: "relationship",
+			headerRows: 1,
+			test: {
+				kind: "match-text",
+				operation: "=",
+				value: { kind: "connection", field: "connected-case" },
+				pattern: { kind: "connection", field: "case-type" },
+			},
+		} satisfies NonNullable<CaseTileLayout["grouping"]>;
+		const reading = await readLists(
+			patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					plainColumn(uuid(2), "notes", "Notes", {
+						tile: tileCell(0, 1, 12, 1),
+					}),
+				],
+				{ list: { tile: { grouping } } },
+			),
+			{
+				firstPassOnly: false,
+				edit(app) {
+					Object.assign(app.modules[0].case_details.short.case_tile_group, {
+						index_identifier: identifier,
+					});
+				},
+			},
+		);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).tile?.grouping).toEqual(grouping);
+	});
+
+	it("filters the chosen key after connection selection without changing its position", async () => {
+		const grouping = {
+			identifier: "*",
+			headerRows: 1,
+			key: "relationship",
+			predicates: [
+				{ kind: "position", position: 2 },
+				{ kind: "is", field: "relationship", value: "extension" },
+				{ kind: "constant", matches: true },
+			],
+		} satisfies NonNullable<CaseTileLayout["grouping"]>;
+		const reading = await readLists(
+			patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					plainColumn(uuid(2), "notes", "Notes", {
+						tile: tileCell(0, 1, 12, 1),
+					}),
+				],
+				{ list: { tile: { grouping } } },
+			),
+			{
+				firstPassOnly: false,
+				edit(app) {
+					Object.assign(app.modules[0].case_details.short.case_tile_group, {
+						index_identifier: "*[2]/@relationship[. = 'extension'][1]",
+					});
+				},
+			},
+		);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).tile?.grouping).toEqual(grouping);
+	});
+
+	it.each([
 		["-my-parent", "case-tile-group-identifier-starts-with-a-hyphen"],
 		["my parent", "case-tile-group-identifier-with-interior-space"],
 		["parent/parent", "case-tile-group-path-through-a-scalar-index"],

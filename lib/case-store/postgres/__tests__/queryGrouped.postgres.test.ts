@@ -486,6 +486,43 @@ describe("PostgresCaseStore.queryGrouped", () => {
 		const textLiteral = (value: string) => ({ kind: "text" as const, value });
 		const childFirst = await names([child, first]);
 		const firstChild = await names([first, child]);
+		const joinedChild: CaseTileConnectionPredicate = {
+			kind: "match-text",
+			operation: "=",
+			value: relationship,
+			pattern: {
+				kind: "concat",
+				parts: [textLiteral("ch"), textLiteral("ild")],
+			},
+		};
+		const match = { kind: "constant", matches: true } as const;
+		const skip = { kind: "constant", matches: false } as const;
+		expect(
+			await names([
+				{
+					kind: "choose",
+					when: { kind: "text-present", value: relationship },
+					yes: joinedChild,
+					no: skip,
+				},
+				first,
+			]),
+		).toEqual(childFirst);
+		expect(
+			await names([
+				{ kind: "choose", when: joinedChild, yes: skip, no: match },
+				first,
+			]),
+		).toEqual([
+			["extension", ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
+		expect(
+			await names([
+				{ kind: "text-present", value: { kind: "concat", parts: [] } },
+				first,
+			]),
+		).toEqual([["", ["Ada", "Ben", "Cal", "Dot", "Eve"]]]);
 		expect(
 			await names([
 				child,

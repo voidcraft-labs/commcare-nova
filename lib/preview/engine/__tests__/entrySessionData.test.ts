@@ -426,6 +426,73 @@ describe("entrySessionData", () => {
 		const doc = households();
 		expect(session(doc, testUuid("missing-form")).values.size).toBe(0);
 	});
+
+	it("passes the group key from the first connection that survives the ordered filters", () => {
+		const doc = tileFixture("grouped-one", "parent");
+		const moduleUuid = doc.moduleOrder[0];
+		const grouping = doc.modules[moduleUuid].caseListConfig?.tile?.grouping;
+		if (!grouping) throw Error("Expected a grouped tile");
+		grouping.identifier = "*";
+		grouping.predicates = [
+			{
+				kind: "choose",
+				when: {
+					kind: "match-text",
+					operation: "=",
+					value: { kind: "connection", field: "relationship" },
+					pattern: {
+						kind: "concat",
+						parts: [
+							{ kind: "text", value: "ch" },
+							{ kind: "text", value: "ild" },
+						],
+					},
+				},
+				yes: { kind: "constant", matches: true },
+				no: { kind: "constant", matches: false },
+			},
+			{ kind: "position", position: 1 },
+		];
+		const formUuid = doc.formOrder[moduleUuid][0];
+		const snapshot: CaseDatabaseSnapshot = {
+			rows: [
+				row("v1", "visit"),
+				row("v2", "visit"),
+				row("household", "household"),
+			],
+			indices: [
+				{
+					case_id: "v1",
+					ancestor_id: "unmatched",
+					identifier: "a",
+					relationship: "extension",
+					depth: 1,
+					target_case_type: "household",
+				},
+				{
+					case_id: "v1",
+					ancestor_id: "household",
+					identifier: "b",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "household",
+				},
+				{
+					case_id: "v2",
+					ancestor_id: "unchosen",
+					identifier: "a",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "household",
+				},
+			] as CaseDatabaseSnapshot["indices"],
+		};
+		const entry = session(doc, formUuid, {
+			boundCases: [{ caseId: "v1" }],
+			caseDatabase: snapshot,
+		});
+		expect(entry.data.case_id_parent_ids).toBe("household");
+	});
 });
 
 describe("afterSubmitSessionDatums", () => {
