@@ -57,17 +57,13 @@ export function entryPointArguments(
 		if (
 			!ids ||
 			ids.length === 0 ||
-			ids.length > required.maximum ||
 			(required.cardinality === "one" && ids.length !== 1)
 		)
 			refuse(
-				`Choose ${required.cardinality === "one" ? "one case" : `between one and ${required.maximum} cases`} for each required selection.`,
+				`Choose ${required.cardinality === "one" ? "one case" : "at least one case"} for each required selection.`,
 			);
-		if (
-			ids.some((id) => id.trim().length === 0 || id.includes(",")) ||
-			new Set(ids).size !== ids.length
-		)
-			refuse("Case IDs must be nonempty, distinct, and contain no commas.");
+		if (ids.some((id) => id.trim().length === 0 || id.includes(",")))
+			refuse("Choose case IDs with text and no commas.");
 		args.set(required.argumentId, ids.join(","));
 	}
 	const requiredCreations = entry.requiredCreations ?? [];

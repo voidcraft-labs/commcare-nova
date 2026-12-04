@@ -36,6 +36,25 @@ it("transports a single external case ID intact and refuses a collection for a s
 	).toThrow("Choose one case");
 });
 
+it("uses exact ordered case arguments without imposing the list's selection limit", () => {
+	const [single] = entry.requiredSelections;
+	const released = {
+		...entry,
+		requiredSelections: [
+			{ ...single, cardinality: "multiple" as const, maximum: 2 },
+		],
+	};
+	const caseIds = ["case-z", "case-a", "case-z", "case-b"];
+	expect([
+		...entryPointArguments(released, [{ moduleUuid: MODULE, caseIds }]),
+	]).toEqual([["case_id", "case-z,case-a,case-z,case-b"]]);
+	expect(() =>
+		entryPointArguments(released, [
+			{ moduleUuid: MODULE, caseIds: ["two,ids"] },
+		]),
+	).toThrow("no commas");
+});
+
 it("needs no arguments for an entry point without selections and refuses unsolicited case IDs", () => {
 	const noSelections = { ...entry, requiredSelections: [] };
 	expect(entryPointArguments(noSelections, []).toString()).toBe("");

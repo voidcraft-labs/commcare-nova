@@ -73,9 +73,8 @@ export function DeploymentEntryPointLinks({
 				selections: entry.requiredSelections.map((selection) => ({
 					moduleUuid: selection.moduleUuid,
 					caseIds: (values[selection.moduleUuid] ?? "")
-						.split("\n")
-						.map((value) => value.trim())
-						.filter(Boolean),
+						.split(/\r?\n/)
+						.filter((value) => value.trim().length > 0),
 				})),
 			});
 			if (sequence !== generation.current || !isCurrent()) return;
@@ -215,8 +214,8 @@ export function DeploymentEntryPointLinks({
 											id={`${prefix}-${selection.moduleUuid}-help`}
 											className="text-sm text-nova-text-secondary"
 										>
-											One case ID per line, in selection order, up to{" "}
-											{selection.maximum}
+											One case ID per line, in the order the form should receive
+											them.
 										</p>
 									)}
 								</div>
