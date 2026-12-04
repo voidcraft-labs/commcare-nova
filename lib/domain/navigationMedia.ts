@@ -45,6 +45,12 @@ export function isNavigationIconAddress(address: string): boolean {
 	);
 }
 
+/** The native reference factory selects the HTTP loader by a case-sensitive
+ * scheme. Android's menu adapter calls that loader on the UI thread. */
+export function isAndroidNetworkIconAddress(address: string): boolean {
+	return address.startsWith("http://") || address.startsWith("https://");
+}
+
 export function isUnmappedNavigationRecording(address: string): boolean {
 	return (
 		address.startsWith("jr://file/") &&

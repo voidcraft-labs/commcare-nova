@@ -2014,13 +2014,16 @@
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-navigation-icon-address",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: keeps the icon address on its navigation item and language. Android can request HTTP or HTTPS images. Web Apps passes direct HTTP addresses to the browser and looks up other values in the released media map.",
+		"dispositionCell": "**HELD**: preserves the address for Web Apps. Web Apps passes direct HTTP to the browser and looks up other values in the released media map. The Android menu loads lowercase HTTP and HTTPS addresses on its UI thread and stops when Android denies the request.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / RUNS",
+			"cell": "RUNS / UNAVAILABLE (loading the network address stops the menu from opening)",
 			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"android": {
+				"reading": "unavailable",
+				"note": "loading the network address stops the menu from opening"
+			}
 		},
 		"emission": {
 			"cell": "The saved network address under the navigation item’s current icon key",

@@ -455,6 +455,22 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 		android: { reading: "runs" },
 	},
+	"network-navigation-icon": {
+		label: "Network icon on a menu or form",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: {
+			reading: "unavailable",
+			note: "loading the network address stops the menu from opening",
+		},
+		refusal: {
+			what: "has a navigation icon that loads from a web address",
+			why: "CommCare for Android can’t open this menu with that icon.",
+			alternative: "replace the icon with an uploaded image",
+			pickerLine:
+				"Available only in Web Apps. An uploaded image works on Android.",
+		},
+	},
 	"case-list-icon-actions": {
 		label: "Submit from a case list icon",
 		channel: "structure",

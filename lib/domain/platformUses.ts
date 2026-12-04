@@ -78,6 +78,11 @@ import {
 } from "./modules";
 import { holdsLabelOnlyMedia } from "./multimedia";
 import {
+	isAndroidNetworkIconAddress,
+	type NavigationMedia,
+	navigationFilesInLanguage,
+} from "./navigationMedia";
+import {
 	declaredPlatforms,
 	expressionLeafFeature,
 	PLATFORM_FEATURE_IDS,
@@ -400,6 +405,33 @@ export function platformFeatureUses(
 			(parent !== undefined && menuScreenOf(doc, parent).kind === "first-menu")
 		);
 	};
+	const navigationApp = wanted("network-navigation-icon")
+		? effectiveAppLocalization(doc.localization)
+		: undefined;
+	const usesNetworkIcon = (carrier: NavigationMedia | undefined) => {
+		if (navigationApp === undefined || !carrier?.mediaByLanguage) return false;
+		const canReach = (
+			languages: readonly string[],
+			profile?: readonly string[],
+		) =>
+			languages.some((language) => {
+				const { iconAddress } = navigationFilesInLanguage(
+					carrier,
+					language,
+					navigationApp,
+					profile,
+				);
+				return (
+					iconAddress !== undefined && isAndroidNetworkIconAddress(iconAddress)
+				);
+			});
+		return (
+			canReach(navigationApp.languageOrder) ||
+			Object.values(doc.appSettings.installationProfiles ?? {}).some(
+				({ languages }) => canReach(languages, languages),
+			)
+		);
+	};
 	for (const moduleUuid of doc.moduleOrder) {
 		const module = doc.modules[moduleUuid];
 		if (module === undefined) continue;
@@ -414,6 +446,30 @@ export function platformFeatureUses(
 				options.activeSearchValidationCaptions,
 			),
 		);
+		const moduleOwner = { kind: "module", moduleUuid } as const;
+		if (usesNetworkIcon(module))
+			out.push(
+				slotUse("network-navigation-icon", moduleOwner, "mediaByLanguage"),
+			);
+		if (usesNetworkIcon(module.caseListMenuItem))
+			out.push(
+				slotUse(
+					"network-navigation-icon",
+					moduleOwner,
+					"caseListMenuItem.mediaByLanguage",
+				),
+			);
+		if (
+			module.caseListRegistrationForm?.kind === "always" &&
+			usesNetworkIcon(module.caseListRegistrationForm)
+		)
+			out.push(
+				slotUse(
+					"network-navigation-icon",
+					moduleOwner,
+					"caseListRegistrationForm.mediaByLanguage",
+				),
+			);
 		if (
 			module.caseListRegistrationForm?.kind === "always" &&
 			firstMenuCaseOnRoute(moduleUuid) &&
@@ -436,6 +492,11 @@ export function platformFeatureUses(
 				formUuid,
 			};
 			const formUses: PlatformFeatureUse[] = [];
+			if (usesNetworkIcon(form))
+				formUses.push(
+					slotUse("network-navigation-icon", formOwner, "mediaByLanguage"),
+				);
+
 			if (wanted("form-submit-wording") && form.submitLabel !== undefined)
 				formUses.push(slotUse("form-submit-wording", formOwner, "submitLabel"));
 			if (

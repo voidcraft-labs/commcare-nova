@@ -3254,16 +3254,24 @@ export function buildCaseOperationProgramFromDoc(args: {
 	// HQ adds Advanced root loads and opens after the source's case changes.
 	// Their IDs come from the opened entry even if that source changes a
 	// selected row's type before a native block writes it.
+	const basicRoot = sharesOpeningId
+		? rootSubcases.flatMap(({ uuid }) => [
+				uuid,
+				...committed.operations
+					.filter((other) => placements?.get(other.uuid)?.sharesWith === uuid)
+					.map((other) => other.uuid),
+			])
+		: (overlap?.appended ?? []);
+	// A Basic worker update is appended after both authored blocks and
+	// native case actions. Its position in the saved actions has no bearing
+	// on which write wins.
+	const basicWorker = operations.find(({ uuid }) => {
+		const placement = placements?.get(uuid)?.placement;
+		return placement?.kind === "basic" && placement.slot === "usercase";
+	});
 	const appendedRoot =
 		advancedRoot ??
-		(sharesOpeningId
-			? rootSubcases.flatMap(({ uuid }) => [
-					uuid,
-					...committed.operations
-						.filter((other) => placements?.get(other.uuid)?.sharesWith === uuid)
-						.map((other) => other.uuid),
-				])
-			: overlap?.appended);
+		(basicWorker === undefined ? basicRoot : [...basicRoot, basicWorker.uuid]);
 
 	/* A question's answer saved as it is to the own case of a form that
 	 * updates it, or to the worker's record, saves nothing while the question
