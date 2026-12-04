@@ -372,10 +372,9 @@ it("applies and reverses an HQ edit changing the class of a direct case answer",
 });
 
 it.each([
-	"coalesce(/data/note, 7, date('soon'))",
-	"coalesce('pending', date('soon'))",
-	"coalesce(false(), date('soon'))",
 	"if(1, 'yes', date('soon'))",
+	"if(0, date('soon'), 'yes')",
+	"cond(false(), date('soon'), 'yes')",
 ])(
 	"retains a direct saved answer when an invalid date sits in an unreachable branch of %s",
 	async (expression) => {
@@ -392,6 +391,9 @@ it.each([
 	"string(date('soon'))",
 	"concat('clock: ', date('soon'))",
 	"string(date(true()))",
+	"coalesce(/data/note, 7, date('soon'))",
+	"coalesce('pending', date('soon'))",
+	"coalesce(false(), date('soon'))",
 ])(
 	"keeps the native invalid-date finding when %s evaluates that argument",
 	async (expression) => {

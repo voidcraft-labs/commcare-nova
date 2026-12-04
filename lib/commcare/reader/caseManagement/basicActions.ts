@@ -1197,10 +1197,9 @@ function hiddenClockCalculation(
 		readAnswer,
 		assignment !== undefined,
 	);
-	// An opening assignment casts to the bind. A scalar needs separate
-	// evidence that all of its possible values supply a valid clock.
-	const answer =
-		assignment !== undefined && held === "scalar" ? "unknown" : held;
+	// Opening casts hold only a clock or a blank once they succeed. A
+	// field or restored case can supply the text of a clock at runtime.
+	const answer = assignment !== undefined && held === "scalar" ? "day" : held;
 	known.set(field, answer);
 	return answer;
 }
@@ -1216,39 +1215,47 @@ function nativeClockAnswer(
 	castsText: boolean,
 ): ClockAnswer {
 	while (syntax.kind === "group") syntax = syntax.value;
-	if (syntax.kind === "string")
-		return syntax.value === "" ||
-			(castsText && isJavaRosaDateText(syntax.value))
-			? "day"
-			: "scalar";
+	if (syntax.kind === "string") {
+		if (syntax.value === "") return "day";
+		if (!castsText) return "scalar";
+		return isJavaRosaDateText(syntax.value) ? "day" : "unknown";
+	}
 	const result = (child: FormSyntax) =>
 		nativeClockAnswer(child, readAnswer, castsText);
+	const operand = (child: FormSyntax) =>
+		nativeClockAnswer(child, readAnswer, false);
+	if (syntax.kind === "number" && castsText) return "unknown";
 	if (syntax.kind === "negative")
-		return result(syntax.value) === "unknown" ? "unknown" : "scalar";
+		return castsText || operand(syntax.value) === "unknown"
+			? "unknown"
+			: "scalar";
 	if (syntax.kind === "binary") {
-		if (result(syntax.left) === "unknown") return "unknown";
+		if (castsText || operand(syntax.left) === "unknown") return "unknown";
 		const known = staticBoolean(syntax.left);
 		if (
 			(syntax.op === "or" && known === true) ||
 			(syntax.op === "and" && known === false)
 		)
 			return "scalar";
-		return result(syntax.right) === "unknown" ? "unknown" : "scalar";
+		return operand(syntax.right) === "unknown" ? "unknown" : "scalar";
 	}
 	if (syntax.kind !== "call") return readAnswer(syntax);
 	switch (syntax.name) {
 		case "now":
 		case "today":
 			return syntax.args.length === 0 ? "day" : "unknown";
+		case "true":
+		case "false":
+			return !castsText && syntax.args.length === 0 ? "scalar" : "unknown";
 		case "date":
 			return syntax.args.length === 1 &&
 				!impossibleDateArgument(syntax.args[0]) &&
-				result(syntax.args[0]) !== "unknown"
+				operand(syntax.args[0]) !== "unknown"
 				? "day"
 				: "unknown";
 		case "if": {
 			const [test, yes, no] = syntax.args;
-			if (syntax.args.length !== 3 || result(test) === "unknown")
+			if (syntax.args.length !== 3 || operand(test) === "unknown")
 				return "unknown";
 			const truth = staticBoolean(test);
 			return truth === undefined
@@ -1260,7 +1267,7 @@ function nativeClockAnswer(
 			if (args.length < 3 || args.length % 2 !== 1) return "unknown";
 			let held: ClockAnswer = "day";
 			for (let i = 0; i < args.length - 1; i += 2) {
-				if (result(args[i]) === "unknown") return "unknown";
+				if (operand(args[i]) === "unknown") return "unknown";
 				const truth = staticBoolean(args[i]);
 				if (truth === false) continue;
 				held = mergeClockAnswers(held, result(args[i + 1]));
@@ -1270,6 +1277,9 @@ function nativeClockAnswer(
 		}
 		case "coalesce": {
 			if (syntax.args.length === 0) return "unknown";
+			// Core first evaluates every argument, then selects the first
+			// nonempty value. An unselected argument can still throw.
+			if (syntax.args.some((arg) => operand(arg) === "unknown")) return "unknown";
 			let held: ClockAnswer = "day";
 			for (const child of syntax.args) {
 				held = mergeClockAnswers(held, result(child));
@@ -1278,7 +1288,7 @@ function nativeClockAnswer(
 			return held;
 		}
 		default:
-			return syntax.args.some((arg) => result(arg) === "unknown")
+			return syntax.args.some((arg) => operand(arg) === "unknown")
 				? "unknown"
 				: readAnswer(syntax);
 	}
@@ -2350,11 +2360,7 @@ function readUpdateMap(
 			});
 		const read = readUpdate(r, cursor, property, edit, pathClaim, keyClaim, {
 			hiddenClock:
-				slot === "usercase" ||
-				(slot === "own" &&
-					r.type === "followup" &&
-					via === undefined &&
-					!RESERVED_CASE_OPERATION_TYPES.has(r.caseType)),
+				slot === "usercase" || !RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
 			parent: linkedDay,
 			categoryOrState: ordinaryOwnFollowup && categoryOrState,
 			externalId: ordinaryOwnFollowup && property === "external_id",
@@ -2363,7 +2369,12 @@ function readUpdateMap(
 		});
 		if (!read.ok || read.value === undefined) continue;
 		// The catalog types a supported parent write at its reached case.
-		if (read.value.day === true && via !== undefined && !linkedDay) {
+		if (
+			read.value.day === true &&
+			via !== undefined &&
+			!linkedDay &&
+			!boundDateTime(r.form, read.value.field)
+		) {
 			finding(
 				r.ctx,
 				BASIC_CLAIMS.datetimeStraight,
@@ -2405,7 +2416,9 @@ function readUpdateMap(
 		const explicitHiddenDay =
 			slot === "own" &&
 			boundDateTime(r.form, field) &&
-			(read.onlyIfChanged ||
+			(r.type !== "followup" ||
+				via !== undefined ||
+				read.onlyIfChanged ||
 				bind?.logic.calculate === undefined ||
 				bind.logic.relevant !== undefined);
 		out.writes.push({
@@ -3194,6 +3207,8 @@ function readSubcases(
 					? BASIC_CLAIMS.editFacet
 					: BASIC_CLAIMS.editElsewhere,
 				BASIC_CLAIMS.subcaseQuestionPath,
+				undefined,
+				{ hiddenClock: true, parent: false },
 			);
 			if (!read.ok || read.value === undefined) {
 				ok = false;

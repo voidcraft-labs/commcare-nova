@@ -1978,11 +1978,13 @@ function validateVia(
 		const placement = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		)?.placement;
-		const answerType = day
-			? "date"
-			: answer &&
-				formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
-					?.type;
+		const answerType = write.untypedAnswer
+			? "text"
+			: day
+				? "date"
+				: answer &&
+					formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
+						?.type;
 		const basic =
 			operation.action === "own" &&
 			(ctx.form.type === "followup" || ctx.form.type === "close") &&

@@ -462,17 +462,30 @@ it.each([
 );
 
 it.each([
-	["clock", true, undefined],
-	["pending", false, "pending"],
-	["007", false, "007"],
-	["2025-04-06T01:30:00.000Z", false, "2025-04-06T01:30:00.000000Z"],
+	["calculation", "clock", "date", "prior", undefined],
+	["calculation", "pending", "string", "prior", "pending"],
+	["calculation", "007", "string", "7", "007"],
+	[
+		"calculation",
+		"2025-04-06T01:30:00.000Z",
+		"string",
+		"prior",
+		"2025-04-06T01:30:00.000000Z",
+	],
+	["edited-only", "number", "number", "007", "007"],
+	["edited-only", "number", "number", "8", "7"],
+	["edited-only", "true", "boolean", "pending", "pending"],
+	["edited-only", "true", "boolean", "", "1"],
+	["edited-only", "false", "boolean", "", ""],
+	["edited-only", "false", "boolean", "pending", "0"],
+	["edited-only", "007", "string", "7", "007"],
 ] as const)(
-	"keeps the native Hidden Value result class in signed Preview for %s",
-	async (note, usesDay, receivedText) => {
+	"keeps the native Hidden Value result class in signed Preview with %s, answer %s (%s), and prior value %s",
+	async (sourceKind, note, scalar, prior, receivedText) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic typed Hidden Value opening");
 		const input = JSON.parse(
 			readFileSync(
-				"proof/hq-reads/worker-choice-journeys/typed-hidden-mixed-calculation-source.json",
+				`proof/hq-reads/worker-choice-journeys/typed-hidden-mixed-${sourceKind}-source.json`,
 				"utf8",
 			),
 		) as LaneReadInput;
@@ -517,8 +530,9 @@ it.each([
 		);
 		await pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-			VALUES ($1,$2,'visited-person','person','Visited person','open',$3,'{"kept":"original note"}')`,
-			[app, project, member.id],
+			VALUES ($1,$2,'visited-person','person','Visited person','open',$3,
+				jsonb_build_object('kept','original note','visit_day',$4::text))`,
+			[app, project, member.id, prior],
 		);
 		const device = androidDevice();
 		const context = await resolveAuthorizedPreviewContext({
@@ -577,9 +591,10 @@ it.each([
 			const answer = ready.mutation.operationAnswers?.root.find(
 				({ fieldUuid }) => fieldUuid === hidden,
 			);
-			expect(answer?.untypedAnswerClass).toBe(usesDay ? "date" : "string");
+			expect(answer?.untypedAnswerClass).toBe(scalar);
 			expect(typeof answer?.value).toBe("string");
-			const deviceValue = usesDay ? String(answer?.value).slice(0, 10) : note;
+			const deviceValue =
+				scalar === "date" ? String(answer?.value).slice(0, 10) : answer?.value;
 			const result = await submitFormAction(
 				{
 					...ready.mutation,
@@ -595,11 +610,13 @@ it.each([
 				request.run,
 			);
 			if (result.kind !== "followup") throw new Error(JSON.stringify(result));
-			expect(
-				result.caseDatabasePatch?.rows.find(
-					({ case_id }) => case_id === "visited-person",
-				)?.properties,
-			).toMatchObject({ kept: "original note", visit_day: deviceValue });
+			const expected = receivedText ?? deviceValue;
+			if (expected !== prior)
+				expect(
+					result.caseDatabasePatch?.rows.find(
+						({ case_id }) => case_id === "visited-person",
+					)?.properties,
+				).toMatchObject({ kept: "original note", visit_day: deviceValue });
 			const { rows } = await pool.query(
 				"SELECT properties FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id='visited-person'",
 				[app, project],
@@ -608,7 +625,7 @@ it.each([
 				{
 					properties: {
 						kept: "original note",
-						visit_day: receivedText ?? deviceValue,
+						visit_day: expected,
 					},
 				},
 			]);
