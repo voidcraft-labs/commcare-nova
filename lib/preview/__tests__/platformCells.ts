@@ -74,6 +74,8 @@ const outside = (reason: string): PlatformCell => ({
 export const PLATFORM_CELLS: Readonly<
 	Record<`${string}@${Platform}`, PlatformCell>
 > = {
+	"application-and-settings/translations-generated-navigation-icon-address@android":
+		browser("android-menu-icons"),
 	// A visit on each worker exercises the settings that change an entry or its saved answer.
 	"questions/select1-compact-compact-n@web-apps": browser(
 		"visit-display-web-apps",
@@ -422,6 +424,8 @@ export const PLATFORM_CELLS: Readonly<
 		model("tiles-flat-android"),
 	"menus-and-case-lists/case-tile-group-by-filtered-connection@android":
 		model("tiles-flat-android"),
+	"menus-and-case-lists/case-tile-group-web-apps-connection-name@android":
+		structural("web-tile-connection-name"),
 	"menus-and-case-lists/show-border-show-shading@android": model(
 		"tile-border-shading-android",
 	),
@@ -438,6 +442,9 @@ export const PLATFORM_CELLS: Readonly<
 		"link-column-raw-android",
 	),
 	"case-search/address-picker-on-a-search-screen@android": model(
+		"search-address-picker-android",
+	),
+	"case-search/address-picker-redundant-input@android": model(
 		"search-address-picker-android",
 	),
 	"case-search/legacy-address-input-kept-as-address-appearance@android": model(
@@ -487,6 +494,12 @@ export const PLATFORM_CELLS: Readonly<
 	),
 	"case-search/a-required-or-validation-test-with-no-message-in-any-language@android":
 		model("search-field-checks-android"),
+	"case-search/validation-calls-original-context@web-apps": expression(
+		"search-original-validation-context",
+	),
+	"case-search/validation-calls-original-context@android": model(
+		"search-original-context-android",
+	),
 	"case-search/hidden-exclude-with-a-default-value-on-a-prompt-with-no-itemset@android":
 		model("hidden-search-field-android"),
 	"case-search/hidden-exclude-without-a-default-value-on-a-prompt-with-no@android":
@@ -648,6 +661,11 @@ export const PLATFORM_CELLS: Readonly<
 		structural("search-result-detail-text"),
 	"menus-and-case-lists/standalone-search-result-detail-fixed-text@android":
 		structural("search-result-detail-text"),
+	"menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt@android":
+		structural("search-result-detail-text"),
+	"expressions-and-data/scoped-search-input-results-read@android": structural(
+		"search-result-detail-text",
+	),
 	"menus-and-case-lists/inline-search-result-own-text-property@android":
 		structural("forms-read-search"),
 	"menus-and-case-lists/invisible-or-address-column-in-a-custom-tile@android":

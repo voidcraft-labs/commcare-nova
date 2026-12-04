@@ -5006,6 +5006,7 @@ export function CaseListScreen({
 							<PreviewNavigationIcon
 								assetId={alwaysRegisterAction.icon}
 								address={alwaysRegisterAction.iconAddress}
+								loadWithScreen={step === "browse"}
 								className="size-6 shrink-0 rounded-md object-cover"
 								fallback={<Icon icon={tablerPlus} width="16" height="16" />}
 							/>
