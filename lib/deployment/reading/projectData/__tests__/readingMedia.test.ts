@@ -351,30 +351,47 @@ describe("readingMediaFindings", () => {
 });
 
 describe("adoptedMediaFiles", () => {
-	it("gives one file per path of each held file, two assets for one content before the publish and one after", () => {
+	it("keeps both HQ file identities and their paths under one asset before and after publication", () => {
 		const { plan } = planned();
 		const verdicts = {
 			"CommCareImage/a": held("same"),
 			"CommCareImage/b": held("same"),
 			"CommCareAudio/s": { kind: "missing" } as const,
 		};
-		const before = adoptedMediaFiles(withVerdicts(plan, verdicts));
+		const judged = withVerdicts(plan, verdicts);
+		const before = adoptedMediaFiles(judged);
+		const [previewAsset] = ["a", "b"]
+			.map((id) => provisionalReadingMediaId(APP, "CommCareImage", id))
+			.sort();
+		const media = readingMediaIndex({
+			source: SOURCE,
+			appId: APP,
+			plan: judged,
+		});
+		expect(media.resolve("jr://file/a.png")).toMatchObject({
+			kind: "asset",
+			assetId: previewAsset,
+		});
+		expect(media.resolve("jr://file/b.png")).toMatchObject({
+			kind: "asset",
+			assetId: previewAsset,
+		});
 		expect(before).toEqual([
 			{
 				hqPath: "jr://file/a.png",
-				assetId: provisionalReadingMediaId(APP, "CommCareImage", "a"),
+				assetId: previewAsset,
 				contentHash: "same",
 				extension: ".png",
 			},
 			{
 				hqPath: "jr://file/a2.png",
-				assetId: provisionalReadingMediaId(APP, "CommCareImage", "a"),
+				assetId: previewAsset,
 				contentHash: "same",
 				extension: ".png",
 			},
 			{
 				hqPath: "jr://file/b.png",
-				assetId: provisionalReadingMediaId(APP, "CommCareImage", "b"),
+				assetId: previewAsset,
 				contentHash: "same",
 				extension: ".png",
 			},

@@ -16,6 +16,10 @@ import {
 	menuWithInheritedCaseSettings,
 } from "@/lib/domain/listedForms";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
+import {
+	activeRetainedMediaPlacements,
+	retainedMediaFileIsInstalled,
+} from "@/lib/domain/mediaPlacement";
 import { walkAssetRefs } from "@/lib/domain/mediaRefs";
 import {
 	isUnmappedNavigationRecording,
@@ -29,7 +33,9 @@ import {
 	generatedWordingOverrides,
 } from "./generatedWording";
 import { projectMenuBadge } from "./menuBadge";
-import { requireAssetRef } from "./multimedia/assetWirePath";
+import { jrFileRef, requireAssetRef } from "./multimedia/assetWirePath";
+import { hqFileReferences } from "./multimedia/hqFileReferences";
+import { placedMediaRef, withPlacedMediaFiles } from "./multimedia/placedFiles";
 import { basicActionsWriteWorker } from "./session";
 import { inlineSearchInstance } from "./suite/case-search/types";
 import type { TargetFacts } from "./targetFacts";
@@ -184,7 +190,6 @@ import {
 	alwaysOfferedRegistrationOf,
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
-	caseImageMapFile,
 	caseListActionHosts,
 	effectiveCaseSearchConfig,
 	effectivePostSubmit,
@@ -198,7 +203,7 @@ import {
 	type Uuid,
 	type WireStringSource,
 } from "@/lib/domain";
-import { caseImageOverride } from "@/lib/domain/caseImageFiles";
+import { caseImageSelection } from "@/lib/domain/caseImageFiles";
 import {
 	caseListFormLabelUnit,
 	caseListMenuItemLabelUnit,
@@ -303,10 +308,10 @@ function registerActionFor(
 	hostModuleUuid: Uuid,
 	target: { readonly moduleUuid: Uuid; readonly formUuid: Uuid },
 	localization: CommCareLocalization,
+	assets: AssetManifest | undefined,
 ): RegisterActionContext {
 	const slot = alwaysOfferedRegistrationOf(doc, hostModuleUuid);
-	const media =
-		slot && localization.navigationMedia(localization.defaultLanguage, slot);
+	const media = emittedNavigationMedia(localization, slot, assets);
 	const relevant =
 		slot === undefined
 			? noMatchesRelevancy(
@@ -329,14 +334,33 @@ function registerActionFor(
 		),
 		...(relevant !== undefined && { relevant }),
 		labelLocaleId: `case_list_form.m${moduleIndexOf(linkContext, hostModuleUuid)}`,
-		icon:
-			media?.iconAddress !== undefined
-				? { address: media.iconAddress }
-				: media?.icon,
-		audioLabel:
-			media?.audioAddress !== undefined
-				? { address: media.audioAddress }
-				: media?.audioLabel,
+		...media,
+	};
+}
+
+function emittedNavigationMedia(
+	localization: CommCareLocalization,
+	carrier: NavigationMedia | undefined,
+	assets: AssetManifest | undefined,
+) {
+	if (!carrier) return {};
+	const media = localization.navigationMedia(
+		localization.defaultLanguage,
+		carrier,
+	);
+	const icon =
+		media.iconAddress ??
+		(assets &&
+			media.icon &&
+			placedMediaRef(media.icon, media.iconSourcePath, assets));
+	const audio =
+		media.audioAddress ??
+		(assets &&
+			media.audioLabel &&
+			placedMediaRef(media.audioLabel, media.audioSourcePath, assets));
+	return {
+		icon: icon === undefined ? media.icon : { address: icon },
+		audioLabel: audio === undefined ? media.audioLabel : { address: audio },
 	};
 }
 
@@ -359,6 +383,7 @@ function installedMediaOf(
 	doc: BlueprintDoc,
 	assets: AssetManifest,
 	profileUuid: Uuid | undefined,
+	hqJson: HqApplication,
 ): AssetManifest {
 	const caseImages = new Set<string>();
 	const otherUses = new Set<string>();
@@ -380,14 +405,46 @@ function installedMediaOf(
 		}
 	}
 	for (const asset of otherUses) caseImages.delete(asset);
-	if (caseImages.size === 0 && navigation.size === 0) return assets;
+	const placements = [...activeRetainedMediaPlacements(doc).values()];
+	const placedAssets = new Set<string>(
+		placements.map((placement) => placement.asset),
+	);
+	const publishedPaths = placements.length
+		? hqFileReferences(hqJson)
+		: undefined;
+	if (caseImages.size === 0 && navigation.size === 0 && placements.length === 0)
+		return assets;
 	const app = effectiveAppLocalization(doc.localization);
 	const languages =
 		profileUuid === undefined
 			? undefined
 			: installationLanguages(doc, profileUuid);
+	const codes =
+		languages && new Set(languages.map((language) => app.wireCodes[language]));
 	return new Map(
-		[...assets].filter(([id]) => {
+		[...assets].filter(([id, asset]) => {
+			if (
+				placedAssets.has(asset.assetId) &&
+				!asset.retainedSourcePath &&
+				id !== doc.logo &&
+				!publishedPaths?.has(asset.wirePath)
+			)
+				return false;
+			const source = asset.retainedSourcePath ?? jrFileRef(asset.wirePath);
+			if (
+				placements.some(
+					(placement) =>
+						placement.sourcePath === source &&
+						placement.asset === asset.assetId,
+				)
+			)
+				return retainedMediaFileIsInstalled(
+					placements,
+					asset.assetId,
+					source,
+					codes,
+					doc,
+				);
 			const role =
 				navigation.get(id) ?? (caseImages.has(id) ? "icon" : undefined);
 			return (
@@ -552,7 +609,7 @@ function compileArchive(
 			),
 		),
 	);
-	const assets = opts.assets;
+	const assets = opts.assets && withPlacedMediaFiles(authoredDoc, opts.assets);
 	const lookupNaming = opts.lookupNaming;
 	const localization = commCareLocalization(
 		authoredDoc,
@@ -573,7 +630,7 @@ function compileArchive(
 	const installedMedia =
 		assets === undefined
 			? new Map()
-			: installedMediaOf(doc, assets, opts.installationProfileUuid);
+			: installedMediaOf(doc, assets, opts.installationProfileUuid, hqJson);
 	const mediaMembers = new Map(
 		[...installedMedia.values()].map((asset) => [asset.wirePath, asset]),
 	);
@@ -645,7 +702,13 @@ function compileArchive(
 		base: string,
 		carrier: NavigationMedia | undefined,
 	) {
-		if (!carrier?.mediaByLanguage && !carrier?.mediaByFormerCode) return;
+		if (
+			!carrier ||
+			(!carrier.mediaByLanguage &&
+				!carrier.mediaByFormerCode &&
+				!authoredDoc.appSettings.retainedMediaPlacements?.length)
+		)
+			return;
 		if (
 			carrier.icon ||
 			Object.values(carrier.mediaByLanguage ?? {}).some(
@@ -669,19 +732,13 @@ function compileArchive(
 		where: string,
 		badge?: Parameters<typeof buildNavMenuNode>[6],
 	) {
-		const media =
-			carrier &&
-			localization.navigationMedia(localization.defaultLanguage, carrier);
+		const media = emittedNavigationMedia(localization, carrier, assets);
 		collectMenuFiles(base, carrier);
 		return buildNavMenuNode(
 			label,
 			base,
-			media?.iconAddress !== undefined
-				? { address: media.iconAddress }
-				: media?.icon,
-			media?.audioAddress !== undefined
-				? { address: media.audioAddress }
-				: media?.audioLabel,
+			media.icon,
+			media.audioLabel,
 			assets,
 			where,
 			badge,
@@ -928,6 +985,7 @@ function compileArchive(
 						moduleUuid,
 						registerTarget,
 						localization,
+						assets,
 					);
 		if (registerTarget !== undefined) {
 			collectMenuFiles(
@@ -1746,6 +1804,11 @@ function compileArchive(
 	// The suite is read once; its structure is checked once, and each
 	// app-string table below is held to it.
 	const oracleSuite = readSuiteForOracle(suiteXml);
+	const appLocalization = commCareLocalization(authoredDoc);
+	const appLanguages = appLocalization.languages;
+	const installedAddresses = new Set(
+		[...installedMedia.values()].map((file) => jrFileRef(file.wirePath)),
+	);
 	const retainedUnavailableAudio = new Map<string, ReadonlySet<string>>();
 	const retainedUnavailableImages = new Map<string, ReadonlySet<string>>();
 	for (const [locale, { carrier, role }] of menuMediaLocales) {
@@ -1776,34 +1839,78 @@ function compileArchive(
 			)
 				addresses.add(requireAssetRef(asset, assets, "unavailable menu file"));
 		}
+		if (assets) {
+			for (const code of [
+				...appLanguages,
+				...Object.keys(carrier.mediaByFormerCode ?? {}),
+			]) {
+				const ordinary = appLanguages.includes(code)
+					? appLocalization.storedMenuMedia(code, carrier)
+					: carrier.mediaByFormerCode?.[code];
+				const override = appLanguages.includes(code)
+					? appLocalization.menuMediaOverride(code, carrier)
+					: undefined;
+				for (const [layer, file] of [
+					["ordinary", ordinary],
+					["override", override],
+				] as const) {
+					const id = role === "icon" ? file?.icon : file?.audioLabel;
+					const path = localization.navigationSourcePath(
+						code,
+						carrier,
+						role === "icon" ? "icon" : "audio",
+						layer,
+					);
+					const placed =
+						id && id !== "blank" && placedMediaRef(id, path, assets);
+					if (placed && !installedAddresses.has(placed)) addresses.add(placed);
+				}
+			}
+		}
 		if (addresses.size > 0)
 			(role === "audioLabel"
 				? retainedUnavailableAudio
 				: retainedUnavailableImages
 			).set(locale, addresses);
 	}
+	const caseImagePath = (
+		image: CaseImageLocale,
+		code: string,
+		languages: readonly string[],
+	) => {
+		const selection = caseImageSelection(
+			image.entry,
+			image.view,
+			code,
+			languages,
+		);
+		if (!selection || selection.file === "blank") return undefined;
+		const { file, language, view } = selection;
+		if (typeof file !== "string") return file.address;
+		if (!assets) return undefined;
+		const source = localization.retainedMediaSourcePath({
+			kind: "case-image",
+			owner: image.columnUuid,
+			row: image.rowUuid,
+			language,
+			view,
+		});
+		return (
+			placedMediaRef(file, source, assets) ??
+			requireAssetRef(file, assets, "case image translation")
+		);
+	};
 	const retainedUnavailableCaseImages = new Map<string, ReadonlySet<string>>();
-	for (const [key, { entry, view }] of imageMappingLocales) {
-		const saved = [
-			...Object.values(entry.filesByCode ?? {}),
-			...Object.values(entry.imageOverrides?.[view] ?? {}),
-		];
+	for (const [key, image] of imageMappingLocales) {
 		const unavailable = new Set<string>();
-		for (const file of saved) {
-			if (typeof file !== "string") {
-				unavailable.add(file.address);
-			} else if (
-				file !== "blank" &&
-				assets?.has(file) &&
-				!installedMedia.has(file)
-			) {
-				unavailable.add(
-					requireAssetRef(file, assets, "unavailable case image"),
-				);
+		for (const code of localization.languages) {
+			for (const codes of [appLanguages, localization.languages]) {
+				const path = caseImagePath(image, code, codes);
+				if (path !== undefined && !installedAddresses.has(path))
+					unavailable.add(path);
 			}
 		}
-		if (unavailable.size > 0)
-			retainedUnavailableCaseImages.set(key, unavailable);
+		if (unavailable.size) retainedUnavailableCaseImages.set(key, unavailable);
 	}
 	const suiteErrors = [
 		...validateSuiteStructure(
@@ -1898,7 +2005,6 @@ function compileArchive(
 					localization.languages,
 					generatedText,
 				);
-	const appLanguages = commCareLocalization(authoredDoc).languages;
 	const tables: Record<string, ReadonlyMap<string, string>> = {};
 	const retainedAudioLocales = new Set<string>();
 	for (const [language, dir] of langDirs) {
@@ -1906,25 +2012,16 @@ function compileArchive(
 		for (const [localeId, source] of Object.entries(appStrings)) {
 			const image = imageMappingLocales.get(localeId);
 			if (image !== undefined && assets !== undefined) {
-				const localized = (code: string, codes: readonly string[]) =>
-					caseImageOverride(image.entry, image.view, code) ??
-					caseImageMapFile(image.entry, code, codes);
-				const file =
+				const path =
 					dir === "default"
 						? localization.languages
-								.map((code) => localized(code, localization.languages))
-								.find(
-									(candidate) =>
-										candidate !== undefined && candidate !== "blank",
+								.map((code) =>
+									caseImagePath(image, code, localization.languages),
 								)
-						: localized(language, appLanguages);
-				if (file !== undefined && file !== "blank") {
-					table.set(
-						localeId,
-						typeof file === "string"
-							? requireAssetRef(file, assets, "case image translation")
-							: file.address,
-					);
+								.find((candidate) => candidate !== undefined)
+						: caseImagePath(image, language, appLanguages);
+				if (path !== undefined) {
+					table.set(localeId, path);
 				} else if (dir === "default") {
 					table.set(localeId, "");
 				}
@@ -1933,10 +2030,19 @@ function compileArchive(
 			const menuFile = menuMediaLocales.get(localeId);
 			if (menuFile && assets) {
 				if (menuFile.role === "audioLabel") {
+					let sourcePath: string | undefined;
 					const audio = localization.menuAudioLocale(
 						language,
 						menuFile.carrier,
 						dir === "default",
+						(code, layer) => {
+							sourcePath = localization.navigationSourcePath(
+								code,
+								menuFile.carrier,
+								"audio",
+								layer,
+							);
+						},
 					);
 					if (audio !== undefined) {
 						if (typeof audio !== "string" && !isLocaleFileValue(audio.address))
@@ -1944,7 +2050,8 @@ function compileArchive(
 						table.set(
 							localeId,
 							typeof audio === "string"
-								? requireAssetRef(audio, assets, "local menu translation")
+								? (placedMediaRef(audio, sourcePath, assets) ??
+										requireAssetRef(audio, assets, "local menu translation"))
 								: audio.address,
 						);
 					}
@@ -1963,18 +2070,28 @@ function compileArchive(
 						? localization.navigationMedia(language, menuFile.carrier)
 						: {
 								icon: override.icon ?? ordinary.icon,
+								iconSourcePath:
+									override.icon !== undefined
+										? localization.navigationSourcePath(
+												language,
+												menuFile.carrier,
+												"icon",
+												"override",
+											)
+										: ordinary.iconSourcePath,
 								iconAddress:
 									override.iconAddress ??
 									(override.icon === undefined
 										? ordinary.iconAddress
 										: undefined),
 							};
-				const { icon, iconAddress } = display;
+				const { icon, iconAddress, iconSourcePath } = display;
 				if (iconAddress !== undefined) table.set(localeId, iconAddress);
 				else if (icon && icon !== "blank")
 					table.set(
 						localeId,
-						requireAssetRef(icon, assets, "local menu translation"),
+						placedMediaRef(icon, iconSourcePath, assets) ??
+							requireAssetRef(icon, assets, "local menu translation"),
 					);
 				continue;
 			}

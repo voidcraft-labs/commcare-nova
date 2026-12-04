@@ -677,6 +677,8 @@ export function remapAssetRefs(
 		}
 	};
 	return produce(doc, (draft) => {
+		for (const placement of draft.appSettings.retainedMediaPlacements ?? [])
+			placement.asset = remapUploaded(placement.asset);
 		if (draft.logo) draft.logo = remapUploaded(draft.logo);
 
 		for (const moduleUuid of draft.moduleOrder) {
