@@ -354,7 +354,7 @@ it.each(["whole expression", "case ID", "fallback"] as const)(
 							const attrs = bind.attribs as Record<string, string>;
 							const original = attrs.calculate;
 							const syntax = readFormSyntax(original);
-							if (!syntax.ok || syntax.node.kind !== "call")
+							if (!syntax.ok || syntax.node?.kind !== "call")
 								throw Error("The emitted guard is missing its conditional.");
 							const node =
 								part === "whole expression"
