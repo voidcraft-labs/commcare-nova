@@ -168,6 +168,7 @@ import {
 	type ReadingMediaPlan,
 	readingMediaFindings,
 	readingMediaIndex,
+	readingMediaResolutionMightChange,
 	readingMediaRows,
 } from "./projectData/media";
 import {
@@ -1832,13 +1833,8 @@ async function checkWith(
 		);
 
 	/* 8.1 The reader once more, only where it must. */
-	const missing = plan.files.some(
-		(file) =>
-			Object.hasOwn(plan.verdicts, file.key) &&
-			plan.verdicts[file.key]?.kind === "missing",
-	);
 	let read: ReaderRun;
-	if (input.first !== undefined && !missing)
+	if (input.first !== undefined && !readingMediaResolutionMightChange(plan))
 		read = { kind: "outcome", outcome: input.first };
 	else {
 		read = await runReader(

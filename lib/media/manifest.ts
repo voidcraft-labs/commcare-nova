@@ -17,6 +17,7 @@ import {
 	type ResolvedMediaAsset,
 	wirePathFor,
 } from "@/lib/commcare/multimedia/assetWirePath";
+import { withPlacedMediaFiles } from "@/lib/commcare/multimedia/placedFiles";
 import { loadAssetsByIds, type MediaAssetRecord } from "@/lib/db/mediaAssets";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
@@ -178,7 +179,7 @@ export async function resolveMediaManifest(
 	const manifest = new Map<IconRef, ResolvedMediaAsset>();
 	for (const [id, asset] of entries) manifest.set(id, asset);
 	for (const [id, asset] of builtinEntries) manifest.set(id, asset);
-	return manifest;
+	return withPlacedMediaFiles(doc, manifest);
 }
 
 /**
@@ -188,8 +189,14 @@ export async function resolveMediaManifest(
  * `AssetManifest` type (a `lib/commcare` shape) on this side of the import
  * boundary so the interpreter stays boundary-free.
  */
-export function assetWirePaths(manifest: AssetManifest): Map<string, string> {
-	const map = new Map<string, string>();
-	for (const [assetId, asset] of manifest) map.set(assetId, asset.wirePath);
+export function assetWirePaths(
+	manifest: AssetManifest,
+): Map<string, Set<string>> {
+	const map = new Map<string, Set<string>>();
+	for (const { assetId, wirePath } of manifest.values()) {
+		const paths = map.get(assetId) ?? new Set<string>();
+		paths.add(wirePath);
+		map.set(assetId, paths);
+	}
 	return map;
 }

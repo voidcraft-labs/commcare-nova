@@ -13,11 +13,13 @@ import { isCaptureFieldKind } from "@/lib/domain/fields";
 
 import { type Element, isTag } from "domhandler";
 import type { LanguageTag, MediaKind, MediaRole } from "@/lib/domain";
+import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import {
 	NO_ENTRIES,
 	recordFromEntries,
 	recordWithValue,
 } from "@/lib/domain/records";
+import { uuidSchema } from "@/lib/domain/uuid";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import { el, text as textNode } from "../../elementBuilders";
 import type { NamespaceScope } from "../../xmlNamespaces";
@@ -27,6 +29,7 @@ import type { Claim } from "../claims";
 import type { ReadContext } from "../context";
 import { shownText } from "../hqText";
 import { pointerToken } from "../jsonCursor";
+import { recordMediaPlacementCandidate } from "../mediaPlacementCandidates";
 import { builtScopes, sameElementWhole } from "../sameElement";
 import type { ItextRecipient, ReadFacts } from "../types";
 import { ownText, type XmlCursor } from "../xmlCursor";
@@ -34,6 +37,52 @@ import { X } from "./claims";
 import type { ReadXForm } from "./index";
 import { type ItextReading, itextRecipient } from "./itext";
 import { claimFormValue, formText, type SlotText, valueIsBlank } from "./prose";
+
+function keepItextMediaSite(
+	ctx: ReadContext,
+	slot: SlotText,
+	role: MediaRole,
+	value: Element,
+	assetId: string,
+	path: string,
+): void {
+	const translation = value.parent?.parent;
+	const language =
+		translation && isTag(translation) ? translation.attribs.lang : undefined;
+	if (!language) return;
+	const field = slot.owner.field;
+	const asset = mediaAssetIdSchema.parse(assetId);
+	// These slots are read before the form registers question and option IDs.
+	recordMediaPlacementCandidate(ctx, () => {
+		if (slot.media === "option_media") {
+			const choices = field.field.optionsSource as
+				| { options?: readonly { uuid?: unknown }[] }
+				| undefined;
+			const owner = uuidSchema.safeParse(
+				choices?.options?.[slot.owner.option ?? -1]?.uuid,
+			);
+			return owner.success
+				? {
+						asset,
+						sourcePath: path,
+						site: { kind: "choice", owner: owner.data, role, language },
+					}
+				: undefined;
+		}
+		if (field.uuid === undefined) return undefined;
+		return {
+			asset,
+			sourcePath: path,
+			site: {
+				kind: "question",
+				owner: field.uuid,
+				role,
+				language,
+				slot: slot.media === "help_media" ? "help" : "label",
+			},
+		};
+	});
+}
 
 const MEDIA_KINDS: readonly MediaKind[] = ["image", "audio", "video"];
 
@@ -347,6 +396,7 @@ function readSlotMedia(
 			if (resolution.kind === "asset") {
 				assets.set(language, resolution.assetId);
 				paths.set(path, resolution.assetId);
+				keepItextMediaSite(ctx, slot, role, value, resolution.assetId, path);
 			} else {
 				if (first) cursor.handOffSubtree(value, "media-reference", path, key);
 				if (!missing.has(path))

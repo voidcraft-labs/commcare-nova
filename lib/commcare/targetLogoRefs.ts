@@ -16,10 +16,16 @@
  */
 
 import { type BlueprintDoc, effectiveAppLocalization } from "@/lib/domain";
+import {
+	activeRetainedMediaPlacements,
+	mediaSiteKey,
+	retainedMediaFileIsInstalled,
+} from "@/lib/domain/mediaPlacement";
 import { describeCarrier, walkAssetRefs } from "@/lib/domain/mediaRefs";
 import { navigationAssetPackaged } from "@/lib/domain/navigationMedia";
 import type { HqAppSource } from "./hq/appSource";
 import { type AssetManifest, jrFileRef } from "./multimedia/assetWirePath";
+import { placedMediaRef } from "./multimedia/placedFiles";
 
 /** A completed logo upload keeps its slot's exact path and its media ID. */
 export function isUploadedLogoReference(
@@ -62,21 +68,58 @@ export function missingNavigationLogoCarriers(
 	);
 	const logoPaths = uploadedLogoPaths(source?.logoRefs ?? {});
 	const languages = effectiveAppLocalization(doc.localization);
+	const placements = activeRetainedMediaPlacements(doc);
+	const ordinary = [...placements.values()].filter(
+		({ site }) =>
+			site.kind !== "logo" && !("layer" in site && site.layer === "override"),
+	);
 	return [...walkAssetRefs(doc)].flatMap((reference) => {
 		const { location, assetId } = reference;
 		if (!location.iconPackagedByLogo || !location.language) return [];
+		const base =
+			location.kind === "module_icon"
+				? { kind: "module" as const, owner: location.moduleUuid }
+				: location.kind === "form_icon"
+					? { kind: "form" as const, owner: location.formUuid }
+					: location.kind === "case_list_icon"
+						? { kind: "case-list" as const, owner: location.moduleUuid }
+						: location.kind === "case_list_registration_icon"
+							? { kind: "register" as const, owner: location.moduleUuid }
+							: undefined;
+		const code = languages.wireCodes[location.language];
+		const retained =
+			base &&
+			code &&
+			placements.get(
+				mediaSiteKey({
+					...base,
+					role: "icon",
+					language: code,
+					layer: "override",
+				}),
+			);
 		if (
-			navigationAssetPackaged(
-				doc,
-				languages,
-				"icon",
-				location.language,
-				assetId,
-			)
+			retained
+				? retainedMediaFileIsInstalled(
+						ordinary,
+						assetId,
+						retained.sourcePath,
+						undefined,
+						doc,
+					)
+				: navigationAssetPackaged(
+						doc,
+						languages,
+						"icon",
+						location.language,
+						assetId,
+					)
 		)
 			return [];
 		const asset = assets.get(assetId);
-		const path = asset && jrFileRef(asset.wirePath);
+		const path = retained
+			? placedMediaRef(assetId, retained.sourcePath, assets)
+			: asset && jrFileRef(asset.wirePath);
 		return !path ||
 			!logoPaths.has(path) ||
 			!paths.has(path) ||

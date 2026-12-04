@@ -118,6 +118,7 @@ import {
 import { columnFieldWordsRead } from "./caseList/fieldWords";
 import {
 	accountCaseImageOverride,
+	recordOrdinaryCaseImagePaths,
 	sourceImageLocales,
 	withReadCaseImageFiles,
 } from "./caseList/imageOverrides";
@@ -2514,10 +2515,11 @@ export function* assembleDocumentSteps(
 	}
 
 	// 2. The declaration, over the document as it stands, in every reading.
-	const working = withReadNavigationMediaFiles(
-		ctx,
-		withSearchValidationCaptions(ctx.doc ?? provisionalDocument(ctx)),
+	const assembled = withSearchValidationCaptions(
+		ctx.doc ?? provisionalDocument(ctx),
 	);
+	recordOrdinaryCaseImagePaths(ctx, assembled);
+	const working = withReadNavigationMediaFiles(ctx, assembled);
 	primeSearchHeadingWording(ctx, working);
 	const declaration = judgeDeclaration(
 		ctx,
