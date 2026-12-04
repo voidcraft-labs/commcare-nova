@@ -688,6 +688,7 @@ function proposeFold(
 			doc: options.doc,
 			operationIdPaths: options.operationIdPaths,
 			withdrawn: options.withdrawn,
+			wasWithdrawn: (id, at) => options.withdrawn.has(foldSite(id, at)),
 			...(options.readsReached === undefined
 				? {}
 				: { readsReached: options.readsReached }),

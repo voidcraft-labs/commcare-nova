@@ -359,6 +359,24 @@ describe("Hidden Value writer opinions", () => {
 		expect(hiddenWriterVerdicts(blank)).toEqual([]);
 	});
 
+	it("distinguishes a Hidden clock from a restored timestamp's text", () => {
+		const built = doc({
+			properties: [
+				{ name: "visit_date", label: "Visit date", data_type: "date" },
+				{ name: "previous", label: "Previous visit", data_type: "datetime" },
+			],
+			followUp: [
+				{
+					...hidden("copy", { calculate: "#patient/previous" }, "visit_date"),
+					answerType: "datetime",
+				},
+			],
+		});
+		expect(hiddenWriterVerdicts(built)[0]?.findings).toEqual([
+			{ reason: "type", path: [], type: "datetime" },
+		]);
+	});
+
 	it("types a starting value that reads the case as the property it reads", () => {
 		const date = f({
 			kind: "date",
