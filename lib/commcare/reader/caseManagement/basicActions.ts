@@ -91,7 +91,8 @@ import { whereText } from "../place";
 import { sharedFormSyntax } from "../syntaxRead";
 import { holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
-import { type DataNode, pathSteps } from "../xform/model";
+import { dataRootName } from "../xform/generated";
+import { type DataNode, pathSteps, resolveContextPath } from "../xform/model";
 import type { ParsedXForm } from "../xform/parse";
 import {
 	ANSWER_ALONE_CLAIMS,
@@ -1131,47 +1132,87 @@ export function questionValue(
  * answer. Core keeps the clock in the Hidden Value and truncates the date
  * only when the untyped case leaf copies it. */
 function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
-	const bind = form.xform?.binds.get(field.node);
+	const xform = form.xform;
+	const bind = xform?.binds.get(field.node);
 	if (
+		xform === null ||
+		xform === undefined ||
 		bind?.logic.calculate === undefined ||
 		bind.logic.relevant !== undefined ||
-		field.expressions.some((slot) => slot.slot === "default_value")
+		field.node.initial !== undefined
 	)
 		return false;
 	const parsed = sharedFormSyntax(bind.logic.calculate);
-	return (
-		parsed.ok && parsed.node !== undefined && nativeDateOrBlank(parsed.node)
-	);
+	if (!parsed.ok || !parsed.node) return false;
+	const isDateAnswer = (syntax: FormSyntax): boolean => {
+		const path = resolveContextPath(
+			syntax,
+			field.node.path,
+			dataRootName(field.node),
+			{
+				leadingParentsOnly: true,
+				allowRelative: true,
+			},
+		);
+		const node =
+			path === undefined ? undefined : xform.nodes.get(path.join("/"));
+		const answer = node === undefined ? undefined : fieldOfNode(xform, node);
+		return answer?.kind === "date" || answer?.kind === "datetime";
+	};
+	return nativeDateOrBlank(parsed.node, isDateAnswer);
 }
 
-function nativeDateOrBlank(syntax: FormSyntax): boolean {
+function nativeDateOrBlank(
+	syntax: FormSyntax,
+	isDateAnswer: (syntax: FormSyntax) => boolean,
+): boolean {
 	while (syntax.kind === "group") syntax = syntax.value;
 	if (syntax.kind === "string") return syntax.value === "";
-	if (syntax.kind !== "call") return false;
+	if (syntax.kind !== "call") return isDateAnswer(syntax);
+	const keepsDate = (child: FormSyntax) =>
+		nativeDateOrBlank(child, isDateAnswer);
 	switch (syntax.name) {
 		case "now":
 		case "today":
 			return syntax.args.length === 0;
 		case "date":
-			return syntax.args.length === 1;
-		case "if":
 			return (
-				syntax.args.length === 3 &&
-				syntax.args.slice(1).every(nativeDateOrBlank)
+				syntax.args.length === 1 && !impossibleDateArgument(syntax.args[0])
 			);
+		case "if":
+			return syntax.args.length === 3 && syntax.args.slice(1).every(keepsDate);
 		case "cond":
 			return (
 				syntax.args.length >= 3 &&
 				syntax.args.length % 2 === 1 &&
 				syntax.args
 					.filter((_, at) => at % 2 === 1 || at === syntax.args.length - 1)
-					.every(nativeDateOrBlank)
+					.every(keepsDate)
 			);
 		case "coalesce":
-			return syntax.args.length === 2 && syntax.args.every(nativeDateOrBlank);
+			return syntax.args.length > 0 && syntax.args.every(keepsDate);
 		default:
-			return false;
+			return isDateAnswer(syntax);
 	}
+}
+
+/** Core's calendar parser requires three dash-delimited date fields, and
+ * accepts numbers as signed int days. The expression checker handles dynamic
+ * answers and any remaining native conversions. */
+function impossibleDateArgument(syntax: FormSyntax): boolean {
+	while (syntax.kind === "group") syntax = syntax.value;
+	if (syntax.kind === "string") {
+		if (syntax.value === "") return false;
+		const date = syntax.value.split("T", 1)[0];
+		return date === undefined || date.split("-").length < 3;
+	}
+	if (syntax.kind === "number") return Math.trunc(syntax.value) > 2_147_483_647;
+	if (syntax.kind === "negative" && syntax.value.kind === "number")
+		return Math.trunc(syntax.value.value) > 2_147_483_648;
+	return (
+		syntax.kind === "call" &&
+		(syntax.name === "true" || syntax.name === "false")
+	);
 }
 
 /** The keys a day saved straight never names: the case's name and owner,

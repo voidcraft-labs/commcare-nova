@@ -133,6 +133,8 @@ export interface FoldEnv {
 	readonly readsReached?: true;
 	/** Fold sites withdrawn so far, as `foldId:from:to` of this slot's source. */
 	readonly withdrawn: ReadonlySet<string>;
+	/** Whether another fold at this exact expression was withdrawn. */
+	wasWithdrawn(id: FoldId, node: FormSyntax): boolean;
 	/** Claims a site of its own for this fold over `span` (a fold that folds
 	 *  several runs of one node, each its own site): false where that site is
 	 *  withdrawn. A fold that claims none takes the node's own span. */
@@ -2058,21 +2060,23 @@ function deviceInstantOperand(node: FormSyntax): FormSyntax | undefined {
 const nativeDateReading: Fold = {
 	id: "native-date-reading",
 	ruleSets: ["form"],
-	propose(node, context, api) {
+	propose(node, context, api, env) {
 		const argument = call(node, "date", 1)?.args[0];
-		if (argument === undefined || deviceInstantOperand(argument) !== undefined)
-			return;
+		if (argument === undefined) return;
 		const value = api.bind(argument, context);
+		const normalizationWasFolded =
+			deviceInstantOperand(argument) !== undefined &&
+			!env.wasWithdrawn("device-instant-text", argument);
 		if (
-			!mayHoldInstantText(
-				instantOperand(value, context, { literals: "shaped" }),
-			)
+			!normalizationWasFolded &&
+			mayHoldInstantText(instantOperand(value, context, { literals: "shaped" }))
 		)
-			return;
-		return api.remember(
-			{ kind: "date-coerce", value, deviceReading: true },
-			node,
-		);
+			return api.remember(
+				{ kind: "date-coerce", value, deviceReading: true },
+				node,
+			);
+		env.ownReading();
+		return api.remember({ kind: "date-coerce", value }, node);
 	},
 };
 

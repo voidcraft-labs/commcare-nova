@@ -113,55 +113,72 @@ async function read(body: Record<string, unknown>) {
 	return readHqApp(await inputFor(body));
 }
 
+function hiddenClockBody(calculation: string, question = false) {
+	const doc = buildDoc({
+		...(question && { appSettings: { runsOnlyOn: "android" } }),
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{
+						name: "seen_on",
+						label: proseText("Visit day"),
+						data_type: "date",
+					},
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [
+							f({
+								kind: "hidden",
+								id: "seen",
+								answerType: "datetime",
+								calculate: { kind: "now" },
+								caseWrite: { caseType: "patient", property: "seen_on" },
+							}),
+							f({ kind: "text", id: "note", label: "Visit note" }),
+							...(question
+								? [f({ kind: "datetime", id: "visit_at", label: "Visit at" })]
+								: []),
+						],
+					},
+				],
+			},
+		],
+	});
+	return exportedBody(doc, {
+		xml: (xml) =>
+			xml.replace(
+				'calculate="now()"',
+				`calculate="${calculation.replaceAll(">", "&gt;")}"`,
+			),
+	});
+}
+
 it.each([
-	"date('2025-04-06T01:30:00.000Z')",
-	"if(string-length(/data/note) > 0, date('2025-04-06T01:30:00.000Z'), now())",
+	["date('2025-04-06T01:30:00.000Z')", false],
+	[
+		"if(string-length(/data/note) > 0, date('2025-04-06T01:30:00.000Z'), now())",
+		false,
+	],
+	["coalesce('', now(), today())", false],
+	[
+		"date(if(substr('2025-04-05T23:00:00Z', 10, 11) = 'T', '2025-04-06T01:30:00Z', '2025-04-05T23:00:00Z'))",
+		false,
+	],
+	["/data/visit_at", true],
 ])(
 	"keeps a calculated Hidden Value's instant in %s and saves its day",
-	async (calculation) => {
-		const doc = buildDoc({
-			caseTypes: [
-				{
-					name: "patient",
-					properties: [
-						{
-							name: "seen_on",
-							label: proseText("Visit day"),
-							data_type: "date",
-						},
-					],
-				},
-			],
-			modules: [
-				{
-					name: "Patients",
-					caseType: "patient",
-					forms: [
-						{
-							name: "Visit",
-							type: "followup",
-							fields: [
-								f({
-									kind: "hidden",
-									id: "seen",
-									answerType: "datetime",
-									calculate: { kind: "now" },
-									caseWrite: { caseType: "patient", property: "seen_on" },
-								}),
-								f({ kind: "text", id: "note", label: "Visit note" }),
-							],
-						},
-					],
-				},
-			],
-		});
-		const body = exportedBody(doc, {
-			xml: (xml) =>
-				xml.replace(
-					'calculate="now()"',
-					`calculate="${calculation.replaceAll(">", "&gt;")}"`,
-				),
-		});
+	async (calculation, question) => {
+		const body = hiddenClockBody(calculation, question);
 		expect(source(body)).not.toContain('calculate="now()"');
 		const result = await read(body);
 		if (result.kind !== "read")
@@ -182,6 +199,25 @@ it.each([
 		const again = exportedBody(result.draft.doc);
 		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
 		expect(source(again)).not.toContain("nova_datetime_seen");
+	},
+);
+
+it.each([
+	"date(true())",
+	"date('soon')",
+	"date(-2147483649)",
+	"date(2147483648)",
+])(
+	"finds a direct date write whose calculation %s cannot return a calendar value",
+	async (calculation) => {
+		const response = await read(hiddenClockBody(calculation));
+		expect(response.kind).toBe("account");
+		if (response.kind === "account")
+			expect(response.findings).toContainEqual(
+				expect.objectContaining({
+					code: "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
+				}),
+			);
 	},
 );
 

@@ -2,9 +2,11 @@
 
 from datetime import datetime
 
+import pytest
 from lxml import etree
 
 from proof.core.artifacts import TEMPLATE_RESTORE, XFORMS
+from proof.core.client import load_answer_table
 from proof.core.test_session import form_step, person_cases
 from proof.editors import compare
 from proof.editors.conftest import TWO_LANGUAGE_APP, publish_hq_app
@@ -21,23 +23,51 @@ PERSON = "person-with-a-visit"
 # Core's fixture parses the input with DateUtils. The fraction is binary-exact.
 CLOCK = "2025-04-05T23:24:47.125Z"
 DAY = CLOCK.split("T", 1)[0]
+NEXT_CLOCK = "2025-04-06T01:30:00.000Z"
+FOREIGN_TEXT = "2025-04-05T23:24:47.125-07:00"
+FOREIGN_READ = "2025-04-05T06:24:47.125Z"
+CLOCK_CALCULATIONS = [
+    pytest.param("now()", CLOCK, id="current-time"),
+    pytest.param("coalesce('', now(), today())", CLOCK, id="variadic-fallback"),
+    pytest.param("/data/visit_at", NEXT_CLOCK, id="copy-a-clock-answer"),
+    pytest.param(
+        f"date(if(substr('{CLOCK}', 10, 11) = 'T', '{NEXT_CLOCK}', '{CLOCK}'))",
+        NEXT_CLOCK,
+        id="conditional-timestamp-text",
+    ),
+    pytest.param(f"date('{NEXT_CLOCK}')", NEXT_CLOCK, id="fixed-instant"),
+    pytest.param(f"date('{FOREIGN_TEXT}')", FOREIGN_READ, id="fixed-foreign-offset"),
+    pytest.param(
+        f"if(string-length(/data/note) > 0, date('{NEXT_CLOCK}'), now())",
+        NEXT_CLOCK,
+        id="answer-selects-an-instant",
+    ),
+]
 
 
-def _source(xmlns):
+def _source(xmlns, calculation):
+    from xml.sax.saxutils import escape
+
+    clock_question = calculation == "/data/visit_at"
+    calculation = escape(calculation, {'"': "&quot;"})
+    clock_node = "<visit_at/>" if clock_question else ""
+    clock_bind = '<bind nodeset="/data/visit_at" type="xsd:dateTime"/>' if clock_question else ""
+    clock_input = '<input ref="/data/visit_at"><label>Visit at</label></input>' if clock_question else ""
     return f"""<h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="{XFORMS}"
       xmlns:jr="http://openrosa.org/javarosa" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <h:head><h:title>Visit</h:title><model>
-        <instance><data xmlns="{xmlns}" name="Visit" version="1" uiVersion="1"><recorded_at/><note/></data></instance>
+        <instance><data xmlns="{xmlns}" name="Visit" version="1" uiVersion="1"><recorded_at/><note/>{clock_node}</data></instance>
         <bind nodeset="/data/recorded_at" type="xsd:dateTime"
-          calculate="now()"/>
+          calculate="{calculation}"/>
         <bind nodeset="/data/note" type="xsd:string"/>
+        {clock_bind}
         <itext><translation lang="en" default=""><text id="note-label"><value>Note</value></text></translation></itext>
       </model></h:head>
       <h:body><input ref="/data/note"><label ref="jr:itext('note-label')"/></input></h:body>
     </h:html>"""
 
 
-def prepare_hidden_day(state):
+def prepare_hidden_day(state, calculation="now()"):
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, DetailColumn
 
     app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
@@ -59,7 +89,7 @@ def prepare_hidden_day(state):
         "visit_day": ConditionalCaseUpdate(question_path="/data/recorded_at", update_mode="always"),
     }
     app.save()
-    _patched(state, app_id, form.unique_id, _source(form.xmlns), "save the day of the hidden timestamp")
+    _patched(state, app_id, form.unique_id, _source(form.xmlns, calculation), "save the day of the hidden timestamp")
 
     return app_id, form.xmlns
 
@@ -85,44 +115,68 @@ def hidden_day_database():
     )
 
 
-def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(hq, core_runner, tmp_path):
+@pytest.mark.parametrize(("calculation", "expected_clock"), CLOCK_CALCULATIONS)
+def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
+    hq, core_runner, editor_driver, tmp_path, evidence, calculation, expected_clock,
+):
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_case_management import BASE
     with hq_check(Configuration()) as (state, record):
-        app_id, xmlns = prepare_hidden_day(state)
-        built = compare.build(state, app_id, record)
-        assert not built.errors, built.errors
-        archive = arrange(built.files, tmp_path)
-        with admitted(core_runner, archive) as admission:
-            assert admission["admitted"], admission["problems"]
-            trace = core_runner.session(
-                admission["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]), clock=CLOCK,
+        app_id, xmlns = prepare_hidden_day(state, calculation)
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def observe(stage):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            archive = arrange(built.files, tmp_path / stage)
+            with admitted(core_runner, archive) as admission:
+                assert admission["admitted"], admission["problems"]
+                table = load_answer_table()
+                table["novaKinds"]["visit-note"] = ["Visit recorded"]
+                table["novaKinds"]["visit-clock"] = [expected_clock]
+                trace = core_runner.session(
+                    admission["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]), clock=CLOCK,
+                    answer_table=table, question_kinds={"/data/note": "visit-note", "/data/visit_at": "visit-clock"},
+                )
+
+            run, = (
+                run for run in trace["runs"]
+                if (step := form_step(run)) and step.get("xmlns") == xmlns
             )
+            assert run["end"] == "submitted", run
+            submission, tokens = unmarked_submission(run)
+            assert_hidden_day_payload(submission, expected_clock)
+            expected_day = expected_clock.split("T", 1)[0]
+            snapshot = etree.fromstring(form_step(run)["caseDb"].encode())
+            stored_day = snapshot.findtext(f"case[@case_id='{PERSON}']/visit_day")
+            assert tokens.get(stored_day, stored_day) == expected_day
 
-        run, = (
-            run for run in trace["runs"]
-            if (step := form_step(run)) and step.get("xmlns") == xmlns
+            initial = operations.process_case_blocks(state, _submission(_case(PERSON, _create("person", "Person"))))
+            assert initial.refusal is None
+            stored = operations.process_case_blocks(
+                state, submission, cases=[one.case for one in initial.touched.values()],
+            )
+            assert stored.refusal is None
+            assert stored.touched[PERSON].case.case_json == {"visit_day": expected_day}
+        observe("hq-source")
+        review = republish_linked_form(
+            author, BASE, app_id, 0, 0, "/data/note", "hidden-timestamp-calendar-day",
+            capture_source=lambda source: evidence("hidden-timestamp-source", source),
         )
-        assert run["end"] == "submitted", run.get("refusal")
-        submission, tokens = unmarked_submission(run)
-        assert_hidden_day_payload(submission)
-        snapshot = etree.fromstring(form_step(run)["caseDb"].encode())
-        stored_day = snapshot.findtext(f"case[@case_id='{PERSON}']/visit_day")
-        assert tokens.get(stored_day, stored_day) == DAY
-
-        initial = operations.process_case_blocks(state, _submission(_case(PERSON, _create("person", "Person"))))
-        assert initial.refusal is None
-        stored = operations.process_case_blocks(
-            state, submission, cases=[one.case for one in initial.touched.values()],
-        )
-        assert stored.refusal is None
-        assert stored.touched[PERSON].case.case_json == {"visit_day": DAY}
+        observe("same-app-reopened")
+        review()
 
 
-def test_vellum_keeps_the_hidden_clock_and_direct_day_mapping(hq, editor_driver):
+@pytest.mark.parametrize(("calculation", "expected_clock"), CLOCK_CALCULATIONS)
+def test_vellum_keeps_the_hidden_clock_and_direct_day_mapping(
+    hq, editor_driver, calculation, expected_clock,
+):
     from proof.editors import vellum
     from proof.editors.hq import HQAnswers
 
     with hq_check(Configuration()) as (state, _):
-        app_id, _ = prepare_hidden_day(state)
+        app_id, _ = prepare_hidden_day(state, calculation)
         form = operations.held_app(state, app_id).modules[0].forms[0]
         result = vellum.fresh_open_and_save(editor_driver, HQAnswers(state, state), app_id, form.unique_id)
         assert result.loaded and result.saved and result.stored_source, (
@@ -130,6 +184,6 @@ def test_vellum_keeps_the_hidden_clock_and_direct_day_mapping(hq, editor_driver)
         )
         tree = etree.fromstring(result.stored_source.encode())
         bind, = tree.xpath("//*[local-name()='bind'][@nodeset='/data/recorded_at']")
-        assert (bind.get("type"), bind.get("calculate")) == ("xsd:dateTime", "now()")
+        assert (bind.get("type"), bind.get("calculate")) == ("xsd:dateTime", calculation)
         kept = operations.held_app(state, app_id).modules[0].forms[0]
         assert kept.actions.update_case.update["visit_day"].question_path == "/data/recorded_at"
