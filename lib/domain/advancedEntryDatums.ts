@@ -652,7 +652,9 @@ export function loadClause(
 	)
 		return "value-not-a-question";
 	if (
-		writes.some((write) => write.condition !== undefined) ||
+		writes.some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		) ||
 		(operation.action === "update" &&
 			operation.condition !== undefined &&
 			operation.condition.kind !== "match-all")
@@ -755,7 +757,11 @@ export function openActionClause(
 		name === undefined ? undefined : caseWriteValueField(name)?.field;
 	if (nameSource !== undefined && f.repeatOf.get(nameSource) !== repeat)
 		return "name-repeat";
-	if (writes.some((write) => write.condition !== undefined))
+	if (
+		writes.some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		)
+	)
 		return "write-condition";
 	const conditions =
 		operation.action === "own"

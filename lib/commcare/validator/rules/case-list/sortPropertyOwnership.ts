@@ -114,12 +114,20 @@ export function sortPropertyOwnership(
 	// (a) one join text, two rules: the first in rule order keeps it.
 	const firstByJoinText = new Map<string, Uuid>();
 	const sameValue = new Set<Uuid>();
+	const retained = new Set(config.savedNamedTileSortRows);
+	const shadowed = new Set(plan.shadowedElements?.map(({ column }) => column));
 	for (const rule of plan.authored) {
 		const first = firstByJoinText.get(rule.joinText);
 		if (first === undefined) {
 			firstByJoinText.set(rule.joinText, rule.column);
 			continue;
 		}
+		if (
+			retained.has(first) &&
+			retained.has(rule.column) &&
+			(shadowed.has(first) || shadowed.has(rule.column))
+		)
+			continue;
 		sameValue.add(rule.column);
 		const columnIndex = indexByUuid.get(rule.column);
 		const otherIndex = indexByUuid.get(first);
@@ -148,6 +156,7 @@ export function sortPropertyOwnership(
 		const landing = landingField(plan, rule.landsOn);
 		if (landing === undefined || landing.column.uuid === rule.column) continue;
 		const first = landing.column;
+		if (retained.has(rule.column) && shadowed.has(first.uuid)) continue;
 		if (
 			landing.key !== undefined &&
 			caseListSortKeysMatch(
