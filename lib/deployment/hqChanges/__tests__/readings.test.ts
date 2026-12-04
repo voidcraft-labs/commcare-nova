@@ -267,6 +267,7 @@ function readingsOf(
 		readonly media?: HqChangeReadingsInput["media"];
 		readonly data?: ReadingProjectData;
 		readonly targetIdentity?: HqChangeReadingsInput["targetIdentity"];
+		readonly advancedCaseSearchApplied?: boolean;
 	} = {},
 ) {
 	const source = parsed(now);
@@ -276,6 +277,7 @@ function readingsOf(
 		baselineSource: storedBaseline(base),
 		now: { source, modules: alignedFromSource(source) },
 		data: options.data ?? noProjectData(),
+		advancedCaseSearchApplied: options.advancedCaseSearchApplied,
 		reference: {
 			kind: "ok",
 			doc,
@@ -302,6 +304,75 @@ function writtenProperties(doc: BlueprintDoc): readonly string[] {
 }
 
 describe("both readings of one app", () => {
+	it.each([false, true])(
+		"reviews a project Search setting change without an app source change (now enabled: %s)",
+		(enabled) => {
+			const [on, off] = [true, "inactive"] as const;
+			const doc = buildDoc({
+				appId: APP_ID,
+				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+				caseTypes: [
+					{ name: "patient", properties: [] },
+					{ name: "clinic", properties: [] },
+				],
+				modules: (["patient", "clinic"] as const).map((caseType) => ({
+					name: caseType === "patient" ? "Patients" : "Clinics",
+					caseType,
+					forms: [
+						{
+							name: "Record a visit",
+							type: "followup" as const,
+							fields: [f({ kind: "text", id: "notes", label: "Notes" })],
+						},
+					],
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						...(caseType === "patient" && {
+							additionalCaseTypes: ["clinic"],
+							searchInputs: [
+								{
+									uuid: testUuid("Search question"),
+									kind: "simple" as const,
+									name: "name",
+									label: "Name",
+									type: "text" as const,
+									property: "case_name",
+								},
+							],
+						}),
+					},
+					...(caseType === "patient" && {
+						caseSearchConfig: {
+							searchOnClear: enabled ? off : on,
+							...(enabled && { resultRecordTypes: "primary-only" as const }),
+						},
+					}),
+				})),
+			});
+			const { body } = servedExport(doc);
+			const made = readingsOf(doc, body, body, {
+				advancedCaseSearchApplied: enabled,
+			});
+			if (made.kind !== "readings") throw new Error(made.reason);
+			const { base, now } = made.readings;
+			if (now.kind !== "read") throw new Error(JSON.stringify(now.findings));
+			const settings = (draft: BlueprintDoc) =>
+				draft.modules[draft.moduleOrder[0]].caseSearchConfig;
+			expect(settings(base.draft.doc)).toMatchObject({
+				searchOnClear: enabled ? off : on,
+			});
+			expect(settings(now.draft.doc)).toMatchObject({
+				searchOnClear: enabled ? on : off,
+			});
+			expect(settings(base.draft.doc)?.resultRecordTypes).toBe(
+				enabled ? "primary-only" : undefined,
+			);
+			expect(settings(now.draft.doc)?.resultRecordTypes).toBe(
+				enabled ? undefined : "primary-only",
+			);
+		},
+	);
+
 	it("read a served app beside its stored baseline as one document, its writes out of code-unit order", () => {
 		const doc = clinic();
 		const { body } = servedExport(doc);
