@@ -11,6 +11,7 @@
 import { useMemo } from "react";
 import { useReferencedAssetRows } from "@/components/builder/media/useReferencedAssetRows";
 import type { BlueprintDoc, Column } from "@/lib/domain";
+import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import { caseImageMapAssets } from "@/lib/domain/caseImageFiles";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
 import {
@@ -33,7 +34,8 @@ export function useImageReference(
 		),
 	];
 	const exactPaths =
-		assetIds.length > 0 && !!doc.appSettings.retainedMediaPlacements?.length;
+		assetIds.some(isBuiltinIconRef) ||
+		(assetIds.length > 0 && !!doc.appSettings.retainedMediaPlacements?.length);
 	const requested = exactPaths ? [...collectAssetRefs(doc)] : assetIds;
 	const rows = useReferencedAssetRows(requested);
 	const paths = assetIds.map((id) => {

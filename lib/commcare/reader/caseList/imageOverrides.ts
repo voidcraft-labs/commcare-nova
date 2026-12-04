@@ -1,4 +1,5 @@
 import type { BlueprintDoc } from "@/lib/domain";
+import { iconRefSchema } from "@/lib/domain/builtinIcons";
 import {
 	type CaseImageOverride,
 	caseImageOverride,
@@ -102,15 +103,10 @@ export function recordOrdinaryCaseImagePaths(
 		if (!isJsonObject(files)) continue;
 		for (const [language, path] of Object.entries(files)) {
 			const asset = entry.filesByCode?.[language] ?? entry.assetId;
-			if (
-				typeof path !== "string" ||
-				!path ||
-				typeof asset !== "string" ||
-				asset === "blank"
-			)
-				continue;
+			const uploaded = mediaAssetIdSchema.safeParse(asset);
+			if (typeof path !== "string" || !path || !uploaded.success) continue;
 			recordMediaPlacementCandidate(ctx, {
-				asset,
+				asset: uploaded.data,
 				sourcePath: path,
 				site: {
 					kind: "case-image",
@@ -191,7 +187,7 @@ export function accountCaseImageOverride(
 	}
 	const asset =
 		source?.kind === "asset" && source.mediaKind === "image"
-			? mediaAssetIdSchema.parse(source.assetId)
+			? iconRefSchema.parse(source.assetId)
 			: undefined;
 	if (asset !== undefined)
 		ctx.facts.mediaReferences.push({ ...ref, assetId: asset });
@@ -215,10 +211,12 @@ export function withReadCaseImageFiles(
 	if (!files?.length) return doc;
 	const separate = new Set<MediaAssetId>();
 	for (const { locale, code, file, path } of files) {
-		if (typeof file !== "string") continue;
-		if (separateInstallationPaths(ctx, file, path)) separate.add(file);
+		const uploaded = mediaAssetIdSchema.safeParse(file);
+		if (!uploaded.success) continue;
+		if (separateInstallationPaths(ctx, uploaded.data, path))
+			separate.add(uploaded.data);
 		recordMediaPlacementCandidate(ctx, {
-			asset: file,
+			asset: uploaded.data,
 			sourcePath: path,
 			site: {
 				kind: "case-image",

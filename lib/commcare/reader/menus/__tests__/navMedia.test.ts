@@ -25,6 +25,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { effectiveAppLocalization, proseText } from "@/lib/domain";
+import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { installationArchiveIssue } from "@/lib/domain/installationProfiles";
 import {
 	navigationFilesInLanguage,
@@ -160,6 +161,7 @@ async function readWithMedia(
 	doc: BlueprintDoc,
 	edit: (app: AppJson) => void,
 	assets?: AssetManifest,
+	retainedMedia: Readonly<Record<string, ReaderMediaResolution>> = ASSETS,
 ): Promise<ReturnType<typeof readHqApp>> {
 	const emitted = expandDoc(doc, { assets });
 	const json = JSON.parse(
@@ -172,7 +174,7 @@ async function readWithMedia(
 	) as AppJson;
 	edit(json);
 	const input = readerInput(await sourceFromBody(json), {
-		media: (path) => ASSETS[path] ?? { kind: "no-entry" },
+		media: (path) => retainedMedia[path] ?? { kind: "no-entry" },
 	});
 	return readHqApp(
 		{
@@ -1681,6 +1683,85 @@ describe("an override of a generated media key in `translations`", () => {
 					],
 				});
 			}
+		},
+	);
+
+	it.each(["ordinary", "generated"] as const)(
+		"keeps a previously published built-in icon in the %s case image",
+		async (carrier) => {
+			const path = "jr://file/commcare/image/published-icon.png";
+			const id = builtinIconRef("register");
+			const key = "m1.case_short.case_name_1.enum.kRegistered";
+			const reading = await readWithMedia(
+				caseListApp(),
+				(json) => {
+					const menu = json.modules[1];
+					const details = menu.case_details as Record<
+						string,
+						Record<string, unknown>
+					>;
+					const address = carrier === "ordinary" ? path : MENU_ICON;
+					details.short.columns = [
+						{
+							model: "case",
+							field: "name",
+							format: "enum-image",
+							header: { en: "Visit icon", es: "Visit icon" },
+							enum: [
+								{ key: "Registered", value: { en: address, es: address } },
+							],
+						},
+					];
+					if (carrier === "generated") {
+						(menu.forms[0] as Record<string, unknown>).media_image = {
+							en: path,
+						};
+						overriding(json, { [key]: path });
+					}
+				},
+				undefined,
+				{
+					...ASSETS,
+					[path]: { kind: "asset", assetId: id, mediaKind: "image" },
+				},
+			);
+			expect(findings(reading)).toEqual([]);
+			if (reading.kind !== "read")
+				throw new Error("The case image did not read.");
+			const doc = reading.draft.doc;
+			const column = doc.modules[doc.moduleOrder[1]].caseListConfig?.columns[0];
+			if (column?.kind !== "image-map")
+				throw new Error("Expected a case image map.");
+			expect(
+				workerCaseImageFile(doc, "eng")(
+					column.mapping[0],
+					"caseRows",
+					column.uuid,
+				).visible,
+			).toBe(id);
+			const assets = new Map(manifestFor(doc));
+			const file = assets.get(id);
+			if (!file)
+				throw new Error("The case image is missing from the manifest.");
+			assets.set(id, { ...file, wirePath: path.slice("jr://file/".length) });
+			const emitted = expandDoc(doc, { assets });
+			const { tables, installedMedia } = compileCczParts(
+				emitted,
+				doc.appName,
+				doc,
+				{
+					assets,
+					runtimeTarget: {
+						server: "production",
+						domain: "media-proof",
+						appId: doc.appId,
+					},
+				},
+			);
+			expect(tables.en.get(key)).toBe(path);
+			expect(installedMedia.get(id)?.wirePath).toBe(
+				path.slice("jr://file/".length),
+			);
 		},
 	);
 

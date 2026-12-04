@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { type IconRef, iconRefSchema } from "./builtinIcons";
 import { languageWireCodeSchema } from "./localization";
-import { type MediaAssetId, mediaAssetIdSchema } from "./multimedia";
+import type { MediaAssetId } from "./multimedia";
 import { ownRecordSchema, ownRecordValue } from "./records";
 
 export const CASE_IMAGE_VIEWS = [
@@ -22,7 +23,7 @@ export function caseImageView(search: boolean, detail: boolean): CaseImageView {
 }
 
 const caseImageOverrideSchema = z.union([
-	mediaAssetIdSchema,
+	iconRefSchema,
 	z.strictObject({
 		address: z
 			.string()
@@ -51,7 +52,7 @@ interface CaseImageFiles {
 
 /** Project files referenced by the image's saved maps. Display overrides
  * do not in themselves cause HQ to include those files in a build. */
-export function caseImageMapAssets(entry: CaseImageFiles): MediaAssetId[] {
+export function caseImageMapAssets(entry: CaseImageFiles): IconRef[] {
 	const ordinary =
 		entry.filesByCode === undefined
 			? [entry.assetId]
@@ -62,8 +63,7 @@ export function caseImageMapAssets(entry: CaseImageFiles): MediaAssetId[] {
 	return [
 		...new Set(
 			[...ordinary, ...overrides].filter(
-				(file): file is MediaAssetId =>
-					typeof file === "string" && file !== "blank",
+				(file): file is IconRef => typeof file === "string" && file !== "blank",
 			),
 		),
 	];

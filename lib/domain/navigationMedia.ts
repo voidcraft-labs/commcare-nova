@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { BlueprintDoc } from "./blueprint";
-import type { IconRef } from "./builtinIcons";
+import { type IconRef, iconRefSchema } from "./builtinIcons";
 import { caseImageMapFile } from "./caseImageFiles";
 import {
 	type EffectiveAppLocalization,
@@ -57,7 +57,8 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 	icon: z.ZodType<T>,
 ) {
 	return z.strictObject({
-		iconOverride: icon.optional(),
+		// An HQ App Strings override can select any installed image file.
+		iconOverride: iconRefSchema.optional(),
 		iconAddressOverride: z
 			.string()
 			.refine(
@@ -129,7 +130,7 @@ export interface NavigationMedia<T extends IconRef = IconRef> {
 		{
 			icon?: T | "blank" | null;
 			audioLabel?: MediaAssetId | "blank" | null;
-			iconOverride?: T;
+			iconOverride?: IconRef;
 			iconAddressOverride?: string;
 			ordinaryIconAddress?: string;
 			iconPackagedByLogo?: true;

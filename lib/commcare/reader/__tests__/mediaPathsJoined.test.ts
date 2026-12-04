@@ -170,6 +170,53 @@ describe("one file under two paths", () => {
 		expect(result.doc.appSettings.retainedMediaPlacements).toBeUndefined();
 	});
 
+	it("keeps a form's published built-in icon when HQ selects it as a menu translation", async () => {
+		const original = twoMenus();
+		const [first] = original.moduleOrder;
+		const formUuid = original.formOrder[first][0];
+		const builtIn = builtinIconRef("register");
+		original.forms[formUuid].icon = builtIn;
+		const assets = new Map(mediaManifest());
+		const icon = assets.get(ICON);
+		if (!icon) throw new Error("The fixture has no module image.");
+		assets.set(ICON, { ...icon, wirePath: "commcare/menu-image.png" });
+		assets.set(builtIn, {
+			...icon,
+			assetId: builtIn,
+			wirePath: "commcare/builtin.png",
+		});
+		const path = exported(assets, builtIn);
+		const body = exportedBody(original, { expand: { assets } });
+		body.translations = { en: { "modules.m0.icon": path } };
+		const resolved = new Map(
+			[...assets.entries()].map(([assetId, media]) => [
+				`${JR_FILE}${media.wirePath}`,
+				{ kind: "asset", assetId, mediaKind: media.kind } as const,
+			]),
+		);
+		const result = clean(
+			await readHqApp(
+				await inputFor(body, {
+					resolver: matchingResolver(
+						original.appId,
+						externalIdentityMap(original, DERIVED_WIRE_IDENTITY),
+					),
+					recordDialect: recordDialectRoundTrip,
+					media: {
+						resolve: (address) => resolved.get(address) ?? { kind: "no-entry" },
+					},
+				}),
+			),
+		);
+		expect(result.doc.modules[first]).toMatchObject({
+			icon: ICON,
+			mediaByLanguage: { eng: { iconOverride: builtIn } },
+		});
+		expect(
+			expandDoc(result.doc, { assets }).translations?.en["modules.m0.icon"],
+		).toBe(path);
+	});
+
 	it("reads the second menu's icon at another path as the same asset, at a path that sorts before or after", async () => {
 		for (const alias of [
 			"jr://file/commcare/image/module1_en.png",

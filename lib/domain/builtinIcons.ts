@@ -86,10 +86,12 @@ export const formBuiltinIconRefSchema = z.enum(
 export type IconRef = MediaAssetId | BuiltinIconRef;
 export type ModuleIconRef = MediaAssetId | ModuleBuiltinIconRef;
 export type FormIconRef = MediaAssetId | FormBuiltinIconRef;
-/* There is deliberately no schema over the loose `IconRef` union: a slot must
- * parse through the module or form catalog so a built-in valid in one family
- * cannot be accepted in the other. The loose TYPE survives for the emission
- * layer, which resolves either family through one asset manifest. */
+/** Generated HQ strings may select any installed image. The ordinary Nova
+ * picker and its mutation still use the slot's own catalog below. */
+export const iconRefSchema = z.union([
+	mediaAssetIdSchema,
+	builtinIconRefSchema,
+]);
 export const moduleIconRefSchema = z.union([
 	mediaAssetIdSchema,
 	moduleBuiltinIconRefSchema,

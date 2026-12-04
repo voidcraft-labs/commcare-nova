@@ -701,10 +701,10 @@ export function remapAssetRefs(
 							typeof image === "string" &&
 							image !== "blank"
 						)
-							row.filesByCode[code] = remapUploaded(image);
+							row.filesByCode[code] = remapIcon(image);
 					for (const files of Object.values(row.imageOverrides ?? {}))
 						for (const [code, image] of Object.entries(files))
-							if (typeof image === "string") files[code] = remapUploaded(image);
+							if (typeof image === "string") files[code] = remapIcon(image);
 				}
 			}
 		}

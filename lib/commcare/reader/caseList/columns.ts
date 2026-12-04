@@ -18,6 +18,7 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import { entryPointInventory } from "@/lib/domain";
+import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
 import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
@@ -2840,7 +2841,13 @@ function readImageAsset(
 		paths.size === 1 &&
 		raw.length === codes.length &&
 		codes.every((code) => paths.has(stored[code] as string));
-	const preserveMap = paths.size > 0 && !oneSharedPath;
+	const preserveMap =
+		paths.size > 0 &&
+		(!oneSharedPath ||
+			[...paths].some((path) => {
+				const file = ctx.input.media.resolve(path);
+				return file.kind === "asset" && isBuiltinIconRef(file.assetId);
+			}));
 	const resolvedPaths = new Set(
 		[...paths].filter((path) => !retained.has(path)),
 	);

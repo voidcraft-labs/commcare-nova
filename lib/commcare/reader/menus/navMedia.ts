@@ -10,7 +10,7 @@ import {
 	effectiveAppLocalization,
 	type MediaKind,
 } from "@/lib/domain";
-import type { IconRef } from "@/lib/domain/builtinIcons";
+import { type IconRef, isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import {
 	mediaSiteKey,
 	type RetainedMediaPlacement,
@@ -859,7 +859,8 @@ export function withReadNavigationMediaFiles(
 ): BlueprintDoc {
 	const files: {
 		override: AcceptedOverride;
-		assetId: MediaAssetId;
+		assetId: IconRef;
+		audioId?: MediaAssetId;
 	}[] = [];
 	const preservePaths = new Set<MediaAssetId>();
 	for (const ref of ctx.facts.mediaReferences) {
@@ -885,9 +886,13 @@ export function withReadNavigationMediaFiles(
 			continue;
 		}
 		if (resolution.mediaKind !== occurrence.mediaKind) continue;
-		const parsed = mediaAssetIdSchema.safeParse(resolution.assetId);
-		if (!parsed.success) continue;
-		const assetId = parsed.data;
+		const uploaded = mediaAssetIdSchema.safeParse(resolution.assetId);
+		const assetId = uploaded.success
+			? uploaded.data
+			: override.role === "icon" && isBuiltinIconRef(resolution.assetId)
+				? resolution.assetId
+				: undefined;
+		if (assetId === undefined) continue;
 		const carrier = adoptedNavigationCarrier(ctx, doc, override);
 		if (
 			!carrier ||
@@ -895,16 +900,19 @@ export function withReadNavigationMediaFiles(
 				!ordinaryAssetInInstallation(doc, app, override.role, assetId))
 		)
 			continue;
-		if (separateInstallationPaths(ctx, assetId, override.path)) {
-			preservePaths.add(assetId);
+		if (
+			uploaded.success &&
+			separateInstallationPaths(ctx, uploaded.data, override.path)
+		) {
+			preservePaths.add(uploaded.data);
 			delete override.repeatsStrictAsset;
 		}
 		if (!override.repeatsStrictAsset)
 			ctx.facts.mediaReferences.push({ ...occurrence, assetId });
 		const code = app.wireCodes[override.language];
-		if (code !== undefined) {
+		if (code !== undefined && uploaded.success) {
 			generatedFiles.push({
-				asset: assetId,
+				asset: uploaded.data,
 				sourcePath: override.path,
 				place: override.place,
 				carrierClass: override.carrierClass,
@@ -913,7 +921,11 @@ export function withReadNavigationMediaFiles(
 				layer: "override",
 			});
 		}
-		files.push({ override, assetId });
+		files.push({
+			override,
+			assetId,
+			...(uploaded.success && { audioId: uploaded.data }),
+		});
 	}
 	for (const file of generatedFiles) {
 		const placement = navigationPlacement(ctx, file);
@@ -923,7 +935,7 @@ export function withReadNavigationMediaFiles(
 		files.length === 0
 			? doc
 			: withCandidate(doc, (draft) => {
-					for (const { override, assetId } of files) {
+					for (const { override, assetId, audioId } of files) {
 						const carrier: NavigationMedia | undefined =
 							adoptedNavigationCarrier(ctx, draft, override);
 						if (!carrier) continue;
@@ -938,8 +950,8 @@ export function withReadNavigationMediaFiles(
 							}
 						} else {
 							delete slots.audioAddressOverride;
-							if (!override.repeatsStrictAsset)
-								slots.audioLabelOverride = assetId;
+							if (!override.repeatsStrictAsset && audioId !== undefined)
+								slots.audioLabelOverride = audioId;
 						}
 						carrier.mediaByLanguage = recordWithValue(
 							carrier.mediaByLanguage,

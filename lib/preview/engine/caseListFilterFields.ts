@@ -38,7 +38,6 @@ import {
 	type Column,
 	caseListSingleFieldOrder,
 	caseListSortPick,
-	type MediaAssetId,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -79,7 +78,7 @@ export interface CaseListFilterField {
  * `undefined` while Preview has not read the image's media row.
  */
 export type ImageReference = (
-	assetId: MediaAssetId,
+	assetId: IconRef,
 	sourcePath?: string,
 ) => string | undefined;
 

@@ -687,7 +687,7 @@ export type PreviewFormattedValue =
 			readonly text: string;
 	  } & (
 			| {
-					readonly assetId: NonNullable<ImageMapEntry["assetId"]>;
+					readonly assetId: Extract<CaseImageOverride, string>;
 					readonly address?: never;
 			  }
 			| { readonly address: string; readonly assetId?: never }
