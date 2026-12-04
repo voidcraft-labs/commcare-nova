@@ -8,9 +8,8 @@
  *   `receiver_expression` and `default_value`, which the Case List page writes on every save),
  *   and a `required` whose test is blank, are the key absent, and so are the registry's
  *   workflow and extra cases where no registry is named;
- * - `additional_case_types` naming a type without a menu is refused on a menu that offers no search as on
- *   one that does, since HQ's build widens the menu's own list by it, and naming only the menu's
- *   own type is the key absent;
+ * - additional types widen the list and Search, including retained types with no menu when
+ *   HQ's Settings save omits the input. A save that sends some types drops any unavailable one.
  * - a prompt without `exclude` whose name Nova's property grammar refuses, or that HQ reads as
  *   the case's name, is a finding at the search, never a document the schema refuses;
  * - Nova's zero-input row beside a list filter is the filter's clauses left unrestated;
@@ -197,32 +196,21 @@ describe("the blanks HQ's Case List page writes", () => {
 });
 
 describe("additional case types", () => {
-	it("name a type without a menu on an ordinary list", async () => {
-		const reading = await readLists(patients(COLUMNS), {
-			edit: (app) => {
-				searchConfig(app).additional_case_types = ["household"];
-			},
-			firstPassOnly: true,
-		});
-		expect(codes(reading)).toContain(
-			"case-search/additional-record-type-without-menu",
-		);
-	});
-
-	it("name a type without a menu on a search-enabled list", async () => {
-		const reading = await readLists(
-			patients(COLUMNS, { searchInputs: [NOTES] }),
-			{
-				edit: (app) => {
-					searchConfig(app).additional_case_types = ["household"];
-				},
-				firstPassOnly: true,
-			},
-		);
-		expect(codes(reading)).toContain(
-			"case-search/additional-record-type-without-menu",
-		);
-	});
+	it.each([false, true])("keeps types without menus when the Settings save omits the selection (Search: %s)", async (search) => {
+  const reading = await readLists(
+   patients(COLUMNS, search ? { searchInputs: [NOTES] } : {}),
+   {
+    edit: (app) => {
+     searchConfig(app).additional_case_types = ["household", "visit"];
+    },
+   },
+  );
+  expect(closedCodes(reading)).toEqual([]);
+  expect(listOf(reading).additionalCaseTypes).toEqual(["household", "visit"]);
+  const doc = reading.ctx.doc;
+  if (!doc) throw new Error("Expected the case list to import.");
+  expect(searchConfig(await emittedApp(doc)).additional_case_types).toEqual(["household", "visit"]);
+});
 
 	it("still refuse an unavailable type beside the menu’s own", async () => {
 		const reading = await readLists(patients(COLUMNS), {

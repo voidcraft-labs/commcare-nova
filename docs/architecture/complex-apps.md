@@ -919,11 +919,13 @@ names such as `probeé` and `Ωprobe`. Later Android character tables may
 accept additional names, so Android-only support requires the name to work
 at the app's supported floor.
 
-An older inactive action can carry raw extension metadata. Nova republishes
-that metadata in the same action slot. HQ's current Basic Case Management
-save resets it to a child relationship and changes the export columns it
-generates for the inactive slot. The separately authored active Save to Case
-extension keeps its relationship through both editors.
+Some older apps store an extension relationship on a Basic subcase action.
+Nova reports this state at the action because saving it in HQ's current Case
+Management editor resets the relationship to child, changes the index export
+paths from host to parent, and removes the relationship export column.
+An inactive Basic child can still supply its entry's case ID. The separately
+authored active Save to Case extension keeps its relationship through both
+editors.
 
 A question can keep a case validation after an HQ builder moves the write to
 another question. For example, a former case-name question may become an
@@ -1854,7 +1856,7 @@ HQ answers by instant for every spelling its parser reads
 
 #### Search request types and selectable records
 
-A case list's additional types are selectable and require a menu in the app. A request-only type contributes to the server's primary population and the results instance a form reads. The server orders all requested types and applies its result limit before the device selects the visible rows. A result carries its actual case type through details, selection and submission.
+A case list's additional types are selectable. HQ's Settings editor offers the case types of menus in the app. If none of the saved additional types has a menu, an unchanged Settings save omits the input and keeps the saved types. If the save includes a selected available type, HQ replaces the stored list with that selection. Nova reports the types that would be lost in that case. A request-only type contributes to the server's primary population and the results instance a form reads. The server orders all requested types and applies its result limit before the device selects the visible rows. A result carries its actual case type through details, selection and submission.
 
 Search includes an explicitly referenced related record before expanding the hierarchy or the paths required by the requested types' searchable details. Supporting cases retain their status and stay apart from selectable matches, including when reached through a supporting record. Claim admission repeats the current search under the worker's scope and checks prior selections in the same transaction.
 

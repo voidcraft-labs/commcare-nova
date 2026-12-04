@@ -4152,6 +4152,16 @@ export function menuRecordTypes(
 	];
 }
 
+/** HQ's Settings save posts the selected options it can display. With
+ * no selected option it omits the input and leaves the stored list alone. */
+export function firstAdditionalRecordTypeLostOnEditorSave(
+ types: readonly string[],
+ menuTypes: ReadonlySet<string | undefined>,
+): string | undefined {
+ if (!types.some((type) => menuTypes.has(type))) return undefined;
+ return types.find((type) => !menuTypes.has(type));
+}
+
 /** Primary hits sent by search, including those a form can read even when the
  * menu offers no choice of that type. */
 export function requestedRecordTypes(

@@ -404,7 +404,7 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 	},
 	"advanced-case-property-name-requires-android": {
-		label: "Advanced case property names with non-ASCII characters",
+		label: "Case property names with non-ASCII characters",
 		channel: "structure",
 		webApps: {
 			reading: "unavailable",

@@ -487,9 +487,14 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
 
     document = webapps_documents[GROUP_FILTER]
     observed = {}
+    accepted = ("my-parent", "my.parent", "café", "_Δ-2.7", "ʰ", "self::node()/child::parent",
+                "parent[true() or false() or last()]", "*[false()][last()]/@relationship")
+    rejected = ("-my-parent", "my parent", "亲属", "café", "*/.[1]/@relationship",
+                "parent[true() or starts-with()]", "parent[false()][starts-with()]",
+                "parent[if(true(), false(), starts-with())]")
     with webapps_hq.project(document, "maximum") as project:
         unit = project.unit
-        for identifier in ("my-parent", "my.parent", "café", "_Δ-2.7", "ʰ", "-my-parent", "my parent", "亲属", "café"):
+        for identifier in (*accepted, *rejected):
             posted = _edit_tile_group_identifier(project, editor_driver, identifier)
             assert json.loads(posted["case_tile_group"])["index_identifier"] == identifier
             reopened = pages.fresh_section_save(
@@ -508,11 +513,12 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
             assert companions and all(f"]/index/{identifier}))" in fn for fn in companions)
             parsed = core_runner.request("xpathParse", deadline=30, expressions=[function, *companions])["results"]
             admission = admit(core_runner, arrange(built.files, tmp_path / identifier))
-            if identifier in {"my-parent", "my.parent", "café", "_Δ-2.7", "ʰ"}:
+            if identifier in accepted:
                 assert all("error" not in result for result in parsed), parsed
                 assert admission["admitted"], admission["problems"]
             else:
-                assert all("XPathSyntaxException" in result.get("error", "") for result in parsed), parsed
+                error = "XPathArityException" if "starts-with()" in identifier else "XPathSyntaxException"
+                assert all(error in result.get("error", "") for result in parsed), parsed
                 assert not admission["admitted"], admission
                 assert any(problem["stage"] == "install" for problem in admission["problems"]), admission["problems"]
             observed[identifier] = {

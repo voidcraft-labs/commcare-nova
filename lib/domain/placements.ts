@@ -40,15 +40,12 @@ export const basicPlacementSchema = z.discriminatedUnion("slot", [
 		kind: z.literal("basic"),
 		slot: z.literal("subcase"),
 		index: z.number().int().nonnegative(),
-		/** Older inactive actions saved this metadata even though HQ builds a child link. */
-		inactiveExtension: z.literal(true).optional(),
 	}),
 	/** The one basic subcase of its repeat, written at the row's `case`. Its
 	 *  index in `subcases` reaches no path, so it holds none. */
 	z.strictObject({
 		kind: z.literal("basic"),
 		slot: z.literal("subcase-row"),
-		inactiveExtension: z.literal(true).optional(),
 	}),
 ]);
 export type BasicPlacement = z.infer<typeof basicPlacementSchema>;
@@ -165,11 +162,7 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 			if (a.slot === "own" && b.slot === "own")
 				return a.externalIdCalendarDayField === b.externalIdCalendarDayField;
 			if (a.slot === "subcase" && b.slot === "subcase")
-				return (
-					a.index === b.index && a.inactiveExtension === b.inactiveExtension
-				);
-			if (a.slot === "subcase-row" && b.slot === "subcase-row")
-				return a.inactiveExtension === b.inactiveExtension;
+				return a.index === b.index;
 			return true;
 		case "advanced":
 			return (

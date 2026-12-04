@@ -75,6 +75,7 @@ import {
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
 	isSelectedEntryCaseTarget,
+	linksCaseIdWithoutTypeAssertion,
 	normalizeCaseScalarTextValue,
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
@@ -1493,6 +1494,8 @@ export interface ResolvedLink {
 	readonly targetType: string;
 	/** Null = remove the identifier's edge. */
 	readonly targetCaseId: string | null;
+	/** HQ's normalized index value, when it differs from what Core stored. */
+	readonly receivedTargetCaseId?: string;
 	readonly snapshotCaseType?: string;
 	readonly keepTargetId?: true;
 }
@@ -2035,7 +2038,10 @@ export async function executeSubmissionEnvelope(
 			receivedIds,
 			receivedRows,
 		);
-		if (receivedIds.size > 0) {
+		if (
+			receivedIds.size > 0 ||
+			program.resolved.some(hasReceivedLinkIdentity)
+		) {
 			const { submittedOn } = await trx
 				.selectNoFrom(sql<Date>`now()`.as("submittedOn"))
 				.executeTakeFirstOrThrow();
@@ -2099,6 +2105,10 @@ function receivedSubmissionIdentities(
 	return ids;
 }
 
+function hasReceivedLinkIdentity(entry: ResolvedInstance): boolean {
+	return entry.links.some((link) => link.receivedTargetCaseId !== undefined);
+}
+
 function receiveOperationIdentities(
 	entry: ResolvedInstance,
 	identities: ReadonlyMap<string, string>,
@@ -2121,7 +2131,9 @@ function receiveOperationIdentities(
 		links: entry.links.map((link) => ({
 			...link,
 			targetCaseId:
-				link.targetCaseId === null ? null : received(link.targetCaseId),
+				link.targetCaseId === null
+					? null
+					: (link.receivedTargetCaseId ?? received(link.targetCaseId)),
 		})),
 		viaWrites: entry.viaWrites.map((write) => ({
 			...write,
@@ -2162,6 +2174,7 @@ function projectReceivedCaseIdentities(
 		resolved.flatMap((entry) =>
 			entry.executed &&
 			(projectsIndependently(entry.caseId) ||
+				hasReceivedLinkIdentity(entry) ||
 				entry.links.some(
 					({ targetCaseId }) =>
 						targetCaseId !== null && projectsIndependently(targetCaseId),
@@ -3008,8 +3021,11 @@ async function resolveOperationProgram(
 		if (bag?.target !== undefined) {
 			expressionIds.push(evaluatedText(bag.target));
 		}
-		for (const value of bag?.links.values() ?? []) {
-			expressionIds.push(evaluatedText(value));
+		for (const [linkIndex, value] of bag?.links ?? []) {
+			const id = evaluatedText(value);
+			expressionIds.push(id);
+			if (instances[index].envelope.operation.links?.[linkIndex]?.keepTargetId)
+				expressionIds.push(receivedCaseDatetimeText(id));
 		}
 		for (const caseId of instances[
 			index
@@ -3531,15 +3547,32 @@ async function resolveOperationProgram(
 			}
 			const slot = `link:${link.identifier}` as const;
 			if (directId !== undefined) {
-				if (normalizeCaseScalarTextValue(directId) === target.caseId)
+				const receivedId = receivedCaseDatetimeText(directId);
+				if (
+					normalizeCaseScalarTextValue(directId) === target.caseId ||
+					receivedId ===
+						(knownRows.get(target.caseId)?.receivedCaseId ??
+							receivedCaseDatetimeText(target.caseId))
+				)
 					throw new SubmissionRejectedError({
 						kind: "sequence",
 						operationUuid: operation.uuid,
 						slot,
 						reason: "case-link-target-is-self",
 					});
-				const restored = knownRows.get(directId);
-				if (restored === undefined && !entryNamedByCaseId.has(directId))
+				// An unsynced case can still be held under its signed device ID
+				// after it no longer appears in the current restore.
+				const openedAlias = knownRows.get(directId);
+				const restored =
+					knownRows.get(receivedId) ??
+					(openedAlias?.receivedCaseId === receivedId
+						? openedAlias
+						: undefined);
+				if (
+					restored === undefined &&
+					!entryNamedByCaseId.has(directId) &&
+					!entryNamedByCaseId.has(receivedId)
+				)
 					throw new SubmissionRejectedError({
 						kind: "target",
 						operationUuid: operation.uuid,
@@ -3562,6 +3595,7 @@ async function resolveOperationProgram(
 					relationship,
 					targetType: link.targetType,
 					targetCaseId: directId,
+					...(receivedId !== directId && { receivedTargetCaseId: receivedId }),
 					keepTargetId: true,
 				});
 				continue;
@@ -3657,8 +3691,7 @@ async function resolveOperationProgram(
 				relationship,
 				targetType: link.targetType,
 				targetCaseId: resolvedLink.caseId,
-				...((link.keepTargetId ||
-					link.target.kind === "op" ||
+				...((linksCaseIdWithoutTypeAssertion(link) ||
 					(link.target.kind === "session" &&
 						advancedIndexHoldsSelectedId(placement, link.target))) && {
 					keepTargetId: true,
@@ -3718,12 +3751,13 @@ async function resolveOperationProgram(
 		}
 		// An owner saved only when changed (`CaseFacetOnlyIfChanged`) is
 		// compared with the case's `owner_id` leaf, which a case holds as an
-		// attribute, so the comparison reads "" and a blank answer saves
-		// nothing. On a case the form creates, CommCare HQ's build then leaves
+		// attribute, so the comparison reads "". It compares the answer
+		// before the case processor trims its text. On a case the form creates,
+		// CommCare HQ's build then leaves
 		// the create block's own owner `-` (`autoset_owner_id_for_*`).
 		const ownerKept =
 			operation.ownerOnlyIfChanged === true &&
-			blankText(evaluatedText(bag?.owner));
+			evaluatedText(bag?.owner) === "";
 		let preparedOwner: string | undefined;
 		if (operation.action === "create") {
 			const groupOwner =
@@ -3773,11 +3807,13 @@ async function resolveOperationProgram(
 				"owner",
 				evaluatedText(bag?.owner),
 				writesFromBasicUserProperties(instance.envelope) ||
+					instance.envelope.advancedWorkerLoad ||
 					instance.envelope.blankSavesNothing ||
 					(updateOwner !== undefined && !updateOwner.guarded)
 					? "allow"
 					: "reject",
-				writesFromBasicUserProperties(instance.envelope)
+				writesFromBasicUserProperties(instance.envelope) ||
+					instance.envelope.advancedWorkerLoad
 					? "native-raw"
 					: updateOwner?.raw
 						? updateOwner.guarded
@@ -3827,13 +3863,15 @@ async function resolveOperationProgram(
 						"rename",
 						evaluatedText(bag?.rename),
 						writesFromBasicUserProperties(instance.envelope) ||
+							instance.envelope.advancedWorkerLoad ||
 							instance.envelope.basicOwnNameDay ||
 							instance.envelope.allowBlankRename ||
 							instance.envelope.blankSavesNothing ||
 							savedRename?.noRenameGuard
 							? "allow"
 							: "reject",
-						writesFromBasicUserProperties(instance.envelope)
+						writesFromBasicUserProperties(instance.envelope) ||
+							instance.envelope.advancedWorkerLoad
 							? "native-raw"
 							: savedRename?.rawRename
 								? savedRename.noRenameGuard
@@ -4748,7 +4786,7 @@ async function applyOperationEffects(
 	};
 	for (const submitted of resolved) {
 		const entry =
-			receivedIds.size === 0
+			receivedIds.size === 0 && !hasReceivedLinkIdentity(submitted)
 				? submitted
 				: receiveOperationIdentities(submitted, receivedIds, receivedRows);
 		const localId = submitted.caseId;
@@ -4810,7 +4848,11 @@ async function applyOperationEffects(
 					? undefined
 					: entry.preparedOwner;
 		if (earlyOwner !== undefined)
-			deviceOwners.set(localId, { value: earlyOwner });
+			deviceOwners.set(localId, {
+				value: entry.instance.envelope.advancedWorkerLoad
+					? normalizeCaseScalarTextValue(earlyOwner)
+					: earlyOwner,
+			});
 		for (const write of entry.writes) {
 			keepDeviceText(localId, write.property, write.deviceValue);
 			if (write.property === "case-id") deviceCaseIdLeaves.add(localId);
@@ -5320,11 +5362,13 @@ async function applyMutationEffect(
 					caseId: entry.caseId,
 					submittedCaseType: entry.submittedCaseType,
 					...((entry.instance.envelope.basicOwnNameDay ||
+						entry.instance.envelope.advancedWorkerLoad ||
 						entry.instance.envelope.allowBlankRename ||
 						savedRename?.noRenameGuard) && {
 						allowBlankName: true,
 					}),
 					...((writesFromBasicUserProperties(entry.instance.envelope) ||
+						entry.instance.envelope.advancedWorkerLoad ||
 						savedRename?.rawRename) && { keepNameText: true }),
 					patch: {
 						...(entry.preparedRename === undefined

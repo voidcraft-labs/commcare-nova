@@ -26,6 +26,7 @@
 import AdmZip from "adm-zip";
 import * as fc from "fast-check";
 import { expect, it, vi } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
@@ -33,8 +34,10 @@ import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { BlueprintDoc } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { advancedDocArbitrary } from "./advancedDocArbitrary";
 import { assertGenerated, manifestFor } from "./compilerEvidence";
+import { caseOperationFixture } from "./caseOperationFixture";
 import { emissionFixtures } from "./emissionFixtures";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import { blueprintDocArbitrary } from "./xformDocArbitrary";
@@ -184,4 +187,33 @@ it("emits the same HQ body and .ccz bytes for every admitted emission fixture wi
 	}
 	expect(census.saveToCase).toBeGreaterThan(5);
 	expect(census.ownClose).toBeGreaterThan(0);
+});
+
+
+it("keeps the condition supplying the selected case type when publish holds a generated link", () => {
+ const doc = caseOperationFixture("retype");
+ const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+ const create = testUuid("after-retype-link-create");
+ form.caseOperations?.push({
+  uuid: create,
+  id: "linked_after_promotion",
+  action: "create",
+  target: {kind: "new"},
+  caseType: "patient",
+  name: term(literal("New record")),
+  links: [{
+   identifier: "promoted_case",
+   targetType: "visit",
+   target: {kind: "session"},
+   relationship: "child",
+  }],
+ });
+ const held = holding(doc);
+ expect(held.forms[form.uuid].caseOperations?.find((op) => op.uuid === create)?.placement)
+  .toMatchObject({kind: "save-to-case"});
+ const before = emit(doc);
+ const after = emit(held);
+ expect(before.hq).toContain("nova_condition_linked_after_promotion");
+ expect(after.hq).toBe(before.hq);
+ expect(after.ccz.equals(before.ccz)).toBe(true);
 });
