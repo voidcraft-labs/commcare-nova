@@ -239,6 +239,12 @@ export interface CaseListShortField {
 	readonly comparator: CaseListComparator;
 	/** Present when the list orders by this field. */
 	readonly rule?: CaseListOrderRule;
+	/** The field without the authored sort, used when a named slot loses it
+	 * to another slot that displays the same value. */
+	readonly restingOrder?: {
+		readonly key?: CaseListSortKey;
+		readonly comparator: CaseListComparator;
+	};
 }
 
 /** The hidden sort field HQ appends itself for a rule that joins no field. */
@@ -278,6 +284,14 @@ export interface CaseListAuthoredRule {
 export interface CaseListOrderPlan {
 	readonly fields: readonly CaseListShortField[];
 	readonly carriers: readonly CaseListOrderCarrier[];
+	/** Physical field identities for a running named tile's Sort by. */
+	readonly workerSortFields?: readonly {
+		readonly id: string;
+		readonly column: Uuid;
+		readonly ruleColumn?: Uuid;
+		readonly rank?: number;
+		readonly hasHeading: boolean;
+	}[];
 	/** Every authored rule that has an element, in rule order. */
 	readonly authored: readonly CaseListAuthoredRule[];
 	/** The effective rules that must introduce their choices early, in the
@@ -933,20 +947,55 @@ export function caseListOrderPlan(
 	];
 	const ruleId = (rule: Pending | CalculatedSort) =>
 		"uuid" in rule ? rule.uuid : rule.authoredOn?.uuid;
-	const saved = config.tile?.namedSlots && config.savedNamedTileSortRows;
+	const ruleIds = sequence.map(({ rule }) => ruleId(rule));
+	const orderedRuleIds = new Set(ruleIds);
+	const saved = config.tile?.namedSlots
+		? config.savedNamedTileSortRows?.filter((id) => orderedRuleIds.has(id))
+		: undefined;
+	// Insert new rules at their intended default priority while keeping the
+	// surviving HQ occurrences. Trailing rules leave every old rank intact.
+	if (saved) {
+		let insertion = saved.length;
+		const old = new Set(saved);
+		for (let index = ruleIds.length - 1; index >= 0; index--) {
+			const id = ruleIds[index];
+			if (id === undefined) continue;
+			if (old.has(id)) insertion = saved.lastIndexOf(id);
+			else saved.splice(insertion, 0, id);
+		}
+	}
 	const lastSaved = new Map(
 		saved?.map((uuid, position) => [uuid, position + 1]),
 	);
-	const physicalOrder = sequence.map(({ rule }) => {
-		const id = ruleId(rule);
-		return id === undefined ? 0 : (lastSaved.get(id) ?? 0);
-	});
+	const physicalOrder = ruleIds.map((id) =>
+		id === undefined ? 0 : (lastSaved.get(id) ?? 0),
+	);
+	const firstSaved = new Map(
+		saved?.map((uuid, index) => [uuid, index] as const).reverse(),
+	);
+	const savedChoiceOrderMatches = (
+		choices: readonly (Pending | CalculatedSort)[],
+	) =>
+		choices.every((rule, index) => {
+			const own = ruleId(rule);
+			if (own === undefined) return false;
+			const position = firstSaved.get(own);
+			if (position === undefined) return false;
+			if (index === 0) return true;
+			const previous = ruleId(choices[index - 1]);
+			return (
+				previous !== undefined &&
+				position > (firstSaved.get(previous) ?? Infinity)
+			);
+		});
 	const keepsSavedRows =
 		saved &&
 		lastSaved.size === sequence.length &&
 		physicalOrder.every(
 			(position, index) => position > (physicalOrder[index - 1] ?? 0),
-		);
+		) &&
+		savedChoiceOrderMatches(carrierRules) &&
+		savedChoiceOrderMatches(calculations);
 	for (const [index, { rule }] of sequence.entries())
 		orderOf.set(
 			rule,
@@ -1015,7 +1064,13 @@ export function caseListOrderPlan(
 				joinText: field.joinText,
 				...(key !== undefined && { key }),
 				comparator,
-				...(rule !== undefined && { rule: finalRule(rule) }),
+				...(rule !== undefined && {
+					rule: finalRule(rule),
+					restingOrder: {
+						key: field.restingKey,
+						comparator: field.restingComparator,
+					},
+				}),
 			};
 		}),
 		carriers: carrierRules.flatMap((rule): CaseListOrderCarrier[] => {
@@ -1096,7 +1151,12 @@ export function caseListSingleFieldOrder(
 ): CaseListSingleFieldOrder | undefined {
 	const turn = (direction: SortDirection): SortDirection =>
 		reversed ? (direction === "asc" ? "desc" : "asc") : direction;
-	const calc = plan.calculations.find((rule) => rule.sort.uuid === column);
+	const physical = plan.workerSortFields?.find((field) => field.id === column);
+	const picked = physical?.ruleColumn ?? physical?.column ?? column;
+	const templateOnly = physical !== undefined && physical.rank === undefined;
+	const calc = templateOnly
+		? undefined
+		: plan.calculations.find((rule) => rule.sort.uuid === picked);
 	if (calc)
 		return {
 			key: { kind: "independent-calculation", sort: calc.sort },
@@ -1104,9 +1164,9 @@ export function caseListSingleFieldOrder(
 			direction: turn(calc.sort.direction),
 			blanks: calc.blanks,
 		};
-	const carrier = plan.carriers.find(
-		(candidate) => candidate.column === column,
-	);
+	const carrier = templateOnly
+		? undefined
+		: plan.carriers.find((candidate) => candidate.column === picked);
 	if (carrier !== undefined) {
 		return {
 			key: carrier.key,
@@ -1116,10 +1176,10 @@ export function caseListSingleFieldOrder(
 		};
 	}
 	const field = plan.fields.find(
-		(candidate) => candidate.column.uuid === column,
+		(candidate) => candidate.column.uuid === picked,
 	);
 	if (field === undefined) return undefined;
-	if (field.rule !== undefined && field.key !== undefined) {
+	if (!templateOnly && field.rule !== undefined && field.key !== undefined) {
 		return {
 			key: field.key,
 			comparator: field.comparator,
@@ -1127,10 +1187,12 @@ export function caseListSingleFieldOrder(
 			blanks: field.rule.blanks,
 		};
 	}
-	if (field.key !== undefined) {
+	const resting =
+		templateOnly && field.restingOrder ? field.restingOrder : field;
+	if (resting.key !== undefined) {
 		return {
-			key: field.key,
-			comparator: field.comparator,
+			key: resting.key,
+			comparator: resting.comparator,
 			direction: turn("asc"),
 			blanks: "last",
 		};

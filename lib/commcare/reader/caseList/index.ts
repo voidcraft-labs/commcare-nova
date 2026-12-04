@@ -594,7 +594,11 @@ function sortDifference(
 		(element, index) => mapOf(element).get(keyOf(element)) === index,
 	);
 	const expected = reading.sort.defaulted ? 1 : kept.length;
-	if (ours.length !== expected) return "schema:Detail.sort_elements";
+	if (ours.length !== expected) {
+		if (stored.length === 10 && (stored[0]?.field === "external-id" || stored[0]?.field === "collision_rank"))
+			console.error("NAMED_TILE_SORT_JOIN", JSON.stringify({ kept, ours, columns: columns.ours }));
+		return "schema:Detail.sort_elements";
+	}
 	// A whole-number or decimal comparison where HQ's build compares text orders the list
 	// another way (`1, 10, 2` against `1, 2, 10`): HQ's default element is `string`
 	// (`details.py::get_default_sort_elements`), and on a column whose format has no sort of its
