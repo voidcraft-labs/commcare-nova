@@ -20,6 +20,7 @@ import { previewWorkerCaseListOrderPlan } from "@/lib/preview/engine/caseListOrd
 export function useCaseListOrderPlan(
 	moduleUuid: string | undefined,
 	config: CaseListConfig | undefined,
+	target: "case" | "search" = "case",
 ): CaseListOrderPlan | undefined {
 	const api = useBlueprintDocApi();
 	const mod = useBlueprintDoc((s) =>
@@ -28,9 +29,19 @@ export function useCaseListOrderPlan(
 	// The plan reads the case-type catalog for data types and options, so a
 	// catalog edit derives a new plan.
 	const caseTypes = useBlueprintDoc((s) => s.caseTypes);
+	const sourceCaseType = useBlueprintDoc((s) =>
+		mod?.formsFromMenu
+			? s.modules[mod.formsFromMenu.menuUuid]?.caseType
+			: undefined,
+	);
 	return useMemo(() => {
 		if (mod === undefined || config === undefined) return undefined;
 		const doc = { ...pickBlueprintDoc(api.getState()), caseTypes };
-		return previewWorkerCaseListOrderPlan(mod, doc, config);
-	}, [api, mod, caseTypes, config]);
+		return previewWorkerCaseListOrderPlan(
+			mod.formsFromMenu ? { ...mod, caseType: sourceCaseType } : mod,
+			doc,
+			config,
+			target,
+		);
+	}, [api, mod, sourceCaseType, caseTypes, config, target]);
 }

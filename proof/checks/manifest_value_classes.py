@@ -4140,14 +4140,28 @@ def _load_with_renamed_datum(at, form, loads, opens, action, index):
     aligned = _aligned_load_datums(at.app, module, loads)
     if aligned is None:
         return None
-    return any(aligned[id(load)] != f"case_id_{load.get('case_tag')}" for load in named)
+    root = at.app.root(module)
+    inherited = _root_selection_datums(at.app, root) if root is not None else []
+    if inherited is None:
+        return None
+    supplied = set(aligned.values())
+    supplied.update(datum for datum, _, selects in inherited if not selects)
+    arbitrary = form.get("arbitrary_datums")
+    if isinstance(arbitrary, list):
+        supplied.update(datum.get("datum_id") for datum in arbitrary if isinstance(datum, dict))
+    supplied.update(
+        f"case_id_new_{opened.get('case_type')}_{position}"
+        for position, opened in enumerate(opens) if not opened.get("repeat_context")
+    )
+    return any(f"case_id_{load.get('case_tag')}" not in supplied for load in named)
 
 
 load_with_renamed_datum = _advanced_reader(_load_with_renamed_datum)
 load_with_renamed_datum.__doc__ = """
 ``forms-and-case-writes/an-advanced-open-action-s-index-to-a-load-whose-datum-hq-renames``:
 an open action's index to a load whose datum HQ renames in a child menu (``entries.py::add_parent_datums``),
-while the index reads ``case_id_<tag>`` (``xform.py::_create_casexml_advanced``), which the entry then never sets."""
+while the index reads ``case_id_<tag>`` (``xform.py::_create_casexml_advanced``). This class requires the
+original name to be absent from the entire entry. A root's inherited automatic datum can still supply it."""
 
 
 def _auto_select_blank_mode_or_case_type(at, form, loads, opens, action, index):
