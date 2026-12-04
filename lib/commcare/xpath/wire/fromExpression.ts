@@ -143,7 +143,7 @@ export interface WireTermBindings {
 	readonly searchInputInstanceId?: SearchInputInstanceId;
 	readonly searchAnswerInstances?: ReadonlyMap<Uuid, SearchInputInstanceId>;
 	readonly searchResultInstances?: ReadonlyMap<Uuid, `results:${string}`>;
-	readonly searchResultInstance?: `results:${string}`;
+	readonly searchResultInstance?: Exclude<InstanceRoot, "casedb">;
 	readonly datumId?: (datum: DatumRef) => string | undefined;
 	/** The value a read of the session datum `id` takes in place of
 	 *  `instance('commcaresession')/session/data/<id>`: a stack `<create>`
@@ -1230,6 +1230,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 			const position = restoredCasePosition(expr);
 			return caseNodes(child.root, [
 				...(expr.source === "search-results" &&
+				!expr.includeRelatedSearchRows &&
 				!readsProjectSearchResults(ctx.types, expr.supplier)
 					? [
 							w.not(
