@@ -535,6 +535,30 @@ function evalStructuralPath(
 	return contextualizeAbsolutePathSelection(node, step, source, ctx, selected);
 }
 
+/** Find a named root without interpreting literal prose as XPath. */
+function absoluteInstancePath(
+	node: SyntaxNode,
+	source: string,
+): string | undefined {
+	let root: SyntaxNode | undefined = node;
+	while (root !== undefined) {
+		if (root.type === T.Invoke) {
+			const name = root.getChild(T.FunctionName.id);
+			return name && source.slice(name.from, name.to) === "instance"
+				? pathInitializerStringArgument(root, source)
+				: undefined;
+		}
+		if (
+			!T.Children.has(root.type) &&
+			root.type !== T.Filtered &&
+			root.firstChild?.type !== T.OpenParen
+		)
+			return undefined;
+		root = directExpressionChildren(root)[0];
+	}
+	return undefined;
+}
+
 /**
  * JavaRosa contextualizes an unbound same-instance absolute reference against
  * the evaluating node. As the recursive path walk reaches a repeat shared by
@@ -553,9 +577,7 @@ export function contextualizeAbsolutePathSelection(
 	context: EvalContext,
 	selection: XPathNodeSet,
 ): XPathNodeSet {
-	const expression = source.slice(node.from, node.to).trimStart();
 	if (
-		!expression.startsWith("/") ||
 		node.parent?.type === T.Filtered ||
 		(step?.type !== T.NameTest &&
 			!(
@@ -568,8 +590,10 @@ export function contextualizeAbsolutePathSelection(
 	const contextNode = context.contextNode;
 	if (
 		contextNode === undefined ||
-		contextNode.instanceId !== null ||
-		selection.candidates.length === 0
+		selection.candidates.length === 0 ||
+		(contextNode.instanceId === null
+			? !source.slice(node.from, node.to).trimStart().startsWith("/")
+			: absoluteInstancePath(node, source) !== contextNode.instanceId)
 	) {
 		return selection;
 	}
