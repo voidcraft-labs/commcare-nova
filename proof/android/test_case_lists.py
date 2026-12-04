@@ -1109,8 +1109,13 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
             assert query["typed"]["RemoteQuerySessionManager.getRawQueryParams"]["district"] == [expected]
 
 
+@pytest.mark.parametrize(("prompt", "answer_text"), [
+    ("village", "north"),
+    ("dob", "2020-01-01"),
+    ("district", "d1"),
+])
 def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
-    android_documents, hq, android_walk_evidence,
+    android_documents, hq, android_walk_evidence, prompt, answer_text,
 ):
     from io import BytesIO
     from zipfile import ZipFile
@@ -1130,11 +1135,12 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
         row for row in registry.load_variants()
         if row.id == "hq-search/search-input-wrapped-in-the-results-detail"
     )
-    source = variant.change["value"]
+    source = variant.change["value"].replace("@name = 'village'", f"@name = '{prompt}'")
     seed = casedata.document_case_database(document)
     client = next(case for case in seed.cases if case.case_type == "client")
     client = replace(client, name="Wrapped answer witness", properties=(
         ("village", "north"), ("last_visit", "2025-01-01"),
+        ("dob", "2020-01-01"), ("district", "d1"),
     ))
     database = replace(seed, cases=(client,))
     command = "search_command.m0"
@@ -1149,7 +1155,7 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
             assert source in suite.xpath(
                 ".//field/template/text/xpath/variable[@name='calculated_property']/xpath/@function"
             )
-            submitted = {"client_name": "Wrapped answer witness", "village": "north"}
+            submitted = {"client_name": "Wrapped answer witness", prompt: answer_text}
             blobs = Blobs()
             record = observe.app(
                 release, blobs, label="wrapped-results-answer", archive=archive,
