@@ -746,7 +746,11 @@ function validateOperation(
 		operation.target.expr.kind === "term" &&
 		operation.target.expr.term.kind === "session-datum" &&
 		menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
-		chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target) !== undefined;
+		(chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target) !== undefined ||
+			(operation.target.expr.term.datum.kind === "worker-record" &&
+				formCaseSelections(ctx.doc, ctx.formUuid).some(
+					(row) => row.source.kind === "worker-record",
+				)));
 	if (directSelectionId && !directlyChosen)
 		errors.push(
 			opError(

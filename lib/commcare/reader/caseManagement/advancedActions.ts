@@ -75,6 +75,7 @@ import {
 	datumIdsFromFacts,
 	type HqAppEntryFacts,
 	hqEntryFacts,
+	loadIdsFromFacts,
 } from "../../hq/entryFacts";
 import { planPlacements } from "../../placement";
 import { sharedFormDependencies } from "../../validator/rules/sharedForm";
@@ -988,11 +989,7 @@ const SOURCE_FACTS = new WeakMap<object, HqAppEntryFacts>();
  * whose facts HQ's rules cannot read gives no answer here; the entry facts
  * comparison judges it.
  */
-function loadDatumRenamed(
-	ctx: ReadContext,
-	form: DraftForm,
-	tag: string,
-): boolean {
+function sourceFormEntryFacts(ctx: ReadContext, form: DraftForm) {
 	const raw = ctx.input.source.raw as object;
 	let facts = SOURCE_FACTS.get(raw);
 	if (facts === undefined) {
@@ -1002,15 +999,45 @@ function loadDatumRenamed(
 	const readId =
 		ctx.input.source.modules[form.menu]?.forms[form.index]?.readUniqueId;
 	const own = readId === undefined ? undefined : facts.forms.get(readId);
-	if (own === undefined) return false;
-	let ids: readonly string[];
+	return own === undefined ? undefined : { own, facts };
+}
+
+const SOURCE_LOAD_IDS = new WeakMap<DraftForm, ReadonlyMap<string, string>>();
+
+export function sourceAdvancedLoadIds(
+	ctx: ReadContext,
+	form: DraftForm,
+): ReadonlyMap<string, string> {
+	const cached = SOURCE_LOAD_IDS.get(form);
+	if (cached) return cached;
+	const basis = sourceFormEntryFacts(ctx, form);
+	let ids: ReadonlyMap<string, string> = new Map();
+	if (basis) {
+		try {
+			ids = loadIdsFromFacts(basis.own, basis.facts);
+		} catch (error) {
+			rethrowWorkStop(error);
+		}
+	}
+	SOURCE_LOAD_IDS.set(form, ids);
+	return ids;
+}
+
+function loadDatumRenamed(
+	ctx: ReadContext,
+	form: DraftForm,
+	tag: string,
+): boolean {
+	const basis = sourceFormEntryFacts(ctx, form);
+	if (basis === undefined) return false;
 	try {
-		ids = datumIdsFromFacts(own, facts);
+		return !datumIdsFromFacts(basis.own, basis.facts).includes(
+			`case_id_${tag}`,
+		);
 	} catch (error) {
 		rethrowWorkStop(error);
 		return false;
 	}
-	return !ids.includes(`case_id_${tag}`);
 }
 
 // ── The first pass ──────────────────────────────────────────────────────
