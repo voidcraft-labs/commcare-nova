@@ -51,7 +51,10 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
+import {
+	bulkUploadAssets,
+	projectedBulkUploadAssets,
+} from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { mediaMembers } from "@/lib/commcare/multimedia/streamMedia";
 import { mediaUploadBatches } from "@/lib/commcare/multimedia/uploadBatches";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
@@ -1425,9 +1428,10 @@ export async function publishAppToHq(
 		/* Only the files HQ can match to app content will be sent. Check their
 		 * complete Project bytes, one stream at a time, before creating even a
 		 * shell. The upload reopens the same immutable GCS generations. */
-		const bulkAssets = bulkUploadAssets(
+		const bulkAssets = projectedBulkUploadAssets(
 			ready.prepared.doc,
 			ready.prepared.assets,
+			ready.prepared,
 		);
 		for (const asset of bulkAssets.values()) {
 			if (!asset.byteSource) continue;

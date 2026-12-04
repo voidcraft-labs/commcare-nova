@@ -63,7 +63,7 @@ import {
 	inlineWorkbookReceipts,
 } from "@/lib/commcare/lookup/workbookReceipt";
 import { jrFileRef } from "@/lib/commcare/multimedia/assetWirePath";
-import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
+import { projectedBulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { formsUsingWorkerRecord } from "@/lib/commcare/planPrivileges";
 import { projectSpaceCompatibilityProbePlan } from "@/lib/commcare/projectSpaceCompatibility";
 import { levelsAsPublished } from "@/lib/commcare/reader/worldEntities";
@@ -2241,7 +2241,11 @@ export async function runDeploymentPreflight(
 		 * has since saved a file. The upload can replace it, so every file a person
 		 * replaced stops the publish here, before anything is sent. */
 		const published = publishedMediaFiles(
-			bulkUploadAssets(boundary.prepared.doc, boundary.prepared.assets),
+			projectedBulkUploadAssets(
+				boundary.prepared.doc,
+				boundary.prepared.assets,
+				boundary.prepared,
+			),
 		);
 		{
 			const map = read.source.multimediaMap;

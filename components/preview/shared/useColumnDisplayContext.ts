@@ -125,8 +125,8 @@ export function useColumnDisplayContext(
 				searchOutput,
 				detail,
 			),
-			imageFile: (row: Parameters<typeof file>[0]) =>
-				file(row, caseImageView(searchOutput, detail)),
+			imageFile: (row: Parameters<typeof file>[0], column: NonNullable<Parameters<typeof file>[2]>) =>
+				file(row, caseImageView(searchOutput, detail), column),
 		}));
 	}, [
 		owner.doc,

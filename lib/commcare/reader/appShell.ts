@@ -9,6 +9,7 @@
 
 import { type InstallationProfile, makeTranslationUnitId } from "@/lib/domain";
 import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/names";
+import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import { requiredAndroidAppsFromProfile } from "../androidAppDependencies";
 import {
@@ -56,6 +57,7 @@ import {
 	manifestFindingOf,
 	readLanguages,
 } from "./languages";
+import { recordMediaPlacementCandidate } from "./mediaPlacementCandidates";
 import { appPlace, appSettingsPlace, whereText } from "./place";
 
 const A = "application-and-settings";
@@ -688,6 +690,13 @@ function readLogos(ctx: ReadContext): void {
 		const resolution = ctx.input.media.resolve(path);
 		if (resolution.kind === "asset") {
 			const read = ctx.app.take("logo_refs", CLAIMS.logoWebApps, () => path);
+			const asset = mediaAssetIdSchema.safeParse(resolution.assetId);
+			if (asset.success)
+				recordMediaPlacementCandidate(ctx, {
+					asset: asset.data,
+					sourcePath: path,
+					site: { kind: "logo" },
+				});
 			ctx.facts.mediaReferences.push({
 				path: read.value,
 				assetId: resolution.assetId,

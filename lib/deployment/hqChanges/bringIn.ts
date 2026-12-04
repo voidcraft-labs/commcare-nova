@@ -65,7 +65,6 @@ import {
 	renamedInNovaLine,
 } from "@/lib/publish/hqChangesCopy";
 import type { DeploymentView } from "../actions";
-import { type AdoptedMediaFile, assignMediaPaths } from "../adoption";
 import { attachmentUrlTarget } from "../attachmentTarget";
 import {
 	DeploymentAppDeletedError,
@@ -95,7 +94,6 @@ import {
 	type BroughtInTableWrite,
 	readingLookupSnapshot,
 } from "../reading/projectData/lookupTables";
-import { adoptedMediaFiles } from "../reading/projectData/media";
 import {
 	type MediaStaging,
 	projectMediaStaging,
@@ -518,7 +516,7 @@ async function recordAlreadyHere(
 	pieces: Pieces,
 	changedNow: () => Promise<HqChangesOutcome>,
 ): Promise<HqChangesOutcome> {
-	const taking = await takenFor(scope, target, basis, checked, [], pieces);
+	const taking = await takenFor(scope, target, basis, checked, pieces);
 	if (taking.kind === "refusal") return taking.outcome;
 	try {
 		await recordHqChangesTaken(
@@ -688,7 +686,6 @@ async function bringChangesIn(
 		target,
 		fetched,
 		checked,
-		newMediaFiles(checked, targetDoc, fetched.head.doc),
 		pieces,
 		answer,
 		tables,
@@ -882,23 +879,6 @@ function pendingTableWrites(
 	});
 }
 
-/**
- * Each file the app takes from CommCare HQ: a file of the reading now that
- * the target shows and the head does not, at every path CommCare HQ holds it
- * under.
- */
-function newMediaFiles(
-	checked: CheckedHqChanges,
-	target: BlueprintDoc,
-	head: BlueprintDoc,
-): readonly AdoptedMediaFile[] {
-	const shown = collectAssetRefs(target);
-	const held = collectAssetRefs(head);
-	return adoptedMediaFiles(checked.media.now).filter(
-		(file) => shown.has(file.assetId) && !held.has(file.assetId),
-	);
-}
-
 type Taking =
 	| { readonly kind: "taken"; readonly taken: HqChangesTaken }
 	| { readonly kind: "refusal"; readonly outcome: HqChangesOutcome };
@@ -908,15 +888,14 @@ type Taking =
  * publish's body gives over it and the document the app takes, the file at
  * each path, the target-identity record the reading resolves
  * (`review.ts::takenTargetIdentity`, which the export is computed over), and
- * the next publish's list. `mediaPaths` are the files the app takes from
- * CommCare HQ, whose file at each kept path the record learns.
+ * the next publish's list. The export boundary yields each path the record
+ * learns from CommCare HQ.
  */
 async function takenFor(
 	scope: DeploymentScope,
 	target: DeploymentTargetKey,
 	basis: HqChangesBasis,
 	checked: CheckedHqChanges,
-	mediaPaths: readonly AdoptedMediaFile[],
 	pieces: Pieces,
 	/** The person's answers to the review's questions, where they gave any: the document the
 	 *  commit makes with them over the target, and the changes they make. */
@@ -977,7 +956,7 @@ async function takenFor(
 			outcome: hqChangesGateRefusal(boundary.violations),
 		};
 	const seeds = basis.live.ownership === "adopted" ? "target" : "nova";
-	const { ownership: bodyOwnership } = await pieces
+	const { ownership: bodyOwnership, application } = await pieces
 		.at("the next publish's ownership")
 		.steps(
 			hqImportApplicationSteps({
@@ -1002,15 +981,15 @@ async function takenFor(
 
 	/* The file at each path the app publishes: reported by no upload, learned by
 	 * content, the one each file taken was fetched by, else the previous record's. */
-	const keptPaths = assignMediaPaths(mediaPaths).rows.map(
-		(row) => row.wirePath,
+	const keptPaths = [...(boundary.prepared.assets?.values() ?? [])].map(
+		(asset) => asset.wirePath,
 	);
 	const fetchedBy = hqMediaRecordFromSource(
 		keptPaths,
 		basis.source.multimediaMap ?? [],
 	);
 	const published = publishedMediaFiles(
-		bulkUploadAssets(doc, boundary.prepared.assets),
+		bulkUploadAssets(doc, boundary.prepared.assets, application),
 	);
 	const mediaFiles = nextHqMediaRecord({
 		published,

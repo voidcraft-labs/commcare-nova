@@ -56,8 +56,8 @@ function doc(): BlueprintDoc {
 }
 
 const WIRE_PATHS = new Map([
-	[LOGO_ID, "commcare/logo.png"],
-	[IMAGE_ID, "commcare/img.png"],
+	[LOGO_ID, new Set(["commcare/logo.png"])],
+	[IMAGE_ID, new Set(["commcare/img.png", "commcare/img-fr.png"])],
 ]);
 
 const LOGO = { path: "commcare/logo.png", reason: "Did not match any Image." };
@@ -140,7 +140,7 @@ describe("interpretMediaAttach", () => {
 		const out = interpretMediaAttach({
 			unmatched: [{ path: "commcare/s.png", reason: "?" }],
 			hqErrors: [],
-			assetWirePath: new Map([[sharedId, "commcare/s.png"]]),
+			assetWirePath: new Map([[sharedId, new Set(["commcare/s.png"])]]),
 			doc: shared,
 		});
 		expect(out.failures).toHaveLength(1);

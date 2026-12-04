@@ -6,11 +6,16 @@ import type {
 } from "@/lib/domain";
 import {
 	type CaseImageView,
-	caseImageMapFile,
-	caseImageOverride,
+	caseImageSelection,
 } from "@/lib/domain/caseImageFiles";
+import { caseMappingRowUuid } from "@/lib/domain/caseMappingRows";
 import { installationLanguages } from "@/lib/domain/installationProfiles";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
+import {
+	activeRetainedMediaPlacements,
+	mediaSiteKey,
+	retainedMediaFileIsInstalled,
+} from "@/lib/domain/mediaPlacement";
 import {
 	isNavigationIconAddress,
 	ordinaryAssetInInstallation,
@@ -31,18 +36,22 @@ export function workerCaseImageFile(
 	const allCodes = app.languageOrder.map((tag) => app.wireCodes[tag]);
 	const installed = installationLanguages(doc, profileUuid);
 	const installedCodes = installed.map((tag) => app.wireCodes[tag]);
+	const placements = activeRetainedMediaPlacements(doc);
+	const physicalFiles = [...placements.values()];
+	const profileCodes =
+		profileUuid === undefined ? undefined : new Set(installedCodes);
 	const packageFiles = new Map<string, boolean>();
-	return (entry: ImageMapEntry, view: CaseImageView) => {
+	return (entry: ImageMapEntry, view: CaseImageView, column?: Uuid) => {
 		const read = (code: string, codes: readonly string[]) =>
-			caseImageOverride(entry, view, code) ??
-			caseImageMapFile(entry, code, codes);
+			caseImageSelection(entry, view, code, codes);
 		const shown = read(app.wireCodes[language], allCodes);
-		const file =
-			shown === undefined || shown === "blank"
+		const selected =
+			shown === undefined || shown.file === "blank"
 				? installedCodes
 						.map((code) => read(code, installedCodes))
-						.find((value) => value !== undefined && value !== "blank")
+						.find((value) => value !== undefined && value.file !== "blank")
 				: shown;
+		const file = selected?.file;
 		if (file === undefined || file === "blank") return {};
 		if (typeof file !== "string") {
 			const address = file.address.trim();
@@ -51,6 +60,31 @@ export function workerCaseImageFile(
 				(previewPlatformRules(platform).caseImageAddress === "http-and-https" ||
 					address.startsWith("http://"));
 			return { reference: file, visible: visible ? { address } : undefined };
+		}
+		const physical =
+			column &&
+			placements.get(
+				mediaSiteKey({
+					kind: "case-image",
+					owner: column,
+					row: caseMappingRowUuid(column, entry),
+					language: selected?.language,
+					view: selected?.view,
+				}),
+			);
+		if (physical) {
+			const visible = retainedMediaFileIsInstalled(
+				physicalFiles,
+				file,
+				physical.sourcePath,
+				profileCodes,
+				doc,
+			);
+			return {
+				reference: file,
+				visible: visible ? file : undefined,
+				sourcePath: physical.sourcePath,
+			};
 		}
 		let carried = packageFiles.get(file);
 		if (carried === undefined) {

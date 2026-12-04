@@ -10,10 +10,10 @@ const TARGET_BATCH_FILES = 200;
 export function* mediaUploadBatches(
 	assets: AssetManifest,
 ): Generator<AssetManifest> {
-	const paths = new Map<string, ResolvedMediaAsset[]>();
-	for (const asset of assets.values()) {
+	const paths = new Map<string, [IconRef, ResolvedMediaAsset][]>();
+	for (const [key, asset] of assets) {
 		const group = paths.get(asset.wirePath) ?? [];
-		group.push(asset);
+		group.push([key, asset]);
 		paths.set(asset.wirePath, group);
 	}
 	let batch = new Map<IconRef, ResolvedMediaAsset>();
@@ -22,7 +22,7 @@ export function* mediaUploadBatches(
 	for (const [, aliases] of [...paths.entries()].sort(([a], [b]) =>
 		a < b ? -1 : a > b ? 1 : 0,
 	)) {
-		const first = aliases[0];
+		const [, first] = aliases[0];
 		const bytes = first.byteSource?.size ?? first.bytes?.length;
 		if (bytes === undefined)
 			throw new Error("A media upload needs the size of its file.");
@@ -35,7 +35,7 @@ export function* mediaUploadBatches(
 			size = 0;
 			count = 0;
 		}
-		for (const asset of aliases) batch.set(asset.assetId, asset);
+		for (const [key, asset] of aliases) batch.set(key, asset);
 		size += bytes;
 		count++;
 	}
