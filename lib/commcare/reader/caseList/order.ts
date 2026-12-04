@@ -53,6 +53,7 @@ import {
 	readRelationField,
 	refuseUnheldKey,
 	renamedField,
+	sameShownTexts,
 	shownTexts,
 	sourceCode,
 	sourceText,
@@ -580,7 +581,10 @@ export function readSortElements(
 				cursor.refuse("field", O.fieldCalculatedMissing);
 				ok = false;
 			} else {
-				target = sameOrderKey(own, landing, joined) ? own : landing;
+				target =
+					template === "icon_text_grid" || sameOrderKey(own, landing, joined)
+						? own
+						: landing;
 				landingFormat = storedFormat(landing);
 				// A rule on a `translatable-enum` column (Nova's label projection of a select
 				// property, or its interval) sorts by the label the column shows, as Nova's own
@@ -903,14 +907,35 @@ export function readSortElements(
 				ok = false;
 			} else {
 				cursor.take("display", O.displaySortOnly, () => held.texts).value;
+				nameIn(held.texts);
+				const saved = independent?.savedLabelTexts?.texts;
+				const projected =
+					saved === undefined
+						? held.texts
+						: recordFromEntries(
+								Object.entries(saved).map(([code, text]) => [
+									code,
+									code !== sourceCode(ctx) && !pythonBlank(text)
+										? (held.texts[code] ?? text)
+										: text,
+								]),
+							);
 				noteRespelled(
 					ctx,
 					O.displaySortOnly.entry,
 					`${cursor.pointer}/display`,
 					storedDisplay,
-					held,
+					saved === undefined
+						? held
+						: {
+								texts: projected,
+								workersSeeAnother: !sameShownTexts(
+									codes,
+									storedDisplay,
+									projected,
+								),
+							},
 				);
-				nameIn(held.texts);
 			}
 		} else if (column.proposal.invisible || column.visibleInList === false) {
 			// The column's own header is the text Sort by shows, which the column's reading holds;
@@ -981,14 +1006,13 @@ export function readSortElements(
 			joined.listOrder[position] = hidden[nextHidden++];
 	}
 
-	const hasSavedDuplicates =
-		template === "icon_text_grid" && cursors.length > kept.length;
-	const namedTileOccurrences = hasSavedDuplicates
-		? cursors.map((cursor, index) => {
-				const key = joinKey(cursor);
-				return key === undefined ? index : (lastOf.get(key) ?? index);
-			})
-		: undefined;
+	const namedTileOccurrences =
+		template === "icon_text_grid" && cursors.length > 1
+			? cursors.map((cursor, index) => {
+					const key = joinKey(cursor);
+					return key === undefined ? index : (lastOf.get(key) ?? index);
+				})
+			: undefined;
 
 	return {
 		ok,
@@ -1097,9 +1121,19 @@ export function retainSortComparisons(
 			return rule === undefined ? [] : [rule];
 		},
 	);
+	const effective = reading.kept.map((index) => keptIdentities.get(index));
+	const dense = [
+		...plan.introductionOrders.map(
+			(order) => effective[order - plan.introductionOrders.length - 1],
+		),
+		...effective,
+	];
 	const keepsPhysicalOrder =
 		savedNamedTileSortRows !== undefined &&
-		savedNamedTileSortRows.length === reading.namedTileOccurrences?.length;
+		savedNamedTileSortRows.length === reading.namedTileOccurrences?.length &&
+		(savedNamedTileSortRows.length !== dense.length ||
+			savedNamedTileSortRows.some((uuid, index) => uuid !== dense[index]) ||
+			plan.authored.some(({ landsOn }) => landsOn === undefined));
 	if (!overrides.size && !derivedCalculations.size && !keepsPhysicalOrder)
 		return doc;
 	return withCandidate(doc, (draft) => {

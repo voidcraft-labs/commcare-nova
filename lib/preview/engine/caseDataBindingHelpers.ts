@@ -3038,11 +3038,12 @@ export function buildCaseOperationProgramFromDoc(args: {
 	 * client that sent too few, before any empty binding could blank-write a
 	 * property. */
 
+	const placements = planPlacements(doc, formUuid).placements;
 	const {
 		guards,
 		expressionSnapshotTypes: snapshotTypes,
 		directTargetTypes,
-	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
+	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations, placements);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
 	const sharedLeaves =
@@ -3058,9 +3059,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			: undefined;
 	const caseWire = planFormCaseWire(doc, formUuid);
 	const advancedPlacements =
-		caseWire.kind === "advanced"
-			? planPlacements(doc, formUuid).placements
-			: undefined;
+		caseWire.kind === "advanced" ? placements : undefined;
 	const advancedLoads = new Map(
 		caseWire.kind === "advanced"
 			? caseWire.actions.load_update_cases.map(
@@ -3113,10 +3112,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 	// an authored create shares one of their allocated IDs, both blocks can
 	// write the same row. Keep their physical order, including any close
 	// that occupies the same native subcase block.
-	const placements =
-		caseWire.kind === "basic"
-			? planPlacements(doc, formUuid).placements
-			: undefined;
+	const placements = caseWire.kind === "basic" ? placements : undefined;
 	const rootSubcases = placements
 		? planBasicSubcases(doc, formUuid).flatMap(
 				({ operationUuid, inSource }) => {

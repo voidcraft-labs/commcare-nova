@@ -106,7 +106,13 @@ export const NUMERIC_DATA_TYPES: ReadonlySet<string> = new Set([
 
 /** A case may retain text from an earlier type with one of these declarations. */
 export function acceptsRetainedCaseText(type: CasePropertyDataType): boolean {
-	return NUMERIC_DATA_TYPES.has(type) || type === "date";
+	return (
+		NUMERIC_DATA_TYPES.has(type) ||
+		DATE_DATA_TYPES.has(type) ||
+		type === "time" ||
+		type === "geopoint" ||
+		type === "multi_select"
+	);
 }
 
 /**
