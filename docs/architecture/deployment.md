@@ -443,4 +443,12 @@ preserve those rows. A rollback to an earlier application binary needs its
 matching database checkpoint once an app has saved a formula, and that
 checkpoint will omit later case transactions.
 
+A form calculation brought in from HQ can retain its direct timestamp
+reading as `date-coerce.deviceReading` in the Blueprint. Existing
+calculations require no data migration. After an app has saved the retained
+reading, recover forward with a reader that understands it. To restore an
+earlier binary, drain writes and restore the matching app revision and
+history together. Republishing the recovery revision to HQ is a separate
+action that requires checking the current HQ version.
+
 Older baselines sorted starting-value assignment keys. Publishing pauses for an HQ review when that baseline contains more than one assignment in an action. Review compares the former Nova revision with the current HQ reading, which carries the assignments in their stored order. Applying the review records that order with the deployment's source baseline and keeps edits elsewhere in the app.
