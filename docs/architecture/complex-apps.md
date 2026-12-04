@@ -2318,15 +2318,19 @@ own frame walk to the case Preview names, screen by screen, on the
 `pinned-tile` document. The case-detail screen's own fields stay a plain field
 list.
 
-Nova emits only HQ's `custom` tile vocabulary — `case_tile_template = "custom"`
-plus per-column grid fields — and never the named templates `person_simple` or
-`icon_text_grid`, whose slots are filled by name and whose emission carries a
-hardcoded profile-image cell and a literal `m0-f0` registration action. Layout
-presets are builder gestures that fill per-column placement; there is no template
-slug in the schema, so a preset and a hand-drawn layout take one wire path. HQ's
-regeneration is not toggle-gated — `suite_xml/sections/details.py::DetailContributor.build_detail`
-fires `CaseTileHelper` on a bare truthiness check of `detail.case_tile_template`
-— so an uploaded Nova tile emits on any domain with no setup artifact first.
+Nova's free-layout tiles use HQ's `custom` template and per-column grid
+fields. Builder presets set those fields directly. An imported
+`icon_text_grid` keeps its fixed template and the column identity assigned to
+each of its ten slots. A text slot's generated wording belongs to that
+Results column even if the stored column format is `invisible`. The slot
+prints the heading before the raw value, so a worker-language override changes
+the tile's wording without changing the heading saved in HQ's Case List
+editor. Image slots do not print the heading. The older `person_simple`
+template still has a fixed first-form registration command and separate
+worker display behavior.
+
+HQ regenerates a tile whenever `detail.case_tile_template` is set
+(`suite_xml/sections/details.py::DetailContributor.build_detail`).
 
 The wire facts that shape the emitter:
 
