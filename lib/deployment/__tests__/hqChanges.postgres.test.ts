@@ -4289,37 +4289,40 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 					default_search: true,
 				}),
 			});
-			if (prompt) {
-				await applyBlueprintChangeProposal({
-					appId,
-					userId: MEMBER,
-					expectedProjectId: E2E_PROJECT,
-					batchId: crypto.randomUUID(),
-					kind: "autosave",
-					guard: {
-						mutations: [
-							{
-								kind: "updateModule",
-								uuid: kept.uuid,
-								patch: {},
-								caseSearchConfigPatch: { inactiveFormsReadSearch: null },
-							},
-						],
-					},
-				});
-				const edited = await headDocOf(appId);
-				expect(edited.modules[kept.uuid].caseSearchConfig).toEqual({
-					workflow: "listFirst",
-				});
-				const intentional = await publish(true);
-				expect(intentional.outcome.landed).toBe(true);
-				const [sent] = intentional.imported;
-				const [menu] = sent.modules as { search_config: unknown }[];
-				expect(menu.search_config).toMatchObject({
-					auto_launch: false,
-					inline_search: false,
-				});
-			}
+			await applyBlueprintChangeProposal({
+				appId,
+				userId: MEMBER,
+				expectedProjectId: E2E_PROJECT,
+				batchId: crypto.randomUUID(),
+				kind: "autosave",
+				guard: {
+					mutations: [
+						{
+							kind: "updateModule",
+							uuid: kept.uuid,
+							patch: {},
+							caseSearchConfigPatch: prompt
+								? { inactiveFormsReadSearch: null }
+								: { formsReadSearch: null },
+						},
+					],
+				},
+			});
+			const edited = await headDocOf(appId);
+			expect(edited.modules[kept.uuid].caseSearchConfig).toEqual(
+				prompt ? { workflow: "listFirst" } : undefined,
+			);
+			expect(
+				edited.modules[kept.uuid].heldInactiveSearchInline,
+			).toBeUndefined();
+			const intentional = await publish(true);
+			expect(intentional.outcome.landed).toBe(true);
+			const [editedSource] = intentional.imported;
+			const [editedMenu] = editedSource.modules as { search_config: unknown }[];
+			expect(editedMenu.search_config).toMatchObject({
+				auto_launch: false,
+				inline_search: false,
+			});
 		},
 		30_000,
 	);
