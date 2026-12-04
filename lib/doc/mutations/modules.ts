@@ -344,7 +344,13 @@ export function applyModuleMutation(
 					continue;
 				}
 				if (key === "caseSearchConfig" && mut.caseSearchConfigPatch) {
-					const entries = Object.entries(mut.caseSearchConfigPatch);
+					const searchPatch = mut.caseSearchConfigPatch;
+					if (
+						Object.hasOwn(searchPatch, "formsReadSearch") ||
+						Object.hasOwn(searchPatch, "inactiveFormsReadSearch")
+					)
+						delete mod.heldInactiveSearchInline;
+					const entries = Object.entries(searchPatch);
 					const clearOnly = entries.every(
 						([, next]) => next === null || next === undefined,
 					);

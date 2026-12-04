@@ -1707,6 +1707,7 @@ export function projectCaseListForHq(
 	}
 	const deviceLookup = caseListConfig?.deviceLookup;
 	if (deviceLookup !== undefined) {
+		const datumId = caseListStepDatumId(doc, mod.uuid, "chainId");
 		pair.short.lookup_enabled = true;
 		pair.short.lookup_action = deviceLookup.action;
 		pair.short.lookup_name = deviceLookup.label;
@@ -1727,6 +1728,7 @@ export function projectCaseListForHq(
 					expressions,
 					"hq-json",
 					lookupNaming,
+					datumId,
 				),
 			);
 		}
@@ -1736,6 +1738,7 @@ export function projectCaseListForHq(
 			expressions,
 			"hq-json",
 			lookupNaming,
+			datumId,
 		).map((row) => ({
 			key: row.key,
 			value: "protocolText" in row ? row.protocolText : hqXPath(row.expression),
@@ -1778,12 +1781,6 @@ export function projectCaseListForHq(
 		projectSearchId,
 		searchRewrites,
 	);
-	if (!caseSearchConfig && mod.heldInactiveSearchInline) {
-		searchConfig.inline_search = true;
-		searchConfig.auto_launch = mod.heldInactiveSearchInline.opensSearchFirst;
-		searchConfig.default_search =
-			mod.heldInactiveSearchInline.showsDefaultResults;
-	}
 
 	return { caseDetails: pair, searchConfig };
 }

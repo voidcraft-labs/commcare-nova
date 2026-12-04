@@ -13,6 +13,11 @@ import {
 } from "@/lib/commcare/formLinkProjection";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import {
+	claimAndroidPreviewCallout,
+	completeAndroidPreviewCallout,
+	createAndroidPreviewCallout,
+} from "@/lib/db/androidPreviewCallouts";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -22,7 +27,9 @@ import {
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
+	simpleSearchInputDef,
 } from "@/lib/domain";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import {
 	eq,
 	literal,
@@ -30,12 +37,14 @@ import {
 	neq,
 	prop,
 	tableLookup,
+	term,
 } from "@/lib/domain/expression";
 import { formOfField } from "@/lib/domain/fieldForm";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { uuidSchema } from "@/lib/domain/uuid";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
@@ -44,6 +53,11 @@ import { independentChoicesBlueprint } from "@/proof/targeted/documents/independ
 import { previewMenuCaseContext } from "../../menuProjection";
 import { previewPlatformRules } from "../../platform";
 import { previewCaseChoiceOf } from "../../searchClaims";
+import {
+	ANDROID_COMPANION_VERSION,
+	androidCompanionListFrame,
+	androidCompanionListFrameTexts,
+} from "../androidCompanionProtocol";
 import {
 	loadCasesAction,
 	openPreviewSelectionAction,
@@ -2003,6 +2017,10 @@ async function openPracticeForm(
 	) => void | Promise<void>,
 	withOpeningValues = false,
 	device = webAppsDevice(),
+	seedBeforeOpening?: (
+		pool: ReturnType<typeof h.pool>,
+		app: string,
+	) => Promise<unknown>,
 ) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed opening secret");
 	await h.seedProjectMember(member.id, project, "owner");
@@ -2036,6 +2054,7 @@ async function openPracticeForm(
 			($1,$2,'protected-other-worker','person','Unavailable','open','another-worker','{"first_note":"outside this restore"}')`,
 		[app, project, member.id],
 	);
+	await seedBeforeOpening?.(pool, app);
 	const context = await resolveAuthorizedPreviewContext({
 		appId: app,
 		required: "edit",
@@ -2065,6 +2084,294 @@ async function openPracticeForm(
 		throw new Error(`Could not open first choice: ${first.kind}`);
 	return { app, pool, device, doc, module, request, first, next: first.next };
 }
+
+it("binds an Android Search companion receipt to its Advanced opening and choice", async () => {
+	const lookup = {
+		action: "org.nova.proof.LOOKUP",
+		label: "Find the member",
+		extras: [{ name: "purpose", value: "Visit" }],
+		responses: ["match"],
+		resultHeading: "Match",
+	};
+	const { app, device, doc, module, request, first, next } =
+		await openPracticeForm(
+			3,
+			(blueprint) => {
+				blueprint.appSettings.runsOnlyOn = "android";
+				const menu = blueprint.modules[blueprint.moduleOrder[0]];
+				const list = menu.caseListConfig;
+				if (!list) throw new Error("The Advanced choices need a list.");
+				menu.caseSearchConfig = { workflow: "listFirst" };
+				list.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("training-search"),
+						"case_name",
+						"Member",
+						"text",
+						"case_name",
+					),
+				];
+				list.deviceLookup = lookup;
+			},
+			false,
+			androidDevice(),
+		);
+	const second = await readFormOpeningAction(
+		{
+			...request,
+			previous: first.evidence,
+			choice: { selection: next.selectionUuid, caseId: "training-1" },
+		},
+		device,
+	);
+	if (second.kind !== "opening" || !second.next)
+		throw new Error(JSON.stringify(second));
+	const { moduleUuid: list, selectionUuid } = second.next;
+	const command = {
+		kind: "search",
+		module: list,
+		forForm: { module, form: request.form },
+	} satisfies CalloutCommand;
+	const args = {
+		appId: app,
+		projectId: project,
+		actorId: member.id,
+		sessionId: member.session,
+		previewRun: uuidSchema.parse(request.run),
+	};
+	const made = await createAndroidPreviewCallout(
+		{
+			...args,
+			frame: await androidCompanionListFrame(
+				...androidCompanionListFrameTexts(
+					list,
+					undefined,
+					second.next.chosenCaseIds,
+					lookup,
+					command,
+					second.projection.selectedCases,
+				),
+			),
+		},
+		{
+			kind: "case-list",
+			protocol: ANDROID_COMPANION_VERSION,
+			action: lookup.action,
+			extras: [["purpose", "Visit"]],
+			responseKeys: lookup.responses,
+		},
+		list,
+	);
+	const claimed = await claimAndroidPreviewCallout(made.claim);
+	if (!claimed) throw new Error("The companion could not claim the lookup.");
+	expect(
+		await completeAndroidPreviewCallout(claimed.reply, {
+			kind: "case-list",
+			matches: [{ key: "training-2", strength: "strong" }],
+		}),
+	).toBe(true);
+	const blueprint = hydratePersistedBlueprint(doc);
+	const read = {
+		appId: app,
+		caseType: "person",
+		moduleUuid: list,
+		blueprint,
+		caseListConfig: blueprint.modules[list].caseListConfig,
+		search: true,
+		inputValues: {},
+		device,
+		previewRun: request.run,
+		chosenCaseIds: second.next.chosenCaseIds,
+		androidLookupReceipt: made.id,
+		androidLookupCommand: command,
+	};
+	const androidLookupOpening = {
+		entry: request.entry,
+		blueprintDigest: request.blueprintDigest,
+		evidence: second.evidence,
+	};
+	expect(await loadCasesAction(read)).toMatchObject({ kind: "error" });
+	expect(
+		await loadCasesAction({
+			...read,
+			androidLookupOpening: {
+				...androidLookupOpening,
+				entry: testUuid("another-entry"),
+			},
+		}),
+	).toMatchObject({ kind: "error" });
+	const results = await loadCasesAction({ ...read, androidLookupOpening });
+	if (results.kind !== "rows") throw new Error(JSON.stringify(results));
+	expect(results).toMatchObject({
+		kind: "rows",
+		rows: [{ case_id: "training-2" }],
+	});
+	const choose = (route: CalloutCommand) =>
+		readFormOpeningAction(
+			{
+				...request,
+				previous: second.evidence,
+				choice: {
+					selection: selectionUuid,
+					caseId: "training-2",
+					androidLookup: { command: route, moduleUuid: list, receipt: made.id },
+				},
+			},
+			device,
+		);
+	expect(await choose({ kind: "search", module: list })).toMatchObject({
+		kind: "record-unavailable",
+	});
+	expect(await choose(command)).toMatchObject({
+		kind: "opening",
+		projection: { complete: true, caseListLookupCounts: [1] },
+	});
+});
+
+it.each(["automatic", "shared"] as const)(
+	"signed %s Advanced routes close the actual opening record of another type",
+	async (route) => {
+		const shared = testUuid("shared-direct-selection");
+		const alternate = "visitor";
+		const actual = "visitor-opened";
+		const { app, pool, request, device, doc } = await openPracticeForm(
+			3,
+			(blueprint) => {
+				const [menu, another] = blueprint.moduleOrder;
+				const visit = blueprint.forms[blueprint.formOrder[menu][0]];
+				const choices = visit.caseSelections;
+				const first = choices?.find((row) => row.tag === "first");
+				const earlier = visit.caseOperations?.find(
+					(action) =>
+						action.action === "update" && action.id === "update_first",
+				);
+				if (!choices || !first || earlier?.action !== "update")
+					throw new Error(
+						"The Advanced visit needs two choices and two writes.",
+					);
+				visit.caseOperations = visit.caseOperations?.map((action) =>
+					action === earlier
+						? {
+								action: "close",
+								id: "close_first",
+								uuid: earlier.uuid,
+								caseType: earlier.caseType,
+								target: earlier.target,
+								placement: { kind: "save-to-case", directSelectionId: true },
+							}
+						: action,
+				);
+				blueprint.caseTypes?.push({ name: alternate, properties: [] });
+				const incoming = Object.values(blueprint.forms).find(
+					(form) => form.name === "Open the assigned pair",
+				)?.formLinks?.[0];
+				if (incoming?.datums)
+					incoming.datums = incoming.datums.filter(
+						({ name }) =>
+							name.kind !== "form-selection" || name.selection !== first.uuid,
+					);
+				if (route === "automatic") {
+					first.source = { kind: "expression", value: term(literal(actual)) };
+				} else {
+					blueprint.modules[another].caseType = alternate;
+					blueprint.modules[another].caseListConfig = caseListConfig([
+						{ field: "case_name", header: "Visitor" },
+					]);
+					blueprint.forms[shared] = {
+						uuid: shared,
+						name: "Shared visits",
+						id: "shared_visits",
+						type: visit.type,
+						shadowOf: {
+							form: visit.uuid,
+							selections: choices.map((choice) => ({
+								kind: "replace",
+								selection: choice.uuid,
+								caseType: choice === first ? alternate : choice.caseType,
+								source:
+									choice === first
+										? { kind: "choose", module: another }
+										: choice.source,
+							})),
+						},
+					};
+					blueprint.formOrder[menu].push(shared);
+					blueprint.fieldOrder[shared] = [];
+				}
+			},
+			false,
+			androidDevice(),
+			(pool, app) =>
+				pool.query(
+					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+				 VALUES ($1,$2,$3,$4,'Visitor reached through the entry','open',$5,'{}'),
+				 ($1,$2,'visitor-absent',$4,'Visitor outside the entry','open',$5,'{}')`,
+					[app, project, actual, alternate, member.id],
+				),
+		);
+		const launch = {
+			...request,
+			entry: testUuid("named-direct-selection-entry"),
+			form: route === "shared" ? shared : request.form,
+		};
+		let opened = await readFormOpeningAction(launch, device);
+		for (const id of route === "shared"
+			? [actual, "training-2"]
+			: ["training-2"]) {
+			if (opened.kind !== "opening" || !opened.next)
+				throw new Error(JSON.stringify(opened));
+			opened = await readFormOpeningAction(
+				{
+					...launch,
+					previous: opened.evidence,
+					choice: { selection: opened.next.selectionUuid, caseId: id },
+				},
+				device,
+			);
+		}
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const note = Object.values(doc.fields).find((field) => field.id === "note");
+		if (!note) throw new Error("The visit needs a note.");
+		const submitted = await submitFormAction(
+			{
+				kind: "followup",
+				caseIds: ["training-2"],
+				entryKey: launch.entry,
+				formUuid: launch.form,
+				attachmentRefs: [],
+				formOpening: {
+					run: launch.run,
+					module: launch.module,
+					evidence: opened.evidence,
+				},
+				operationAnswers: {
+					root: [{ fieldUuid: note.uuid, value: "Visit completed" }],
+					repeats: [],
+				},
+			},
+			app,
+			launch.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			launch.run,
+		);
+		expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
+		const { rows } = await pool.query(
+			`SELECT case_id, status, properties->>'second_note' AS note FROM cases
+			 WHERE app_id=$1 AND project_id=$2 AND case_id IN ('training-2', $3, 'visitor-absent') ORDER BY case_id`,
+			[app, project, actual],
+		);
+		expect(rows).toEqual([
+			{ case_id: "training-2", status: "open", note: "Visit completed" },
+			{ case_id: "visitor-absent", status: "open", note: null },
+			{ case_id: actual, status: "closed", note: null },
+		]);
+	},
+);
 
 it("rejects an over-limit bound selection before reading the signed worker restore", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed selection secret");
