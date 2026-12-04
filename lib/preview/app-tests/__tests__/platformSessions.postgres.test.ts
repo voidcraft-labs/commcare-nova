@@ -371,3 +371,31 @@ it("refuses to continue a test started under the previous runtime", async () => 
 		"Nova's test runtime changed. Start a new test.",
 	);
 });
+
+it("checks the retained Android icon of a menu the journey actually chooses", async () => {
+	const doc = sectionEntryDoc();
+	const [moduleUuid] = doc.moduleOrder;
+	doc.modules[moduleUuid].mediaByLanguage = {
+		eng: {
+			ordinaryIconAddress: "jr://file/commcare/image/removed.png",
+			iconAddressOverride: "http://menu-icons.example.test/visit.png",
+		},
+	};
+	await seed(doc);
+	const run = await begin({
+		sessions: [
+			{ id: "phone", platform: "android" },
+			{ id: "web", platform: "web-apps" },
+		],
+	});
+	expect(await run.step({ kind: "continue" }, "phone")).toMatchObject({
+		screen: "home",
+	});
+	await expect(run.step({ kind: "menu", moduleUuid }, "phone")).rejects.toThrow(
+		"CommCare for Android cannot open this choice because its icon uses a web address.",
+	);
+	expect(await run.step({ kind: "menu", moduleUuid }, "web")).toMatchObject({
+		screen: "menu",
+	});
+	await run.step({ kind: "finish" });
+});

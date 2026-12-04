@@ -577,6 +577,8 @@ function fieldsOf(fixture: PreviewPlatformFixture): FieldSpec[] {
 			];
 		case "home":
 			return [{ kind: "text", id: "note", label: "Note" }];
+		case "menu-icons":
+			throw new Error("Navigation icons run in the menu icon peer.");
 		case "search":
 			throw new Error(
 				"Search scenarios run in the search peer, preview-search-client.tsx.",
