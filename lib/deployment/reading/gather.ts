@@ -22,7 +22,7 @@ import "server-only";
 
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { createHqSourceFlagReader } from "@/lib/commcare/client";
-import { sourceUsesAdditionalCaseTypeSetting } from "@/lib/commcare/hq/additionalCaseTypeSetting";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/additionalCaseTypeSetting";
 import {
 	type HqAlignedModule,
 	readHqAppForReading,
@@ -1405,7 +1405,7 @@ async function gatherFromHqWith(
 
 	const readFlag = createHqSourceFlagReader(creds, key.domain, { cancel });
 	let advancedCaseSearchApplied: boolean | undefined;
-	if (sourceUsesAdditionalCaseTypeSetting(source.raw)) {
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
 		const flag = await readFlag("advanced-case-search");
 		if (flag.kind === "not-a-member")
 			return answer(stopOf(atApp("not-a-member")));

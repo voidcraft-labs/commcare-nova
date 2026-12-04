@@ -5,7 +5,7 @@ import {
 } from "@/lib/commcare/androidAppDependencies";
 import "server-only";
 
-import { sourceUsesAdditionalCaseTypeSetting } from "@/lib/commcare/hq/additionalCaseTypeSetting";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/additionalCaseTypeSetting";
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
 import { installationDefinitionsChanged } from "../installationProfileReview";
 
@@ -265,7 +265,7 @@ export function reviewMatchingSource(
 	};
 	if (
 		baseline.firstPublishReview === "required" ||
-		sourceUsesAdditionalCaseTypeSetting(basis.source.raw) ||
+		sourceUsesAdvancedCaseSearchSetting(basis.source.raw) ||
 		fileReviewMoved(removed, baseline) ||
 		(basis.source.multimediaMap?.length &&
 			basis.head.seq !== baseline.novaRevision &&
@@ -1280,7 +1280,7 @@ async function computeWith(
 			!profilesNeedReview &&
 			!unownedAndroidSelection &&
 			!legacyLocationDiffers &&
-			!sourceUsesAdditionalCaseTypeSetting(source.raw) &&
+			!sourceUsesAdvancedCaseSearchSetting(source.raw) &&
 			baseline.firstPublishReview !== "required" &&
 			!fileReviewMoved(
 				removedHqFiles(normalized.normalized, {
@@ -1431,7 +1431,7 @@ async function computeWith(
 	}
 	const readFlag = createHqSourceFlagReader(creds, target.domain, { cancel });
 	let advancedCaseSearchApplied: boolean | undefined;
-	if (sourceUsesAdditionalCaseTypeSetting(source.raw)) {
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
 		const flag = await readFlag("advanced-case-search");
 		if (flag.kind === "not-a-member")
 			return answer({ kind: "stop", finding: atApp("not-a-member") });

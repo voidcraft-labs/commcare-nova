@@ -27,9 +27,11 @@ import { caseContextLine } from "@/lib/domain/caseFormContext";
 import { relationDestinationCaseType } from "@/lib/domain/expression/rewrite";
 import type { Expression, Term } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	firstAdditionalRecordTypeLostOnEditorSave,
 	searchInputRequestKey,
+	standaloneSearchResultTypeScope,
 } from "@/lib/domain/modules";
 import {
 	type ProjectSpaceAdvisoryUse,
@@ -189,7 +191,7 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 	if (config === undefined) return [];
 	const inputs = module.caseListConfig?.searchInputs ?? [];
 	const reasons: string[] = [];
-	if (config.searchOnClear)
+	if (config.searchOnClear === true)
 		reasons.push(
 			"Clearing Search requests fresh results on a desktop Web Apps screen.",
 		);
@@ -501,6 +503,7 @@ export function projectSpaceCompatibilityProbePlan(
 ): HqProjectSpaceCompatibilityProbePlan {
 	const reasonsByCapability = new Map<string, Set<string>>();
 	let advancedSearchRequired = false;
+	let advancedSearchMustStayOff = false;
 	let mixedTypesNeedAdvancedSearch = false;
 	let mixedTypesNeedOriginalSettings = false;
 	let hasSearchAction = false;
@@ -540,7 +543,8 @@ export function projectSpaceCompatibilityProbePlan(
 				`“${module.name}” names its search results so forms can distinguish them from other searches.`,
 			);
 		}
-		const additionalTypes = module.caseListConfig?.additionalCaseTypes;
+		const effectiveMenu = menuWithInheritedCaseSettings(doc, module.uuid);
+		const additionalTypes = effectiveMenu?.caseListConfig?.additionalCaseTypes;
 		const listsCases = moduleCaseTypeForActions(doc, module.uuid) !== "";
 		const config = effectiveCaseSearchConfig(module);
 		if (additionalTypes?.length && listsCases) {
@@ -549,6 +553,7 @@ export function projectSpaceCompatibilityProbePlan(
 				"A case list offers more than one record type.",
 			);
 			if (
+				!module.formsFromMenu &&
 				firstAdditionalRecordTypeLostOnEditorSave(
 					additionalTypes,
 					menuTypes,
@@ -560,21 +565,24 @@ export function projectSpaceCompatibilityProbePlan(
 					`“${module.name}” keeps record types that its CommCare HQ Settings page would otherwise drop on save.`,
 				);
 			}
-			if (
-				!config?.projectSearch &&
-				config?.resultRecordTypes === "primary-only"
-			) {
+			const resultTypes =
+				effectiveMenu && standaloneSearchResultTypeScope(effectiveMenu);
+			if (resultTypes === "primary") {
 				mixedTypesNeedOriginalSettings = true;
 				addReason(
 					"mixed-record-case-lists",
 					`“${module.name}” lists several record types and offers only its main type in Search results.`,
 				);
-			} else if (config && !config.projectSearch) {
+			} else if (resultTypes === "all") {
 				mixedTypesNeedAdvancedSearch = true;
 			}
 		}
 		if (config === undefined) continue;
 		hasSearchAction = true;
+		if (listsCases && config.searchOnClear === "inactive") {
+			advancedSearchMustStayOff = true;
+			addReason("case-search", `“${module.name}” keeps the current behavior when workers clear Search.`);
+		}
 		addReason(
 			"case-search",
 			"The app searches for cases that may not already be available.",
@@ -747,7 +755,7 @@ export function projectSpaceCompatibilityProbePlan(
 					? [HQ_PRIVATE_FEATURE_FLAGS["advanced-case-search"]]
 					: []),
 			],
-			featureFlagsOff: [],
+			featureFlagsOff: advancedSearchMustStayOff ? [HQ_PRIVATE_FEATURE_FLAGS["advanced-case-search"]] : [],
 			runtimeProbes: hasSearchAction ? ["case-search"] : [],
 		});
 	}

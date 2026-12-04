@@ -334,6 +334,10 @@ function mutationFootprint(
 	mutations: readonly Mutation[],
 ): MutableScope | undefined {
 	if (mutations.length === 0) return undefined;
+	const hasMixedRecordLists = Object.values(doc.modules).some(
+		(menu) => menu.caseListConfig?.additionalCaseTypes?.length ||
+			effectiveCaseSearchConfig(menu)?.searchOnClear === "inactive",
+	);
 	const scope: MutableScope = {
 		moduleUuids: new Set(),
 		formUuids: new Set(),
@@ -367,7 +371,6 @@ function mutationFootprint(
 			case "updateColumn":
 			case "removeColumn":
 			case "moveColumn":
-			case "addSearchInput":
 			case "moveSearchInput":
 				scope.moduleUuids.add(mutation.moduleUuid);
 				break;
@@ -375,7 +378,9 @@ function mutationFootprint(
 			 * identity: an input's kind types every read of it there, and
 			 * removing one can leave a dangling read on that form. */
 			case "updateSearchInput":
+			case "addSearchInput":
 			case "removeSearchInput": {
+				if (hasMixedRecordLists) return undefined;
 				scope.moduleUuids.add(mutation.moduleUuid);
 				const registrationForm = afterEmptySearchRegistrationFormOf(
 					doc,
@@ -386,6 +391,13 @@ function mutationFootprint(
 				break;
 			}
 			case "setCaseListMeta":
+				if (
+					Object.hasOwn(mutation.patch, "additionalCaseTypes") ||
+					(hasMixedRecordLists &&
+						(Object.hasOwn(mutation.patch, "searchFilters") ||
+							Object.hasOwn(mutation.patch, "searchCondition")))
+				)
+					return undefined;
 				if (
 					Object.hasOwn(mutation.patch, "selection") &&
 					!addCaseSelectionDependencies(doc, mutation.uuid, scope)
@@ -454,8 +466,10 @@ function mutationFootprint(
 				if (
 					mutation.caseSearchConfigPatch !== undefined ||
 					mutation.caseSearchConfigOperation !== undefined
-				)
+				) {
+					if (hasMixedRecordLists) return undefined;
 					addModuleSearchReaders(doc, mutation.uuid, scope);
+				}
 				break;
 			}
 

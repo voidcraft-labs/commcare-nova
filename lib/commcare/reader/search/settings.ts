@@ -891,12 +891,6 @@ export function readSearchSettings(
 						T.additionalTypes,
 						() => additional,
 					).value;
-					if (
-						offers &&
-						ctx.input.advancedCaseSearchApplied === false &&
-						config.projectSearch === undefined
-					)
-						config.resultRecordTypes = "primary-only";
 					ctx.writeDraft(() => {
 						const target = module.module as { caseListConfig?: CaseListConfig };
 						target.caseListConfig ??= emptyCaseListConfig();
@@ -1264,7 +1258,7 @@ export function readSearchSettings(
 			cursor.refuse("search_on_clear", T.searchOnClearAuto);
 			ok = false;
 		} else if (cursor.take("search_on_clear", T.searchOnClear, Boolean).value) {
-			config.searchOnClear = true;
+			config.searchOnClear = ctx.input.advancedCaseSearchApplied === false ? "inactive" : true;
 		}
 	}
 

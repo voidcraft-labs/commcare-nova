@@ -23,6 +23,7 @@ import "server-only";
  */
 
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { sourceSettingsWouldDropAdditionalCaseTypes } from "@/lib/commcare/hq/additionalCaseTypeSetting";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
@@ -60,7 +61,6 @@ import {
 import type { CheckErrorCode } from "@/lib/domain/expression/typeChecker";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
-import { sourceSettingsWouldDropAdditionalCaseTypes } from "@/lib/commcare/hq/additionalCaseTypeSetting";
 import { isMediaKind } from "@/lib/domain/multimedia";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
@@ -471,9 +471,10 @@ export function* makeHqChangeReadingsSteps(
 
 	const baseNeedsOriginalSettings =
 		sourceSettingsWouldDropAdditionalCaseTypes(baseSource.raw) ||
-		Object.values(reference.doc.modules).some(
-			(menu) => effectiveCaseSearchConfig(menu)?.resultRecordTypes === "primary-only",
-		);
+		Object.values(reference.doc.modules).some((menu) => {
+			const search = effectiveCaseSearchConfig(menu);
+			return search?.resultRecordTypes === "primary-only" || search?.searchOnClear === "inactive";
+		});
 	const baseInput: ReaderInput = {
 		...shared,
 		...(baseNeedsOriginalSettings && { advancedCaseSearchApplied: false }),

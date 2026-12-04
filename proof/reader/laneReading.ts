@@ -24,7 +24,7 @@ import { Immer } from "immer";
 import { v7 } from "uuid";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { createHqSourceFlagReader } from "@/lib/commcare/client";
-import { sourceUsesAdditionalCaseTypeSetting } from "@/lib/commcare/hq/additionalCaseTypeSetting";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/additionalCaseTypeSetting";
 import {
 	type HqAlignedModule,
 	type HqAppReading,
@@ -1005,7 +1005,7 @@ async function readBack(
 
 	const readFlag = createHqSourceFlagReader(creds, LANE_TARGET.domain);
 	let advancedCaseSearchApplied: boolean | undefined;
-	if (sourceUsesAdditionalCaseTypeSetting(source.raw)) {
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
 		const flag = await readFlag("advanced-case-search");
 		if (flag.kind === "not-a-member") return account(atApp("not-a-member"));
 		if (flag.kind === "failed")

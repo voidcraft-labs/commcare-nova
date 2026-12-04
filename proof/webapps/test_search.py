@@ -957,11 +957,13 @@ HQ_SEARCH = "/phone/search/"
 
 
 @pytest.mark.parametrize("advanced", [False, True], ids=["primary-result-choices", "all-result-choices"])
+@pytest.mark.parametrize("indexed", [False, True], ids=["raw", "indexed"])
 def test_search_requests_additional_types_even_when_its_selection_shows_only_the_primary_type(
-    advanced, hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    advanced, indexed, hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
     from corehq import privileges
 
+    from proof.formplayer.apps import saved_profile
     from proof.hq import operations, redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits, flags
@@ -981,13 +983,14 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
     with webapps_hq.project(document, "maximum") as project:
         unit, app_id = project.unit, project.app_id
         authored = project.export.configuration.hq()
-        configured = dataclasses.replace(authored, flags=authored.flags | {"CASE_SEARCH_ADVANCED"})
+        configured = dataclasses.replace(authored, flags=authored.flags | {"CASE_SEARCH_ADVANCED", "CUSTOM_PROPERTIES"})
         author = Authoring(unit, {}, document.id, operation=unit.operation)
         with flags(configured, unit.record):
             _pages.new_case_module(author, app_id, name="Clinics", case_type="clinic")
             ops.upload_form_source(author, app_id, 3, 0, registration_source, "clinic-registration")
             _pages.save_case_actions(author, app_id, 3, 0, name_path="/data/full_name")
             _pages.save_module_attributes(author, app_id, 2, [("additional_case_types", "clinic")], "choose clinics")
+            saved_profile(project, custom_properties={"cc-index-case-search-results": "yes" if indexed else "no"})
 
         target = configured if advanced else dataclasses.replace(configured, flags=configured.flags - {"CASE_SEARCH_ADVANCED"})
         with flags(target, unit.record):
@@ -998,27 +1001,36 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
             def check(stage, worker_database):
                 with project.released(formplayer_runner, database=worker_database, label=stage) as release:
                     release.hq.capture_search_fixtures = True
-                    run = Session(release, editor_driver).run([*TO_RECENT, steps.SCREEN])
+                    run = Session(release, editor_driver).run([*TO_RECENT, steps.SCREEN, *steps.run_search(), steps.SCREEN])
                     assert not run.page_errors and not run.dialogs, run.screens
-                    [request] = [item for item in release.hq.searches if item.fixture]
-                    [shown] = run.screens
+                    requests = [item for item in release.hq.searches if item.fixture]
+                    assert requests
+                    request = requests[0]
                     fixture = etree.fromstring(request.fixture)
                     hits = set(fixture.xpath("//*[local-name()='case']/@case_id"))
-                    choices = {row["id"] for row in shown["list"]["rows"]}
+                    choices = [{row["id"] for row in shown["list"]["rows"]} for shown in run.screens]
                     with zipfile.ZipFile(io.BytesIO(release.archive())) as archive:
                         suite = etree.fromstring(archive.read("suite.xml"))
-                    nodesets = suite.xpath("//query[data[@key='case_type' and contains(@ref,'clinic')]]/..//*[@nodeset]/@nodeset")
+                    [query] = suite.xpath("//query[data[@key='case_type' and contains(@ref,'clinic')]]")
+                    nodesets = query.getparent().xpath(".//*[@nodeset]/@nodeset")
                     evidence(stage, {
-                        "parameters": request.params, "hits": sorted(hits), "choices": sorted(choices),
+                        "parameters": [item.params for item in requests], "hits": sorted(hits),
+                        "choices": [sorted(rows) for rows in choices],
+                        "responses": [reply.json() for reply in run.answered("navigate_menu")],
                         "datum_nodesets": nodesets,
                         "fixture": request.fixture.decode(),
                         "flags": [(item.via, item.verdict) for item in unit.record.flags if item.symbol == "CASE_SEARCH_ADVANCED"],
                     })
                     assert set(request.values("case_type")) == {"clinic", "patient"}
                     assert hits == {"mixed-clinic", "mixed-patient"}
-                    assert choices == ({"row-mixed-clinic", "row-mixed-patient"} if advanced else {"row-mixed-patient"})
+                    assert any("@case_type='clinic'" in nodeset for nodeset in nodesets) is advanced
+                    assert query.get("search_on_clear") == ("true" if advanced else None)
+                    assert all("row-mixed-patient" in rows for rows in choices)
+                    if not advanced:
+                        assert choices == [{"row-mixed-patient"}] * 2
+                    return choices
 
-            check("original-mixed-type-search", database)
+            observed = check("original-mixed-type-search", database)
             with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
                 credential = operations.seed_api_user(unit, "mixed-search@example.invalid", edit_locations=True)
                 replies = retain.app_reads(author, app_id, credential)
@@ -1034,6 +1046,7 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
             menu_uuid = doc["moduleOrder"][2]
             settings = doc["modules"][menu_uuid].get("caseSearchConfig", {})
             assert settings.get("resultRecordTypes") == (None if advanced else "primary-only")
+            assert settings["searchOnClear"] == (True if advanced else "inactive")
             [publication] = retain.run_bundle([{**request, "emitApplication": {
                 "appId": app_id, "domain": unit.domain, "mutations": [{
                     "kind": "renameForm", "uuid": doc["formOrder"][menu_uuid][0], "newId": "Review records",
@@ -1050,7 +1063,7 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
             assert (reopened.unique_id, current.unique_id, current.xmlns) == identity
             assert current.name["en"] == "Review records"
             other_worker = f"{database.user_id}-after"
-            check("reopened-mixed-type-search", dataclasses.replace(
+            assert observed == check("reopened-mixed-type-search", dataclasses.replace(
                 database, user_id=other_worker, username=f"{database.username}-after",
                 cases=tuple(dataclasses.replace(case, owner_id=other_worker) for case in cases),
             ))

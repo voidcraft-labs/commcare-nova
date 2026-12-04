@@ -3387,7 +3387,9 @@ it.each([
 		const [, form] = imported.doc.formOrder[module];
 		const source = { ...imported.doc, appId: app };
 		expect(source.modules[module].caseListConfig?.additionalCaseTypes).toEqual(
-			sourceType === "mixed-settings-hidden" ? ["facility", "household"] : ["household"],
+			sourceType === "mixed-settings-hidden"
+				? ["facility", "household"]
+				: ["household"],
 		);
 		expect(
 			Object.values(source.modules).some(

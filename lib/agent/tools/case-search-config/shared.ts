@@ -74,6 +74,7 @@ export const ADVANCED_SLOT_NAMES = [
 	"searchWorkflow",
 	"formsReadSearch",
 	"searchOnClear",
+	"resultRecordTypes",
 ] as const;
 
 /** The stored `caseSearchConfig` keys the advanced cluster owns. */
@@ -305,6 +306,13 @@ export function storedSearchWorkflow(
  * input boundary.
  */
 export const setCaseSearchAdvancedBodySchema = z.strictObject({
+	resultRecordTypes: z
+		.literal("primary-only")
+		.nullable()
+		.optional()
+		.describe(
+			"For a standalone Search, offer only the menu's main record type while still requesting the additional types. Use null to offer every type on the menu. Omit to keep the setting.",
+		),
 	requestOrder: searchRequestOrderSchema
 		.nullable()
 		.optional()

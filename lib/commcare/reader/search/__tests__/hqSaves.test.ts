@@ -268,6 +268,29 @@ describe("additional case types", () => {
 		},
 	);
 
+	it("lets an inline form keep additional types with the Search editor flag off", async () => {
+		const doc = produce(
+			patients(COLUMNS, { searchInputs: [NOTES] }),
+			(draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+				draft.forms[draft.formOrder[draft.moduleOrder[0]][0]].type = "followup";
+			},
+		);
+		const reading = await readLists(doc, {
+			input: (input) => ({ ...input, advancedCaseSearchApplied: false }),
+			edit: (app) =>
+				Object.assign(searchConfig(app), {
+					additional_case_types: ["household"],
+					auto_launch: true,
+					inline_search: true,
+				}),
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).additionalCaseTypes).toEqual(["household"]);
+		expect(searchOf(reading)).toMatchObject({ formsReadSearch: true });
+		expect(searchOf(reading)).not.toHaveProperty("resultRecordTypes");
+	});
+
 	it.each([
 		["a menu that offers no search", false, ["patient"]],
 		["a menu that searches", true, ["patient", "patient"]],
@@ -386,6 +409,19 @@ describe("a search on a menu that shows its forms above", () => {
 			"menus-and-case-lists/put-in-root-session-endpoint-id-or-inline-search-or-an-end-of",
 		]);
 	});
+});
+
+it("keeps the saved Search on Clear setting when the project does not run it", async () => {
+	const reading = await readLists(patients(COLUMNS, { searchInputs: [NOTES] }), {
+		input: (input) => ({ ...input, advancedCaseSearchApplied: false }),
+		edit: (app) => { searchConfig(app).search_on_clear = true; },
+	});
+	expect(closedCodes(reading)).toEqual([]);
+	expect(searchOf(reading)).toMatchObject({ searchOnClear: "inactive" });
+	const doc = reading.ctx.doc as BlueprintDoc;
+	expect(searchConfig(await emittedApp(doc)).search_on_clear).toBe(true);
+	const search = projectSpaceCompatibilityProbePlan(doc).capabilities.find(({ capability }) => capability.id === "case-search");
+	expect(search?.featureFlagsOff).toMatchObject([{ id: "advanced-case-search" }]);
 });
 
 describe("a search row on the project space's day beside a list on the worker's", () => {
