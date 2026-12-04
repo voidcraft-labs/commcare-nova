@@ -10,7 +10,6 @@ import {
 	orderedOrganizationLevels,
 	type Uuid,
 } from "@/lib/domain";
-import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { caseMapSources } from "@/lib/domain/caseMap";
 import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
@@ -80,7 +79,11 @@ import {
 } from "../searchClaims";
 import { searchAfterClear } from "../searchStanding";
 import { projectWorkerModule } from "../workerModule";
-import { type AppTestContext, readAppTestDeviceCaseDatabase } from "./context";
+import {
+	type AppTestContext,
+	appTestFlatSelection,
+	readAppTestDeviceCaseDatabase,
+} from "./context";
 import {
 	appTestDataRefusal,
 	appTestRefusalSentence,
@@ -290,7 +293,7 @@ async function appTestFormContext(
 	state: AppTestSessionState,
 	screen: FormScreen,
 ) {
-	const flatClose = authoredBoundedFlatSelection(
+	const flatClose = appTestFlatSelection(
 		context.doc,
 		screen.moduleUuid,
 		screen.formUuid,
@@ -1643,9 +1646,9 @@ async function advanceAppTestOnScreen(
 						);
 					checked.add(id);
 				}
-				if (checked.size > selection.maximum)
+				if (checked.size > APP_TEST_RECORD_LIMIT)
 					throw new AppTestActionError(
-						"This list cannot hold that many checked records.",
+						"This app test cannot keep that many checked records.",
 					);
 			} else {
 				for (const id of action.caseIds) checked.delete(id);
@@ -1675,7 +1678,7 @@ async function advanceAppTestOnScreen(
 			if (caseIds.length === 0)
 				throw new AppTestActionError("Check at least one record to continue.");
 			if (!staged && screen.kind === "records" && !screen.formEntry) {
-				const flatClose = authoredBoundedFlatSelection(
+				const flatClose = appTestFlatSelection(
 					context.doc,
 					screen.moduleUuid,
 					context.doc.formOrder[screen.moduleUuid]?.[0],

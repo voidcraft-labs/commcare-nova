@@ -94,6 +94,7 @@ export interface SubmissionReceiptIdentity {
 export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
 	readonly expectedAppMutationSeq: number;
 	readonly openingCarryScope?: string;
+	readonly openingModuleUuid?: Uuid;
 	/** Digest of the exact committed Blueprint whose after-submit topology the
 	 * client may evaluate when this receipt is returned or replayed. */
 	readonly blueprintDigest: string;
@@ -469,6 +470,8 @@ export interface SubmissionEnvelopeResult {
 	/** Immutable receipt metadata. The Preview action exposes only whether
 	 *  this release belongs in the currently requested device journal. */
 	readonly openingCarryScope?: string;
+	/** The signed menu where the worker reached a form shared by several menus. */
+	readonly openingModuleUuid?: Uuid;
 	readonly deviceJournalOrder?: string;
 	/** The immutable selection this accepted form ran over, for a linked opening. */
 	readonly recordSelection?: { readonly id: Uuid; readonly revision: Uuid };

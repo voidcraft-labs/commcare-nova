@@ -2770,6 +2770,7 @@ function ReadyFormScreen({
 									linkedFrom: {
 										entry: submitted.entryKey,
 										form: sourceFormUuid,
+										module: submitted.moduleUuid,
 									},
 								}
 							: undefined;
