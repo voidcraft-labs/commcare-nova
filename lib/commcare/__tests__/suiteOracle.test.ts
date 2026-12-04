@@ -195,6 +195,8 @@ describe("suite wire parser checks and explicit static joins", () => {
 		).toContain("SUITE_MISSING_INSTANCE");
 		for (const required of [
 			`if(true(), count(${table}), 0)`,
+			`if(1 = 1, count(${table}), 0)`,
+			`cond(0 > 1, 0, 2 >= 1, count(${table}), 1)`,
 			`if(1 = 1, count(${table}), count(${table}) + 1)`,
 		]) {
 			expect(
