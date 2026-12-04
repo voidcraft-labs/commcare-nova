@@ -117,6 +117,10 @@ import {
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
+import {
+	activeRetainedMediaPlacements,
+	mediaSiteKey,
+} from "@/lib/domain/mediaPlacement";
 import { resolveSearchResultDetailText } from "@/lib/domain/searchResultDetail";
 import {
 	type ModuleExpressionContexts,
@@ -135,6 +139,7 @@ import {
 	type NavigationAudioReference,
 	type NavigationImageReference,
 } from "../../multimedia/navMenuMedia";
+import { placedMediaRef } from "../../multimedia/placedFiles";
 import type { ColumnFieldWordOf } from "../../wireIdentity";
 import type { WireTermBindings } from "../../xpath/wire/fromExpression";
 import {
@@ -642,6 +647,10 @@ export function buildShortDetail(args: {
 				config.deviceLookup,
 				args.assets,
 				caseListStepDatumId(doc, mod.uuid),
+				config.deviceLookup?.icon &&
+					activeRetainedMediaPlacements(doc).get(
+						mediaSiteKey({ kind: "lookup", owner: mod.uuid }),
+					)?.sourcePath,
 			),
 			config,
 			config.columns.filter(
@@ -758,6 +767,7 @@ function buildDetailShell(
 	deviceLookup?: CaseListDeviceLookup,
 	assets?: AssetManifest,
 	lookupDatumId?: WireTermBindings["datumId"],
+	lookupImageSource?: string,
 ): Element {
 	const titleEl = el("title", {}, [
 		el("text", {}, [el("locale", { id: "cchq.case" })]),
@@ -778,11 +788,13 @@ function buildDetailShell(
 					name: deviceLookup.label,
 					...(deviceLookup.icon !== undefined &&
 						assets !== undefined && {
-							image: requireAssetRef(
-								deviceLookup.icon,
-								assets,
-								"case-list lookup icon",
-							),
+							image:
+								placedMediaRef(deviceLookup.icon, lookupImageSource, assets) ??
+								requireAssetRef(
+									deviceLookup.icon,
+									assets,
+									"case-list lookup icon",
+								),
 						}),
 					auto_launch: String(deviceLookup.automatic === true),
 				},

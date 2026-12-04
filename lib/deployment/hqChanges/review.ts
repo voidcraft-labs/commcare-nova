@@ -60,7 +60,10 @@ import {
 	sourceCapturesLocation,
 } from "@/lib/commcare/locationCapture";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
-import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
+import {
+	isHoldableWirePath,
+	wirePathFor,
+} from "@/lib/commcare/multimedia/assetWirePath";
 import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import type { ReadDraft } from "@/lib/commcare/reader";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
@@ -88,6 +91,7 @@ import {
 	targetConditionUses,
 } from "@/lib/domain";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
+import { activeRetainedMediaPlacements } from "@/lib/domain/mediaPlacement";
 import { bulkUploadAssetIds, collectAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import {
@@ -174,6 +178,7 @@ import {
 	type HqMediaVerdict,
 	type ReadingMediaPlan,
 	readingMediaFindings,
+	readingMediaResolutionMightChange,
 	readingMediaRows,
 } from "../reading/projectData/media";
 import {
@@ -382,6 +387,18 @@ async function prospectiveFileLosses(
 			path = manifest.get(assetId)?.wirePath;
 		}
 		if (path) published.push({ wirePath: path });
+	}
+	for (const { asset, site, sourcePath } of activeRetainedMediaPlacements(
+		doc,
+	).values()) {
+		if (
+			site.kind === "logo" ||
+			!visible.has(asset) ||
+			!sourcePath.startsWith(JR_FILE)
+		)
+			continue;
+		const wirePath = sourcePath.slice(JR_FILE.length);
+		if (isHoldableWirePath(wirePath)) published.push({ wirePath });
 	}
 	return removedHqFiles(basis.normalized.normalized, {
 		published,
@@ -1690,7 +1707,7 @@ async function computeWith(
 		},
 		data,
 		pieces,
-		resolvesAsUnjudged(judged) ? first.readings : undefined,
+		readingMediaResolutionMightChange(judged) ? undefined : first.readings,
 	);
 	if (result.kind === "answer") {
 		if (result.review.kind === "unavailable")
@@ -1736,22 +1753,6 @@ function resolverOf(fetched: HqChangesBasis, data: ReadingProjectData) {
 				.identity,
 			lookupWireNaming(readerLookupContext(data).definitions),
 		),
-	);
-}
-
-/**
- * Whether files judged `judged` leave the media index answering as it does
- * with no file judged: none judged missing and none published, the two
- * things `readingMediaIndex` reads of a plan.
- */
-function resolvesAsUnjudged(
-	judged: Pick<ReadingMediaPlan, "verdicts" | "published">,
-): boolean {
-	return (
-		Object.keys(judged.published).length === 0 &&
-		Object.values(judged.verdicts).every(
-			(verdict) => verdict.kind !== "missing",
-		)
 	);
 }
 

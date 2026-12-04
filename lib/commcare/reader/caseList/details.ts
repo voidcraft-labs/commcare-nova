@@ -109,6 +109,7 @@ import {
 	objectMembers,
 	sameJson,
 } from "../jsonCursor";
+import { recordMediaPlacementCandidate } from "../mediaPlacementCandidates";
 import { pendingPlaceholder } from "../pendingExpressions";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sourceFactories } from "../sourceFactories";
@@ -1985,7 +1986,14 @@ function readDetailKeys(
 				);
 				if (ref.kind === "asset") {
 					const assetId = mediaAssetIdSchema.safeParse(ref.assetId);
-					if (assetId.success) lookup.icon = assetId.data;
+					if (assetId.success) {
+						lookup.icon = assetId.data;
+						recordMediaPlacementCandidate(ctx, {
+							asset: assetId.data,
+							sourcePath: image,
+							site: { kind: "lookup", owner: module.uuid },
+						});
+					}
 				}
 			}
 			for (const key of CALLOUT_KEYS) {

@@ -8,6 +8,7 @@ import type { EmissionPlan } from "./emissionPlan";
 import type { ExpandOptions } from "./expander";
 import type { CommCareLocalization } from "./localization";
 import { requireAssetRef } from "./multimedia/assetWirePath";
+import { placedMediaRef } from "./multimedia/placedFiles";
 import { buildLongDetail } from "./suite/case-list/longDetail";
 import { buildShortDetail } from "./suite/case-list/shortDetail";
 import type { CaseImageLocale } from "./suite/case-list/types";
@@ -54,15 +55,23 @@ export function caseImageOverridesForHq(
 			for (const language of localization.languages) {
 				const override = caseImageOverride(image.entry, image.view, language);
 				if (override === undefined) continue;
+				const source = localization.retainedMediaSourcePath({
+					kind: "case-image",
+					owner: image.columnUuid,
+					row: image.rowUuid,
+					view: image.view,
+					language,
+				});
 				const path =
 					typeof override !== "string"
 						? override.address
 						: options.assets &&
-							requireAssetRef(
-								override,
-								options.assets,
-								"case image translation",
-							);
+							(placedMediaRef(override, source, options.assets) ??
+								requireAssetRef(
+									override,
+									options.assets,
+									"case image translation",
+								));
 				if (path === undefined) continue;
 				const values = byLanguage.get(language) ?? {};
 				values[key] = path;

@@ -955,6 +955,7 @@ export function buildXFormSource(
 					localization.media(language, media),
 					opts.assets,
 					"buildXForm",
+					(role) => localization.formMediaSourcePath(language, media, role),
 				),
 				...(protectedMessage?.forms.get(language) ?? []),
 			]);
