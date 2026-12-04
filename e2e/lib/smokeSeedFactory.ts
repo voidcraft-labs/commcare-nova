@@ -113,6 +113,8 @@ import {
 	caseWorkspaceVisitRows,
 } from "./caseWorkspaceSeed";
 import {
+	BATCH_DEEP_LINK_SEED,
+	buildBatchDeepLinkBlueprint,
 	buildDeepLinksBlueprint,
 	DEEP_LINKS_SEED,
 	deepLinksRoute,
@@ -1501,6 +1503,27 @@ export async function createSmokeBuilders(
 						moduleUuid: visitActionModule,
 					}),
 				},
+			};
+		},
+		"batch-deep-link": async () => {
+			const seed = BATCH_DEEP_LINK_SEED;
+			const appId = await seedRuntimeApp(
+				seed.appName,
+				buildBatchDeepLinkBlueprint,
+			);
+			for (const name of ["Alpha", "Bravo", "Control"])
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: seed.caseType,
+						case_name: name,
+						status: "open",
+						properties: {},
+					},
+				});
+			return {
+				appId,
+				route: `${deepLinksRoute(appId)}/${seed.entryPointUuid}`,
 			};
 		},
 		"deep-links": async () => {

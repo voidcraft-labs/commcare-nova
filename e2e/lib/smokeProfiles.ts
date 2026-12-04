@@ -20,6 +20,7 @@ export const SMOKE_PROFILES = [
 	"form-links",
 	"previous-task",
 	"deep-links",
+	"batch-deep-link",
 	"list-icon-action",
 	"forms-read-search",
 	"advanced-inline-search",
