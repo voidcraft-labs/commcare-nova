@@ -884,27 +884,6 @@ function operationScopesShareRepeatedExecutionAncestor(
 }
 
 /**
- * Static target-type transitions for identities Nova can prove are the same.
- *
- * Multiple operations may intentionally address one case. A retype changes the
- * type expected by every later operation/link on that same operation-created,
- * session, or structurally-identical expression target. This pass is shared by
- * mutation planning so removing/reordering the retype cannot strand a later
- * consumer even though that dependency is semantic rather than an `id-of` UUID
- * edge. Dynamic expressions that are not structurally identical remain runtime
- * descriptor checks.
- */
-export function caseOperationTargetTypeOrderViolations(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	operations: readonly CaseOperation[] = orderedCaseOperations(
-		doc.forms[formUuid] ?? {},
-	),
-): CaseOperationTargetTypeOrderViolation[] {
-	return analyzeCaseOperationTargetOrder(doc, formUuid, operations).violations;
-}
-
-/**
  * Conditions inherited by each operation from conditional creates/retypes it
  * consumes. The XForm emitter AND the later preview/runtime executor must apply
  * these predicates with the operation's own condition. Otherwise a skipped
@@ -1343,6 +1322,10 @@ export function analyzeCaseOperationTargetOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
+	placements?: ReadonlyMap<
+		Uuid | "own-close",
+		{ readonly placement: NonNullable<CaseOperation["placement"]> }
+	>,
 ): {
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
@@ -1607,7 +1590,10 @@ export function analyzeCaseOperationTargetOrder(
 				link.target.kind === "new" ||
 				link.target.kind === "op" ||
 				link.keepTargetId ||
-				advancedIndexHoldsSelectedId(operation.placement, link.target)
+				advancedIndexHoldsSelectedId(
+					placements?.get(operation.uuid)?.placement ?? operation.placement,
+					link.target,
+				)
 			)
 				continue;
 			const known = assertType(

@@ -149,6 +149,7 @@ import {
 	hqCalculatedSortExpression,
 	hqEnumPlaceholder,
 	hqExpressionField,
+	shortListPropertyText,
 } from "../suite/case-list/orderPlanOptions";
 import { SORT_DIRECTION_WIRE_MAP } from "../suite/case-list/sortKeys";
 import { tileGroupSourceIdentifier } from "../suite/case-list/tileGroup";
@@ -329,13 +330,17 @@ function projectColumnBody(
 		const base = detailColumn(
 			direct ??
 				(source
-					? hqColumnFieldText(
-							columnFieldText(source),
-							ctx.columnFieldWord?.(
-								column.uuid,
-								screen === "results" ? "short" : "long",
-							),
-						)
+					? screen === "results"
+						? shortListPropertyText(
+								mod,
+								column,
+								columnFieldText(source),
+								ctx.columnFieldWord,
+							)
+						: hqColumnFieldText(
+								columnFieldText(source),
+								ctx.columnFieldWord?.(column.uuid, "long"),
+							)
 					: field),
 			headerRecord,
 		);
@@ -370,13 +375,17 @@ function projectColumnBody(
 	const base = attribute
 		? detailColumn(hqXPath(columnPropertyPath(column)), headerRecord)
 		: detailColumn(
-				hqColumnFieldText(
-					columnFieldText(column),
-					ctx.columnFieldWord?.(
-						column.uuid,
-						screen === "results" ? "short" : "long",
-					),
-				),
+				screen === "results"
+					? shortListPropertyText(
+							mod,
+							column,
+							columnFieldText(column),
+							ctx.columnFieldWord,
+						)
+					: hqColumnFieldText(
+							columnFieldText(column),
+							ctx.columnFieldWord?.(column.uuid, "long"),
+						),
 				headerRecord,
 			);
 	const propertyCaseType = columnPropertyCaseType(
@@ -567,7 +576,15 @@ function projectColumnForShortDetail(
 	ctx: ColumnProjectionContext,
 ): WireDetailColumn<HqXPath> {
 	const { column } = field;
-	const joinText = hqJoinText(field, ctx.columnFieldWord);
+	const joinText =
+		field.property === undefined
+			? field.joinText
+			: shortListPropertyText(
+					ctx.mod,
+					column,
+					field.property,
+					ctx.columnFieldWord,
+				);
 	const projected: WireDetailColumn<HqXPath> = field.hidden
 		? {
 				...detailColumn(
@@ -611,21 +628,6 @@ function projectColumnForShortDetail(
 		);
 	}
 	return projected;
-}
-
-/** A short field's join text as HQ stores it: a property column's in HQ's word
- *  on the list (`hqColumnFieldText`), any other as the order plan prints it. */
-function hqJoinText(
-	field: CaseListShortField,
-	columnFieldWord: ColumnFieldWordOf | undefined,
-): string {
-	const { column } = field;
-	return column.kind === "calculated" || columnStoredAsExpression(column)
-		? field.joinText
-		: hqColumnFieldText(
-				field.joinText,
-				columnFieldWord?.(column.uuid, "short"),
-			);
 }
 
 // ============================================================
@@ -699,13 +701,22 @@ function projectSortElements(
 			key: carrier.key,
 			comparator: carrier.comparator,
 		})),
+		...(plan.shadowedElements ?? []).map(
+			({ column, rule, key, comparator }) => ({
+				rule,
+				key,
+				comparator,
+				word: columnFieldWord?.(column, "short"),
+			}),
+		),
 	].filter((entry) => entry.rule.written);
 	const ordinary = written.map(({ rule, key, comparator, word }) => ({
 		order: rule.order,
 		value: {
 			field:
 				rule.element.kind === "property"
-					? hqColumnFieldText(rule.element.property, word)
+					? (rule.propertyJoinText ??
+						hqColumnFieldText(rule.element.property, word))
 					: `_cc_calculated_${rule.element.position}`,
 			type: sortElementType(rule, key, comparator, dataTypeOf),
 			direction: SORT_DIRECTION_WIRE_MAP[rule.direction],
@@ -1513,6 +1524,7 @@ export function projectCaseListForHq(
 						ctx.mediaOn,
 						lookupNaming,
 						listRewrites?.column,
+						columnFieldWord,
 					),
 				);
 	const longSourceColumns = (

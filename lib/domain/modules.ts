@@ -32,6 +32,7 @@
 // consolidated in one package and keeps every authoring surface
 // bound against the same Zod schemas.
 
+import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
 import { formIconRefSchema, moduleIconRefSchema } from "./builtinIcons";
 import { caseFormContextSchema } from "./caseFormContext";
@@ -186,8 +187,25 @@ export const columnSortShape = {
  * in the list's Sort by menu, held on a column hidden from Results
  * (`columnSortLabelShows`).
  */
+const savedFieldSortSchema = z.strictObject({
+	direction: columnSortShape.direction,
+	priority: columnSortShape.priority,
+	blanks: columnSortShape.blanks,
+	comparator: columnSortShape.comparator,
+});
+
+/** The same displayed expression can have a saved field key and a positional
+ * key. The positional key wins that join, but the other row still occupies a
+ * position and can affect default order. The alias is tied to the column. */
+export function savedFieldSortId(column: Uuid): Uuid {
+	return uuidv5("saved-field-order", column) as Uuid;
+}
+
 export const columnSortSchema = z
-	.strictObject(columnSortShape)
+	.strictObject({
+		...columnSortShape,
+		savedFieldSort: savedFieldSortSchema.optional(),
+	})
 	.superRefine((sort, ctx) => {
 		if (
 			sort.blanks !== undefined &&
@@ -3557,6 +3575,8 @@ export function namedTileCell(slot: NamedTileSlot): TileCell {
 export const caseTileLayoutSchema = z.strictObject({
 	namedSlots: namedTileSlotsSchema.optional(),
 	rawSlots: z.array(z.enum(NAMED_TILE_SLOTS)).min(1).optional(),
+	/** Columns whose alternate saved property name affects the named tile's sort join. */
+	alternatePropertyColumns: z.array(uuidSchema).min(1).optional(),
 	/**
 	 * Keep the tile on screen once a case is chosen from this list: above
 	 * the menu its case opens, the forms and every screen after it while the
@@ -3655,6 +3675,13 @@ export const calculatedSortSchema = z
 			.optional(),
 	})
 	.superRefine((rule, ctx) => {
+		if (rule.label !== undefined && rule.inactiveLabel !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["inactiveLabel"],
+				message: "A named calculation has only one saved name.",
+			});
+		}
 		if (
 			rule.label !== undefined &&
 			(rule.label.trim() === "" ||
@@ -4433,6 +4460,19 @@ export const caseListConfigSchema = z
 		};
 		checkOrder(config.listColumnOrder, "listColumnOrder");
 		checkOrder(config.detailColumnOrder, "detailColumnOrder");
+		const aliases = config.tile?.alternatePropertyColumns;
+		if (
+			aliases &&
+			(!config.tile?.namedSlots ||
+				new Set(aliases).size !== aliases.length ||
+				aliases.some((id) => !columnSet.has(id)))
+		)
+			ctx.addIssue({
+				code: "custom",
+				path: ["tile", "alternatePropertyColumns"],
+				message:
+					"An alternate property name belongs to one column of this named tile.",
+			});
 		if (config.tile?.namedSlots) {
 			const assignments = Object.values(config.tile.namedSlots);
 			const eligible = new Set(

@@ -39,12 +39,13 @@ import {
 	type ModuleExpressionContexts,
 	moduleExpressionContexts,
 } from "../../expressionContext";
+import type { ColumnFieldWordOf } from "../../wireIdentity";
 import { w } from "../../xpath/wire/builders";
 import { toWire } from "../../xpath/wire/fromExpression";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
 import { classifyRelatedCaseSearchExpression } from "../case-search/relatedCaseProjection";
-import { columnPropertyPath } from "../wire";
+import { columnPropertyPath, hqColumnFieldText } from "../wire";
 import { bindCaseTextVariables, caseTextKeyVariants } from "./calculationText";
 import {
 	intervalColumnDisplayXpath,
@@ -330,6 +331,21 @@ function canonicalJson(value: unknown): string {
 	return JSON.stringify(value) ?? "null";
 }
 
+export function shortListPropertyText(
+	module: Pick<Module, "caseListConfig">,
+	column: Column,
+	property: string,
+	columnFieldWord?: ColumnFieldWordOf,
+): string {
+	return hqColumnFieldText(
+		property,
+		columnFieldWord?.(column.uuid, "short"),
+		module.caseListConfig?.tile?.alternatePropertyColumns?.includes(
+			column.uuid,
+		),
+	);
+}
+
 /**
  * The options of a module's order plan. `mediaOn` is whether the export
  * carries a media manifest; the validator and Preview pass `true`, the plan of every production export. Readers 1 and 2 pass their
@@ -344,11 +360,16 @@ export function caseListOrderOptions(
 	mediaOn: boolean,
 	lookupNaming?: LookupWireNaming,
 	columnRewrites?: ColumnRewrites,
+	columnFieldWord?: ColumnFieldWordOf,
 ): CaseListOrderOptions {
 	const expressions = moduleExpressionContexts(doc, mod.uuid, lookupNaming);
 	const caseTypes = effectiveCaseTypes(doc);
 	return {
 		mediaOn,
+		...(mod.caseListConfig?.tile?.namedSlots !== undefined && {
+			propertyJoinText: (column, property) =>
+				shortListPropertyText(mod, column, property, columnFieldWord),
+		}),
 		relatedProperties: (via) =>
 			propertiesReachedByColumn({ via }, mod.caseType, caseTypes),
 		sortType: (sort) =>
@@ -420,6 +441,7 @@ export function moduleCaseListOrderPlan(
 	doc: BlueprintDoc,
 	mediaOn: boolean,
 	lookupNaming?: LookupWireNaming,
+	columnFieldWord?: ColumnFieldWordOf,
 ): CaseListOrderPlan {
 	const config = mod.caseListConfig;
 	if (config === undefined) return EMPTY_CASE_LIST_ORDER_PLAN;
@@ -429,6 +451,13 @@ export function moduleCaseListOrderPlan(
 	return caseListOrderPlan(
 		config,
 		caseProperties,
-		caseListOrderOptions(mod, doc, mediaOn, lookupNaming),
+		caseListOrderOptions(
+			mod,
+			doc,
+			mediaOn,
+			lookupNaming,
+			undefined,
+			columnFieldWord,
+		),
 	);
 }

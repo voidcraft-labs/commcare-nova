@@ -1701,21 +1701,44 @@ it("keeps the opening value in the companion result slot during signed Preview",
 
 it.each([
 	["advanced-direct-selection-source.json", "manual"],
-	["advanced-direct-automatic-native-update-and-link-source.json", "automatic"],
 	[
-		"advanced-direct-automatic-native-update-and-link-source.json",
-		"numeric destination",
+		"advanced-direct-manual-retype-and-native-link-source.json",
+		"manual retype",
 	],
+	["advanced-direct-automatic-native-update-and-link-source.json", "automatic"],
+	...(
+		["int", "date", "datetime", "time", "geopoint", "multi_select"] as const
+	).map(
+		(type) =>
+			[
+				"advanced-direct-automatic-native-update-and-link-source.json",
+				type,
+			] as const,
+	),
 	[
 		"advanced-direct-automatic-native-link-shadowed-by-parent-source.json",
 		"root shadow",
+	],
+	[
+		"advanced-direct-automatic-native-link-shadowed-by-parent-worker-source.json",
+		"root worker",
 	],
 ] as const)(
 	"saves to the earlier Advanced choice in %s with a %s route",
 	{ timeout: 15_000 },
 	async (file, variant) => {
-		const automatic = variant !== "manual";
-		const shadowed = variant === "root shadow";
+		const manualRetype = variant === "manual retype";
+		const automatic = variant !== "manual" && !manualRetype;
+		const workerLink = variant === "root worker";
+		const shadowed = variant === "root shadow" || workerLink;
+		const inheritedId = workerLink
+			? "worker-actual-case-id"
+			: "first-load-household";
+		const typedDestination =
+			variant !== "manual" &&
+			variant !== "automatic" &&
+			variant !== "manual retype" &&
+			!shadowed;
 		const note = shadowed ? "review_note" : "notes";
 		vi.stubEnv(
 			"BETTER_AUTH_SECRET",
@@ -1748,7 +1771,7 @@ it.each([
 					targetKind: "text",
 					patch: { label },
 				},
-				...(variant === "numeric destination"
+				...(typedDestination
 					? [
 							{
 								kind: "declareCaseType" as const,
@@ -1759,7 +1782,7 @@ it.each([
 								caseType: "district",
 								property: {
 									name: "native_area",
-									data_type: "int" as const,
+									data_type: variant,
 									label,
 								},
 							},
@@ -1792,8 +1815,15 @@ it.each([
 		if (shadowed)
 			await pool.query(
 				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-				 VALUES ($1,$2,'first-load-household','household','Parent route record','open',$3,'{"native_area":"original"}')`,
-				[app, project, member.id],
+				 VALUES ($1,$2,$4,$5,'Parent route record','open',$3,jsonb_build_object(
+				 'native_area','original','hq_user_id', $3::text))`,
+				[
+					app,
+					project,
+					member.id,
+					inheritedId,
+					workerLink ? "commcare-user" : "household",
+				],
 			);
 		await pool.query(
 			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
@@ -1944,7 +1974,7 @@ it.each([
 				{
 					case_id: "cedar",
 					case_type: "household",
-					area: automatic ? "North" : "Cedar district",
+					area: automatic || manualRetype ? "North" : "Cedar district",
 					native_area: null,
 					notes: null,
 				},
@@ -1964,7 +1994,7 @@ it.each([
 				},
 				{
 					case_id: "juniper",
-					case_type: "member",
+					case_type: manualRetype ? "district" : "member",
 					area: null,
 					native_area: null,
 					notes: shadowed ? "Earlier visit" : "Completed visit",
@@ -1973,16 +2003,16 @@ it.each([
 			if (shadowed) {
 				const effects = await pool.query(
 					`SELECT case_id, properties->>'native_area' AS area, properties->>'review_note' AS review
-					FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id IN ('first-load-household','juniper')
-					ORDER BY case_id`,
-					[app, project],
+					FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id IN ($3,'juniper')
+					ORDER BY CASE WHEN case_id = $3 THEN 0 ELSE 1 END`,
+					[app, project, inheritedId],
 				);
 				expect(effects.rows).toEqual([
-					{ case_id: "first-load-household", area: "original", review: null },
+					{ case_id: inheritedId, area: "original", review: null },
 					{ case_id: "juniper", area: null, review: "Completed visit" },
 				]);
 			}
-			if (automatic) {
+			if (automatic || manualRetype) {
 				const link = await pool.query(
 					`SELECT c.case_type, ci.ancestor_id, ci.target_case_type, ci.relationship FROM cases c
 				 JOIN case_indices ci ON ci.case_id=c.case_id
@@ -1993,14 +2023,194 @@ it.each([
 				expect(link.rows).toEqual([
 					{
 						case_type: "member",
-						ancestor_id: shadowed
-							? "first-load-household"
-							: "first-load-unrelated-district",
-						target_case_type: "household",
+						ancestor_id: manualRetype
+							? "juniper"
+							: shadowed
+								? inheritedId
+								: "first-load-unrelated-district",
+						target_case_type: manualRetype ? "member" : "household",
 						relationship: "child",
 					},
 				]);
 			}
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	},
+);
+
+it.each([
+	["root", "keep"],
+	["root", "save"],
+	["repeat", "keep"],
+	["repeat", "save"],
+] as const)(
+	"Advanced routes apply a worker-only guard at %s when the answer is %s",
+	async (scope, decision) => {
+		const repeated = scope === "repeat";
+		const document = repeated
+			? "advanced-worker-guard-repeat-source.json"
+			: "advanced-worker-guard-source.json";
+		const questionId = repeated ? "gate" : "decision";
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed opening secret");
+		const imported = await readForLane({
+			...(JSON.parse(
+				readFileSync(
+					`proof/hq-reads/worker-choice-journeys/${document}`,
+					"utf8",
+				),
+			) as LaneReadInput),
+			claims: "counts",
+		});
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = `signed-advanced-worker-guard-${scope}-${decision}`;
+		const source = { ...imported.doc, appId: app };
+		const module = source.moduleOrder[1];
+		const form = source.formOrder[module][0];
+		const question = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === questionId,
+		);
+		if (!question) throw new Error("The HQ visit has no decision question.");
+		const label = {
+			parts: [{ kind: "text" as const, text: "Save the worker's visit?" }],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: question,
+					targetKind: repeated ? "int" : "text",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'own-worker','commcare-user','Practice worker','open',$3,
+				jsonb_build_object('hq_user_id',$3::text,'visits','before')),
+				($1,$2,'other-worker','commcare-user','Another worker','open','another-user',
+				'{"hq_user_id":"another-user","visits":"untouched"}')`,
+			[app, project, member.id],
+		);
+		const device = androidDevice();
+		const authorized = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (authorized.kind !== "ready" || !authorized.blueprint)
+			throw new Error(JSON.stringify(authorized));
+		const doc = hydratePersistedBlueprint(authorized.blueprint);
+		expect(doc.fields[question]).toMatchObject({ label });
+		const request = {
+			app,
+			module,
+			form,
+			run: v7(),
+			entry: v7(),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw new Error(JSON.stringify(opening));
+		const { projection, evidence } = opening;
+		const restored = restoreOpeningCases(projection.cases);
+		expect(
+			restored.rows.some(({ case_id }) => case_id === "other-worker"),
+		).toBe(false);
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const controller = new EngineController();
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(authorized.identity);
+			const faults: unknown[] = [];
+			controller.setFaultReporter((_, error) => faults.push(error));
+			const choiceOf = (caseId: string) => {
+				const row = restored.rows.find(({ case_id }) => case_id === caseId);
+				if (!row) throw new Error(`Missing restored case: ${caseId}`);
+				return previewCaseChoiceOf(row);
+			};
+			await controller.activateFormAsync(form, undefined, restored, undefined, {
+				appId: app,
+				boundCases: projection.primaryCaseIds.map(choiceOf),
+				entryChoices: projection.choices.map(({ selection, caseId }) => ({
+					...choiceOf(caseId),
+					selectionUuid: selection,
+				})),
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(projection.lookup),
+			});
+			if (repeated) {
+				const repeat = doc.fieldOrder[form].find(
+					(uuid) => doc.fields[uuid]?.id === "members",
+				);
+				if (!repeat) throw new Error("The HQ visit has no members repeat.");
+				expect(await controller.addRepeatAsync(repeat)).toBe(1);
+				expect(await controller.addRepeatAsync(repeat)).toBe(2);
+			}
+			const answer = repeated ? (decision === "save" ? 1 : 0) : decision;
+			expect(
+				await controller.setValueAtAsync(`/data/${questionId}`, answer),
+			).toBe(true);
+			const ready = await controller.computeSubmissionMutationAsync(
+				{ caseIds: projection.primaryCaseIds },
+				request.entry,
+			);
+			if (faults.length) throw faults[0];
+			if (!ready) throw new Error("Preview did not prepare the visit.");
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(submitted.kind, JSON.stringify(submitted)).toBe("survey");
+			const { rows } = await pool.query(
+				`SELECT case_id, properties->>'visits' AS visits FROM cases
+				WHERE app_id=$1 AND project_id=$2 AND case_type='commcare-user' ORDER BY case_id`,
+				[app, project],
+			);
+			expect(rows).toEqual([
+				{ case_id: "other-worker", visits: "untouched" },
+				{
+					case_id: "own-worker",
+					visits:
+						decision === "save"
+							? repeated
+								? "member-1"
+								: "updated"
+							: "before",
+				},
+			]);
 		} finally {
 			controller.dispose();
 			await controller.awaitSettled();
