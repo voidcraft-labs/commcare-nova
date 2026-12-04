@@ -3814,15 +3814,9 @@ async function resolveOperationProgram(
 						opening,
 						currentAccess,
 					));
-				const allowed = instance.envelope.linkedRecordTypes?.get(path);
+				// The restored link identifies its destination. Other authored links
+				// using the same name can lead to other case types.
 				const restoredType = normalizeCaseScalarTextValue(linked.caseType);
-				if (allowed?.size && !allowed.has(restoredType))
-					throw new SubmissionRejectedError({
-						kind: "target",
-						operationUuid: operation.uuid,
-						slot: `write:${writeIndex}`,
-						reason: "case-type-mismatch",
-					});
 				linkedTargets.set(path, linked);
 				emptyBlocks.add(linked.caseId);
 				if (skipped) continue;
@@ -5588,57 +5582,54 @@ async function lockLinkedRecord(
 		if (current.caseType !== item.case_type)
 			return reject("case-type-mismatch");
 	}
-	const live = await trx
-		.selectFrom("case_indices")
-		.select([
-			"case_id",
-			"ancestor_id",
-			"identifier",
-			"target_case_type",
-			"relationship",
-		])
-		.where(
-			"case_id",
-			"in",
-			signed.edges.map(
-				(edge) => rows.get(edge.case_id)?.receivedCaseId ?? edge.case_id,
-			),
-		)
-		.where("depth", "=", 1)
-		.execute();
-	for (const edge of signed.edges) {
+	// CommCare submits the resolved ID from the worker's open form. A
+	// concurrent change to the origin's links does not choose a new case.
+	// The physical witness is needed only for a locally spelled case ID
+	// that HQ has already coalesced into another row.
+	const aliasEdges = signed.edges.flatMap((edge) => {
 		const received = rows.get(edge.case_id)?.receivedCaseId;
-		const matches = live.filter(
-			(row) =>
-				row.case_id === (received ?? edge.case_id) &&
-				row.identifier === edge.identifier,
-		);
-		// A lexical edge can differ from HQ's physical edge after coalescence.
-		// The signed witness pins what HQ held when the worker opened the form.
-		const held =
-			received &&
-			opening.aliasLinks &&
-			Object.hasOwn(opening.aliasLinks, received)
-				? opening.aliasLinks[received]
-				: undefined;
-		if (held !== undefined) {
-			const expected = Object.hasOwn(held, edge.identifier)
-				? held[edge.identifier]
-				: undefined;
+		if (
+			!received ||
+			!opening.aliasLinks ||
+			!Object.hasOwn(opening.aliasLinks, received)
+		)
+			return [];
+		const held = opening.aliasLinks[received];
+		return [
+			{
+				caseId: received,
+				identifier: edge.identifier,
+				expected: Object.hasOwn(held, edge.identifier)
+					? held[edge.identifier]
+					: undefined,
+			},
+		];
+	});
+	if (aliasEdges.length > 0) {
+		const live = await trx
+			.selectFrom("case_indices")
+			.select([
+				"case_id",
+				"ancestor_id",
+				"identifier",
+				"target_case_type",
+				"relationship",
+			])
+			.where(
+				"case_id",
+				"in",
+				aliasEdges.map(({ caseId }) => caseId),
+			)
+			.where("depth", "=", 1)
+			.execute();
+		for (const { caseId, identifier, expected } of aliasEdges) {
+			const matches = live.filter(
+				(row) => row.case_id === caseId && row.identifier === identifier,
+			);
 			const actual = matches[0] && aliasLinkDigest(matches[0]);
 			if (matches.length > 1 || actual !== expected)
 				return reject("missing-connection");
-			continue;
 		}
-		const destination = rows.get(edge.ancestor_id);
-		if (
-			matches.length !== 1 ||
-			matches[0].ancestor_id !==
-				(destination?.receivedCaseId ?? edge.ancestor_id) ||
-			matches[0].target_case_type !== edge.target_case_type ||
-			matches[0].relationship !== edge.relationship
-		)
-			return reject("missing-connection");
 	}
 	const destination = rows.get(signed.destination.case_id);
 	if (destination === undefined) return reject("not-found-or-out-of-scope");

@@ -502,10 +502,21 @@ and never the JSONB document. Both pass one value contract before wire or
 storage (`lib/domain/caseScalarText.ts`): strip boundary UTF-16 code units
 U+0000 through U+0020 exactly as Java `String.trim()` does, then enforce
 CommCare Core's 255 UTF-16-unit cap. Nova's generated validation requires
-a nonblank case name. When an imported form already submits the trimmed
-answer and supplies its own question validation, that saved validation
-governs the question. A whitespace answer it accepts can create a case
-with an empty name. An active blank `external_id` writes an empty string.
+a nonblank case name. When an imported action already reads a trimmed
+answer, the question keeps its saved validation and any visible Required
+condition. Whitespace the question accepts can create a case with an
+empty name or rename the selected or linked case to an empty name. The
+reader checks the source of each name action. A trimmed helper used only
+for the external ID does not carry that rule to a name read from the raw
+answer. An active blank `external_id` writes an empty string.
+
+A write through a named link resolves each hop from the worker’s signed
+opening. A later repoint does not redirect that submission to another
+record. The executor checks that the reached record and the route still
+exist in the worker’s authorized data with the restored types. Unfixed
+links can reach different case types. Each write uses the reached row’s
+schema. A locally spelled identifier already coalesced by a prior
+submission also carries the server’s link witness for that alias.
 
 **App-wide case-property rename is one explicit semantic command.**
 `renameCaseProperties` is the only mutation allowed in its batch, its relation
