@@ -1484,6 +1484,12 @@ export interface CaseStore extends SchemaCaseStore {
 	 * `CaseNotFoundError` when the bound Project cannot see the row.
 	 */
 	update(args: CaseUpdateArgs): Promise<void>;
+	/** Sync the case identified by the bound worker's profile, including ownership. */
+	updateWorkerProfile?(args: {
+		appId: string;
+		caseId: string;
+		patch: Pick<CaseUpdate, "case_name" | "location_id" | "properties">;
+	}): Promise<void>;
 
 	/**
 	 * Close a case row. Atomically stamps `closed_on = now()` and the

@@ -72,9 +72,6 @@ export async function findUsercaseRow(
 	});
 	if (rows.length > 1)
 		throw new Error("More than one worker record exists for this app.");
-	if (rows[0] !== undefined && rows[0].owner_id !== args.workerId) {
-		throw new Error("The worker record belongs to a different owner.");
-	}
 	return rows[0];
 }
 
@@ -108,7 +105,9 @@ export async function storedUsercaseProperties(
 	},
 ): Promise<Record<string, string> | undefined> {
 	const current = await findUsercaseRow(store, args);
-	return current === undefined ? undefined : heldProperties(current);
+	return current?.owner_id === args.workerId
+		? heldProperties(current)
+		: undefined;
 }
 
 /** The record split the way the case store stores it: reserved scalars to
@@ -188,14 +187,14 @@ export interface SyncUsercaseRowArgs {
  * (`USERCASE_WRITE_UNDECLARED_PROPERTY`), where an author can be told why.
  */
 export async function syncUsercaseRow(
-	store: Pick<CaseStore, "query" | "insert" | "update">,
+	store: Pick<CaseStore, "query" | "insert" | "update" | "updateWorkerProfile">,
 	args: SyncUsercaseRowArgs,
 ): Promise<{
 	readonly created: boolean;
 	readonly changed: number;
 	/** The row's properties AFTER the sync — what `casedb` would hand a
 	 *  device, which is not always what the projection derived. */
-	readonly stored: Record<string, string>;
+	readonly stored: Record<string, string> | undefined;
 }> {
 	const { appId, worker, authored, doc, projectSpace } = args;
 	const caseId = usercaseIdFor(appId, worker);
@@ -243,7 +242,12 @@ export async function syncUsercaseRow(
 	}
 
 	if (args.ensureOnly === true) {
-		return { created: false, changed: 0, stored: heldProperties(current) };
+		return {
+			created: false,
+			changed: 0,
+			stored:
+				current.owner_id === worker.id ? heldProperties(current) : undefined,
+		};
 	}
 
 	const changed = usercaseChangedFields(
@@ -272,10 +276,16 @@ export async function syncUsercaseRow(
 		else stored.location_id = locationId;
 	}
 	const renamed = current.case_name !== caseName;
-	if (Object.keys(changed).length === 0 && !renamed && !relocated) {
+	const restoreOwner = current.owner_id !== worker.id;
+	if (
+		Object.keys(changed).length === 0 &&
+		!renamed &&
+		!relocated &&
+		!restoreOwner
+	) {
 		return { created: false, changed: 0, stored };
 	}
-	await store.update({
+	const update = {
 		appId,
 		caseId: current.case_id,
 		patch: {
@@ -283,10 +293,17 @@ export async function syncUsercaseRow(
 			...(relocated && { location_id: locationId }),
 			...(Object.keys(changed).length > 0 && { properties: changed }),
 		},
-	});
+	};
+	if (store.updateWorkerProfile) await store.updateWorkerProfile(update);
+	else {
+		if (restoreOwner)
+			throw new Error("This case store cannot sync worker record ownership.");
+		await store.update(update);
+	}
 	return {
 		created: false,
-		changed: Object.keys(changed).length + (relocated ? 1 : 0),
+		changed:
+			Object.keys(changed).length + Number(relocated) + Number(restoreOwner),
 		stored,
 	};
 }
