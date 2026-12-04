@@ -534,10 +534,18 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     "my.parent[contains(concat(@case_type, ':', @relationship), 'hold:chi')]/@relationship",
     "*[@relationship = 'child'][position() = 1.0000000000005]/@relationship",
     "*[@relationship = 'child'][position() = 1.0000000000015]/@relationship",
+    "my.parent[@relationship = concat('ch', 'ild')]/@relationship",
+    "child::my.parent[@relationship='child']/attribute::relationship",
+    "./my.parent[@relationship='child']/./@relationship",
+    "my.parent[boolean(@relationship) and @relationship='child']/@relationship",
+    "my.parent[if(@relationship='child',true(),false())]/@relationship",
+    "my.parent[@relationship='child'][true() or last()]/@relationship",
 ], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
         "wildcard-each-then-filter", "wildcard-filter-then-compare-position", "unicode-index", "jvm-index",
         "connection-text-prefix", "connection-text-suffix", "connection-text-contains", "wildcard-text-position",
-        "connection-combined-text", "wildcard-position-within-tolerance", "wildcard-position-outside-tolerance"])
+        "connection-combined-text", "wildcard-position-within-tolerance", "wildcard-position-outside-tolerance",
+        "connection-text-equality", "connection-explicit-axes", "connection-self-steps", "connection-boolean-text",
+        "connection-conditional-test", "connection-dead-position"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier, request,
 ):
@@ -554,7 +562,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
 
     document = webapps_documents[GROUP_FILTER]
     group_by_type = identifier.endswith("/@case_type")
-    group_by_relationship = identifier.endswith("/@relationship")
+    group_by_relationship = identifier.endswith(("/@relationship", "/attribute::relationship"))
     filtered_connection = "[" in identifier
     wildcard = identifier.startswith("*")
     text_test = next((
@@ -576,7 +584,24 @@ def test_tile_connection_survives_editor_grouping_and_selection(
             ]},
             "pattern": {"kind": "text", "value": "hold:chi"},
         }
-    connection = "my.parent" if wildcard else identifier.split("/", 1)[0].split("[", 1)[0]
+    child = {"kind": "is", "field": "relationship", "value": "child"}
+    relationship = {"kind": "connection", "field": "relationship"}
+    matches = {"kind": "constant", "matches": True}
+    case_id = request.node.callspec.id
+    text_test = {
+        "connection-text-equality": {"kind": "match-text", "operation": "=", "value": relationship,
+                                     "pattern": {"kind": "concat", "parts": [
+                                         {"kind": "text", "value": "ch"}, {"kind": "text", "value": "ild"},
+                                     ]}},
+        "connection-explicit-axes": child,
+        "connection-self-steps": child,
+        "connection-boolean-text": {"kind": "all", "tests": [{"kind": "text-present", "value": relationship}, child]},
+        "connection-conditional-test": {"kind": "choose", "when": child, "yes": matches,
+                                        "no": {"kind": "constant", "matches": False}},
+        "connection-dead-position": {"kind": "all", "tests": [child, matches]},
+    }.get(case_id, text_test)
+    connection = ("my.parent" if wildcard else
+                  identifier.removeprefix("child::").removeprefix("./").split("/", 1)[0].split("[", 1)[0])
     jvm_name = connection == "ʰ"
     evidence_slug = "jvm-index" if jvm_name else "portable-index"
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
