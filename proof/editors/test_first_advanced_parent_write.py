@@ -363,7 +363,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     "custom-property", "retype-to-editor-label", "automatic-different-type",
     "automatic-custom-property", "automatic-retype-to-editor-label", "manual-retype-to-third-type",
     "automatic-native-update-and-link", "automatic-retype-and-native-link", "manual-retype-and-native-link",
-    "automatic-native-update-close-and-link",
+    "automatic-native-update-close-and-link", "automatic-native-irrelevant-update-and-link",
     "automatic-native-link-shadowed-by-parent", "automatic-native-link-shadowed-by-parent-worker",
 ])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
@@ -385,10 +385,11 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
     close = scenario == "automatic-different-type"
     retype = "retype" in scenario
     native_close = scenario == "automatic-native-update-close-and-link"
+    absent = scenario == "automatic-native-irrelevant-update-and-link"
     shadowed = scenario.startswith("automatic-native-link-shadowed-by-parent")
     links_worker = scenario.endswith("-worker")
     inherited_case = WORKER_CASE if links_worker else HOUSEHOLD
-    native_update = scenario == "automatic-native-update-and-link" or native_close or shadowed
+    native_update = scenario == "automatic-native-update-and-link" or native_close or absent or shadowed
     menu = 2 if shadowed else 1
     note = "review_note" if shadowed else "notes"
     native = native_update or scenario.endswith("-retype-and-native-link")
@@ -420,8 +421,11 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             ops.builder_save(authoring, app_id, *position)
         if native:
             def hidden_area(text):
-                return text.replace(f"<{note} />", f"<native_area /><{note} />", 1).replace(
-                    "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" /><itext>', 1,
+                extra = '<bind nodeset="/data/native_note" relevant="false()" />' if absent else ""
+                data = "<native_note />" if absent else ""
+                return text.replace(f"<{note} />", f"<native_area />{data}<{note} />", 1).replace(
+                    "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" />'
+                    + extra + "<itext>", 1,
                 )
             _edit(authoring, app_id, "constant-area", hidden_area, menu=menu)
         if automatic or native:
@@ -439,8 +443,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                     form.actions.load_update_cases.append(LoadUpdateAction(
                         case_tag=tag, case_type="household",
                         auto_select=AutoSelectCase(mode="raw", value_key=repr(OTHER)),
-                        case_properties={"native_area": ConditionalCaseUpdate(question_path="/data/native_area")}
-                        if native_update else {},
+                        case_properties={
+                            "native_area": ConditionalCaseUpdate(question_path="/data/native_area"),
+                            **({"native_note": ConditionalCaseUpdate(question_path="/data/native_note")} if absent else {}),
+                        } if native_update else {},
                         close_condition=FormActionCondition(type="always" if native_close else "never"),
                     ))
                 if native:
@@ -462,6 +468,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
         original = operations.held_app(unit, app_id).get_module(menu).get_form(0)
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         seeded_cases = [*_seed(), *([worker_record()] if links_worker else [])]
+        if absent:
+            seeded_cases[1] = _case(
+                OTHER, _create("district", "Unrelated district") + "<update><native_note>Prior note</native_note></update>",
+            )
         for record in seeded_cases:
             restore.append(etree.fromstring(record.encode()))
         for phase in ("source", "published"):
@@ -517,6 +527,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 if native_update:
                     assert selected.case_json["native_area"] == "Cedar district"
                     assert selected.closed is native_close
+                    if absent:
+                        assert selected.case_json["native_note"] == "Prior note"
+                        submitted = etree.fromstring(body if isinstance(body, bytes) else body.encode())
+                        assert not submitted.xpath(".//*[local-name()='update']/*[local-name()='native_note']")
                 else:
                     # The author placed the retype before the native index.
                     submitted = etree.fromstring(body if isinstance(body, bytes) else body.encode())

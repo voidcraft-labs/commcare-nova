@@ -893,15 +893,17 @@ function operationIdsFor(
 	instances: readonly PhysicalInstance[],
 	allocations: ReadonlyMap<number, CreateAllocation>,
 	consumerIndex: number,
+	includeOpenedIds = false,
 ): ReadonlyMap<Uuid, string> {
 	const consumer = instances[consumerIndex];
 	if (consumer === undefined) return new Map();
 	const ids = new Map<Uuid, string>();
 	for (const [index, allocation] of allocations) {
-		// Only creates EARLIER in physical order resolve — the wire binds
-		// `priorCreates` in document order, so a forward `id-of` reads
-		// blank on device and must not resolve here either.
-		if (index >= consumerIndex) continue;
+		// A local case block supplies its ID in physical order. The signed
+		// entry supplies its own IDs before any effect, so a formula can
+		// read an opened ID even if HQ appends that create after its block.
+		if (index >= consumerIndex && !(includeOpenedIds && allocation.entryNamed))
+			continue;
 		const producer = instances[index];
 		if (producer === undefined) continue;
 		const sameSelection =
@@ -2440,7 +2442,7 @@ async function resolveOperationProgram(
 		return {
 			formFields: instance.formFields,
 			formRepeatPositions: instance.repeatPositions,
-			operationIds: operationIdsFor(instances, allocations, index),
+			operationIds: operationIdsFor(instances, allocations, index, true),
 			actingUserId: host.actingUserId,
 			...(program.entryDatums && { entryDatums: program.entryDatums }),
 			...(program.sessionUser === undefined
@@ -2714,7 +2716,11 @@ async function resolveOperationProgram(
 						operation.forEach !== undefined)) &&
 				instance.absentFields !== undefined
 			) {
-				const answer = caseWriteValueField(write.value);
+				const answer = caseWriteValueField(
+					write.requiresPresentAnswer && write.value.kind === "date-coerce"
+						? write.value.value
+						: write.value,
+				);
 				if (answer && !answer.link && instance.absentFields.has(answer.field)) {
 					skipWrite(index, writeIndex);
 					continue;
@@ -3524,9 +3530,14 @@ async function resolveOperationProgram(
 					);
 				}
 				if (linkTarget.kind === "op") {
-					const caseId = operationIdsFor(instances, allocations, index).get(
-						linkTarget.opUuid,
-					);
+					// A native index can record the ID of a root case HQ
+					// appends after this repeat's block.
+					const caseId = operationIdsFor(
+						instances,
+						allocations,
+						index,
+						placement?.kind === "advanced",
+					).get(linkTarget.opUuid);
 					if (caseId === undefined) {
 						throw new Error(
 							compilerBugMessage({

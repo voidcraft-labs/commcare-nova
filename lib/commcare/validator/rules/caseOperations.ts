@@ -110,6 +110,7 @@ import {
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
 import {
+	caseWriteCalendarDayRead,
 	caseWriteValueField,
 	isCaseWriteConnection,
 	isLinkedRecordWritePath,
@@ -1615,7 +1616,13 @@ function validateWrites(
 			);
 		}
 		const read = caseWriteValueField(write.value);
-		if (write.requiresPresentAnswer && (write.via || read?.link !== false))
+		const presenceSource =
+			read ??
+			caseWriteValueField(caseWriteCalendarDayRead(ctx.doc, write.value));
+		if (
+			write.requiresPresentAnswer &&
+			(write.via || presenceSource?.link !== false)
+		)
 			errors.push(
 				opError(
 					ctx,

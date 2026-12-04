@@ -699,15 +699,14 @@ device restore still govern the cases each list and automatic source can use.
 
 ### Two-state JSONB collapse for form completion
 
-The engine sends answers, never a case write: `computeSubmissionMutation`
-carries the per-scope answers the form's case operations read
-(`computeOperationAnswers`; a non-relevant answer reads blank and is marked
-`absent`), and the server evaluates each write. A write that saves an
-`absent` answer as it is to the own case of a form that updates it, or to the
-worker's record, is left out of the program
-(`caseDataBindingHelpers.ts::buildCaseOperationProgramFromDoc`), as the
-wire's `count(path) > 0` relevance on that row leaves it out, so a hidden
-question keeps the stored value in every placement. A write that evaluates blank projects to
+The engine sends answers and their participation in the submission.
+`computeOperationAnswers` marks an irrelevant question absent and supplies a
+blank value. The server evaluates each write from the committed form. A
+native Advanced load or Open Case, an ordinary update of the form's own
+case, and a guarded Save to Case write omit a direct answer while it is
+absent. The `count(path) > 0` relevance on the wire makes this distinction.
+A visible blank can still clear the saved property. A direct Date and Time
+answer saved as its calendar day uses the same presence check. A write that evaluates blank projects to
 key-absent in the envelope (`lib/case-store`, `storageValueFromEvaluation`),
 so a property whose value is empty does not appear as a key in the JSONB
 document.
