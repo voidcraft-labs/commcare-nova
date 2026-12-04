@@ -758,6 +758,7 @@ export function automaticLinkedCaseCollection(args: {
 	readonly sourceFormType: FormType | undefined;
 	readonly submittedCases: readonly PreviewCaseChoice[] | undefined;
 	readonly resultCaseIds: readonly string[];
+	readonly fromEndpointArguments?: boolean;
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	/** The submitted form, which `this-form` names. */
 	readonly sourceFormUuid: Uuid;
@@ -810,7 +811,8 @@ export function automaticLinkedCaseCollection(args: {
 	}
 	if (
 		args.resultCaseIds.length === 0 ||
-		args.resultCaseIds.length > targetModule.caseListConfig.selection.maximum
+		(!args.fromEndpointArguments &&
+			args.resultCaseIds.length > targetModule.caseListConfig.selection.maximum)
 	) {
 		throw new Error(
 			"A compatible several-case link received a selection outside its target limit.",
