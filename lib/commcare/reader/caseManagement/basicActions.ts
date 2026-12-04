@@ -1144,15 +1144,25 @@ function hiddenClockCalculation(
 	// A definition seen again before it settles is not a date-valued source.
 	known.set(field, false);
 	const xform = form.xform;
-	const bind = xform?.binds.get(field.node);
-	if (
-		xform === null ||
-		xform === undefined ||
-		bind?.logic.calculate === undefined ||
-		field.node.text !== ""
-	)
-		return false;
-	const parsed = sharedFormSyntax(bind.logic.calculate);
+	if (xform === null || field.node.text !== "") return false;
+	const calculate = xform.binds.get(field.node)?.logic.calculate;
+	// A setvalue casts its result to the typed node. Recalculate keeps a
+	// string as a string even when the bind names a date-and-time type.
+	const assignment =
+		calculate === undefined
+			? xform.setvalues.find(
+					(value) =>
+						value.event ===
+							(repeatOfField(field) ? "jr-insert" : "xforms-ready") &&
+						value.target?.length === field.node.path.length &&
+						value.target.every(
+							(step, index) => step === field.node.path[index],
+						),
+				)?.value
+			: undefined;
+	const expression = calculate ?? assignment;
+	if (expression === undefined) return false;
+	const parsed = sharedFormSyntax(expression);
 	if (!parsed.ok || !parsed.node) return false;
 	const isDateAnswer = (syntax: FormSyntax): boolean => {
 		const path = resolveContextPath(
@@ -1175,7 +1185,11 @@ function hiddenClockCalculation(
 				hiddenClockCalculation(form, answer, known))
 		);
 	};
-	const holdsDate = nativeDateOrBlank(parsed.node, isDateAnswer);
+	const holdsDate = nativeDateOrBlank(
+		parsed.node,
+		isDateAnswer,
+		assignment !== undefined,
+	);
 	known.set(field, holdsDate);
 	return holdsDate;
 }
@@ -1183,12 +1197,16 @@ function hiddenClockCalculation(
 function nativeDateOrBlank(
 	syntax: FormSyntax,
 	isDateAnswer: (syntax: FormSyntax) => boolean,
+	castsText: boolean,
 ): boolean {
 	while (syntax.kind === "group") syntax = syntax.value;
-	if (syntax.kind === "string") return syntax.value === "";
+	if (syntax.kind === "string")
+		return (
+			syntax.value === "" || (castsText && isJavaRosaDateText(syntax.value))
+		);
 	if (syntax.kind !== "call") return isDateAnswer(syntax);
 	const keepsDate = (child: FormSyntax) =>
-		nativeDateOrBlank(child, isDateAnswer);
+		nativeDateOrBlank(child, isDateAnswer, castsText);
 	switch (syntax.name) {
 		case "now":
 		case "today":
@@ -2345,17 +2363,19 @@ function readUpdateMap(
 			continue;
 		}
 		const field = read.value.field;
-		const conditionalHiddenDay =
+		const bind = r.form.xform?.binds.get(field.node);
+		const explicitHiddenDay =
 			slot === "own" &&
 			boundDateTime(r.form, field) &&
 			(read.onlyIfChanged ||
-				r.form.xform?.binds.get(field.node)?.logic.relevant !== undefined);
+				bind?.logic.calculate === undefined ||
+				bind.logic.relevant !== undefined);
 		out.writes.push({
 			...(fromLinkedRecord && { fromLinkedRecord: true }),
 			property: viaFacet && property === "name" ? "case_name" : property,
 			value: read.value,
 			...(read.value.day &&
-				(slot === "usercase" || conditionalHiddenDay) && {
+				(slot === "usercase" || explicitHiddenDay) && {
 					dayProjection: true,
 				}),
 			...(via !== undefined && { via }),

@@ -1331,6 +1331,19 @@ function admission(
 			"restored-case-position-search-only",
 		);
 	if (expression.kind === "call") {
+		if (
+			expression.fn === "device-datetime-default" &&
+			(!whole ||
+				ctx.ruleSet !== "form" ||
+				ctx.slot.entity !== "field" ||
+				ctx.slot.slot !== "default_value" ||
+				ctx.form?.fields.get(ctx.slot.uuid)?.type !== "datetime")
+		)
+			return refusal(
+				"arm-unavailable",
+				"device-datetime-default() can supply the whole starting value of a Date and time answer.",
+				"device-datetime-default",
+			);
 		const spec = FUNCTION_REGISTRY.get(expression.fn);
 		const issue =
 			spec === undefined
@@ -3481,6 +3494,11 @@ function inferNode(
 				: { ...projected, dayText: value.dayText };
 		}
 		case "call": {
+			if (expression.fn === "device-datetime-default") {
+				const [value] = expression.args;
+				if (value !== undefined) readScalar(value, ["call", "args", 0]);
+				return scalar("datetime", "date");
+			}
 			const spec = FUNCTION_REGISTRY.get(expression.fn);
 			const ordered = ORDERED_NODESET_FUNCTIONS.has(expression.fn);
 			const branches =

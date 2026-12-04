@@ -263,6 +263,8 @@ export const FUNCTION_REGISTRY: ReadonlyMap<string, FunctionSpec> = new Map<
 	// ── Volatile ──────────────────────────────────────────────────────
 	["random", { ...num(0, 0), volatile: true }],
 	["uuid", { ...str(0, 1), volatile: true }],
+	// A saved starting value whose DateTime cast belongs to XForms setvalue.
+	["device-datetime-default", any(1, 1)],
 
 	// ── Geo ───────────────────────────────────────────────────────────
 	["distance", num(2, 2, ["string", "string"])],

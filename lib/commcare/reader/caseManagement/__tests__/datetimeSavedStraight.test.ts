@@ -207,6 +207,53 @@ it.each([
 	},
 );
 
+it.each([
+	"now()",
+	"'2025-04-06T01:30:00.000Z'",
+	"if(/data/note != '', now(), '2025-04-06T01:30:00.000Z')",
+])(
+	"keeps a direct calendar write from a typed Hidden Value initialized with %s",
+	async (expression) => {
+		const body = hiddenClockBody("now()");
+		const sourceForm = {
+			...body,
+			_attachments: Object.fromEntries(
+				Object.entries(body._attachments as Record<string, string>).map(
+					([file, xml]) => [
+						file,
+						xml
+							.replace(' calculate="now()"', "")
+							.replace(
+								"</model>",
+								`<setvalue event="xforms-ready" ref="/data/seen" value="${expression}"/></model>`,
+							),
+					],
+				),
+			),
+		};
+		const imported = await read(sourceForm);
+		if (imported.kind !== "read")
+			throw new Error(JSON.stringify(imported.findings));
+		const doc = imported.draft.doc;
+		const field = Object.values(doc.fields).find(({ id }) => id === "seen");
+		expect(field).toMatchObject({ kind: "hidden", answerType: "datetime" });
+		if (!field) throw new Error("The Hidden Value should keep its identity.");
+		expect(field.default_value).toMatchObject(
+			expression === "now()"
+				? { kind: "now" }
+				: { kind: "call", fn: "device-datetime-default" },
+		);
+		expect(Object.values(doc.forms)[0]?.caseOperations?.[0]?.writes).toEqual([
+			{ property: "seen_on", value: dateCoerce(term(formField(field.uuid))) },
+		]);
+		const exported = exportedBody(doc);
+		expect(update(exported.modules).seen_on?.question_path).toBe("/data/seen");
+		expect(source(exported).replaceAll("&apos;", "'")).toContain(
+			`value="${expression}"`,
+		);
+	},
+);
+
 it.each([false, true])(
 	"keeps a changed-only day from a typed Hidden Value with relevance %s",
 	async (hasRelevance) => {

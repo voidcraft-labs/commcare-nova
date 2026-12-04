@@ -257,6 +257,11 @@ export function startingDatetimeWire(
 	expr: Expression,
 	ctx: WireBuildContext,
 ): WireExpr {
+	if (expr.kind === "call" && expr.fn === "device-datetime-default") {
+		if (expr.args.length !== 1)
+			throw new Error("The device's starting value takes one expression.");
+		return toWire(expr.args[0], ctx);
+	}
 	const { normalized, context } = prepareWire(expr, ctx);
 	return deviceTemporalValue(normalized, context);
 }
@@ -1135,6 +1140,10 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "negate":
 			return w.neg(emit(expr.value));
 		case "call": {
+			if (expr.fn === "device-datetime-default")
+				throw new Error(
+					"The device's starting value needs a Date and time bind.",
+				);
 			const repeat = formPositionField(expr);
 			const positioned =
 				repeat === undefined
