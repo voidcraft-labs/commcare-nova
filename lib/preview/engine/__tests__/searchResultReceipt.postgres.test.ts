@@ -7,6 +7,7 @@ import { buildCaseTypeMap, withProjectContext } from "@/lib/case-store";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
@@ -2619,3 +2620,206 @@ it("lets either imported address picker find and open the same signed Postgres c
 		]);
 	}
 });
+
+it("shows the HQ-authored Date answer in signed Results and updates only the selected case", async () => {
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/standalone-results-date-answer.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...input, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const appId = "signed-standalone-results-date";
+	const original = { ...reading.doc, appId };
+	const [moduleUuid] = original.moduleOrder;
+	const [form] = original.formOrder[moduleUuid];
+	const [question] = original.fieldOrder[form];
+	const label = proseText("Record the visit for the linked case");
+	const change = mutationCommitVerdict(
+		original,
+		[
+			{
+				kind: "updateField",
+				uuid: question,
+				targetKind: "text",
+				patch: { label },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!change.ok) throw new Error(JSON.stringify(change.findings));
+	const doc = change.nextDoc;
+	const config = doc.modules[moduleUuid].caseListConfig;
+	const column = config?.columns.find(
+		(item) =>
+			item.kind === "calculated" &&
+			item.searchResultDetail &&
+			"onList" in item.searchResultDetail &&
+			item.searchResultDetail.onList,
+	);
+	if (!config || !column)
+		throw new Error("The imported app lacks its Results column.");
+
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic search opening secret");
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+	VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "patient",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	const candidates = ["birth-before", "birth-after"];
+	for (const caseId of candidates)
+		await store.insert({
+			appId,
+			row: {
+				case_id: caseId,
+				case_type: "patient",
+				case_name: caseId,
+				properties: { visit_note: "Before visit" },
+			},
+		});
+	const settings = await setPreviewSearchSettings(
+		{ appId, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (settings.kind !== "saved") throw new Error(JSON.stringify(settings));
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: {
+			target: LOCAL,
+			revision: resolvePreviewSearchFacts(settings.catalog, LOCAL).revision,
+		},
+	};
+	const previewRun = crypto.randomUUID();
+	const date = "2025-04-06";
+	const results = await loadCasesAction({
+		appId,
+		moduleUuid,
+		caseType: "patient",
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig: config,
+		device,
+		previewRun,
+		search: true,
+		searchSubmission: crypto.randomUUID(),
+		inputValues: { dob: date },
+		page: { offset: 0, limit: 10 },
+	});
+	if (results.kind !== "rows") throw new Error(JSON.stringify(results));
+	expect(
+		results.rows
+			.map(({ case_id, calculated }) => [case_id, calculated[column.uuid]])
+			.sort(),
+	).toEqual([
+		["birth-after", date],
+		["birth-before", date],
+	]);
+	const caseId = "birth-after";
+	const entry = crypto.randomUUID();
+	const digest = await blueprintRevisionDigest(doc);
+	const opening = await readFormOpeningAction(
+		{
+			app: appId,
+			module: moduleUuid,
+			form,
+			run: previewRun,
+			entry,
+			bound: [caseId],
+			blueprintDigest: digest,
+		},
+		device,
+	);
+	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+	expect(opening).toMatchObject({
+		projection: { complete: true, primaryCaseIds: [caseId] },
+		evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
+	});
+	const snapshot = restoreOpeningCases(opening.projection.cases);
+	const selected = snapshot.rows.find(({ case_id }) => case_id === caseId);
+	if (!selected)
+		throw new Error("The signed entry omitted the selected patient.");
+	const authorization = await resolveAuthorizedPreviewContext({
+		appId,
+		device,
+		required: "edit",
+		loadBlueprint: true,
+	});
+	if (authorization.kind !== "ready")
+		throw new Error(JSON.stringify(authorization));
+	const documents = createBlueprintDocStore();
+	documents.getState().load(doc);
+	const controller = new EngineController();
+	try {
+		controller.setDocStore(documents);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(authorization.identity);
+		const faults: unknown[] = [];
+		controller.setFaultReporter((_where, error) => faults.push(error));
+		await controller.activateFormAsync(form, undefined, snapshot, undefined, {
+			appId,
+			boundCases: [previewCaseChoiceOf(selected)],
+			menuSelections: {},
+			openedEntryKey: entry,
+			openingLookup: restoreOpeningLookup(opening.projection.lookup),
+		});
+		expect(doc.fields[question]).toMatchObject({ label });
+		const note = "Verified the visit";
+		expect(await controller.setValueAtAsync("/data/visit_note", note)).toBe(
+			true,
+		);
+		const ready = await controller.computeSubmissionMutationAsync(
+			{ caseIds: [caseId] },
+			entry,
+		);
+		if (faults.length) throw faults[0];
+		if (!ready) throw new Error("Preview did not prepare the visit.");
+		const submitted = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: {
+					run: previewRun,
+					module: moduleUuid,
+					evidence: opening.evidence,
+				},
+			},
+			appId,
+			digest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			previewRun,
+		);
+		expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
+		const effects =
+			await sql`SELECT case_id, properties->>'visit_note' AS note FROM cases
+		WHERE app_id=${appId} AND project_id=${PROJECT} ORDER BY case_id`.execute(
+				h.db(),
+			);
+		expect(effects.rows).toEqual([
+			{ case_id: caseId, note },
+			{ case_id: "birth-before", note: "Before visit" },
+		]);
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+}, 20_000);
