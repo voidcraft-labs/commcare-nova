@@ -472,6 +472,20 @@ describe("two data nodes of one name in a Save to Case block's group or in one b
 			"again",
 		],
 		[
+			"condition groups with guarded renames",
+			() => [
+				update("one-cause-u1", "again", {
+					condition: onYes,
+					rename: answer,
+				}),
+				update("one-cause-u2", "again", {
+					condition: onYes,
+					rename: term(literal("second")),
+				}),
+			],
+			"again",
+		],
+		[
 			"keyed repeats",
 			() => [
 				create("one-cause-c1", "mk", {

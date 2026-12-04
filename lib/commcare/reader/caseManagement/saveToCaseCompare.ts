@@ -41,6 +41,7 @@ export interface FormSourceModel {
 export interface StoredSaveToCaseBlock {
 	readonly block: ReadSaveToCaseBlock;
 	readonly form: FormSourceModel;
+	readonly guards?: readonly ReadSaveToCaseBlock[];
 }
 
 /** The stored form's source, as the form reader parsed it. */
@@ -443,6 +444,8 @@ export function blockTreesEqual(
 		);
 	};
 	if (!sameSubtree(block.element, block.path)) return false;
+	for (const guard of stored.guards ?? [])
+		if (!sameSubtree(guard.element, guard.path)) return false;
 	if (block.authoredScopeLength !== undefined) {
 		const parentPath = block.path.slice(0, -1);
 		const name = block.path.at(-1) ?? "";

@@ -979,6 +979,8 @@ interface FormBlocks {
 		 *  where that is not the block's own node (an attachment, a reserved row). */
 		readonly at?: XmlNode;
 	}[];
+	/** Generated guards are keyed by the full path of the block they protect. */
+	readonly guards: Map<ReadSaveToCaseBlock, ReadSaveToCaseBlock[]>;
 	/** Each registration index by the operation and member it fills. */
 	readonly registrations: Map<string, Registered>;
 	/** The own close read from a block of its own, which test 4 holds to the
@@ -2900,7 +2902,8 @@ function keptName(
 	);
 	const next = siblings?.[siblings.indexOf(block.element) + 1];
 	const guard = guards.find((one) => one.element === next);
-	if (guard === undefined) return undefined;
+	if (guard === undefined || !guardTargetsBlock(xform, guard, block))
+		return undefined;
 	const name = guard.path[guard.path.length - 1] as string;
 	const HOLE_ID = "\u0000";
 	for (const kind of GUARD_KINDS) {
@@ -2941,24 +2944,23 @@ function standsInRepeat(xform: ReadXForm, block: ReadSaveToCaseBlock): boolean {
 function refusedGuardOwner(
 	xform: ReadXForm,
 	guard: ReadSaveToCaseBlock,
-	name: string,
 ): StandingRefusal | undefined {
-	const scope = guard.path.slice(0, -1).join("/");
-	for (const node of xform.nodes.values()) {
-		if (node.path.slice(0, -1).join("/") !== scope) continue;
-		if (!guardOf(name, new Set([node.name]))) continue;
-		const refusal = xform.refusals.over({ element: node.element });
-		if (refusal !== undefined) return refusal;
-	}
-	return undefined;
+	const path = guardTargetPath(xform, guard);
+	if (path === undefined) return undefined;
+	const node = xform.nodes.get(path.slice(0, -2).join("/"));
+	if (node === undefined) return undefined;
+	const name = guard.path.at(-1) as string;
+	return guardOf(name, new Set([node.name]))
+		? xform.refusals.over({ element: node.element })
+		: undefined;
 }
 
-function guardBeside(
+function guardsBeside(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	guards: readonly ReadSaveToCaseBlock[],
 	kind: GuardKind,
-): ReadSaveToCaseBlock | undefined {
+): ReadSaveToCaseBlock[] {
 	const path = block.path;
 	// A published subcase keeps HQ's slot name, while its guard names
 	// the operation. Keep the same pairing used to recover its identity.
@@ -2969,7 +2971,7 @@ function guardBeside(
 		isAllocatedName(path.at(-2) as string, generatedBaseName("keyed", name))
 			? path.slice(0, -2).join("/")
 			: undefined;
-	const candidates = guards.filter((guard) => {
+	return guards.filter((guard) => {
 		if (
 			!isAllocatedName(
 				guard.path.at(-1) as string,
@@ -2977,6 +2979,7 @@ function guardBeside(
 			)
 		)
 			return false;
+		if (!guardTargetsBlock(xform, guard, block)) return false;
 		const heldParent = guard.path.slice(0, -1).join("/");
 		if (heldParent === parent || heldParent === keyedParent) return true;
 		const wrapper = guard.path.at(-2);
@@ -2987,25 +2990,87 @@ function guardBeside(
 			(outer === parent || outer === keyedParent)
 		);
 	});
-	if (candidates.length <= 1) return candidates[0];
-	// Two keyed opens can have equal local case node names under separately
-	// named repeats. Their guard returns the ID of exactly one of those paths.
-	return candidates.find((guard) => {
-		const bind = bindsUnder(xform, guard.path).get("case/@case_id");
-		const calculate = parse(bind?.attribs.calculate);
-		if (calculate?.kind !== "call" || calculate.name !== "if") return false;
-		const id = calculate.args[1];
-		if (id === undefined) return false;
-		return sameJson(
-			resolveContextPath(
-				id,
-				[...guard.path, "case", "@case_id"],
-				xform.parsed.dataRoot.name,
-				{ leadingParentsOnly: true, allowRelative: true },
-			),
-			[...block.path, "case", "@case_id"],
-		);
-	});
+}
+
+function guardBeside(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	guards: readonly ReadSaveToCaseBlock[],
+	kind: GuardKind,
+): ReadSaveToCaseBlock | undefined {
+	return guardsBeside(xform, block, guards, kind)[0];
+}
+
+/** A generated guard updates only the case type and returns the case ID
+ * of its owner, or a blank ID when it fails. Names alone are ordinary form
+ * authoring text and can also occur on independently authored blocks. */
+function guardTargetsBlock(
+	xform: ReadXForm,
+	guard: ReadSaveToCaseBlock,
+	block: ReadSaveToCaseBlock,
+): boolean {
+	return sameJson(guardTargetPath(xform, guard), [
+		...block.path,
+		"case",
+		"@case_id",
+	]);
+}
+
+const guardTargets = new WeakMap<
+	ReadSaveToCaseBlock,
+	readonly string[] | undefined
+>();
+
+function guardTargetPath(xform: ReadXForm, guard: ReadSaveToCaseBlock) {
+	if (!guardTargets.has(guard))
+		guardTargets.set(guard, readGuardTargetPath(xform, guard));
+	return guardTargets.get(guard);
+}
+
+function readGuardTargetPath(
+	xform: ReadXForm,
+	guard: ReadSaveToCaseBlock,
+): readonly string[] | undefined {
+	const [caseNode, ...otherBlocks] = children(guard.element);
+	if (caseNode === undefined || otherBlocks.length > 0) return undefined;
+	const [update, ...otherActions] = children(caseNode);
+	if (
+		update === undefined ||
+		localName(update) !== "update" ||
+		otherActions.length > 0
+	)
+		return undefined;
+	const [caseType, ...otherProperties] = children(update);
+	if (
+		caseType === undefined ||
+		localName(caseType) !== "case_type" ||
+		otherProperties.length > 0
+	)
+		return undefined;
+	const bind = bindsUnder(xform, guard.path).get("case/@case_id");
+	const calculate = parse(bind?.attribs.calculate);
+	if (
+		calculate?.kind !== "call" ||
+		calculate.name !== "if" ||
+		calculate.args.length !== 3
+	)
+		return undefined;
+	const [, id, onFailure] = calculate.args;
+	if (
+		id === undefined ||
+		onFailure?.kind !== "string" ||
+		onFailure.value !== ""
+	)
+		return undefined;
+	const path = resolveContextPath(
+		id,
+		[...guard.path, "case", "@case_id"],
+		xform.parsed.dataRoot.name,
+		{ leadingParentsOnly: true, allowRelative: true },
+	);
+	return path?.at(-2) === "case" && path.at(-1) === "@case_id"
+		? path
+		: undefined;
 }
 
 function guardKindsBeside(
@@ -3385,13 +3450,14 @@ export function readSaveToCaseBlocks(
 	const reading: FormBlocks = {
 		proposals: [],
 		failed: [],
+		guards: new Map(),
 		registrations: new Map(),
 	};
 	const placeOf = (block: ReadSaveToCaseBlock): HqPlace =>
 		questionPlace(form.place as Extract<HqPlace, { kind: "form" }>, block.path);
 	const earlierCreates = new Map<string, true>();
 	const proposed: { read: NonNullable<BlockRead["proposal"]> }[] = [];
-	const guards = xform.saveToCaseBlocks.filter((block) => {
+	const namedGuards = xform.saveToCaseBlocks.filter((block) => {
 		const role = xform.roles.get(
 			xform.nodes.get(block.path.join("/")) as DataNode,
 		);
@@ -3401,6 +3467,18 @@ export function readSaveToCaseBlocks(
 			role.container === "guard"
 		);
 	});
+	const guardOwners = new Map<ReadSaveToCaseBlock, ReadSaveToCaseBlock>();
+	for (const block of xform.saveToCaseBlocks) {
+		for (const kind of GUARD_KINDS) {
+			for (const guard of guardsBeside(xform, block, namedGuards, kind)) {
+				guardOwners.set(guard, block);
+				const claimed = reading.guards.get(block) ?? [];
+				claimed.push(guard);
+				reading.guards.set(block, claimed);
+			}
+		}
+	}
+	const guards = namedGuards.filter((block) => guardOwners.has(block));
 	// Blocks keep their scoped data paths as their source identities. The
 	// operation's editor id is allocated separately after reading all paths.
 	for (const block of xform.saveToCaseBlocks) {
@@ -3418,11 +3496,21 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
-		const role = xform.roles.get(
-			xform.nodes.get(block.path.join("/")) as DataNode,
-		);
 		const place = placeOf(block);
-		if (role?.kind === "case-region" && role.container === "guard") continue;
+		if (guardOwners.has(block)) continue;
+		const refusedOwner = namedGuards.includes(block)
+			? refusedGuardOwner(xform, block)
+			: undefined;
+		if (refusedOwner !== undefined) {
+			reading.failed.push({
+				block,
+				place: refusedOwner.place ?? place,
+				claim: refusedOwner.claim,
+				detail: refusedOwner.detail,
+				at: refusedOwner.at,
+			});
+			continue;
+		}
 		if (!scopeOk(xform, block)) {
 			reading.failed.push({
 				block,
@@ -3596,27 +3684,15 @@ export function readSaveToCaseBlocks(
 		proposed.splice(proposed.indexOf(proposal), 1);
 	}
 
-	// Guards follow their block in its data scope, including Nova's keyed
-	// repeat and conditional wrappers. Matching only by the final node name
-	// can attach a finding to an unrelated block in another group.
-	const guardOwners = new Map<ReadSaveToCaseBlock, ReadSaveToCaseBlock>();
-	for (const block of xform.saveToCaseBlocks) {
-		if (guards.includes(block)) continue;
-		for (const kind of GUARD_KINDS) {
-			const guard = guardBeside(xform, block, guards, kind);
-			if (guard !== undefined) guardOwners.set(guard, block);
-		}
-	}
 	const acceptedBlocks = new Set(proposed.map(({ read }) => read.block));
 	const failedBlocks = [...reading.failed];
 	for (const guard of guards) {
-		const name = guard.path.at(-1) as string;
 		const block = guardOwners.get(guard);
 		const owner = failedBlocks.find((one) => one.block === block);
 		// A sibling refused whole by the form stage need not be in the
 		// proposal list. Its guard belongs to the same finding.
 		const refusedOwner =
-			owner === undefined ? refusedGuardOwner(xform, guard, name) : undefined;
+			owner === undefined ? refusedGuardOwner(xform, guard) : undefined;
 		if (owner !== undefined) reading.failed.push({ ...owner, block: guard });
 		else if (refusedOwner !== undefined)
 			reading.failed.push({
@@ -5593,7 +5669,11 @@ function blocksHold(
 			shape.join("/") !== one.segments.join("/") ||
 			emitted === undefined ||
 			!blockTreesEqual(
-				{ block: one.block, form: stored },
+				{
+					block: one.block,
+					form: stored,
+					guards: reading.guards.get(one.block),
+				},
 				emitted,
 				apart,
 				held,

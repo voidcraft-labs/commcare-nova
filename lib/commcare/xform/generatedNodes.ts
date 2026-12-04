@@ -114,7 +114,7 @@ import {
 } from "./constraintMessage";
 import { datetimeCaseValuePath } from "./datetimeCaseValue";
 import { descendFormPathIntoField, FormPath } from "./formPath";
-import { Namespace } from "./namespace";
+import { isAllocatedName, Namespace } from "./namespace";
 import { planQueryRepeatNames, queryRepeatBaseNames } from "./queryRepeatNames";
 import { planRepeatCountNames, repeatCountBaseName } from "./repeatCountNames";
 
@@ -719,11 +719,15 @@ function allocateGeneratedNodes(
 			operation.placement?.kind === "save-to-case"
 				? operation.placement.path
 				: undefined;
-		const keyedId = keyedRoot
-			? (heldPath?.at(-1) ?? operation.id)
-			: operation.id;
+		// Basic subcase leaves hold the publishing slot, whose guard instead
+		// keeps the operation name. In other regions reuse the saved leaf.
+		const keptSubcase =
+			heldPath !== undefined && isAllocatedName(heldPath[0], SUBCASES);
+		const heldName = keptSubcase
+			? operation.id
+			: (heldPath?.at(-1) ?? operation.id);
 		if (keyedRoot) {
-			const keyedBase = generatedBaseName("keyed", keyedId);
+			const keyedBase = generatedBaseName("keyed", heldName);
 			// A saved repeat can already have a suffix. The operation's
 			// local child name and its logical editor id can differ.
 			const savedWrapper = heldPath?.at(-2);
@@ -741,17 +745,26 @@ function allocateGeneratedNodes(
 			[...(inheritedGuards.get(operation.uuid) ?? [])].some(
 				(uuid) => operationByUuid.get(uuid)?.condition !== undefined,
 			);
-		if (conditional)
+		if (conditional) {
+			const conditionBase = generatedBaseName("condition", heldName);
+			const parent = heldPath?.at(-2);
+			const savedCondition =
+				!keyedRoot &&
+				parent !== undefined &&
+				isAllocatedName(parent, conditionBase)
+					? parent
+					: undefined;
 			record(
 				"condition",
 				operation.uuid,
-				allocate(generatedBaseName("condition", operation.id)),
+				allocate(savedCondition ?? conditionBase),
 			);
+		}
 		const position = positioned.get(operation.uuid);
 		for (const kind of operationGuardKinds(operation)) {
 			const base = generatedBaseName(
 				"guard",
-				position?.fieldId ?? keyedId,
+				position?.fieldId ?? heldName,
 				kind,
 			);
 			record(
