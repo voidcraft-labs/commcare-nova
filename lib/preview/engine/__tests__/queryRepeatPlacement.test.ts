@@ -203,46 +203,50 @@ function readsOfRows(
 	device: ReturnType<typeof androidDevice>,
 	relevant?: string,
 	placement?: "model-iteration" | "count",
+	caseOperations?: CaseOperation[],
 ): FormEngine {
 	return new FormEngine(
-		input([
-			{ id: "order", kind: "text", label: proseText("Order") },
-			{
-				id: "members",
-				kind: "repeat",
-				label: proseText("Member"),
-				repeat_mode: "query_bound",
-				data_source: { ids_query: idsQuery },
-				...(relevant === undefined ? {} : { relevant }),
-				...(placement === undefined ? {} : { placement }),
-				children: [
-					{
-						id: "note",
-						kind: "text",
-						label: proseText("Note"),
-						default_value: "concat('for ', current()/../@id)",
-					},
-					{ id: "record", kind: "hidden", calculate: "current()/../@id" },
-					{ id: "ordinal", kind: "hidden", calculate: "current()/../@index" },
-				],
-			},
-			{ id: "rows", kind: "hidden", calculate: "count(#form/members)" },
-			{
-				id: "records",
-				kind: "hidden",
-				calculate: "join(' ', #form/members/record)",
-			},
-			{
-				id: "ordinals",
-				kind: "hidden",
-				calculate: "join(' ', #form/members/ordinal)",
-			},
-			{
-				id: "notes",
-				kind: "hidden",
-				calculate: "join(' ', #form/members/note)",
-			},
-		]),
+		input(
+			[
+				{ id: "order", kind: "text", label: proseText("Order") },
+				{
+					id: "members",
+					kind: "repeat",
+					label: proseText("Member"),
+					repeat_mode: "query_bound",
+					data_source: { ids_query: idsQuery },
+					...(relevant === undefined ? {} : { relevant }),
+					...(placement === undefined ? {} : { placement }),
+					children: [
+						{
+							id: "note",
+							kind: "text",
+							label: proseText("Note"),
+							default_value: "concat('for ', current()/../@id)",
+						},
+						{ id: "record", kind: "hidden", calculate: "current()/../@id" },
+						{ id: "ordinal", kind: "hidden", calculate: "current()/../@index" },
+					],
+				},
+				{ id: "rows", kind: "hidden", calculate: "count(#form/members)" },
+				{
+					id: "records",
+					kind: "hidden",
+					calculate: "join(' ', #form/members/record)",
+				},
+				{
+					id: "ordinals",
+					kind: "hidden",
+					calculate: "join(' ', #form/members/ordinal)",
+				},
+				{
+					id: "notes",
+					kind: "hidden",
+					calculate: "join(' ', #form/members/note)",
+				},
+			],
+			caseOperations,
+		),
 		undefined,
 		undefined,
 		undefined,
@@ -326,7 +330,16 @@ describe.each([
 		// rows store their place from `position(..)` as they are made. A row
 		// the condition hides drops out of every nodeset
 		// (`XPathLazyNodeset.java::performEvaluation`).
-		const engine = readsOfRows("'a b c'", device, LATER_ROWS);
+		const engine = readsOfRows("'a b c'", device, LATER_ROWS, undefined, [
+			{
+				uuid: testUuid("op.repeated-visit"),
+				id: "repeat_visit",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				forEach: { repeat: u("members") },
+			},
+		]);
 		expect(engine.getRepeatCount("/data/members")).toBe(1);
 		expect(value(engine, "/data/records")).toBe("a");
 		engine.setValue("/data/order", "later");
@@ -336,6 +349,12 @@ describe.each([
 		expect(value(engine, "/data/rows")).toBe("2");
 		expect(value(engine, "/data/records")).toBe("b c");
 		expect(value(engine, "/data/ordinals")).toBe("1 2");
+		expect(engine.computeOperationAnswers()?.repeats).toMatchObject([
+			{
+				repeat: u("members"),
+				instancePositions: [1, 2],
+			},
+		]);
 	});
 
 	it("gives a held model iteration's row made while an earlier one is hidden that row's record, as Core does", () => {
