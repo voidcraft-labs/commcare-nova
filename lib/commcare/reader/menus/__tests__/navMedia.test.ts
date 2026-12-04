@@ -32,6 +32,8 @@ import {
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
 import { localAppStringTable } from "../../../appStrings";
 import { compileCczParts } from "../../../compiler";
+import { localeFileText, readLocaleFileAsCore } from "../../../localeFile";
+import { workerNavigationAudio } from "../../../multimedia/navigationAudioLocale";
 import { expandDoc } from "../../../expander";
 import {
 	type AssetManifest,
@@ -1208,6 +1210,53 @@ describe("an override of a generated media key in `translations`", () => {
 				?.audioAddressOverride,
 		).toBeUndefined();
 	});
+
+	it.each([
+		[
+			"https://media.example.invalid/visit.mp3\rworker note",
+			"https://media.example.invalid/visit.mp3",
+		],
+		[" \t", "\u00a0"],
+	])(
+		"keeps a saved audio override and reads its native locale value",
+		async (raw, heard) => {
+			const key = "modules.m0.audio";
+			const read = await readWithMedia(app(), (source) => {
+				source.modules[0].media_audio = { en: FORM_AUDIO, es: OTHER_AUDIO };
+				source.translations = { en: { [key]: raw } };
+			});
+			expect(findings(read)).toEqual([]);
+			if (read.kind !== "read")
+				throw new Error("The recording address did not read.");
+			const doc = read.draft.doc;
+			const carrier = doc.modules[doc.moduleOrder[0]];
+			const assets = manifestFor(doc);
+			const emitted = expandDoc(doc, { assets });
+			expect(emitted.translations?.en?.[key]).toBe(raw);
+			const parts = compileCczParts(emitted, doc.appName, doc, {
+				assets,
+				runtimeTarget: {
+					server: "production",
+					domain: "media-proof",
+					appId: doc.appId,
+				},
+			});
+			const named = readLocaleFileAsCore(
+				localeFileText(parts.tables.en, parts.retainedAudioLocales),
+			);
+			expect(named.get(key)).toBe(heard);
+			const localization = effectiveAppLocalization(doc.localization);
+			expect(workerNavigationAudio(carrier, localization, "eng")).toEqual({
+				audioAddress: heard,
+			});
+			const defaultFile = readLocaleFileAsCore(
+				localeFileText(parts.tables.default, parts.retainedAudioLocales),
+			);
+			expect(defaultFile.get(key)).toBe(
+				heard === "\u00a0" ? parts.tables.es.get(key) : heard,
+			);
+		},
+	);
 
 	it("updates a module and form with only saved recording addresses", async () => {
 		const url = "https://media.example.invalid/visit.mp3";

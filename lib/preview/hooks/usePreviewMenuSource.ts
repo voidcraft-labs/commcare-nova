@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { workerNavigationAudio } from "@/lib/commcare/multimedia/navigationAudioLocale";
 import { useBlueprintDocShallow } from "@/lib/doc/hooks/useBlueprintDoc";
 import {
 	type BlueprintDoc,
@@ -41,10 +42,13 @@ export function usePreviewMenuSource(
 			profileUuid && doc.appSettings.installationProfiles?.[profileUuid];
 		const order = profile ? installationLanguages(doc, profileUuid) : undefined;
 		function projected<T extends NavigationMedia>(carrier: T): T {
-			if (!language || !carrier.mediaByLanguage) return carrier;
+			if (!language || (!carrier.mediaByLanguage && !carrier.mediaByFormerCode))
+				return carrier;
 			return {
 				...carrier,
-				...navigationFilesInLanguage(carrier, language, app, order),
+				icon: navigationFilesInLanguage(carrier, language, app, order).icon,
+				audioLabel: undefined,
+				...workerNavigationAudio(carrier, app, language, order),
 			};
 		}
 		const modules = !language
@@ -82,7 +86,7 @@ export function usePreviewMenuSource(
 			formOrder: doc.formOrder,
 			audioAt(carrier: NavigationMedia | undefined) {
 				if (!carrier || !language) return { audioLabel: carrier?.audioLabel };
-				return navigationFilesInLanguage(carrier, language, app, order);
+				return workerNavigationAudio(carrier, app, language, order);
 			},
 		};
 	}, [doc, language, profileUuid]);
