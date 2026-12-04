@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
+import type { AssetRef } from "@/lib/domain/mediaRefs";
 import { proseText } from "@/lib/domain/prose";
 import { log } from "@/lib/logger";
 import {
@@ -60,6 +61,9 @@ const WIRE_PATHS = new Map([
 	[IMAGE_ID, new Set(["commcare/img.png", "commcare/img-fr.png"])],
 ]);
 
+const wirePaths = (ref: AssetRef) =>
+	WIRE_PATHS.get(ref.assetId as typeof LOGO_ID) ?? [];
+
 const LOGO = { path: "commcare/logo.png", reason: "Did not match any Image." };
 const IMG = { path: "commcare/img.png", reason: "Did not match any Image." };
 
@@ -68,7 +72,7 @@ describe("interpretMediaAttach", () => {
 		const out = interpretMediaAttach({
 			unmatched: [IMG],
 			hqErrors: [],
-			assetWirePath: WIRE_PATHS,
+			assetWirePath: wirePaths,
 			doc: doc(),
 		});
 		expect(out.failures).toHaveLength(1);
@@ -82,7 +86,7 @@ describe("interpretMediaAttach", () => {
 		const out = interpretMediaAttach({
 			unmatched: [LOGO],
 			hqErrors: [],
-			assetWirePath: WIRE_PATHS,
+			assetWirePath: wirePaths,
 			doc: doc(),
 		});
 		expect(out.failures).toEqual([
@@ -94,7 +98,7 @@ describe("interpretMediaAttach", () => {
 		const out = interpretMediaAttach({
 			unmatched: [],
 			hqErrors: ["Error while processing zip"],
-			assetWirePath: WIRE_PATHS,
+			assetWirePath: wirePaths,
 			doc: doc(),
 		});
 		expect(out.failures).toEqual([
@@ -106,7 +110,7 @@ describe("interpretMediaAttach", () => {
 		const out = interpretMediaAttach({
 			unmatched: [{ path: "commcare/ghost.png", reason: "?" }],
 			hqErrors: [],
-			assetWirePath: WIRE_PATHS,
+			assetWirePath: wirePaths,
 			doc: doc(),
 		});
 		expect(out.failures).toHaveLength(1);
@@ -140,7 +144,8 @@ describe("interpretMediaAttach", () => {
 		const out = interpretMediaAttach({
 			unmatched: [{ path: "commcare/s.png", reason: "?" }],
 			hqErrors: [],
-			assetWirePath: new Map([[sharedId, new Set(["commcare/s.png"])]]),
+			assetWirePath: (ref) =>
+				ref.assetId === sharedId ? ["commcare/s.png"] : [],
 			doc: shared,
 		});
 		expect(out.failures).toHaveLength(1);
@@ -153,7 +158,7 @@ describe("interpretMediaAttach", () => {
 		const out = interpretMediaAttach({
 			unmatched: [],
 			hqErrors: [],
-			assetWirePath: WIRE_PATHS,
+			assetWirePath: wirePaths,
 			doc: doc(),
 		});
 		expect(out).toEqual({ failures: [] });
@@ -169,7 +174,7 @@ describe("mediaAttachWarnings", () => {
 		const outcome = interpretMediaAttach({
 			unmatched: [{ ...IMG, unverified: true }],
 			hqErrors: [],
-			assetWirePath: WIRE_PATHS,
+			assetWirePath: wirePaths,
 			doc: doc(),
 		});
 		expect(mediaAttachWarnings(outcome)).toEqual([
@@ -203,7 +208,7 @@ describe("reportMediaAttach", () => {
 	function run(result: MediaAttachResult): string[] {
 		return reportMediaAttach({
 			result,
-			assetWirePath: WIRE_PATHS,
+			assetWirePath: wirePaths,
 			doc: doc(),
 			logPrefix: "[test]",
 			logContext: { appId: "hq-1" },

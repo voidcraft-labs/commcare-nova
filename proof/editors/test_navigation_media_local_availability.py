@@ -242,3 +242,45 @@ def test_same_media_object_at_two_paths_can_be_available_in_only_one_installatio
         )
         observe("nova-published-and-reopened")
         later_review()
+
+
+@pytest.mark.parametrize("shared_ordinary_carrier", [False, True])
+def test_bulk_upload_matches_case_row_file_in_the_application_language_order(
+    hq, editor_driver, shared_ordinary_carrier,
+):
+    """A case image row can name another language's file without carrying it in the full build."""
+    from proof.hq.test_media_bounds import _upload
+    from proof.matrix import media
+
+    base = case_lists.BASE
+    with hq_check(base.configuration) as (state, _):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        _pages.set_languages(author, app_id, ["en", "fr"])
+        case_list_icon_column_over_values(author, app_id)
+        active = "jr://file/commcare/image/active.png"
+        app = operations.held_app(state, app_id)
+        columns = [column.to_json() for column in app.modules[0].case_details.short.columns]
+        row = next(row for column in columns if column["format"] == "enum-image"
+                   for row in column["enum"] if row["key"] == "a")
+        row["value"] = {"en": active, "fr": TRANSLATED_IMAGE}
+        _pages.save_case_list(author, app_id, 0, columns=columns)
+        if shared_ordinary_carrier:
+            ops.set_json(author, app_id, "/modules/0/forms/0/media_image", {"fr": TRANSLATED_IMAGE})
+        saved = operations.held_app(state, app_id)
+        assert TRANSLATED_IMAGE in saved.all_media_paths(lang="fr")
+        assert (TRANSLATED_IMAGE in saved.all_media_paths()) == shared_ordinary_carrier
+        ops.set_json(author, app_id, "/multimedia_map", {})
+        upload, _ = _upload([
+            (path.removeprefix("jr://file/"), [media.png_of(path)])
+            for path in (active, TRANSLATED_IMAGE)
+        ])
+        result = operations.apply_media_upload(state, app_id, upload)
+        assert result.status == 200 and result.response["success"] is True, result
+        assert result.processing["errors"] == []
+        paths = {item["path"] for item in result.processing["matched_files"]["CommCareImage"]}
+        assert paths == ({active, TRANSLATED_IMAGE} if shared_ordinary_carrier else {active})
+        write_evidence(
+            f"case-row-bulk-upload-with-other-carrier-{shared_ordinary_carrier}",
+            {"matched": sorted(paths), "unmatched": result.processing["unmatched_files"]},
+        )

@@ -69,7 +69,7 @@ export interface MediaAttachOutcome {
 export function interpretMediaAttach(args: {
 	readonly unmatched: readonly UnmatchedMediaFile[];
 	readonly hqErrors: readonly string[];
-	readonly assetWirePath: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly assetWirePath: (ref: AssetRef) => Iterable<string>;
 	readonly doc: BlueprintDoc;
 }): MediaAttachOutcome {
 	const { unmatched, hqErrors, assetWirePath, doc } = args;
@@ -80,7 +80,7 @@ export function interpretMediaAttach(args: {
 	// collects all of them under one path.
 	const refsByWirePath = new Map<string, AssetRef[]>();
 	for (const ref of walkAssetRefs(doc)) {
-		for (const wirePath of assetWirePath.get(ref.assetId) ?? []) {
+		for (const wirePath of assetWirePath(ref)) {
 			const list = refsByWirePath.get(wirePath);
 			if (list) list.push(ref);
 			else refsByWirePath.set(wirePath, [ref]);
@@ -142,7 +142,7 @@ export interface MediaAttachResult {
  */
 export function reportMediaAttach(args: {
 	readonly result: MediaAttachResult;
-	readonly assetWirePath: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly assetWirePath: (ref: AssetRef) => Iterable<string>;
 	readonly doc: BlueprintDoc;
 	readonly logPrefix: string;
 	readonly logContext: Record<string, unknown>;

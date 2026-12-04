@@ -51,7 +51,9 @@ function keepItextMediaSite(
 		translation && isTag(translation) ? translation.attribs.lang : undefined;
 	if (!language) return;
 	const field = slot.owner.field;
-	const asset = mediaAssetIdSchema.parse(assetId);
+	const resolved = mediaAssetIdSchema.safeParse(assetId);
+	if (!resolved.success) return;
+	const asset = resolved.data;
 	// These slots are read before the form registers question and option IDs.
 	recordMediaPlacementCandidate(ctx, () => {
 		if (slot.media === "option_media") {
