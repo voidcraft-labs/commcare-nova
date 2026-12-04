@@ -19742,15 +19742,7 @@
 	{
 		"id": "hq-case-management/datetime-saved-as-case-state-only-when-edited",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 3,
-			"menuName": "Households",
-			"name": "Followup"
-		},
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-category",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/3/actions/update_case/update/state",
@@ -19759,7 +19751,29 @@
 				"update_mode": "edit",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["app"],
+				"pointer": "/caseTypes/0/properties/3/name",
+				"value": "state"
+			},
+			{
+				"key": ["app"],
+				"pointer": "/caseTypes/0/properties/3/data_type",
+				"value": "date"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 3] }],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "state"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 3] }],
+				"pointer": "/caseOperations/0/writes/1/onlyIfChanged",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/edit-mode-on-a-registration",
