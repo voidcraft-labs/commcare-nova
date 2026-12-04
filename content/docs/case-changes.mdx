@@ -111,6 +111,14 @@ save its submitted value to a custom property on an automatically loaded case
 or a connected case. The action keeps its starting value, setting for saving
 only changes, and close behavior.
 
+If an Advanced form changes a selected record's type, later Case Management
+actions can still use that record. A new case can link to the same selection.
+When you bring in the form, Nova keeps the link's declared case type and
+the record ID that the worker chose. A Save to Case block can also update
+the worker's own record through an automatic selection. If the block checks
+whether an answer is present, omitting the answer keeps the earlier value.
+A visible blank answer can clear it.
+
 In Preview, a running form keeps the record and table values it opened with. If another worker changes a record while you are filling it out, an answer set to save only when edited compares with the value you saw. If you lose access to a record the form needs to update, Preview asks you to reopen the form. Refreshing the browser starts a new Preview session.
 
 If a form deliberately uses date and time text as a record ID, CommCare HQ can
