@@ -2333,10 +2333,14 @@ export function CaseListScreen({
 	]);
 	/* Results that show a column reading `here()` watch the viewer's
 	 * position while they are on screen (`useViewerPositionWatch`). */
+	const locationOrder = useCaseListOrderPlan(
+		moduleUuid,
+		canonicalConfig?.tile?.namedSlots ? canonicalConfig : undefined,
+	);
 	const resultsReadHere =
 		step !== "search" &&
 		step !== "waiting" &&
-		columnsReadHere(canonicalConfig, "list");
+		columnsReadHere(canonicalConfig, "list", locationOrder);
 	const viewerPosition = useViewerPositionWatch(resultsReadHere);
 	/* Settle the module's search once the query the worker's Search fired has
 	 * come back. `awaitingSearchFetchRef` is what makes "come back" exact: the

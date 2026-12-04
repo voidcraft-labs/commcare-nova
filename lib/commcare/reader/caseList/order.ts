@@ -208,6 +208,7 @@ export interface SortReading {
 	readonly ok: boolean;
 	/** Each kept element's index in the stored list, in the order HQ keeps them. */
 	readonly kept: readonly number[];
+	readonly namedTileOccurrences?: readonly number[];
 	readonly sources: readonly JsonCursor[];
 	readonly calculations: readonly CalculatedSort[];
 	/** Each kept element's stored `type` where it is `int` or `double`, by element index, on a
@@ -966,9 +967,19 @@ export function readSortElements(
 			joined.listOrder[position] = hidden[nextHidden++];
 	}
 
+	const hasSavedDuplicates =
+		template === "icon_text_grid" && cursors.length > kept.length;
+	const namedTileOccurrences = hasSavedDuplicates
+		? cursors.map((cursor, index) => {
+				const key = joinKey(cursor);
+				return key === undefined ? index : (lastOf.get(key) ?? index);
+			})
+		: undefined;
+
 	return {
 		ok,
 		kept,
+		...(namedTileOccurrences && { namedTileOccurrences }),
 		sources: cursors,
 		calculations: calculations.sort(
 			(a, b) =>
@@ -996,6 +1007,7 @@ export function retainSortComparisons(
 ): BlueprintDoc {
 	if (
 		!reading.calculations.length &&
+		!reading.namedTileOccurrences &&
 		!reading.defaulted &&
 		reading.numeric.size === 0 &&
 		reading.textual.size === 0
@@ -1055,8 +1067,31 @@ export function retainSortComparisons(
 			.filter((one) => one.sort.comparator === one.defaultComparison)
 			.map((one) => one.sort.uuid),
 	);
-	if (!overrides.size && !derivedCalculations.size) return doc;
+	const keptIdentities = new Map([
+		...config.columns.flatMap((column) =>
+			column.sort
+				? [[reading.kept[column.sort.priority], column.uuid] as const]
+				: [],
+		),
+		...(config.calculatedSorts ?? []).map(
+			(rule) => [reading.kept[rule.priority], rule.uuid] as const,
+		),
+	]);
+	const savedNamedTileSortRows = reading.namedTileOccurrences?.flatMap(
+		(occurrence) => {
+			const rule = keptIdentities.get(occurrence);
+			return rule === undefined ? [] : [rule];
+		},
+	);
+	const keepsPhysicalOrder =
+		savedNamedTileSortRows !== undefined &&
+		savedNamedTileSortRows.length === reading.namedTileOccurrences?.length;
+	if (!overrides.size && !derivedCalculations.size && !keepsPhysicalOrder)
+		return doc;
 	return withCandidate(doc, (draft) => {
+		const config = draft.modules[moduleUuid]?.caseListConfig;
+		if (config && keepsPhysicalOrder)
+			config.savedNamedTileSortRows = savedNamedTileSortRows;
 		for (const rule of draft.modules[moduleUuid]?.caseListConfig
 			?.calculatedSorts ?? [])
 			if (derivedCalculations.has(rule.uuid)) delete rule.comparator;

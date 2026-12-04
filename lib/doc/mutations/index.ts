@@ -296,6 +296,33 @@ export function applyMutations(
 	for (const mut of reductionMutations) {
 		results.push(applyOne(draft, mut, batch, above));
 	}
+	// A saved named-tile row repeats an existing sort rule. Drop it if a
+	// completed edit changes those rules or no longer uses the layout.
+	for (const mod of Object.values(draft.modules)) {
+		const config = mod.caseListConfig;
+		const saved = config?.savedNamedTileSortRows;
+		if (!config || !saved) continue;
+		const last = new Map(saved.map((uuid, index) => [uuid, index]));
+		const rules = [
+			...config.columns.flatMap((column) =>
+				column.sort
+					? [{ uuid: column.uuid, priority: column.sort.priority }]
+					: [],
+			),
+			...(config.calculatedSorts ?? []),
+		].sort((a, b) => a.priority - b.priority);
+		let previous = -1;
+		const matches =
+			last.size === rules.length &&
+			rules.every(({ uuid }) => {
+				const position = last.get(uuid);
+				if (position === undefined || position <= previous) return false;
+				previous = position;
+				return true;
+			});
+		if (!config.tile?.namedSlots || !matches)
+			delete config.savedNamedTileSortRows;
+	}
 	batch.finish(draft as unknown as BlueprintDoc);
 	// Translation overlays are dependent state of the final structural
 	// endpoint, not an invariant any mid-batch reducer reads. Prune and collapse

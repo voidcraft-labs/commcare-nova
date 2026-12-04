@@ -1233,7 +1233,7 @@ def test_android_reads_the_generated_label_of_a_search_field_hidden_in_web_apps(
     assert "village" in query["prompts"] and wording in display and "Village" not in display, query
 
 
-@pytest.mark.parametrize("layout", ["list", "localized-shadowed-list", "named-tile"])
+@pytest.mark.parametrize("layout", ["list", "localized-shadowed-list", "named-tile", "named-tile-shadowed-order"])
 def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver, layout):
     """The worker's calculation keeps the wording and priority that HQ builds for the saved list."""
     from corehq.apps.app_manager import id_strings
@@ -1265,6 +1265,8 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
     configuration = replace(BASE.configuration, flags={
         *BASE.configuration.flags, "SORT_CALCULATION_IN_CASE_LIST", "CASE_LIST_TILE",
     })
+    named_tile = layout.startswith("named-tile")
+    shadowed_tile = layout == "named-tile-shadowed-order"
     names = {"visits + 1": ("Visit score", "Visit priority")}
     if layout != "list":
         names["0 - visits"] = ("Reverse visits", "Reverse priority")
@@ -1281,7 +1283,7 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
     with hq_check(configuration) as (unit, _):
         author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
         app_id = BASE.build(author)
-        if layout == "named-tile":
+        if named_tile:
             all_named_tile_positions(author, app_id)
         if layout == "localized-shadowed-list":
             ops.set_json(author, app_id, "/langs", ["en", "fr"])
@@ -1294,6 +1296,8 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
         } for formula, (name, _) in names.items()]
         if layout == "localized-shadowed-list":
             rows.insert(0, {**rows[0], "display": {"en": "Earlier name", "fr": ""}})
+        if shadowed_tile:
+            rows[:0] = [{**rows[0], "display": {"en": "Earlier name"}} for _ in range(8)]
         ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", rows)
         menu = operations.held_app(unit, app_id).get_module(0)
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, menu.unique_id)
@@ -1334,10 +1338,11 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
                     lists = {layout: _list(served, archive, phase, "m0-f1", [])}
                 write_evidence(f"generated-calculated-sort-wording-{layout}-{phase}", {"keys": keys, "lists": lists})
                 for result in lists.values():
-                    assert result["order"] == ["case-birch", "case-ash"]
+                    wanted = ["case-ash", "case-birch"] if shadowed_tile else ["case-birch", "case-ash"]
+                    assert result["order"] == wanted
                     options = result[f"{LIST}.getSortOptionsList"]
                     for position, (ordinary, wording) in enumerate(names.values()):
-                        expected = 0 if layout == "named-tile" and position else 1
+                        expected = int(not named_tile or position == int(shadowed_tile))
                         assert sum(wording in option for option in options) == expected, options
                         assert all(ordinary not in option for option in options), options
         later_review()

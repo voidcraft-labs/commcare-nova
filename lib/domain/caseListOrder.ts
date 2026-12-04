@@ -283,6 +283,8 @@ export interface CaseListOrderPlan {
 	/** The effective rules that must introduce their choices early, in the
 	 * worker's physical menu order, before their final default precedence. */
 	readonly introductionOrders: readonly number[];
+	/** Physical sort rows for an adopted named tile with shadowed rows. */
+	readonly savedRows?: readonly number[];
 	readonly calculations: readonly {
 		readonly sort: CalculatedSort;
 		readonly defaultComparison: CaseListComparator;
@@ -293,7 +295,8 @@ export interface CaseListOrderPlan {
 }
 
 /** HQ's named tile treats every independent calculation as one invisible
- * field with an empty source key. The lowest sort order supplies that field. */
+ * field with an empty source key. Its template compares the wire order
+ * strings before Core interprets the surviving order as a number. */
 export function workerCalculatedListSorts(
 	config: CaseListConfig,
 	plan: CaseListOrderPlan,
@@ -302,7 +305,7 @@ export function workerCalculatedListSorts(
 		return plan.calculations;
 	const [first, ...remaining] = plan.calculations;
 	const chosen = remaining.reduce(
-		(best, next) => (next.order < best.order ? next : best),
+		(best, next) => (String(next.order) < String(best.order) ? next : best),
 		first,
 	);
 	return [chosen];
@@ -928,8 +931,27 @@ export function caseListOrderPlan(
 			choicePrefixLength(calculations, (rule) => rule.priority),
 		),
 	];
-	for (const { rule } of sequence)
-		orderOf.set(rule, introductions.length + orderOf.size + 1);
+	const ruleId = (rule: Pending | CalculatedSort) =>
+		"uuid" in rule ? rule.uuid : rule.authoredOn?.uuid;
+	const saved = config.tile?.namedSlots && config.savedNamedTileSortRows;
+	const lastSaved = new Map(
+		saved?.map((uuid, position) => [uuid, position + 1]),
+	);
+	const physicalOrder = sequence.map(({ rule }) => {
+		const id = ruleId(rule);
+		return id === undefined ? 0 : (lastSaved.get(id) ?? 0);
+	});
+	const keepsSavedRows =
+		saved &&
+		lastSaved.size === sequence.length &&
+		physicalOrder.every(
+			(position, index) => position > (physicalOrder[index - 1] ?? 0),
+		);
+	for (const [index, { rule }] of sequence.entries())
+		orderOf.set(
+			rule,
+			keepsSavedRows ? physicalOrder[index] : introductions.length + index + 1,
+		);
 	// Rule 10: the label rides a rule that lands on a hidden field or a carrier.
 	const labelOf = (rule: Pending): CaseListSortLabel | undefined => {
 		const column = rule.authoredOn;
@@ -964,6 +986,9 @@ export function caseListOrderPlan(
 		introductionOrders: introductions.map(
 			(rule) => orderOf.get(rule) as number,
 		),
+		...(keepsSavedRows && {
+			savedRows: saved.map((uuid) => lastSaved.get(uuid) as number),
+		}),
 		calculations: calculations.map((sort) => {
 			const defaultComparison = comparatorForResolvedType(
 				options.sortType?.(sort),
