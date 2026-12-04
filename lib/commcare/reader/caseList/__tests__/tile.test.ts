@@ -389,10 +389,7 @@ describe("tiles", () => {
 		["my parent", "case-tile-group-identifier-with-interior-space"],
 		["parent/parent", "case-tile-group-path-through-a-scalar-index"],
 		["parent/*", "case-tile-group-path-through-a-scalar-index"],
-		[
-			"parent/@unsupported",
-			"case-tile-group-identifier-outside-an-xml-element-name",
-		],
+		["parent/@unsupported", "case-tile-group-by-missing-connection-attribute"],
 	])(
 		"refuses tile grouping by %s under its exact finding",
 		async (identifier, entry) => {

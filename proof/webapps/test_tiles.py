@@ -618,7 +618,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         set_form_source(authoring, app_id, 0, 0, show_companion)
         with project.released(formplayer_runner, database=database) as release:
             run = run_worker(release, "Follow up")
-        if group_by_relationship:
+        if group_by_relationship or group_by_missing_attribute:
             native = operations.held_app(unit, app_id)
             identities = [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
                           for module in native.modules]
@@ -640,7 +640,8 @@ def test_tile_connection_survives_editor_grouping_and_selection(
             if jvm_name:
                 assert doc["appSettings"]["runsOnlyOn"] == "web-apps"
             module_uuid = doc["moduleOrder"][0]
-            grouping = {"identifier": connection, "key": "relationship", "headerRows": 1}
+            key = {"missingAttribute": identifier.rsplit("/@", 1)[1]} if group_by_missing_attribute else "relationship"
+            grouping = {"identifier": connection, "key": key, "headerRows": 1}
             if wildcard:
                 grouping["identifier"] = "*"
                 grouping["predicates"] = [{"kind": "is", "field": "relationship", "value": "child"}]
@@ -650,7 +651,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
                     grouping["predicates"].append({"kind": "compare-position", "operation": "<",
                                                    "left": "position", "right": 1.5})
                 else:
-                    grouping["predicates"].append({"kind": "position", "position": 1})
+                    grouping["predicates"].append({"kind": "position", "position": 2 if group_by_missing_attribute else 1})
             assert doc["modules"][module_uuid]["caseListConfig"]["tile"]["grouping"] == grouping
             [updated] = retain.run_bundle([{**request, "id": "grouped-connection-edit", "emitApplication": {
                 "appId": app_id, "domain": unit.domain, "mutations": [{
@@ -684,6 +685,15 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         "answers": [exchange.json() for exchange in run.answered("navigate_menu")],
         "errors": run.page_errors,
     })
+    if group_by_missing_attribute:
+        [screen] = run.screens
+        assert not run.page_errors and "list" not in screen and "form" not in screen
+        [refusal] = [reply.json() for reply in run.answered("navigate_menu")
+                     if reply.json().get("status") == "error"]
+        attribute = identifier.rsplit("/@", 1)[1]
+        assert f"/@{attribute} which is not a valid question or value" in refusal["exception"]
+        assert refusal["exception"] in screen["alerts"]
+        return
     assert len(run.screens) == 3, [exchange.json() for exchange in run.answered("navigate_menu")]
     listed, selected, opened = run.screens
     assert run.page_errors == []
@@ -697,7 +707,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     expected_cards = [*groups, ("row-targeted-eve-visit", ["Nurse Imani", "Eve", "Seen"])]
     if filtered_connection:
         expected_cards = [groups[0], ("row-targeted-ben-visit", [*groups[1][1], "Eve", "Seen"])]
-    if wildcard or group_by_missing_attribute:
+    if wildcard:
         expected_cards = [(
             "row-targeted-ada-visit",
             ["Nurse Amani", "Ada", "Seen", "Ben", "Referred", "Cal", "Referred", "Dot", "Referred", "Eve", "Seen"],
@@ -707,10 +717,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     assert opened["form"]["title"] == "Follow up"
     expected = ("household" if group_by_type else "child" if group_by_relationship else riverside)
     labels = [question["label"] for question in opened["form"]["questions"]]
-    if group_by_missing_attribute:
-        assert labels == ["Grouping target"]
-    else:
-        assert labels == [f"Grouping target {expected}"]
+    assert labels == [f"Grouping target {expected}"]
     if reopened is not None:
         evidence("grouped-connection-reopened", reopened.screens)
         assert not reopened.page_errors and not reopened.dialogs
@@ -718,7 +725,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         assert [_card(row) for row in relisted["list"]["rows"]] == expected_cards
         assert reselected["breadcrumbs"][-1] == "Ada"
         assert reentered["form"]["title"] == "Review the visit"
-        assert [question["label"] for question in reentered["form"]["questions"]] == [f"Grouping target {expected}"]
+        assert [question["label"] for question in reentered["form"]["questions"]] == labels
 
 
 def test_web_apps_rejects_tile_group_paths_through_a_scalar_index(
