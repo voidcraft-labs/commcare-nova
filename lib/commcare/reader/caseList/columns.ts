@@ -78,7 +78,7 @@ import {
 } from "../heldText";
 import { dotInterpolate } from "../hqInterpolation";
 import { COLUMN_FORMAT_LABELS } from "../hqPageLabels";
-import { cleanTrans, shownText } from "../hqText";
+import { shownText } from "../hqText";
 import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { pendingPlaceholder, type ReadMode } from "../pendingExpressions";
 import { provisionalDocument } from "../provisional";
@@ -2813,13 +2813,6 @@ function readImageAsset(
 	const codes = appCodes(ctx);
 	const shown = shownTexts(stored, codes);
 	if (shown === undefined || !isJsonObject(stored)) return undefined;
-	// HQ packages a path before applying the app-string fallback. A blank
-	// saved under a language code is therefore significant even if the
-	// locale eventually shows the same image as every other language.
-	const full = cleanTrans(stored, codes);
-	const perLanguage = codes.map(
-		(code) => [code, cleanTrans(stored, [code, ...codes])] as const,
-	);
 	const raw = Object.entries(stored).flatMap(([code, value]) =>
 		typeof value === "string" ? [[code, value] as const] : [],
 	);
@@ -2849,12 +2842,6 @@ function readImageAsset(
 		place: item.place,
 		slot: "image_map_mapping",
 		...(preserveMap && { storedImagePaths: resolvedPaths }),
-		imageMappingPackage: (path) => ({
-			full: full.ok && full.text === path,
-			languages: perLanguage.flatMap(([code, media]) =>
-				media.ok && media.text === path ? [code] : [],
-			),
-		}),
 		mediaKind: "image",
 	});
 	if (read.kind !== "asset" && read.kind !== "none" && read.kind !== "files")

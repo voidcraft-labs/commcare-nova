@@ -33,6 +33,7 @@ import {
 	recordWithValue,
 } from "@/lib/domain/records";
 import type { HqPlace } from "@/lib/publish/hqFindings";
+import { addCaseDetailFiles } from "../../multimedia/hqFileReferences";
 import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import { uploadedLogoPaths } from "../../targetLogoRefs";
 import { applicationReading, type HeldTranslationKey } from "../appShell";
@@ -577,11 +578,37 @@ function ordinarySourcePaths(ctx: ReadContext) {
 		addMap(value.media_image);
 		addMap(value.media_audio);
 	};
+	const codes = languages?.codes ?? [];
+	// Column pairing runs while modules are still being read. Inventory the
+	// saved screens first, since a later screen can carry an earlier alias.
+	const addDetails = (pair: unknown, lookupDisplayed: boolean) => {
+		addCaseDetailFiles(
+			pair,
+			codes,
+			undefined,
+			(path) => full.add(path),
+			lookupDisplayed,
+		);
+		for (const [code, files] of paths)
+			addCaseDetailFiles(
+				pair,
+				codes,
+				new Set([code]),
+				(path) => files.add(path),
+				lookupDisplayed,
+			);
+	};
 	const raw = ctx.input.source.raw.modules;
 	if (Array.isArray(raw))
 		for (const module of raw) {
 			if (!isJsonObject(module)) continue;
 			addCarrier(module);
+			addDetails(module.case_details, true);
+			addDetails(module.ref_details, false);
+			addDetails(
+				module.product_details,
+				ctx.input.source.raw.commtrack_enabled === true,
+			);
 			const item = module.case_list;
 			if (isJsonObject(item) && item.show === true) addCarrier(item);
 			const registration = module.case_list_form;
@@ -591,17 +618,6 @@ function ordinarySourcePaths(ctx: ReadContext) {
 				for (const form of module.forms) addCarrier(form);
 		}
 	for (const ref of [...ctx.facts.mediaReferences, ...ctx.facts.pendingMedia]) {
-		// HQ's ModuleMediaMixin includes the active short list's lookup
-		// icon without consulting the installation's language.
-		if (ref.slot === "case_list_lookup_icon") {
-			full.add(ref.path);
-			for (const visible of paths.values()) visible.add(ref.path);
-		}
-		if (ref.imageMappingPackage) {
-			if (ref.imageMappingPackage.full) full.add(ref.path);
-			for (const code of ref.imageMappingPackage.languages)
-				paths.get(code)?.add(ref.path);
-		}
 		if (ref.slot === "field_media_bundle" || ref.slot === "option_media") {
 			for (const recipient of ref.itextRecipients ?? []) {
 				const code = codeForTag.get(recipient.language);
