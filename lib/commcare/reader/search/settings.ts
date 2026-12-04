@@ -877,7 +877,10 @@ export function readSearchSettings(
 					values as string[],
 					choices,
 				);
-				if (missing !== undefined) {
+				if (
+					missing !== undefined &&
+					ctx.input.advancedCaseSearchApplied !== false
+				) {
 					cursor.refuse("additional_case_types", T.additionalTypeWithoutMenu, {
 						name: missing,
 					});
@@ -1255,7 +1258,8 @@ export function readSearchSettings(
 			cursor.refuse("search_on_clear", T.searchOnClearAuto);
 			ok = false;
 		} else if (cursor.take("search_on_clear", T.searchOnClear, Boolean).value) {
-			config.searchOnClear = true;
+			config.searchOnClear =
+				ctx.input.advancedCaseSearchApplied === false ? "inactive" : true;
 		}
 	}
 

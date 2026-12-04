@@ -277,6 +277,10 @@ def app_reads(authoring, app_id, credential):
             lambda: operations.project_spaces_read(state, credential, feature_flag=toggles.FOLLOWUP_FORMS_AS_CASE_LIST_FORM.slug),
         ),
         (
+            "projectSpaces:advancedCaseSearch",
+            lambda: operations.project_spaces_read(state, credential, feature_flag=toggles.CASE_SEARCH_ADVANCED.slug),
+        ),
+        (
             "projectSpaces:flagged",
             lambda: operations.project_spaces_read(
                 state, credential, feature_flag=toggles.SAVE_ONLY_EDITED_FORM_FIELDS.slug
@@ -363,6 +367,8 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
             "all": app_id_answers["projectSpaces:all"].retained(),
             "flagged": app_id_answers["projectSpaces:flagged"].retained(),
             "caseListActions": app_id_answers["projectSpaces:caseListActions"].retained(),
+            **({"advancedCaseSearch": app_id_answers["projectSpaces:advancedCaseSearch"].retained()}
+               if "projectSpaces:advancedCaseSearch" in app_id_answers else {}),
         },
         "projectData": {
             "lookupTables": project_answers["lookupTables"].retained(),
@@ -504,6 +510,8 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         retained.keep("project-spaces-flag", answers["projectSpaces:flagged"])
     if wanted("projectSpaces:caseListActions"):
         retained.keep("project-spaces-case-list-actions", answers["projectSpaces:caseListActions"])
+    if wanted("projectSpaces:advancedCaseSearch"):
+        retained.keep("project-spaces-advanced-case-search", answers["projectSpaces:advancedCaseSearch"])
     for name, file_name in (
         ("lookupTables", "lookup-tables"),
         ("locationTypes", "location-types"),

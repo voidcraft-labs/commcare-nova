@@ -652,7 +652,7 @@ function moduleUses(
 		own.push(
 			slotUse("forms-read-search", owner, "caseSearchConfig.formsReadSearch"),
 		);
-	if (search?.searchOnClear && wanted("search-on-clear"))
+	if (search?.searchOnClear === true && wanted("search-on-clear"))
 		own.push(
 			slotUse("search-on-clear", owner, "caseSearchConfig.searchOnClear"),
 		);

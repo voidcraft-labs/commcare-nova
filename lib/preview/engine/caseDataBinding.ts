@@ -872,7 +872,13 @@ async function prepareRunningCaseRead(
 				context.restoreScope,
 				searched && !keyedSearch && environment !== undefined
 					? completedSearchRequest(
-							environment.doc.modules[environment.moduleUuid],
+							{
+								...environment.doc.modules[environment.moduleUuid],
+								caseListConfig:
+									args.caseListConfig ??
+									environment.doc.modules[environment.moduleUuid]
+										.caseListConfig,
+							},
 							inputValues,
 							csqlRuntime?.filterValues,
 							device.searchConfiguration,
