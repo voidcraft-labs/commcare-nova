@@ -284,3 +284,72 @@ def test_bulk_upload_matches_case_row_file_in_the_application_language_order(
             f"case-row-bulk-upload-with-other-carrier-{shared_ordinary_carrier}",
             {"matched": sorted(paths), "unmatched": result.processing["unmatched_files"]},
         )
+
+
+def test_results_and_details_keep_independent_paths_to_the_same_case_image(hq, editor_driver):
+    from corehq.apps.app_manager.tasks import create_build_files_for_all_app_profiles
+
+    config = replace(
+        case_lists.BASE.configuration,
+        privileges=case_lists.BASE.configuration.privileges | {"BUILD_PROFILES"},
+    )
+    base = replace(case_lists.BASE, configuration=config)
+    active = "jr://file/commcare/image/active.png"
+    with hq_check(config) as (state, _):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        _pages.set_languages(author, app_id, ["en", "fr"])
+        case_list_icon_column_over_values(author, app_id)
+        _pages.attach_media(author, app_id, ORDINARY_IMAGE, like=active)
+        _pages.attach_media(author, app_id, TRANSLATED_IMAGE, like=active)
+        app = operations.held_app(state, app_id)
+        columns = [column.to_json() for column in app.modules[0].case_details.short.columns]
+        paths_by_screen = {
+            "short": {"en": active, "fr": ORDINARY_IMAGE},
+            "long": {"en": ORDINARY_IMAGE, "fr": TRANSLATED_IMAGE},
+        }
+        for screen, save in (("short", _pages.save_case_list), ("long", _pages.save_case_detail)):
+            saved_columns = deepcopy(columns)
+            row = next(row for column in saved_columns if column["format"] == "enum-image"
+                       for row in column["enum"] if row["key"] == "a")
+            row["value"] = paths_by_screen[screen]
+            save(author, app_id, 0, columns=saved_columns)
+        ops.set_json(author, app_id, "/build_profiles", {
+            "english": profile_payload("English", ["en"]),
+            "both": profile_payload("English and French", ["en", "fr"]),
+        })
+
+        def observe(stage):
+            app = operations.held_app(state, app_id)
+            assert len({app.multimedia_map[path].multimedia_id
+                        for path in (active, ORDINARY_IMAGE, TRANSLATED_IMAGE)}) == 1
+            with build_seams():
+                release = webapps_hq._make_build(state, app)
+            with patch.object(create_build_files_for_all_app_profiles, "delay"):
+                webapps_hq._release(state, app_id, release._id)
+
+            observed = {}
+            for profile, languages in (("english", ["en"]), ("both", ["en", "fr"])):
+                with build_seams(), hq_redis.shared(None), state.committing():
+                    files = offline_download(state, release, profile)
+                suite = etree.fromstring(files["suite.xml"])
+                for screen, paths in paths_by_screen.items():
+                    [key] = suite.xpath(
+                        f"./detail[@id='m0_case_{screen}']/field/template[@form='image']"
+                        "//variable[@name='ka']/locale/@id",
+                    )
+                    for language in languages:
+                        table = parse_app_strings(files[f"{language}/app_strings.txt"].decode())
+                        selected = table[key]
+                        assert selected == paths[language]
+                        installed = selected.removeprefix("jr://file/") in files
+                        assert installed == (selected != TRANSLATED_IMAGE)
+                        observed[f"{profile}/{screen}/{language}"] = [selected, installed]
+            write_evidence(f"results-details-case-image-aliases-{stage}", observed)
+
+        observe("hq-source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 1, "/data/visit_note", "results-details-case-image-aliases",
+        )
+        observe("nova-published-and-reopened")
+        later_review()

@@ -1092,6 +1092,19 @@ function sameProposal(a: ColumnProposal, b: ColumnProposal): boolean {
 		);
 	const restA = slots(a);
 	const restB = slots(b);
+	// Two ordinary image maps can use equal Project bytes at different saved
+	// paths. HQ picks those paths independently for Results and Details.
+	if (a.column.kind === "image-map" && b.column.kind === "image-map") {
+		const paths = (proposal: ColumnProposal) => {
+			const entries = proposal.json.peek("enum");
+			return Array.isArray(entries)
+				? entries.map((entry) =>
+						isJsonObject(entry) ? entry.value : undefined,
+					)
+				: [];
+		};
+		if (!sameJson(paths(a), paths(b))) return false;
+	}
 	if (a.column.kind === "calculated" || b.column.kind === "calculated") {
 		if (
 			!sameJson(restA, restB) ||
