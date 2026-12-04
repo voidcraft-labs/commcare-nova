@@ -7,6 +7,7 @@ import type {
 } from "@/lib/domain";
 import {
 	AUTHORED_CASE_ID_VERSION,
+	advancedIndexHoldsSelectedId,
 	CASE_LOADING_FORM_TYPES,
 	caseIdOriginPrefix,
 	fixedRetypeGuardType,
@@ -1605,7 +1606,8 @@ export function analyzeCaseOperationTargetOrder(
 				link.target === null ||
 				link.target.kind === "new" ||
 				link.target.kind === "op" ||
-				link.keepTargetId
+				link.keepTargetId ||
+				advancedIndexHoldsSelectedId(operation, link.target)
 			)
 				continue;
 			const known = assertType(

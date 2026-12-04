@@ -55,6 +55,7 @@ import { expressionBuilder, sql } from "kysely";
 import { v7 as uuidv7 } from "uuid";
 import { caseOperationDependencyUuids } from "@/lib/doc/caseOperationOrder";
 import {
+	advancedIndexHoldsSelectedId,
 	authoredCaseIdPrefix,
 	type CaseOperationWrite,
 	type CasePropertyDataType,
@@ -3434,8 +3435,7 @@ async function resolveOperationProgram(
 			}
 			const value = evaluatedText(bag?.links.get(linkIndex));
 			const selectedLink =
-				operation.placement?.kind === "advanced" &&
-				isSelectedEntryCaseTarget(link.target) &&
+				advancedIndexHoldsSelectedId(operation, link.target) &&
 				openingRows?.has(value) === true;
 			const directId =
 				link.target?.kind === "expression" &&

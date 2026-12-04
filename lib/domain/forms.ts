@@ -1286,6 +1286,18 @@ export function isSelectedEntryCaseTarget(
 	return kind === "form-selection" || kind === "selected-case";
 }
 
+/** An Advanced index keeps the selected ID and the saved index type
+ * independently of any case type assignment earlier in the form. */
+export function advancedIndexHoldsSelectedId(
+	operation: TargetedCaseOperation,
+	target: CaseTarget | null,
+): boolean {
+	return (
+		operation.placement?.kind === "advanced" &&
+		isSelectedEntryCaseTarget(target)
+	);
+}
+
 /** A guarded or repeated change binds its worker target to the opened case database. */
 export function workerUpdateUsesOpeningCase(operation: CaseOperation): boolean {
 	return (

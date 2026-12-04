@@ -127,3 +127,66 @@ def test_the_list_uses_the_same_owner_exclusion_on_the_worker_restore(
                 assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == [
                     f"row-{case_id}" for case_id in visible
                 ], observation
+
+
+def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.bases.search import BASE
+    from proof.matrix.variants.case_search import _normalized, owner_exclusion_on_an_ordered_text
+
+    document = webapps_documents["hq-search"]
+    seed = casedata.document_case_database(document)
+    source = next(case for case in seed.cases if case.case_type == "client")
+    blocked = seed.user_id
+    rule = _normalized(f"'  {blocked}   other-blocked  '")
+    cases = tuple(
+        replace(source, case_id=f"search-only-owner-{label}", name=f"Client {label}", owner_id=owner,
+                properties=(("standing", "active"), ("district", "d1")), indices=())
+        for label, owner in (("assigned", blocked), ("blocked", "other-blocked"), ("visible", "visible-owner"))
+    )
+    database = replace(seed, cases=cases)
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        author = Authoring(project.unit, {}, document.id, editor_driver, project.unit.operation)
+        owner_exclusion_on_an_ordered_text(author, project.app_id)
+        held = operations.held_app(project.unit, project.app_id)
+        menu = held.modules[1]
+        menu_id = menu.unique_id
+        list_filter = "standing = 'active' and district = 'd1'"
+        menu.case_details.short.filter = list_filter
+        menu.search_config.blacklisted_owner_ids_expression = rule
+        menu.search_config.auto_launch = False
+        menu.search_config.default_search = True
+        held.cloudcare_enabled = True
+        held.save()
+
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    author, BASE, project.app_id, 1, 0, "/data/check_note", "search-only-owner-rule",
+                )
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_LIST, project.app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            menu = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu_id)
+            assert menu.search_config.blacklisted_owner_ids_expression == rule
+            assert menu.case_details.short.filter == list_filter
+            with project.released(formplayer_runner, database=database, label=phase) as release:
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Active clients"),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                    *steps.list_action("Search"), *steps.arrive(any_screen=True), steps.SCREEN,
+                ])
+                requests = [search.values("commcare_blacklisted_owner_ids") for search in release.hq.searches]
+                observation = {
+                    "requests": requests, "screens": run.screens, "outcomes": run.outcomes,
+                    "errors": run.page_errors, "dialogs": run.dialogs,
+                }
+                evidence(phase, observation)
+                assert not run.page_errors and not run.dialogs, observation
+                assert ("row-search-only-owner-assigned" in [row["id"] for row in run.screens[0]["list"]["rows"]]), observation
+                assert requests == [(f"{blocked} other-blocked",)], observation
+                assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == [
+                    "row-search-only-owner-visible",
+                ], observation
+        later_review()

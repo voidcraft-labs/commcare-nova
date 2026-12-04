@@ -933,20 +933,55 @@ export function caseListOrderPlan(
 	];
 	const ruleId = (rule: Pending | CalculatedSort) =>
 		"uuid" in rule ? rule.uuid : rule.authoredOn?.uuid;
-	const saved = config.tile?.namedSlots && config.savedNamedTileSortRows;
+	const ruleIds = sequence.map(({ rule }) => ruleId(rule));
+	const orderedRuleIds = new Set(ruleIds);
+	const saved = config.tile?.namedSlots
+		? config.savedNamedTileSortRows?.filter((id) => orderedRuleIds.has(id))
+		: undefined;
+	// Insert new rules at their intended default priority while keeping the
+	// surviving HQ occurrences. Trailing rules leave every old rank intact.
+	if (saved) {
+		let insertion = saved.length;
+		const old = new Set(saved);
+		for (let index = ruleIds.length - 1; index >= 0; index--) {
+			const id = ruleIds[index];
+			if (id === undefined) continue;
+			if (old.has(id)) insertion = saved.lastIndexOf(id);
+			else saved.splice(insertion, 0, id);
+		}
+	}
 	const lastSaved = new Map(
 		saved?.map((uuid, position) => [uuid, position + 1]),
 	);
-	const physicalOrder = sequence.map(({ rule }) => {
-		const id = ruleId(rule);
-		return id === undefined ? 0 : (lastSaved.get(id) ?? 0);
-	});
+	const physicalOrder = ruleIds.map((id) =>
+		id === undefined ? 0 : (lastSaved.get(id) ?? 0),
+	);
+	const firstSaved = new Map(
+		saved?.map((uuid, index) => [uuid, index] as const).reverse(),
+	);
+	const savedChoiceOrderMatches = (
+		choices: readonly (Pending | CalculatedSort)[],
+	) =>
+		choices.every((rule, index) => {
+			const own = ruleId(rule);
+			if (own === undefined) return false;
+			const position = firstSaved.get(own);
+			if (position === undefined) return false;
+			if (index === 0) return true;
+			const previous = ruleId(choices[index - 1]);
+			return (
+				previous !== undefined &&
+				position > (firstSaved.get(previous) ?? Infinity)
+			);
+		});
 	const keepsSavedRows =
 		saved &&
 		lastSaved.size === sequence.length &&
 		physicalOrder.every(
 			(position, index) => position > (physicalOrder[index - 1] ?? 0),
-		);
+		) &&
+		savedChoiceOrderMatches(carrierRules) &&
+		savedChoiceOrderMatches(calculations);
 	for (const [index, { rule }] of sequence.entries())
 		orderOf.set(
 			rule,

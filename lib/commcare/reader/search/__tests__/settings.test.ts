@@ -202,24 +202,36 @@ describe("a search's settings", () => {
 		);
 	});
 
-	it("refuses Nova's own spelling of an owner exclusion whose list clause was removed, as a value outside the search's", async () => {
-		const reading = await readLists(
-			doc({ excludedOwnerIds: term(literal("abc")) }),
-			{
-				edit: (app) => {
-					const short = (
-						app.modules[0] as { case_details: { short: { filter?: unknown } } }
-					).case_details.short;
-					short.filter = null;
+	it.each([false, true])(
+		"keeps a normalized Search-only owner exclusion with an ordinary list filter: %s",
+		async (hasFilter) => {
+			const reading = await readLists(
+				doc({ excludedOwnerIds: term(literal("  abc   def ")) }),
+				{
+					edit: (app) => {
+						const short = (
+							app.modules[0] as {
+								case_details: { short: { filter?: unknown } };
+							}
+						).case_details.short;
+						short.filter = hasFilter ? "notes != 'none'" : null;
+					},
 				},
-			},
-		);
-		// The setting still holds the shared rule's `normalize-space` wrapper,
-		// which the search-only setting's value does not take.
-		expect(closedCodes(reading)).toEqual([
-			"case-search/blacklisted-owner-ids-expression-outside-valueexpression",
-		]);
-	});
+			);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(searchOf(reading)?.excludedOwnerIds).toBeUndefined();
+			expect(listOf(reading).searchFilters).toEqual([
+				expect.objectContaining({
+					target: { kind: "excluded-owners", placement: "search-setting" },
+					value: {
+						kind: "call",
+						fn: "normalize-space",
+						args: [term(literal("  abc   def "))],
+					},
+				}),
+			]);
+		},
+	);
 
 	it("keeps search on clear unless HQ sees the case list itself auto-select", async () => {
 		// HQ's `Module.is_auto_select` reads the short detail's `auto_select` whether or not the list
