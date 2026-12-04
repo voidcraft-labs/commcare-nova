@@ -5,6 +5,7 @@ import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	caseOperationSchema,
+	caseWriteValueField,
 	type Form,
 	type Uuid,
 } from "@/lib/domain";
@@ -453,6 +454,13 @@ export function applyFormMutation(
 							write as unknown as Record<string, unknown>,
 							semantic.patch as Record<string, unknown>,
 						);
+						if (
+							semantic.patch.value !== undefined &&
+							semantic.patch.requiresPresentAnswer === undefined &&
+							write.requiresPresentAnswer &&
+							caseWriteValueField(write.value)?.link !== false
+						)
+							delete write.requiresPresentAnswer;
 						form.caseOperations = operations;
 						return;
 					}

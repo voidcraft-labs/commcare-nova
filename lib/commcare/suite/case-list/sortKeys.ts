@@ -179,6 +179,10 @@ export function keyDirective(
 	condition?: (uuid: Uuid, entry: CaseMappingRow, field: WireExpr) => WireExpr,
 ): ResolvedSortDirective {
 	switch (key.kind) {
+		case "date-display":
+			throw new Error(
+				"A display-text fallback has no explicit CommCare sort node.",
+			);
 		case "independent-calculation":
 			throw new Error(
 				"An independent default order calculation has its own hidden field.",

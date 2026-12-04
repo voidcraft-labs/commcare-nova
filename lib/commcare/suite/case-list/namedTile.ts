@@ -31,19 +31,31 @@ export function namedTileWireSlot(
 	return slot && WIRE[slot];
 }
 
+export interface NamedTileOrderField {
+	readonly slot?: NamedTileSlot;
+	readonly column: Uuid;
+	readonly ruleColumn?: Uuid;
+	readonly rank?: number;
+	readonly hasHeading: boolean;
+	readonly hasSort: boolean;
+}
+
 /** A named template has its own field order and headers. Its sort lookup
  * uses the displayed XPath of each source column, even if a different slot
  * displays the same value first (CaseTileHelper._populate_sort_elements_in_detail). */
 export function buildNamedTileFields(
 	slots: Record<NamedTileSlot, Uuid>,
 	fields: readonly {
-		uuid?: Uuid;
+		uuid: Uuid;
 		element: Element;
 		format: string;
 		rawHeader?: string;
 		sortKey?: string;
 	}[],
-): Element[] {
+): {
+	readonly elements: Element[];
+	readonly workerFields: NamedTileOrderField[];
+} {
 	function child(node: Element | undefined, tag: string) {
 		return node?.children.find(
 			(item): item is Element => isTag(item) && item.name === tag,
@@ -61,8 +73,11 @@ export function buildNamedTileFields(
 		return child(variable, "xpath") ?? value;
 	}
 	const byUuid = new Map(fields.map((field) => [field.uuid, field]));
-	const sorted = new Map<string, { field: Element; sort: Element }>();
-	for (const { element, sortKey } of fields) {
+	const sorted = new Map<
+		string,
+		{ field: Element; sort: Element; column: Uuid }
+	>();
+	for (const { element, sortKey, uuid } of fields) {
 		const sort = child(element, "sort");
 		const key = sortKey ?? expression(element)?.attribs.function;
 		if (!sort || key === undefined) continue;
@@ -73,9 +88,14 @@ export function buildNamedTileFields(
 				(previous.attribs.order === undefined ||
 					sort.attribs.order < previous.attribs.order))
 		)
-			sorted.set(key, { field: element, sort });
+			sorted.set(key, { field: element, sort, column: uuid });
 	}
 	const result = [el("variables", {})];
+	const workerFields: NamedTileOrderField[] = [];
+	const rank = (field: Element | undefined) =>
+		field?.attribs.order === undefined
+			? undefined
+			: Number(field.attribs.order);
 	for (const slot of NAMED_TILE_SLOTS) {
 		const source = byUuid.get(slots[slot]);
 		const value = source && expression(source.element);
@@ -106,13 +126,32 @@ export function buildNamedTileFields(
 		// the sort it adds after comes last (`xml_models.py::Field.ORDER`).
 		const endpoint = child(source.element, "endpoint_action");
 		if (endpoint) children.push(endpoint.cloneNode(true));
-		const sort = sorted.get(value.attribs.function);
+		const key = source.sortKey ?? value.attribs.function;
+		const sort = sorted.get(key);
 		if (sort) {
 			children.push(sort.sort.cloneNode(true));
-			sorted.delete(value.attribs.function);
+			sorted.delete(key);
 		}
 		result.push(el("field", {}, children));
+		workerFields.push({
+			slot,
+			column: source.uuid,
+			ruleColumn: sort?.column,
+			rank: rank(sort?.sort),
+			hasHeading: !image && locale !== undefined,
+			hasSort: sort !== undefined,
+		});
 	}
-	result.push(...[...sorted.values()].map(({ field }) => field));
-	return result;
+	for (const { field, column, sort } of sorted.values()) {
+		result.push(field);
+		workerFields.push({
+			column,
+			ruleColumn: column,
+			rank: rank(sort),
+			hasSort: true,
+			hasHeading:
+				child(child(child(field, "header"), "text"), "locale") !== undefined,
+		});
+	}
+	return { elements: result, workerFields };
 }
