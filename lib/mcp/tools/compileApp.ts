@@ -239,7 +239,7 @@ export function registerCompileApp(server: McpServer, ctx: ToolContext): void {
 						].join("\n"),
 					);
 				}
-				if (download.format === "ccz" && args.installation_profile_uuid) {
+				if (download.format === "ccz") {
 					const issue =
 						installationDownloadIssue(
 							doc,

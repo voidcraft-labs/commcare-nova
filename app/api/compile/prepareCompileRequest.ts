@@ -205,14 +205,14 @@ export async function prepareCompileRequest<
 		if (!parsed.success)
 			throw new ApiError("Choose an installation profile from the app.", 400);
 		installationProfileUuid = parsed.data;
+	}
+	if (download.format === "ccz") {
 		const issue =
-			(download.format === "ccz"
-				? installationDownloadIssue(
-						docWithParent,
-						installationProfileUuid,
-						download.identity,
-					)
-				: undefined) ??
+			installationDownloadIssue(
+				docWithParent,
+				installationProfileUuid,
+				download.identity,
+			) ??
 			installationArchiveIssue(
 				docWithParent,
 				installationProfileUuid,

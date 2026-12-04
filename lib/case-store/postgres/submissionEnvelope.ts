@@ -2527,13 +2527,13 @@ async function resolveOperationProgram(
 	// update before any effect and keep its physical identity from the
 	// signed restore where the conditional or repeated Save to Case selector ran.
 	let workerRecordCaseId: string | undefined;
-	const workerUpdate = instances.find(
+	const directWorkerUpdates = instances.filter(
 		({ envelope }, index) =>
 			executing[index] && envelope.operation.target.kind === "worker-record",
 	);
-	if (workerUpdate !== undefined) {
-		const openingScoped = workerUpdateUsesOpeningCase(
-			workerUpdate.envelope.operation,
+	if (directWorkerUpdates.length > 0) {
+		const openingScoped = directWorkerUpdates.some(({ envelope }) =>
+			workerUpdateUsesOpeningCase(envelope.operation),
 		);
 		const reopenWorker = () =>
 			new CaptureSubmissionRejectedError(
@@ -3368,6 +3368,21 @@ async function resolveOperationProgram(
 			}
 		};
 		const target = resolveTargetId();
+		if (childlessClose) {
+			resolvedInstances.push({
+				...target,
+				instance,
+				index,
+				executed: false,
+				childlessBlock: true,
+				writes: [],
+				links: [],
+				viaWrites: [],
+				closes: false,
+			});
+			continue;
+		}
+
 		if (
 			target.snapshotCaseType === USERCASE_CASE_TYPE &&
 			(operation.action !== "update" ||
@@ -3383,21 +3398,6 @@ async function resolveOperationProgram(
 				slot: "target",
 				reason: "managed-worker-record",
 			});
-		}
-
-		if (childlessClose) {
-			resolvedInstances.push({
-				...target,
-				instance,
-				index,
-				executed: false,
-				childlessBlock: true,
-				writes: [],
-				links: [],
-				viaWrites: [],
-				closes: false,
-			});
-			continue;
 		}
 		if (
 			openingRows &&

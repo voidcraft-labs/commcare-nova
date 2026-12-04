@@ -259,8 +259,10 @@ on the main thread. The installed CommCare app’s Android policy denies that
 request. Nova offers Web Apps for a translation that would select such an
 icon in an installed language. Web Apps passes a direct lowercase HTTP
 address to the browser and consults the released media map for other values.
-A mixed-case scheme stays in the locale and draws the missing-image
-presentation. Switching the item back to its shared icon removes the override.
+Android’s network reference factory recognizes mixed-case schemes. A mixed-case
+scheme stays in the locale and Web Apps uses its missing-image presentation
+when the media map holds no corresponding path. Switching the item back to
+its shared icon removes the override.
 
 Case list image mappings keep the files keyed by their saved language codes.
 An ordinary mapping still shares one asset. A localized mapping projects

@@ -5062,6 +5062,46 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/basic-independent-subcase-changes-selection-on-save",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic Case Management subcase has no case selected or opened by the form",
+		"surfaceKeys": ["schema:FormActions.subcases"],
+		"valueClass": "subcases-without-primary-case",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: saving the current Case Management page makes the form require an existing case and changes the worker’s case selection and the submitted link.",
+		"subject": "child-cases",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "The pinned Basic Case Management page saves the independent form as requiring an existing case."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/subcases-reference-id-not-xml-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic child case’s saved connection cannot be an XML element name",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "subcase-index-not-xml-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare HQ uses the connection name as an XML element and cannot build the form.",
+		"subject": "child-cases",
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "Building the index in XFormCaseBlock.add_index_ref raises Invalid tag name."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

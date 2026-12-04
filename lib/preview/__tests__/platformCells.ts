@@ -314,6 +314,8 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/lookup-name@web-apps": stated(
 		"case-list-android-lookup",
 	),
+	"application-and-settings/translations-generated-navigation-icon-address@android":
+		structural("network-navigation-icon"),
 	"menus-and-case-lists/16-clickable-icon-endpoint-action-id-on-the-case-list@android":
 		structural("case-list-icon-actions"),
 
