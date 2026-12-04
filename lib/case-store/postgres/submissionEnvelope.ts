@@ -2703,7 +2703,8 @@ async function resolveOperationProgram(
 			// The repeated worker block's direct-answer write has a wire
 			// presence guard. A relevant blank still participates.
 			if (
-				(write.fromLinkedRecord ||
+				(write.requiresPresentAnswer ||
+					write.fromLinkedRecord ||
 					(write.via &&
 						program.openingReads &&
 						((instance.envelope.own && operation.action !== "create") ||
@@ -3485,7 +3486,8 @@ async function resolveOperationProgram(
 					});
 				if (
 					restored !== undefined &&
-					matchesRestoredType(restored.caseType, USERCASE_CASE_TYPE)
+					matchesRestoredType(restored.caseType, USERCASE_CASE_TYPE) &&
+					!instance.envelope.nativeEntryLinkIds?.has(linkIndex)
 				)
 					throw new SubmissionRejectedError({
 						kind: "target",

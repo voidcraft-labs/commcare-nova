@@ -2336,6 +2336,7 @@ export function CaseListScreen({
 	const locationOrder = useCaseListOrderPlan(
 		moduleUuid,
 		canonicalConfig?.tile?.namedSlots ? canonicalConfig : undefined,
+		claimsAtResult ? "search" : "case",
 	);
 	const resultsReadHere =
 		step !== "search" &&
@@ -2529,7 +2530,11 @@ export function CaseListScreen({
 			}),
 		};
 	}, [claimsAtResult, config, localizedValues]);
-	const orderPlan = useCaseListOrderPlan(moduleUuid, orderConfig);
+	const orderPlan = useCaseListOrderPlan(
+		moduleUuid,
+		orderConfig,
+		claimsAtResult ? "search" : "case",
+	);
 	/* The list's Sort by, as the platform Preview plays lists it, over the
 	 * plan in the language Preview shows. */
 	const sortOptions = useMemo(
