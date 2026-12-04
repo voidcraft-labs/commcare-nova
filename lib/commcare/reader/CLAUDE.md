@@ -1069,8 +1069,8 @@ A change that holds one removes its line.
 - **Save to Case updates of the worker's record** keep their authored positions and
   inherited visibility, at the root and inside repeats. Each live row updates the
   same restored worker in submission order. Several direct property updates can
-  write the same property. An absent relevant answer contributes no property and a
-  present blank answer can overwrite the earlier value. When HQ appends Basic Case
+  write the same property. An answer omitted by relevance contributes no property. A present blank
+  answer can overwrite the earlier value. When HQ appends Basic Case
   Management's worker update, Preview applies it after the authored blocks. Overlapping
   effects that reach the worker through another route still require alias evidence
   before the form can use that arrangement.
