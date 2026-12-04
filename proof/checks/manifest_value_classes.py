@@ -2614,8 +2614,7 @@ def translation_key_not_its_own(use, manifest):
 
 
 
-def generated_navigation_audio_without_local_reference(use, manifest):
-    """A navigation locale supplies a saved address instead of an installed file."""
+def _generated_navigation_address(use, locale_role, media_role, accepts):
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
         return None
@@ -2625,13 +2624,13 @@ def generated_navigation_audio_without_local_reference(use, manifest):
     for menu_index, menu in enumerate(document.get("modules") or []):
         if not isinstance(menu, dict):
             continue
-        navigation[f"modules.m{menu_index}.audio"] = menu
+        navigation[f"modules.m{menu_index}.{locale_role}"] = menu
         for property_name, prefix in (("case_list", "case_lists"), ("case_list_form", "case_list_form")):
             if isinstance(carrier := menu.get(property_name), dict):
-                navigation[f"{prefix}.m{menu_index}.audio"] = carrier
+                navigation[f"{prefix}.m{menu_index}.{locale_role}"] = carrier
         for form_index, form in enumerate(menu.get("forms") or []):
             if isinstance(form, dict):
-                navigation[f"forms.m{menu_index}f{form_index}.audio"] = form
+                navigation[f"forms.m{menu_index}f{form_index}.{locale_role}"] = form
     for code, translations in at.value.items():
         if code not in languages or not isinstance(translations, dict):
             continue
@@ -2639,14 +2638,30 @@ def generated_navigation_audio_without_local_reference(use, manifest):
             carrier = navigation.get(key)
             if carrier is None or not isinstance(value, str) or not value:
                 continue
-            if value.startswith("./") or "\x00" in value or value.lower().startswith("jr://"):
+            if not accepts(value):
                 continue
             if value in (document.get("multimedia_map") or {}):
                 continue
-            audio = carrier.get("media_audio")
-            if isinstance(audio, dict) and any(audio.values()) and value != audio.get(code):
+            ordinary = carrier.get(media_role)
+            if isinstance(ordinary, dict) and any(ordinary.values()) and value != ordinary.get(code):
                 return True
     return False
+
+def generated_navigation_audio_without_local_reference(use, manifest):
+    """A navigation locale supplies a saved address instead of an installed file."""
+    return _generated_navigation_address(
+        use, "audio", "media_audio",
+        lambda value: not value.startswith("./") and "\x00" not in value and not value.lower().startswith("jr://"),
+    )
+
+
+def generated_navigation_icon_address(use, manifest):
+    """Android takes network image addresses; Web Apps takes direct HTTP."""
+    return _generated_navigation_address(
+        use, "icon", "media_image",
+        lambda value: bool(re.fullmatch(r"https?://[^\s/\x00]+[^\s\x00]*", value)),
+    )
+
 
 def generated_menu_icon_without_mapping(use, manifest):
     """A real module icon locale whose local file is not mapped in the app."""
@@ -17080,6 +17095,7 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
+    "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference
     ),

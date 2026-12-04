@@ -130,3 +130,42 @@ def test_generated_navigation_icon_needs_a_file_in_the_web_apps_release(
         assert visit["image"] is None, visit
     else:
         assert visit["image"].endswith("/" + expected_name), visit
+
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_generated_navigation_icon_uses_web_apps_resource_resolution(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, scheme,
+):
+    from proof.hq import operations
+
+    editor_driver.start()
+    origin = editor_driver.ready["origin"]
+    assert origin.startswith("http://")
+    document = webapps_documents[DOCUMENT]
+    key = "modules.m0.icon"
+    _, icon_name, _ = apps.MISSING_MEDIA_UNMAPPED
+    address = None
+
+    with webapps_hq.project(document) as project:
+        def change(stored):
+            nonlocal address
+            ordinary = stored["modules"][0]["media_image"]["en"]
+            assert ordinary.endswith(f"/{icon_name}")
+            media = stored["multimedia_map"][ordinary]
+            address = f"{scheme}://{origin.removeprefix('http://')}/hq/multimedia/file/{media['media_type']}/{media['multimedia_id']}/{icon_name}"
+            app = operations.held_app(project.unit, project.app_id)
+            app.set_translations("en", {**app.translations.get("en", {}), key: address})
+            app.save()
+            stored.clear()
+            stored.update(app.to_json())
+
+        with project.released(formplayer_runner, change=change) as release:
+            assert release.doc["translations"]["en"][key] == address
+            run = Session(release, editor_driver).run([*steps.open_app("Missing media"), steps.SCREEN])
+
+    evidence("screens", run.screens)
+    assert not run.page_errors, run.page_errors
+    (menu,) = run.screens
+    (visit,) = [item for item in menu["commands"] if item["text"] == "Visits"]
+    assert visit["image"] == (address if scheme == "http" else None), visit

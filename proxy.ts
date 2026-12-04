@@ -201,7 +201,8 @@ function buildCsp(
 	 * no script HOST needs allow-listing — only `'unsafe-eval'`. */
 	const gmapsHosts =
 		"https://*.googleapis.com https://*.gstatic.com https://*.google.com";
-	const gImg = allowGoogleMaps ? ` ${gmapsHosts}` : "";
+	// Navigation images can carry a URL saved in a released CommCare locale.
+	const workerImages = allowGoogleMaps ? " http: https:" : "";
 	const gConnect = allowGoogleMaps ? ` ${gmapsHosts}` : "";
 	const gFont = allowGoogleMaps ? " https://fonts.gstatic.com" : "";
 	const gStyle = allowGoogleMaps ? " https://fonts.googleapis.com" : "";
@@ -213,7 +214,7 @@ function buildCsp(
 		"default-src 'self'",
 		`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev || allowGoogleMaps ? " 'unsafe-eval'" : ""}`,
 		`style-src 'self' 'unsafe-inline'${gStyle}`,
-		`img-src 'self' blob: data: *.googleusercontent.com${gImg}`,
+		`img-src 'self' blob: data: *.googleusercontent.com${workerImages}`,
 		`font-src 'self'${gFont}`,
 		/* Sentry Session Replay compresses its payload in a Web Worker created
 		 * from a blob: URL; without an explicit worker-src the directive falls

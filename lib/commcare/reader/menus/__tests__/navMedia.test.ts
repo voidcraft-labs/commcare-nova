@@ -1169,10 +1169,6 @@ describe("an override of a generated media key in `translations`", () => {
 			"not-an-installation-file",
 			"translations-generated-navigation-file-not-packaged",
 		],
-		[
-			"http://example.invalid/menu-icon.png",
-			"translations-generated-navigation-file-not-packaged",
-		],
 	])(
 		"refuses an unpackaged generated literal even without a resolved asset (%s)",
 		async (path, entry) => {
@@ -1237,6 +1233,95 @@ describe("an override of a generated media key in `translations`", () => {
 			);
 		},
 	);
+
+	it.each(["http", "https"])(
+		"keeps a %s icon address independently of its ordinary file",
+		async (scheme) => {
+			const address = `${scheme}://media.example.invalid/menu.png`;
+			const original = await readWithMedia(app(), (json) => {
+				json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+				json.translations = { en: { "modules.m0.icon": address } };
+			});
+			expect(findings(original)).toEqual([]);
+			if (original.kind !== "read") throw new Error("The menu did not read.");
+			const doc = original.draft.doc;
+			const uuid = doc.moduleOrder[0];
+			const menu = doc.modules[uuid];
+			const languages = effectiveAppLocalization(doc.localization);
+			expect(navigationFilesInLanguage(menu, "eng", languages)).toMatchObject({
+				iconAddress: address,
+			});
+			expect(navigationFilesInLanguage(menu, "spa", languages).icon).toBe(
+				menu.icon,
+			);
+			const assets = manifestFor(doc);
+			const emitted = expandDoc(doc, { assets });
+			const key = "modules.m0.icon";
+			expect(emitted.translations?.en?.[key]).toBe(address);
+			const ordinary = emitted.modules[0].media_image.en;
+			expect(ordinary).toMatch(/^jr:\/\/file\//);
+			const { tables } = compileCczParts(emitted, doc.appName, doc, {
+				assets,
+				runtimeTarget: {
+					server: "production",
+					domain: "media-proof",
+					appId: doc.appId,
+				},
+			});
+			expect(tables.default.get(key)).toBe(address);
+			expect(tables.en.get(key)).toBe(address);
+			expect(tables.es.get(key)).toBe(ordinary);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[{ kind: "setModuleMedia", uuid, icon: null, language: "eng" }],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			expect(verdict.nextDoc.modules[uuid].icon).toBe(menu.icon);
+			expect(
+				verdict.nextDoc.modules[uuid].mediaByLanguage?.eng?.iconAddressOverride,
+			).toBeUndefined();
+		},
+	);
+
+	it("keeps network icon keys on form commands, case list entries and registration actions", async () => {
+		const address = "http://media.example.invalid/linked.png";
+		const original = await readWithMedia(caseListApp(), (json) => {
+			const { item, register } = listBlocks(json);
+			const form = json.modules[1].forms[0] as Record<string, unknown>;
+			for (const carrier of [item, register, form])
+				carrier.media_image = { en: MENU_ICON, es: MENU_ICON };
+			json.translations = {
+				es: {
+					"forms.m1f0.icon": address,
+					"case_lists.m1.icon": address,
+					"case_list_form.m1.icon": address,
+				},
+			};
+		});
+		expect(findings(original)).toEqual([]);
+		if (original.kind !== "read") throw new Error("The app did not read.");
+		const doc = original.draft.doc;
+		const assets = manifestFor(doc);
+		const emitted = expandDoc(doc, { assets });
+		const { tables } = compileCczParts(emitted, doc.appName, doc, {
+			assets,
+			runtimeTarget: {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			},
+		});
+		for (const key of [
+			"forms.m1f0.icon",
+			"case_lists.m1.icon",
+			"case_list_form.m1.icon",
+		]) {
+			expect(emitted.translations?.es?.[key]).toBe(address);
+			expect(tables.es.get(key)).toBe(address);
+			expect(tables.en.get(key)).toMatch(/^jr:\/\/file\//);
+		}
+	});
 
 	it("can clear only a saved audio address and restore the ordinary recording", async () => {
 		const address = "HTTPS://media.example.invalid/visits.mp3";

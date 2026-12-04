@@ -73,6 +73,8 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 					<span className="text-xs text-nova-text-muted mb-1 block">Icon</span>
 					<SingleAssetSlot
 						value={lens.icon}
+						emptyReading={lens.emptyIconReading}
+						clearEmptyLabel={lens.clearIconAddressLabel}
 						reading={lens.reading("icon")}
 						removalLabel={lens.removalLabel("icon")}
 						kind="image"
