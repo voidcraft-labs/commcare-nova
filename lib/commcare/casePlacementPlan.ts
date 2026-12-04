@@ -651,7 +651,8 @@ function buildPlan(
 	const writesOwnBlock =
 		opensCase ||
 		(CASE_LOADING_FORM_TYPES.has(form.type) &&
-			actions.update_case.condition.type !== "never" &&
+			(actions.update_case.condition.type !== "never" ||
+				actions.close_case.condition.type !== "never") &&
 			!severalCasesForm(doc, form, moduleUuid));
 	if (writesOwnBlock)
 		appendedNames.push({
