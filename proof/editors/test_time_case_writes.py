@@ -62,6 +62,11 @@ def _save_in_vellum(root, _form, calculation):
         ("dateTime", "time", "2025-04-06T06:24:47.125Z", "2025-04-06", CLOCK, CLOCK),
         ("time", "string", CLOCK, CLOCK, "2025-04-06T00:24:47.125+05:30", "2025-04-05T18:54:47.125000Z"),
         ("select", "string", "2 1", "evening morning", NOTE, NOTE),
+        ("select", "time", "2 1", "evening morning", CLOCK, CLOCK),
+        ("decimal", "date", "-0.125", "-0.125", "2025-04-06", "2025-04-06"),
+        ("geopoint", "int", "1.5 -2.75 0.0 4.25", "1.5 -2.75 0.0 4.25", "-1", "-1"),
+        ("instant", "select", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z",
+         "2 1", "evening morning"),
         ("instant", "string", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z", NOTE, NOTE),
         ("instant", "int", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z", "21", "21"),
         ("instant", "dateTime", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z",
@@ -75,7 +80,9 @@ def _save_in_vellum(root, _form, calculation):
     ],
     ids=[
         "time-and-text", "day-and-text", "day-and-time", "time-and-offset-text",
-        "multiple-choices-and-text", "instant-and-text", "instant-and-whole-number", "instant-and-day", "save-to-case-day-and-text",
+        "multiple-choices-and-text", "multiple-choices-and-time", "decimal-and-day", "location-and-whole-number",
+        "instant-and-multiple-choices", "instant-and-text", "instant-and-whole-number", "instant-and-day",
+        "save-to-case-day-and-text",
         "conditional-save-number", "conditional-save-day",
         "conditional-truth-of-text-zero", "conditional-truth-of-computed-number",
         "multiple-choice-codes-form-received-datetime",
@@ -110,10 +117,13 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
         if left_kind == "select-datetime-parts":
             left += ({"2025-04-06": "The day", "00:24:47.125+05:30": "The clock"},)
         left_path = f"/data/{SIBLING if keeps_instant else left_id}"
+        right = ("note", "Arrival note", right_kind)
+        if right_kind == "select":
+            right += ({"morning": "Morning", "evening": "Evening"},)
         for index, source, settings in [
             (0, _source(("name", "Name", "string")), {"name_path": "/data/name"}),
             (1, _source(left), {} if saved_in_vellum else {"updates": {PROPERTY: left_path}}),
-            (2, _source(("note", "Arrival note", right_kind)), {"updates": {PROPERTY: "/data/note"}}),
+            (2, _source(right), {"updates": {PROPERTY: "/data/note"}}),
         ]:
             ops.upload_form_source(author, app_id, 0, index, source, f"arrival-{index}")
             if index == 1 and keeps_instant:
@@ -160,7 +170,7 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
             left_submitted = left_answer if keeps_instant and stage == "hq-source" else left_saved
             if left_kind == "select-datetime-parts":
                 left_submitted = "2025-04-06 00:24:47.125+05:30"
-            right_submitted = right_saved if right_kind == "dateTime" else right_answer
+            right_submitted = right_saved if right_kind in {"dateTime", "select"} else right_answer
             for (_, namespace), answer, server_value in zip(
                 original[1][1:], (left_submitted, right_submitted), (left_saved, right_saved), strict=True,
             ):
@@ -225,7 +235,8 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
             "id": "time-and-text-after-nova-edit",
             "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
                 "kind": "updateField", "uuid": note,
-                "targetKind": {"time": "time", "dateTime": "datetime", "int": "int"}.get(right_kind, "text"),
+                "targetKind": {"time": "time", "dateTime": "datetime", "int": "int", "date": "date",
+                               "select": "multi_select"}.get(right_kind, "text"),
                 "patch": {"label": {"parts": [{"kind": "text", "text": updated}]}},
             }]},
         }])

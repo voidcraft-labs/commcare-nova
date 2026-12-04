@@ -54,7 +54,11 @@ import {
 	translationSourceFingerprintsEqual,
 } from "./localization";
 import { caseListRegistrationReturnOf } from "./menuForms";
-import { menuScreenOf } from "./menuScreens";
+import {
+	conditionModulesOf,
+	menuScreenEntries,
+	menuScreenOf,
+} from "./menuScreens";
 import {
 	caseSelectionCardinality,
 	columnOnList,
@@ -78,7 +82,7 @@ import {
 } from "./modules";
 import { holdsLabelOnlyMedia } from "./multimedia";
 import {
-	isAndroidNetworkIconAddress,
+	isNavigationIconAddress,
 	type NavigationMedia,
 	navigationFilesInLanguage,
 } from "./navigationMedia";
@@ -422,7 +426,7 @@ export function platformFeatureUses(
 					profile,
 				);
 				return (
-					iconAddress !== undefined && isAndroidNetworkIconAddress(iconAddress)
+					iconAddress !== undefined && isNavigationIconAddress(iconAddress)
 				);
 			});
 		return (
@@ -432,6 +436,11 @@ export function platformFeatureUses(
 			)
 		);
 	};
+	const networkIcons =
+		navigationApp === undefined
+			? undefined
+			: networkIconEntries(doc, usesNetworkIcon);
+
 	for (const moduleUuid of doc.moduleOrder) {
 		const module = doc.modules[moduleUuid];
 		if (module === undefined) continue;
@@ -447,11 +456,11 @@ export function platformFeatureUses(
 			),
 		);
 		const moduleOwner = { kind: "module", moduleUuid } as const;
-		if (usesNetworkIcon(module))
+		if (networkIcons?.menus.has(moduleUuid))
 			out.push(
 				slotUse("network-navigation-icon", moduleOwner, "mediaByLanguage"),
 			);
-		if (usesNetworkIcon(module.caseListMenuItem))
+		if (networkIcons?.lists.has(moduleUuid))
 			out.push(
 				slotUse(
 					"network-navigation-icon",
@@ -492,7 +501,7 @@ export function platformFeatureUses(
 				formUuid,
 			};
 			const formUses: PlatformFeatureUse[] = [];
-			if (usesNetworkIcon(form))
+			if (networkIcons?.forms.has(formUuid))
 				formUses.push(
 					slotUse("network-navigation-icon", formOwner, "mediaByLanguage"),
 				);
@@ -756,6 +765,53 @@ function basicEntryQueriesMenu(doc: BlueprintDoc, supplying: Uuid): boolean {
 			)
 		);
 	});
+}
+
+/** A stored locale can carry a URL on a menu command that never draws a
+ * row. Use each route's displayed commands, including borrowed forms. */
+function networkIconEntries(
+	doc: BlueprintDoc,
+	usesNetworkIcon: (carrier: NavigationMedia | undefined) => boolean,
+) {
+	const menus = new Set<Uuid>();
+	const forms = new Set<Uuid>();
+	const lists = new Set<Uuid>();
+	const offered = (
+		carrier: Pick<Module, "hiddenFromMenu" | "displayCondition"> | undefined,
+	) =>
+		carrier !== undefined &&
+		carrier.hiddenFromMenu !== true &&
+		carrier.displayCondition?.kind !== "match-none";
+	const offeredFrom = (moduleUuid: Uuid) =>
+		conditionModulesOf(doc, moduleUuid).every((uuid) =>
+			offered(doc.modules[uuid]),
+		);
+	const screens = [
+		{ kind: "first-menu" } as const,
+		...doc.moduleOrder.map(
+			(moduleUuid) => ({ kind: "menu", moduleUuid }) as const,
+		),
+	];
+	for (const screen of screens)
+		for (const entry of menuScreenEntries(doc, screen)) {
+			if (!offeredFrom(entry.moduleUuid)) continue;
+			switch (entry.kind) {
+				case "menu":
+					if (usesNetworkIcon(doc.modules[entry.moduleUuid]))
+						menus.add(entry.moduleUuid);
+					break;
+				case "case-list":
+					if (usesNetworkIcon(doc.modules[entry.moduleUuid]?.caseListMenuItem))
+						lists.add(entry.moduleUuid);
+					break;
+				case "form": {
+					const form = doc.forms[entry.formUuid];
+					if (offered(form) && usesNetworkIcon(form)) forms.add(entry.formUuid);
+					break;
+				}
+			}
+		}
+	return { menus, forms, lists };
 }
 
 function moduleUses(

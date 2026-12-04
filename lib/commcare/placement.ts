@@ -1160,6 +1160,30 @@ export function planPlacements(
 	return plan;
 }
 
+/** Find the physical Basic worker update and the authored worker blocks
+ * whose property writes must precede it. Disjoint writes do not constrain
+ * how the editor lists operations. */
+export function basicWorkerWriteOrder(doc: BlueprintDoc, formUuid: Uuid) {
+	const facts = caseSlotFacts(doc, formUuid);
+	const plan = planPlacements(doc, formUuid);
+	if (plan.formKind !== "basic") return undefined;
+	const updates = facts.operations.filter(isWorkerRecordUpdate);
+	const managed = updates.find((op) => {
+		const placement = plan.placements.get(op.uuid)?.placement;
+		return placement?.kind === "basic" && placement.slot === "usercase";
+	});
+	if (managed === undefined) return undefined;
+	const properties = new Set(managed.writes?.map(({ property }) => property));
+	const authored = updates
+		.filter(
+			(op) =>
+				plan.placements.get(op.uuid)?.placement.kind === "save-to-case" &&
+				op.writes?.some(({ property }) => properties.has(property)),
+		)
+		.map(({ uuid }) => uuid);
+	return { managed: managed.uuid, authored };
+}
+
 /** The authored fixed Text and the later Basic answer address the same
  * worker property, in the order HQ builds both blocks. */
 export function basicWorkerTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {

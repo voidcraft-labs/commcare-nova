@@ -1248,15 +1248,12 @@ describe("an override of a generated media key in `translations`", () => {
 			expect(findings(original)).toEqual([]);
 			if (original.kind !== "read") throw new Error("The menu did not read.");
 			const doc = original.draft.doc;
-			const nativeNetwork = scheme === "http" || scheme === "https";
-			expect(contentRunsOn(doc)).toEqual(
-				nativeNetwork ? ["web-apps"] : ["web-apps", "android"],
-			);
+			expect(contentRunsOn(doc)).toEqual(["web-apps"]);
 			expect(
 				original.draft.declaration.choices.some(
 					({ runsOnlyOn }) => runsOnlyOn !== "web-apps",
 				),
-			).toBe(!nativeNetwork);
+			).toBe(false);
 			const uuid = doc.moduleOrder[0];
 			const menu = doc.modules[uuid];
 			const languages = effectiveAppLocalization(doc.localization);
@@ -1295,6 +1292,28 @@ describe("an override of a generated media key in `translations`", () => {
 			).toBeUndefined();
 		},
 	);
+
+	it("retains addresses on a module without a tile and a permanently hidden form", async () => {
+		const address = "https://media.example.invalid/clinic.png";
+		const result = await readWithMedia(app(), (json) => {
+			const module = json.modules[0];
+			module.put_in_root = true;
+			module.media_image = { en: MENU_ICON, es: MENU_ICON };
+			const form = module.forms[0];
+			form.form_filter = "false()";
+			form.media_image = { en: MENU_ICON, es: MENU_ICON };
+			json.translations = {
+				en: { "modules.m0.icon": address, "forms.m0f0.icon": address },
+			};
+		});
+		if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+		const module = result.draft.doc.modules[result.draft.doc.moduleOrder[0]];
+		const form =
+			result.draft.doc.forms[result.draft.doc.formOrder[module.uuid][0]];
+		expect(module.mediaByLanguage?.eng?.iconAddressOverride).toBe(address);
+		expect(form.mediaByLanguage?.eng?.iconAddressOverride).toBe(address);
+		expect(contentRunsOn(result.draft.doc)).toEqual(["web-apps", "android"]);
+	});
 
 	it("keeps network icon keys on form commands, case list entries and registration actions", async () => {
 		const address = "http://media.example.invalid/linked.png";
