@@ -71,7 +71,7 @@ SELECTED_CASES = "nova_selected_cases"
 PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
 
 
-def _opened(web, title, *, menu=MENU):
+def _opened(web, title, *, menu=MENU, choose=None):
     """The form ``title`` of the menu, opened with the first ``CHOSEN`` samples its list offers chosen together, as
     the Web Apps client asks for each screen: the form's screen, the samples chosen, and every sample offered."""
     wanted = [menu, title]
@@ -88,6 +88,8 @@ def _opened(web, title, *, menu=MENU):
             return response, chosen, offered
         if kind == "commands":
             names = [command["displayText"] for command in response.get("commands") or []]
+            if wanted == [menu, title] and menu not in names and title in names:
+                wanted.pop(0)  # a single visible menu can be skipped
             assert wanted and wanted[0] in names, f"Formplayer offers {names} where {title!r} needs {wanted}."
             selections = [*selections, str(names.index(wanted.pop(0)))]
             response = web.navigate(selections)
@@ -96,7 +98,8 @@ def _opened(web, title, *, menu=MENU):
             assert response.get("multiSelect"), f"The list before {title!r} does not select several cases."
             offered = [entity["id"] for entity in response.get("entities") or []]
             assert len(offered) > CHOSEN, f"The list before {title!r} offers {offered}, too few to leave one out."
-            chosen = offered[:CHOSEN]
+            chosen = offered[:CHOSEN] if choose is None else list(choose)
+            assert set(chosen) <= set(offered), (chosen, offered)
             selections = [*selections, USE_SELECTED_VALUES]
             response = web.navigate(selections, selected_values=chosen)
         else:

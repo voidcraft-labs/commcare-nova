@@ -518,7 +518,11 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 		!withoutNativeTextGuard &&
 		(operation.action === "create" ||
 			renameNeedsGuard ||
-			(operation.action === "update" && operation.owner !== undefined) ||
+			(operation.action === "update" &&
+				operation.owner !== undefined &&
+				(operation.placement?.kind !== "save-to-case" ||
+					operation.placement.updateOwner === undefined ||
+					operation.placement.updateOwner.guarded === true)) ||
 			(operation.writes ?? []).some(
 				(write) =>
 					writesFixedTextColumn(write) && write.nativeScalar === undefined,

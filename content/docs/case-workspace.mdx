@@ -476,7 +476,8 @@ to its file, saved to every selected case when the submitted form provides a
 file. Preview leaves that link empty, so trying the form there leaves every
 selected case's link unchanged. Explicit
 case changes run for every selected case too, and any failure leaves every case
-unchanged.
+unchanged. A case change can use `selected-case-row-id()` in a condition
+to decide which of the selected cases receive a name, owner or other update.
 
 A formula in that form can read the whole selection: for example,
 `count(instance('selected_cases')/results/value)` shows how many cases the

@@ -480,9 +480,22 @@ it("keeps literal punctuation and backslashes distinct from executable reference
 	}
 });
 
+it("round-trips the current selected case ID and native row-presence guards", () => {
+	for (const source of [
+		"selected-case-row-id() = 'sample-1'",
+		"string('owner') != '' and selected-case-row-id() = 'sample-1'",
+		"not(node-is-blank(#form/name))",
+	]) {
+		const parsed = parseQueryPredicate(source, scope);
+		expect(parseQueryPredicate(printer.predicate(parsed), scope)).toEqual(
+			parsed,
+		);
+	}
+});
+
 it("identifies unsupported record functions without mistaking their arguments for literals", () => {
 	for (const [source, name, parse] of [
-		["concat(string(2), ' attendees')", "string", parseQueryValue],
+		["concat(upper-case('hi'), ' Ada')", "upper-case", parseQueryValue],
 		["contains('Ada', 'A')", "contains", parseQueryPredicate],
 	] as const) {
 		try {

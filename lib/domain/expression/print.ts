@@ -452,6 +452,9 @@ function printWith(
 			case "session-context":
 				emit(`instance('commcaresession')/session/context/${term.field}`);
 				break;
+			case "selected-case-row-id":
+				emit("selected-case-row-id()");
+				break;
 			case "session-datum": {
 				const source = ctx.namedEntrySupply?.(term.datum);
 				if (source !== undefined) {

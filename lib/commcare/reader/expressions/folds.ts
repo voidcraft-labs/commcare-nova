@@ -73,6 +73,7 @@ export type FoldId =
 	| "own-case-read"
 	| "worker-record-read"
 	| "operation-id"
+	| "selected-case-row-id"
 	| "acting-user"
 	| "unowned"
 	| "owner-at-level"
@@ -110,6 +111,7 @@ export type FoldId =
 export interface OperationPlaceReads {
 	readonly operationIds: ReadonlyMap<string, Uuid>;
 	readonly fields: ReadonlyMap<string, Uuid>;
+	readonly selectedCaseRowId?: string;
 }
 
 export interface FoldEnv {
@@ -1204,6 +1206,24 @@ export function contextPathText(
 	return `/${names.join("/")}`;
 }
 
+const selectedCaseRowId: Fold = {
+	id: "selected-case-row-id",
+	ruleSets: ["record"],
+	propose(node, context, api, env) {
+		if (
+			!isCaseOperationSlot(context) ||
+			env.place?.selectedCaseRowId === undefined
+		)
+			return undefined;
+		return env.place.selectedCaseRowId === formSyntaxKey(core(node))
+			? api.remember(
+					{ kind: "term", term: { kind: "selected-case-row-id" } },
+					node,
+				)
+			: undefined;
+	},
+};
+
 const operationId: Fold = {
 	id: "operation-id",
 	ruleSets: ["record"],
@@ -2035,6 +2055,43 @@ const isBlank: Fold = {
 	id: "is-blank",
 	ruleSets: ["form", "record"],
 	propose(node, context, api) {
+		const presentAndFilled = binary(node, "and");
+		const present = presentCount(presentAndFilled?.left);
+		const filled = binary(presentAndFilled?.right, "!=");
+		const filledValue = call(filled?.left, "string", 1)?.args[0];
+		if (
+			present !== undefined &&
+			same(present, filledValue) &&
+			stringValue(filled?.right) === ""
+		)
+			return api.remember(
+				{
+					kind: "not",
+					clause: {
+						kind: "is-blank",
+						left: api.bind(present, context),
+						spelling: "present-and-not-empty",
+					},
+				},
+				node,
+			);
+		const direct = binary(node, "=") ?? binary(node, "!=");
+		const string = call(direct?.left, "string", 1);
+		if (
+			direct !== undefined &&
+			string !== undefined &&
+			stringValue(direct.right) === ""
+		) {
+			const blank: Expression = {
+				kind: "is-blank",
+				left: api.bind(string.args[0] as FormSyntax, context),
+				spelling: "string-equals-empty",
+			};
+			return api.remember(
+				direct.op === "=" ? blank : { kind: "not", clause: blank },
+				node,
+			);
+		}
 		const test = binary(node, "=");
 		const length = call(test?.left, "string-length", 1);
 		const text = call(length?.args[0], "string", 1);
@@ -3263,6 +3320,7 @@ export const EXPRESSION_FOLDS: readonly Fold[] = [
 	ownCaseRead,
 	workerRecordRead,
 	operationId,
+	selectedCaseRowId,
 	actingUser,
 	unowned,
 	ownerAtLevel,

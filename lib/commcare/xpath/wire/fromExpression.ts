@@ -128,6 +128,8 @@ export interface WireTermBindings {
 	>;
 	readonly formCaseProperty?: (caseType: string, property: string) => WireExpr;
 	readonly operationIds?: ReadonlyMap<Uuid, WireExpr>;
+	/** The generated iteration row's ID, at the expression's own XForm node. */
+	readonly selectedCaseRowId?: WireExpr;
 	readonly rootCaseIdWireExpr?: WireExpr;
 	readonly caseProperty?: (
 		property: PropertyRef,
@@ -602,6 +604,11 @@ function term(input: Term, ctx: Context): WireExpr {
 			return w.context([w.attr("case_type")]);
 		case "case-index":
 			return w.context([w.step("index"), w.step(input.identifier)]);
+		case "selected-case-row-id": {
+			if (bindings.selectedCaseRowId === undefined)
+				throw new Error("The form change has no selected case iteration.");
+			return bindings.selectedCaseRowId;
+		}
 		case "session-datum":
 			return datumPath(input.datum, ctx);
 		case "location-level": {
@@ -1537,8 +1544,16 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 			return w.and(...expr.clauses.map(pred));
 		case "or":
 			return w.or(...expr.clauses.map(pred));
-		case "not":
-			return w.not(pred(expr.clause));
+		case "not": {
+			const blank = expr.clause;
+			if (blank.kind !== "is-blank" || blank.spelling === undefined)
+				return w.not(pred(blank));
+			const value = val(blank.left);
+			const filled = w.ne(w.call("string", [value]), w.str(""));
+			return blank.spelling === "present-and-not-empty"
+				? w.and(w.gt(w.call("count", [value]), w.num(0)), filled)
+				: filled;
+		}
 		case "eq":
 		case "neq":
 		case "lt":
@@ -1555,11 +1570,20 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				ctx,
 			);
 		}
-		case "is-blank":
-			return w.eq(
-				w.call("string-length", [w.call("string", [val(expr.left)])]),
-				w.num(0),
-			);
+		case "is-blank": {
+			const leaf = val(expr.left);
+			const value = w.call("string", [leaf]);
+			if (expr.spelling === "present-and-not-empty")
+				return w.not(
+					w.and(
+						w.gt(w.call("count", [leaf]), w.num(0)),
+						w.ne(value, w.str("")),
+					),
+				);
+			return expr.spelling === "string-equals-empty"
+				? w.eq(value, w.str(""))
+				: w.eq(w.call("string-length", [value]), w.num(0));
+		}
 		case "in": {
 			const left = comparisonSide(expr.left, ctx);
 			return w.or(

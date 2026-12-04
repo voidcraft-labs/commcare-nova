@@ -3105,6 +3105,9 @@ function validateOnDeviceExpression(
 				datumId: (ref) => operationDatumId(ctx)(ref),
 				formFields: identityBindings(typeContext.form?.fields.keys() ?? []),
 				operationIds: identityBindings(typeContext.profile.operationIds),
+				...(typeContext.profile.selectedCaseRowType !== undefined && {
+					selectedCaseRowId: w.current([w.attr("id")]),
+				}),
 				lookup: {
 					naming: inertLookupWireNaming(),
 					instanceScope: "xform",

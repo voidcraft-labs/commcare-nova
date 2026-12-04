@@ -1208,6 +1208,7 @@ function termRefsCaseType(term: Term, caseType: string): boolean {
 		case "search-result-field":
 		case "case-row-type":
 		case "repeat-row":
+		case "selected-case-row-id":
 		case "location-level":
 		case "worker-group-field":
 		case "location-field":

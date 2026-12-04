@@ -636,6 +636,7 @@ function checkRuntimeNode(
 		case "field":
 		case "form-node":
 		case "repeat-row":
+		case "selected-case-row-id":
 		case "form-case":
 		case "restored-links":
 		case "choice-row-node":

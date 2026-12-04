@@ -37,6 +37,8 @@ export interface SlotProfile {
 	readonly formAnswers: boolean;
 	readonly searchInputs: readonly SearchInputDecl[];
 	readonly operationIds: ReadonlySet<Uuid>;
+	/** The type of the case selected for this iteration of a several-case change. */
+	readonly selectedCaseRowType?: string;
 	readonly ownerValues: boolean;
 	readonly patternMatching: boolean;
 	/** `here()` has a handler only where a case list or detail installs one
@@ -69,6 +71,7 @@ export function slotProfile(
 			| "formAnswers"
 			| "searchInputs"
 			| "operationIds"
+			| "selectedCaseRowType"
 			| "ownerValues"
 			| "patternMatching"
 			| "here"

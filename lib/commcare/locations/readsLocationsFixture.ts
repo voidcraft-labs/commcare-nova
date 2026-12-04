@@ -100,8 +100,9 @@ function formReadsLocations(
 		}),
 		organizationLevels: doc.organizationLevels ?? {},
 		lookup: { naming, instanceScope: "xform" },
-		// A case operation's reads of an earlier operation's case id name
-		// a node of this form, never an instance.
+		// Case operation IDs name nodes of this form. Their bind-relative
+		// coordinates never contribute an external fixture dependency.
+		selectedCaseRowId: w.current([w.attr("id")]),
 		operationIds: new Map(
 			(form.caseOperations ?? []).map((operation) => [
 				operation.uuid,

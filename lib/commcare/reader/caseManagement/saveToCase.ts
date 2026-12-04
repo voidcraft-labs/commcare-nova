@@ -903,6 +903,11 @@ export interface ProposedBlock {
 	readonly directTargetTypes?: readonly string[];
 	readonly noImplicitUpdate?: true;
 	readonly rawRename?: true;
+	readonly updateOwner?: {
+		readonly position: number;
+		readonly raw?: true;
+		readonly guarded?: true;
+	};
 	readonly noRenameGuard?: true;
 	readonly renameIndex?: number;
 	readonly noRetypeKeyGuard?: true;
@@ -2208,6 +2213,7 @@ function readBlock(
 	// The update rows.
 	let rename: ProposedBlock["rename"];
 	let renameIndex: number | undefined;
+	let updateOwner: ProposedBlock["updateOwner"];
 	let renameCondition: ProposedBlock["renameCondition"];
 	let retype: string | undefined;
 	let retypeIndex: number | undefined;
@@ -2230,7 +2236,6 @@ function readBlock(
 	let sharedHolds = sharedShape;
 	const sharedRows = new Map<string, SharedRow>();
 	const presences: string[] = [];
-	let ownerLed = false;
 	if (update !== undefined) {
 		const rows = children(update);
 		for (const [index, row] of rows.entries()) {
@@ -2360,21 +2365,25 @@ function readBlock(
 					continue;
 				}
 				if (bind.attribs.relevant !== undefined) {
-					if (sharedShape) ownerLed = true;
-					else {
-						if (targetsWorkerRecord(target))
-							return {
-								ok: false,
-								claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-								at: { element: bind, attribute: "relevant" },
-							};
-						ownerCondition = {
-							text: bind.attribs.relevant,
-							site: { element: bind, attribute: "relevant" },
+					if (targetsWorkerRecord(target))
+						return {
+							ok: false,
+							claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
+							at: { element: bind, attribute: "relevant" },
 						};
-					}
+					ownerCondition = {
+						text: bind.attribs.relevant,
+						site: { element: bind, attribute: "relevant" },
+					};
 				}
-				owner = readOwner(untrimmed(text).text, root, {
+				const value = untrimmed(text);
+				const guarded = laterOwnerGuardIsHeld(xform, block, relevant);
+				updateOwner = {
+					position: index,
+					...(!value.trimmed && { raw: true }),
+					...(guarded && { guarded: true }),
+				};
+				owner = readOwner(value.text, root, {
 					element: bind,
 					attribute: "calculate",
 				});
@@ -2667,16 +2676,6 @@ function readBlock(
 						),
 					);
 	} else sharedHolds = false;
-	if (ownerLed && !sharedHolds) {
-		const ownerBind = bindAt("case/update/owner_id");
-		return {
-			ok: false,
-			claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-			...(ownerBind !== undefined && {
-				at: { element: ownerBind, attribute: "relevant" },
-			}),
-		};
-	}
 
 	return {
 		ok: true,
@@ -2701,6 +2700,7 @@ function readBlock(
 			...(owner !== undefined && { owner }),
 			...(rename !== undefined && { rename }),
 			...(renameIndex !== undefined && { renameIndex }),
+			...(updateOwner !== undefined && { updateOwner }),
 			...(renameCondition !== undefined && { renameCondition }),
 			...(retype !== undefined && { retype }),
 			...(retypeExpression !== undefined && { retypeExpression }),
@@ -3183,7 +3183,13 @@ function sharedOwn(
 	read: NonNullable<BlockRead["proposal"]>,
 	rows: ReadonlyMap<string, SharedRow>,
 ): NonNullable<BlockRead["proposal"]> {
-	const { condition: _group, renameCondition: _namePresence, ...block } = read;
+	const {
+		condition: _group,
+		renameCondition: _namePresence,
+		ownerCondition: _ownerPresence,
+		updateOwner: _ownerPlacement,
+		...block
+	} = read;
 	const writes = read.writes.map((row): ProposedRow => {
 		const one = rows.get(row.property);
 		const sibling = one?.sibling;
@@ -3969,27 +3975,6 @@ export function readSaveToCaseBlocks(
 		ownGuardsPrinted(firstBlock)
 			? firstBlock
 			: undefined;
-	// Any other block whose owner row carries a condition is that entry.
-	for (const one of [...proposed]) {
-		const { read } = one;
-		const ownerBind = bindsUnder(xform, read.block.path).get(
-			"case/update/owner_id",
-		);
-		if (
-			read !== sharedCandidate?.read &&
-			read.shared !== undefined &&
-			ownerBind?.attribs.relevant !== undefined
-		) {
-			reading.failed.push({
-				block: read.block,
-				place: read.place,
-				claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-				at: { element: ownerBind, attribute: "relevant" },
-			});
-			proposed.splice(proposed.indexOf(one), 1);
-		}
-	}
-
 	// The ids the blocks carry win over the ids Case Management's operations
 	// take, which no source names: those are named past them.
 	const questionIds = new Set(xform.childrenOf(null).map((field) => field.id));
@@ -5131,6 +5116,10 @@ function operationOf(
 		...(one.action !== "own" &&
 			one.noRenameGuard && { noRenameGuard: true as const }),
 		...(one.renameIndex !== undefined && { renameIndex: one.renameIndex }),
+		...(one.action === "update" &&
+			one.updateOwner !== undefined && {
+				updateOwner: one.updateOwner,
+			}),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
 		}),

@@ -607,8 +607,10 @@ applies to the complete set. Case operations that run per selected case
 (`forms.ts::caseOperationRunsPerSelectedCase`: a session-targeted update or
 close, and a create linked to the loaded case, which makes one case under
 each) also carry the multiplicity: the selected case is the current operation
-iteration, and `session` inside it names that case;
-authored repeats remain the outer axis, and the selected-case order is the
+iteration, and `session` inside it names that case.
+`selected-case-row-id()` reads the generated row’s ID in that case change,
+including its owner, name and field conditions. The same expression in an
+operation that runs once per form has no selected row. Authored repeats remain the outer axis, and the selected-case order is the
 inner axis. App-level effects still run once. A read of one selected case
 (`#case/`) is operation-local and invalid in shared form logic or after-submit
 conditions. A batch form's field logic may read the whole selection as a set

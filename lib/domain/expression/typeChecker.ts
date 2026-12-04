@@ -4323,6 +4323,17 @@ function inferTerm(
 						"A record relationship needs a record row in scope.",
 						"case",
 					);
+		case "selected-case-row-id": {
+			if (!("profile" in ctx)) return nodes("text", "string");
+			const type = ctx.profile.selectedCaseRowType;
+			return type === undefined
+				? fail(
+						"row-scope",
+						"This ID is available while updating each selected case.",
+						"selected-case-row-id",
+					)
+				: nodes("text", "string", "one", type);
+		}
 		case "session-datum": {
 			if (!("profile" in ctx)) return undefined;
 			const datum = term.datum;
