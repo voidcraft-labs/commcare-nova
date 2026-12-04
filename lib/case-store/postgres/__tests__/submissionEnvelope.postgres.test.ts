@@ -6121,6 +6121,96 @@ describe("the form's own case", () => {
 		);
 	});
 
+	it("uses a later native Open Case ID for an earlier formula and repeated index", async () => {
+		const store = makeStore();
+		const entry = "advanced-root-after-repeat";
+		const datum = "new-child-case:patient";
+		const patientId = entryDatumCaseId(APP_ID, entry, datum);
+		await seedPatient(store, SESSION_CASE_ID, "Existing patient", {});
+		const rootOpen = envOp(
+			operation({
+				uuid: OP_C,
+				id: "open_patient",
+				action: "create",
+				target: { kind: "new" },
+				name: term(literal("New patient")),
+				placement: { kind: "advanced", tag: "open_patient" },
+			}),
+		);
+		const repeated = envOp(
+			operation({
+				uuid: OP_B,
+				id: "open_visit",
+				action: "create",
+				caseType: "visit",
+				target: { kind: "new" },
+				name: term(formField(MEDS_FIELD)),
+				forEach: { repeat: REPEAT_UUID },
+				placement: { kind: "advanced", tag: "open_visit" },
+				links: [
+					{
+						identifier: "parent",
+						targetType: "patient",
+						target: { kind: "op", opUuid: OP_C },
+						relationship: "child",
+					},
+				],
+			}),
+		);
+		const copy = envOp(
+			operation({
+				writes: [{ property: "copy", value: idOf(OP_C) }],
+			}),
+		);
+		const program = rootProgram([copy, repeated, rootOpen]);
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...program,
+				entryCaseKeys: new Map([[OP_C, datum]]),
+				scopes: [
+					...program.scopes,
+					{
+						repeat: REPEAT_UUID,
+						iterations: [
+							{ formFields: new Map([[MEDS_FIELD, "Visit A"]]) },
+							{ formFields: new Map([[MEDS_FIELD, "Visit B"]]) },
+						],
+					},
+				],
+			},
+			submissionReceipt: {
+				entryKey: entry,
+				formUuid: FORM_UUID,
+				expectedAppMutationSeq: 0,
+				blueprintDigest: "0".repeat(64),
+				requestDigest: entry,
+			},
+		});
+		expect(result.operations.map(({ caseId }) => caseId)).toEqual([
+			SESSION_CASE_ID,
+			expect.any(String),
+			expect.any(String),
+			patientId,
+		]);
+		const { rows } = await dbHandle.pool.query(
+			`SELECT c.case_name, i.ancestor_id FROM cases c
+			 JOIN case_indices i USING (case_id)
+			 WHERE c.app_id=$1 AND c.case_type='visit' AND i.identifier='parent' ORDER BY c.case_name`,
+			[APP_ID],
+		);
+		expect(rows).toEqual([
+			{ case_name: "Visit A", ancestor_id: patientId },
+			{ case_name: "Visit B", ancestor_id: patientId },
+		]);
+		const { rows: copies } = await dbHandle.pool.query(
+			"SELECT properties->>'copy' AS copy FROM cases WHERE app_id=$1 AND case_id=$2",
+			[APP_ID, SESSION_CASE_ID],
+		);
+		expect(copies).toEqual([{ copy: patientId }]);
+	});
+
 	it("closes the case a registration creates when its close condition holds", async () => {
 		const store = makeStore();
 		await submit(store, {
