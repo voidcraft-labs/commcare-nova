@@ -86,7 +86,7 @@ export const configureCaseListInputSchema = z
 			.nullable()
 			.optional()
 			.describe(
-				"Other record types workers can choose on this menu. Each needs a menu in this app. Clear with null.",
+				"Other record types workers can choose on this menu. Choose defined types. A list can keep types without menus when none of its additional types has a menu. Inspect existing choices before replacing them. Clear with null.",
 			),
 		columns: z
 			.array(columnInputSchema)

@@ -26,14 +26,18 @@
 import AdmZip from "adm-zip";
 import * as fc from "fast-check";
 import { expect, it, vi } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
+import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { BlueprintDoc } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { advancedDocArbitrary } from "./advancedDocArbitrary";
+import { caseOperationFixture } from "./caseOperationFixture";
 import { assertGenerated, manifestFor } from "./compilerEvidence";
 import { emissionFixtures } from "./emissionFixtures";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
@@ -184,4 +188,87 @@ it("emits the same HQ body and .ccz bytes for every admitted emission fixture wi
 	}
 	expect(census.saveToCase).toBeGreaterThan(5);
 	expect(census.ownClose).toBeGreaterThan(0);
+});
+
+it("keeps the condition supplying the selected case type when publish holds a generated link", () => {
+	const doc = caseOperationFixture("retype");
+	const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+	const create = testUuid("after-retype-link-create");
+	form.caseOperations?.push({
+		uuid: create,
+		id: "linked_after_promotion",
+		action: "create",
+		target: { kind: "new" },
+		caseType: "patient",
+		name: term(literal("New record")),
+		links: [
+			{
+				identifier: "promoted_case",
+				targetType: "visit",
+				target: { kind: "session" },
+				relationship: "child",
+			},
+		],
+	});
+	const held = holding(doc);
+	expect(
+		held.forms[form.uuid].caseOperations?.find((op) => op.uuid === create)
+			?.placement,
+	).toMatchObject({ kind: "save-to-case" });
+	const before = emit(doc);
+	const after = emit(held);
+	expect(before.hq).toContain("nova_condition_linked_after_promotion");
+	expect(after.hq).toBe(before.hq);
+	expect(after.ccz.equals(before.ccz)).toBe(true);
+});
+
+it("keeps a root retype condition on a repeated change when a different repeat retypes its own case", () => {
+	const doc = caseOperationFixture("retype");
+	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+	const operations = doc.forms[formUuid].caseOperations ?? [];
+	const promote = operations.find(({ id }) => id === "promote");
+	const rename = operations.find(({ id }) => id === "rename_promoted");
+	if (promote?.action !== "update" || rename?.action !== "update")
+		throw new Error("Missing the selected case changes");
+	const notes = testUuid("notes-repeat");
+	const other = testUuid("other-repeat");
+	for (const [uuid, id] of [
+		[notes, "notes"],
+		[other, "other"],
+	] as const) {
+		doc.fields[uuid] = {
+			uuid,
+			id,
+			kind: "repeat",
+			repeat_mode: "user_controlled",
+		};
+		doc.fieldOrder[formUuid].push(uuid);
+		doc.fieldOrder[uuid] = [];
+	}
+	rebuildFieldParent(doc);
+	const fresh = testUuid("other-new-case");
+	const order = analyzeCaseOperationTargetOrder(doc, formUuid, [
+		promote,
+		{ ...rename, forEach: { repeat: notes }, rename: term(literal("A note")) },
+		{
+			uuid: fresh,
+			id: "new_other",
+			action: "create",
+			caseType: "patient",
+			target: { kind: "new" },
+			name: term(literal("Another record")),
+			forEach: { repeat: other },
+		},
+		{
+			uuid: testUuid("other-retype"),
+			id: "retype_other",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "op", opUuid: fresh },
+			retype: "visit",
+			forEach: { repeat: other },
+		},
+	]);
+	expect(order.violations).toEqual([]);
+	expect(order.guards.get(rename.uuid)).toEqual(new Set([promote.uuid]));
 });

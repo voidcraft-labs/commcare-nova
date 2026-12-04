@@ -254,6 +254,10 @@ export function completedSearchRequest(
 		...(unsentPrompts.length > 0 && { unsentPrompts }),
 		...(evaluated.order.length && { order: evaluated.order }),
 		additionalRequestTypes: [...additionalRequestTypes],
+		...(!search?.projectSearch &&
+			search?.resultRecordTypes === "primary-only" && {
+				offersPrimaryTypeOnly: true as const,
+			}),
 		// HQ unwraps exactly one value. Two values remain a truthy list,
 		// including two empty strings.
 		includeRelatedHierarchy:

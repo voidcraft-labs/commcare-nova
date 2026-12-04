@@ -4152,6 +4152,16 @@ export function menuRecordTypes(
 	];
 }
 
+/** HQ's Settings save posts the selected options it can display. With
+ * no selected option it omits the input and leaves the stored list alone. */
+export function firstAdditionalRecordTypeLostOnEditorSave(
+	types: readonly string[],
+	menuTypes: ReadonlySet<string | undefined>,
+): string | undefined {
+	if (!types.some((type) => menuTypes.has(type))) return undefined;
+	return types.find((type) => !menuTypes.has(type));
+}
+
 /** Primary hits sent by search, including those a form can read even when the
  * menu offers no choice of that type. */
 export function requestedRecordTypes(
@@ -5245,6 +5255,8 @@ export type SearchScreenTitle = z.infer<typeof searchScreenTitleSchema>;
 
 export const ordinaryCaseSearchConfigSchema = z
 	.strictObject({
+		/** Search may request all list types while offering only the primary type. */
+		resultRecordTypes: z.literal("primary-only").optional(),
 		/** Uses the search supplied by this connected project space. The extra
 		 * inputs are named values, evaluated when the worker submits the search. */
 		projectSearch: z
@@ -5372,6 +5384,7 @@ export function caseSearchConfigHasAuthoredSettings(
 	if (isOwnerOnlyCaseSearchConfig(config)) return true;
 	return (
 		config.excludedOwnerIds !== undefined ||
+		config.resultRecordTypes !== undefined ||
 		config.requestOrder !== undefined ||
 		config.relatedRecordIdProperty !== undefined ||
 		config.relatedRecords !== undefined ||
@@ -5474,6 +5487,7 @@ export function caseSearchConfigAfterFinalInputRemoval(
 	// menu keeps opening as the author chose.
 	const hasSearchActionSetting =
 		action.requestOrder !== undefined ||
+		action.resultRecordTypes !== undefined ||
 		action.searchButtonDisplayCondition !== undefined ||
 		action.workflow !== undefined ||
 		action.formsReadSearch !== undefined ||

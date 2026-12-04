@@ -394,6 +394,7 @@ function caseSearchConfigPatchSchemaFor(
 				after: configSchema.shape.projectSearch.unwrap().nullable(),
 			}),
 			relatedRecords: configSchema.shape.relatedRecords.nullable(),
+			resultRecordTypes: configSchema.shape.resultRecordTypes.nullable(),
 			relatedRecordIdProperty:
 				configSchema.shape.relatedRecordIdProperty.nullable(),
 			excludedOwnerIds: configSchema.shape.excludedOwnerIds.nullable(),

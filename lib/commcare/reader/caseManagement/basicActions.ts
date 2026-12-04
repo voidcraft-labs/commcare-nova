@@ -488,10 +488,6 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/subcases-relationship-extension`,
 		"schema:OpenSubCaseAction.relationship",
 	),
-	subcaseInactiveRelationship: take(
-		`${F}/subcases-condition-never`,
-		"schema:OpenSubCaseAction.relationship",
-	),
 	subcaseReference: take(
 		`${F}/subcases-reference-id-null-parent`,
 		"schema:OpenSubCaseAction.reference_id",
@@ -3070,20 +3066,9 @@ function readSubcases(
 			ok = false;
 		} else
 			consume(S.take("case_type", BASIC_CLAIMS.subcaseType, (value) => value));
-		const extension = S.peek("relationship") === "extension";
-		if (extension) {
-			if (inactive)
-				consume(
-					S.take(
-						"relationship",
-						BASIC_CLAIMS.subcaseInactiveRelationship,
-						(value) => value,
-					),
-				);
-			else {
-				S.refuse("relationship", BASIC_CLAIMS.subcaseExtension);
-				ok = false;
-			}
+		if (S.peek("relationship") === "extension") {
+			S.refuse("relationship", BASIC_CLAIMS.subcaseExtension);
+			ok = false;
 		}
 		const reference = S.peek("reference_id");
 		if (
@@ -3309,12 +3294,10 @@ function readSubcases(
 					? subcase.repeat_context
 					: "",
 			) ?? 0) > 1;
-		const inactiveExtension =
-			inactive && extension ? { inactiveExtension: true as const } : {};
 		const placement: CasePlacement =
 			repeat === undefined || shared
-				? { kind: "basic", slot: "subcase", index, ...inactiveExtension }
-				: { kind: "basic", slot: "subcase-row", ...inactiveExtension };
+				? { kind: "basic", slot: "subcase", index }
+				: { kind: "basic", slot: "subcase-row" };
 		const place: CaseOperationPlaceKey =
 			placement.kind === "basic" && placement.slot === "subcase-row"
 				? ["basic", "subcase-row", fieldIds(repeat as DraftField)]

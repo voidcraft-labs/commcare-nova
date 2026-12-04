@@ -811,6 +811,10 @@ function rebaseCaseOperationEdit(
 		}
 		if (
 			currentLink.target?.kind !== "expression" &&
+			!(
+				currentLink.target?.kind === "session" &&
+				prior.target?.kind === "session"
+			) &&
 			(currentLink.target?.kind !== "op" ||
 				!deepEqual(prior.target, currentLink.target))
 		)

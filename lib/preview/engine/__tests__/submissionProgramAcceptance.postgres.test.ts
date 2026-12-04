@@ -4893,12 +4893,48 @@ describe("engine → builder → executor acceptance", () => {
 			const localId = canonicalFirst ? receivedId : offsetId;
 			const utcId = canonicalFirst ? offsetId : "2013-03-09T03:30:09.007Z";
 			const visitId = "visit-with-datetime-index";
+			const laterVisitId = "visit-with-restored-datetime-index";
+			const laterVisit = testUuid(laterVisitId);
+			const heldLinkId = "visit-with-unsynced-datetime-index";
+			const heldLink = testUuid(heldLinkId);
+			const enteredId = "2013-03-08T22:30:09.007-05:00";
 			const visit = testUuid("visit-with-datetime-index");
 			const mark = testUuid("update-local-datetime-id");
 			const touchUnseen = testUuid("update-not-yet-synced-datetime-id");
 			const createReceived = testUuid("create-local-normalized-datetime-id");
 			const { doc, formUuid } = acceptanceDoc(({ note }) => {
 				const register = eq(formField(note), literal("register"));
+				const visitFor = (
+					uuid: Uuid,
+					id: string,
+					caseId: string,
+					answer: string,
+				): CaseOperation => ({
+					uuid,
+					id,
+					action: "create",
+					caseType: "patient",
+					placement: { kind: "save-to-case", path: ["nova_operations", id] },
+					condition: eq(formField(note), literal(answer)),
+					target: { kind: "new", expr: term(literal(caseId)) },
+					name: term(literal("Another visit")),
+					links: [
+						{
+							identifier: "parent",
+							relationship: "child",
+							targetType: utcType,
+							target: { kind: "expression", expr: term(formField(note)) },
+							keepTargetId: true,
+						},
+						{
+							identifier: "origin",
+							relationship: "child",
+							targetType: utcType,
+							target: { kind: "session" },
+							keepTargetId: true,
+						},
+					],
+				});
 				return [
 					{
 						uuid: OP_ROOT,
@@ -4937,6 +4973,13 @@ describe("engine → builder → executor acceptance", () => {
 							},
 						],
 					},
+					visitFor(
+						laterVisit,
+						"link_to_restored_clock",
+						laterVisitId,
+						enteredId,
+					),
+					visitFor(heldLink, "link_to_held_clock", heldLinkId, utcId),
 					{
 						uuid: mark,
 						id: "mark_local",
@@ -5056,6 +5099,8 @@ describe("engine → builder → executor acceptance", () => {
 						[OP_ROOT]: localId,
 						[OP_REPEAT]: utcId,
 						[visit]: visitId,
+						[laterVisit]: laterVisitId,
+						[heldLink]: heldLinkId,
 						[createReceived]: receivedId,
 					},
 					datums: {},
@@ -5105,6 +5150,13 @@ describe("engine → builder → executor acceptance", () => {
 					throw new Error("Expected the device patch scoped to this run");
 				return patch;
 			};
+			await expect(apply(enteredId, initial)).rejects.toMatchObject({
+				rejection: {
+					kind: "target",
+					slot: "link:parent",
+					reason: "not-found-or-out-of-scope",
+				},
+			});
 			const registered = await apply("register", initial);
 			const read = (snapshot: typeof initial, id: string) =>
 				snapshot.rows.find((row) => row.case_id === id);
@@ -5295,6 +5347,65 @@ describe("engine → builder → executor acceptance", () => {
 				op_status: "followed",
 				visit_note: "third spelling",
 			});
+			// A new opening has the server spelling and has never submitted the local aliases.
+			const restored = await fresh();
+			expect(read(restored, receivedId)).toBeDefined();
+			expect(read(restored, enteredId)).toBeUndefined();
+			const freshLink = await apply(enteredId, restored);
+			expect(read(freshLink, laterVisitId)?.parent_case_id).toBe(enteredId);
+			expect(freshLink.indices).toContainEqual(
+				expect.objectContaining({
+					case_id: laterVisitId,
+					ancestor_id: enteredId,
+					identifier: "parent",
+				}),
+			);
+			expect(freshLink.indices).toContainEqual(
+				expect.objectContaining({
+					case_id: laterVisitId,
+					ancestor_id: SESSION_CASE,
+					identifier: "origin",
+					target_case_type: utcType,
+				}),
+			);
+			const syncedLink = await fresh();
+			expect(read(syncedLink, laterVisitId)?.parent_case_id).toBe(receivedId);
+			expect(syncedLink.indices).toContainEqual(
+				expect.objectContaining({
+					case_id: laterVisitId,
+					ancestor_id: receivedId,
+					identifier: "parent",
+				}),
+			);
+
+			if (!canonicalFirst && utcType === "recorded") {
+				const db = dbHandle.db as Kysely<Database>;
+				await db
+					.updateTable("cases")
+					.set({ owner_id: "another-worker" })
+					.where("app_id", "=", APP_ID)
+					.where("project_id", "=", PROJECT)
+					.where("case_id", "in", [receivedId, visitId, laterVisitId])
+					.execute();
+
+				const current = await fresh();
+				expect(read(current, receivedId)).toBeUndefined();
+				const workerOpening = overlayCaseDatabasePatch(current, registered);
+				expect(read(workerOpening, utcId)?.deviceReceivedCaseId).toBe(
+					receivedId,
+				);
+				const heldResult = await apply(utcId, workerOpening, submittedIds);
+				expect(read(heldResult, heldLinkId)?.parent_case_id).toBe(utcId);
+				const edges = await db
+					.selectFrom("case_indices")
+					.select(["case_id", "ancestor_id"])
+					.where("case_id", "=", heldLinkId)
+					.where("identifier", "=", "parent")
+					.execute();
+				expect(edges).toEqual([
+					{ case_id: heldLinkId, ancestor_id: receivedId },
+				]);
+			}
 		},
 	);
 

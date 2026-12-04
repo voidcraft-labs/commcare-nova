@@ -9,6 +9,7 @@ import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
 import { LOCATION_NOT_IN_SEARCH_MESSAGE } from "@/lib/domain/expression/typeChecker";
 import {
+	firstAdditionalRecordTypeLostOnEditorSave,
 	isOrdinaryCaseSearchConfig,
 	parentPathSearchRequestKey,
 	projectSpaceMatchingFits,
@@ -165,13 +166,27 @@ export function nativeSearchFilters(
 	const offered = new Set(
 		Object.values(doc.modules).map((menu) => menu.caseType),
 	);
-	for (const type of mod.caseListConfig?.additionalCaseTypes ?? []) {
-		if (type === mod.caseType || !offered.has(type))
+	const additional = mod.caseListConfig?.additionalCaseTypes ?? [];
+	const unretained = firstAdditionalRecordTypeLostOnEditorSave(
+		additional,
+		offered,
+	);
+	if (unretained !== undefined)
+		errors.push(
+			validationError(
+				"CASE_SEARCH_FILTER_INVALID",
+				"module",
+				`Saving this menu's settings in CommCare HQ drops “${unretained}” when another additional type has a menu. Give each additional type its own menu or remove the type from this list.`,
+				{ moduleUuid, moduleName: mod.name },
+			),
+		);
+	for (const type of additional) {
+		if (type === mod.caseType || !types.some(({ name }) => name === type))
 			errors.push(
 				validationError(
 					"CASE_SEARCH_FILTER_INVALID",
 					"module",
-					"Choose another record type with a menu in this app.",
+					"Choose another record type defined in this app.",
 					{ moduleUuid, moduleName: mod.name },
 				),
 			);

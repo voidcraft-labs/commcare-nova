@@ -27,6 +27,7 @@ type CaseSearchConfigPatch = NonNullable<
 const SETTINGS = [
 	"relatedRecordIdProperty",
 	"relatedRecords",
+	"resultRecordTypes",
 	"excludedOwnerIds",
 	"searchScreenTitle",
 	"searchScreenSubtitle",

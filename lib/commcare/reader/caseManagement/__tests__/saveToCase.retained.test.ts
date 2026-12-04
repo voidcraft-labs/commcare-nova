@@ -78,9 +78,46 @@ async function blocksAndFindings(
 }
 
 describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", () => {
-	it("keeps older extension blocks and the inactive entries that allocate their case IDs", async () => {
+	it("finds the inactive Basic extension metadata HQ cannot keep when its case editor saves", async () => {
+		const { blocks, outcome } = await blocksAndFindings(
+			"targeted-migration-extension-children",
+		);
+		expect(blocks).toHaveLength(2);
+		expect(outcome.kind).toBe("account");
+		if (outcome.kind !== "account")
+			throw new Error("Expected a source finding.");
+		expect(outcome.findings).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "forms-and-case-writes/subcases-relationship-extension",
+				}),
+			]),
+		);
+	});
+
+	it("keeps an authored extension and the inactive Basic child that allocates its case ID", async () => {
 		const { blocks, outside, outcome } = await blocksAndFindings(
 			"targeted-migration-extension-children",
+			(body) => {
+				const modules = body.modules as readonly {
+					forms: readonly {
+						actions: {
+							subcases?: {
+								relationship?: string;
+								condition: { type: string };
+							}[];
+						};
+					}[];
+				}[];
+				for (const menu of modules)
+					for (const form of menu.forms)
+						for (const child of form.actions.subcases ?? [])
+							if (
+								child.condition.type === "never" &&
+								child.relationship === "extension"
+							)
+								child.relationship = "child";
+			},
 		);
 		expect(blocks).toHaveLength(2);
 		expect(outside).toEqual([]);
@@ -102,7 +139,6 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 						kind: "basic",
 						slot: "subcase",
 						index: 0,
-						inactiveExtension: true,
 					},
 				}),
 				expect.objectContaining({
