@@ -318,9 +318,10 @@ async function readOpening(
 						requirement.cardinality === "multiple" &&
 						requirement.moduleUuid === selectionSource &&
 						(linked ||
-							(endpoint?.target.kind === "form" &&
+							(endpoint &&
 								endpoint.target.moduleUuid === args.module &&
-								endpoint.target.formUuid === args.form) ||
+								(endpoint.target.kind !== "form" ||
+									endpoint.target.formUuid === args.form)) ||
 							requirement.destinationConsumers?.includes(args.module) ||
 							requirement.firstMenuConsumers?.includes(args.module)),
 				);

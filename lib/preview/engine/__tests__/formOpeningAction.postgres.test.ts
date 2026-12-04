@@ -8086,12 +8086,24 @@ it.each([false, true])(
 		if (launch.kind !== "ready" || !launch.launch.formTarget?.recordSelection)
 			throw new Error(JSON.stringify(launch));
 		expect(launch.launch.run).toBe(run);
-		expect(launch.claimCaseIds).toEqual(["visit-3", "visit-1", "visit-2"]);
+		expect(launch.claimCaseIds).toEqual(["visit-3"]);
+		expect(
+			(
+				await pool.query(
+					`SELECT ancestor_id FROM case_indices
+				WHERE app_id=$1 AND depth=1 AND identifier='host' AND relationship='extension'`,
+					[app],
+				)
+			).rows,
+		).toEqual([{ ancestor_id: "visit-3" }]);
 		const recordSelection = launch.launch.formTarget.recordSelection;
+		await h.seedProjectMember(member.id, project, "viewer");
 		const retry = await launchEntryPointAction(launchRequest);
 		expect(
 			retry.kind === "ready" && retry.launch.formTarget?.recordSelection,
 		).toEqual(recordSelection);
+		expect(retry.kind === "ready" && retry.claimCaseIds).toEqual([]);
+		await h.seedProjectMember(member.id, project, "editor");
 		const request = {
 			app,
 			form,
@@ -8198,5 +8210,146 @@ it.each([false, true])(
 			{ case_id: "visit-3", status: "closed" },
 			{ case_id: "visit-4", status: "open" },
 		]);
+	},
+);
+
+it.each(["form", "module"] as const)(
+	"opens the supplied child collection behind a scalar parent from a %s link",
+	async (destination) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic parent collection proof");
+		const app = "parent-and-child-argument-collections";
+		const parent = testUuid("several-supplied-parents");
+		const child = testUuid("several-supplied-children");
+		const endpoint = testUuid("parent-and-child-argument-endpoint");
+		const formSettings = {
+			type: "followup" as const,
+			postSubmit: "app_home" as const,
+			fields: [{ kind: "hidden" as const, id: "done", calculate: "'yes'" }],
+		};
+		const doc = buildDoc(
+			{
+				appId: app,
+				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+				caseTypes: [
+					{ name: "household", properties: [] },
+					{ name: "visit", parent_type: "household", properties: [] },
+				],
+				modules: [
+					{
+						uuid: parent,
+						name: "Households",
+						caseType: "household",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+						},
+						forms: [{ ...formSettings, name: "Review households" }],
+					},
+					{
+						uuid: child,
+						name: "Visits",
+						caseType: "visit",
+						parentCaseModuleUuid: parent,
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: { kind: "multiple", maximum: 2 },
+						},
+						forms: [{ ...formSettings, name: "Review visits" }],
+					},
+				],
+			},
+			(candidate) => {
+				const [form] = candidate.formOrder[child];
+				const holder =
+					destination === "form"
+						? candidate.forms[form]
+						: candidate.modules[child];
+				holder.entryPoint = { uuid: endpoint, id: "review_visits" };
+			},
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		await h.seedProjectMember(member.id, project, "editor");
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt") VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			"INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties) SELECT $1,$2,id,type,id,'open',$3,now(),'{}' FROM (VALUES ('house-1','household'),('house-2','household'),('visit-1','visit')) AS rows(id,type)",
+			[app, project, member.id],
+		);
+		await pool.query(
+			"INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth) VALUES ('visit-1','house-1','household','parent','child',1)",
+		);
+		const device = webAppsDevice();
+		const run = testUuid("parent-and-child-argument-run");
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "view",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || context.baseSeq === undefined)
+			throw new Error("Expected an authorized Preview session");
+		const common = {
+			appId: app,
+			entryPointUuid: endpoint,
+			expectedSeq: context.baseSeq,
+			device,
+		};
+		const childIds = ["visit-1", "visit-1", "visit-1"];
+		const args = { ...common, moduleUuid: child, run };
+		const initial = await updateEndpointCaseArgumentsAction({
+			...args,
+			edit: { kind: "begin" },
+		});
+		if (initial.kind !== "argument-selection") throw new Error(initial.message);
+		const { id, editRevision } = initial.selection;
+		const appended = await updateEndpointCaseArgumentsAction({
+			...args,
+			edit: { kind: "append", id, editRevision, caseIds: childIds },
+		});
+		if (appended.kind !== "argument-selection")
+			throw new Error(appended.message);
+		const launch = await launchEntryPointAction({
+			...common,
+			argumentRun: run,
+			selections: [
+				{ moduleUuid: parent, caseIds: ["house-1"] },
+				{
+					moduleUuid: child,
+					argumentDraft: { id, editRevision: appended.selection.editRevision },
+				},
+			],
+		});
+		if (launch.kind !== "ready") throw new Error(launch.message);
+		expect(launch.claimCaseIds).toEqual([]);
+		const recordSelection =
+			launch.launch.menuSelections[child]?.recordSelection;
+		if (!recordSelection)
+			throw new Error("Expected the supplied child collection to be sealed");
+		const [form] = doc.formOrder[child];
+		const opened = await readFormOpeningAction(
+			{
+				app,
+				form,
+				module: child,
+				run,
+				entry: testUuid("parent-and-child-arguments-opening"),
+				blueprintDigest: await blueprintRevisionDigest(doc),
+				recordSelection,
+				parentChoices: { [parent]: ["house-1"] },
+			},
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		expect(opened.projection.primaryCaseIds).toEqual(childIds);
+		expect(opened.projection.parentChoices).toEqual({ [parent]: ["house-1"] });
+		expect(opened.projection.selectedCases).toMatchObject({
+			selected_cases: childIds,
+		});
 	},
 );

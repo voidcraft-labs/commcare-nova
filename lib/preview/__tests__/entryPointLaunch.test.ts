@@ -95,7 +95,7 @@ it("keeps the exact ordered case argument even above the ordinary list limit", (
 	expect(
 		result.launch.formTarget?.cases?.map((choice) => choice.caseId),
 	).toEqual(caseIds);
-	expect(result.claimCaseIds).toEqual(["b", "a"]);
+	expect(result.claimCaseIds).toEqual([]);
 });
 
 it.each([

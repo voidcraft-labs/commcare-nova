@@ -65,7 +65,7 @@ const endpointArgumentEdit = z.strictObject({
 			kind: z.literal("append"),
 			id: uuidSchema,
 			editRevision: uuidSchema,
-			caseIds: z.array(z.string().min(1).max(255)).min(1).max(100),
+			caseIds: z.array(z.string().min(1)).min(1).max(100),
 		}),
 		z.strictObject({
 			kind: z.literal("remove"),
@@ -454,6 +454,7 @@ export async function launchEntryPointAction(input: {
 				appId: args.appId,
 				caseIds: result.claimCaseIds.filter((caseId) => !staged.has(caseId)),
 				endpointArguments: postedArguments,
+				entryPointRestoreScope: context.restoreScope,
 				...(postedArguments.length > 0 && {
 					expectedAppMutationSeq: args.expectedSeq,
 				}),
