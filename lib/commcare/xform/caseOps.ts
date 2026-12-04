@@ -1409,7 +1409,8 @@ export function buildCaseOperations(
 			updateChildren.push(el("owner_id", {}));
 		}
 		for (const write of writes) updateChildren.push(el(write.property, {}));
-		if (keepLaterOwnerTextAfterWrites) updateChildren.push(el("owner_id", {}));
+		if (keepLaterOwnerTextAfterWrites && nativeOwner === undefined)
+			updateChildren.push(el("owner_id", {}));
 		placeUpdateFacets(
 			updateChildren,
 			rename === undefined ? undefined : el("case_name", {}),

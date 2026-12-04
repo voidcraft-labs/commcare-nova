@@ -656,6 +656,19 @@ export const caseOperationLinkSchema = z.strictObject({
 });
 export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;
 
+/** A direct index saves the ID and type label independently. */
+export function linksCaseIdWithoutTypeAssertion(
+	operation: CaseOperation,
+	link: CaseOperationLink,
+): boolean {
+	return (
+		link.keepTargetId === true ||
+		link.target?.kind === "op" ||
+		(operation.placement?.kind === "save-to-case" &&
+			link.target?.kind === "session")
+	);
+}
+
 /**
  * One declared case effect of a form submission.
  *
