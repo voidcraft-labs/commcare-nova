@@ -110,6 +110,8 @@ export interface SearchResultRow {
 export interface SearchResultsSnapshot {
 	readonly rows: readonly SearchResultRow[];
 	readonly totalMatches: number;
+	/** Formplayer loaded the XML into case storage; older receipts hold the raw XML shape. */
+	readonly indexed?: true;
 }
 
 export type LoadSearchResultsSnapshotResult =
@@ -968,12 +970,14 @@ function hqDateText(value: string | null): string {
 function searchResultPropertyText(
 	value: JsonValue,
 	dataType: CasePropertyDataType | undefined,
-): XPathValue {
+): string {
 	if (dataType === "datetime" && typeof value === "string") {
 		const text = hqDatetimeText(value);
 		if (text !== "") return text;
 	}
-	return restoredCasePropertyText(value, dataType);
+	return normalizeCaseScalarTextValue(
+		restoredCasePropertyText(value, dataType),
+	);
 }
 
 /**
@@ -985,7 +989,10 @@ function searchResultPropertyText(
  * `opened_on`, as text, not a device date), each stored property, and
  * `index` (present only when the case has indices, its children sorted by
  * identifier, `@relationship` written only for an extension). The primary hits come first. Supporting rows carry their actual status
- * and the related-case marker HQ supplies.
+ * and the related-case marker HQ supplies. When the profile enables
+ * indexing, Formplayer's CaseSearchHelper loads those results into Core's
+ * case storage, which preserves the instance's Results path but exposes
+ * case attributes, relation kinds and device dates on the result rows.
  *
  * The suite declares the instance `template="case"`, so Core checks its
  * paths against the casedb spec ({@link caseTemplate}), not its data: every
@@ -998,6 +1005,7 @@ export function searchResultsXPathInstance(
 	rows: readonly SearchResultRow[],
 	catalog: readonly CaseType[],
 	instanceId: string = INLINE_SEARCH_RESULTS_INSTANCE,
+	indexed?: true,
 ): XPathInstance {
 	const propertyTypes = new Map(
 		catalog.map((caseType) => [
@@ -1019,40 +1027,88 @@ export function searchResultsXPathInstance(
 			const indices = [...row.indices].sort((a, b) =>
 				a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0,
 			);
+			const externalId =
+				row.external_id == null
+					? ""
+					: normalizeCaseScalarTextValue(row.external_id);
+			const sourceOwner = row.owner_id ?? "";
+			const owner =
+				indexed && Object.hasOwn(row.properties, "userid")
+					? normalizeCaseScalarTextValue(
+							restoredCasePropertyText(
+								row.properties.userid,
+								types?.get("userid"),
+							),
+						)
+					: sourceOwner;
+			const metadata = (name: "category" | "state", legacy: string) => {
+				const value = row.properties[name] ?? row.properties[legacy];
+				return value == null
+					? {}
+					: { [name]: searchResultPropertyText(value, types?.get(name)) };
+			};
 			return {
 				name: "case",
 				childTemplates: ["*"],
 				attributes: {
 					case_id: row.case_id,
 					case_type: row.case_type,
-					owner_id: row.owner_id ?? "",
+					owner_id: owner,
 					status: row.status ?? "open",
+					...(indexed && {
+						...(externalId !== "" && { external_id: externalId }),
+						...metadata("category", "patient_type"),
+						...metadata("state", "current_status"),
+					}),
 				},
 				attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 				templateChildren: [CASE_INDEX_TEMPLATE, CASE_ATTACHMENT_TEMPLATE],
 				children: [
-					{ name: "case_name", value: row.case_name ?? "" },
-					...(row.modified_on === null
+					{
+						name: "case_name",
+						value: normalizeCaseScalarTextValue(row.case_name ?? ""),
+					},
+					...(row.modified_on === null && !indexed
 						? []
 						: [
 								{
 									name: "last_modified",
-									value: hqDatetimeText(row.modified_on),
+									value: indexed
+										? (deviceCaseDate(row.modified_on) ?? "")
+										: hqDatetimeText(row.modified_on),
 								},
 							]),
 					...(row.external_id === null || row.external_id === ""
 						? []
-						: [{ name: "external_id", value: row.external_id }]),
-					...(row.opened_on === null
+						: [
+								{
+									name: "external_id",
+									value: externalId,
+								},
+							]),
+					...(row.opened_on === null && !indexed
 						? []
-						: [{ name: "date_opened", value: hqDateText(row.opened_on) }]),
+						: [
+								{
+									name: "date_opened",
+									value: indexed
+										? (deviceCaseDate(row.opened_on) ?? "")
+										: hqDateText(row.opened_on),
+								},
+							]),
+					...(indexed && !Object.hasOwn(row.properties, "userid")
+						? [{ name: "userid", value: owner }]
+						: []),
 					...Object.entries(row.properties).map(
 						([name, value]): ElementSpec => ({
 							name,
-							value: searchResultPropertyText(value, types?.get(name)),
+							value:
+								indexed && name === "case-id"
+									? row.case_id
+									: searchResultPropertyText(value, types?.get(name)),
 						}),
 					),
-					...(indices.length === 0
+					...(indices.length === 0 && !indexed
 						? []
 						: [
 								{
@@ -1062,13 +1118,14 @@ export function searchResultsXPathInstance(
 										value: normalizeCaseScalarTextValue(index.ancestor_id),
 										attributes: {
 											case_type: index.target_case_type,
-											...(index.relationship === "extension"
-												? { relationship: "extension" }
+											...(indexed || index.relationship === "extension"
+												? { relationship: index.relationship }
 												: {}),
 										},
 									})),
 								},
 							]),
+					...(indexed ? [CASE_ATTACHMENT_TEMPLATE] : []),
 				],
 			};
 		}),
@@ -1252,6 +1309,7 @@ export function secondaryXPathInstances(args: {
 							args.searchResults.rows,
 							args.caseTypes ?? [],
 							ownResults,
+							args.searchResults.indexed,
 						),
 					] as const,
 				]),
@@ -1270,6 +1328,7 @@ export function secondaryXPathInstances(args: {
 						search.results.rows,
 						args.caseTypes ?? [],
 						result,
+						search.results.indexed,
 					),
 				]);
 			return instances;

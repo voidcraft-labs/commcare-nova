@@ -461,11 +461,11 @@ def cases_in_id_order():
 # What HQ holds for a session -------------------------------------------------------------------
 
 
-def worker_username(domain: str) -> str:
+def worker_username(domain: str, username: str = casedata.USERNAME) -> str:
     """The lane's worker's full username, as HQ names a mobile worker of ``domain``."""
     from corehq.apps.users.util import format_username
 
-    return format_username(casedata.USERNAME, domain)
+    return format_username(username, domain)
 
 
 def default_roles(unit):
@@ -502,7 +502,7 @@ def create_worker(unit, database):
     with setup_clock:
         worker = CommCareUser.create(
             unit.domain,
-            worker_username(unit.domain),
+            worker_username(unit.domain, database.username),
             PASSWORD,
             created_by=None,
             created_via=None,

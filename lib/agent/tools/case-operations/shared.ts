@@ -169,7 +169,7 @@ const expressionTargetInputSchema = z.strictObject({
 const workerRecordTargetInputSchema = z
 	.strictObject({ kind: z.literal("worker-record") })
 	.describe(
-		"The submitting worker's commcare-user record. An owner change can run on its own condition while other saves still run. Use a root condition or run once for each entry in one ordinary repeating section. A repeat condition is checked per entry. The last matching entry's update takes effect. This target takes no links, rename or retype.",
+		"The submitting worker's commcare-user record. A case name or owner change can run on its own condition while other saves still run. The worker's account and this record's ID stay the same. Use a root condition or run once for each entry in one ordinary repeating section. A repeat condition is checked per entry. The last matching entry's update takes effect. This target takes no links or retype.",
 	);
 
 const existingTargetInputSchema = z.discriminatedUnion("kind", [

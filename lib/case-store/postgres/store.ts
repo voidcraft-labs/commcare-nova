@@ -1413,7 +1413,11 @@ export class PostgresCaseStore implements CaseStore {
 		args: QueryArgs,
 		grouping?: Pick<
 			GroupedQueryArgs,
-			"indexIdentifier" | "indexGroupKey" | "indexTest" | "indexPredicates"
+			| "indexIdentifier"
+			| "indexGroupKey"
+			| "indexTest"
+			| "indexPredicates"
+			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage> {
@@ -2574,10 +2578,16 @@ export class PostgresCaseStore implements CaseStore {
 			args.indexIdentifier,
 			args.indexPredicates,
 			args.indexTest,
+			args.unindexedSearchResults,
 		);
+		const readsAttribute =
+			args.unindexedSearchResults && args.indexGroupKey === "relationship";
+		const present = readsAttribute
+			? sql`where grouping_index.relationship <> 'child'`
+			: sql``;
 		const selectedKeys = sql<
 			string[]
-		>`array(select ${indexGroupKey} from (${connections}) as grouping_index limit 2)`;
+		>`array(select ${indexGroupKey} from (${connections}) as grouping_index ${present} limit 2)`;
 		const keyArray = sql.ref(GROUP_CONNECTIONS_ALIAS);
 		const groupKey = sql<string>`coalesce(${keyArray}[1], '')`;
 		const ambiguous = sql<boolean>`cardinality(${keyArray}) > 1`;

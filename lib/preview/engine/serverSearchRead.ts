@@ -277,6 +277,11 @@ export async function serverRecordsRead(
 					caseType,
 					reading: searchedReading(searched),
 					tileGrouping: rules.tileGrouping,
+					searchResultStorage:
+						rules.indexesCaseSearch &&
+						world.doc.appSettings.searchResultMode === undefined
+							? "indexed"
+							: "xml",
 					caseIds: registeredCaseId
 						? request.listsNoRow === true
 							? []

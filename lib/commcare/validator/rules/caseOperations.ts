@@ -2500,6 +2500,14 @@ function workerRecordFindings(
 			else if (!canCoexist)
 				errors.push(workerRecordTwiceFinding(ctx, operation, first));
 		}
+		const index =
+			operation.placement?.kind === "advanced"
+				? chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target)
+				: undefined;
+		const selectsWorker =
+			index !== undefined &&
+			formCaseSelections(ctx.doc, ctx.formUuid)[index]?.source.kind ===
+				"worker-record";
 		for (const [facet, words] of WORKER_RECORD_FACETS) {
 			// Only a direct worker-record target can carry its own condition.
 			if (facet === "condition" && directWorkerRecordUpdate(operation))
@@ -2507,7 +2515,7 @@ function workerRecordFindings(
 			// The native facets can change the same row without changing its worker ID.
 			if (
 				(facet === "owner" || facet === "rename") &&
-				isWorkerRecordUpdate(operation)
+				(isWorkerRecordUpdate(operation) || selectsWorker)
 			)
 				continue;
 			if (

@@ -704,10 +704,14 @@ function parse(text: string | undefined): FormSyntax | undefined {
 	return read.ok ? read.node : undefined;
 }
 
+function ungroup(node: FormSyntax | undefined): FormSyntax | undefined {
+	while (node?.kind === "group") node = node.value;
+	return node;
+}
+
 /** A tree of one string literal, read as its value. */
 function literalOf(text: string | undefined): string | undefined {
-	let node = parse(text);
-	while (node?.kind === "group") node = node.value;
+	const node = ungroup(parse(text));
 	return node?.kind === "string" ? node.value : undefined;
 }
 
@@ -3259,14 +3263,15 @@ function readGuardTargetPath(
 	)
 		return undefined;
 	const bind = bindsUnder(xform, guard.path).get("case/@case_id");
-	const calculate = parse(bind?.attribs.calculate);
+	const calculate = ungroup(parse(bind?.attribs.calculate));
 	if (
 		calculate?.kind !== "call" ||
 		calculate.name !== "if" ||
 		calculate.args.length !== 3
 	)
 		return undefined;
-	const [, id, onFailure] = calculate.args;
+	const [, id, fallback] = calculate.args;
+	const onFailure = ungroup(fallback);
 	if (
 		id === undefined ||
 		onFailure?.kind !== "string" ||

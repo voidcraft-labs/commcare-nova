@@ -922,6 +922,13 @@ async function prepareRunningCaseRead(
 			appId: args.appId,
 			caseType: args.caseType,
 			tileGrouping: rules.tileGrouping,
+			...(environment && {
+				searchResultStorage:
+					rules.indexesCaseSearch &&
+					environment.doc.appSettings.searchResultMode === undefined
+						? "indexed"
+						: "xml",
+			}),
 			caseIds: args.caseIds,
 			caseTypeSchemas,
 			caseListConfig: args.caseListConfig,
@@ -1454,7 +1461,11 @@ export async function loadCasesAction(
 			(formulaResult && prepared.read.reading === SEARCH_READING)
 		)
 			retain.keepInstance = (instance) => {
-				const snapshot = searchResultsSnapshotFromInstance(instance);
+				const snapshot = searchResultsSnapshotFromInstance(
+					instance,
+					false,
+					prepared.read.searchResultStorage === "indexed" ? true : undefined,
+				);
 				if (formulaResult) lookupSearchResults = snapshot;
 				return scope && keepSearchInstance
 					? keepSearchResult(scope, prepared.context, snapshot)

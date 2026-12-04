@@ -420,6 +420,25 @@ choices, recover forward to a reader that supports it. A return to the
 matching checkpoint requires drained writes and restores the app and its
 history together.
 
+### Search result mode on an adopted app
+
+The completion scan reads the latest retained HQ source for each live
+adoption. It checks the source digest and the menu identities in the
+deployment ledger. A baseline that offers Search and never requested
+indexing supplies an unindexed mode to the converted Blueprint. A request
+for indexing in an old source records what HQ stored. Import and Review
+also obtain the current project flag from HQ to determine the active mode.
+
+Rehearse `scripts/scan-hq-round-trip-completion.ts` and
+`scripts/migrate-hq-round-trip-completion.ts` on a restored checkpoint with
+the exact released reader and candidate converter. Inspect any conflicting
+active adoption before cutover. The converter checks those retained sources
+again inside the fenced transaction and updates the Blueprint settings.
+After approval, keep the release's matching
+database checkpoint and reader until Preview and Review verify an adopted
+Search on each result mode. If a reader rollback would discard an accepted
+mode, recover forward or restore its matching checkpoint with writes drained.
+
 ### Submitted case property values
 
 The cutover changes stored case property declarations for active, retired and linked record types. A submitted empty update leaf now remains present. A skipped leaf preserves the previous value. A fresh Time answer stores the same bare clock that HQ indexes. The migration marks existing `Z`-suffixed values declared as Time so Preview keeps the wall clock those workers were shown. The original text remains available for recovery. Preexisting explicitly zoned Time values also carry provenance for rollback. Values with an explicit UTC offset convert to the worker’s time zone when loaded into a Time question. A signed opening or receipt already held by a running device uses the stored declaration in that snapshot to recover the old clock interpretation. Earlier rows with a missing property cannot establish whether a worker once submitted an empty leaf.
