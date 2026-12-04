@@ -159,6 +159,12 @@ def republish_linked_form(authoring, base, app_id, menu, form, question, journey
     [
         pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-parent"),
+        pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-declared-parent"),
+        pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "parent",
+                     "status_note", "/data/status_note", "One visit", id="basic-declared-parent"),
+        pytest.param(BASIC, "write-through-an-unfixed-parent", 0, 1, "household", "parent",
+                     "members", "/data/members", "7", id="basic-close-linked-parent"),
         pytest.param(BASE, "first-load-writes-through-worker-index", 1, 0, "household", "user",
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-user"),
         pytest.param(BASIC, "write-through-an-unfixed-parent", 0, 1, "household", "parent",
@@ -201,6 +207,8 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     variant = next(one for one in registry.load_variants() if one.id == f"{base.id}/{variant_name}")
     assert variant.change["op"] == "set-json"
     origin = MEMBER if origin_type == "member" else HOUSEHOLD
+    journey = request.node.callspec.id
+    close_selected = journey == "basic-close-linked-parent"
 
     def seed(target_type, linked_id):
         # The route is an ordered walk through actual restored rows. A
@@ -218,10 +226,11 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                 intermediates.append(_case(final_id, _create(final_type, "Waypoint")
                                            + (f"<index>{edge}</index>" if edge else "")))
         if origin == MEMBER:
+            parent = "" if hops[0] == "parent" else f'<parent case_type="household">{HOUSEHOLD}</parent>'
+            member_indices = f"<index>{parent}{edge}</index>" if parent or edge else ""
             blocks = [
                 _case(HOUSEHOLD, _create("household", "Selected household")),
-                _case(MEMBER, _create("member", "Selected member")
-                      + f'<index><parent case_type="household">{HOUSEHOLD}</parent>{edge}</index>'),
+                _case(MEMBER, _create("member", "Selected member") + member_indices),
             ]
         else:
             blocks = [
@@ -238,6 +247,10 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         app_id = base.build(authoring)
         for position in base.vellum:
             ops.builder_save(authoring, app_id, *position)
+        if journey == "advanced-declared-parent":
+            registry.named_change("first_load_writes_through_declared_parent")(authoring, app_id)
+        if close_selected:
+            ops.set_json(authoring, app_id, f"/modules/{menu}/forms/{form_index}/actions/close_case/condition/type", "always")
         pointer = variant.change["pointer"]
         case_column = {"name": "name", "owner_id": "owner_id", "external_id": "external_id",
                        "location_id": "location_id", "hq_user_id": "external_id"}.get(property_name)
@@ -278,7 +291,6 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
         assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
         later_review = None
-        journey = request.node.callspec.id
         for phase in ("source", "published"):
             if phase == "published":
                 later_review = republish_linked_form(authoring, base, app_id, menu, form_index, question, journey)
@@ -330,6 +342,8 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                     if case_column is None or property_name == "hq_user_id":
                         assert case.case_json[property_name] == answer
                     assert unrelated_id not in applied.touched
+                    if close_selected:
+                        assert applied.touched[origin].case.closed
             from proof.editors.conftest import write_evidence
             write_evidence(f"linked-case-update-{journey}-{phase}", {
                 "appId": app_id, "formId": visit.unique_id, "xmlns": visit.xmlns, "index": index,
