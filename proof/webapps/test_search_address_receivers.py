@@ -664,3 +664,56 @@ def test_address_receiver_distinguishes_dormant_subscriptions_from_worker_failur
                         if prompt.name == "village") == selector
             observe("nova-published-and-reopened")
             later_review()
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param("unused", id="ordinary-unused-event"),
+        pytest.param("textchange", id="textchange-hook"),
+        pytest.param("hastext", id="hastext-hook"),
+        pytest.param("notext", id="notext-hook"),
+        pytest.param("mousewheel", id="mousewheel-hook"),
+    ],
+)
+def test_search_subscription_runs_the_event_setup_before_any_picker_is_used(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, event,
+):
+    from proof.observe.search_address import save_search_prompts
+
+    selector = f"home {event}-region"
+
+    def configure(app):
+        _geocoder_fields(app, "text")
+        prompts = app["modules"][0]["search_config"]["properties"]
+        village = next(prompt for prompt in prompts if prompt["name"] == "village")
+        village["receiver_expression"] = selector
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu = save_search_prompts(project, configure)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        stored = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu)
+        assert next(prompt.receiver_expression for prompt in stored.search_config.properties
+                    if prompt.name == "village") == selector
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                steps.SETTLE, steps.SCREEN,
+            ])
+    evidence("address-subscription-setup", {
+        "selector": selector, "screens": run.screens, "pageErrors": run.page_errors,
+        "outcomes": run.outcomes,
+    })
+    assert not any(outcome.get("missed") for outcome in run.outcomes), run.outcomes
+    worker = run.screens[-1]
+    rows = {row["id"] for row in worker.get("list", {}).get("rows", [])}
+    if event == "unused":
+        assert worker["breadcrumbs"][-1] == "Followup Form", worker
+        assert {"row-home", "row-village"} <= rows, worker
+    else:
+        # The Web Apps navigation error handler keeps the previous menu on
+        # screen after the Search view's constructor fails.
+        assert worker["breadcrumbs"][-1] == "Clients", worker
+        assert not rows and worker["route"]["selections"] == ["0", "1"], worker
