@@ -681,3 +681,20 @@ test("clearing a completed desktop search requests all matches and keeps the cle
 	await expect(rows).toHaveCount(2);
 	await expect(answer).toHaveValue("");
 });
+
+test("an Advanced menu opens the restored list from Home with inline Search saved", {
+	tag: "@seed:advanced-inline-search",
+}, async ({ page, scenario }) => {
+	const {
+		advancedInlineSearch: { appId },
+	} = seedFor(scenario, "advanced-inline-search");
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	const preview = page.locator("main[data-preview-scroll-container]");
+	await preview.getByRole("button", { name: "Start", exact: true }).click();
+	await preview.getByRole("button", { name: /^Household visits/ }).click();
+	await expect(
+		preview.getByText("Cedar household", { exact: true }),
+	).toBeVisible();
+	await expect(preview.getByRole("search", { name: "Search" })).toHaveCount(0);
+});

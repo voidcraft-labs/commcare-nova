@@ -75,38 +75,67 @@ export function alwaysReadLookupInstances(
 	node: FormSyntax,
 ): ReadonlySet<string> {
 	const found = new Set<string>();
-	const visit = (part: FormSyntax): void => {
+	const staticBoolean = (part: FormSyntax): boolean | undefined => {
+		while (part.kind === "group") part = part.value;
+		if (part.kind !== "call" || part.args.length !== 0) return undefined;
+		if (part.name === "true") return true;
+		if (part.name === "false") return false;
+		return undefined;
+	};
+	const visit = (part: FormSyntax, into: Set<string>): void => {
 		const id = literalInstanceId(part);
 		if (id !== undefined) {
-			found.add(id.value);
+			into.add(id.value);
 			return;
 		}
 		switch (part.kind) {
 			case "group":
 			case "axis":
 			case "negative":
-				visit(part.value);
+				visit(part.value, into);
 				break;
 			case "child":
-				if (part.left) visit(part.left);
+				if (part.left) visit(part.left, into);
 				break;
 			case "filter":
-				visit(part.base);
+				visit(part.base, into);
 				break;
-			case "binary":
-				visit(part.left);
-				if (part.op !== "and" && part.op !== "or") visit(part.right);
+			case "binary": {
+				visit(part.left, into);
+				const known = staticBoolean(part.left);
+				if (
+					part.op === "and"
+						? known === true
+						: part.op === "or"
+							? known === false
+							: true
+				)
+					visit(part.right, into);
 				break;
-			case "call":
-				if (part.name === "if" || part.name === "cond") {
-					if (part.args[0]) visit(part.args[0]);
+			}
+			case "call": {
+				if (part.name === "if" && part.args.length === 3) {
+					const [condition, yes, no] = part.args;
+					visit(condition, into);
+					const known = staticBoolean(condition);
+					if (known !== undefined) visit(known ? yes : no, into);
+					else {
+						const first = new Set<string>();
+						const second = new Set<string>();
+						visit(yes, first);
+						visit(no, second);
+						for (const id of first) if (second.has(id)) into.add(id);
+					}
+				} else if (part.name === "cond") {
+					if (part.args[0]) visit(part.args[0], into);
 				} else {
-					for (const argument of part.args) visit(argument);
+					for (const argument of part.args) visit(argument, into);
 				}
 				break;
+			}
 		}
 	};
-	visit(node);
+	visit(node, found);
 	return found;
 }
 
