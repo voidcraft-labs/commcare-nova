@@ -1180,15 +1180,12 @@ async function keepAndroidCalloutFormulaPage(args: {
 			: await loadExpressionLookupData(prepared.context.scope, [
 					lookup.resultFormula,
 				]);
-	const suiteScope =
-		lookupData === undefined
-			? undefined
-			: await androidCalloutInstanceScope(
-					prepared.context,
-					read.androidLookupCommand ?? { kind: "menu", module: moduleUuid },
-					moduleUuid,
-					read.androidLookupProfile,
-				);
+	const suiteScope = await androidCalloutInstanceScope(
+		prepared.context,
+		read.androidLookupCommand ?? { kind: "menu", module: moduleUuid },
+		moduleUuid,
+		read.androidLookupProfile,
+	);
 
 	const matched =
 		lookup.resultHeading === undefined
@@ -1201,6 +1198,7 @@ async function keepAndroidCalloutFormulaPage(args: {
 					rows: result.rows,
 					caseDatabase: snapshot,
 					searchResults: args.searchResults,
+					searchAnswers: prepared.read.inputValues,
 					lookupData,
 					suiteScope,
 					session,

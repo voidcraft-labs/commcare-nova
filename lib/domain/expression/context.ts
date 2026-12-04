@@ -328,6 +328,8 @@ function ancestorHopsUnresolvedOf(
 }
 /** The actual slot stays fixed while rows and the lexical form node rebind. */
 export interface ExpressionContext {
+	/** A list-owned expression reads this menu’s named inline query. */
+	readonly searchResultsName?: string;
 	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
 	readonly slot: SlotContextRef;
 	readonly ruleSet: RuleSet;
@@ -1580,15 +1582,15 @@ export function slotContext(
 		// (`lib/domain/entryDatumSupplies.ts`).
 		if (
 			slot.slot === "case_list_filter" ||
-			slot.slot === "case_list_action_condition" ||
-			slot.slot === "device_lookup_extra_value" ||
-			slot.slot === "device_lookup_result_key"
+			slot.slot === "case_list_action_condition"
 		)
 			supplies = entryDatumSupplies(doc, {
 				kind: "case-list",
 				module: moduleUuid,
 			});
 		if (
+			slot.slot === "device_lookup_extra_value" ||
+			slot.slot === "device_lookup_result_key" ||
 			slot.slot === "case_detail_tab_rows" ||
 			slot.slot === "case_detail_tab_filter" ||
 			slot.slot === "case_detail_tab_condition" ||
@@ -1669,6 +1671,10 @@ export function slotContext(
 			: undefined;
 	return {
 		slot,
+		...(slot.entity === "module" &&
+			module.searchResultsName !== undefined && {
+				searchResultsName: module.searchResultsName,
+			}),
 		...(lookupCountSource && { caseListLookupCountSource: lookupCountSource }),
 		...(slot.entity === "module" &&
 			slot.slot === "case_detail_tab_condition" &&
