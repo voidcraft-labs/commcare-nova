@@ -100,7 +100,7 @@ import {
 	elementNamespace,
 	VELLUM_NS,
 } from "../../xmlNamespaces";
-import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
+import { type FormSyntax, literalInstanceId, visitSyntax } from "../../xpath/formSyntax";
 import { w } from "../../xpath/wire/builders";
 import {
 	storedClockValue,
@@ -1520,6 +1520,33 @@ const SHARED_UPDATE_SEGMENTS: readonly SaveToCaseBlockSegment[] = [
 	"block",
 ];
 
+/** A selected ID is the same row at the enclosing group and at a property
+ * leaf. Only rewrite the exact current-row path in this comparison. */
+function withSelectedPresenceReference(
+	text: string,
+	context: readonly string[],
+	selected: readonly string[],
+): string {
+	const syntax = parse(text);
+	if (syntax === undefined) return text;
+	const parents = context.length - selected.length + 1;
+	const replacements: FormSyntax[] = [];
+	visitSyntax(syntax, (candidate) => {
+		const steps = relativeContextPathSteps(candidate);
+		if (
+			candidate.kind === "child" &&
+			steps?.length === parents + 1 &&
+			steps.at(-1) === "@id" &&
+			steps.slice(0, -1).every((step) => step === "..") &&
+			resolveContextPath(candidate, context, "data")?.join("/") === selected.join("/")
+		)
+			replacements.push(candidate);
+	});
+	for (const candidate of replacements.reverse())
+		text = text.slice(0, candidate.from) + "selected-case-row-id()" + text.slice(candidate.to);
+	return text;
+}
+
 /**
  * A shared update row's relevance split at the presence the emitter leads
  * it with (`caseOps.ts`, the several-case form's own case): `count(S) > 0
@@ -1704,12 +1731,21 @@ function laterOwnerGuardIsHeld(
 			),
 		);
 	}
-	const [first] = predicates;
-	if (first === undefined) return false;
-	return sameXPathText(
-		calculation.slice(first.from, first.to),
-		`not(${condition}) or string-length(${ownerPath}) > 0 and string-length(${ownerPath}) <= 255`,
-		{ ruleSet: "form" },
+	const length = w.call("string-length", [
+		w.current([
+			w.parent(), w.parent(), w.parent(), w.step(name),
+			w.step("case"), w.step("update"), w.step("owner_id"),
+		]),
+	]);
+	const check = w.or(
+		w.not(holeWire()),
+		w.and(w.gt(length, w.num(0)), w.lte(length, w.num(255))),
+	);
+	// The emitter prints the row's condition again at this guard's ID.
+	// Match the scalar check here and let the final emitted-block comparison
+	// verify the relocated condition along with the other checks.
+	return predicates.some((predicate) =>
+		insideNode(predicate, calculation, check) !== undefined,
 	);
 }
 
@@ -2235,7 +2271,7 @@ function readBlock(
 		segments.join("/") === SHARED_UPDATE_SEGMENTS.join("/");
 	let sharedHolds = sharedShape;
 	const sharedRows = new Map<string, SharedRow>();
-	const presences: string[] = [];
+	const presences: { text: string; path: readonly string[] }[] = [];
 	if (update !== undefined) {
 		const rows = children(update);
 		for (const [index, row] of rows.entries()) {
@@ -2292,7 +2328,7 @@ function readBlock(
 				)
 					sharedHolds = false;
 				else {
-					presences.push(split.presence);
+					presences.push({ text: split.presence, path: rowPath });
 					const sibling = generatedSiblingOf(xform, text, rowPath);
 					sharedRows.set(property, {
 						...(split.rest !== undefined && {
@@ -2668,14 +2704,36 @@ function readBlock(
 				? relevant === undefined
 				: relevant !== undefined &&
 					parts.length === presences.length &&
-					parts.every((part, at) =>
-						sameXPathText(
-							relevant.slice(part.from, part.to),
-							presences[at] as string,
+					parts.every((part, at) => {
+						const presence = presences[at];
+						const selected = [...block.path.slice(0, 2), "@id"];
+						return sameXPathText(
+							withSelectedPresenceReference(
+								relevant.slice(part.from, part.to), block.path.slice(0, -1), selected,
+							),
+							withSelectedPresenceReference(presence.text, presence.path, selected),
 							{ ruleSet: "form" },
-						),
-					);
+						);
+					});
 	} else sharedHolds = false;
+
+	// The existing emitter puts a guarded, trimmed owner before the normal
+	// writes, then inserts the other facets at their saved positions.
+	let defaultOwnerPosition = 0;
+	const otherFacets = [
+		...(rename === undefined ? [] : [renameIndex ?? 0]),
+		...(retype === undefined && retypeExpression === undefined
+			? []
+			: [retypeIndex ?? (rename === undefined ? 0 : 1)]),
+	].sort((left, right) => left - right);
+	for (const position of otherFacets)
+		if (position <= defaultOwnerPosition) defaultOwnerPosition++;
+	if (
+		updateOwner?.guarded &&
+		!updateOwner.raw &&
+		updateOwner.position === defaultOwnerPosition
+	)
+		updateOwner = undefined;
 
 	return {
 		ok: true,

@@ -481,10 +481,19 @@ it("keeps literal punctuation and backslashes distinct from executable reference
 });
 
 it("round-trips the current selected case ID and native row-presence guards", () => {
+	expect(parseQueryPredicate("string(#form/name) = ''", scope)).toMatchObject({
+		kind: "eq",
+		left: { kind: "call", fn: "string" },
+	});
+	expect(parseQueryPredicate("string-is-blank(#form/name)", scope)).toMatchObject({
+		kind: "is-blank",
+		spelling: "string-equals-empty",
+	});
 	for (const source of [
 		"selected-case-row-id() = 'sample-1'",
 		"string('owner') != '' and selected-case-row-id() = 'sample-1'",
 		"not(node-is-blank(#form/name))",
+		"not(string-is-blank(#form/name))",
 	]) {
 		const parsed = parseQueryPredicate(source, scope);
 		expect(parseQueryPredicate(printer.predicate(parsed), scope)).toEqual(

@@ -3748,9 +3748,23 @@ function checkConditionNode(
 		case "between":
 			checkBetween(expression, ctx, errors, []);
 			return;
-		case "is-blank":
-			inferScalar(expression.left, ctx, errors, ["left"]);
+		case "is-blank": {
+			const path = ["left"];
+			const operand = inferAt(expression.left, ctx, errors, path, "value");
+			if (
+				expression.spelling === "present-and-not-empty" &&
+				operand !== undefined &&
+				typeof operand.held !== "object"
+			)
+				errors.push({
+					...refusal(
+						"expected-value",
+						"Choose a question or property that can be checked for presence. To check whether a calculated value is empty, use is-blank().",
+					),
+					path,
+				});
 			return;
+		}
 		case "match-all":
 		case "match-none":
 			return;

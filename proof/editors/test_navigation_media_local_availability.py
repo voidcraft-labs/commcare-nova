@@ -369,7 +369,7 @@ def test_target_uploaded_logo_keeps_a_case_image_in_every_named_installation(hq,
 
     config = replace(
         case_lists.BASE.configuration,
-        privileges=case_lists.BASE.configuration.privileges | {"BUILD_PROFILES"},
+        privileges=case_lists.BASE.configuration.privileges | {"BUILD_PROFILES", "COMMCARE_LOGO_UPLOADER"},
     )
     base = replace(case_lists.BASE, configuration=config)
     with hq_check(config) as (state, _):
