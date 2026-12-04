@@ -3427,6 +3427,16 @@ nonxml_basic_index_name = _subcase_reader(
 )
 
 
+# The retired manifest entry also read dormant rows. Frozen controls
+# carrying that entry still exercise the exact old predicate.
+stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
+
+extension = _subcase_reader(
+    lambda form, subcase: subcase.get("relationship") == "extension" and _condition(subcase) != "never"
+)
+extension.__doc__ = """``forms-and-case-writes/subcases-relationship-extension``: ``relationship: extension``."""
+
+
 def not_name_question_repeat(use, manifest):
     """``forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost``: a child
     case whose ``repeat_context`` is not its name question's innermost repeat (``get_repeat_context``), read
