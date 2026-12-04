@@ -280,6 +280,8 @@ export function queryPrinter(context: QueryPrintContext) {
 					identity("level", value.levelUuid),
 					quote(value.ownerCaseType),
 				);
+			case "selected-case-row-id":
+				return call("selected-case-row-id");
 			case "session-datum": {
 				if (value.datum.kind === "new-case") return call("new-case-id");
 				if (value.datum.kind === "new-child-case")
@@ -549,7 +551,14 @@ export function queryPrinter(context: QueryPrintContext) {
 					predicate(value.fallback),
 				);
 			case "is-blank":
-				return call(value.kind, expression(value.left));
+				return value.spelling === "string-equals-empty"
+					? `${call("string", expression(value.left))} = ''`
+					: call(
+							value.spelling === "present-and-not-empty"
+								? "node-is-blank"
+								: value.kind,
+							expression(value.left),
+						);
 			case "matches-pattern":
 				return call(
 					value.kind,

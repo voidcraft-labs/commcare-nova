@@ -1019,6 +1019,10 @@ export function buildCaseOperations(
 		formRepeatPositions: bindEnclosingRepeatPaths(doc, fields, targetPath),
 		operationIds: bindOperationPaths(priorCreates, basicCreateIds, targetPath),
 		rootCaseIdWireExpr: selectedCaseRef,
+		...(selectedCaseRef.k === "path" &&
+			selectedCaseRef.root.k === "current" && {
+				selectedCaseRowId: selectedCaseRef,
+			}),
 		caseProperty: formCasePropertyResolver(moduleCaseType, selectedCaseRef),
 		datumId: expressions.datumId,
 		userPropertySlugs,
@@ -1371,11 +1375,13 @@ export function buildCaseOperations(
 		const optionalScalarTextPaths: FormPath[] = [];
 		const keepLaterOwnerTextAfterWrites =
 			operation.ownerAfterCreate?.keepOwnerTextAfterWrites === true;
-		const nativeOwner = operation.ownerAfterCreate?.nativeUpdate;
 		const savedPosition =
 			operation.placement?.kind === "save-to-case"
 				? operation.placement
 				: undefined;
+		const nativeOwner = create
+			? operation.ownerAfterCreate?.nativeUpdate
+			: savedPosition?.updateOwner;
 		const renameIndex = savedPosition?.renameIndex ?? 0;
 		const retypeIndex =
 			savedPosition?.retypeIndex ?? (rename === undefined ? 0 : 1);
@@ -1401,7 +1407,7 @@ export function buildCaseOperations(
 		};
 		const updateChildren: Element[] = [];
 		if (
-			(!create && operation.owner !== undefined) ||
+			(!create && operation.owner !== undefined && nativeOwner === undefined) ||
 			(operation.ownerAfterCreate !== undefined &&
 				nativeOwner === undefined &&
 				!keepLaterOwnerTextAfterWrites)

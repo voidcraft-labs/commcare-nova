@@ -1278,6 +1278,8 @@ function termEdges(
 			if (term.caseType !== undefined)
 				sink.edge(caseTypeTargetKey(term.caseType), slot);
 			return;
+		case "selected-case-row-id":
+			return;
 		case "session-datum":
 			datumEdges(sink, slot, term.datum, ctx);
 			return;

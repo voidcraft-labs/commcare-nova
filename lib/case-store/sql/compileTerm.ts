@@ -144,6 +144,7 @@ type RuntimeBindingValue = TermBindingValue | FormFieldBindingValue;
 export interface TermBindings {
 	/** Values actually reached on the server-verified form entry. */
 	entryDatums?: ReadonlyMap<string, string>;
+	selectedCaseRowId?: string;
 	/** Search-input values keyed by immutable authored identity. */
 	searchInputs?: ReadonlyMap<Uuid, TermBindingValue>;
 
@@ -415,6 +416,11 @@ export function compileTerm(
 					detail:
 						"The operation program builder resolves each `choice` to the text literal the XForm prints, from the committed document, before the program reaches the store; no other Postgres slot admits a static-select read.",
 				}),
+			);
+		case "selected-case-row-id":
+			return compileBoundValue(
+				ctx.bindings.selectedCaseRowId,
+				"selected case iteration ID",
 			);
 		case "session-datum":
 			return eb.cast(eb.val(chosenCaseId(term, ctx)), "text");
@@ -1820,6 +1826,10 @@ export function boundComparandValue(
 		}
 		case "session-context":
 			return bound(term.field, ctx.bindings.sessionContext, "");
+		case "selected-case-row-id":
+			return ctx.bindings.selectedCaseRowId === undefined
+				? undefined
+				: { value: ctx.bindings.selectedCaseRowId };
 		case "session-datum": {
 			const id = chosenCaseBinding(term, ctx);
 			return id === undefined ? undefined : { value: id };

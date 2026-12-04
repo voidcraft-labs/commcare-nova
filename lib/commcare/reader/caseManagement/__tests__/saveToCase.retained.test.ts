@@ -17,8 +17,11 @@
  * operation, which the first publish would write in another shape, moving
  * an export path.
  */
+import { isTag } from "domhandler";
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { caseSaveReferences } from "../../../xform/caseSaveReferences";
+import { parseXml } from "../../../xmlParse";
 import {
 	readerInput,
 	retainedSourceBody,
@@ -161,6 +164,71 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 				detail: expect.objectContaining({ reason: "many-values:repeat" }),
 			}),
 		]);
+	});
+
+	it("keeps a selected-case owner guard beside an ordinary property update", async () => {
+		const { outcome } = await blocksAndFindings(
+			"targeted-migration-case-writes",
+			(body) => {
+				const attachments = body._attachments as Record<string, string>;
+				const scope =
+					"/data/nova_selected_cases/item/nova_operations/nova_condition_update_selected_cases/nova_update_selected_cases/case";
+				for (const [key, xml] of Object.entries(attachments)) {
+					const bounded = xml.replace(
+						"/data/rounds/departed = &apos;yes&apos;",
+						"count(/data/rounds/departed[. = &apos;yes&apos;]) &gt; 0",
+					);
+					if (!bounded.includes(scope)) {
+						attachments[key] = bounded;
+						continue;
+					}
+					const row =
+						'<bind nodeset="' +
+						scope +
+						'/update/owner_id" calculate="&apos;another-owner&apos;" relevant="string(&apos;another-owner&apos;) != &apos;&apos; and current()/../../../../../../@id = &apos;chosen-1&apos;"/>';
+					attachments[key] = bounded
+						.replace("<village/>", "<village/><owner_id/>")
+						.replace(
+							`<bind type="xsd:dateTime" nodeset="${scope}/@date_modified"`,
+							row +
+								`<bind type="xsd:dateTime" nodeset="${scope}/@date_modified"`,
+						);
+					expect(attachments[key]).toContain("<village/><owner_id/>");
+					expect(attachments[key]).toContain(row);
+					const app = body as {
+						modules: {
+							forms: {
+								unique_id: string;
+								case_references_data: { save: unknown };
+							}[];
+						}[];
+					};
+					const form = app.modules[2].forms[0];
+					expect(`${form.unique_id}.xml`).toBe(key);
+					const root = parseXml(attachments[key]).children.find(isTag);
+					if (!root) throw new Error("Expected a parsed form.");
+					form.case_references_data.save = caseSaveReferences(root);
+				}
+			},
+		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const form = Object.values(outcome.draft.doc.forms).find(
+			({ name }) => name === "Batch update",
+		);
+		expect(form?.caseOperations).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					action: "update",
+					owner: expect.any(Object),
+					ownerCondition: expect.any(Object),
+					condition: expect.any(Object),
+					target: { kind: "session" },
+					writes: [expect.objectContaining({ property: "village" })],
+				}),
+			]),
+		);
 	});
 
 	it("keeps the retained Discharge form's conditional close beside its own change", async () => {

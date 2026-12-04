@@ -2443,6 +2443,9 @@ async function resolveOperationProgram(
 			formFields: instance.formFields,
 			formRepeatPositions: instance.repeatPositions,
 			operationIds: operationIdsFor(instances, allocations, index, true),
+			...(instance.perSelectedCase && {
+				selectedCaseRowId: instance.sessionCaseId,
+			}),
 			actingUserId: host.actingUserId,
 			...(program.entryDatums && { entryDatums: program.entryDatums }),
 			...(program.sessionUser === undefined
@@ -3645,6 +3648,10 @@ async function resolveOperationProgram(
 			operation.placement?.kind === "save-to-case"
 				? operation.placement.createScalars
 				: undefined;
+		const updateOwner =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.updateOwner
+				: undefined;
 		let preparedName: string | undefined;
 		if (operation.action === "create") {
 			preparedName = prepareText(
@@ -3716,7 +3723,15 @@ async function resolveOperationProgram(
 			preparedOwner = prepareText(
 				"owner",
 				evaluatedText(bag?.owner),
-				instance.envelope.blankSavesNothing ? "allow" : "reject",
+				instance.envelope.blankSavesNothing ||
+					(updateOwner !== undefined && !updateOwner.guarded)
+					? "allow"
+					: "reject",
+				updateOwner?.raw
+					? updateOwner.guarded
+						? "guarded-raw"
+						: "native-raw"
+					: undefined,
 			);
 		}
 		const explicitRelationshipOwner =
@@ -4666,11 +4681,14 @@ async function applyOperationEffects(
 
 		// The device applies create's owner, then update's facets and custom
 		// leaves in wire order. A late owner binding runs after those leaves.
-		const nativeOwner = operation.ownerAfterCreate?.nativeUpdate;
 		const savedPlacement =
 			operation.placement?.kind === "save-to-case"
 				? operation.placement
 				: undefined;
+		const nativeOwner =
+			operation.action === "create"
+				? operation.ownerAfterCreate?.nativeUpdate
+				: savedPlacement?.updateOwner;
 		const priorTypeRow =
 			nativeOwner !== undefined &&
 			(operation.retype !== undefined ||
@@ -4692,8 +4710,12 @@ async function applyOperationEffects(
 				userIdPosition <
 					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
 		const earlyOwner =
-			(!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
-			entry.preparedOwner;
+			operation.action === "create"
+				? ((!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
+					entry.preparedOwner)
+				: ownerAfterWrites
+					? undefined
+					: entry.preparedOwner;
 		if (earlyOwner !== undefined)
 			deviceOwners.set(localId, { value: earlyOwner });
 		for (const write of entry.writes) {
@@ -4709,8 +4731,12 @@ async function applyOperationEffects(
 			entry.preparedOwner !== undefined
 		)
 			deviceOwners.set(localId, { value: entry.preparedOwner });
-		if (ownerAfterWrites && entry.preparedLaterOwner !== undefined)
-			deviceOwners.set(localId, { value: entry.preparedLaterOwner });
+		const lateOwner =
+			operation.action === "create"
+				? entry.preparedLaterOwner
+				: entry.preparedOwner;
+		if (ownerAfterWrites && lateOwner !== undefined)
+			deviceOwners.set(localId, { value: lateOwner });
 
 		if (operation.action === "create") {
 			await applyCreateEffect(

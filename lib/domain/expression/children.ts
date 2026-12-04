@@ -291,6 +291,7 @@ export function expressionChildren(
 		case "case-row-type":
 		case "case-index":
 		case "session-datum":
+		case "selected-case-row-id":
 		case "location-level":
 		case "worker-group-field":
 		case "location-field":
