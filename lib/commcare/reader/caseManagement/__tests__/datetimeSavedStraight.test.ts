@@ -205,6 +205,8 @@ it.each([
 it.each([
 	"date(true())",
 	"date('soon')",
+	"date('2025-02-29')",
+	"date('2025-04-06T25:00Z')",
 	"date(-2147483649)",
 	"date(2147483648)",
 ])(
@@ -218,6 +220,66 @@ it.each([
 					code: "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
 				}),
 			);
+	},
+);
+
+it.each([
+	["name", "root"],
+	["category", "group"],
+	["state", "starting value"],
+	["external_id", "group"],
+] as const)(
+	"keeps a changed-only calendar-day write to %s with a %s question",
+	async (property, variant) => {
+		const field = f({
+			kind: "datetime",
+			id: "seen",
+			label: "When was the visit?",
+			...(variant === "starting value" && { default_value: { kind: "now" } }),
+		});
+		const grouped = variant === "group";
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: grouped
+								? [
+										f({
+											kind: "group",
+											id: "visit_details",
+											label: "Visit details",
+											children: [field],
+										}),
+									]
+								: [field],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc);
+		const path = grouped ? "/data/visit_details/seen" : "/data/seen";
+		update(body.modules)[property] = {
+			question_path: path,
+			update_mode: "edit",
+			doc_type: "ConditionalCaseUpdate",
+		};
+		const result = await readHqApp(
+			await inputFor(body, { saveOnlyEditedApplied: true }),
+		);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			update(exportedBody(result.draft.doc).modules)[property],
+		).toMatchObject({
+			question_path: path,
+			update_mode: "edit",
+		});
 	},
 );
 

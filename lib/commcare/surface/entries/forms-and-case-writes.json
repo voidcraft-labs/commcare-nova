@@ -5625,7 +5625,7 @@
 		"surfaceKeys": [],
 		"noSurfaceKey": "The question type and its untyped basic case update together determine the stored calendar day.",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a date property for category or state when all its writers save a day. The question still offers a date and time.",
+		"dispositionCell": "**HELD**: a date property for category or state when all its writers save a day. The question still offers a date and time. Save only if changed compares its day with the value at opening.",
 		"slotChanges": [],
 		"platforms": { "kind": "not-applicable", "cell": "n/a" },
 		"emission": {

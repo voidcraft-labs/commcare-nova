@@ -45,6 +45,7 @@ import {
 	isPortableNameContinuation,
 } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import { isJavaRosaDateText } from "@/lib/preview/xpath/types";
 import {
 	circumstanceFinding,
 	type FindingDetail,
@@ -1089,9 +1090,7 @@ export function questionValue(
 		if (
 			((days.externalId && property === "external_id") ||
 				(days.name && property === "name")) &&
-			field.parent === null &&
-			field.dataParent === null &&
-			!field.expressions.some((slot) => slot.slot === "default_value")
+			repeatOfField(field) === undefined
 		)
 			return {
 				kind: "value",
@@ -1107,9 +1106,7 @@ export function questionValue(
 		const ownCategoryOrStateDay =
 			days.categoryOrState &&
 			(property === "category" || property === "state") &&
-			field.parent === null &&
-			field.dataParent === null &&
-			!field.expressions.some((slot) => slot.slot === "default_value");
+			repeatOfField(field) === undefined;
 		if (
 			!ownCategoryOrStateDay &&
 			(!DAY_PROPERTY_CLASS.test(property) || STANDARD_KEYS.has(property))
@@ -1196,16 +1193,11 @@ function nativeDateOrBlank(
 	}
 }
 
-/** Core's calendar parser requires three dash-delimited date fields, and
- * accepts numbers as signed int days. The expression checker handles dynamic
- * answers and any remaining native conversions. */
+/** A literal input that always throws in Core's date conversion. */
 function impossibleDateArgument(syntax: FormSyntax): boolean {
 	while (syntax.kind === "group") syntax = syntax.value;
-	if (syntax.kind === "string") {
-		if (syntax.value === "") return false;
-		const date = syntax.value.split("T", 1)[0];
-		return date === undefined || date.split("-").length < 3;
-	}
+	if (syntax.kind === "string")
+		return syntax.value !== "" && !isJavaRosaDateText(syntax.value);
 	if (syntax.kind === "number") return Math.trunc(syntax.value) > 2_147_483_647;
 	if (syntax.kind === "negative" && syntax.value.kind === "number")
 		return Math.trunc(syntax.value.value) > 2_147_483_648;
@@ -1726,7 +1718,9 @@ function readUpdate(
 					categoryOrState:
 						dayWrites?.categoryOrState === true &&
 						(updateMode === "always" || updateMode === "edit"),
-					name: dayWrites?.name === true && updateMode === "always",
+					name:
+						dayWrites?.name === true &&
+						(updateMode === "always" || updateMode === "edit"),
 					owner: dayWrites?.owner === true && updateMode === "always",
 				})
 			: undefined;
