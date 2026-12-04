@@ -220,7 +220,7 @@ export function DeepLinksSection() {
 									{selection.caseType}:{" "}
 									{selection.cardinality === "one"
 										? "one case"
-										: `up to ${selection.maximum} cases, in selection order`}
+										: "one or more cases, in link order"}
 								</p>
 							))
 						)}

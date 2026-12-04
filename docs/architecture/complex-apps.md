@@ -4182,7 +4182,12 @@ display conditions; that choice never bypasses Project authorization.
 
 The shared navigation projection emits matching HQ JSON and suite endpoints:
 selection arguments, claim pushes, and a navigation push. Multiple selections
-carry instance metadata and preserve order. Case-list destinations omit the last
+carry instance metadata and preserve ordered occurrences, including repeated
+case IDs. Formplayer builds their instance directly from the endpoint’s comma
+separated argument. The list maximum applies when a worker checks cases on
+the list. Signed Preview binds the endpoint and stores each supplied occurrence
+under the actor, worker, Project, app, run, and committed revision. The write
+transaction verifies the same ordered occurrences. Case-list destinations omit the last
 selection only when the regenerated frame actually reaches the list. Flattened
 modules, case list registration forms, registry smart links, and unbound query
 arguments are excluded. Formless modules retain their actual module-menu step.
