@@ -173,6 +173,7 @@ it("binds the case chosen in a menu, and reads its property from that case's row
 		"app",
 		[],
 		"village",
+		"array",
 		JAVA_TRIMMED_CHARACTERS,
 		"app",
 		"project",

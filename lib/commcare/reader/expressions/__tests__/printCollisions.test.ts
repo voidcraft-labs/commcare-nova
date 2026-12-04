@@ -2009,12 +2009,6 @@ describe("choice-literal, case-type-literal, field-spelling, selection-per-value
 				right: term({ kind: "case-type", caseType: "patient" }),
 			},
 		},
-		{
-			name: "a read in a repeat's filter the case operations bind, spelled relative",
-			slot: close,
-			other: departedYes("relative"),
-			canonical: departedYes(),
-		},
 	];
 	for (const one of cases)
 		it(one.name, () => {
@@ -2031,6 +2025,16 @@ describe("choice-literal, case-type-literal, field-spelling, selection-per-value
 				one.canonical,
 			);
 		});
+
+	it("keeps the current repeat row separate from all answers in the repeat", () => {
+		const readEnvironment = env();
+		expect(
+			printSlot(app, close, departedYes("relative"), readEnvironment),
+		).toBe("count(/data/rounds/departed[./. = 'yes']) > 0");
+		expect(printSlot(app, close, departedYes(), readEnvironment)).toBe(
+			"count(/data/rounds/departed[/data/rounds/departed = 'yes']) > 0",
+		);
+	});
 
 	it("keeps a relative read where the close prints from no block, which prints it apart", () => {
 		const plain = buildDoc({

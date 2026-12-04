@@ -705,7 +705,7 @@ describe("shared case-operation tools", () => {
 			});
 			expect(result.mutations).toEqual([]);
 			expect(result.result).toMatchObject({
-				error: expect.stringContaining("requires an Advanced open action"),
+				error: expect.stringContaining("needs a Case Management action"),
 			});
 			expect(h.currentDoc()).toEqual(saved);
 		},
