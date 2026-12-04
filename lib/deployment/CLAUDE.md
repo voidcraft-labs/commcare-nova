@@ -933,7 +933,17 @@ and which CommCare HQ file stands at each path the app publishes there
 document), written from CommCare HQ's own report of the upload, from the
 source at a bring-in, and never from what Nova sent. A push's read-back keeps
 it for the same HQ app, since it comes before the upload; a create writes
-none. A baseline of origin `read` also
+none.
+
+An adopted document can carry several physical paths to one authorized
+Project asset. The reading's construction batch and a later Changes review
+store the paths with their carrier identities. The baseline learns a file ID
+only when the source supplies the outgoing path and its verified content.
+Projected file removals read the same ordinary carrier inventory that a
+publish sends. Media receipts identify each physical path so a retry can
+settle the missing entries without resending the verified entries.
+
+A baseline of origin `read` also
 holds `first_publish_changes`: the first-publish changes the person reviewed
 and the Web App setting CommCare HQ held. It keeps each platform-specific
 change the reading found, so the list can show it whenever the app runs on

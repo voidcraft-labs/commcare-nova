@@ -14,7 +14,7 @@ import { effectiveAppLocalization } from "@/lib/domain/localization";
 import {
 	activeRetainedMediaPlacements,
 	mediaSiteKey,
-	retainedMediaFileIsInstalled,
+	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
 import {
 	isNavigationIconAddress,
@@ -37,9 +37,13 @@ export function workerCaseImageFile(
 	const installed = installationLanguages(doc, profileUuid);
 	const installedCodes = installed.map((tag) => app.wireCodes[tag]);
 	const placements = activeRetainedMediaPlacements(doc);
-	const physicalFiles = [...placements.values()];
 	const profileCodes =
 		profileUuid === undefined ? undefined : new Set(installedCodes);
+	const isRetainedFileInstalled = retainedMediaAvailability(
+		doc,
+		placements.values(),
+		profileCodes,
+	);
 	const packageFiles = new Map<string, boolean>();
 	return (entry: ImageMapEntry, view: CaseImageView, column?: Uuid) => {
 		const read = (code: string, codes: readonly string[]) =>
@@ -73,13 +77,7 @@ export function workerCaseImageFile(
 				}),
 			);
 		if (physical) {
-			const visible = retainedMediaFileIsInstalled(
-				physicalFiles,
-				file,
-				physical.sourcePath,
-				profileCodes,
-				doc,
-			);
+			const visible = isRetainedFileInstalled(file, physical.sourcePath);
 			return {
 				reference: file,
 				visible: visible ? file : undefined,

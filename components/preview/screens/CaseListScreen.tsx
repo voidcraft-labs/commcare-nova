@@ -2565,7 +2565,7 @@ export function CaseListScreen({
 		},
 		[chooseSort, config, orderPlan, platformRules.sortMenu, sortChoice],
 	);
-	const imageReference = useImageReference(visibleColumns);
+	const imageReference = useImageReference(menuSource.doc, visibleColumns);
 	/* A tile carries the columns the short detail emits: the visible ones
 	 * PLUS any hidden column that still orders the list. The hidden one holds
 	 * NO square (the wire gives it no `<style>`, so the device draws an empty

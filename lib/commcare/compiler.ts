@@ -18,7 +18,7 @@ import {
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import {
 	activeRetainedMediaPlacements,
-	retainedMediaFileIsInstalled,
+	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
 import { walkAssetRefs } from "@/lib/domain/mediaRefs";
 import {
@@ -421,6 +421,11 @@ function installedMediaOf(
 			: installationLanguages(doc, profileUuid);
 	const codes =
 		languages && new Set(languages.map((language) => app.wireCodes[language]));
+	const isRetainedFileInstalled = retainedMediaAvailability(
+		doc,
+		placements,
+		codes,
+	);
 	return new Map(
 		[...assets].filter(([id, asset]) => {
 			if (
@@ -431,20 +436,8 @@ function installedMediaOf(
 			)
 				return false;
 			const source = asset.retainedSourcePath ?? jrFileRef(asset.wirePath);
-			if (
-				placements.some(
-					(placement) =>
-						placement.sourcePath === source &&
-						placement.asset === asset.assetId,
-				)
-			)
-				return retainedMediaFileIsInstalled(
-					placements,
-					asset.assetId,
-					source,
-					codes,
-					doc,
-				);
+			const installed = isRetainedFileInstalled(asset.assetId, source);
+			if (installed !== undefined) return installed;
 			const role =
 				navigation.get(id) ?? (caseImages.has(id) ? "icon" : undefined);
 			return (
@@ -1395,7 +1388,7 @@ function compileArchive(
 			const formNav = navigationNode(
 				`forms.m${sourceIndex}f${fIdx}`,
 				`forms.m${sourceIndex}f${fIdx}`,
-				form,
+				authoredDoc.forms[formUuid] ?? form,
 				"compileCcz form command",
 				badge && { value: badge, instances: commandInstances },
 			);
@@ -1544,7 +1537,8 @@ function compileArchive(
 			const caseListNav = navigationNode(
 				`case_lists.m${mIdx}`,
 				`case_lists.m${mIdx}`,
-				mod.caseListMenuItem,
+				authoredDoc.modules[moduleUuid]?.caseListMenuItem ??
+					mod.caseListMenuItem,
 				"compileCcz case-list command",
 			);
 			// The command's label is the entry's own label, else the module
@@ -1620,7 +1614,7 @@ function compileArchive(
 		const moduleNav = navigationNode(
 			`modules.m${textLocaleModuleIndex}`,
 			`modules.m${mIdx}`,
-			mod,
+			authoredDoc.modules[moduleUuid] ?? mod,
 			"compileCcz module menu",
 			badge && { value: badge, instances: moduleInstances },
 		);

@@ -74,6 +74,27 @@ export interface PublishedMediaFile {
 	readonly kind: MediaKind;
 }
 
+/** Learn the path only where the same source supplied the outgoing file's
+ * bytes. Other paths retain the usual observation and publish checks. */
+export function hqMediaRecordFromObservedFiles(
+	published: readonly Pick<PublishedMediaFile, "wirePath" | "contentHash">[],
+	observed: readonly {
+		readonly hqPath: string;
+		readonly contentHash: string;
+	}[],
+	map: readonly HqMediaMapItem[],
+): HqMediaRecord {
+	const files = new Map(
+		observed.map(({ hqPath, contentHash }) => [hqPath, contentHash]),
+	);
+	return hqMediaRecordFromSource(
+		published.flatMap(({ wirePath, contentHash }) =>
+			files.get(`${JR_FILE}${wirePath}`) === contentHash ? [wirePath] : [],
+		),
+		map,
+	);
+}
+
 /**
  * The files a publish sends, from the assets its bulk upload carries
  * (`hqJsonExportArchive.ts::bulkUploadAssets`), each at the wire path the

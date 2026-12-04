@@ -17,9 +17,13 @@ import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { adoptionExportBoundary } from "@/lib/deployment/reading/adoptionBoundary";
 import { proseText } from "@/lib/domain";
+import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { mediaManifest } from "../../__tests__/mediaWireFixtures";
+import { expandDoc } from "../../expander";
 import type { AssetManifest } from "../../multimedia/assetWirePath";
+import { hqFileReferences } from "../../multimedia/hqFileReferences";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import { matchingResolver } from "../identity";
 import { externalIdentityMap } from "../identityMap";
@@ -124,6 +128,48 @@ function modules(body: Record<string, unknown>): Record<string, unknown>[] {
 }
 
 describe("one file under two paths", () => {
+	it("keeps a Nova built-in menu icon while bringing in a later HQ menu label", async () => {
+		const original = twoMenus();
+		const first = original.modules[original.moduleOrder[0]];
+		const builtIn = builtinIconRef("household");
+		first.icon = builtIn;
+		const assets = new Map(mediaManifest());
+		const icon = assets.get(ICON);
+		if (!icon) throw new Error("The fixture has no module image.");
+		assets.set(builtIn, {
+			...icon,
+			assetId: builtIn,
+			wirePath: "commcare/builtin.png",
+		});
+		const body = exportedBody(original, { expand: { assets } });
+		modules(body)[0].name = { en: "HQ name" };
+		const resolved = new Map(
+			[...assets.entries()].map(([assetId, media]) => [
+				`${JR_FILE}${media.wirePath}`,
+				{ kind: "asset", assetId, mediaKind: media.kind } as const,
+			]),
+		);
+		const result = clean(
+			await readHqApp(
+				await inputFor(body, {
+					resolver: matchingResolver(
+						original.appId,
+						externalIdentityMap(original, DERIVED_WIRE_IDENTITY),
+					),
+					recordDialect: recordDialectRoundTrip,
+					media: {
+						resolve: (path) => resolved.get(path) ?? { kind: "no-entry" },
+					},
+				}),
+			),
+		);
+		expect(result.doc.modules[first.uuid]).toMatchObject({
+			name: "HQ name",
+			icon: builtIn,
+		});
+		expect(result.doc.appSettings.retainedMediaPlacements).toBeUndefined();
+	});
+
 	it("reads the second menu's icon at another path as the same asset, at a path that sorts before or after", async () => {
 		for (const alias of [
 			"jr://file/commcare/image/module1_en.png",
@@ -146,6 +192,60 @@ describe("one file under two paths", () => {
 					.sort(),
 			).toEqual([alias, exported(mediaManifest(), ICON)].sort());
 		}
+	});
+
+	it("keeps exact paths when another language carries a generated menu image", async () => {
+		const alias = "jr://file/commcare/image/french.png";
+		const draft = clean(
+			await read((body, { icon }) => {
+				const first = modules(body)[0];
+				const [form] = first.forms as Record<string, unknown>[];
+				form.media_image = { fr: alias };
+				body.langs = ["en", "fr"];
+				body.build_profiles = {
+					english: { name: "English", langs: ["en"], doc_type: "BuildProfile" },
+					both: {
+						name: "English and French",
+						langs: ["en", "fr"],
+						doc_type: "BuildProfile",
+					},
+				};
+				body.translations = { en: { "modules.m0.icon": alias } };
+				return { [alias]: icon };
+			}),
+		);
+		const paths = draft.doc.appSettings.retainedMediaPlacements?.map(
+			({ sourcePath }) => sourcePath,
+		);
+		expect(new Set(paths)).toEqual(
+			new Set([alias, exported(mediaManifest(), ICON)]),
+		);
+		const manifest = mediaManifest();
+		const files = draft.facts.mediaReferences.flatMap(({ assetId, path }) => {
+			const asset = manifest.get(assetId as never);
+			return asset
+				? [
+						{
+							hqPath: path,
+							assetId: assetId as typeof ICON,
+							contentHash: asset.contentHash,
+							extension: asset.extension,
+						},
+					]
+				: [];
+		});
+		const adopted = adoptionExportBoundary(draft.doc, [], files, {
+			origin: "https://commcarehq.example",
+			domain: "proof",
+		});
+		const published = expandDoc(adopted.doc, adopted);
+		expect([...hqFileReferences(published)]).toEqual(
+			expect.arrayContaining(
+				[alias, exported(manifest, ICON)].map((path) =>
+					path.slice(JR_FILE.length),
+				),
+			),
+		);
 	});
 
 	it("reads the second form's label picture at another path as the same asset", async () => {

@@ -167,6 +167,11 @@ export const appSettingsPatchSchema = z
 		caseSharing: z.boolean().nullable().optional(),
 		projectSearch: projectSearchEdit.optional(),
 		installationProfile: installationProfileChangeSchema.optional(),
+		/** The production HQ reader records placement alongside the document. */
+		retainedMediaPlacements: appSettingsSchema.shape.retainedMediaPlacements
+			.unwrap()
+			.nullable()
+			.optional(),
 		showSavedForms: z.boolean().optional(),
 		showIncompleteForms: z.boolean().optional(),
 		firstMenuLayout: z.literal("grid").nullable().optional(),
