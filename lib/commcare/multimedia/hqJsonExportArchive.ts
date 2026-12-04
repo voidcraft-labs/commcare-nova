@@ -57,6 +57,7 @@ import {
 import { sanitizeArchiveMemberName } from "@/lib/utils/sanitize";
 import { appEmitsConnectBlocks } from "../connectSlugs";
 import { distanceSearchProperties } from "../distanceSearches";
+import { type ExpandOptions, expandDoc } from "../expander";
 import { readsLocationsFixture } from "../locations/readsLocationsFixture";
 import type { LookupWireNaming } from "../lookup/naming";
 import type { LookupWorkbook } from "../lookup/workbook";
@@ -74,6 +75,7 @@ import type { AttachmentUrlTarget } from "../xform/captureUrlNode";
 import { type ArchiveMember, zipMembers } from "../zipMembers";
 import type { AssetManifest } from "./assetWirePath";
 import { buildMediaBulkUploadZip } from "./bulkUploadZip";
+import { hqFileReferences } from "./hqFileReferences";
 
 /**
  * The app JSON's member name, without its extension.
@@ -101,9 +103,37 @@ function appFileName(appName: string): string {
 export function bulkUploadAssets(
 	doc: BlueprintDoc,
 	assets: AssetManifest,
+	application?: HqApplication,
 ): AssetManifest {
 	const carried = bulkUploadAssetIds(doc);
-	return new Map([...assets].filter(([assetId]) => carried.has(assetId)));
+	const paths =
+		application && doc.appSettings.retainedMediaPlacements?.length
+			? hqFileReferences(application)
+			: undefined;
+	return new Map(
+		[...assets].filter(
+			([, asset]) =>
+				!asset.logoOnlyPlacement &&
+				carried.has(asset.assetId) &&
+				(!paths || paths.has(asset.wirePath)),
+		),
+	);
+}
+
+/** Use the same content projection when the upload has not written its HQ
+ * body yet. IDs and target overlays cannot change a carrier's media path. */
+export function projectedBulkUploadAssets(
+	doc: BlueprintDoc,
+	assets: AssetManifest,
+	options: Pick<ExpandOptions, "lookupNaming" | "attachmentTarget">,
+): AssetManifest {
+	return bulkUploadAssets(
+		doc,
+		assets,
+		doc.appSettings.retainedMediaPlacements?.length
+			? expandDoc(doc, { ...options, assets })
+			: undefined,
+	);
 }
 
 /** The logo's file as the import file holds it, `logo<ext>`, or `undefined`
@@ -371,7 +401,7 @@ export function streamHqJsonExportArchive(
 	const members: StreamMember[] = [
 		textMember(`${appFileName(appName)}.json`, JSON.stringify(hqJson, null, 2)),
 	];
-	const bulk = bulkUploadAssets(doc, assets);
+	const bulk = bulkUploadAssets(doc, assets, hqJson);
 	if (bulk.size > 0)
 		members.push({
 			path: MANUAL_IMPORT_MEDIA_ZIP,
@@ -404,7 +434,7 @@ export function buildHqJsonExportArchive(
 			bytes: Buffer.from(JSON.stringify(hqJson, null, 2), "utf-8"),
 		},
 	];
-	const bulk = bulkUploadAssets(doc, assets);
+	const bulk = bulkUploadAssets(doc, assets, hqJson);
 	if (bulk.size > 0) {
 		members.push({
 			path: MANUAL_IMPORT_MEDIA_ZIP,

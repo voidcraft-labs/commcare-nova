@@ -174,6 +174,7 @@ import {
 	type HqMediaVerdict,
 	type ReadingMediaPlan,
 	readingMediaFindings,
+	readingMediaResolutionMightChange,
 	readingMediaRows,
 } from "../reading/projectData/media";
 import {
@@ -1690,7 +1691,7 @@ async function computeWith(
 		},
 		data,
 		pieces,
-		resolvesAsUnjudged(judged) ? first.readings : undefined,
+		readingMediaResolutionMightChange(judged) ? undefined : first.readings,
 	);
 	if (result.kind === "answer") {
 		if (result.review.kind === "unavailable")
@@ -1736,22 +1737,6 @@ function resolverOf(fetched: HqChangesBasis, data: ReadingProjectData) {
 				.identity,
 			lookupWireNaming(readerLookupContext(data).definitions),
 		),
-	);
-}
-
-/**
- * Whether files judged `judged` leave the media index answering as it does
- * with no file judged: none judged missing and none published, the two
- * things `readingMediaIndex` reads of a plan.
- */
-function resolvesAsUnjudged(
-	judged: Pick<ReadingMediaPlan, "verdicts" | "published">,
-): boolean {
-	return (
-		Object.keys(judged.published).length === 0 &&
-		Object.values(judged.verdicts).every(
-			(verdict) => verdict.kind !== "missing",
-		)
 	);
 }
 

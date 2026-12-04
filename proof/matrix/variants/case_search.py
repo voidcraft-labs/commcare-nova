@@ -832,6 +832,11 @@ def address_picker_and_receiver_without_component(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home")
 
 
+def address_picker_with_browser_control_subscription(authoring, app_id):
+    _address_picker_for_lookup(authoring, app_id, "select")
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home textchange-region")
+
+
 def address_picker_and_unmatched_receiver_topic(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select")
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home||city")

@@ -231,7 +231,9 @@ export type MediaPathRederivedReason =
 	/** It is in Nova's derived shape and is not this file's own derived path. */
 	| "names-another-file"
 	/** Only letter case tells it from a path of another file, and HQ's upload matches without case. */
-	| "differs-only-by-case";
+	| "differs-only-by-case"
+	/** The replacement keeps an independently installed name safe and unique. */
+	| "keeps-installations-distinct";
 
 const JR_FILE = "jr://file/";
 
