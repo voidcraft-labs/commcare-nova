@@ -33050,6 +33050,11 @@
 				],
 				"pointer": "/caseSearchConfig/workflow",
 				"value": "listFirst"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseSearchConfig/inactiveFormsReadSearch",
+				"value": true
 			}
 		]
 	},

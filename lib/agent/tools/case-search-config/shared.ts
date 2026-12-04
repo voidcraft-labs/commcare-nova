@@ -84,6 +84,7 @@ export const ADVANCED_CONFIG_KEYS = [
 	"excludedOwnerIds",
 	"workflow",
 	"formsReadSearch",
+	"inactiveFormsReadSearch",
 	"searchOnClear",
 ] as const;
 
@@ -279,7 +280,7 @@ export const SEARCH_WORKFLOW_DESCRIPTION = `What the menu opens on. searchFirst 
 export const formsReadSearchInputSchema = z.literal(true).nullable();
 
 export const FORMS_READ_SEARCH_DESCRIPTION =
-	"true runs Search in entries that select records from this menu. A follow-up can read #search/<name> and the results. Ordinary registration and survey forms can stay in the menu and open directly when their entries select no records. Use it with searchFirst or skipToResults in Web Apps. Search button display conditions and previous after submit are unavailable with this setting. null turns it off.";
+	"true runs Search in Basic entries that select records from this menu. A follow-up on that route can read #search/<name> and the results. Advanced forms select cases from the worker's device, even when their menu saves this setting for other routes. Ordinary registration and survey forms can stay in the menu and open directly when their entries select no records. Use it with searchFirst or skipToResults in Web Apps. Search button display conditions and previous after submit are unavailable with this setting. null turns it off.";
 
 /** The stored `workflow` for what the SA chose: search first is absent. */
 export function storedSearchWorkflow(

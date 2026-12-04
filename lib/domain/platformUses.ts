@@ -19,6 +19,7 @@ import {
 	formCaseSelections,
 	formSelectionShowsConfirm,
 	menuEmittedAdvanced,
+	menuEntriesAreAdvanced,
 } from "./advancedEntryDatums";
 import { afterSubmitCanGoHome } from "./afterSubmit";
 import type { BlueprintDoc } from "./blueprint";
@@ -680,11 +681,7 @@ function searchTitleTranslated(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 function basicEntryQueriesMenu(doc: BlueprintDoc, supplying: Uuid): boolean {
 	return doc.moduleOrder.some((route) => {
 		const owner = doc.modules[route];
-		if (
-			!owner ||
-			menuEmittedAdvanced(doc, owner.formsFromMenu?.menuUuid ?? route)
-		)
-			return false;
+		if (!owner || menuEntriesAreAdvanced(doc, route)) return false;
 		const showsCases =
 			moduleHasCaseListMenuItem(owner) ||
 			menuFormUuidsOf(doc, route).some((form) => {
@@ -718,16 +715,16 @@ function moduleUses(
 	// searched for and found in its forms, and its case list registration
 	// form, ride on it.
 	const formsReadSearch = moduleFormsReadSearch(module);
+	const usesSearch =
+		!formsReadSearch ||
+		!menuEntriesAreAdvanced(doc, moduleUuid) ||
+		basicEntryQueriesMenu(doc, moduleUuid);
 	const own: PlatformFeatureUse[] = [];
 	if (list?.deviceLookup !== undefined && wanted("case-list-android-lookup"))
 		own.push(
 			slotUse("case-list-android-lookup", owner, "caseListConfig.deviceLookup"),
 		);
-	if (
-		formsReadSearch &&
-		wanted("forms-read-search") &&
-		(module.heldKind !== "advanced" || basicEntryQueriesMenu(doc, moduleUuid))
-	)
+	if (formsReadSearch && wanted("forms-read-search") && usesSearch)
 		own.push(
 			slotUse("forms-read-search", owner, "caseSearchConfig.formsReadSearch"),
 		);
@@ -1063,7 +1060,10 @@ function moduleUses(
 		out.push(...inFeatureOrder(uses));
 	}
 
-	for (const [index, input] of (list?.searchInputs ?? []).entries()) {
+	for (const [index, input] of (usesSearch
+		? (list?.searchInputs ?? [])
+		: []
+	).entries()) {
 		const target = inputOwner(input.uuid);
 		const uses: PlatformFeatureUse[] = [
 			...byOwner(target),

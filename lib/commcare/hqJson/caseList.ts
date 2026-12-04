@@ -1358,7 +1358,9 @@ function buildSearchConfigDocument(
 	if (wire !== undefined) {
 		config.auto_launch = wire.autoLaunch;
 		config.default_search = wire.defaultSearch;
-		config.inline_search = wire.inlineSearch;
+		config.inline_search =
+			wire.inlineSearch ||
+			(!wire.autoLaunch && caseSearchConfig?.inactiveFormsReadSearch === true);
 	}
 	if (
 		wire !== undefined &&
