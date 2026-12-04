@@ -224,7 +224,7 @@ export function bindNamedIdentity(args: {
 			break;
 		case "search-input": {
 			const existing = module?.caseListConfig?.searchInputs ?? [];
-			if (slot.path.at(-2) === "addressReceiver") {
+			if (slot.path.includes("addressReceiver")) {
 				candidates = named(
 					existing.filter((item) => item.kind === "address"),
 					(item) => [item.name],

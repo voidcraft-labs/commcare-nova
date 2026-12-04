@@ -134,6 +134,7 @@ import {
 	type TileCell,
 	tileRowLimit,
 	visibleSearchInputs,
+	searchAddressEventType,
 } from "@/lib/domain";
 import { formContextPatch } from "@/lib/domain/caseFormContext";
 import type { Expression } from "@/lib/domain/expression";
@@ -1650,12 +1651,22 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const addHiddenInput = () => insertSearchField(seedHiddenSearchInput(config));
 	const addAddressInput = () => {
 		const names = new Set(
-			config.searchInputs.flatMap((input) =>
-				input.kind === "address" ||
-				input.addressReceiver?.kind !== "unsubscribed"
-					? [input.name]
-					: [input.name, input.addressReceiver.topic],
-			),
+			config.searchInputs.flatMap((input) => {
+				const receiver =
+					input.kind === "address" ? undefined : input.addressReceiver;
+				const unused =
+					receiver?.kind === "unsubscribed" ||
+					receiver?.kind === "unsubscribed-topic"
+						? [receiver.topic]
+						: receiver?.kind === "address-events"
+							? receiver.subscriptions.flatMap(({ event }) =>
+									event.kind === "inactive"
+										? [searchAddressEventType(event.name)]
+										: [],
+								)
+							: [];
+				return [input.name, ...unused];
+			}),
 		);
 		let name = "address";
 		for (let index = 2; names.has(name); index++) name = `address_${index}`;

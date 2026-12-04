@@ -222,6 +222,14 @@ the project space has Geocoder and advanced case search. A text field brought
 in from HQ can also keep a saved topic with no matching address picker. Choose
 a picker and its parts to start filling that field.
 
+Several pickers can also fill one answer. Use `kind: "address-events"` with
+`subscriptions` in order. Each picker entry has `event: { kind: "picker", source: "<uuid>" }`.
+Set the first entry's `before` to `""`, each later entry's `before` to `" "`,
+and `trailingSpace` to `""`. Supply the same ordered `parts` for every picker.
+When editing an imported receiver, preserve its saved namespaces, spacing,
+inactive events, and suffix unless the builder changes the subscription.
+
+
 Literal opening braces and backslashes are escaped with a backslash. Read
 tools return the same wording and expression format accepted by edits, in
 Nova's standard spelling of what you sent: one space after each comma and on

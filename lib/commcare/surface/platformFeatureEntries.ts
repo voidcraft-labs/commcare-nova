@@ -357,6 +357,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/address-picker-receiver-on-a-search-screen",
 		"case-search/address-receiver-single-choice-lookup-position",
 		"case-search/address-receiver-shared-with-a-choice-field",
+		"case-search/address-receiver-combined-event-subscriptions",
 		"case-search/address-receiver-clears-text",
 	],
 	"search-screen-text": [

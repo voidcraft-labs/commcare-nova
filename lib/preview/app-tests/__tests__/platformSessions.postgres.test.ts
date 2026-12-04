@@ -2,9 +2,10 @@
  * persisted checkpoints: where a session starts and returns, which page
  * actions each platform offers, and what a submission's `app_home` opens. */
 import { expect, it } from "vitest";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { RUNTIME_VERSION } from "@/lib/db/appTests";
-import type { BlueprintDoc } from "@/lib/domain";
+import { type BlueprintDoc, proseText } from "@/lib/domain";
 import { platformUnavailableSentence } from "@/lib/preview/platform";
 import { createEvaluationApp } from "../../engine/__tests__/evaluationFixture";
 import { sectionEntryDoc } from "../../engine/__tests__/fixtures/sectionEntry";
@@ -408,6 +409,78 @@ it("checks the retained Android icon of a menu the journey actually chooses", as
 	});
 	expect(await run.step({ kind: "menu", moduleUuid }, "web")).toMatchObject({
 		screen: "menu",
+	});
+	await run.step({ kind: "finish" });
+});
+
+it("checks the Register icon before Android can choose an existing record", async () => {
+	const doc = buildDoc({
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				caseListMenuItem: {},
+				forms: [],
+			},
+			{
+				name: "Intake",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Register patient",
+						type: "registration",
+						fields: [
+							f({
+								kind: "text",
+								id: "case_name",
+								label: proseText("Name"),
+								caseWrite: { caseType: "patient", property: "case_name" },
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const [moduleUuid, intake] = doc.moduleOrder;
+	doc.modules[moduleUuid].caseListRegistrationForm = {
+		kind: "always",
+		formUuid: doc.formOrder[intake][0],
+		afterSubmit: "case-list",
+		mediaByLanguage: {
+			eng: {
+				ordinaryIconAddress: "jr://file/commcare/image/removed.png",
+				iconAddressOverride: "http://menu-icons.example.test/register.png",
+			},
+		},
+	};
+	await seed(doc);
+	const run = await begin({
+		scenario: {
+			records: [{ id: "patient-1", caseType: "patient", name: "Maya" }],
+		},
+		sessions: [
+			{ id: "phone", platform: "android" },
+			{ id: "web", platform: "web-apps" },
+		],
+	});
+	await run.step({ kind: "continue" }, "phone");
+	expect(await run.step({ kind: "menu", moduleUuid }, "phone")).toMatchObject({
+		action: "menu",
+		completed: false,
+		error:
+			"CommCare for Android cannot open this record list because its Register icon uses a web address.",
+	});
+	expect(await run.step({ kind: "menu", moduleUuid }, "web")).toMatchObject({
+		screen: "browse",
+		name: "Patients",
 	});
 	await run.step({ kind: "finish" });
 });
