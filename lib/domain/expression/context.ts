@@ -1580,15 +1580,15 @@ export function slotContext(
 		// (`lib/domain/entryDatumSupplies.ts`).
 		if (
 			slot.slot === "case_list_filter" ||
-			slot.slot === "case_list_action_condition" ||
-			slot.slot === "device_lookup_extra_value" ||
-			slot.slot === "device_lookup_result_key"
+			slot.slot === "case_list_action_condition"
 		)
 			supplies = entryDatumSupplies(doc, {
 				kind: "case-list",
 				module: moduleUuid,
 			});
 		if (
+			slot.slot === "device_lookup_extra_value" ||
+			slot.slot === "device_lookup_result_key" ||
 			slot.slot === "case_detail_tab_rows" ||
 			slot.slot === "case_detail_tab_filter" ||
 			slot.slot === "case_detail_tab_condition" ||

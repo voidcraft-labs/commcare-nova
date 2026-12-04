@@ -150,6 +150,8 @@ export async function androidListLookupExtraValues(args: {
 	readonly session: PreviewSearchSessionValues;
 	readonly sessionData: Readonly<Record<string, string>>;
 	readonly caseDatabase: CaseDatabaseSnapshot | null;
+	readonly searchResults?: SearchResultsSnapshot;
+	readonly searchAnswers?: ReadonlyMap<string, string>;
 	readonly lookupData?: PreviewLookupData;
 	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly legacyPlainText: boolean;
@@ -176,6 +178,9 @@ export async function androidListLookupExtraValues(args: {
 		sessionData: args.sessionData,
 		caseDatabase: args.caseDatabase,
 		organization: args.doc,
+		searchResults: args.searchResults,
+		searchAnswers: args.searchAnswers,
+		searchResultsName: args.doc.modules[args.moduleUuid].searchResultsName,
 		lookupData: args.lookupData ?? null,
 		includeFixtureAliases: true,
 		suiteScope: args.suiteScope,
@@ -216,6 +221,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 	readonly values: ReadonlyMap<string, string>;
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	readonly searchResults?: SearchResultsSnapshot;
+	readonly searchAnswers?: ReadonlyMap<string, string>;
 	readonly lookupData?: PreviewLookupData;
 	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly session: PreviewSearchSessionValues;
@@ -230,6 +236,9 @@ export function rankAndroidCalloutFormulaRows(args: {
 		caseDatabase: args.caseDatabase,
 		caseTypes: args.doc.caseTypes ?? undefined,
 		organization: args.doc,
+		searchResults: args.searchResults,
+		searchAnswers: args.searchAnswers,
+		searchResultsName: args.doc.modules[args.moduleUuid].searchResultsName,
 		lookupData: args.lookupData ?? null,
 		includeFixtureAliases: true,
 		suiteScope: args.suiteScope,
