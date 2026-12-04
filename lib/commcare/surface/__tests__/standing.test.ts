@@ -67,6 +67,7 @@ const BY_KIND: Record<
 	freeform: { standing: "never", cause: null },
 	untypeable: { standing: "never", cause: null },
 	"unrepresentable-identity": { standing: "never", cause: null },
+	"managed-worker-record-lifecycle": { standing: "never", cause: null },
 	"not-hq-editable": { standing: "fix-in-hq", cause: "hq-refuses" },
 	"not-hq-buildable": { standing: "fix-in-hq", cause: "hq-refuses" },
 	"broken-at-runtime": { standing: "fix-in-hq", cause: "breaks-when-run" },

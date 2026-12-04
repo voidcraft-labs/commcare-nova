@@ -23,8 +23,10 @@ import type {
 	Column,
 	Uuid,
 } from "@/lib/domain";
+import { caseImageView } from "@/lib/domain/caseImageFiles";
 import { slotContext } from "@/lib/domain/expression/context";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
+import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
 import {
 	type CalculatedTemporalType,
 	type ColumnDisplayContext,
@@ -35,7 +37,10 @@ import {
 	projectLocalizedCaseProperties,
 	relatedColumnProperties,
 } from "@/lib/preview/localizedCaseProperties";
-import { usePreviewPlatformRules } from "@/lib/session/hooks";
+import {
+	usePreviewPlatform,
+	usePreviewPlatformRules,
+} from "@/lib/session/hooks";
 import { useLocalCalendarDay } from "@/lib/ui/hooks/useLocalCalendarDay";
 
 /**
@@ -58,7 +63,7 @@ export function useColumnDisplayContext(
 ): ColumnDisplayContext & {
 	readonly detailWording: Pick<
 		ColumnDisplayContext,
-		"columnProperties" | "imageDescription"
+		"columnProperties" | "imageDescription" | "imageFile"
 	>;
 } {
 	const {
@@ -71,7 +76,8 @@ export function useColumnDisplayContext(
 		(candidate) => candidate.name === currentCaseType,
 	);
 	const localizedValues = useLocalizedValues();
-	const { language } = useBuilderLanguage();
+	const { language, profileUuid } = useBuilderLanguage();
+	const platform = usePreviewPlatform();
 	const caseProperties = useMemo(
 		() =>
 			projectLocalizedCaseProperties(
@@ -101,30 +107,40 @@ export function useColumnDisplayContext(
 		() => workerOutputOverrides(owner.doc, language),
 		[owner.doc, language],
 	);
-	const [rowWording, detailWording] = useMemo(
-		() =>
-			[false, true].map((detail) =>
-				columnOutputWording(
-					config,
-					currentCaseType,
-					effectiveCaseTypes,
-					caseProperties,
-					relatedProperties,
-					explicitValues,
-					searchOutput,
-					detail,
-				),
+	const [rowWording, detailWording] = useMemo(() => {
+		const file = workerCaseImageFile(
+			owner.doc,
+			language,
+			profileUuid,
+			platform,
+		);
+		return [false, true].map((detail) => ({
+			...columnOutputWording(
+				config,
+				currentCaseType,
+				effectiveCaseTypes,
+				caseProperties,
+				relatedProperties,
+				explicitValues,
+				searchOutput,
+				detail,
 			),
-		[
-			config,
-			currentCaseType,
-			effectiveCaseTypes,
-			caseProperties,
-			relatedProperties,
-			explicitValues,
-			searchOutput,
-		],
-	);
+			imageFile: (row: Parameters<typeof file>[0]) =>
+				file(row, caseImageView(searchOutput, detail)),
+		}));
+	}, [
+		owner.doc,
+		language,
+		profileUuid,
+		platform,
+		config,
+		currentCaseType,
+		effectiveCaseTypes,
+		caseProperties,
+		relatedProperties,
+		explicitValues,
+		searchOutput,
+	]);
 	const today = useLocalCalendarDay();
 	const projectProse = useProseProjection();
 	const lookupTypes = useExpressionLookupTypes();

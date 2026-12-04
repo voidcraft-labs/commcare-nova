@@ -5995,3 +5995,157 @@ it.each(submittedMixedValues)(
 		}
 	},
 );
+
+it.each(["no", "yes"] as const)(
+	"keeps later case writes after optional HQ group retype (%s)",
+	async (decision) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic scoped case changes");
+		const fixture = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/scoped-group-retype-source.json",
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(fixture);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = "signed-scoped-case-changes";
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [, form] = source.formOrder[module];
+		const group = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === "departure",
+		);
+		if (!group)
+			throw new Error("The imported form is missing the Departure group.");
+		const label = {
+			parts: [{ kind: "text" as const, text: "Notes when leaving" }],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: group,
+					targetKind: "group",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		const caseId = "scoped-notes";
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,$3,'case','Earlier name','open',$4,'{"prior_note":"Keep this"}')`,
+			[app, project, caseId, member.id],
+		);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		expect(doc.fields[group]).toMatchObject({ label });
+		const request = {
+			app,
+			module,
+			form,
+			bound: [caseId],
+			run: testUuid(`scoped-case-changes-${decision}`),
+			entry: testUuid(`scoped-case-changes-entry-${decision}`),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const restored = restoreOpeningCases(
+			opened.projection.cases,
+			doc.caseTypes,
+		);
+		const row = restored.rows.find((one) => one.case_id === caseId);
+		if (!row) throw new Error("Preview did not restore the selected record.");
+
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, restored, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(row)],
+				openedEntryKey: request.entry,
+				menuSelections: {},
+				heldEntryValues: opened.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+			});
+			expect(await engine.setValueAtAsync("/data/decision", decision)).toBe(
+				true,
+			);
+			if (decision === "yes")
+				expect(
+					await engine.setValueAtAsync("/data/arrival/note", "Checked in"),
+				).toBe(true);
+			expect(
+				await engine.setValueAtAsync("/data/departure/note", "Going home"),
+			).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [caseId] },
+				request.entry,
+			);
+			if (!ready) throw new Error("Preview could not prepare the visit.");
+			const saved = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opened.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(saved.kind, JSON.stringify(saved)).toBe("followup");
+			const { rows } = await pool.query(
+				"SELECT case_id, case_type, case_name, properties FROM cases WHERE app_id=$1 AND project_id=$2",
+				[app, project],
+			);
+			expect(rows).toEqual([
+				{
+					case_id: caseId,
+					case_type: decision === "yes" ? "visit" : "case",
+					case_name: "Earlier name",
+					properties: {
+						prior_note: "Keep this",
+						departure_note: "Going home",
+						...(decision === "yes" && { arrival_note: "Checked in" }),
+					},
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);

@@ -1,4 +1,5 @@
 import type { LookupReadNames } from "../lookup/readPath";
+import type { CaseImageLocale } from "../suite/case-list/types";
 /**
  * What the reader of CommCare HQ's apps takes and gives: its input, the
  * draft a clean reading gives, the account a reading with a finding gives, and
@@ -260,6 +261,7 @@ export interface ReaderMediaIndex {
 
 /** The local app strings of a document, by language code, with each string's source. */
 export interface AppStringTable {
+	readonly imageLocales?: ReadonlyMap<string, CaseImageLocale>;
 	readonly languages: Readonly<
 		Record<string, Readonly<Record<string, string>>>
 	>;

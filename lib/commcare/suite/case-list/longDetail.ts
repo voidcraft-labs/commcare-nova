@@ -300,8 +300,10 @@ export function buildLongDetail(args: {
 		});
 
 		fields.push(emission.element);
-		for (const key of imageDescriptions(column, i + 1, ctx))
+		for (const key of imageDescriptions(column, i + 1, ctx)) {
 			wordingUnits[key.localeId] = key.id;
+			ctx.imageMappingLocales?.set(key.imageLocaleId, key.imageLocale);
+		}
 		mergeFieldStrings(strings, translationUnits, emission);
 		Object.assign(
 			wordingUnits,

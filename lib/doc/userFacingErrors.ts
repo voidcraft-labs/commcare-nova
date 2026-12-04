@@ -2207,8 +2207,6 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "This position can hold a direct update or close.";
 			case "selected-cases":
 				return "You can set the change that runs for each selected case in the form's case settings.";
-			case "conditional-type-change":
-				return "You can place a change of case type outside sections that can be skipped.";
 			case "managed-order":
 				return "You can keep these case changes together in the form's case settings so they run in order.";
 			default:
