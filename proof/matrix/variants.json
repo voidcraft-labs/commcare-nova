@@ -19111,6 +19111,40 @@
 		]
 	},
 	{
+		"id": "hq-case-management/child-case-index-with-a-period",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-any-other-value",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": "parent.probe"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/links/0/identifier",
+				"value": "parent.probe"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/child-case-index-with-an-android-unicode-name",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-unicode-writer",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": "probeé"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/links/0/identifier",
+				"value": "probeé"
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/child-case-index-is-not-xml",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-reference-id-not-xml-name",

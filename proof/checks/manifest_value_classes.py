@@ -3485,10 +3485,17 @@ def _basic_form_has_parent_case(form):
 
 custom_index_name = _subcase_reader(
     lambda form, subcase: _basic_form_has_parent_case(form)
-    and _named_basic_index(subcase) and _portable_basic_index(subcase)
+    and _named_basic_index(subcase) and _portable_basic_index(subcase) and subcase["reference_id"].isascii()
 )
 custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
 subcase's portable saved index name other than ``parent``."""
+
+
+unicode_basic_index_name = _subcase_reader(
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and _portable_basic_index(subcase)
+    and not subcase["reference_id"].isascii()
+)
 
 
 invalid_basic_index_name = _subcase_reader(
@@ -16879,6 +16886,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
+    "forms-and-case-writes/subcases-reference-id-unicode-writer": unicode_basic_index_name,
     "forms-and-case-writes/subcases-reference-id-not-xml-name": nonxml_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (

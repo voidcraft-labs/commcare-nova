@@ -908,6 +908,15 @@ active Basic action both create with that ID, the Basic block follows the
 authored block in the submission. Its later writes take precedence. Each
 entry still requires an unused ID when it first submits.
 
+A Basic child case created from a selected case keeps its exact connection
+name on the saved Case Management action and the submitted index element.
+Both Web Apps and Android accept dotted names such as `parent.probe`.
+Formplayer writes the primary instance as ASCII and cannot open a form
+that emits a non-ASCII connection name. The pinned Android floor accepts
+names such as `probeé` and `Ωprobe`. Later Android character tables may
+accept additional names, so Android-only support requires the name to work
+at the app's supported floor.
+
 An older inactive action can carry raw extension metadata. Nova republishes
 that metadata in the same action slot. HQ's current Basic Case Management
 save resets it to a child relationship and changes the export columns it
