@@ -183,6 +183,7 @@ export type CaseListSortKey =
 	| { readonly kind: "mapping-label"; readonly column: Uuid }
 	/** The interval column's shown text. */
 	| { readonly kind: "interval-text"; readonly column: Uuid }
+	| { readonly kind: "date-display"; readonly column: Uuid }
 	| { readonly kind: "overdue-marker"; readonly column: Uuid }
 	/** The link column's shown markdown. */
 	| { readonly kind: "link-text"; readonly column: Uuid }
@@ -302,6 +303,7 @@ export interface CaseListOrderPlan {
 		readonly ruleColumn?: Uuid;
 		readonly rank?: number;
 		readonly hasHeading: boolean;
+		readonly hasSort: boolean;
 	}[];
 	/** Every authored rule that has an element, in rule order. */
 	readonly authored: readonly CaseListAuthoredRule[];
@@ -1232,6 +1234,24 @@ export function caseListOrderPlan(
 	};
 }
 
+/** Translate a presented tile slot to the stored column that supplies its
+ * ordering terms. An unranked physical slot keeps its own resting order. */
+export function caseListSortPick(
+	plan: CaseListOrderPlan,
+	id: string,
+): {
+	readonly column: string;
+	readonly templateOnly: boolean;
+	readonly displayedText: boolean;
+} {
+	const field = plan.workerSortFields?.find((one) => one.id === id);
+	return {
+		column: field?.ruleColumn ?? field?.column ?? id,
+		templateOnly: field !== undefined && field.rank === undefined,
+		displayedText: field !== undefined && !field.hasSort,
+	};
+}
+
 /** How a list orders by one of its fields alone (rule 11). */
 export interface CaseListSingleFieldOrder {
 	readonly key: CaseListSortKey;
@@ -1252,9 +1272,11 @@ export function caseListSingleFieldOrder(
 ): CaseListSingleFieldOrder | undefined {
 	const turn = (direction: SortDirection): SortDirection =>
 		reversed ? (direction === "asc" ? "desc" : "asc") : direction;
-	const physical = plan.workerSortFields?.find((field) => field.id === column);
-	const picked = physical?.ruleColumn ?? physical?.column ?? column;
-	const templateOnly = physical !== undefined && physical.rank === undefined;
+	const {
+		column: picked,
+		templateOnly,
+		displayedText,
+	} = caseListSortPick(plan, column);
 	const calc = templateOnly
 		? undefined
 		: plan.calculations.find((rule) => rule.sort.uuid === picked);
@@ -1290,7 +1312,7 @@ export function caseListSingleFieldOrder(
 	}
 	const resting =
 		templateOnly && field.restingOrder ? field.restingOrder : field;
-	if (resting.key !== undefined) {
+	if (!displayedText && resting.key !== undefined) {
 		return {
 			key: resting.key,
 			comparator: resting.comparator,
@@ -1306,7 +1328,16 @@ export function caseListSingleFieldOrder(
 			? { kind: "calculated", column: shown.uuid }
 			: shown.kind === "link" && !field.hidden
 				? { kind: "link-text", column: shown.uuid }
-				: propertyKey("property", shown);
+				: displayedText && shown.kind === "date" && !field.hidden
+					? { kind: "date-display", column: shown.uuid }
+					: displayedText && shown.kind === "id-mapping" && !field.hidden
+						? { kind: "mapping-label", column: shown.uuid }
+						: displayedText &&
+								(shown.kind === "interval" ||
+									shown.kind === "overdue-marker") &&
+								!field.hidden
+							? { kind: "interval-text", column: shown.uuid }
+							: propertyKey("property", shown);
 	return {
 		key,
 		comparator: "text",

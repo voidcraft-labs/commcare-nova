@@ -77,7 +77,7 @@ import { suiteMappingCondition } from "./columns";
 // (present) and the same fixture's `detail[@id='m0_search_short']`
 // (no `<action>` child).
 
-import { type Element, isTag } from "domhandler";
+import type { Element } from "domhandler";
 import {
 	el,
 	type WireElementContext,
@@ -107,8 +107,6 @@ import {
 	effectiveCaseTypes,
 	type Module,
 	moduleShowsFormsInMenuAbove,
-	NAMED_TILE_SLOTS,
-	type NamedTileSlot,
 	type TranslationUnitId,
 	type Uuid,
 	workerCalculatedListSorts,
@@ -163,7 +161,7 @@ import {
 	lookupConfidenceColumn,
 	lookupConfidenceLocaleId,
 } from "./deviceLookup";
-import { buildNamedTileFields } from "./namedTile";
+import { buildNamedTileFields, type NamedTileOrderField } from "./namedTile";
 import { withDetailLoadBehavior } from "./optimizations";
 import {
 	moduleCaseListOrderPlan,
@@ -342,6 +340,7 @@ export function buildShortDetail(args: {
 	readonly translationUnits: Record<string, TranslationUnitId>;
 	readonly wordingUnits: Record<string, TranslationUnitId>;
 	readonly instances: readonly InstanceDecl[];
+	readonly tileOrderFields?: readonly NamedTileOrderField[];
 } {
 	const { module: mod, moduleIndex, doc } = args;
 	const target: DetailTarget = args.target ?? "case";
@@ -467,7 +466,7 @@ export function buildShortDetail(args: {
 	const fieldContext = { ...ctx, sortByUuid: sortNodes.byUuid };
 	const fields: Element[] = [];
 	const namedFields: {
-		uuid?: Column["uuid"];
+		uuid: Column["uuid"];
 		element: Element;
 		format: string;
 		rawHeader?: string;
@@ -563,7 +562,11 @@ export function buildShortDetail(args: {
 			wire,
 		);
 		if (localization)
-			namedFields.push({ element: emission.element, format: "invisible" });
+			namedFields.push({
+				uuid: carrier.column,
+				element: emission.element,
+				format: "invisible",
+			});
 		fields.push(emission.element);
 		mergeFieldStrings(strings, translationUnits, emission);
 		if (carrier.label)
@@ -591,6 +594,7 @@ export function buildShortDetail(args: {
 		fields.push(emission.element);
 		if (localization && tileCalculations.has(calc))
 			namedFields.push({
+				uuid: calc.sort.uuid,
 				element: emission.element,
 				format: "invisible",
 				sortKey: "",
@@ -603,13 +607,14 @@ export function buildShortDetail(args: {
 			);
 	}
 
+	const tile =
+		config.tile?.namedSlots &&
+		buildNamedTileFields(config.tile.namedSlots, namedFields);
 	return {
 		element: withDetailLoadBehavior(
 			buildDetailShell(
 				detailId,
-				config.tile?.namedSlots
-					? buildNamedTileFields(config.tile.namedSlots, namedFields)
-					: fields,
+				tile?.elements ?? fields,
 				searchAction,
 				register?.element,
 				config.tile?.grouping,
@@ -631,6 +636,7 @@ export function buildShortDetail(args: {
 		translationUnits,
 		wordingUnits,
 		instances: instances.declarations(),
+		...(tile && { tileOrderFields: tile.workerFields }),
 	};
 }
 
@@ -638,29 +644,8 @@ export function buildShortDetail(args: {
  * The same displayed XPath can move a sort to an earlier slot. */
 export function namedTileOrderFields(
 	args: Parameters<typeof buildShortDetail>[0],
-): readonly {
-	readonly slot?: NamedTileSlot;
-	readonly rank?: number;
-	readonly hasHeading: boolean;
-}[] {
-	const { element } = buildShortDetail(args);
-	const firstChild = (node: Element | undefined, tag: string) =>
-		node?.children.find(
-			(child): child is Element => isTag(child) && child.name === tag,
-		);
-	return element.children
-		.filter((child): child is Element => isTag(child) && child.name === "field")
-		.map((field, index) => {
-			const rank = firstChild(field, "sort")?.attribs.order;
-			const heading = firstChild(firstChild(field, "header"), "text");
-			return {
-				...(NAMED_TILE_SLOTS[index] !== undefined && {
-					slot: NAMED_TILE_SLOTS[index],
-				}),
-				...(rank !== undefined && { rank: Number(rank) }),
-				hasHeading: firstChild(heading, "locale") !== undefined,
-			};
-		});
+): readonly NamedTileOrderField[] {
+	return buildShortDetail(args).tileOrderFields ?? [];
 }
 
 /**

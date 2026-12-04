@@ -14,9 +14,9 @@ import {
 import {
 	analyzeCaseOperationTargetOrder,
 	caseOperationDependencyUuids,
-	caseOperationTargetTypeOrderViolations,
 	caseOperationWireOrderViolations,
 } from "./caseOperationOrder";
+import { formCasePlacementView } from "./casePlacements";
 import { caseWriteIdOf } from "./caseWriteKeys";
 import { mutationCommitVerdict } from "./commitVerdicts";
 import { deepEqual } from "./deepEqual";
@@ -483,6 +483,9 @@ export function caseOperationChangesForUpdate(
 		}
 		if (prior.onlyIfChanged !== write.onlyIfChanged) {
 			writePatch.onlyIfChanged = write.onlyIfChanged ?? null;
+		}
+		if (prior.requiresPresentAnswer !== write.requiresPresentAnswer) {
+			writePatch.requiresPresentAnswer = write.requiresPresentAnswer ?? null;
 		}
 		if (Object.keys(writePatch).length > 0) {
 			mutations.push(
@@ -1361,6 +1364,26 @@ const BEFORE_TARGET_TYPE_KEYS = new WeakMap<
 	WeakMap<Form, ReadonlySet<string>>
 >();
 
+/** A prospective mutation and the emitted form must classify native indexes
+ * using the same placements, including those the planner derives for a change. */
+function targetTypeViolations(doc: BlueprintDoc, formUuid: Uuid, form: Form) {
+	const candidate =
+		doc.forms[formUuid] === form
+			? doc
+			: { ...doc, forms: { ...doc.forms, [formUuid]: form } };
+	const placements = new Map(
+		formCasePlacementView(candidate, formUuid).operations.map(
+			({ operationUuid, entry }) => [operationUuid, entry],
+		),
+	);
+	return analyzeCaseOperationTargetOrder(
+		candidate,
+		formUuid,
+		orderedCaseOperations(form),
+		placements,
+	).violations;
+}
+
 function beforeTargetTypeViolationKeys(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -1374,11 +1397,7 @@ function beforeTargetTypeViolationKeys(
 	const cached = perForm.get(before);
 	if (cached !== undefined) return cached;
 	const keys = new Set(
-		caseOperationTargetTypeOrderViolations(
-			doc,
-			formUuid,
-			orderedCaseOperations(before),
-		).map(targetTypeViolationKey),
+		targetTypeViolations(doc, formUuid, before).map(targetTypeViolationKey),
 	);
 	perForm.set(before, keys);
 	return keys;
@@ -1393,11 +1412,7 @@ function introducedTargetTypeViolationUuids(
 	const beforeKeys = beforeTargetTypeViolationKeys(doc, formUuid, before);
 	return [
 		...new Set(
-			caseOperationTargetTypeOrderViolations(
-				doc,
-				formUuid,
-				orderedCaseOperations(after),
-			)
+			targetTypeViolations(doc, formUuid, after)
 				.filter(
 					(violation) => !beforeKeys.has(targetTypeViolationKey(violation)),
 				)
