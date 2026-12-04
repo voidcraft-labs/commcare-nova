@@ -3557,6 +3557,8 @@ export function namedTileCell(slot: NamedTileSlot): TileCell {
 export const caseTileLayoutSchema = z.strictObject({
 	namedSlots: namedTileSlotsSchema.optional(),
 	rawSlots: z.array(z.enum(NAMED_TILE_SLOTS)).min(1).optional(),
+	/** Columns whose alternate saved property name affects the named tile's sort join. */
+	alternatePropertyColumns: z.array(uuidSchema).min(1).optional(),
 	/**
 	 * Keep the tile on screen once a case is chosen from this list: above
 	 * the menu its case opens, the forms and every screen after it while the
@@ -3655,6 +3657,13 @@ export const calculatedSortSchema = z
 			.optional(),
 	})
 	.superRefine((rule, ctx) => {
+		if (rule.label !== undefined && rule.inactiveLabel !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["inactiveLabel"],
+				message: "A named calculation has only one saved name.",
+			});
+		}
 		if (
 			rule.label !== undefined &&
 			(rule.label.trim() === "" ||
@@ -4433,6 +4442,19 @@ export const caseListConfigSchema = z
 		};
 		checkOrder(config.listColumnOrder, "listColumnOrder");
 		checkOrder(config.detailColumnOrder, "detailColumnOrder");
+		const aliases = config.tile?.alternatePropertyColumns;
+		if (
+			aliases &&
+			(!config.tile?.namedSlots ||
+				new Set(aliases).size !== aliases.length ||
+				aliases.some((id) => !seen.has(id)))
+		)
+			ctx.addIssue({
+				code: "custom",
+				path: ["tile", "alternatePropertyColumns"],
+				message:
+					"An alternate property name belongs to one column of this named tile.",
+			});
 		if (config.tile?.namedSlots) {
 			const assignments = Object.values(config.tile.namedSlots);
 			const eligible = new Set(
