@@ -2665,7 +2665,7 @@ def generated_case_image(use, manifest):
     )
 
 
-def _generated_navigation_address(use, locale_role, media_role, accepts):
+def _generated_navigation_address(use, locale_role, media_role, accepts, *, allow_mapped=False):
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
         return None
@@ -2692,7 +2692,7 @@ def _generated_navigation_address(use, locale_role, media_role, accepts):
                 continue
             if not accepts(value):
                 continue
-            if value in (document.get("multimedia_map") or {}):
+            if not allow_mapped and value in (document.get("multimedia_map") or {}):
                 continue
             ordinary = carrier.get(media_role)
             shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")
@@ -2715,6 +2715,32 @@ def generated_navigation_icon_address(use, manifest):
     return _generated_navigation_address(
         use, "icon", "media_image",
         lambda value: bool(re.fullmatch(r"https?://[^\s/?#\x00]+(?:[/?#][^\r\n\x00]*)?", value, flags=re.IGNORECASE)),
+    )
+
+
+def generated_navigation_local_address_without_file(use, manifest):
+    """An active locale selects a local address absent from the full package."""
+    at = _json(use)
+    if at is None:
+        return None
+    raw = at.app.doc
+    # Document state and all captured authoring XML must lack any ordinary reference.
+    # This secondary class also covers aliased media or non-module navigation.
+    ordinary = json.dumps({key: value for key, value in raw.items()
+                           if key not in ("translations", "multimedia_map", "_attachments")})
+    if any(form.get("doc_type") != "ShadowForm" and form.get("unique_id") not in at.app.forms
+           for module in raw.get("modules") or [] if isinstance(module, dict)
+           for form in module.get("forms", ()) if isinstance(form, dict)):
+        return None
+    forms = [etree.tostring(form.root, encoding="unicode") for form in at.app.forms.values()]
+
+    def absent(value):
+        return (value.startswith("jr://file/") and len(value) > len("jr://file/")
+                and not any(ch in value for ch in ("\x00", "\r", "\n"))
+                and value not in ordinary and not any(value in form for form in forms))
+
+    return _generated_navigation_address(use, "icon", "media_image", absent, allow_mapped=True) or _generated_navigation_address(
+        use, "audio", "media_audio", absent, allow_mapped=True,
     )
 
 
@@ -13322,7 +13348,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -17204,6 +17230,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
     "application-and-settings/translations-generated-case-image": generated_case_image,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
+    "application-and-settings/translations-generated-navigation-local-address-without-file": generated_navigation_local_address_without_file,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference
     ),
