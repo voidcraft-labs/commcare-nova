@@ -125,7 +125,7 @@ def _basic_root_datetime_owner_shapes():
 def _root_advanced_inline_search_shapes():
     key, where = "schema:AdvancedModule", "/modules/0"
 
-    def source(*, inline=True, prompts=True, manual=True, automatic=False, **placement):
+    def source(*, inline=True, prompts=True, manual=True, automatic=False, exclude=False, defaults=False, **placement):
         load = _load("load_patient_0")
         if not manual:
             load["auto_select"] = {"doc_type": "AutoSelectCase", "mode": "usercase"}
@@ -136,7 +136,8 @@ def _root_advanced_inline_search_shapes():
                 "inline_search": inline,
                 "auto_launch": True,
                 "default_search": automatic,
-                "properties": [_prompt("patient_name")] if prompts else [],
+                "properties": [_prompt("patient_name", exclude=exclude)] if prompts else [],
+                "default_properties": [_prompt("case_name", hidden=True)] if defaults else [],
             },
             **placement,
         )
@@ -144,10 +145,12 @@ def _root_advanced_inline_search_shapes():
     return (
         refused("app", source(), key, where),
         refused("app", source(automatic=True), key, where),
-        accepted("app", source(inline=False), key, where),
-        accepted("app", source(prompts=False), key, where),
-        accepted("app", source(manual=False), key, where),
-        accepted("app", source(automatic=True, root_module_id="other-menu"), key, where),
+        refused("app", source(exclude=True), key, where),
+        refused("app", source(prompts=False, defaults=True), key, where),
+        accepted("app", source(inline=False), key, where, standing="held"),
+        accepted("app", source(prompts=False), key, where, standing="held"),
+        accepted("app", source(manual=False), key, where, standing="held"),
+        accepted("app", source(automatic=True, root_module_id="other-menu"), key, where, standing="held"),
     )
 
 

@@ -80,7 +80,6 @@ import { absolutePath } from "../xform/generated";
 import {
 	ADVANCED_CLAIMS,
 	advancedCaseNameReads,
-	advancedKindBlockClaim,
 	claimParentIndicesAgainstSelections,
 	listFormRulesPlace,
 	readAdvancedActions,
@@ -1297,7 +1296,7 @@ export function* compareEntryFactsSteps(
 	) => {
 		if (key === "moduleKind") {
 			if (!ctx.accounting.hasFindingAt(place))
-				ctx.accounting.finding(advancedKindBlockClaim(module), place);
+				ctx.accounting.finding(ADVANCED_CLAIMS.kindBlocked, place);
 		} else differencesOf(ctx).push({ place, menu: module.index, key });
 	};
 	for (const module of app.modules) {
