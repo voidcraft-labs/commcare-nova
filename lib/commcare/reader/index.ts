@@ -152,7 +152,8 @@ const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 				hasEffectiveSearch(provisionalDocument(ctx))
 			) {
 				ctx.writeDraft(() => {
-					ctx.draft.appSettings.searchResultMode = "unindexed";
+					ctx.draft.appSettings.searchResultMode =
+						mode === "yes" ? "indexing-unavailable" : "unindexed";
 				});
 			}
 		},

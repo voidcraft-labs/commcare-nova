@@ -22,7 +22,10 @@
  */
 
 import type { HqApplication } from "@/lib/commcare";
-import { usesIndexedSearchResults } from "@/lib/commcare/derivedProfile";
+import {
+	hasEffectiveSearch,
+	usesIndexedSearchResults,
+} from "@/lib/commcare/derivedProfile";
 import {
 	expandAppShell,
 	expandDocSteps,
@@ -107,6 +110,15 @@ function derivedProfileTargetState(
 	input: HqImportApplicationInput,
 ): DerivedProfileTargetState {
 	if (!usesIndexedSearchResults(input.prepared.doc)) return "not-needed";
+	// HQ stores the request even when its project flag suppresses it in a build.
+	if (
+		input.prepared.doc.appSettings.searchResultMode === "indexing-unavailable" ||
+		(input.seeds === "target" &&
+			input.update?.source.profile.custom_properties?.[
+				"cc-index-case-search-results"
+			] === "yes")
+	)
+		return "available";
 	const advisory = input.compatibility.advisories.find(
 		(item) => item.id === "large-search-performance",
 	);
@@ -177,7 +189,14 @@ export function* hqImportApplicationSteps(
 		generated,
 		update.source,
 		derivedProfileTargetState(input),
-		{ languageNames: input.languageNames, seeds: input.seeds },
+		{
+			languageNames: input.languageNames,
+			seeds: input.seeds,
+			trackSearchResultMode:
+				(input.seeds === "target" ||
+					prepared.doc.appSettings.searchResultMode !== undefined) &&
+				hasEffectiveSearch(prepared.doc),
+		},
 	);
 	/* Publish writes no logo. The key goes out only where the target holds a
 	 * path-only entry, which HQ's linked-app pull cannot read, and then
