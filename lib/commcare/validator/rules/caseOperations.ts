@@ -1082,10 +1082,7 @@ function validateOperation(
 				? "fresh-id"
 				: operation.action === "update" && operation.owner === undefined
 					? "missing-owner"
-					: operation.action === "update" &&
-							operation.target.kind === "worker-record"
-						? "worker-record"
-						: undefined;
+					: undefined;
 		if (reason !== undefined)
 			errors.push(
 				opError(
@@ -2507,6 +2504,8 @@ function workerRecordFindings(
 			// Only a direct worker-record target can carry its own condition.
 			if (facet === "condition" && directWorkerRecordUpdate(operation))
 				continue;
+			// A worker may transfer the record addressed by their own profile ID.
+			if (facet === "owner" && isWorkerRecordUpdate(operation)) continue;
 			if (
 				facet === "forEach" &&
 				directWorkerRecordUpdate(operation) &&

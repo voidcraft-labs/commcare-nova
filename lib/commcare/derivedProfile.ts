@@ -1,8 +1,8 @@
 /**
  * Derived CommCare profile properties owned by Nova.
  *
- * These are wire optimizations inferred from the app Nova already authors.
- * They are never stored in BlueprintDoc and never exposed as settings. The
+ * These wire properties come from the authored app and its retained Search
+ * result mode. The keys themselves belong to CommCare's profile. The
  * direct-update path uses the exported key tuple as its complete allowlist:
  * it may replace or remove only these keys while preserving every profile
  * value owned by the target project space.
@@ -40,6 +40,12 @@ export function hasEffectiveSearch(doc: BlueprintDoc): boolean {
 	});
 }
 
+export function usesIndexedSearchResults(doc: BlueprintDoc): boolean {
+	return (
+		doc.appSettings.searchResultMode !== "unindexed" && hasEffectiveSearch(doc)
+	);
+}
+
 /**
  * Project the profile optimization justified by the current document.
  *
@@ -51,7 +57,7 @@ export function hasEffectiveSearch(doc: BlueprintDoc): boolean {
 export function derivedProfileProperties(
 	doc: BlueprintDoc,
 ): Readonly<Record<string, string>> {
-	return hasEffectiveSearch(doc)
+	return usesIndexedSearchResults(doc)
 		? ({
 				"cc-index-case-search-results": "yes",
 			} satisfies NovaDerivedProfileProperties)

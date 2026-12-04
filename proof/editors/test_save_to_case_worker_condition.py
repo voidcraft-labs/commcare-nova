@@ -7,7 +7,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE, XFORMS
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare, vellum
-from proof.editors.conftest import TWO_LANGUAGE_APP, publish_hq_app
+from proof.editors.conftest import TWO_LANGUAGE_APP, publish_hq_app, write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -112,6 +112,90 @@ def test_vellum_and_native_workers_keep_one_conditional_worker_record_update(hq,
             assert admission["admitted"], admission["problems"]
             for decision, worker_present in (("keep", False), ("keep", True), ("save", True)):
                 _observe(state, core_runner, admission["app"], form, decision, worker_present)
+
+
+def test_worker_record_owner_guard_runs_beside_an_unconditional_case_write(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    """Isolate the owner leaf from a whole-block guard and keep the worker ID."""
+    from dataclasses import replace
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+
+    config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
+    base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
+    with hq_check(config) as (state, record):
+        author, app_id = _new_worker_survey(state, editor_driver, base)
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        source = _form_source(form.xmlns).replace(
+            f'<bind nodeset="{WRAPPER}" relevant="{CONDITION}"/>', "",
+        ).replace(
+            "<update><visits/></update>", "<update><visits/><owner_id/></update>",
+        ).replace(
+            f'<bind nodeset="{PATH}/update/visits" calculate="\'updated\'"/>',
+            f'<bind nodeset="{PATH}/update/visits" calculate="\'updated\'"/>'
+            f'<bind nodeset="{PATH}/update/owner_id" calculate="\'next-worker\'" relevant="{CONDITION}"/>',
+        )
+        source = (source.replace('<nova_operations><nova_condition_worker>', '')
+                  .replace('</nova_condition_worker></nova_operations>', '')
+                  .replace(f'<group ref="/data/nova_operations"><group ref="{WRAPPER}"/></group>', '')
+                  .replace(PATH, "/data/worker/case"))
+        _patched(state, app_id, form.unique_id, source, "guard the owner of the worker record")
+
+        def observe(stage):
+            saved = ops.builder_save(author, app_id, 0, 0)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            tree = etree.fromstring(saved.stored_source.encode())
+            [owner_bind] = tree.xpath("//*[local-name()='bind'][@nodeset='/data/worker/case/update/owner_id']")
+            assert owner_bind.get("relevant") == CONDITION
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                return run_both_answers(admission)
+
+        def run_both_answers(admission):
+            assert admission["admitted"], admission["problems"]
+            results = {}
+            for decision, expected_owner in (("keep", WORKER), ("save", "next-worker")):
+                restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                restore.append(etree.fromstring(_initial().encode()))
+                seed = operations.process_case_blocks(state, _submission(_initial()))
+                assert seed.refusal is None
+                table = load_answer_table()
+                table["novaKinds"]["worker-decision"] = [decision]
+                trace = core_runner.session(admission["app"], restore=etree.tostring(restore), answer_table=table,
+                                            question_kinds={"/data/decision": "worker-decision"})
+                run, = (run for run in trace["runs"]
+                        if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted")
+                step = form_step(run)
+                instance = etree.fromstring(step["submission"].encode())
+                [transaction] = instance.iter(f"{{{CASE}}}case")
+                assert transaction.get("case_id") == WORKER_CASE
+                assert transaction.findtext(f"{{{CASE}}}update/{{{CASE}}}owner_id") == (
+                    expected_owner if decision == "save" else None
+                )
+                [device] = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{WORKER_CASE}']")
+                submission, _ = unmarked_submission(run)
+                applied = operations.process_case_blocks(
+                    state, submission, cases=[seed.touched[WORKER_CASE].case],
+                )
+                assert applied.refusal is None
+                worker = applied.touched[WORKER_CASE].case
+                assert worker.case_json["visits"] == device.findtext("visits") == "updated"
+                assert worker.case_json["hq_user_id"] == device.findtext("hq_user_id") == WORKER
+                assert worker.owner_id == device.get("owner_id") == expected_owner
+                results[decision] = {"submission": step["submission"], "deviceOwner": device.get("owner_id"),
+                                     "serverOwner": worker.owner_id}
+            return results
+
+        before = observe("source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/decision", "worker-record-owner",
+            capture_source=lambda source: write_evidence("worker-record-owner-reader-source", source),
+        )
+        after = observe("published-and-reopened")
+        write_evidence("worker-record-owner-effect", {"source": before, "published": after})
+        later_review()
 
 
 def _new_worker_survey(state, driver, base):

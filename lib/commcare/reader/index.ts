@@ -9,6 +9,7 @@ import { bindCaseListActionTargets } from "./menus/registration";
 import "server-only";
 
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
+import { hasEffectiveSearch } from "../derivedProfile";
 import { inventoryIndex } from "../surface/inventory";
 import {
 	currentWorkMeter,
@@ -22,6 +23,7 @@ import {
 } from "../xpath/instanceSources";
 import { readApplication } from "./appShell";
 import { assembleDocument, assembleDocumentSteps } from "./assemble";
+import { withCandidate } from "./candidate";
 import { readCaseLists, readCaseListsSteps, settleCaseLists } from "./caseList";
 import {
 	compareEntryFacts,
@@ -143,6 +145,22 @@ const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 	[settleScalarConstraints],
 	[finishText],
 	[finishForms],
+	[
+		(ctx) => {
+			const doc = ctx.doc;
+			if (doc === undefined || !hasEffectiveSearch(doc)) return;
+			const mode =
+				ctx.input.source.profile.custom_properties?.[
+					"cc-index-case-search-results"
+				];
+			if (mode !== "yes" || ctx.input.sourceSearchIndexingAvailable === false) {
+				ctx.doc = withCandidate(doc, (candidate) => {
+					candidate.appSettings.searchResultMode =
+						mode === "yes" ? "indexing-unavailable" : "unindexed";
+				});
+			}
+		},
+	],
 	[assembleDocument, assembleDocumentSteps],
 ];
 

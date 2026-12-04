@@ -23,6 +23,7 @@ import {
 	type WorkingSource,
 } from "@/lib/commcare/hq/workingLocationFixture";
 import { isJsonObject } from "@/lib/commcare/reader/jsonCursor";
+import { offersSearch } from "@/lib/commcare/reader/menus/modules";
 import { WorkLimitReached } from "@/lib/commcare/workMeter";
 import type { ConditionalFactory } from "@/lib/commcare/xpath/instanceSources";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
@@ -566,6 +567,28 @@ export async function readReadingProjectData(input: {
 	const factories = await factoryReads.read();
 	if (factories.kind === "failed") return factories;
 	const sourceProjectFactories = factories.facts;
+	let sourceSearchIndexingAvailable: boolean | undefined;
+	if (
+		[input.source, input.alsoSource].some(
+			(source) =>
+				source?.profile.custom_properties?.["cc-index-case-search-results"] ===
+					"yes" &&
+				Array.isArray(source.raw.modules) &&
+				source.raw.modules.some((menu) => isJsonObject(menu) && offersSearch(menu)),
+		)
+	) {
+		const flag = await readHqSourceFlag(creds, domain, "CUSTOM_PROPERTIES", {
+			cancel,
+		});
+		if (flag.kind === "failed") return flag;
+		if (flag.kind === "not-a-member") {
+			return {
+				kind: "failed",
+				failure: { kind: "not-a-member", request: "project-spaces", status: 403 },
+			};
+		}
+		sourceSearchIndexingAvailable = flag.kind === "applied";
+	}
 
 	const tags = lookups.tables.map((read) => read.table.tag);
 	const projectTables = await project.tables(tags);
@@ -605,6 +628,7 @@ export async function readReadingProjectData(input: {
 		kind: "read",
 		data: {
 			sourceProjectFactories,
+			sourceSearchIndexingAvailable,
 			suiteDetails,
 			...assembleReadingProjectData({
 				origin: { server: input.server, domain },

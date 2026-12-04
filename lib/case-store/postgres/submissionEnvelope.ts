@@ -2656,6 +2656,7 @@ async function resolveOperationProgram(
 		rename?: true;
 	}> = [];
 	const skippedWrites = new Map<number, Set<number>>();
+	const skippedOwners = new Set<number>();
 	const skipWrite = (instance: number, write: number) => {
 		let writes = skippedWrites.get(instance);
 		if (writes === undefined) {
@@ -2667,7 +2668,17 @@ async function resolveOperationProgram(
 	for (const [index, instance] of instances.entries()) {
 		if (!executing[index]) continue;
 		const operation = instance.envelope.operation;
-		if (operation.ownerCondition !== undefined) {
+		const ownerAnswer =
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.updateOwner?.requiresPresentAnswer
+				? caseWriteValueField(operation.owner)
+				: undefined;
+		if (
+			ownerAnswer?.link === false &&
+			instance.absentFields?.has(ownerAnswer.field)
+		) {
+			skippedOwners.add(index);
+		} else if (operation.ownerCondition !== undefined) {
 			leafGuardSlots.push({ instance: index });
 			leafGuardRequests.push({
 				instance: index,
@@ -2754,7 +2765,6 @@ async function resolveOperationProgram(
 		bindingsFor,
 		leafGuardRequests,
 	);
-	const skippedOwners = new Set<number>();
 	const skippedLaterOwners = new Set<number>();
 	const skippedRetypes = new Set<number>();
 	const skippedRenames = new Set<number>();
@@ -2883,8 +2893,8 @@ async function resolveOperationProgram(
 					...((write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&
-							writeDataType(program, instance.envelope, writeIndex) === "text")) &&
-						{ savedAsText: true as const }),
+							writeDataType(program, instance.envelope, writeIndex) ===
+								"text")) && { savedAsText: true as const }),
 				},
 			);
 		}
@@ -3397,7 +3407,7 @@ async function resolveOperationProgram(
 			(operation.action !== "update" ||
 				closes ||
 				operation.retype ||
-				operation.owner ||
+				(operation.owner && operation.target.kind !== "worker-record") ||
 				operation.rename ||
 				operation.links?.length)
 		) {

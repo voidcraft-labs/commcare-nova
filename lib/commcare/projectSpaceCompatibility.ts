@@ -823,18 +823,21 @@ export function projectSpaceCompatibilityProbePlan(
 		});
 	}
 
-	const advisories: HqProjectSpaceAdvisoryProbePlan[] = searchReasons
-		? [
-				{
-					advisory: projectSpaceAdvisoryUse("large-search-performance", [
-						...searchReasons,
-					]),
-					featureFlags: [HQ_PRIVATE_FEATURE_FLAGS["large-search-performance"]],
-					featureFlagsOff: [],
-					runtimeProbes: [],
-				},
-			]
-		: [];
+	const advisories: HqProjectSpaceAdvisoryProbePlan[] =
+		searchReasons && doc.appSettings.searchResultMode !== "unindexed"
+			? [
+					{
+						advisory: projectSpaceAdvisoryUse("large-search-performance", [
+							...searchReasons,
+						]),
+						featureFlags: [
+							HQ_PRIVATE_FEATURE_FLAGS["large-search-performance"],
+						],
+						featureFlagsOff: [],
+						runtimeProbes: [],
+					},
+				]
+			: [];
 
 	return { capabilities, advisories };
 }

@@ -450,6 +450,7 @@ export function* makeHqChangeReadingsSteps(
 		lookup: data.lookups,
 		organization: data.organization,
 		sourceProjectFactories: data.sourceProjectFactories,
+		sourceSearchIndexingAvailable: data.sourceSearchIndexingAvailable,
 		appStrings: readingAppStrings(lookup),
 		recordDialect: recordDialectRoundTrip,
 		knownCaseTypes: knownCaseTypesOf(reference.doc),
