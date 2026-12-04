@@ -32,6 +32,22 @@ def case_list_image_override(authoring, app_id):
     assert kept.modules[0].case_details.short.columns[5].enum[1].value["en"].endswith("/active.png")
 
 
+def unmapped_generated_form_recording(authoring, app_id):
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+
+    carried = "jr://file/commcare/audio/data/animal_name.mp3"
+    omitted = "jr://file/commcare/audio/data/unmapped-form-recording.mp3"
+    key = "forms.m0f0.audio"
+    _pages.save_form_media(authoring, app_id, 0, 0, audio=carried)
+    ops.set_json(authoring, app_id, "/translations", {"en": {key: omitted}})
+    app = operations.held_app(authoring.state, app_id)
+    assert parse_app_strings(app.create_app_strings("en"))[key] == omitted
+    assert carried in app.all_media_paths()
+    assert omitted not in app.all_media_paths()
+
+
 def menu_icon_override_with_only_a_map_entry(authoring, app_id):
     _menu_icon_override_with_form_carrier(authoring, app_id, None)
 

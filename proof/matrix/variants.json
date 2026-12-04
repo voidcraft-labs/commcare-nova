@@ -27699,11 +27699,22 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-overrides-a-form-recording-with-an-unmapped-local-path",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-local-address-without-file",
+		"change": { "op": "named", "name": "unmapped_generated_form_recording" },
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/mediaByLanguage/eng/audioAddressOverride",
+				"value": "jr://file/commcare/audio/data/unmapped-form-recording.mp3"
+			}
+		]
+	},
+	{
 		"id": "hq-media/translation-overrides-a-menu-icon-without-a-map-entry",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-icon-without-mapping",
-		"standing": "fix-in-hq",
-		"place": { "kind": "app" },
 		"change": {
 			"op": "set-json",
 			"pointer": "/translations",
@@ -27712,20 +27723,40 @@
 					"modules.m0.icon": "jr://file/commcare/image/data/unmapped-menu-icon.png"
 				}
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "jr://file/commcare/image/data/unmapped-menu-icon.png"
+			}
+		]
 	},
 	{
 		"id": "hq-media/translation-overrides-menu-audio-with-only-a-map-entry",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-audio-only-in-media-map",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "app"
-		},
 		"change": {
 			"op": "named",
 			"name": "menu_audio_override_with_only_a_map_entry"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/audioAddressOverride",
+				"value": "jr://file/commcare/audio/data/animal_name.mp3"
+			}
+		]
 	},
 	{
 		"id": "hq-media/translation-overrides-menu-audio-with-a-second-language-carrier",
@@ -27749,23 +27780,47 @@
 		"id": "hq-media/translation-overrides-menu-audio-with-carrier-excluded-from-one-installation",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-audio-outside-installation-languages",
-		"standing": "fix-in-hq",
-		"place": { "kind": "app" },
 		"change": {
 			"op": "named",
 			"name": "menu_audio_override_with_a_carrier_excluded_from_one_installation"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/audioLabelOverride",
+				"value": {
+					"$projectFile": "jr://file/commcare/audio/data/animal_name.mp3"
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-media/translation-overrides-menu-audio-with-carrier-excluded-from-two-language-installation",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-audio-outside-installation-languages",
-		"standing": "fix-in-hq",
-		"place": { "kind": "app" },
 		"change": {
 			"op": "named",
 			"name": "menu_audio_override_with_a_carrier_excluded_from_a_two_language_installation"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/audioLabelOverride",
+				"value": {
+					"$projectFile": "jr://file/commcare/audio/data/animal_name.mp3"
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-media/translation-overrides-menu-audio-with-a-nonfile-value",
@@ -27787,12 +27842,22 @@
 		"id": "hq-media/translation-overrides-a-menu-icon-with-only-a-map-entry",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-icon-only-in-media-map",
-		"standing": "fix-in-hq",
-		"place": { "kind": "app" },
 		"change": {
 			"op": "named",
 			"name": "menu_icon_override_with_only_a_map_entry"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "jr://file/commcare/image/data/animal_name.png"
+			}
+		]
 	},
 	{
 		"id": "hq-media/translation-overrides-a-menu-icon-with-carrier-in-another-language",
@@ -27816,12 +27881,24 @@
 		"id": "hq-media/translation-overrides-a-menu-icon-outside-installation-languages",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-icon-outside-installation-languages",
-		"standing": "fix-in-hq",
-		"place": { "kind": "app" },
 		"change": {
 			"op": "named",
 			"name": "menu_icon_override_with_carrier_outside_named_profile"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/iconOverride",
+				"value": {
+					"$projectFile": "jr://file/commcare/image/data/animal_name.png"
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-media/validation-message-media",
