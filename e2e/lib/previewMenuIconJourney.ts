@@ -58,6 +58,9 @@ export async function verifyAndroidMenuIcons(page: Page) {
 			`url("${httpIcon}")`,
 		);
 		await expect(visit.locator("[data-menu-fallback]")).toHaveCount(0);
+		await expect(visit.locator("span")).toHaveCSS("background-size", "cover");
+		await page.getByRole("button", { name: "Use grid layout" }).click();
+		await expect(visit.locator("span")).toHaveCSS("background-size", "contain");
 		await page.getByRole("button", { name: "English" }).click();
 		await page.getByRole("button", { name: "Android" }).click();
 		await visit.scrollIntoViewIfNeeded();

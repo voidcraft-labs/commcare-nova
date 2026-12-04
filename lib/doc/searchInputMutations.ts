@@ -12,6 +12,7 @@ import {
 	isOwnerOnlyCaseSearchConfig,
 	searchInputDefault,
 	searchInputScreenExpressions,
+	searchAddressReceiverSources,
 } from "@/lib/domain";
 import { type CheckPath, walkInputRefs } from "@/lib/domain/expression";
 import { searchAnswerFieldDependents } from "./searchReadDependents";
@@ -177,9 +178,7 @@ export function searchInputRemovalDependencies(
 		if (
 			target.kind === "address" &&
 			input.kind !== "address" &&
-			(input.addressReceiver?.kind === "address" ||
-				input.addressReceiver?.kind === "address-clear") &&
-			input.addressReceiver.source === target.uuid
+			searchAddressReceiverSources(input.addressReceiver).includes(target.uuid)
 		) {
 			dependencies.push({
 				kind: "search-address-receiver",

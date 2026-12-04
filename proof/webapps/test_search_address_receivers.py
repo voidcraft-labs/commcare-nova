@@ -441,3 +441,89 @@ def test_hidden_picker_survives_hq_save_and_nova_publication(
         }
         save()
         worker("reopened")
+
+
+@pytest.mark.parametrize(
+    ("expression", "from_home", "from_office"),
+    [
+        ("home office-region", "Upper valley", "Upper valley"),
+        ("home.namespace office-region", "Upper valley", "Upper valley"),
+        ("home.namespace-region", "Upper valley", "typed again"),
+        ("home absent-region", "Upper valley", "typed again"),
+    ],
+    ids=["two-pickers", "namespaced-and-plain", "one-namespaced-picker", "picker-and-unused-topic"],
+)
+def test_address_receiver_uses_all_published_events_in_the_saved_subscription(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, expression, from_home, from_office,
+):
+    """A saved receive topic can be an event list, with native jQuery namespaces."""
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import save_search_prompts
+
+    def change(app):
+        _geocoder_fields(app, "text")
+        prompts = app["modules"][0]["search_config"]["properties"]
+        address = next(prompt for prompt in prompts if prompt["name"] == "home")
+        prompts.insert(1, {**address, "name": "office", "label": {"en": "Office address"}})
+        village = next(prompt for prompt in prompts if prompt["name"] == "village")
+        village["receiver_expression"] = expression
+
+    def choose(picker):
+        selector = f"#{picker}_mapbox"
+        return [
+            {"eval": TYPE_ADDRESS["eval"].replace("[id$=_mapbox]", selector)},
+            {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": selector},
+             "within": 8000},
+            steps.SETTLE,
+        ]
+
+    read = {"eval": """() => document.querySelector('input.query-field[id="Village"]').value"""}
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu = save_search_prompts(project, change)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        stored = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu)
+        assert next(prompt.receiver_expression for prompt in stored.search_config.properties
+                    if prompt.name == "village") == expression
+        def observe(stage):
+            opening = [
+                {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+                *steps.open_app("Client search"),
+                *steps.choose("Clients"),
+                *steps.choose("Followup Form"),
+                steps.SCREEN,
+                *choose("home"),
+            ]
+            after_home = [read, *steps.fill('input.query-field[id="Village"]', "typed again"), *choose("office")]
+            with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+                run = Session(release, editor_driver).run([
+                    *opening, *after_home, read, *steps.run_search(), steps.SCREEN,
+                ])
+            evidence(f"address-event-list-{stage}", {
+                "selector": expression, "outcomes": run.outcomes, "pageErrors": run.page_errors,
+            })
+            assert not run.page_errors, run.page_errors
+            assert not any(outcome.get("missed") for outcome in run.outcomes), run.outcomes
+            assert run.value(len(opening)) == from_home
+            assert run.value(len(opening) + len(after_home)) == from_office
+            [sent] = [row["inputs"] for request in _menu_requests(run) if request["searched"]
+                      for row in request["queryData"].values() if isinstance(row, dict) and row.get("execute")]
+            assert sent["village"] == from_office
+
+        observe("hq")
+        base = registry.base("hq-search")
+        author = Authoring(project.unit, {}, base.id, editor_driver, project.unit.operation)
+        later_review = republish_linked_form(
+            author, base, project.app_id, 0, 1, "/data/visit_note", "address-event-list",
+            capture_source=lambda source: evidence("address-event-list-reader-source", source),
+        )
+        reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened
+        stored = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu)
+        assert next(prompt.receiver_expression for prompt in stored.search_config.properties
+                    if prompt.name == "village") == expression
+        observe("nova-published-and-reopened")
+        later_review()
