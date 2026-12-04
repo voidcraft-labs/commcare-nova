@@ -61,6 +61,8 @@ export interface ReadProjectionInputs {
 	readonly assets: AssetManifest;
 }
 
+import { keepsSeparateNavigationPath } from "./menus/navMedia";
+
 const JR_FILE = "jr://file/";
 
 interface Built {
@@ -271,6 +273,7 @@ function built(ctx: ReadContext): Built {
 /** `path` as a projection prints it: the kept path of the asset it names, where the media index
  *  resolves it to an asset a reference of the reading names; otherwise `path` itself. */
 export function keptMediaPath(ctx: ReadContext, path: string): string {
+	if (keepsSeparateNavigationPath(ctx, path)) return path;
 	const resolution = ctx.input.media.resolve(path);
 	if (resolution.kind !== "asset") return path;
 	return built(ctx).kept.get(resolution.assetId) ?? path;

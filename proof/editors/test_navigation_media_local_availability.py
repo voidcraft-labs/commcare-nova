@@ -4,6 +4,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
+from lxml import etree
 
 from proof.checks.compare.app_strings import parse_app_strings
 from proof.editors import compare
@@ -16,6 +17,7 @@ from proof.hq.test_installation_profiles import offline_download, profile_payloa
 from proof.matrix import ops
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages, case_lists
+from proof.matrix.variants.menus_and_case_lists import case_list_icon_column_over_values
 from proof.webapps import hq as webapps_hq
 
 ORDINARY_IMAGE = "jr://file/commcare/image/village.png"
@@ -84,6 +86,79 @@ def test_navigation_translation_keeps_the_files_each_installation_holds(hq, edit
         later_review = republish_linked_form(
             author, base, app_id, 0, 1, "/data/visit_note", f"navigation-files-{carrier}",
             capture_source=lambda source: write_evidence("navigation-file-reader-source", source),
+        )
+        observe("nova-published-and-reopened")
+        later_review()
+
+
+@pytest.mark.parametrize("surface", ["menu", "case-row"])
+def test_same_media_object_at_two_paths_can_be_available_in_only_one_installation(hq, editor_driver, surface):
+    """HQ distributes exact saved paths even when two point to the same uploaded file."""
+    from corehq.apps.app_manager.tasks import create_build_files_for_all_app_profiles
+
+    config = replace(
+        case_lists.BASE.configuration,
+        privileges=case_lists.BASE.configuration.privileges | {"BUILD_PROFILES"},
+    )
+    base = replace(case_lists.BASE, configuration=config)
+    with hq_check(config) as (state, _):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        if surface == "case-row":
+            case_list_icon_column_over_values(author, app_id)
+        _pages.set_languages(author, app_id, ["en", "fr"])
+        _pages.attach_media(author, app_id, ORDINARY_IMAGE)
+        _pages.attach_media(author, app_id, TRANSLATED_IMAGE, like=ORDINARY_IMAGE)
+        _pages.save_menu_media(author, app_id, 0, image=ORDINARY_IMAGE)
+        ops.set_json(author, app_id, "/modules/0/forms/0/media_image", {"fr": TRANSLATED_IMAGE})
+        source = operations.held_app(state, app_id)
+
+        def image_key(suite):
+            if surface == "menu":
+                return "modules.m0.icon"
+            [key] = etree.fromstring(suite).xpath(
+                "./detail[@id='m0_case_short']/field/template[@form='image']"
+                "//variable[@name='ka']/locale/@id",
+            )
+            return key
+
+        translations = {**source.translations.get("en", {}), image_key(source.create_suite()): TRANSLATED_IMAGE}
+        _pages.save_ui_translations(author, app_id, {"en": translations})
+        ops.set_json(author, app_id, "/build_profiles", {
+            "english": profile_payload("English", ["en"]),
+            "both": profile_payload("English and French", ["en", "fr"]),
+        })
+        def observe(stage):
+            app = operations.held_app(state, app_id)
+            assert app.translations["en"][image_key(app.create_suite())] == TRANSLATED_IMAGE
+            assert app.modules[0].media_image["en"] == ORDINARY_IMAGE
+            assert app.modules[0].forms[0].media_image["fr"] == TRANSLATED_IMAGE
+            media = app.multimedia_map
+            assert media[ORDINARY_IMAGE].multimedia_id == media[TRANSLATED_IMAGE].multimedia_id
+            with build_seams():
+                release = webapps_hq._make_build(state, app)
+            with patch.object(create_build_files_for_all_app_profiles, "delay"):
+                webapps_hq._release(state, app_id, release._id)
+
+            paths = [address.removeprefix("jr://file/") for address in (ORDINARY_IMAGE, TRANSLATED_IMAGE)]
+            packages = {}
+            for profile in ("english", "both"):
+                with build_seams(), hq_redis.shared(None), state.committing():
+                    files = offline_download(state, release, profile)
+                table = parse_app_strings(files["en/app_strings.txt"].decode())
+                selected = table[image_key(files["suite.xml"])]
+                assert selected == TRANSLATED_IMAGE
+                assert paths[0] in files
+                assert (paths[1] in files) == (profile == "both")
+                if profile == "both":
+                    assert files[paths[0]] == files[paths[1]]
+                packages[profile] = {"selected": selected, "selectedFilePresent": paths[1] in files}
+            write_evidence(f"same-object-{surface}-exact-path-availability-{stage}", packages)
+
+        observe("hq-source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 1, "/data/visit_note", f"same-object-{surface}-exact-path-availability",
+            capture_source=lambda source: write_evidence("same-object-path-reader-source", source),
         )
         observe("nova-published-and-reopened")
         later_review()

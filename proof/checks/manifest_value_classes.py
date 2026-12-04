@@ -6730,11 +6730,21 @@ def address_receive_outside_selector(use, manifest):
         return False
     value, config = saved
     _, _, safe = _address_subscribe(config, value)
-    return (not safe or ADDRESS_RECEIVE_SELECTOR.fullmatch(value) is None
+    return not address_subscription_prevents_web_search_opening(use, manifest) and (
+            not safe or ADDRESS_RECEIVE_SELECTOR.fullmatch(value) is None
             and not ADDRESS_TOPIC.fullmatch(value)
             and not address_receive_without_component(use, manifest)
             and not address_receiver_combined_events(use, manifest)
             and not address_receiver_dormant_subscription(use, manifest))
+
+
+def address_subscription_prevents_web_search_opening(use, manifest):
+    saved = _saved_address_subscription(use)
+    if saved is None:
+        return False
+    selector, config = saved
+    topics, _, _ = _address_subscribe(config, selector)
+    return any(_address_event_type(topic) in _ADDRESS_SETUP_EVENTS for topic in topics)
 
 
 def address_receiver_combined_events(use, manifest):
@@ -13416,7 +13426,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -17315,6 +17325,7 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,
     "case-search/address-receiver-dormant-subscription": address_receiver_dormant_subscription,
+    "address-subscription-prevents-web-search-from-opening": address_subscription_prevents_web_search_opening,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,

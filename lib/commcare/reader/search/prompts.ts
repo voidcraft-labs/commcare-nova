@@ -461,6 +461,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}address-receiver-dormant-subscription`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
+	addressReceiverWorkerSetup: refuse(
+		`${S}address-subscription-prevents-web-search-from-opening`,
+		"schema:CaseSearchProperty.receiver_expression",
+	),
 	addressReceiverEvents: take(
 		`${S}address-receiver-combined-event-subscriptions`,
 		"schema:CaseSearchProperty.receiver_expression",
@@ -1700,8 +1704,9 @@ function readPrompt(
 			);
 		if (RECEIVER_REFUSED_APPEARANCES.has(inputType))
 			refuseWith("receiver_expression", P.receiverOther);
-		else if (hasNativeSetup || unstableNamespace)
-			refuseWith("receiver_expression", P.receiver);
+		else if (hasNativeSetup)
+			refuseWith("receiver_expression", P.addressReceiverWorkerSetup);
+		else if (unstableNamespace) refuseWith("receiver_expression", P.receiver);
 		else if (
 			!hasPublisher &&
 			typeof sourceReceiver === "string" &&

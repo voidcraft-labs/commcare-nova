@@ -84,15 +84,35 @@ export function caseImageMapFile(
 	code: string | undefined,
 	languages: readonly string[],
 ): CaseImageFileSlot | undefined {
+	return caseImageMapSelection(entry, code, languages)?.file;
+}
+
+export function caseImageMapSelection(
+	entry: CaseImageFiles,
+	code: string | undefined,
+	languages: readonly string[],
+): { file: CaseImageFileSlot; language?: string } | undefined {
 	const files = entry.filesByCode;
-	if (files === undefined) return entry.assetId;
+	if (files === undefined) return entry.assetId && { file: entry.assetId };
 	const codes = code === undefined ? languages : [code, ...languages];
-	for (const pick of codes) {
-		const file = ownRecordValue(files, pick);
-		if (file !== undefined) return file;
+	for (const language of [...codes, ...Object.keys(files).sort().slice(0, 1)]) {
+		const file = ownRecordValue(files, language);
+		if (file !== undefined) return { file, language };
 	}
-	const former = Object.keys(files).sort()[0];
-	return former === undefined ? undefined : ownRecordValue(files, former);
+}
+
+export function caseImageSelection(
+	entry: CaseImageFiles,
+	view: CaseImageView,
+	code: string,
+	languages: readonly string[],
+):
+	| { file: CaseImageFileSlot; language?: string; view?: CaseImageView }
+	| undefined {
+	const override = caseImageOverride(entry, view, code);
+	return override === undefined
+		? caseImageMapSelection(entry, code, languages)
+		: { file: override, language: code, view };
 }
 
 /** The default Core locale takes the first nonblank value in build language order. */
