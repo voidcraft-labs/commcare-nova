@@ -256,11 +256,10 @@ A network icon address stays on the navigation item’s generated locale.
 The ordinary image activates the icon slot and keeps its existing package
 entry. Android’s list and grid menus load recognized HTTP and HTTPS addresses
 on the main thread. The installed CommCare app’s Android policy denies that
-request, including mixed-case HTTP and HTTPS schemes. Nova checks each
-Android installation against the icons its languages and screens can reach.
-If an icon requires a network request, Nova explains the stop in Preview and
-when downloading that installation. A profile whose languages use packaged
-icons can still run on Android. Web Apps passes a direct lowercase HTTP
+request, including mixed-case HTTP and HTTPS schemes. The address is retained
+in the installation. Android Preview shows the stop only when the current
+language resolves a network icon on a visible choice of the current screen.
+Other screens and languages continue with their own icons. Web Apps passes a direct lowercase HTTP
 address to the browser and consults the released media map for other values.
 A failed request for a direct HTTP icon leaves the reserved image area
 blank. Switching the item back to its shared icon removes the override.

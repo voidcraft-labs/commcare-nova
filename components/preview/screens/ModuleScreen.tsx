@@ -639,6 +639,8 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 									key={key}
 									entry={{
 										...caseListEntry,
+										icon: menuSource.modules[entry.moduleUuid]?.caseListMenuItem
+											?.icon,
 										audioLabel: navigationAudio.audioLabel,
 									}}
 									audioAddress={navigationAudio.audioAddress}
