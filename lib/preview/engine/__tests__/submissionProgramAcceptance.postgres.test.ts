@@ -1818,9 +1818,10 @@ describe("engine → builder → executor acceptance", () => {
 					source?: BlueprintDoc;
 					types?: string[];
 					declaredType?: string;
-					propertyType?: "time" | "text" | "int";
+					propertyType?: "time" | "text" | "int" | "date";
 					edited?: boolean;
 					lexical?: true | "missing-witness";
+					declaredRoute?: string;
 				} = {},
 			) => {
 				const sourceField = Object.values(doc.fields).find(
@@ -1864,6 +1865,31 @@ describe("engine → builder → executor acceptance", () => {
 						),
 					}),
 				};
+				const declaredRoute = options.declaredRoute;
+				if (declaredRoute !== undefined) {
+					const targetForm = scopedDoc.forms[form];
+					scopedDoc.forms = {
+						...scopedDoc.forms,
+						[form]: {
+							...targetForm,
+							caseOperations: targetForm.caseOperations?.map((op) => ({
+								...op,
+								writes: op.writes?.map((write) =>
+									write.fromLinkedRecord && write.via?.length === 1
+										? {
+												...write,
+												fromLinkedRecord: undefined,
+												via: [
+													{ ...write.via[0], throughCaseType: declaredRoute },
+												],
+											}
+										: write,
+								),
+							})),
+						},
+					};
+				}
+
 				if (options.edited)
 					scopedDoc.forms = {
 						...doc.forms,
@@ -2068,7 +2094,14 @@ describe("engine → builder → executor acceptance", () => {
 			const repointed = await submit(
 				"repoint",
 				() => connect("district-b", "district"),
-				{ types: ["household", "outreach"] },
+				route.length === 1 && ["parent", "host"].includes(lastHop)
+					? {
+							types: ["outreach"],
+							declaredRoute: "outreach",
+							declaredType: "outreach",
+							propertyType: advanced ? "date" : "int",
+						}
+					: { types: ["household", "outreach"] },
 			);
 			expect(
 				repointed.caseDatabasePatch?.rows.find(

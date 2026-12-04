@@ -68,6 +68,7 @@ import {
 	caseWriteValueField,
 	deriveAuthoredCaseId,
 	fixedRetypeGuardType,
+	followsRestoredWritePath,
 	isFacetWriteThroughIndex,
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
@@ -3793,9 +3794,15 @@ async function resolveOperationProgram(
 			let linkedWrite: LinkedPropertyWrite | undefined;
 			let destinationCaseId = target.caseId;
 			let actualType = target.snapshotCaseType;
-			if (write.fromLinkedRecord) {
+			if (
+				write.fromLinkedRecord ||
+				(opening && followsRestoredWritePath(write))
+			) {
 				const via = write.via;
-				if (!isLinkedRecordWritePath(via))
+				if (
+					!via?.length ||
+					(write.fromLinkedRecord && !isLinkedRecordWritePath(via))
+				)
 					throw new CaptureSubmissionRejectedError(
 						"This case change needs a path of named links.",
 					);
@@ -3825,12 +3832,18 @@ async function resolveOperationProgram(
 				// Name, owner, external ID and location have their own case columns.
 				// Only a dynamic property can add an entry to the reached type's schema.
 				if (
+					(write.fromLinkedRecord ||
+						restoredType !== instance.envelope.viaCaseTypes?.get(writeIndex)) &&
 					!isFacetWriteThroughIndex(write) &&
 					!isScalarColumnWrite(write.property)
 				) {
 					const answer = caseWriteValueField(write.value);
-					const answerType =
+					const fieldType =
 						answer && !answer.link && program.formFieldTypes?.get(answer.field);
+					const answerType = write.fromLinkedRecord
+						? fieldType
+						: fieldType ||
+							writeDataType(program, instance.envelope, writeIndex);
 					if (!answerType)
 						throw new CaptureSubmissionRejectedError(
 							"The answer type could not be verified. Reopen the form.",

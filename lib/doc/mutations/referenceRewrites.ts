@@ -12,7 +12,10 @@ import {
 	type ProseTemplate,
 	readSlotValues,
 } from "@/lib/domain";
-import { linkedWritePropertyScope } from "@/lib/domain/caseWriteViews";
+import {
+	followsRestoredWritePath,
+	linkedWritePropertyScope,
+} from "@/lib/domain/caseWriteViews";
 import { nameAfterReachedPropertyRename } from "@/lib/domain/columnRelation";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
@@ -128,7 +131,7 @@ export function rewriteFormReferenceSlots(
 						? ops.moduleCaseType
 						: (operation.retype ?? operation.caseType);
 				for (const write of operation.writes ?? []) {
-					if (write.fromLinkedRecord) {
+					if (followsRestoredWritePath(write)) {
 						const scope = linkedWritePropertyScope(
 							ops.doc,
 							form.uuid,

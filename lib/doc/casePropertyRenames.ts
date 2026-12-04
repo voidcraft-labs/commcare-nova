@@ -14,7 +14,10 @@ import {
 	materializableCaseTypes,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
-import { linkedWritePropertyScope } from "@/lib/domain/caseWriteViews";
+import {
+	followsRestoredWritePath,
+	linkedWritePropertyScope,
+} from "@/lib/domain/caseWriteViews";
 import {
 	columnPropertyBindings,
 	nameAfterReachedPropertyRename,
@@ -205,7 +208,7 @@ export function planCasePropertyRenames(
 	for (const form of Object.values(doc.forms)) {
 		for (const op of form.caseOperations ?? []) {
 			for (const write of op.writes ?? []) {
-				if (!write.fromLinkedRecord) continue;
+				if (!followsRestoredWritePath(write)) continue;
 				const scope = linkedWritePropertyScope(
 					doc,
 					form.uuid,

@@ -101,7 +101,10 @@ import {
 	carrierCaseRelations,
 	caseTypesWithRelations,
 } from "@/lib/domain/appCaseRelations";
-import { linkedWritePropertyScope } from "@/lib/domain/caseWriteViews";
+import {
+	followsRestoredWritePath,
+	linkedWritePropertyScope,
+} from "@/lib/domain/caseWriteViews";
 import { columnPropertyBindings } from "@/lib/domain/columnRelation";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
@@ -958,7 +961,7 @@ function extractFormEdges(
 					// The form's own case takes the module's case type, so a
 					// module retype re-keys its writes.
 					if (operation.action === "own") sink.markCtx();
-					if (write.fromLinkedRecord) {
+					if (followsRestoredWritePath(write)) {
 						const scope = linkedWritePropertyScope(
 							doc,
 							form.uuid,

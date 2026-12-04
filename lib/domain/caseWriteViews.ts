@@ -94,6 +94,17 @@ export function isLinkedRecordWritePath(
 	);
 }
 
+/** The emitted update key follows these links by name. A type on a
+ * cataloged parent or host step supplies authoring context only. */
+export function followsRestoredWritePath(write: CaseOperationWrite): boolean {
+	return (
+		write.fromLinkedRecord === true ||
+		write.via?.every(
+			({ identifier }) => identifier === "parent" || identifier === "host",
+		) === true
+	);
+}
+
 /** The basic linked write whose native case block remains even when no answer is present. */
 export function isParentUserWritePath(
 	via: readonly RelationStep[] | undefined,

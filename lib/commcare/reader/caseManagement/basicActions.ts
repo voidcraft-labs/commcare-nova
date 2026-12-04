@@ -1996,23 +1996,11 @@ function readUpdateMap(
 			}
 			const steps = ancestorSteps(r.ctx, r.caseType, indices);
 			const mixedUserRoute = indices.includes("user") && !typedUserPath;
-			const questionPath = cursor.peek("question_path");
-			const draft = r.form.xform;
-			const path = ownerQuestionPath(r.form, questionPath);
-			const node = path === null ? undefined : draft?.nodes.get(path);
-			const directClock =
-				node !== undefined &&
-				draft !== null &&
-				fieldOfNode(draft, node)?.kind === "datetime";
-			// The authored catalog is a hint. HQ takes the saved case ID from
-			// that link, including on a close form. Keep the dedicated clock
-			// and managed worker projections when their contracts apply.
 			fromLinkedRecord =
-				(steps === undefined ||
-					mixedUserRoute ||
-					(!typedUserPath && !directClock)) &&
+				(steps === undefined || mixedUserRoute) &&
 				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
-				!namesAttachment(r.form, questionPath);
+				(r.type === "followup" || r.type === "close") &&
+				!namesAttachment(r.form, cursor.peek("question_path"));
 			if (fromLinkedRecord) via = route;
 			else if (mixedUserRoute) {
 				refuseEntry(cursor, BASIC_CLAIMS.viaUser, key);

@@ -1157,10 +1157,16 @@ function readProperties(
 			}
 			const mixedUserRoute = indices.includes("user") && !firstUserIndex;
 			const steps = ancestorSteps(r.ctx, slashes.caseType, indices);
-			// The authored catalog does not restrict which case the saved
-			// link reaches in the worker's restore.
 			fromLinkedRecord =
-				(!firstUserIndex || steps === undefined) &&
+				(slashes.kind === "automatic" ||
+					steps === undefined ||
+					mixedUserRoute ||
+					indices.some(
+						(identifier) =>
+							identifier !== "parent" &&
+							identifier !== "host" &&
+							identifier !== "user",
+					)) &&
 				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
 			if (fromLinkedRecord) via = route;
