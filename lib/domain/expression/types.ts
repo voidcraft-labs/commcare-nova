@@ -686,6 +686,7 @@ export const CALL_FUNCTIONS = [
 	"count-selected",
 	"decrypt-string",
 	"depend",
+	"device-datetime-default",
 	"distance",
 	"distinct-values",
 	"encrypt-string",
