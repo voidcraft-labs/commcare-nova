@@ -138,6 +138,8 @@ export interface LaneDeclaration {
 }
 
 export interface LaneReadInput {
+	/** The synthetic HQ project that served these replies, when it has a named runtime behavior. */
+	readonly sourceDomain?: string;
 	/** The Nova app id the reading mints or matches under: the corpus document's `doc.appId`,
 	 *  which for an `hq-authored` document is the base's id, as a targeted document's is its own. */
 	readonly appId: string;
@@ -561,6 +563,7 @@ async function firstReading(
 		key: {
 			projectId: "proof-lane",
 			...LANE_TARGET,
+			domain: input.sourceDomain ?? LANE_TARGET.domain,
 			remoteAppId: remoteAppIdOf(input.application),
 		},
 		readingId: LANE_READING_ID,
@@ -1000,15 +1003,22 @@ async function readBack(
 
 	let reading = await readHqAppForReading(
 		creds,
-		LANE_TARGET.domain,
+		input.sourceDomain ?? LANE_TARGET.domain,
 		remoteAppId,
 	);
 	if (reading.kind === "changed")
-		reading = await readHqAppForReading(creds, LANE_TARGET.domain, remoteAppId);
+		reading = await readHqAppForReading(
+			creds,
+			input.sourceDomain ?? LANE_TARGET.domain,
+			remoteAppId,
+		);
 	if (reading.kind !== "read") return account(readingStop(reading));
 	const { source, modules } = reading;
 
-	const readFlag = createHqSourceFlagReader(creds, LANE_TARGET.domain);
+	const readFlag = createHqSourceFlagReader(
+		creds,
+		input.sourceDomain ?? LANE_TARGET.domain,
+	);
 	let caseListActionsApplied: boolean | undefined;
 	if (sourceUsesCaseListActionSetting(source.raw)) {
 		const flag = await readFlag("no-matches-registration");
@@ -1033,7 +1043,7 @@ async function readBack(
 		appId: input.appId,
 		target: {
 			origin: COMMCARE_SERVERS[LANE_TARGET.server].baseUrl,
-			domain: LANE_TARGET.domain,
+			domain: input.sourceDomain ?? LANE_TARGET.domain,
 		},
 		source,
 		modules,
@@ -1067,7 +1077,7 @@ async function readBack(
 	};
 	const discovery = sourceFactoryReads({
 		creds,
-		domain: LANE_TARGET.domain,
+		domain: input.sourceDomain ?? LANE_TARGET.domain,
 		working: reading,
 		source,
 	});

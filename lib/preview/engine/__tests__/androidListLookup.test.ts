@@ -198,6 +198,14 @@ it("runs each surviving argument in normal mode and retains the exact legacy spe
 		["limit", "3"],
 		["threshold", "12"],
 	]);
+	const retained = {
+		...lookup,
+		extras: [
+			{ name: "limit", legacyText: "3 * 4", legacyLiteral: true as const },
+		],
+	};
+	expect(await run(true, retained)).toEqual([["limit", "3 * 4"]]);
+	expect(await run(false, retained)).toEqual([["limit", "12"]]);
 });
 
 it("uses the current remote row without adding it to the restored case database", () => {
