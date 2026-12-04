@@ -252,25 +252,49 @@ export function navigationMediaSiteOwners(doc: PersistableDoc) {
 	return owners;
 }
 
-/** An app-string substitution does not install bytes. Ordinary uses of
- * that exact saved path determine which language builds include the file. */
-export function retainedMediaFileIsInstalled(
-	files: readonly RetainedMediaPlacement[],
-	asset: string,
-	sourcePath: string,
-	codes: ReadonlySet<string> | undefined,
+/** An app-string substitution does not install bytes. The full build keeps
+ * files requested by ordinary carriers, then the language build picks from
+ * those files. Undefined means this path has no retained placements. */
+export function retainedMediaAvailability(
 	doc: PersistableDoc,
-): boolean {
-	const available = (codes: ReadonlySet<string> | undefined) =>
-		files.some(({ asset: owner, sourcePath: path, site }) => {
-			if (owner !== asset || path !== sourcePath) return false;
+	files: Iterable<RetainedMediaPlacement>,
+	codes: ReadonlySet<string> | undefined,
+): (asset: string, sourcePath: string) => boolean | undefined {
+	const key = (asset: string, path: string) => JSON.stringify([asset, path]);
+	const byPath = Map.groupBy(files, ({ asset, sourcePath }) =>
+		key(asset, sourcePath),
+	);
+	if (!byPath.size) return () => undefined;
+	const app = effectiveAppLocalization(doc.localization);
+	const tags = new Map(
+		app.languageOrder.map((tag) => [app.wireCodes[tag], tag]),
+	);
+	const appCodes = [...tags.keys()];
+	const imageRows = new Map(
+		Object.values(doc.modules).flatMap((module) =>
+			(module.caseListConfig?.columns ?? []).flatMap((column) =>
+				column.kind === "image-map"
+					? column.mapping.map(
+							(row) =>
+								[
+									key(column.uuid, caseMappingRowUuid(column.uuid, row)),
+									row,
+								] as const,
+						)
+					: [],
+			),
+		),
+	);
+	const cache = new Map<string, boolean>();
+	function available(
+		placements: readonly RetainedMediaPlacement[],
+		languages: ReadonlySet<string> | undefined,
+	) {
+		return placements.some(({ asset, site }) => {
 			if (site.kind === "logo" || site.kind === "lookup") return true;
 			if ("layer" in site && site.layer === "override") {
 				if (site.role !== "icon") return false;
-				const app = effectiveAppLocalization(doc.localization);
-				const language = app.languageOrder.find(
-					(tag) => app.wireCodes[tag] === site.language,
-				);
+				const language = tags.get(site.language);
 				const carrier = navigationCarrier(doc, site);
 				return (
 					language !== undefined &&
@@ -280,32 +304,34 @@ export function retainedMediaFileIsInstalled(
 			}
 			if (site.kind === "case-image") {
 				if (site.view !== undefined) return false;
-				const app = effectiveAppLocalization(doc.localization);
-				const appCodes = app.languageOrder.map((tag) => app.wireCodes[tag]);
-				const column = Object.values(doc.modules)
-					.flatMap((module) => module.caseListConfig?.columns ?? [])
-					.find((column) => column.uuid === site.owner);
-				if (column?.kind !== "image-map") return false;
-				const row = column.mapping.find(
-					(row) => caseMappingRowUuid(column.uuid, row) === site.row,
-				);
-				return (
-					row !== undefined &&
-					[...(codes ?? [undefined])].some((code) => {
-						const selected = caseImageMapSelection(row, code, appCodes);
-						return (
-							selected?.file === asset && selected.language === site.language
-						);
-					})
-				);
+				const row = imageRows.get(key(site.owner, site.row));
+				if (!row) return false;
+				for (const code of languages ?? [undefined]) {
+					const selected = caseImageMapSelection(row, code, appCodes);
+					if (selected?.file === asset && selected.language === site.language)
+						return true;
+				}
+				return false;
 			}
 			return (
-				codes === undefined ||
+				languages === undefined ||
 				site.language === undefined ||
-				codes.has(site.language)
+				languages.has(site.language)
 			);
 		});
-	return available(undefined) && (codes === undefined || available(codes));
+	}
+	return (asset, sourcePath) => {
+		const file = key(asset, sourcePath);
+		const placements = byPath.get(file);
+		if (placements === undefined) return undefined;
+		const cached = cache.get(file);
+		if (cached !== undefined) return cached;
+		const carried =
+			available(placements, undefined) &&
+			(codes === undefined || available(placements, codes));
+		cache.set(file, carried);
+		return carried;
+	};
 }
 
 export function formMediaSiteOwners(doc: PersistableDoc) {

@@ -19,7 +19,7 @@ import { type BlueprintDoc, effectiveAppLocalization } from "@/lib/domain";
 import {
 	activeRetainedMediaPlacements,
 	mediaSiteKey,
-	retainedMediaFileIsInstalled,
+	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
 import { describeCarrier, walkAssetRefs } from "@/lib/domain/mediaRefs";
 import { navigationAssetPackaged } from "@/lib/domain/navigationMedia";
@@ -73,6 +73,11 @@ export function missingNavigationLogoCarriers(
 		({ site }) =>
 			site.kind !== "logo" && !("layer" in site && site.layer === "override"),
 	);
+	const isOrdinaryFileInstalled = retainedMediaAvailability(
+		doc,
+		ordinary,
+		undefined,
+	);
 	return [...walkAssetRefs(doc)].flatMap((reference) => {
 		const { location, assetId } = reference;
 		if (!location.iconPackagedByLogo || !location.language) return [];
@@ -100,13 +105,7 @@ export function missingNavigationLogoCarriers(
 			);
 		if (
 			retained
-				? retainedMediaFileIsInstalled(
-						ordinary,
-						assetId,
-						retained.sourcePath,
-						undefined,
-						doc,
-					)
+				? isOrdinaryFileInstalled(assetId, retained.sourcePath)
 				: navigationAssetPackaged(
 						doc,
 						languages,

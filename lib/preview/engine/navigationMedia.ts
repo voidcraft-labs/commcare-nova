@@ -12,7 +12,7 @@ import {
 	mediaSiteKey,
 	type NavigationMediaSite,
 	navigationMediaSiteOwners,
-	retainedMediaFileIsInstalled,
+	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
 import {
 	isNavigationIconAddress,
@@ -32,9 +32,13 @@ export function previewNavigationMedia(
 			? installationLanguages(doc, profileUuid)
 			: undefined;
 	const placements = activeRetainedMediaPlacements(doc);
-	const files = [...placements.values()];
 	const owners = navigationMediaSiteOwners(doc);
 	const codes = order && new Set(order.map((tag) => app.wireCodes[tag]));
+	const isRetainedFileInstalled = retainedMediaAvailability(
+		doc,
+		placements.values(),
+		codes,
+	);
 	const isPlacedFileInstalled = (
 		carrier: NavigationMedia,
 		role: NavigationMediaSite["role"],
@@ -48,13 +52,7 @@ export function previewNavigationMedia(
 		);
 		return (
 			placement &&
-			retainedMediaFileIsInstalled(
-				files,
-				placement.asset,
-				placement.sourcePath,
-				codes,
-				doc,
-			)
+			isRetainedFileInstalled(placement.asset, placement.sourcePath)
 		);
 	};
 	const audioAt = (carrier: NavigationMedia | undefined) => {

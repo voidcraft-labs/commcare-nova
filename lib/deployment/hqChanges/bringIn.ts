@@ -72,7 +72,7 @@ import {
 	deploymentNotFound,
 } from "../errors";
 import {
-	hqMediaRecordFromSource,
+	hqMediaRecordFromObservedFiles,
 	nextHqMediaRecord,
 	publishedMediaFiles,
 } from "../hqMedia";
@@ -94,6 +94,7 @@ import {
 	type BroughtInTableWrite,
 	readingLookupSnapshot,
 } from "../reading/projectData/lookupTables";
+import { adoptedMediaFiles } from "../reading/projectData/media";
 import {
 	type MediaStaging,
 	projectMediaStaging,
@@ -981,15 +982,13 @@ async function takenFor(
 
 	/* The file at each path the app publishes: reported by no upload, learned by
 	 * content, the one each file taken was fetched by, else the previous record's. */
-	const keptPaths = [...(boundary.prepared.assets?.values() ?? [])].map(
-		(asset) => asset.wirePath,
-	);
-	const fetchedBy = hqMediaRecordFromSource(
-		keptPaths,
-		basis.source.multimediaMap ?? [],
-	);
 	const published = publishedMediaFiles(
 		bulkUploadAssets(doc, boundary.prepared.assets, application),
+	);
+	const fetchedBy = hqMediaRecordFromObservedFiles(
+		published,
+		adoptedMediaFiles(checked.media.now),
+		basis.source.multimediaMap ?? [],
 	);
 	const mediaFiles = nextHqMediaRecord({
 		published,
@@ -1020,7 +1019,7 @@ async function takenFor(
 				judgedPaths: [...basis.published, ...published]
 					.map((file) => file.wirePath)
 					.concat(
-						keptPaths,
+						Object.keys(fetchedBy),
 						removalLedgerPaths(basis.normalized.normalized, published),
 					),
 			},
