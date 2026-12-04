@@ -18,8 +18,12 @@
  * an export path.
  */
 import { isTag } from "domhandler";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { expandDoc } from "../../../expander";
 import { caseSaveReferences } from "../../../xform/caseSaveReferences";
 import { parseXml } from "../../../xmlParse";
 import {
@@ -166,7 +170,9 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 		]);
 	});
 
-	it("keeps a selected-case owner guard beside an ordinary property update", async () => {
+	it.each(["current()/", ""] as const)(
+		"keeps a selected-case owner guard beside an ordinary property update (root %j)",
+		async (referenceRoot) => {
 		const { outcome } = await blocksAndFindings(
 			"targeted-migration-case-writes",
 			(body) => {
@@ -182,10 +188,7 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 						attachments[key] = bounded;
 						continue;
 					}
-					const row =
-						'<bind nodeset="' +
-						scope +
-						'/update/owner_id" calculate="&apos;another-owner&apos;" relevant="string(&apos;another-owner&apos;) != &apos;&apos; and current()/../../../../../../@id = &apos;chosen-1&apos;"/>';
+					const row = `<bind nodeset="${scope}/update/owner_id" calculate="&apos;another-owner&apos;" relevant="string(&apos;another-owner&apos;) != &apos;&apos; and ${referenceRoot}../../../../../../@id = &apos;chosen-1&apos;"/>`;
 					attachments[key] = bounded
 						.replace("<village/>", "<village/><owner_id/>")
 						.replace(
@@ -229,6 +232,31 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 				}),
 			]),
 		);
+		if (form === undefined) throw new Error("The imported batch form was lost.");
+		const doc = produce(outcome.draft.doc, (draft) => {
+			draft.appSettings.runsOnlyOn = "web-apps";
+		});
+		const update = form.caseOperations?.find(
+			(operation) => operation.action === "update" && operation.owner !== undefined,
+		);
+		if (update === undefined) throw new Error("The imported owner was lost.");
+		const edited = mutationCommitVerdict(doc, [{
+			kind: "updateForm",
+			uuid: form.uuid,
+			patch: {},
+			caseOperationPatch: {
+				operation: "update",
+				targetAction: "update",
+				uuid: update.uuid,
+				patch: { owner: null, ownerCondition: null },
+			},
+		}], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		const emitted = expandDoc(edited.nextDoc);
+		const xml = emitted._attachments[`${emitted.modules[2].forms[0].unique_id}.xml`];
+		expect(xml).toContain("/update/village");
+		expect(xml).not.toContain("<owner_id");
+
 	});
 
 	it("keeps the retained Discharge form's conditional close beside its own change", async () => {

@@ -39,7 +39,7 @@ import type { RuleSet } from "@/lib/domain/expression/profiles";
 import { recordFromEntries } from "@/lib/domain/records";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { chargeWork, rethrowWorkStop } from "../workMeter";
-import { type FormSyntax, literalInstanceId } from "../xpath/formSyntax";
+import { type FormSyntax, formSyntaxKey, literalInstanceId } from "../xpath/formSyntax";
 import { readFormSyntax } from "./syntaxRead";
 
 export interface CompareOptions {
@@ -49,6 +49,8 @@ export interface CompareOptions {
 	readonly preserveCond?: true;
 	/** In Search validation the query manager establishes the answer node. */
 	readonly searchAnswerContext?: true;
+	/** A selected row ID can start at the bind itself, or name it with current(). */
+	readonly selectedRowPaths?: { readonly current: string; readonly relative: string };
 	/** Maps a form's own instance id, in the source tree, to Nova's id for the same source. */
 	readonly instanceId?: (id: string) => string;
 	/** Maps HQ's itext id, in the source tree, to Nova's id for the same text unit. */
@@ -193,6 +195,14 @@ function comparable(
 					right: normalize(at.right, position),
 				};
 			case "child": {
+				if (options.selectedRowPaths !== undefined) {
+					const key = formSyntaxKey(at);
+					if (
+						key === options.selectedRowPaths.current ||
+						(!position.predicate && key === options.selectedRowPaths.relative)
+					)
+						return { kind: "call", name: "selected-case-row-id", args: [], from: at.from, to: at.to };
+				}
 				const left =
 					at.left === undefined ? undefined : normalize(at.left, position);
 				const step = normalize(at.step, position);

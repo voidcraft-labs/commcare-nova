@@ -283,6 +283,14 @@ const OWN_ARMS: Record<string, () => BlueprintDoc> = {
 			},
 			{ several: true },
 		),
+	"a several-case form's, saving each selected ID": () =>
+		ownArm(
+			"followup",
+			{
+				writes: [{ property: "note", value: term({ kind: "selected-case-row-id" }) }],
+			},
+			{ several: true },
+		),
 	"a several-case form's, renaming": () =>
 		ownArm(
 			"followup",
