@@ -2540,12 +2540,13 @@ async function resolveOperationProgram(
 		const openingScoped = directWorkerUpdates.some(({ envelope }) =>
 			workerUpdateUsesOpeningCase(envelope.operation),
 		);
+		const opening = program.openingReads;
 		const reopenWorker = () =>
 			new CaptureSubmissionRejectedError(
 				"The worker's record is missing or has changed. Reopen the form to load the current record.",
 			);
 		const restored = openingScoped
-			? program.openingReads?.cases.rows.filter(
+			? opening?.cases.rows.filter(
 					(row) =>
 						row.app_id === appId &&
 						row.case_type === USERCASE_CASE_TYPE &&
@@ -2555,14 +2556,19 @@ async function resolveOperationProgram(
 		const held = restored?.[0];
 		if (
 			openingScoped &&
-			(restored?.length !== 1 ||
-				!held ||
-				held.status !== "open" ||
-				held.owner_id !== host.actingUserId)
+			(restored?.length !== 1 || !held || held.status !== "open")
 		)
 			throw reopenWorker();
-		const scoped = trx
-			.selectFrom("cases")
+		const currentAccess =
+			held && opening
+				? buildRestoreScope(trx, {
+						appId,
+						projectId: host.projectId,
+						ownerIds: opening.currentOwnerIds,
+					})
+				: undefined;
+		const scoped = (currentAccess?.creator ?? trx)
+			.selectFrom("cases as worker")
 			.where("app_id", "=", appId)
 			.where("project_id", "=", host.projectId)
 			.where("case_type", "=", USERCASE_CASE_TYPE)
@@ -2579,18 +2585,20 @@ async function resolveOperationProgram(
 								),
 							),
 						);
-		const rows = await target
+		const locks = target
 			.select(["case_id", "status", "owner_id"])
 			.orderBy("case_id")
 			.forUpdate()
-			.limit(2)
-			.execute();
+			.limit(2);
+		const currentlyAccessible =
+			currentAccess?.restrict(locks, "worker") ?? locks;
+		const rows = await currentlyAccessible.execute();
 		if (rows.length > 1)
 			throw new Error("More than one worker record exists for this app.");
 		if (
 			rows[0] === undefined ||
 			rows[0].status !== "open" ||
-			rows[0].owner_id !== host.actingUserId
+			(!openingScoped && rows[0].owner_id !== host.actingUserId)
 		)
 			throw openingScoped
 				? reopenWorker()
@@ -2656,6 +2664,7 @@ async function resolveOperationProgram(
 		rename?: true;
 	}> = [];
 	const skippedWrites = new Map<number, Set<number>>();
+	const skippedOwners = new Set<number>();
 	const skipWrite = (instance: number, write: number) => {
 		let writes = skippedWrites.get(instance);
 		if (writes === undefined) {
@@ -2667,7 +2676,17 @@ async function resolveOperationProgram(
 	for (const [index, instance] of instances.entries()) {
 		if (!executing[index]) continue;
 		const operation = instance.envelope.operation;
-		if (operation.ownerCondition !== undefined) {
+		const ownerAnswer =
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.updateOwner?.requiresPresentAnswer
+				? caseWriteValueField(operation.owner)
+				: undefined;
+		if (
+			ownerAnswer?.link === false &&
+			instance.absentFields?.has(ownerAnswer.field)
+		) {
+			skippedOwners.add(index);
+		} else if (operation.ownerCondition !== undefined) {
 			leafGuardSlots.push({ instance: index });
 			leafGuardRequests.push({
 				instance: index,
@@ -2754,7 +2773,6 @@ async function resolveOperationProgram(
 		bindingsFor,
 		leafGuardRequests,
 	);
-	const skippedOwners = new Set<number>();
 	const skippedLaterOwners = new Set<number>();
 	const skippedRetypes = new Set<number>();
 	const skippedRenames = new Set<number>();
@@ -2883,8 +2901,8 @@ async function resolveOperationProgram(
 					...((write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&
-							writeDataType(program, instance.envelope, writeIndex) === "text")) &&
-						{ savedAsText: true as const }),
+							writeDataType(program, instance.envelope, writeIndex) ===
+								"text")) && { savedAsText: true as const }),
 				},
 			);
 		}
@@ -3397,7 +3415,7 @@ async function resolveOperationProgram(
 			(operation.action !== "update" ||
 				closes ||
 				operation.retype ||
-				operation.owner ||
+				(operation.owner && operation.target.kind !== "worker-record") ||
 				operation.rename ||
 				operation.links?.length)
 		) {

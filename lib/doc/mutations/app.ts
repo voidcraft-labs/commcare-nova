@@ -151,6 +151,10 @@ export function applyAppMutation(
 				draft.appSettings.retainedMediaPlacements = structuredClone(
 					mut.settings.retainedMediaPlacements,
 				);
+			if (mut.settings.searchResultMode === null)
+				delete draft.appSettings.searchResultMode;
+			else if (mut.settings.searchResultMode !== undefined)
+				draft.appSettings.searchResultMode = mut.settings.searchResultMode;
 			if (mut.settings.requiredAndroidApps !== undefined) {
 				if (mut.settings.requiredAndroidApps.length === 0)
 					delete draft.appSettings.requiredAndroidApps;

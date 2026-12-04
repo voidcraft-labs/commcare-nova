@@ -973,7 +973,9 @@ function searchResultPropertyText(
 		const text = hqDatetimeText(value);
 		if (text !== "") return text;
 	}
-	return restoredCasePropertyText(value, dataType);
+	return normalizeCaseScalarTextValue(
+		restoredCasePropertyText(value, dataType),
+	);
 }
 
 /**
@@ -1031,7 +1033,10 @@ export function searchResultsXPathInstance(
 				attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 				templateChildren: [CASE_INDEX_TEMPLATE, CASE_ATTACHMENT_TEMPLATE],
 				children: [
-					{ name: "case_name", value: row.case_name ?? "" },
+					{
+						name: "case_name",
+						value: normalizeCaseScalarTextValue(row.case_name ?? ""),
+					},
 					...(row.modified_on === null
 						? []
 						: [
@@ -1042,7 +1047,12 @@ export function searchResultsXPathInstance(
 							]),
 					...(row.external_id === null || row.external_id === ""
 						? []
-						: [{ name: "external_id", value: row.external_id }]),
+						: [
+								{
+									name: "external_id",
+									value: normalizeCaseScalarTextValue(row.external_id),
+								},
+							]),
 					...(row.opened_on === null
 						? []
 						: [{ name: "date_opened", value: hqDateText(row.opened_on) }]),

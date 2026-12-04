@@ -922,6 +922,9 @@ async function prepareRunningCaseRead(
 			appId: args.appId,
 			caseType: args.caseType,
 			tileGrouping: rules.tileGrouping,
+			...(environment?.doc.appSettings.searchResultMode !== undefined && {
+				unindexedSearchResults: true,
+			}),
 			caseIds: args.caseIds,
 			caseTypeSchemas,
 			caseListConfig: args.caseListConfig,

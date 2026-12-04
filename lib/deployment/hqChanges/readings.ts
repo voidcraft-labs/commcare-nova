@@ -472,6 +472,8 @@ export function* makeHqChangeReadingsSteps(
 
 	const baseInput: ReaderInput = {
 		...shared,
+		sourceSearchIndexingAvailable:
+			reference.doc.appSettings.searchResultMode !== "indexing-unavailable",
 		suiteDetails:
 			current &&
 			"normalized" in current &&
@@ -495,6 +497,7 @@ export function* makeHqChangeReadingsSteps(
 	yield;
 	const nextSourceInput: ReaderInput = {
 		...shared,
+		sourceSearchIndexingAvailable: data.sourceSearchIndexingAvailable,
 		// A legacy preload must come back in its observed position. The old
 		// document may have represented it by a field default.
 		knownOpenings: unrecorded.size

@@ -317,12 +317,28 @@ describe("a write of the worker's record to a key no worker property takes", () 
 			).toEqual([[WORKER, "region"]]);
 		});
 
-	// The block's own rows and HQ's `name` and `owner_id`, each the worker's
-	// record's name or owner, which HQ's user-case sync writes over.
+	it("reads a direct Save to Case owner as a facet of the worker's record", async () => {
+		const outcome = await readWith(basicApp(true), "owner_id");
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		const change = Object.values(outcome.draft.doc.forms)
+			.flatMap((form) => form.caseOperations ?? [])
+			.find(
+				(op) => op.action === "update" && op.target.kind === "worker-record",
+			);
+		expect(change).toMatchObject({
+			action: "update",
+			caseType: "commcare-user",
+			owner: expect.any(Object),
+		});
+		expect(change?.writes ?? []).toEqual([]);
+	});
+
+	// The other worker-owned keys still name data that user-case sync maintains.
 	for (const [path, app, key] of [
 		["usercase_update", () => basicApp(false), "name"],
 		["usercase_update", () => basicApp(false), "owner_id"],
-		["a Save to Case block of commcare-user", () => basicApp(true), "owner_id"],
 		[
 			"a Save to Case block of commcare-user",
 			() => basicApp(true),

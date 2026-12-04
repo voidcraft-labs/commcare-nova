@@ -1413,7 +1413,11 @@ export class PostgresCaseStore implements CaseStore {
 		args: QueryArgs,
 		grouping?: Pick<
 			GroupedQueryArgs,
-			"indexIdentifier" | "indexGroupKey" | "indexTest" | "indexPredicates"
+			| "indexIdentifier"
+			| "indexGroupKey"
+			| "indexTest"
+			| "indexPredicates"
+			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage> {
@@ -2574,10 +2578,16 @@ export class PostgresCaseStore implements CaseStore {
 			args.indexIdentifier,
 			args.indexPredicates,
 			args.indexTest,
+			args.unindexedSearchResults,
 		);
+		const readsAttribute =
+			args.unindexedSearchResults && args.indexGroupKey === "relationship";
+		const present = readsAttribute
+			? sql`where grouping_index.relationship <> 'child'`
+			: sql``;
 		const selectedKeys = sql<
 			string[]
-		>`array(select ${indexGroupKey} from (${connections}) as grouping_index limit 2)`;
+		>`array(select ${indexGroupKey} from (${connections}) as grouping_index ${present} limit 2)`;
 		const keyArray = sql.ref(GROUP_CONNECTIONS_ALIAS);
 		const groupKey = sql<string>`coalesce(${keyArray}[1], '')`;
 		const ambiguous = sql<boolean>`cardinality(${keyArray}) > 1`;
@@ -4010,6 +4020,22 @@ export class PostgresCaseStore implements CaseStore {
 		});
 	}
 
+	async updateWorkerProfile(args: {
+		appId: string;
+		caseId: string;
+		patch: Pick<CaseUpdate, "case_name" | "location_id" | "properties">;
+	}): Promise<void> {
+		await this.dataTransaction(async (trx) => {
+			await this.authorizeMutation(trx, args.appId);
+			await this.lockRelationshipWrites(trx, args.appId);
+			await this.updateInTransaction(trx, {
+				...args,
+				workerProfileSync: true,
+				preserveExistingProperties: true,
+			});
+		});
+	}
+
 	/** Validated update core for `update` and atomic parked-value replace. */
 	private async updateInTransaction(
 		trx: Transaction<Database>,
@@ -4023,6 +4049,7 @@ export class PostgresCaseStore implements CaseStore {
 			allowBlankName?: true;
 			keepNameText?: true;
 			preserveExistingProperties?: boolean;
+			workerProfileSync?: true;
 			neutralTextProperties?: ReadonlySet<string>;
 		},
 		copiedCaseLeaves?: ReadonlySet<string>,
@@ -4065,6 +4092,12 @@ export class PostgresCaseStore implements CaseStore {
 		if (existing === undefined || existing.case_type !== discovered.case_type) {
 			throw new CaseNotFoundError(args.caseId);
 		}
+		const workerId = this.requireOwnerId();
+		if (
+			args.workerProfileSync &&
+			(existing.case_type !== USERCASE_CASE_TYPE || existing.properties.hq_user_id !== workerId)
+		)
+			throw new CaseNotFoundError(args.caseId);
 		let parentTargetType: string | undefined;
 		if (
 			args.patch.parent_case_id !== undefined &&
@@ -4174,7 +4207,8 @@ export class PostgresCaseStore implements CaseStore {
 			.set({
 				...(submitted && submittedCaseStamp(this.requireOwnerId())),
 				...normalizedPatch,
-				modified_by: this.requireOwnerId(),
+				...(args.workerProfileSync && { owner_id: workerId }),
+				modified_by: workerId,
 				...(!submitted && { modified_on: sql<Date>`now()` }),
 				...(mergedProperties !== undefined
 					? {

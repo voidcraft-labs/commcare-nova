@@ -434,8 +434,14 @@ describe("PostgresCaseStore.queryGrouped", () => {
 			groupOffset: 0,
 			groupLimit: 10,
 		});
-		expect(byConnectedCase.groups.map(({ key, rows }) => [key, rows.map((row) => row.case_name)])).toEqual([
-			[south, ["Ada"]], ["", ["Ben", "Cal", "Dot", "Eve"]],
+		expect(
+			byConnectedCase.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			[south, ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
 		]);
 		const read = (
 			indexPredicates: CaseTileConnectionPredicate[] | undefined,
@@ -632,6 +638,52 @@ describe("PostgresCaseStore.queryGrouped", () => {
 				missingIndexPredicates: [first, child],
 			}),
 		).toBe(2);
+
+		const rawSearch = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "*",
+			indexGroupKey: "relationship",
+			unindexedSearchResults: true,
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		// The child attribute is absent in HQ Search XML. Ada's two edges
+		// still return just one attribute, so the list needs no position filter.
+		expect(
+			rawSearch.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["extension", ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
+		const rawFilter = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "*",
+			indexGroupKey: "case-type",
+			indexTest: { kind: "text-present", value: relationship },
+			unindexedSearchResults: true,
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(
+			rawFilter.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["household", ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
 	});
 
 	it("pages by group, and a returned group is whole", async () => {
