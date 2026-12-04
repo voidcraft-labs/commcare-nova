@@ -2755,6 +2755,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.detailTile.cells": "config",
 	"caseListConfig.tile.namedSlots": "identity",
 	"caseListConfig.tile.rawSlots[]": "config",
+	"caseListConfig.tile.alternatePropertyColumns[]": "identity",
 	// Which source shows the selected case above a form and whether it
 	// expands; its menu and its line are reference slots.
 	"caseListConfig.contextAboveForm.kind": "discriminator",

@@ -1001,7 +1001,7 @@ export function buildCaseOperations(
 		guards: inheritedGuardUuids,
 		expressionSnapshotTypes,
 		directTargetTypes,
-	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
+	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations, placements);
 	const byOperationUuid = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
