@@ -11706,38 +11706,52 @@ def _direct_fingerprint_survey(use, *, guarded):
     document, text = _expression_at(use)
     if text is None or not isinstance(document, Form) or document.app_form is None:
         return False
-    tree = expression_tree(text)
-    if guarded:
-        if not isinstance(tree, list) or tree[:2] != ["call", "if"] or len(tree[2]) != 3:
-            return False
-        test, fallback, present = tree[2]
-        if not isinstance(fallback, list) or fallback[:1] != ["text"] or not fallback[1]:
-            return False
-        path = "instance('commcaresession')/session/data/fingerprintquery"
-        if not any(
-            ["call", "if", [test, ["text", ""], present]]
-            == expression_tree(f"if(count({path}) = 0, '', string({path}[{position}]))")
-            for position in (1, 2)
-        ):
-            return False
-        if len((at.element.get("nodeset") or "").split("/")) != 3:
-            return False
-    elif tree is None or _session_data_read(tree) != "fingerprintquery":
-        from proof.checks.xpath_tree import tree as syntax_tree
+    from operator import eq, ge, gt, le, lt, ne
+    from proof.checks.xpath_tree import tree as syntax_tree
 
-        path = "instance('commcaresession')/session/data/fingerprintquery"
-        singleton = syntax_tree(text)
-        if (
-            singleton is None or singleton[:2] != ("call", "if") or len(singleton[2]) != 3
-            or len((at.element.get("nodeset") or "").split("/")) != 3
-        ):
+    path = syntax_tree("instance('commcaresession')/session/data/fingerprintquery")
+
+    def reads_path(node):
+        if node[0] == "filter":
+            return reads_path(node[1])
+        return (
+            node[:3] == path[:3] and len(node[3]) == len(path[3])
+            and node[3][:-1] == path[3][:-1] and node[3][-1][:3] == path[3][-1][:3]
+        )
+
+    def reads_value(node):
+        if node[0] == "call" and node[1] in ("string", "number") and len(node[2]) == 1:
+            node, = node[2]
+        return reads_path(node)
+
+    def operand(node):
+        if node[0] == "num":
+            return node[1]
+        if node[:2] == ("call", "count") and len(node[2]) == 1 and reads_path(node[2][0]):
+            return 0
+        return None
+
+    reached = syntax_tree(text)
+    if reached is None:
+        return False
+    skipped = None
+    if reached[:2] == ("call", "if"):
+        if len(reached[2]) != 3 or len((at.element.get("nodeset") or "").split("/")) != 3:
             return False
-        test, fallback, present = singleton[2]
-        if fallback[0] != "str" or (
-            ("call", "if", (test, ("str", ""), present))
-            != syntax_tree(f"if(count({path}) = 1, '', string({path}[2]))")
-        ):
+        test, yes, no = reached[2]
+        operators = {"EQ": eq, "NEQ": ne, "LT": lt, "LTE": le, "GT": gt, "GTE": ge}
+        compare = operators.get(test[0])
+        if compare is None:
             return False
+        left, right = map(operand, test[1:])
+        if left is None or right is None:
+            return False
+        reached, skipped = (yes, no) if compare(left, right) else (no, yes)
+    if guarded:
+        if skipped is None or reached[0] != "str" or not reads_value(skipped):
+            return False
+    elif not reads_value(reached):
+        return False
     if document.node(at.element.get("nodeset")) is None or _bind_controls(document, at.element):
         return False
     declarations = [src for name, src in document.declared_instances if name == "commcaresession"]
@@ -13426,7 +13440,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 

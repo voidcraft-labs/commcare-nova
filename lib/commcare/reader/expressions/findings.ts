@@ -2638,7 +2638,6 @@ function questionContext(
 
 const fingerprintPath =
 	"instance('commcaresession')/session/data/fingerprintquery";
-const fingerprintCount = readFormSyntax(`count(${fingerprintPath})`);
 const fingerprintResult = readFormSyntax(fingerprintPath);
 
 function ungroupFingerprintSyntax(
@@ -2646,6 +2645,82 @@ function ungroupFingerprintSyntax(
 ): FormSyntax | undefined {
 	while (node?.kind === "group") node = node.value;
 	return node;
+}
+
+function readsFingerprintPath(node: FormSyntax | undefined): boolean {
+	let base = ungroupFingerprintSyntax(node);
+	while (base?.kind === "filter") base = ungroupFingerprintSyntax(base.base);
+	return (
+		base !== undefined &&
+		fingerprintResult.ok &&
+		fingerprintResult.node !== undefined &&
+		sameSyntax(base, fingerprintResult.node, { ruleSet: "form" })
+	);
+}
+
+export function readsFingerprintValue(node: FormSyntax | undefined): boolean {
+	const value = ungroupFingerprintSyntax(node);
+	return readsFingerprintPath(
+		value?.kind === "call" &&
+			(value.name === "string" || value.name === "number") &&
+			value.args.length === 1
+			? value.args[0]
+			: value,
+	);
+}
+
+function emptyLookupOperand(node: FormSyntax): number | undefined {
+	const value = ungroupFingerprintSyntax(node);
+	if (value?.kind === "number") return value.value;
+	if (
+		value?.kind === "call" &&
+		value.name === "count" &&
+		value.args.length === 1 &&
+		readsFingerprintPath(value.args[0])
+	)
+		return 0;
+}
+
+/** The branch Core chooses when the entry can supply no lookup nodes. */
+export function emptyFingerprintBranches(
+	syntax: FormSyntax | undefined,
+): { readonly reached: FormSyntax; readonly skipped: FormSyntax } | undefined {
+	const node = ungroupFingerprintSyntax(syntax);
+	if (node?.kind !== "call" || node.name !== "if" || node.args.length !== 3)
+		return undefined;
+	const [condition, yes, no] = node.args;
+	const test = ungroupFingerprintSyntax(condition);
+	if (test?.kind !== "binary") return undefined;
+	const left = emptyLookupOperand(test.left);
+	const right = emptyLookupOperand(test.right);
+	if (left === undefined || right === undefined) return undefined;
+	let passes: boolean;
+	switch (test.op) {
+		case "=":
+			passes = left === right;
+			break;
+		case "!=":
+			passes = left !== right;
+			break;
+		case "<":
+			passes = left < right;
+			break;
+		case "<=":
+			passes = left <= right;
+			break;
+		case ">":
+			passes = left > right;
+			break;
+		case ">=":
+			passes = left >= right;
+			break;
+		default:
+			return undefined;
+	}
+	return {
+		reached: ungroupFingerprintSyntax(passes ? yes : no) ?? (passes ? yes : no),
+		skipped: passes ? no : yes,
+	};
 }
 
 export function bareLookupCountCalculate(
@@ -2672,55 +2747,11 @@ export function bareLookupCountCalculate(
 		if (!parsed.ok) return false;
 		node = parsed.node;
 	}
-	node = ungroupFingerprintSyntax(node);
-	if (
-		node?.kind === "call" &&
-		node.name === "if" &&
-		node.args.length === 3 &&
-		questionContext(doc, pending, "data")?.length === 2 &&
-		fingerprintCount.ok &&
-		fingerprintResult.ok
-	) {
-		const test = ungroupFingerprintSyntax(node.args[0]);
-		if (test?.kind === "binary" && test.op === "=") {
-			const value = ungroupFingerprintSyntax(test.right);
-			if (
-				value?.kind === "number" &&
-				fingerprintCount.node !== undefined &&
-				sameSyntax(test.left, fingerprintCount.node, { ruleSet: "form" })
-			) {
-				const entered = ungroupFingerprintSyntax(
-					node.args[value.value === 0 ? 1 : 2],
-				);
-				const read =
-					entered?.kind === "call" &&
-					(entered.name === "string" || entered.name === "number") &&
-					entered.args.length === 1
-						? ungroupFingerprintSyntax(entered.args[0])
-						: entered;
-				const base = read?.kind === "filter" ? read.base : read;
-				if (
-					base !== undefined &&
-					fingerprintResult.node !== undefined &&
-					sameSyntax(base, fingerprintResult.node, { ruleSet: "form" })
-				)
-					return true;
-			}
-		}
-	}
-	const read =
-		node?.kind === "call" &&
-		(node.name === "string" || node.name === "number") &&
-		node.args.length === 1
-			? ungroupFingerprintSyntax(node.args[0])
-			: node;
-	const base = read?.kind === "filter" ? read.base : read;
-	return (
-		base !== undefined &&
-		fingerprintResult.ok &&
-		fingerprintResult.node !== undefined &&
-		sameSyntax(base, fingerprintResult.node, { ruleSet: "form" })
-	);
+	const branch =
+		questionContext(doc, pending, "data")?.length === 2
+			? emptyFingerprintBranches(node)
+			: undefined;
+	return readsFingerprintValue(branch?.reached ?? node);
 }
 
 /** "By parse issue", from its second row down: the entry, `"unrecognized"`,
