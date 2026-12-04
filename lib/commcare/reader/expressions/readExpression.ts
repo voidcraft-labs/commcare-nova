@@ -1352,6 +1352,7 @@ function printSlotWith(
 						expressions,
 						"hq-json",
 						naming,
+						caseListStepDatumId(doc, ref.uuid, "chainId"),
 					),
 				);
 			case "device_lookup_result_key":
@@ -1361,6 +1362,7 @@ function printSlotWith(
 						expressions,
 						"hq-json",
 						naming,
+						caseListStepDatumId(doc, ref.uuid, "chainId"),
 					),
 				);
 			case "case_list_column_expression": {

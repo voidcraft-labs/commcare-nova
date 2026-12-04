@@ -1878,7 +1878,8 @@ def test_android_lookup_uses_the_current_menu_declarations(hq, editor_driver):
             verify("lookup-menu-nova-republished", "4")
 
 
-def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq, editor_driver):
+@pytest.mark.parametrize("inline", [True, False], ids=["inline", "standalone"])
+def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq, editor_driver, inline):
     """The Android companion sees the actual query results before a row is selected."""
     from corehq.apps.app_manager.models import DefaultCaseSearchProperty
 
@@ -1898,7 +1899,8 @@ def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq
         replace(_case("case-juniper", "Juniper"), owner_id="another-worker"),
     )
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), cases)
-    result_count = "count(instance('results:inline')/results/case)"
+    storage = "results:inline" if inline else "results"
+    result_count = f"count(instance('{storage}')/results/case)"
     key = f"concat(@case_id, ':', {result_count})"
     with hq_check(config) as (state, _):
         app_id, menu_id = _lookup_case_list(
@@ -1907,7 +1909,7 @@ def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq
         )
         app = operations.held_app(state, app_id)
         menu = app.get_module(0)
-        menu.search_config.inline_search = True
+        menu.search_config.inline_search = inline
         menu.search_config.auto_launch = True
         menu.search_config.default_search = True
         menu.search_config.default_properties = [DefaultCaseSearchProperty(
@@ -1922,7 +1924,10 @@ def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq
             archive = observe.release_archive(served)
             with ZipFile(BytesIO(archive)) as built:
                 suite = etree.fromstring(built.read("suite.xml"))
-            [entry] = suite.xpath("./entry[session/query/@storage-instance='results:inline']")
+            [entry] = suite.xpath(
+                "./entry[session/query/@storage-instance=$storage]" if inline else
+                "./remote-request[session/query/@storage-instance=$storage]", storage=storage,
+            )
             [command] = entry.xpath("./command/@id")
             [detail] = entry.xpath("./session/datum/@detail-select")
             assert suite.xpath("./detail[@id=$detail]/lookup/extra/@value", detail=detail) == [result_count]
@@ -1931,7 +1936,7 @@ def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq
             blobs = Blobs()
             record = observe.app(
                 served, blobs, archive=archive, label="companion-inline-query", commands=[command],
-                search_answers={"results:inline": {}},
+                search_answers={storage: {}},
                 case_lookup_returns_by_detail={detail: [{"identifyKeys": [candidate]} for candidate in candidates]},
             )
             installed = blobs.get_json(record["answer"])
