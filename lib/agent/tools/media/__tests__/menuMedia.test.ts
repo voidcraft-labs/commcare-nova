@@ -117,6 +117,31 @@ describe("setMenuMedia", () => {
 		});
 	});
 
+	it("changes the worker’s default recording without clearing saved files", async () => {
+		const doc = makeMediaDoc();
+		doc.modules[MOD_A] = {
+			...doc.modules[MOD_A],
+			icon: ASSET_ICON,
+			audioLabel: ASSET_AUDIO,
+		};
+		const h = makeMediaFixture({ doc });
+		const result = await h.runTool(setMenuMediaTool, {
+			items: [
+				{
+					target: "module",
+					moduleUuid: MOD_A,
+					useDefaultFile: { audioLabel: true },
+				},
+			],
+		});
+		expect(result.result).toMatchObject({ ok: true });
+		expect(applyOverWire(doc, result.mutations).modules[MOD_A]).toMatchObject({
+			icon: ASSET_ICON,
+			audioLabel: ASSET_AUDIO,
+			sharedMediaInAllLanguages: { audioLabel: true },
+		});
+	});
+
 	it("sets icon + audio label on a form tile", async () => {
 		const h = makeMediaFixture();
 		await h.runTool(setMenuMediaTool, {

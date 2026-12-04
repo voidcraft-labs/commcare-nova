@@ -48,6 +48,8 @@ import {
 	searchInputGroupLabelUnitId,
 } from "@/lib/domain/translationUnits";
 import { planLanguageWire } from "./languageWire";
+import { navigationAudioLocale } from "./multimedia/navigationAudioLocale";
+import type { NavigationAudioReference } from "./multimedia/navMenuMedia";
 
 export type WireLanguageMap = Record<string, string>;
 
@@ -73,6 +75,11 @@ export interface CommCareLocalization {
 		audioLabel: ReturnType<typeof storedNavigationFile>;
 		audioAddress?: string;
 	};
+	menuAudioLocale(
+		code: string,
+		carrier: NavigationMedia,
+		forDefault: boolean,
+	): NavigationAudioReference | undefined;
 	ordinaryMenuMedia(
 		code: string,
 		carrier: NavigationMedia,
@@ -236,6 +243,15 @@ export function commCareLocalization(
 				audioLabel: storedNavigationFile(carrier, "audioLabel", tag),
 				audioAddress: ordinaryNavigationAudioAddress(carrier, tag),
 			};
+		},
+		menuAudioLocale(code, carrier, forDefault) {
+			return navigationAudioLocale(
+				carrier,
+				effective,
+				tagFor(code),
+				profileUuid === undefined ? undefined : order,
+				forDefault,
+			);
 		},
 		ordinaryMenuMedia(code, carrier) {
 			const tag = tagFor(code);

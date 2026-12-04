@@ -16,6 +16,7 @@ import { useCallback, useId } from "react";
 import { InlineField } from "@/components/builder/detail/formSettings/InlineField";
 import { ToggleRow } from "@/components/builder/inspector/inspectorChrome";
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { NavigationDefaultFileSwitch } from "@/components/builder/media/NavigationDefaultFileSwitch";
 import { useNavigationFileLens } from "@/components/builder/media/useNavigationFileLens";
 import { PlatformNoteRow } from "@/components/builder/shared/PlatformNoteRow";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
@@ -186,6 +187,20 @@ export function CaseListMenuItemSection({
 								])
 							}
 						/>
+						<NavigationDefaultFileSwitch
+							slot="icon"
+							lens={lens}
+							onChange={(checked) =>
+								commitMany([
+									{
+										kind: "setModuleMedia",
+										uuid: moduleUuid,
+										caseListItem: true,
+										useDefaultFile: { icon: checked },
+									},
+								])
+							}
+						/>
 					</div>
 					<div>
 						<span className="mb-1 block text-xs text-nova-text-muted">
@@ -208,6 +223,20 @@ export function CaseListMenuItemSection({
 										caseListItem: true,
 										language: lens.language,
 										audioLabel: audioLabel ?? null,
+									},
+								])
+							}
+						/>
+						<NavigationDefaultFileSwitch
+							slot="audioLabel"
+							lens={lens}
+							onChange={(checked) =>
+								commitMany([
+									{
+										kind: "setModuleMedia",
+										uuid: moduleUuid,
+										caseListItem: true,
+										useDefaultFile: { audioLabel: checked },
 									},
 								])
 							}

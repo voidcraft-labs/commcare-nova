@@ -2,20 +2,16 @@
 
 import { useMemo } from "react";
 import { useBlueprintDocShallow } from "@/lib/doc/hooks/useBlueprintDoc";
-import {
-	type BlueprintDoc,
-	effectiveAppLocalization,
-	type LanguageTag,
-	type MediaAssetId,
-	type Uuid,
+import type {
+	BlueprintDoc,
+	LanguageTag,
+	MediaAssetId,
+	Uuid,
 } from "@/lib/domain";
-import { installationLanguages } from "@/lib/domain/installationProfiles";
-import {
-	type NavigationMedia,
-	navigationFilesInLanguage,
-} from "@/lib/domain/navigationMedia";
+import type { NavigationMedia } from "@/lib/domain/navigationMedia";
 import { recordFromEntries } from "@/lib/domain/records";
 import { pickBlueprintDoc } from "../engine/caseDataBindingClient";
+import { previewNavigationMedia } from "../engine/navigationMedia";
 import type { PreviewMenuSource } from "../menuProjection";
 
 const EMPTY_CASE_TYPES: PreviewMenuSource["caseTypes"] = [];
@@ -36,17 +32,11 @@ export function usePreviewMenuSource(
 	// keeps their updates from restarting an unchanged case-data request.
 	const doc = useBlueprintDocShallow(pickBlueprintDoc);
 	return useMemo(() => {
-		const app = effectiveAppLocalization(doc.localization);
-		const profile =
-			profileUuid && doc.appSettings.installationProfiles?.[profileUuid];
-		const order = profile ? installationLanguages(doc, profileUuid) : undefined;
-		function projected<T extends NavigationMedia>(carrier: T): T {
-			if (!language || !carrier.mediaByLanguage) return carrier;
-			return {
-				...carrier,
-				...navigationFilesInLanguage(carrier, language, app, order),
-			};
-		}
+		const { projected, audioAt } = previewNavigationMedia(
+			doc,
+			language,
+			profileUuid,
+		);
 		const modules = !language
 			? doc.modules
 			: recordFromEntries(
@@ -80,10 +70,7 @@ export function usePreviewMenuSource(
 			moduleOrder: doc.moduleOrder,
 			caseTypes: doc.caseTypes ?? EMPTY_CASE_TYPES,
 			formOrder: doc.formOrder,
-			audioAt(carrier: NavigationMedia | undefined) {
-				if (!carrier || !language) return { audioLabel: carrier?.audioLabel };
-				return navigationFilesInLanguage(carrier, language, app, order);
-			},
+			audioAt,
 		};
 	}, [doc, language, profileUuid]);
 }

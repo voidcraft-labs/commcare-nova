@@ -33,10 +33,12 @@ import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
 import { localAppStringTable } from "../../../appStrings";
 import { compileCczParts } from "../../../compiler";
 import { expandDoc } from "../../../expander";
+import { localeFileText, readLocaleFileAsCore } from "../../../localeFile";
 import {
 	type AssetManifest,
 	jrFileRef,
 } from "../../../multimedia/assetWirePath";
+import { workerNavigationAudio } from "../../../multimedia/navigationAudioLocale";
 import { missingNavigationLogoCarriers } from "../../../targetLogoRefs";
 import { runValidation } from "../../../validator/runner";
 import {
@@ -384,6 +386,69 @@ describe("a menu's and a form's media read as HQ shows them", () => {
 				.filter((one) => one.register === "media-maps-respelled")
 				.map((one) => one.path),
 		).toEqual([]);
+	});
+
+	it("edits each language’s recording while the default file is shown", async () => {
+		const outcome = await readWithMedia(app(), (json) => {
+			json.modules[0].media_audio = { en: FORM_AUDIO, es: OTHER_AUDIO };
+		});
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(findings(outcome)));
+		const doc = outcome.draft.doc;
+		const uuid = doc.moduleOrder[0];
+		const appLanguages = effectiveAppLocalization(doc.localization);
+		const spanish = appLanguages.languageOrder.find(
+			(tag) => tag !== appLanguages.sourceLanguage,
+		);
+		if (spanish === undefined)
+			throw new Error("The app needs a translated recording.");
+		const shared = testMediaAssetId("form-audio");
+		const translated = testMediaAssetId("other-audio");
+		const change = (prior: BlueprintDoc, enabled: boolean) => {
+			const result = mutationCommitVerdict(
+				prior,
+				[
+					{
+						kind: "setModuleMedia",
+						uuid,
+						useDefaultFile: { audioLabel: enabled },
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!result.ok) throw new Error(JSON.stringify(result.findings));
+			return result.nextDoc;
+		};
+		const masked = change(doc, true);
+		expect(masked.modules[uuid].mediaByLanguage?.[spanish]?.audioLabel).toBe(
+			translated,
+		);
+		expect(
+			workerNavigationAudio(masked.modules[uuid], appLanguages, spanish),
+		).toEqual({ audioLabel: shared });
+		const edited = mutationCommitVerdict(
+			masked,
+			[{ kind: "setModuleMedia", uuid, language: spanish, audioLabel: null }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		expect(
+			edited.nextDoc.modules[uuid].mediaByLanguage?.[spanish]?.audioLabel,
+		).toBeUndefined();
+		expect(
+			workerNavigationAudio(
+				edited.nextDoc.modules[uuid],
+				appLanguages,
+				spanish,
+			),
+		).toEqual({ audioLabel: shared });
+		const normal = change(masked, false);
+		expect(
+			workerNavigationAudio(normal.modules[uuid], appLanguages, spanish),
+		).toEqual({ audioLabel: translated });
+		expect(
+			expandDoc(masked, { assets: manifestFor(masked) }).modules[0],
+		).toHaveProperty("use_default_audio_for_all", true);
 	});
 
 	it("reads a path no app language stores as no media", async () => {
@@ -1208,6 +1273,53 @@ describe("an override of a generated media key in `translations`", () => {
 				?.audioAddressOverride,
 		).toBeUndefined();
 	});
+
+	it.each([
+		[
+			"https://media.example.invalid/visit.mp3\rworker note",
+			"https://media.example.invalid/visit.mp3",
+		],
+		[" \t", "\u00a0"],
+	])(
+		"keeps a saved audio override and reads its native locale value",
+		async (raw, heard) => {
+			const key = "modules.m0.audio";
+			const read = await readWithMedia(app(), (source) => {
+				source.modules[0].media_audio = { en: FORM_AUDIO, es: OTHER_AUDIO };
+				source.translations = { en: { [key]: raw } };
+			});
+			expect(findings(read)).toEqual([]);
+			if (read.kind !== "read")
+				throw new Error("The recording address did not read.");
+			const doc = read.draft.doc;
+			const carrier = doc.modules[doc.moduleOrder[0]];
+			const assets = manifestFor(doc);
+			const emitted = expandDoc(doc, { assets });
+			expect(emitted.translations?.en?.[key]).toBe(raw);
+			const parts = compileCczParts(emitted, doc.appName, doc, {
+				assets,
+				runtimeTarget: {
+					server: "production",
+					domain: "media-proof",
+					appId: doc.appId,
+				},
+			});
+			const named = readLocaleFileAsCore(
+				localeFileText(parts.tables.en, parts.retainedAudioLocales),
+			);
+			expect(named.get(key)).toBe(heard);
+			const localization = effectiveAppLocalization(doc.localization);
+			expect(workerNavigationAudio(carrier, localization, "eng")).toEqual({
+				audioAddress: heard,
+			});
+			const defaultFile = readLocaleFileAsCore(
+				localeFileText(parts.tables.default, parts.retainedAudioLocales),
+			);
+			expect(defaultFile.get(key)).toBe(
+				heard === "\u00a0" ? parts.tables.es.get(key) : heard,
+			);
+		},
+	);
 
 	it("updates a module and form with only saved recording addresses", async () => {
 		const url = "https://media.example.invalid/visit.mp3";

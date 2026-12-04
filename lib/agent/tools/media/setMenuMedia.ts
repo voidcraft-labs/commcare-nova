@@ -45,6 +45,8 @@ import {
 	languageTag,
 } from "@/lib/domain/localization";
 
+import { navigationDefaultFileEditSchema } from "@/lib/domain/navigationMedia";
+
 import type { ToolInvocationContext } from "../../workspace/types";
 import { type MutatingToolResult, toToolErrorResult } from "../common";
 import {
@@ -71,6 +73,11 @@ const moduleMenuItemSchema = moduleAddressSchema
 				"The app language for these files. Omit for the shared files. In another language null restores the shared file.",
 			),
 		target: z.literal("module").describe("A module's home-screen tile"),
+		useDefaultFile: navigationDefaultFileEditSchema
+			.optional()
+			.describe(
+				"Choose whether each ordinary file uses the app’s default language for every language. Omitted roles keep their current setting.",
+			),
 		icon: nullableIconSlot(
 			MODULE_ICON_SLUGS,
 			"The image on the module's home-screen tile. Pass a built-in icon slug " +
@@ -93,6 +100,11 @@ const formMenuItemSchema = formAddressSchema
 				"The app language for these files. Omit for the shared files. In another language null restores the shared file.",
 			),
 		target: z.literal("form").describe("A form's menu tile"),
+		useDefaultFile: navigationDefaultFileEditSchema
+			.optional()
+			.describe(
+				"Choose whether each ordinary file uses the app’s default language for every language. Omitted roles keep their current setting.",
+			),
 		icon: nullableIconSlot(
 			FORM_ICON_SLUGS,
 			"The image on the form's menu tile. Pass a built-in icon slug (one of " +
@@ -117,6 +129,11 @@ const caseListRegistrationItemSchema = moduleAddressSchema
 		target: z
 			.literal("case-list-registration")
 			.describe("The Register button on a module's case list"),
+		useDefaultFile: navigationDefaultFileEditSchema
+			.optional()
+			.describe(
+				"Choose whether each ordinary file uses the app’s default language for every language. Omitted roles keep their current setting.",
+			),
 		icon: nullableIconSlot(
 			FORM_ICON_SLUGS,
 			"The image on the Register button. Pass a built-in icon slug (one of the listed action icons, " +
@@ -139,6 +156,11 @@ const caseListMenuItemItemSchema = moduleAddressSchema
 		target: z
 			.literal("case-list-menu-item")
 			.describe("A module's case list item in its menu"),
+		useDefaultFile: navigationDefaultFileEditSchema
+			.optional()
+			.describe(
+				"Choose whether each ordinary file uses the app’s default language for every language. Omitted roles keep their current setting.",
+			),
 		icon: nullableIconSlot(
 			MODULE_ICON_SLUGS,
 			"The image on the case list item. Pass a built-in icon slug (one of the listed topic icons, " +
@@ -175,12 +197,14 @@ function menuSlotChanges<Slug extends IconSlug>(
 	input: {
 		icon?: Slug | MediaAssetId | null;
 		audioLabel?: MediaAssetId | null;
+		useDefaultFile?: z.infer<typeof navigationDefaultFileEditSchema>;
 	},
 	carrier: string,
 ) {
 	const icon = resolveIconInput(input.icon ?? null, `the icon on ${carrier}`);
 	return {
 		files: {
+			...(input.useDefaultFile && { useDefaultFile: input.useDefaultFile }),
 			...(input.icon !== undefined && { icon: icon.icon }),
 			...(input.audioLabel !== undefined && { audioLabel: input.audioLabel }),
 		},
@@ -197,7 +221,7 @@ function menuSlotChanges<Slug extends IconSlug>(
 
 export const setMenuMediaTool = {
 	description:
-		"Set or clear icons and audio labels on module and form menu tiles, on a case list's menu item and on a case list's Register button. Each item can change either slot. Omit a slot to keep its file or address. Null clears the shared file or restores it for the selected language. Style the whole menu in one call so the icons read coherently together.",
+		"Set or clear icons and audio labels on module and form menu tiles, on a case list's menu item and on a case list's Register button. Each item can change either slot. Omit a slot to keep its file or address. Null clears the shared file or restores it for the selected language. Use useDefaultFile to choose whether an ordinary icon or recording uses the default language’s file in every language. Style the whole menu in one call so the icons read coherently together.",
 	inputSchema: setMenuMediaInputSchema,
 	async execute(
 		input: SetMenuMediaInput,
