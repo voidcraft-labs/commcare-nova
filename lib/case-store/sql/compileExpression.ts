@@ -619,27 +619,33 @@ export function compileDeviceTextExpression(
 	end)`;
 }
 
-/** Keep the source of a final case leaf when writing a numeric property.
+/** Keep the source of a final case leaf when saving to a typed property.
  * A selection carries the chosen branch's provenance. Arithmetic, casts and
  * worker answers supply new values and undergo normal destination validation. */
-function compileNumericWrite(
+function compileCaseCopyWrite(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	if (expr.kind === "call" && expr.fn === "cond")
-		return compileCond(expr.args, ctx, compileNumericWrite);
+		return compileCond(expr.args, ctx, compileCaseCopyWrite);
 	if (expr.kind === "if")
-		return compileIf(expr.cond, expr.then, expr.else, ctx, compileNumericWrite);
+		return compileIf(
+			expr.cond,
+			expr.then,
+			expr.else,
+			ctx,
+			compileCaseCopyWrite,
+		);
 	if (expr.kind === "switch")
 		return compileSwitch(
 			expr.on,
 			expr.cases,
 			expr.fallback,
 			ctx,
-			compileNumericWrite,
+			compileCaseCopyWrite,
 		);
 	if (expr.kind === "coalesce")
-		return compileCoalesce(expr.values, ctx, compileNumericWrite);
+		return compileCoalesce(expr.values, ctx, compileCaseCopyWrite);
 	if (
 		expr.kind === "term" &&
 		expr.term.kind === "field" &&
@@ -659,9 +665,13 @@ function compileNumericWrite(
 			// An irrelevant or subsequently changed answer may differ from a
 			// calculation. Only the exact leaf selected in this signed entry
 			// authorizes a verbatim copy. A fresh value still gets validated.
-			const selection = compileNumericWrite(calculation, ctx);
-			return sql`(select case when v->>'caseLeaf' = ${String(supplied)}::text then v
-                            else to_jsonb(${String(supplied)}::text) end
+			const selection = compileCaseCopyWrite(calculation, ctx);
+			const suppliedText = Array.isArray(supplied)
+				? supplied.join(" ")
+				: String(supplied);
+			const suppliedJson = JSON.stringify(supplied);
+			return sql`(select case when v->>'caseLeaf' = ${suppliedText}::text then v
+                            else ${suppliedJson}::jsonb end
                         from (select ${selection} as v offset 0) as calculated_answer)`;
 		}
 	}
@@ -688,7 +698,7 @@ function compileNumericWrite(
 			return sql`null::jsonb`;
 		return sql`to_jsonb((${compileCast(expr, "numeric", ctx)})::float8)`;
 	}
-	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
+	return compileSubmittedBranch(expr, ctx);
 }
 
 /**
@@ -705,13 +715,13 @@ export function compileSubmissionValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 	savedAsText: boolean,
-	savedAsNumber = false,
+	keepsCaseLeaf = false,
 ): AliasableExpression<unknown> {
 	if (
-		savedAsNumber &&
+		keepsCaseLeaf &&
 		hasCaseCopyOutput(expr, (uuid) => ctx.formFieldCalculations?.get(uuid))
 	)
-		return compileNumericWrite(expr, ctx);
+		return compileCaseCopyWrite(expr, ctx);
 	// A calculated answer already carries the lexical form written by Core's
 	// Recalculate.wrapData for its actual branch, including dates and strings
 	// on nodes whose other branch produces a number.
@@ -1409,8 +1419,8 @@ function compileCoalesce(
 			branch === compileCaseScalar
 				? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
-				: branch === compileNumericWrite
-					? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end)`
+				: branch === compileCaseCopyWrite
+					? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
 					: branch === compileSubmittedBranch
 						? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
 						: eb.or([

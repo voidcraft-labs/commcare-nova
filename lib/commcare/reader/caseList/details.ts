@@ -1061,6 +1061,8 @@ export interface JoinedColumn {
 	readonly long?: number;
 	/** A column a sort element added: no column of either detail holds it. */
 	readonly carrier?: true;
+	/** Raw property spelling of a sort element without a matching short field. */
+	sortPropertyWord?: string;
 	/** A column only the long detail holds that a sort element puts on the list, as a field
 	 *  of the short detail Nova writes (`order.ts::readSortElements`). */
 	sortField?: true;
@@ -2676,13 +2678,14 @@ export function readCaseDetails(
 
 	const alternatePropertyColumns = tile.slots
 		? joined.columns.flatMap((column, index) => {
-				if (column.short === undefined) return [];
-				const raw = shortCursors[column.short]?.peek("field");
-				if (
-					typeof raw !== "string" ||
-					shortCursors[column.short]?.peek("useXpathExpression") === true
-				)
-					return [];
+				const short =
+					column.short === undefined ? undefined : shortCursors[column.short];
+				const raw =
+					column.sortPropertyWord ??
+					(short?.peek("useXpathExpression") === true
+						? undefined
+						: short?.peek("field"));
+				if (typeof raw !== "string") return [];
 				const word = columnFieldWordOf(raw);
 				return word && hqColumnFieldText(word.property) !== word.word
 					? [uuids[index]]
