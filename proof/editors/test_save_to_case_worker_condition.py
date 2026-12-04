@@ -883,3 +883,107 @@ def test_user_properties_can_keep_a_case_name_or_owner_mapping(
         worker = applied.touched[WORKER_CASE].case
         assert worker.case_json["hq_user_id"] == WORKER
         assert (worker.name if key == "name" else worker.owner_id) == value
+
+
+@pytest.mark.parametrize("key,leaf", [("name", "case_name"), ("owner_id", "owner_id")])
+@pytest.mark.parametrize("mode", ["always", "edit"])
+def test_advanced_worker_selection_keeps_the_case_name_and_owner_facets(
+    hq, core_runner, editor_driver, tmp_path, key, leaf, mode,
+):
+    """The automatic worker selection supplies the case ID beside ordinary loads."""
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from corehq import privileges
+
+    from proof.editors import pages, vellum
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.editors.test_first_advanced_parent_write import BASE, _seed
+
+    configuration = replace(
+        BASE.configuration,
+        privileges=BASE.configuration.privileges | {"USERCASE"},
+        flags=BASE.configuration.flags | ({"SAVE_ONLY_EDITED_FORM_FIELDS"} if mode == "edit" else set()),
+    )
+    base = replace(BASE, configuration=configuration)
+    variant = next(one for one in registry.load_variants() if one.id == "hq-advanced/worker-load-after-the-chosen-loads")
+    change = deepcopy(variant.change)
+    with hq_check(configuration) as (state, record):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for menu, form_index in base.vellum:
+            ops.builder_save(author, app_id, menu, form_index)
+        change["value"]["case_properties"] = {
+            key: {"question_path": "/data/notes", "update_mode": mode, "doc_type": "ConditionalCaseUpdate"},
+        }
+        ops.set_json(author, app_id, change["pointer"], change["value"])
+        form = operations.held_app(state, app_id).get_module(1).get_form(0)
+        def verify(stage, label=None):
+            saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            current = operations.held_app(state, app_id).get_form(form.unique_id)
+            assert current.xmlns == form.xmlns
+            worker_load = next(action for action in current.actions.load_update_cases if action.auto_select and action.auto_select.mode == "usercase")
+            assert worker_load.case_properties[key].question_path == "/data/notes"
+            assert worker_load.case_properties[key].update_mode == mode
+            saved_form = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+            assert saved_form.loaded and saved_form.saved and not saved_form.page_errors, saved_form
+            if label is not None:
+                assert label in saved_form.stored_source
+            built = compare.build(state, app_id, record)
+            write_evidence(f"advanced-worker-{key}-{mode}-{stage}-build", {"errors": built.errors, "alerts": saved.alerts})
+            assert not built.errors, built.errors
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            initial = [*_seed(), _initial(), _initial().replace(WORKER_CASE, "other-worker").replace(WORKER, "another-user")]
+            for block in initial:
+                restore.append(etree.fromstring(block.encode()))
+            store = operations.process_case_blocks(state, _submission(*initial))
+            assert store.refusal is None
+            value = "Reviewed worker" if key == "name" else "next-worker"
+            table = load_answer_table()
+            table["novaKinds"]["worker-notes"] = [value]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                trace = core_runner.session(admission["app"], restore=etree.tostring(restore), answer_table=table,
+                                            question_kinds={"/data/notes": "worker-notes"})
+            runs = [run for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted"]
+            assert runs, trace
+            submission, _ = unmarked_submission(runs[0])
+            write_evidence(f"advanced-worker-{key}-{mode}-{stage}-submission", submission.decode())
+            [transaction] = etree.fromstring(submission).xpath("//*[local-name()='case' and @case_id=$id]", id=WORKER_CASE)
+            assert transaction.findtext(f"{{{CASE}}}update/{{{CASE}}}{leaf}") == value
+            applied = operations.process_case_blocks(state, submission, cases=[entry.case for entry in store.touched.values()])
+            assert applied.refusal is None
+            assert "other-worker" not in applied.touched
+            worker = applied.touched[WORKER_CASE].case
+            assert worker.case_json["hq_user_id"] == WORKER
+            assert (worker.name if key == "name" else worker.owner_id) == value
+        verify("original")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "advanced-worker-change@example.invalid", edit_locations=True)
+            replies = retain.app_reads(author, app_id, credential)
+            project, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(replies, project, media, base, claims="full")
+        write_evidence(f"advanced-worker-{key}-{mode}-source", source)
+        request = {"id": f"advanced-worker-{key}-{mode}", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [reading] = retain.run_bundle([request])
+        assert reading["kind"] == "read", reading.get("findings")
+        doc = reading["held"][0]["found"]
+        [question] = [field for field in doc["fields"].values() if field["id"] == "notes"
+                      and doc["fieldParent"].get(field["uuid"]) == doc["formOrder"][doc["moduleOrder"][1]][0]]
+        label = "Notes on the worker record"
+        [publication] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": state.domain, "mutations": [{
+                "kind": "updateField", "uuid": question["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": label}]}},
+            }],
+        }}])
+        application = publication["application"]
+        result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        verify("reopened", label)

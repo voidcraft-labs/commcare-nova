@@ -15,6 +15,7 @@ import { formField, term } from "@/lib/domain/expression";
 import { expandDoc } from "../../../expander";
 import { serializeXml } from "../../../serializeXml";
 import { parseXml } from "../../../xmlParse";
+import { readFormSyntax } from "../../../xpath/formSyntax";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { saveToCaseReading } from "../saveToCase";
 import {
@@ -332,6 +333,39 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
 	});
 });
+
+it.each(["whole expression", "case ID", "fallback"] as const)(
+	"keeps a guard with parentheses around its %s",
+	async (part) => {
+		const reading = readHqApp(await inputFor(exportedBody(app(), {
+			xml: (xml) => {
+				const document = parseXml(xml) as unknown as Node;
+				let edited = false;
+				for (const bind of elements(document)) {
+					if (
+						bind.name !== "bind" ||
+						!(bind.attribs?.nodeset ?? "").endsWith("/nova_guard_photo_text/case/@case_id")
+					) continue;
+					const attrs = bind.attribs as Record<string, string>;
+					const original = attrs.calculate;
+					const syntax = readFormSyntax(original);
+					if (!syntax.ok || syntax.node?.kind !== "call")
+						throw Error("The emitted guard is missing its conditional.");
+					const node = part === "whole expression" ? syntax.node : syntax.node.args[part === "case ID" ? 1 : 2];
+					if (!node) throw Error("The emitted guard has no matching branch.");
+					attrs.calculate = `${original.slice(0, node.from)}((${original.slice(node.from, node.to)}))${original.slice(node.to)}`;
+					edited = true;
+				}
+				expect(edited).toBe(true);
+				return serializeXml(document as never);
+			},
+		})));
+		if (reading.kind !== "read") throw Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const operations = Object.values(reading.draft.doc.forms).flatMap((form) => form.caseOperations ?? []);
+		expect(operations.filter(({ action }) => action === "create")).toHaveLength(1);
+	},
+);
 
 /** The source with the root create's id setvalue given `value`. */
 function createIdSetTo(value: string) {

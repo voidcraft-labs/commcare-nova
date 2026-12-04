@@ -159,6 +159,9 @@ export interface PreviewPlatformRules {
 	/** The signed standalone Search page can supply its submitted text to
 	 *  Details in Formplayer (`proof/editors/test_search_result_detail.py`). */
 	readonly searchResultDetailText: boolean;
+	/** Formplayer CaseSearchHelper indexes a case-shaped response when the app requests it.
+	 * Android's RemoteQuerySessionManager keeps the XML instance. */
+	readonly indexesCaseSearch: boolean;
 	/** A Search Only field placed on a custom tile. Web Apps hides a field
 	 *  whose header width is zero; Android draws every placed cell of its
 	 *  list tile unless the cell's coordinate is negative
@@ -652,6 +655,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		caseListIconActions: true,
 		linkColumnInList: "link",
 		detailTile: "laid-out",
+		indexesCaseSearch: true,
 		searchResultDetailText:
 			platformBehavior("search-result-detail-text", "web-apps").reading ===
 			"runs",
@@ -774,6 +778,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		caseListIconActions: false,
 		linkColumnInList: "raw-text",
 		detailTile: "rows",
+		indexesCaseSearch: false,
 		searchResultDetailText:
 			platformBehavior("search-result-detail-text", "android").reading ===
 			"runs",

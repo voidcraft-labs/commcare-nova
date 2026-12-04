@@ -42,7 +42,7 @@ export async function readSearchResultsSnapshot(
 	read: SearchRead,
 	readsHitScore = false,
 ): Promise<SearchResultsSnapshot> {
-	const { searchPopulation, ...base } = read;
+	const { searchPopulation, searchResultStorage, ...base } = read;
 	const instance = await store.readSearchResultInstance(
 		runningCaseSelectionQuery({
 			...base,
@@ -60,12 +60,17 @@ export async function readSearchResultsSnapshot(
 			},
 		}),
 	);
-	return searchResultsSnapshotFromInstance(instance, readsHitScore);
+	return searchResultsSnapshotFromInstance(
+		instance,
+		readsHitScore,
+		searchResultStorage === "indexed" ? true : undefined,
+	);
 }
 
 export function searchResultsSnapshotFromInstance(
 	{ rows, indices, primaryIds }: SearchResultInstance,
 	readsHitScore = false,
+	indexed?: true,
 ): SearchResultsSnapshot {
 	if (readsHitScore && primaryIds.length)
 		throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
@@ -101,5 +106,6 @@ export function searchResultsSnapshotFromInstance(
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
 		totalMatches: primaryIds.length,
+		...(indexed && { indexed }),
 	};
 }

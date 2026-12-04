@@ -179,6 +179,8 @@ export interface EnvelopeCaseOperation {
 	readonly sharedOwnerFollowsUserId?: boolean;
 	/** What HQ emits for the root of an advanced case load, apart from a relevant close. */
 	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
+	/** The native load takes the current worker record from its authenticated opening. */
+	readonly advancedWorkerLoad?: true;
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
