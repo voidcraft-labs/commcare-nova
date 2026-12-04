@@ -8795,6 +8795,8 @@ def _held_new():
                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             refused("app", tile("my-parent[not(. = 'one')][@case_type = 'visit']/@relationship"),
                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("my.parent[starts-with(concat(@relationship, '.'), 'child.')]/@relationship"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             accepted("app", tile("parent/@relationship"),
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
                      standing=manifest_usage.HELD),
@@ -8804,6 +8806,8 @@ def _held_new():
         "menus-and-case-lists/case-tile-group-by-wildcard-or-position": (
             refused("app", tile("*"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             refused("app", tile("*[@relationship = 'child'][1.9]/@case_type"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[contains(string(@relationship), 'hil')][1]/@case_type"),
                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             refused("app", tile("parent[1]"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             accepted("app", tile("parent/*"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",

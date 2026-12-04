@@ -527,8 +527,15 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship",
     "*[position()][@relationship = 'child'][1]/@relationship",
     "*[@relationship = 'child'][position() < 1.5]/@relationship", "café/@relationship", "ʰ/@relationship",
+    "my.parent[starts-with(@relationship, 'chi')]/@relationship",
+    "my.parent[ends-with(@relationship, 'ild')]/@relationship",
+    "my.parent[contains(@relationship, 'hil')]/@relationship",
+    "*[contains(@relationship, 'hil')][1]/@relationship",
+    "my.parent[contains(concat(@case_type, ':', @relationship), 'hold:chi')]/@relationship",
 ], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
-        "wildcard-each-then-filter", "wildcard-filter-then-compare-position", "unicode-index", "jvm-index"])
+        "wildcard-each-then-filter", "wildcard-filter-then-compare-position", "unicode-index", "jvm-index",
+        "connection-text-prefix", "connection-text-suffix", "connection-text-contains", "wildcard-text-position",
+        "connection-combined-text"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
 ):
@@ -548,6 +555,25 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     group_by_relationship = identifier.endswith("/@relationship")
     filtered_connection = "[" in identifier
     wildcard = identifier.startswith("*")
+    text_test = next((
+        {
+            "kind": "match-text", "operation": operation,
+            "value": {"kind": "connection", "field": "relationship"},
+            "pattern": {"kind": "text", "value": pattern},
+        }
+        for operation, pattern in (("starts-with", "chi"), ("ends-with", "ild"), ("contains", "hil"))
+        if f"[{operation}(" in identifier
+    ), None)
+    if "concat(@case_type," in identifier:
+        text_test = {
+            "kind": "match-text", "operation": "contains",
+            "value": {"kind": "concat", "parts": [
+                {"kind": "connection", "field": "case-type"},
+                {"kind": "text", "value": ":"},
+                {"kind": "connection", "field": "relationship"},
+            ]},
+            "pattern": {"kind": "text", "value": "hold:chi"},
+        }
     connection = "my.parent" if wildcard else identifier.split("/", 1)[0].split("[", 1)[0]
     jvm_name = connection == "ʰ"
     evidence_slug = "jvm-index" if jvm_name else "portable-index"
@@ -640,7 +666,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
             grouping = {"identifier": connection, "key": "relationship", "headerRows": 1}
             if wildcard:
                 grouping["identifier"] = "*"
-                grouping["predicates"] = [{"kind": "is", "field": "relationship", "value": "child"}]
+                grouping["predicates"] = [text_test or {"kind": "is", "field": "relationship", "value": "child"}]
                 if identifier.startswith("*[position()"):
                     grouping["predicates"].insert(0, {"kind": "each-position"})
                 if "[position() <" in identifier:
@@ -648,6 +674,8 @@ def test_tile_connection_survives_editor_grouping_and_selection(
                                                    "left": "position", "right": 1.5})
                 else:
                     grouping["predicates"].append({"kind": "position", "position": 1})
+            elif text_test:
+                grouping["test"] = text_test
             assert doc["modules"][module_uuid]["caseListConfig"]["tile"]["grouping"] == grouping
             [updated] = retain.run_bundle([{**request, "id": "grouped-connection-edit", "emitApplication": {
                 "appId": app_id, "domain": unit.domain, "mutations": [{

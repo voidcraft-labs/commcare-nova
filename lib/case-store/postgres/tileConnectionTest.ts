@@ -3,6 +3,7 @@ import {
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
+	type CaseTileTextOperand,
 	isTilePositionTest,
 	tileConnectionPosition,
 	tileConnectionPredicates,
@@ -29,6 +30,17 @@ function positionRead(operand: CaseTilePositionOperand) {
 	return sql`${operand}::double precision`;
 }
 
+function textRead(operand: CaseTileTextOperand): RawBuilder<string> {
+	switch (operand.kind) {
+		case "text":
+			return sql`${operand.value}::text`;
+		case "connection":
+			return sql`${sql.ref(INDEX_COLUMNS[operand.field])}::text`;
+		case "concat":
+			return sql`concat(${sql.join(operand.parts.map(textRead))})`;
+	}
+}
+
 /** Read the same direct edge in query grouping and in the builder's count. */
 function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
 	switch (test.kind) {
@@ -38,6 +50,18 @@ function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
 			return sql<boolean>`${sql.ref(INDEX_COLUMNS[test.field])} = ${test.value}`;
 		case "is-not":
 			return sql<boolean>`${sql.ref(INDEX_COLUMNS[test.field])} <> ${test.value}`;
+		case "match-text": {
+			const value = textRead(test.value);
+			const pattern = textRead(test.pattern);
+			switch (test.operation) {
+				case "starts-with":
+					return sql<boolean>`left(${value}, char_length(${pattern})) collate "C" = ${pattern}`;
+				case "ends-with":
+					return sql<boolean>`right(${value}, char_length(${pattern})) collate "C" = ${pattern}`;
+				case "contains":
+					return sql<boolean>`strpos(${value} collate "C", ${pattern}) > 0`;
+			}
+		}
 		case "all":
 		case "any": {
 			const op = test.kind === "all" ? sql` and ` : sql` or `;

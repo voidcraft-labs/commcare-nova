@@ -7,6 +7,8 @@ import {
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
+	type CaseTileTextOperand,
+	caseTileTextOperations,
 	isTilePositionTest,
 } from "@/lib/domain/caseTileConnectionTest";
 import type { FormSyntax } from "../../xpath/formSyntax";
@@ -47,6 +49,25 @@ function positionOperand(
 		return node.name;
 }
 
+function textOperand(node: FormSyntax): CaseTileTextOperand | undefined {
+	if (
+		node.kind === "call" &&
+		node.name === "string" &&
+		node.args.length === 1
+	)
+		return textOperand(node.args[0]);
+	const field = connectionField(node);
+	if (field !== undefined) return { kind: "connection", field };
+	const value = literalText(node, true);
+	if (value !== undefined) return { kind: "text", value };
+	if (node.kind === "group") return textOperand(node.value);
+	if (node.kind === "call" && node.name === "concat") {
+		const parts = node.args.map(textOperand);
+		if (parts.every((part) => part !== undefined))
+			return { kind: "concat", parts };
+	}
+}
+
 function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 	if (node.kind === "group") return connectionTest(node.value);
 	if (node.kind === "call") {
@@ -55,6 +76,12 @@ function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 			(node.name === "true" || node.name === "false")
 		)
 			return { kind: "constant", matches: node.name === "true" };
+		const operation = caseTileTextOperations.find((match) => match === node.name);
+		if (operation && node.args.length === 2) {
+			const value = textOperand(node.args[0]);
+			const pattern = textOperand(node.args[1]);
+			return value && pattern && { kind: "match-text", operation, value, pattern };
+		}
 		if (node.name !== "not" || node.args.length !== 1) return;
 		const test = connectionTest(node.args[0]);
 		return test && { kind: "not", test };

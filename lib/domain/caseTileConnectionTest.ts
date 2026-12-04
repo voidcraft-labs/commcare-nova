@@ -13,6 +13,24 @@ const comparisonSchema = z.strictObject({
 	value: z.string(),
 });
 
+export type CaseTileTextOperand =
+	| { kind: "connection"; field: CaseTileConnectionField }
+	| { kind: "text"; value: string }
+	| { kind: "concat"; parts: CaseTileTextOperand[] };
+const textOperandSchema: z.ZodType<CaseTileTextOperand> = z.lazy(() => z.union([
+	z.strictObject({ kind: z.literal("connection"), field: z.enum(caseTileConnectionFields) }),
+	z.strictObject({ kind: z.literal("text"), value: z.string() }),
+	z.strictObject({ kind: z.literal("concat"), parts: z.array(textOperandSchema).min(1) }),
+]));
+
+export const caseTileTextOperations = ["starts-with", "ends-with", "contains"] as const;
+const textTestSchema = z.strictObject({
+	kind: z.literal("match-text"),
+	operation: z.enum(caseTileTextOperations),
+	value: textOperandSchema,
+	pattern: textOperandSchema,
+});
+
 const positionOperandSchema = z.union([z.number(), z.literal("position")]);
 const positionComparisonSchema = z.strictObject({
 	kind: z.literal("compare-position"),
@@ -24,6 +42,7 @@ export type CaseTilePositionOperand = z.infer<typeof positionOperandSchema>;
 
 export type CaseTileConnectionTest =
 	| z.infer<typeof comparisonSchema>
+	| z.infer<typeof textTestSchema>
 	| z.infer<typeof positionComparisonSchema>
 	| { kind: "all" | "any"; tests: CaseTileConnectionTest[] }
 	| { kind: "not"; test: CaseTileConnectionTest }
@@ -33,6 +52,7 @@ export const caseTileConnectionTestSchema: z.ZodType<CaseTileConnectionTest> =
 	z.lazy(() =>
 		z.union([
 			comparisonSchema,
+			textTestSchema,
 			positionComparisonSchema,
 			z.strictObject({
 				kind: z.enum(["all", "any"]),
@@ -144,6 +164,28 @@ export function caseTileConnectionMatches(
 			return readField(test.field) === test.value;
 		case "is-not":
 			return readField(test.field) !== test.value;
+		case "match-text": {
+			const read = (operand: CaseTileTextOperand): string => {
+				switch (operand.kind) {
+					case "text":
+						return operand.value;
+					case "connection":
+						return readField(operand.field);
+					case "concat":
+						return operand.parts.map(read).join("");
+				}
+			};
+			const value = read(test.value);
+			const pattern = read(test.pattern);
+			switch (test.operation) {
+				case "starts-with":
+					return value.startsWith(pattern);
+				case "ends-with":
+					return value.endsWith(pattern);
+				case "contains":
+					return value.includes(pattern);
+			}
+		}
 		case "all":
 			return test.tests.every((child) =>
 				caseTileConnectionMatches(child, readField, position),
