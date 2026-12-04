@@ -1445,7 +1445,7 @@ export interface ColumnOptions {
 	readonly searchInstancesRead: boolean;
 	readonly standaloneResultDetailText?: boolean;
 	readonly calculatedSearchInputInstance?: string;
-	readonly standaloneAndroidTextAnswers?: ReadonlySet<string>;
+	readonly standaloneAndroidAnswers?: ReadonlySet<string>;
 	readonly inlineResultProperty?: boolean;
 	/** The walk a column's indices name from the menu's case type, each step typed as Nova types
 	 *  it (`parent` by the catalog's parent, any other index by the type the app links it to), and
@@ -1995,7 +1995,7 @@ function readColumn(
 		field.xpath &&
 		format === "plain" &&
 		(options.standaloneResultDetailText ||
-			options.standaloneAndroidTextAnswers?.size) &&
+			options.standaloneAndroidAnswers?.size) &&
 		!options.dataRows &&
 		!options.fixtureRow &&
 		loadBehavior === undefined
@@ -2004,7 +2004,7 @@ function readColumn(
 	const unavailableAndroidAnswer =
 		parsedResultText &&
 		"inputName" in parsedResultText &&
-		options.standaloneAndroidTextAnswers?.has(parsedResultText.inputName);
+		options.standaloneAndroidAnswers?.has(parsedResultText.inputName);
 	const resultDetailText =
 		options.standaloneResultDetailText || unavailableAndroidAnswer
 			? parsedResultText

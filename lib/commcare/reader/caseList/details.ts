@@ -2466,7 +2466,7 @@ export function readCaseDetails(
 				: `search-input:results:${inlineName}`
 			: undefined;
 	const caseList = module.json.peek("case_list");
-	const standaloneAndroidTextAnswers =
+	const standaloneAndroidAnswers =
 		ctx.input.source.cloudcareEnabled === false &&
 		standalonePromptRoute &&
 		!search.case_search_endpoint_id &&
@@ -2476,13 +2476,7 @@ export function readCaseDetails(
 		Array.isArray(search.properties)
 			? new Set(
 					search.properties.flatMap((prompt) =>
-						isJsonObject(prompt) &&
-						typeof prompt.name === "string" &&
-						!prompt.hidden &&
-						!prompt.appearance &&
-						(prompt.input_ == null ||
-							prompt.input_ === "" ||
-							prompt.input_ === "text")
+						isJsonObject(prompt) && typeof prompt.name === "string"
 							? [prompt.name]
 							: [],
 					),
@@ -2498,7 +2492,7 @@ export function readCaseDetails(
 		inlineResultProperty,
 		standaloneResultDetailText,
 		calculatedSearchInputInstance,
-		standaloneAndroidTextAnswers,
+		standaloneAndroidAnswers,
 	};
 	const longOptions: ColumnOptions = {
 		...shared,
