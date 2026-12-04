@@ -3616,12 +3616,10 @@ def root_advanced_inline_search_without_query(use, manifest):
     if isinstance(parent, dict) and parent.get("active") is True:
         return False
     settings = module.get("search_config")
-    prompts = settings.get("properties") if isinstance(settings, dict) else None
-    if (not isinstance(prompts, list) or settings.get("inline_search") is not True
+    if (not isinstance(settings, dict) or settings.get("inline_search") is not True
             or settings.get("auto_launch") is not True):
         return False
-    if not any(isinstance(prompt, dict) and not any(prompt.get(key) is True for key in ("is_group", "hidden", "exclude"))
-               for prompt in prompts):
+    if not (settings.get("properties") or settings.get("default_properties")):
         return False
     return any(
         isinstance(load, dict) and not (load.get("auto_select") or load.get("load_case_from_fixture"))
@@ -16893,7 +16891,6 @@ VALUE_CLASSES = {
     "menus-and-case-lists/form-filter-reading-the-case-on-a-screen-that-chooses-no-case-first": (
         form_filter_reads_case_off_a_case_first_screen
     ),
-    "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
     "menus-and-case-lists/any-module-under-a-training-menu": names_a_training_module,
     "menus-and-case-lists/any-other-module-under-a-shadow-menu": names_a_shadow_module,
     "menus-and-case-lists/child-menu-deeper-than-one-tier-grandchild": grandchild,
@@ -17020,6 +17017,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
