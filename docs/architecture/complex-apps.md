@@ -2581,7 +2581,10 @@ or by prefix, suffix or substring. A comparison can use another connection
 value, literal text or a join. A conditional applies only its selected test.
 HQ's restore writes the index names in
 lexical order. Core truncates fractional positions toward zero. The list reads
-one key per case and stops if the selector matches multiple connections. The
+one key per case and stops if the selector returns multiple values, even if
+their text is the same. Unindexed Web Apps Search leaves the relationship
+attribute off child connections, so those connections contribute no value
+when the key is the relationship. The
 form-entry companion can collect distinct keys across selected records. The case list and its
 form session read the same index attribute when a key is selected. Grouping lives INSIDE the tile
 layout, so "a group on a detail with no tile" is unrepresentable rather than
@@ -4095,16 +4098,29 @@ both screens and absent from sorting does not change the query. HQ's
 `tests/data/suite/search_command_detail.xml` pins the calculated parent read;
 Nova's suite tests pin the additional query datum and exclusion bytes.
 
-Effective Search also derives one private profile optimization that indexes
-returned Search cases in the downstream runtime's temporary storage. It is not
-an authored setting, restore, timer, or post-submit data refresh. Preview keeps
-using Nova's live Project case rows, and Nova models no sync lifecycle. Local
-CCZ and new-app HQ JSON include the optimization automatically. A direct HQ
-publish adds it when the chosen project space confirms support and leaves it
-out when support is confirmed missing. If the advisory check is inconclusive,
-a new app leaves the optimization out while an in-place update preserves the
-target app's current value. Search still publishes, and the compatibility
-report explains that large result sets may open more slowly.
+For apps created in Nova, effective Search derives a profile optimization
+that indexes returned cases in Formplayer's temporary storage. Local CCZ
+and new-app HQ JSON include it automatically. Direct HQ publishing adds it
+when the target project space confirms support. If the advisory check is
+inconclusive, a new app leaves indexing out and an in-place update preserves
+the target's setting. The compatibility report explains when large result
+sets may open more slowly.
+
+Nova keeps unindexed Search on an app brought in from HQ with that result
+mode. HQ's Search XML omits the relationship attribute on child connections.
+Indexed Formplayer Search supplies `child` there and unindexed Search reads
+the missing attribute as blank. An imported grouped Search keeps that
+distinction in Preview and on publish. A grouped form's companion reads the
+worker's restored cases, where the child relationship is available.
+
+A working source can request indexing while the project's feature flag
+suppresses it. The reader checks the flag through the connected HQ account
+when a source requests indexing and offers Search. Nova keeps the original
+request on the adopted HQ app and uses the observed effective mode in
+Preview and local archives. A separate publish from that document keeps the
+effective unindexed mode in the new destination. Review compares the
+adopted baseline's mode with the connected space's observed mode when the
+builder reads later changes.
 
 A direct in-place update reads the target app source immediately before import.
 Nova removes only its allowlisted derived profile keys, overlays the values the
