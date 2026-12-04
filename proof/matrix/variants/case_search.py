@@ -785,6 +785,16 @@ def address_picker_and_two_receivers(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select")
 
 
+def address_picker_with_two_topics(authoring, app_id):
+    address_picker_and_two_receivers(authoring, app_id)
+    prompts = _modules(authoring, app_id)[0]["search_config"]["properties"]
+    address = next(row for row in prompts if row["name"] == "home")
+    prompts.insert(1, {**address, "name": "office", "label": {"en": "Office address"}})
+    village = next(row for row in prompts if row["name"] == "village")
+    village["receiver_expression"] = "home.area office-region"
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties", prompts)
+
+
 def address_picker_and_shared_choice(authoring, app_id):
     address_picker_and_two_receivers(authoring, app_id)
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-region")

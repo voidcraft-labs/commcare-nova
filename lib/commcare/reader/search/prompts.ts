@@ -38,6 +38,8 @@ import {
 	SEARCH_INPUT_NAME_PATTERN,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
 	SEARCH_LABEL_KEY_PATTERN,
+	searchAddressEventType,
+	searchAddressReceiverSchema,
 	type SearchAddressReceiver,
 	savedAddressStartingExpression,
 	savedSearchAddressDefaultSchema,
@@ -451,6 +453,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}address-receiver-matching-a-picker-without-a-component`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
+	addressReceiverEvents: take(
+		`${S}address-receiver-combined-event-subscriptions`,
+		"schema:CaseSearchProperty.receiver_expression",
+	),
 	receiver: refuse(
 		`${S}receiver-expression`,
 		"schema:CaseSearchProperty.receiver_expression",
@@ -651,6 +657,54 @@ function receiverSelector(source: unknown): RegExpExecArray | null {
 				source,
 			)
 		: null;
+}
+
+/** The bundled pubsub subscribes to an event list. A namespace qualifies
+ * the subscription, while the picker still publishes the base event name. */
+function readAddressSubscriptions(
+	ctx: ReadContext,
+	module: DraftModule,
+	source: unknown,
+	publishers: ReadonlySet<string>,
+): Extract<SearchAddressReceiver, { kind: "address-events" }> | undefined {
+	if (typeof source !== "string" || /["\\\r\n\f]/.test(source))
+		return undefined;
+	const separator = source.indexOf("-");
+	if (separator < 1) return undefined;
+	const topic = source.slice(0, separator);
+	if (!/[.\t ]/.test(topic)) return undefined;
+	const [fields, ...suffix] = source.slice(separator + 1).split("-");
+	const parts = fields.split("||");
+	if (parts.some((part) => part in Object.prototype)) return undefined;
+	const subscriptions = Array.from(
+		topic.matchAll(/([\t ]*)([^\t ]+)/g),
+		([, before, value]) => {
+			const type = searchAddressEventType(value);
+			const namespace = value.slice(type.length);
+			return {
+				before,
+				event: publishers.has(type)
+					? {
+							kind: "picker" as const,
+							source: ctx.input.resolver.uuidOf(
+								externalKey.searchInput(module.uniqueId, type),
+							),
+							...(namespace !== "" && { namespace }),
+						}
+					: { kind: "inactive" as const, name: value },
+			};
+		},
+	);
+	const result = searchAddressReceiverSchema.safeParse({
+		kind: "address-events",
+		subscriptions,
+		trailingSpace: /[\t ]*$/.exec(topic)?.[0] ?? "",
+		parts,
+		...(suffix.length > 0 && { suffix: suffix.join("-") }),
+	});
+	return result.success && result.data.kind === "address-events"
+		? result.data
+		: undefined;
 }
 
 /** Web Apps uses only the first two pieces, but the full saved selector
@@ -1591,6 +1645,11 @@ function readPrompt(
 	if (holds("receiver_expression")) {
 		const wire = receiverSelector(canonicalReceiver ?? sourceReceiver);
 		const parts = wire?.[2].split("||") ?? [];
+		const events =
+			wire === null
+				? readAddressSubscriptions(ctx, module, sourceReceiver, addressSources)
+				: undefined;
+
 		const validSource = wire !== null && addressSources.has(wire[1]);
 		// A bare publisher name subscribes successfully in Web Apps, then
 		// the address message reaches a receiver with no component to split.
@@ -1629,7 +1688,10 @@ function readPrompt(
 			};
 		} else if (bareTopic)
 			refuseWith("receiver_expression", P.addressReceiverNoComponent);
-		else if (
+		else if (events !== undefined) {
+			prompt.take("receiver_expression", P.addressReceiverEvents, String).value;
+			addressReceiver = events;
+		} else if (
 			wire === null &&
 			typeof sourceReceiver === "string" &&
 			UNMATCHED_ADDRESS_TOPIC_PATTERN.test(sourceReceiver) &&

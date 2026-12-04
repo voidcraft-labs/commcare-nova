@@ -18,6 +18,12 @@ import { playAndroidPreviewNavigationRecording } from "@/lib/preview/androidComp
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { usePreviewPlatform } from "@/lib/session/hooks";
 
+const MenuIconFit = createContext<"cover" | "contain">("cover");
+
+export function useMenuIconFit() {
+	return useContext(MenuIconFit);
+}
+
 const MenuAudio = createContext<"hidden" | "control" | "hold">("hidden");
 
 /** Keep the same native buttons, names and tab order in either layout. */
@@ -50,7 +56,9 @@ export function PreviewMenuChoices({
 						: "grid gap-2"
 				}
 			>
-				{children}
+				<MenuIconFit value={layout === "grid" ? "contain" : "cover"}>
+					{children}
+				</MenuIconFit>
 			</div>
 		</MenuAudio>
 	);

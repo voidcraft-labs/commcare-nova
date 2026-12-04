@@ -87,3 +87,48 @@ def test_navigation_translation_keeps_the_files_each_installation_holds(hq, edit
         )
         observe("nova-published-and-reopened")
         later_review()
+
+
+def test_same_media_object_at_two_paths_can_be_available_in_only_one_installation(hq, editor_driver):
+    """HQ distributes exact saved paths even when two point to the same uploaded file."""
+    from corehq.apps.app_manager.tasks import create_build_files_for_all_app_profiles
+
+    config = replace(
+        case_lists.BASE.configuration,
+        privileges=case_lists.BASE.configuration.privileges | {"BUILD_PROFILES"},
+    )
+    base = replace(case_lists.BASE, configuration=config)
+    with hq_check(config) as (state, _):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        _pages.set_languages(author, app_id, ["en", "fr"])
+        _pages.attach_media(author, app_id, ORDINARY_IMAGE)
+        _pages.attach_media(author, app_id, TRANSLATED_IMAGE, like=ORDINARY_IMAGE)
+        _pages.save_menu_media(author, app_id, 0, image=ORDINARY_IMAGE)
+        ops.set_json(author, app_id, "/modules/0/forms/0/media_image", {"fr": TRANSLATED_IMAGE})
+        _pages.save_ui_translations(author, app_id, {"en": {"modules.m0.icon": TRANSLATED_IMAGE}})
+        ops.set_json(author, app_id, "/build_profiles", {
+            "english": profile_payload("English", ["en"]),
+            "both": profile_payload("English and French", ["en", "fr"]),
+        })
+        app = operations.held_app(state, app_id)
+        media = app.multimedia_map
+        assert media[ORDINARY_IMAGE].multimedia_id == media[TRANSLATED_IMAGE].multimedia_id
+        with build_seams():
+            release = webapps_hq._make_build(state, app)
+        with patch.object(create_build_files_for_all_app_profiles, "delay"):
+            webapps_hq._release(state, app_id, release._id)
+
+        paths = [address.removeprefix("jr://file/") for address in (ORDINARY_IMAGE, TRANSLATED_IMAGE)]
+        packages = {}
+        for profile in ("english", "both"):
+            with build_seams(), hq_redis.shared(None), state.committing():
+                files = offline_download(state, release, profile)
+            table = parse_app_strings(files["en/app_strings.txt"].decode())
+            assert table["modules.m0.icon"] == TRANSLATED_IMAGE
+            assert paths[0] in files
+            assert (paths[1] in files) == (profile == "both")
+            if profile == "both":
+                assert files[paths[0]] == files[paths[1]]
+            packages[profile] = {"selected": table["modules.m0.icon"], "selectedFilePresent": paths[1] in files}
+        write_evidence("same-object-exact-path-availability", packages)

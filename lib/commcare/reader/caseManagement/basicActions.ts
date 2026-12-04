@@ -19,6 +19,7 @@ import {
 	type Expression,
 	type FormType,
 	advancedCaseIndexNameProblem,
+	advancedCaseIndexNeedsAndroid,
 	isAdvancedCaseIndexIdentifier,
 	isAdvancedWriteConnection,
 	isCaseScalarTextProperty,
@@ -486,6 +487,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 	),
 	subcaseNamedReference: take(
 		`${F}/subcases-reference-id-any-other-value`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseAndroidReference: take(
+		`${F}/subcases-reference-id-unicode-writer`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseInvalidXmlReference: refuse(
@@ -2865,7 +2870,9 @@ function readSubcases(
 			consume(
 				S.take(
 					"reference_id",
-					BASIC_CLAIMS.subcaseNamedReference,
+					advancedCaseIndexNeedsAndroid(reference)
+						? BASIC_CLAIMS.subcaseAndroidReference
+						: BASIC_CLAIMS.subcaseNamedReference,
 					(value) => value,
 				),
 			);
