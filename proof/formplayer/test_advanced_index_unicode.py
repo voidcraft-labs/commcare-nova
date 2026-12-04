@@ -515,15 +515,15 @@ def test_formplayer_reads_basic_registration_connection_names(
 
     from proof.editors.test_advanced_index_identifier import CASE
     from proof.formplayer.test_receiving_answers import _questions
-    from proof.matrix import ops
+    from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
-    from proof.matrix.bases.hq_case_management import BASE
 
-    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE"})
+    base = registry.base("hq-case-management")
+    config = replace(base.configuration, privileges=base.configuration.privileges | {"CLOUDCARE"})
     with hq_check(config) as (state, _):
-        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
-        app_id = BASE.build(author)
-        for position in BASE.vellum:
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for position in base.vellum:
             ops.builder_save(author, app_id, *position)
         app = operations.held_app(state, app_id)
         app.cloudcare_enabled = True
