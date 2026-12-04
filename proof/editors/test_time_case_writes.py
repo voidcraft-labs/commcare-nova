@@ -303,7 +303,6 @@ def test_one_hidden_writer_keeps_each_of_its_native_case_value_shapes(hq, core_r
         registration = ops.builder_save(author, app_id, 0, 0)
         assert registration.loaded and registration.saved and not registration.form_errors, registration
         _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/name")
-        _pages.new_form(author, app_id, 0, case_action="update")
         ops.upload_form_source(author, app_id, 0, 1, _source(("value_kind", "Arrival method", "string")), "arrival-value-kind")
 
         def hidden(root, _form):

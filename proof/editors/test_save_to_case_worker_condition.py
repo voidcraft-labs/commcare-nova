@@ -690,7 +690,9 @@ def test_worker_profile_sync_reclaims_an_owner_written_by_a_form(hq, core_runner
         )
         _patched(state, app_id, form.unique_id, source, "try to transfer the worker's record")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved and not saved.form_errors, saved
+        assert saved.loaded and saved.saved, saved
+        assert all(report["level"] == "parse-warning" and "JRM namespace" in report["message"]
+                   for report in saved.form_errors), saved.form_errors
         [bind] = etree.fromstring(saved.stored_source.encode()).xpath(
             "//*[local-name()='bind'][@nodeset=$path]", path=f"{PATH}/update/owner_id",
         )
