@@ -817,6 +817,7 @@ class Inference {
 					readonly value: Expression;
 					readonly caseType: string;
 					readonly name: boolean;
+					readonly untypedAnswer?: true;
 				}[] = [];
 				if ("name" in operation && isExpression(operation.name))
 					writes.push({
@@ -860,6 +861,7 @@ class Inference {
 							value: write.value,
 							caseType,
 							name: write.via !== undefined && write.property === "case_name",
+							...(write.untypedAnswer && { untypedAnswer: true }),
 						});
 					}
 				}
@@ -876,15 +878,21 @@ class Inference {
 					// property it saves to.
 					if (
 						field !== undefined &&
-						(day !== undefined ||
+						(write.untypedAnswer ||
+							day !== undefined ||
 							field.kind !== "hidden" ||
 							!hiddenWrites.has(field.uuid))
 					) {
-						if (field.kind === "hidden" && day === undefined)
+						if (
+							field.kind === "hidden" &&
+							day === undefined &&
+							!write.untypedAnswer
+						)
 							hiddenWrites.set(field.uuid, target);
 						fieldWriters.push({
 							field,
 							...target,
+							...(write.untypedAnswer && { projectedType: "text" as const }),
 							...(day !== undefined && {
 								projectedType: isWritableStandardCaseProperty(write.property)
 									? "text"

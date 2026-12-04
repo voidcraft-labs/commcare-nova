@@ -1047,7 +1047,7 @@ const NODE_SET_ARGUMENT: Partial<
 };
 
 function emitCall(
-	fn: Exclude<CallFunction, "normalize-space">,
+	fn: Exclude<CallFunction, "normalize-space" | "device-datetime-default">,
 	callArgs: readonly Expression[],
 	ctx: Context,
 	use: Use,

@@ -27,7 +27,10 @@ import { judgeReadBack, readEmission } from "./readBackCorpus";
 /** One Hidden Value's calculation per function, over typed questions. Typed
  *  as a record of every function, so a function added to the vocabulary
  *  fails to compile here until it is read back. */
-const CALLS: Readonly<Record<CallFunction, string>> = {
+const CALCULATION_CALLS = CALL_FUNCTIONS.filter(
+	(fn) => fn !== "device-datetime-default",
+);
+const CALLS: Readonly<Record<(typeof CALCULATION_CALLS)[number], string>> = {
 	abs: "abs(#form/x)",
 	acos: "acos(#form/x)",
 	asin: "asin(#form/x)",
@@ -135,7 +138,7 @@ function callsDoc(): BlueprintDoc {
 									f({ kind: "text", id: "rt", label: "Row text" }),
 								],
 							} as FieldSpec),
-							...CALL_FUNCTIONS.map((fn) =>
+							...CALCULATION_CALLS.map((fn) =>
 								f({ kind: "hidden", id: hiddenId(fn), calculate: CALLS[fn] }),
 							),
 						],
@@ -164,10 +167,10 @@ describe("every form-logic function, read back from Nova's own export", () => {
 				.calculate;
 		// The text above is the call itself, not another arm the parser
 		// reads it as.
-		for (const fn of CALL_FUNCTIONS)
+		for (const fn of CALCULATION_CALLS)
 			expect(calls(calculateOf(fn), fn), fn).toBe(true);
 		// The form's profile admits every one of them.
-		for (const fn of CALL_FUNCTIONS) {
+		for (const fn of CALCULATION_CALLS) {
 			const uuid = fieldNamed(doc, hiddenId(fn));
 			const context = slotContext(
 				doc,
@@ -184,7 +187,7 @@ describe("every form-logic function, read back from Nova's own export", () => {
 		expect(reading.closed.findings).toEqual([]);
 		expect(reading.closed.defects).toEqual([]);
 		const judged = judgeReadBack(doc, reading);
-		for (const fn of CALL_FUNCTIONS) {
+		for (const fn of CALCULATION_CALLS) {
 			const uuid = fieldNamed(doc, hiddenId(fn));
 			const one = judged.find(
 				(slot) =>
@@ -259,7 +262,8 @@ describe("a function call in a record slot", () => {
 			expect(
 				checkExpression(call, context).errors.some(
 					(error) =>
-						error.code === "arm-unavailable" && error.reason === "call",
+						error.code === "arm-unavailable" &&
+						error.reason === (fn === "device-datetime-default" ? fn : "call"),
 				),
 				fn,
 			).toBe(true);

@@ -2532,6 +2532,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].writes[].onlyIfChanged": "config",
 	"caseOperations[].writes[].fromLinkedRecord": "config",
 	"caseOperations[].writes[].nativeScalar": "config",
+	"caseOperations[].writes[].untypedAnswer": "config",
 	"caseOperations[].writes[].requiresPresentAnswer": "config",
 	"caseOperations[].nameOnlyIfChanged": "config",
 	"caseOperations[].keepNameText": "config",

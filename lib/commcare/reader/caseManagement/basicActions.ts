@@ -70,7 +70,7 @@ import {
 	VELLUM_NS,
 	XFORMS_NS,
 } from "../../xmlNamespaces";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { type FormSyntax, staticBoolean } from "../../xpath/formSyntax";
 import type { Admitted } from "../accounting";
 import {
 	type Claim,
@@ -685,6 +685,8 @@ export interface ProposedValue {
 	/** A date-and-time question's answer saved as it is, which CommCare keeps
 	 *  as its day: the property it writes is a `date` one. */
 	readonly day?: true;
+	/** This native leaf may hold a calendar day or another scalar. */
+	readonly untypedAnswer?: true;
 	/** The untyped basic leaf saves the answer's day as the case's text ID. */
 	readonly dayAsExternalId?: true;
 	readonly dayAsName?: true;
@@ -1075,9 +1077,11 @@ export function questionValue(
 		if (
 			!days.hiddenClock ||
 			!DAY_PROPERTY_CLASS.test(property) ||
-			STANDARD_KEYS.has(property) ||
-			!hiddenClockCalculation(form, field)
+			STANDARD_KEYS.has(property)
 		)
+			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
+		const held = hiddenClockCalculation(form, field);
+		if (held === "unknown")
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
 		// The source bind holds the instant, though the untyped case leaf
 		// saves its day. Keep the explicit field type beside the date catalog.
@@ -1086,7 +1090,11 @@ export function questionValue(
 		});
 		return {
 			kind: "value",
-			value: { field, link: false, day: true },
+			value: {
+				field,
+				link: false,
+				...(held === "day" ? { day: true } : { untypedAnswer: true }),
+			},
 			datetimeSibling: false,
 		};
 	}
@@ -1134,17 +1142,19 @@ export function questionValue(
 /** A typed Hidden Value whose calculation returns a native date or no
  * answer. Core keeps the clock in the Hidden Value and truncates the date
  * only when the untyped case leaf copies it. */
+type ClockAnswer = "day" | "scalar" | "unknown";
+
 function hiddenClockCalculation(
 	form: DraftForm,
 	field: DraftField,
-	known = new Map<DraftField, boolean>(),
-): boolean {
+	known = new Map<DraftField, ClockAnswer>(),
+): ClockAnswer {
 	const cached = known.get(field);
 	if (cached !== undefined) return cached;
 	// A definition seen again before it settles is not a date-valued source.
-	known.set(field, false);
+	known.set(field, "unknown");
 	const xform = form.xform;
-	if (xform === null || field.node.text !== "") return false;
+	if (xform === null || field.node.text !== "") return "unknown";
 	const calculate = xform.binds.get(field.node)?.logic.calculate;
 	// A setvalue casts its result to the typed node. Recalculate keeps a
 	// string as a string even when the bind names a date-and-time type.
@@ -1161,10 +1171,10 @@ function hiddenClockCalculation(
 				)?.value
 			: undefined;
 	const expression = calculate ?? assignment;
-	if (expression === undefined) return false;
+	if (expression === undefined) return "unknown";
 	const parsed = sharedFormSyntax(expression);
-	if (!parsed.ok || !parsed.node) return false;
-	const isDateAnswer = (syntax: FormSyntax): boolean => {
+	if (!parsed.ok || !parsed.node) return "unknown";
+	const readAnswer = (syntax: FormSyntax): ClockAnswer => {
 		const path = resolveContextPath(
 			syntax,
 			field.node.path,
@@ -1177,86 +1187,114 @@ function hiddenClockCalculation(
 		const node =
 			path === undefined ? undefined : xform.nodes.get(path.join("/"));
 		const answer = node === undefined ? undefined : fieldOfNode(xform, node);
-		return (
-			answer?.kind === "date" ||
-			answer?.kind === "datetime" ||
-			(answer !== undefined &&
-				boundDateTime(form, answer) &&
-				hiddenClockCalculation(form, answer, known))
-		);
+		if (answer?.kind === "datetime" || answer?.kind === "date") return "day";
+		if (answer !== undefined && boundDateTime(form, answer))
+			return hiddenClockCalculation(form, answer, known);
+		return "scalar";
 	};
-	const holdsDate = nativeDateOrBlank(
+	const held = nativeClockAnswer(
 		parsed.node,
-		isDateAnswer,
+		readAnswer,
 		assignment !== undefined,
 	);
-	known.set(field, holdsDate);
-	return holdsDate;
+	// An opening assignment casts to the bind. A scalar needs separate
+	// evidence that all of its possible values supply a valid clock.
+	const answer =
+		assignment !== undefined && held === "scalar" ? "unknown" : held;
+	known.set(field, answer);
+	return answer;
 }
 
-function nativeDateOrBlank(
+function mergeClockAnswers(left: ClockAnswer, right: ClockAnswer): ClockAnswer {
+	if (left === "unknown" || right === "unknown") return "unknown";
+	return left === "day" && right === "day" ? "day" : "scalar";
+}
+
+function nativeClockAnswer(
 	syntax: FormSyntax,
-	isDateAnswer: (syntax: FormSyntax) => boolean,
+	readAnswer: (syntax: FormSyntax) => ClockAnswer,
 	castsText: boolean,
-): boolean {
+): ClockAnswer {
 	while (syntax.kind === "group") syntax = syntax.value;
 	if (syntax.kind === "string")
-		return (
-			syntax.value === "" || (castsText && isJavaRosaDateText(syntax.value))
-		);
-	if (syntax.kind !== "call") return isDateAnswer(syntax);
-	const keepsDate = (child: FormSyntax) =>
-		nativeDateOrBlank(child, isDateAnswer, castsText);
+		return syntax.value === "" ||
+			(castsText && isJavaRosaDateText(syntax.value))
+			? "day"
+			: "scalar";
+	const result = (child: FormSyntax) =>
+		nativeClockAnswer(child, readAnswer, castsText);
+	if (syntax.kind === "negative")
+		return result(syntax.value) === "unknown" ? "unknown" : "scalar";
+	if (syntax.kind === "binary") {
+		if (result(syntax.left) === "unknown") return "unknown";
+		const known = staticBoolean(syntax.left);
+		if (
+			(syntax.op === "or" && known === true) ||
+			(syntax.op === "and" && known === false)
+		)
+			return "scalar";
+		return result(syntax.right) === "unknown" ? "unknown" : "scalar";
+	}
+	if (syntax.kind !== "call") return readAnswer(syntax);
 	switch (syntax.name) {
 		case "now":
 		case "today":
-			return syntax.args.length === 0;
+			return syntax.args.length === 0 ? "day" : "unknown";
 		case "date":
-			return (
-				syntax.args.length === 1 && !impossibleDateArgument(syntax.args[0])
-			);
+			return syntax.args.length === 1 &&
+				!impossibleDateArgument(syntax.args[0]) &&
+				result(syntax.args[0]) !== "unknown"
+				? "day"
+				: "unknown";
 		case "if": {
 			const [test, yes, no] = syntax.args;
-			if (syntax.args.length !== 3 || !yes || !no) return false;
-			const truth = literalTruth(test);
+			if (syntax.args.length !== 3 || result(test) === "unknown")
+				return "unknown";
+			const truth = staticBoolean(test);
 			return truth === undefined
-				? keepsDate(yes) && keepsDate(no)
-				: keepsDate(truth ? yes : no);
+				? mergeClockAnswers(result(yes), result(no))
+				: result(truth ? yes : no);
 		}
 		case "cond": {
 			const args = syntax.args;
-			if (args.length < 3 || args.length % 2 !== 1) return false;
+			if (args.length < 3 || args.length % 2 !== 1) return "unknown";
+			let held: ClockAnswer = "day";
 			for (let i = 0; i < args.length - 1; i += 2) {
-				const truth = literalTruth(args[i]);
+				if (result(args[i]) === "unknown") return "unknown";
+				const truth = staticBoolean(args[i]);
 				if (truth === false) continue;
-				if (!keepsDate(args[i + 1])) return false;
-				if (truth === true) return true;
+				held = mergeClockAnswers(held, result(args[i + 1]));
+				if (truth === true || held === "unknown") return held;
 			}
-			return keepsDate(args[args.length - 1]);
+			return mergeClockAnswers(held, result(args[args.length - 1]));
 		}
-		case "coalesce":
-			for (let child of syntax.args) {
-				if (!keepsDate(child)) return false;
-				while (child.kind === "group") child = child.value;
-				if (
-					child.kind === "call" &&
-					(child.name === "now" || child.name === "today")
-				)
-					return true;
+		case "coalesce": {
+			if (syntax.args.length === 0) return "unknown";
+			let held: ClockAnswer = "day";
+			for (const child of syntax.args) {
+				held = mergeClockAnswers(held, result(child));
+				if (held === "unknown" || alwaysNonemptyClockAnswer(child)) return held;
 			}
-			return syntax.args.length > 0;
+			return held;
+		}
 		default:
-			return isDateAnswer(syntax);
+			return syntax.args.some((arg) => result(arg) === "unknown")
+				? "unknown"
+				: readAnswer(syntax);
 	}
 }
 
-/** The fixed yes/no values that can make a lazy branch unreachable. */
-function literalTruth(syntax: FormSyntax | undefined): boolean | undefined {
-	while (syntax?.kind === "group") syntax = syntax.value;
-	if (syntax?.kind === "call" && syntax.args.length === 0) {
-		if (syntax.name === "true") return true;
-		if (syntax.name === "false") return false;
-	}
+/** Values that end a Core coalesce, even when false or zero. */
+function alwaysNonemptyClockAnswer(syntax: FormSyntax): boolean {
+	while (syntax.kind === "group" || syntax.kind === "negative")
+		syntax = syntax.value;
+	if (syntax.kind === "number") return !Number.isNaN(syntax.value);
+	if (syntax.kind === "string") return syntax.value !== "";
+	return (
+		syntax.kind === "call" &&
+		syntax.args.length === 0 &&
+		["now", "today", "true", "false"].includes(syntax.name)
+	);
 }
 
 /** A literal input that always throws in Core's date conversion. */
@@ -3400,6 +3438,7 @@ export function writeBasicOperations(
 			writes.push({
 				property: write.property,
 				value: write.dayProjection === true ? dateCoerce(value) : value,
+				...(write.value.untypedAnswer && { untypedAnswer: true }),
 				...(write.via !== undefined && { via: write.via }),
 				...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 				...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
