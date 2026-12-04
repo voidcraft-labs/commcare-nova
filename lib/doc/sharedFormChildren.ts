@@ -103,6 +103,9 @@ export function initialSharedChild(
 				]),
 			);
 		const slots = config.tile?.namedSlots;
+		if (config.tile?.alternatePropertyColumns)
+			config.tile.alternatePropertyColumns =
+				config.tile.alternatePropertyColumns.map(mapped);
 		if (slots)
 			for (const slot of NAMED_TILE_SLOTS) slots[slot] = mapped(slots[slot]);
 		route.caseListConfig = config;

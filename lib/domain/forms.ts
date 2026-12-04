@@ -1292,7 +1292,10 @@ export function advancedIndexHoldsSelectedId(
 	placement: CaseOperation["placement"],
 	target: CaseTarget | null,
 ): boolean {
-	return placement?.kind === "advanced" && isSelectedEntryCaseTarget(target);
+	return (
+		placement?.kind === "advanced" &&
+		(target?.kind === "session" || isSelectedEntryCaseTarget(target))
+	);
 }
 
 /** A guarded or repeated change binds its worker target to the opened case database. */
