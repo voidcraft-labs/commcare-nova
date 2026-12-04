@@ -403,6 +403,7 @@ function caseStoreOrder(
 		readonly language?: string;
 		readonly sortChoice?: CaseListSortChoice;
 	},
+	searched = false,
 ): CaseStoreOrder | undefined {
 	if (
 		blueprint === undefined ||
@@ -420,6 +421,7 @@ function caseStoreOrder(
 		args.caseListConfig,
 		args.language ?? effectiveAppLocalization(doc.localization).sourceLanguage,
 		sortChoiceOf(args.sortChoice),
+		searched && !moduleFormsReadSearch(mod) ? "search" : "case",
 	);
 }
 
@@ -883,7 +885,11 @@ async function prepareRunningCaseRead(
 						excludedLookupData,
 					),
 				);
-	const order = caseStoreOrder(environment?.doc ?? context.blueprint, args);
+	const order = caseStoreOrder(
+		environment?.doc ?? context.blueprint,
+		args,
+		searched,
+	);
 	/* A search's rows reach the store folded with what the device worked
 	 * out; a browse list's filter compiles as authored, its chosen case
 	 * bound. */
@@ -3652,8 +3658,8 @@ function submissionResultFromEnvelope(
 }
 
 import {
-	admitPreviewDevice,
 	type AuthorizedPreviewContext,
+	admitPreviewDevice,
 	PERSONA_UNAVAILABLE_MESSAGE,
 	resolveAuthorizedPreviewContext,
 	resolvePreviewIdentity,

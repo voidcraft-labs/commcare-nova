@@ -2726,6 +2726,10 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].sort.blanks": "config",
 	"caseListConfig.columns[].sort.comparator": "config",
 	"caseListConfig.columns[].sort.menuPosition": "config",
+	"caseListConfig.columns[].sort.savedFieldSort.direction": "config",
+	"caseListConfig.columns[].sort.savedFieldSort.priority": "config",
+	"caseListConfig.columns[].sort.savedFieldSort.blanks": "config",
+	"caseListConfig.columns[].sort.savedFieldSort.comparator": "config",
 	// The name a hidden column's sort rule gives it in Sort by.
 	"caseListConfig.columns[].sort.label": "display-text",
 	// An independent default-order calculation: its expression is the
@@ -2755,6 +2759,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.detailTile.cells": "config",
 	"caseListConfig.tile.namedSlots": "identity",
 	"caseListConfig.tile.rawSlots[]": "config",
+	"caseListConfig.tile.alternatePropertyColumns[]": "identity",
 	// Which source shows the selected case above a form and whether it
 	// expands; its menu and its line are reference slots.
 	"caseListConfig.contextAboveForm.kind": "discriminator",

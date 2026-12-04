@@ -156,14 +156,20 @@ export function columnSortMutations(
 	current: Column,
 	next: Column,
 	moduleUuid: Uuid,
+	preserveSavedFieldSort = true,
 ): Mutation[] {
-	if (deepEqual(current.sort, next.sort)) return [];
+	const savedFieldSort = preserveSavedFieldSort && current.sort?.savedFieldSort;
+	const sort =
+		next.sort && savedFieldSort && !next.sort.savedFieldSort
+			? { ...next.sort, savedFieldSort }
+			: next.sort;
+	if (deepEqual(current.sort, sort)) return [];
 	return [
 		{
 			kind: "updateColumn",
 			moduleUuid,
 			uuid: next.uuid,
-			sortPatch: next.sort ?? null,
+			sortPatch: sort ?? null,
 		},
 	];
 }
@@ -178,6 +184,7 @@ export function columnSnapshotMutations(
 	moduleUuid: Uuid,
 	current: Column,
 	replacement: Column,
+	preserveSavedFieldSort = true,
 ): Mutation[] {
 	const next = { ...replacement, uuid: current.uuid } as Column;
 	const mutations: Mutation[] = [];
@@ -190,7 +197,9 @@ export function columnSnapshotMutations(
 		});
 	}
 	mutations.push(...columnVisibilityMutations(current, next, moduleUuid));
-	mutations.push(...columnSortMutations(current, next, moduleUuid));
+	mutations.push(
+		...columnSortMutations(current, next, moduleUuid, preserveSavedFieldSort),
+	);
 	mutations.push(...columnTileMutations(current, next, moduleUuid));
 	// No order arm: a column snapshot carries no place, so a content edit cannot
 	// express a move and cannot clobber a concurrent one. Reordering is
