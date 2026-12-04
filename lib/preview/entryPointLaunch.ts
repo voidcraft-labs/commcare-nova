@@ -74,6 +74,7 @@ export function prepareEntryPointLaunch(args: {
 		| "entryPointClaims"
 		| "entryPointCaseNotHeld"
 		| "poppedEntrySelections"
+		| "severalCaseSelection"
 	>;
 }): EntryPointLaunchResult {
 	const refuse = (message: string): EntryPointLaunchResult => ({
@@ -125,17 +126,20 @@ export function prepareEntryPointLaunch(args: {
 		const selection = args.selections.find(
 			(x) => x.moduleUuid === requirement.moduleUuid,
 		);
+		// Formplayer instantiates every argument value in its supplied
+		// order. The limit on the list only governs the worker's checks.
+		if (
+			requirement.cardinality === "multiple" &&
+			!args.rules.severalCaseSelection
+		)
+			return refuse("Open this link in Web Apps to supply several cases.");
 		if (
 			!selection ||
 			selection.caseIds.length === 0 ||
-			selection.caseIds.length > requirement.maximum ||
 			(requirement.cardinality === "one" && selection.caseIds.length !== 1) ||
-			new Set(selection.caseIds).size !== selection.caseIds.length ||
 			selection.caseIds.some((id) => !id)
 		)
-			return refuse(
-				"Choose the required number of distinct cases and try again.",
-			);
+			return refuse("Choose the required cases and try again.");
 		const selectedRows = selection.caseIds.map(
 			(id) => rows.get(id) ?? outsideRows.get(id),
 		);
@@ -341,12 +345,16 @@ export function prepareEntryPointLaunch(args: {
 	const claimCaseIds =
 		args.rules.entryPointClaims === "posted" &&
 		!moduleFormsReadSearch(args.doc.modules[target.moduleUuid])
-			? required.flatMap(
-					(requirement) =>
-						menuSelections[requirement.moduleUuid]?.cases.map(
-							(choice) => choice.caseId,
-						) ?? [],
-				)
+			? [
+					...new Set(
+						required.flatMap(
+							(requirement) =>
+								menuSelections[requirement.moduleUuid]?.cases.map(
+									(choice) => choice.caseId,
+								) ?? [],
+						),
+					),
+				]
 			: [];
 	return {
 		kind: "ready",
