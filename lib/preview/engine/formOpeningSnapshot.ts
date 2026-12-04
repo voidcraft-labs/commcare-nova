@@ -1,4 +1,3 @@
-import { walkExpression } from "@/lib/domain/expression/walk";
 import { z } from "zod";
 import {
 	restoreRetainedCaseClocks,
@@ -13,6 +12,7 @@ import {
 	uuidSchema,
 } from "@/lib/domain";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import { walkExpression } from "@/lib/domain/expression/walk";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import type {
@@ -167,6 +167,7 @@ export interface FormOpeningProjection {
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 	readonly caseListLookupCounts?: readonly number[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;

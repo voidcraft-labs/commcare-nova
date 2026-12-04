@@ -825,6 +825,7 @@ export type InstanceArm =
 			kind: "cases";
 			source: "casedb" | "search-results";
 			supplier?: Uuid;
+			includeRelatedSearchRows?: true;
 			first?: true;
 			restoredPosition?: number;
 			where: Expression[];
@@ -1229,6 +1230,8 @@ const instanceSchemas = [
 			kind: z.literal("cases"),
 			source: z.enum(["casedb", "search-results"]),
 			supplier: uuidSchema.optional(),
+			/** Native query storage also holds cases included for related details. */
+			includeRelatedSearchRows: z.literal(true).optional(),
 			first: z.literal(true).optional(),
 			restoredPosition: z.number().int().min(2).max(2_147_483_647).optional(),
 			where: z.array(E),
@@ -1238,6 +1241,15 @@ const instanceSchemas = [
 			{
 				path: ["supplier"],
 				message: "Choose a search when reading its results.",
+			},
+		)
+		.refine(
+			(rows) =>
+				rows.includeRelatedSearchRows === undefined ||
+				rows.source === "search-results",
+			{
+				path: ["includeRelatedSearchRows"],
+				message: "Related search rows belong to a completed search.",
 			},
 		)
 		.refine((rows) => rows.first === undefined || rows.source === "casedb", {
