@@ -60,11 +60,6 @@ import {
 	sourceCapturesLocation,
 } from "@/lib/commcare/locationCapture";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
-import {
-	isHoldableWirePath,
-	wirePathFor,
-} from "@/lib/commcare/multimedia/assetWirePath";
-import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import type { ReadDraft } from "@/lib/commcare/reader";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
@@ -91,7 +86,6 @@ import {
 	targetConditionUses,
 } from "@/lib/domain";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
-import { activeRetainedMediaPlacements } from "@/lib/domain/mediaPlacement";
 import { bulkUploadAssetIds, collectAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import {
@@ -100,11 +94,11 @@ import {
 	recordFromEntries,
 } from "@/lib/domain/records";
 import { log } from "@/lib/logger";
+import type { LookupTableDefinition } from "@/lib/lookup/types";
 import {
 	builtinAssetRows,
 	partitionAssetRefs,
 } from "@/lib/media/builtinIconAssets";
-import { resolveMediaManifest } from "@/lib/media/manifest";
 import { readOrganizationAuthoringSnapshot } from "@/lib/organization/service";
 import { documentChangeLines } from "@/lib/publish/documentChangeCopy";
 import type { DriftReference } from "@/lib/publish/driftReference";
@@ -152,6 +146,8 @@ import {
 	unapprovedHqFiles,
 } from "../hqSourceBaseline";
 import { legacyMenuLayoutLines } from "../legacyMenuLayouts";
+import { projectedTargetMedia } from "../projectedMedia";
+import { projectLookupNaming } from "../projectLookupNaming";
 import {
 	type AcceptedDeclaration,
 	acceptReadingSteps,
@@ -364,44 +360,28 @@ async function prospectiveFileLosses(
 	identity: TargetIdentity,
 	incoming: readonly AdoptedMediaFile[],
 	assetNames?: ReadonlyMap<MediaAssetId, MediaAssetId>,
+	lookupDefinitions?: readonly LookupTableDefinition[],
+	projectMedia?: FetchedHqChanges["projectMedia"],
 ) {
 	if (basis.source.multimediaMap?.length === 0) return [];
-	const visible = bulkUploadAssetIds(doc);
 	const paths = exportIdentityOf(doc, identity).heldMediaPaths;
-	const files = new Map<string, AdoptedMediaFile>(
-		incoming.map((file) => [file.assetId, file]),
-	);
-	const published: { wirePath: string }[] = [];
-	let manifest: Awaited<ReturnType<typeof resolveMediaManifest>> | undefined;
-	for (const assetId of visible) {
-		const asset = files.get(assetId) ?? basis.ownRows.get(assetId);
-		let path = isBuiltinIconRef(assetId)
-			? undefined
-			: paths.get(assetNames?.get(assetId) ?? assetId);
-		if (!path && asset) path = wirePathFor(asset.contentHash, asset.extension);
-		if (!path) {
-			manifest ??= await resolveMediaManifest(doc, basis.scope.projectId, {
-				withBytes: false,
-				heldPaths: paths,
-			});
-			path = manifest.get(assetId)?.wirePath;
-		}
-		if (path) published.push({ wirePath: path });
+	const heldPaths = new Map(paths);
+	for (const [assetId, reviewId] of assetNames ?? []) {
+		const path = paths.get(reviewId);
+		if (path !== undefined) heldPaths.set(assetId, path);
 	}
-	for (const { asset, site, sourcePath } of activeRetainedMediaPlacements(
+	const manifest = await projectedTargetMedia({
 		doc,
-	).values()) {
-		if (
-			site.kind === "logo" ||
-			!visible.has(asset) ||
-			!sourcePath.startsWith(JR_FILE)
-		)
-			continue;
-		const wirePath = sourcePath.slice(JR_FILE.length);
-		if (isHoldableWirePath(wirePath)) published.push({ wirePath });
-	}
+		scope: basis.scope,
+		target: basis.target,
+		heldPaths,
+		incoming,
+		lookupDefinitions,
+		...(projectMedia && { loadAssets: projectMedia.byIds }),
+	});
+	if (manifest === null) return null;
 	return removedHqFiles(basis.normalized.normalized, {
-		published,
+		published: publishedMediaFiles(manifest),
 		recorded: basis.baseline.mediaFiles,
 	});
 }
@@ -468,6 +448,10 @@ export interface HqChangesBasis {
 
 /** Everything the synchronous check reads. */
 export interface FetchedHqChanges extends HqChangesBasis {
+	/** Project definitions for lookups a local edit introduced since the HQ baseline. */
+	readonly projectLookupDefinitions?: (
+		doc: BlueprintDoc,
+	) => Promise<readonly LookupTableDefinition[]>;
 	/** The authorized Project library that supplies this reading's actual and prospective assets. */
 	readonly projectMedia: {
 		byIds(ids: readonly MediaAssetId[]): Promise<readonly MediaAssetRecord[]>;
@@ -580,6 +564,14 @@ function identityRowsDefect(fetched: HqChangesBasis): CheckResult {
 		kind: "answer",
 		review: unavailable("nova-defect", fetched.since),
 		defect: { check: "identity-rows", signature: "form-with-no-real-id" },
+	};
+}
+
+function mediaProjectionDefect(fetched: HqChangesBasis): CheckResult {
+	return {
+		kind: "answer",
+		review: unavailable("nova-defect", fetched.since),
+		defect: { check: "media-projection", signature: "missing-project-asset" },
 	};
 }
 
@@ -1349,13 +1341,16 @@ async function computeWith(
 	 * size (a byte source no byte is read through here), so a file of the app's
 	 * past its kind's cap is settled by its streamed digest, never refused at
 	 * the cap as another file. */
-	const manifest = await resolveMediaManifest(reference.doc, scope.projectId, {
-		withBytes: false,
+	const manifest = await projectedTargetMedia({
+		doc: reference.doc,
+		scope,
+		target,
 		streamBytes: true,
 		heldPaths: exportIdentityOf(reference.doc, targetIdentity).heldMediaPaths,
 	});
+	if (manifest === null) return answer(unavailable("nova-defect", since));
 	const standings = hqMediaStandings({
-		published: publishedMediaFiles(bulkUploadAssets(reference.doc, manifest)),
+		published: publishedMediaFiles(manifest),
 		record: baseline.mediaFiles,
 		now: source.multimediaMap ?? [],
 	});
@@ -1421,21 +1416,29 @@ async function computeWith(
 		parts.length +
 		Number(legacyLocationDiffers) +
 		Number(unownedAndroidSelection);
-	const hiddenFiles =
+	if (
 		fileDisclosureTruncated(
 			source.multimediaMap?.length ?? 0,
 			trailingLines,
 			layoutReplacements.length,
-		) &&
-		fileDisclosureTruncated(
-			unapprovedHqFiles(
-				await prospectiveFileLosses(basis, head.doc, targetIdentity, []),
-				baseline.approvedFileRemovals,
-			).length,
-			trailingLines,
-			layoutReplacements.length,
+		)
+	) {
+		const losses = await prospectiveFileLosses(
+			basis,
+			head.doc,
+			targetIdentity,
+			[],
 		);
-	mayOfferDiscard = !hiddenFiles;
+		mayOfferDiscard =
+			losses !== null &&
+			!fileDisclosureTruncated(
+				unapprovedHqFiles(losses, baseline.approvedFileRemovals).length,
+				trailingLines,
+				layoutReplacements.length,
+			);
+	} else {
+		mayOfferDiscard = true;
+	}
 	let matchingReview: ReturnType<typeof reviewMatchingSource> = null;
 	if (
 		!unownedAndroidSelection &&
@@ -1547,6 +1550,8 @@ async function computeWith(
 		);
 	let fetched: FetchedHqChanges = {
 		...basis,
+		projectLookupDefinitions: async (doc) =>
+			(await projectLookupNaming(scope, doc))?.definitions ?? [],
 		projectMedia: {
 			byIds: (ids) => loadAssetsByIds(ids, scope.projectId),
 			byContent: (hashes) =>
@@ -2136,28 +2141,48 @@ export async function checkHqChanges(
 	// the same register entry can describe a different path or a different file.
 	const legacy = fetched.baseline.firstPublishReview === "required";
 	const priorNext = fetched.baseline.unverifiedNextChanges;
+	const localDefinitions =
+		targetDoc.appSettings.retainedMediaPlacements?.length ||
+		fetched.head.doc.appSettings.retainedMediaPlacements?.length
+			? await fetched.projectLookupDefinitions?.(targetDoc)
+			: undefined;
+	const projectedDefinitions = new Map(
+		localDefinitions?.map((table) => [table.id, table]),
+	);
+	for (const table of readingLookupSnapshot(data, readsNow).definitions)
+		projectedDefinitions.set(table.id, table);
 	const unused = await prospectiveFileLosses(
 		fetched,
 		targetDoc,
 		receipt.next,
 		targetFiles,
 		assetNames,
+		[...projectedDefinitions.values()],
+		fetched.projectMedia,
 	);
+	if (unused === null) return mediaProjectionDefect(fetched);
 	const approved = fetched.baseline.approvedFileRemovals;
 	const changedFiles = unapprovedHqFiles(unused, legacy ? [] : approved);
-	const discardedFiles =
+	const discarded =
 		targetDoc === fetched.head.doc &&
 		sameTargetIdentity(receipt.next, receipt.read)
-			? unapprovedHqFiles(unused, approved)
-			: unapprovedHqFiles(
-					await prospectiveFileLosses(
-						fetched,
-						fetched.head.doc,
-						recorded.read,
-						[],
-					),
-					approved,
+			? unused
+			: await prospectiveFileLosses(
+					fetched,
+					fetched.head.doc,
+					recorded.read,
+					[],
+					fetched.head.doc.appSettings.retainedMediaPlacements?.length
+						? ((targetDoc === fetched.head.doc
+								? localDefinitions
+								: await fetched.projectLookupDefinitions?.(
+										fetched.head.doc,
+									)) ?? [...projectedDefinitions.values()])
+						: [],
+					fetched.projectMedia,
 				);
+	if (discarded === null) return mediaProjectionDefect(fetched);
+	const discardedFiles = unapprovedHqFiles(discarded, approved);
 	// A new register consequence, just like a different input to an existing
 	// consequence, needs a decision even when both sources read to the same doc.
 	const changedPublishSubjects = plan.publishChanges.some(
