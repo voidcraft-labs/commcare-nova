@@ -2397,8 +2397,12 @@ export function readExpression(
 	} = {},
 ): SlotJudgment {
 	const bound = bindSlot(doc, pending, env, options.withdrawn ?? new Set());
-	if (bound.kind === "refused") return bound;
-	return judgeSlot(doc, pending, env, bound.bound, options.rewrites);
+	
+	const read = bound.kind === "refused" ? bound : judgeSlot(doc, pending, env, bound.bound, options.rewrites);
+	if (pending.key === "schema:CaseSearch.blacklisted_owner_ids_expression" && pending.ref.slot === "search_filter_value")
+		process.stderr.write(JSON.stringify({text: pending.text, read}) + "\n");
+	return read;
+
 }
 
 /** The lookup column types of the reading's catalog, as the parser's

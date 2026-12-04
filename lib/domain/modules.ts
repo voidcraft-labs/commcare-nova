@@ -3638,6 +3638,14 @@ export const calculatedSortSchema = z
 			),
 		blanks: columnSortShape.blanks,
 		label: columnSortShape.label,
+		/** The saved name can be sparse. An empty translation is present and
+		 * falls back through the installed app's default locale. */
+		savedLabelTexts: z
+			.strictObject({
+				source: z.string(),
+				texts: z.record(z.string(), z.string()),
+			})
+			.optional(),
 	})
 	.superRefine((rule, ctx) => {
 		if (

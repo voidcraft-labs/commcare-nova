@@ -11,7 +11,10 @@ import {
 	type TranslationUnit,
 	type TranslationUnitId,
 } from "@/lib/domain";
-import { searchGroupBaseWording } from "@/lib/domain/translationUnits";
+import {
+	calculatedSortBaseWording,
+	searchGroupBaseWording,
+} from "@/lib/domain/translationUnits";
 import type { Uuid } from "@/lib/domain/uuid";
 import { defaultTableText } from "./appStringKeys";
 import { presentedSearchWording } from "./generatedSearchWording";
@@ -58,7 +61,8 @@ function workerOutput(
 				other.explicit.workerFallback !== undefined);
 		const fallback =
 			base && !hasOwnWording
-				? searchGroupBaseWording(doc, base, language, languages)
+				? (calculatedSortBaseWording(doc, base, language, languages) ??
+					searchGroupBaseWording(doc, base, language, languages))
 				: undefined;
 		const value = defaultTableText(fallback ?? other.effective);
 		if (value === "") continue;
