@@ -25,7 +25,7 @@ import {
 	type WireStringSource,
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
-import type { SearchInputGroup } from "@/lib/domain/modules";
+import type { CalculatedSort, SearchInputGroup } from "@/lib/domain/modules";
 import {
 	type Media,
 	type MediaAssetId,
@@ -42,6 +42,8 @@ import {
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import {
+	calculatedSortBaseWording,
+	calculatedSortLabelTexts,
 	searchGroupLabelIn,
 	searchGroupLabels,
 	searchInputGroupHintUnitId,
@@ -109,6 +111,12 @@ export interface CommCareLocalization {
 	): WireLanguageMap;
 	/** The base text of a Search heading in a named or default locale. */
 	searchGroupText(
+		wireCode: string,
+		unitId: TranslationUnitId,
+		forDefault: boolean,
+	): string | undefined;
+	calculatedSortTextMap(sort: CalculatedSort): WireLanguageMap;
+	calculatedSortText(
 		wireCode: string,
 		unitId: TranslationUnitId,
 		forDefault: boolean,
@@ -355,6 +363,20 @@ export function commCareLocalization(
 				tagFor(wireCode),
 				forDefault ? order : effective.languageOrder,
 				effective.wireCodes,
+			);
+		},
+		calculatedSortTextMap(sort) {
+			const unit = requireUnit(
+				makeTranslationUnitId("case-sort", sort.uuid, "label"),
+			);
+			return calculatedSortLabelTexts(doc, sort, unit);
+		},
+		calculatedSortText(wireCode, unitId, forDefault) {
+			return calculatedSortBaseWording(
+				doc,
+				requireUnit(unitId),
+				tagFor(wireCode),
+				forDefault ? order : effective.languageOrder,
 			);
 		},
 		textMap(unitId) {

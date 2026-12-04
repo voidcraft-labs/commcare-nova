@@ -3225,6 +3225,7 @@ function diffCaseListMeta(
 ): Mutation[] {
 	const patch: {
 		filter?: CaseListConfig["filter"] | null;
+		savedNamedTileSortRows?: Uuid[] | null;
 		additionalCaseTypes?: CaseListConfig["additionalCaseTypes"] | null;
 		listCondition?: CaseListConfig["filter"] | null;
 		searchInputGroups?: CaseListConfig["searchInputGroups"] | null;
@@ -3239,6 +3240,8 @@ function diffCaseListMeta(
 		optimizations?: true | null;
 		deviceLookup?: CaseListConfig["deviceLookup"] | null;
 	} = {};
+	if (!deepEqual(prev.savedNamedTileSortRows, next.savedNamedTileSortRows))
+		patch.savedNamedTileSortRows = next.savedNamedTileSortRows?.slice() ?? null;
 	if (!deepEqual(prev.searchInputGroups, next.searchInputGroups))
 		patch.searchInputGroups = next.searchInputGroups
 			? cloneEntity(next.searchInputGroups)

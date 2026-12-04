@@ -4,8 +4,12 @@ import {
 	type CaseListConfig,
 	type ColumnCommonSlots,
 	calculatedColumn,
+	caseListOrderPlan,
 	emptyCaseListConfig,
+	NAMED_TILE_SLOTS,
 	plainColumn,
+	type Uuid,
+	workerCalculatedListSorts,
 } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
 import { javaRosaPointDistance } from "@/lib/preview/xpath/javaRosaGeo";
@@ -122,6 +126,51 @@ describe("columnsReadHere", () => {
 			parts: [{ kind: "here" }, term(literal(" (you)"))],
 		});
 		expect(columnsReadHere(config([nested]), "list")).toBe(true);
+	});
+
+	it("requests position only if the named tile keeps the location calculation", () => {
+		const columns = NAMED_TILE_SLOTS.map((_, index) =>
+			plainColumn(uuid(), "case_name", `Name ${index}`),
+		);
+		const named = config(columns, {
+			...TILE,
+			namedSlots: Object.fromEntries(
+				NAMED_TILE_SLOTS.map((slot, index) => [slot, columns[index].uuid]),
+			) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+		});
+		const distant = uuid();
+		const fixed = uuid();
+		named.calculatedSorts = [
+			{
+				uuid: distant,
+				priority: 0,
+				direction: "asc",
+				expression: { kind: "here" },
+			},
+			{
+				uuid: fixed,
+				priority: 1,
+				direction: "asc",
+				expression: term(literal("fixed")),
+			},
+		];
+		named.savedNamedTileSortRows = [...Array<Uuid>(9).fill(distant), fixed];
+		const native = caseListOrderPlan(named, []);
+		expect(native.calculations.map(({ order }) => order)).toEqual([9, 10]);
+		expect(
+			workerCalculatedListSorts(named, native).map(({ sort }) => sort.uuid),
+		).toEqual([fixed]);
+		expect(
+			columnsReadHere(named, "list", {
+				...native,
+				calculations: workerCalculatedListSorts(named, native),
+			}),
+		).toBe(false);
+		const plainWorkerPlan = caseListOrderPlan(
+			{ ...named, tile: undefined },
+			[],
+		);
+		expect(columnsReadHere(named, "list", plainWorkerPlan)).toBe(true);
 	});
 
 	it("follows what each screen shows", () => {

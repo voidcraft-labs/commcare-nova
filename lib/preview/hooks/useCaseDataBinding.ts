@@ -89,6 +89,7 @@ import {
 import { useOptionalBuilderSessionApi } from "@/lib/session/provider";
 import { viewerPositionStore } from "@/lib/session/viewerPosition";
 import { canonicalJsonText } from "@/lib/utils/canonicalJson";
+import { previewWorkerCaseListOrderPlan } from "../engine/caseListOrder";
 import type { AndroidLookupOpening } from "../engine/formOpeningSnapshot";
 
 const subscribeToNoJournal = () => () => undefined;
@@ -333,7 +334,16 @@ export function useCases(args: {
 	 * grouping and session values decide what the read returns. */
 	const device = usePreviewDevice();
 	const deviceKey = previewDeviceKey(device);
-	const readsHere = columnsReadHere(caseListConfig, "list");
+	const orderPlan = useMemo(() => {
+		if (!blueprint || !moduleUuid || !caseListConfig?.tile?.namedSlots)
+			return undefined;
+		const module = blueprint.modules[moduleUuid];
+		return (
+			module &&
+			previewWorkerCaseListOrderPlan(module, blueprint, caseListConfig)
+		);
+	}, [blueprint, moduleUuid, caseListConfig]);
+	const readsHere = columnsReadHere(caseListConfig, "list", orderPlan);
 	const positionMoves = useViewerPositionMoves();
 	const positionKey = readsHere ? positionMoves : "no-position";
 	const ready = Boolean(appId && caseType && accessPhase === "authorized");
