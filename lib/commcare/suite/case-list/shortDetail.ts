@@ -536,11 +536,27 @@ export function buildShortDetail(args: {
 					: undefined;
 			if (rawHeader && !field.rule?.label) {
 				strings[rawHeader] = field.column.header;
-				translationUnits[rawHeader] = makeTranslationUnitId(
+				const base = makeTranslationUnitId(
 					"column",
 					field.column.uuid,
 					"header",
 				);
+				translationUnits[rawHeader] = base;
+				// The named template prints this locale even though the stored
+				// Results field is invisible. Image positions never print it.
+				if (
+					config.tile?.rawSlots?.some(
+						(slot) =>
+							slot.endsWith("Text") &&
+							config.tile?.namedSlots?.[slot] === field.column.uuid,
+					)
+				)
+					Object.assign(
+						wordingUnits,
+						columnOutputWordings(field.column.uuid, target, "short", {
+							[rawHeader]: base,
+						}),
+					);
 			}
 			namedFields.push({
 				...(rawHeader && { rawHeader }),
