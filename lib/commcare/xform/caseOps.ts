@@ -1381,7 +1381,9 @@ export function buildCaseOperations(
 				: undefined;
 		const nativeOwner = create
 			? operation.ownerAfterCreate?.nativeUpdate
-			: savedPosition?.updateOwner;
+			: operation.owner !== undefined
+				? savedPosition?.updateOwner
+				: undefined;
 		const renameIndex = savedPosition?.renameIndex ?? 0;
 		const retypeIndex =
 			savedPosition?.retypeIndex ?? (rename === undefined ? 0 : 1);
@@ -2306,18 +2308,26 @@ export function buildCaseOperations(
 				const link = caseWriteValueField(row.value);
 				const bare =
 					sibling !== undefined || (link !== undefined && !link.link);
-				const source =
+				const readSource = (at: WireTermBindings) =>
 					sibling !== undefined
 						? sibling.toWire()
 						: link?.link === true
-							? (captureLinkAt(link.field, bindings) ?? w.str(""))
-							: printAt(row.value, row.slot, bindings);
-				const present = bare
-					? w.and(
-							w.gt(w.call("count", [source]), w.num(0)),
-							w.ne(w.call("string", [source]), w.str("")),
-						)
-					: w.ne(w.call("string", [source]), w.str(""));
+							? (captureLinkAt(link.field, at) ?? w.str(""))
+							: printAt(row.value, row.slot, at);
+				const presenceOf = (value: WireExpr) =>
+					bare
+						? w.and(
+								w.gt(w.call("count", [value]), w.num(0)),
+								w.ne(w.call("string", [value]), w.str("")),
+							)
+						: w.ne(w.call("string", [value]), w.str(""));
+				const source = readSource(bindings);
+				const present = presenceOf(source);
+				const presentAtGroup = presenceOf(
+					readSource(
+						bindingsAt(conditionPath, undefined, selectedRef(conditionPath)),
+					),
+				);
 				const relevant =
 					row.condition === undefined
 						? present
@@ -2337,7 +2347,7 @@ export function buildCaseOperations(
 									bindings,
 								),
 							);
-				return { property, source, present, relevant };
+				return { property, source, presentAtGroup, relevant };
 			},
 		);
 		// The own case's links index each selected case: they stand however
@@ -2376,7 +2386,7 @@ export function buildCaseOperations(
 					{
 						xpath: {
 							nodeset: conditionPath.toWire(),
-							relevant: w.or(...rows.map((row) => row.present)),
+							relevant: w.or(...rows.map((row) => row.presentAtGroup)),
 						},
 					},
 					context,

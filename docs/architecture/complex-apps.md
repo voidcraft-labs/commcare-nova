@@ -3956,9 +3956,9 @@ file, and each selected case stores the file's published address, which Preview
 does not create. The operations that run per selected case (the own arm, a
 session-targeted update or close, a create linked to the loaded case) run once
 for each selected case, in array order, while form-level operations run once.
-A case change can use `selected-case-row-id()` in its conditions to decide
-which rows receive a name, owner or other write. The XForm reads the ID at the
-bind’s position in the generated iteration. Signed Preview reads the same ID
+A case change can use `selected-case-row-id()` in a write value or in its
+conditions. The XForm reads the same ID from each bind's position, including
+the group that checks for work and the individual property that stores it. Signed Preview reads the same ID
 from the authorized selection for that iteration. An imported Save to Case
 block keeps its owner row order, value and guard, including a missing text
 guard where HQ and Core handle the source value directly.

@@ -942,6 +942,7 @@ const TERM_KINDS = new Set<string>([
 	"choice",
 	"case-type",
 	"choice-row-node",
+	"selected-case-row-id",
 	"restored-links",
 	"restored-property",
 	"search-result-field",
