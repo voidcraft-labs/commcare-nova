@@ -212,7 +212,7 @@ import {
 	completeSubmissionReceipt,
 	prepareSubmissionReceipt,
 } from "./submissionReceipt";
-import { tileConnectionRows } from "./tileConnectionTest";
+import { tileConnectionRows, tileConnectionValue } from "./tileConnectionTest";
 import { ajvErrorToCaseFailure } from "./validationFailure";
 
 /**
@@ -2567,12 +2567,8 @@ export class PostgresCaseStore implements CaseStore {
 	): Promise<GroupedQueryResult> {
 		// Two selected edges are enough to detect Core's cardinality error;
 		// zero edges give the empty key used by the device.
-		const indexGroupKey = sql.ref(
-			args.indexGroupKey === "case-type"
-				? "grouping_index.target_case_type"
-				: args.indexGroupKey === "relationship"
-					? "grouping_index.relationship"
-					: "grouping_index.ancestor_id",
+		const indexGroupKey = tileConnectionValue(
+			args.indexGroupKey ?? "connected-case",
 		);
 		const connections = tileConnectionRows(
 			args.indexIdentifier,

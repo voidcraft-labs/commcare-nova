@@ -15,6 +15,7 @@ import {
 	plainColumn,
 	tileCell,
 } from "@/lib/domain/modules";
+import { parseTileGroupSourceIdentifier } from "../tileGroupingSyntax";
 import { patients, uuid } from "./fixtures";
 import {
 	closedCodes,
@@ -25,6 +26,36 @@ import {
 } from "./listReading";
 
 describe("tiles", () => {
+	it.each([
+		["parent[true() or false() or last()]", true],
+		["parent[false() and true() and last()]", false],
+		["parent[if(1, true(), last())]", true],
+	] as const)("keeps the reachable predicate in %s", (source, matches) => {
+		expect(parseTileGroupSourceIdentifier(source)).toEqual({
+			identifier: "parent",
+			test: { kind: "constant", matches },
+		});
+	});
+
+	it.each([
+		"*/.[1]/@relationship",
+		"parent[true() or starts-with()]",
+		"parent[false()][starts-with()]",
+		"parent[if(true(), false(), starts-with())]",
+	])(
+		"keeps the Core construction error in %s from becoming a valid group",
+		(source) => {
+			expect(parseTileGroupSourceIdentifier(source)).toBeUndefined();
+		},
+	);
+
+	it("reads an explicit self step with no filter as the same connection", () => {
+		expect(
+			parseTileGroupSourceIdentifier("self::node()/child::parent"),
+		).toEqual({
+			identifier: "parent",
+		});
+	});
 	it("reads cells, grouping and persistence", async () => {
 		const name = plainColumn(uuid(1), "case_name", "Name", {
 			tile: {
@@ -425,6 +456,86 @@ describe("tiles", () => {
 				{ list: { tile: { grouping } } },
 			),
 			{ firstPassOnly: false },
+		);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).tile?.grouping).toEqual(grouping);
+	});
+
+	it.each([
+		"child::a[. = @case_type]/attribute::relationship",
+		"./a[. = @case_type]/./@relationship",
+	])("keeps the connection selection in %s", async (identifier) => {
+		const grouping = {
+			identifier: "a",
+			key: "relationship",
+			headerRows: 1,
+			test: {
+				kind: "match-text",
+				operation: "=",
+				value: { kind: "connection", field: "connected-case" },
+				pattern: { kind: "connection", field: "case-type" },
+			},
+		} satisfies NonNullable<CaseTileLayout["grouping"]>;
+		const reading = await readLists(
+			patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					plainColumn(uuid(2), "notes", "Notes", {
+						tile: tileCell(0, 1, 12, 1),
+					}),
+				],
+				{ list: { tile: { grouping } } },
+			),
+			{
+				firstPassOnly: false,
+				edit(app) {
+					app.modules[0].case_details.short.case_tile_group = {
+						doc_type: "CaseTileGroupConfig",
+						header_rows: 1,
+						index_identifier: identifier,
+					};
+				},
+			},
+		);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).tile?.grouping).toEqual(grouping);
+	});
+
+	it("filters the chosen key after connection selection without changing its position", async () => {
+		const grouping = {
+			identifier: "*",
+			headerRows: 1,
+			key: "relationship",
+			predicates: [
+				{ kind: "position", position: 2 },
+				{ kind: "is", field: "relationship", value: "extension" },
+				{ kind: "constant", matches: true },
+			],
+		} satisfies NonNullable<CaseTileLayout["grouping"]>;
+		const reading = await readLists(
+			patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					plainColumn(uuid(2), "notes", "Notes", {
+						tile: tileCell(0, 1, 12, 1),
+					}),
+				],
+				{ list: { tile: { grouping } } },
+			),
+			{
+				firstPassOnly: false,
+				edit(app) {
+					app.modules[0].case_details.short.case_tile_group = {
+						doc_type: "CaseTileGroupConfig",
+						header_rows: 1,
+						index_identifier: "*[2]/@relationship[. = 'extension'][1]",
+					};
+				},
+			},
 		);
 		expect(closedCodes(reading)).toEqual([]);
 		expect(listOf(reading).tile?.grouping).toEqual(grouping);

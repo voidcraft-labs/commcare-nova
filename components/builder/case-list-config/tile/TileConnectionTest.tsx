@@ -17,7 +17,7 @@ import {
 	type CaseTilePositionOperand,
 	type CaseTileTextOperand,
 	caseTileConnectionFields,
-	caseTileTextOperations,
+	caseTileTextComparisons,
 } from "@/lib/domain/caseTileConnectionTest";
 
 const START: CaseTileConnectionTest = {
@@ -31,6 +31,8 @@ const LABELS = {
 	relationship: "Connection kind",
 };
 const TEXT_OPERATORS = {
+	"=": "Equals another value",
+	"!=": "Does not equal another value",
 	"starts-with": "Starts with",
 	"ends-with": "Ends with",
 	contains: "Contains",
@@ -163,7 +165,7 @@ function TextOperand({
 									})
 								}
 							/>
-							{value.parts.length > 1 && (
+							{value.parts.length > 0 && (
 								<Button
 									type="button"
 									variant="ghost"
@@ -214,6 +216,34 @@ function ConnectionConditionActions({
 		<div className="flex flex-wrap gap-1">
 			<Button type="button" variant="ghost" onClick={() => onChange(alternate)}>
 				{label}
+			</Button>
+			{value.kind !== "text-present" && (
+				<Button
+					type="button"
+					variant="ghost"
+					onClick={() =>
+						onChange({
+							kind: "text-present",
+							value: { kind: "connection", field: "connected-case" },
+						})
+					}
+				>
+					Check for text
+				</Button>
+			)}
+			<Button
+				type="button"
+				variant="ghost"
+				onClick={() =>
+					onChange({
+						kind: "choose",
+						when: value,
+						yes: { kind: "constant", matches: true },
+						no: { kind: "constant", matches: false },
+					})
+				}
+			>
+				Choose by condition
 			</Button>
 			<Button
 				type="button"
@@ -315,7 +345,7 @@ function ConnectionCondition({
 				<Select
 					value={value.operation}
 					onValueChange={(selection) => {
-						const operation = caseTileTextOperations.find(
+						const operation = caseTileTextComparisons.find(
 							(item) => item === selection,
 						);
 						if (operation) onChange({ ...value, operation });
@@ -325,7 +355,7 @@ function ConnectionCondition({
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
-						{caseTileTextOperations.map((operation) => (
+						{caseTileTextComparisons.map((operation) => (
 							<SelectItem key={operation} value={operation}>
 								{TEXT_OPERATORS[operation]}
 							</SelectItem>
@@ -359,6 +389,49 @@ function ConnectionCondition({
 					value={value.test}
 					onChange={(test) => onChange({ ...value, test })}
 				/>
+			</div>
+		);
+	if (value.kind === "text-present")
+		return (
+			<div className="space-y-2">
+				<TextOperand
+					label="Value to check for text"
+					value={value.value}
+					onChange={(operand) => onChange({ ...value, value: operand })}
+				/>
+				<ConnectionConditionActions
+					value={value}
+					onChange={onChange}
+					alternate={START}
+					label="Compare a connection value"
+				/>
+			</div>
+		);
+	if (value.kind === "choose")
+		return (
+			<div className="space-y-2">
+				{(
+					[
+						["when", "Condition"],
+						["yes", "When the condition matches"],
+						["no", "When the condition does not match"],
+					] as const
+				).map(([part, label]) => (
+					<fieldset className="space-y-2 border-l pl-3" key={part}>
+						<legend className="text-sm">{label}</legend>
+						<ConnectionCondition
+							value={value[part]}
+							onChange={(test) => onChange({ ...value, [part]: test })}
+						/>
+					</fieldset>
+				))}
+				<Button
+					type="button"
+					variant="ghost"
+					onClick={() => onChange(value.when)}
+				>
+					Keep the condition
+				</Button>
 			</div>
 		);
 	if (value.kind === "constant")
@@ -455,7 +528,7 @@ function ConnectionCondition({
 				onValueChange={(kind) => {
 					if (kind === "is" || kind === "is-not") onChange({ ...value, kind });
 					else {
-						const operation = caseTileTextOperations.find(
+						const operation = caseTileTextComparisons.find(
 							(item) => item === kind,
 						);
 						if (operation)
@@ -474,7 +547,7 @@ function ConnectionCondition({
 				<SelectContent>
 					<SelectItem value="is">Is</SelectItem>
 					<SelectItem value="is-not">Is not</SelectItem>
-					{caseTileTextOperations.map((operation) => (
+					{caseTileTextComparisons.map((operation) => (
 						<SelectItem key={operation} value={operation}>
 							{TEXT_OPERATORS[operation]}
 						</SelectItem>
