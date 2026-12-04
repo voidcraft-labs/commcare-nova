@@ -638,10 +638,10 @@ describe("a date-and-time question saved straight to a case", () => {
 			update(exportedBody(nameReading.draft.doc).modules, 3),
 		).toHaveProperty("name.question_path", "/data/seen_at");
 	});
-	it("to the worker's record is refused under its own entry", async () => {
+	it.each(["always", "edit"])("keeps the worker’s calendar day and its %s mode independently of the case write", async (mode) => {
 		const body = exportedBody(visits("date"));
-		// HQ's build binds the usercase leaf untyped too, so a device keeps the
-		// day there; Nova's worker properties are text and would get the moment.
+		// The worker's property holds text, and its update names the question
+		// directly so Core writes the day.
 		const toWorker = {
 			...body,
 			modules: produce(body.modules as Modules, (draft) => {
@@ -649,7 +649,7 @@ describe("a date-and-time question saved straight to a case", () => {
 				if (form === undefined) throw new Error("The menu keeps its form.");
 				form.actions.usercase_update.update.last_seen = {
 					question_path: "/data/seen",
-					update_mode: "always",
+					update_mode: mode,
 					doc_type: "ConditionalCaseUpdate",
 				};
 				form.actions.usercase_update.condition = {
@@ -661,10 +661,35 @@ describe("a date-and-time question saved straight to a case", () => {
 				};
 			}),
 		};
-		const outcome = await read(toWorker);
-		expect(
-			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
-		).toContain(`${F}/a-date-and-time-saved-straight-in-no-shape-nova-keeps`);
+		const outcome = await readHqApp(
+			await inputFor(toWorker, { saveOnlyEditedApplied: true }),
+		);
+		expect(outcome.kind).toBe("read");
+		if (outcome.kind !== "read") return;
+		const doc = outcome.draft.doc;
+		const caseForm = Object.values(doc.forms)[0];
+		const source = Object.values(doc.fields).find(({ id }) => id === "seen");
+		expect(source?.kind).toBe("datetime");
+		if (!source) throw new Error("The original question was lost.");
+		expect(caseForm?.caseOperations).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					placement: { kind: "basic", slot: "usercase" },
+					target: { kind: "worker-record" },
+					writes: [{
+						property: "last_seen",
+						value: dateCoerce(term(formField(source.uuid))),
+						...(mode === "edit" && { onlyIfChanged: true }),
+					}],
+				}),
+			]),
+		);
+		const exported = (exportedBody(doc).modules as Modules)[0]?.forms[0]?.actions;
+		expect(exported?.usercase_update.update.last_seen).toMatchObject({
+			question_path: "/data/seen",
+			update_mode: mode,
+		});
+		expect(exported?.update_case.update.seen_on?.question_path).toBe("/data/seen");
 	});
 });
 

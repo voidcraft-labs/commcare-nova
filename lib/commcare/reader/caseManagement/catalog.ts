@@ -619,6 +619,9 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 						...(boundDateTime(form, write.value.field) && { dateTime: true }),
 						...(write.value.day === true && { day: true }),
 						...(write.value.day === true &&
+							op.action === "update" &&
+							op.target === "worker-record" && { explicitDay: true }),
+						...(write.value.day === true &&
 							write.value.field.uuid !== undefined && {
 								retainedDay: {
 									form,
