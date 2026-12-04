@@ -391,6 +391,70 @@ def test_entry_point_supplied_cases_and_the_list_limit(
                                                        "submitted": observed, "hq": effects})
 
 
+
+def test_an_automatic_form_link_keeps_a_supplied_case_collection(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+):
+    """A second form receives the endpoint's instance without another list visit."""
+    from dataclasses import replace
+
+    from corehq import privileges
+
+    from proof.hq import operations
+    from proof.hq.seams import also_granted
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    chosen = [replace(seed, case_id=f"endpoint-link-{index}", name=f"Sample {index}") for index in range(3)]
+    control = replace(seed, case_id="endpoint-link-control", name="Unselected")
+    database = replace(database, cases=(*chosen, control))
+    ordered = [chosen[i].case_id for i in (2, 0, 2, 1)]
+    with apps.published(document, core_runner, "maximum") as published:
+        unit, app_id = published.unit, published.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/case_details/short/max_select_value", 2)
+        module = operations.held_app(unit, app_id).get_module(0)
+        source_index = next(i for i, form in enumerate(module.forms) if form.name["en"] == NOT_HELD)
+        target = next(form for form in module.forms if form.name["en"] == EVERY_TIME)
+        with also_granted(privileges.FORM_LINK_WORKFLOW):
+            _pages.save_form_attributes(author, app_id, 0, source_index, [
+                ("session_endpoint_id", "complete_linked_batch"),
+                ("post_form_workflow", "form"),
+                ("form_links_xpath_expressions", "true()"),
+                ("form_links_form_ids", f"{module.unique_id}.{target.unique_id}"),
+                ("datums_json", "[]"),
+                ("post_form_workflow_fallback", "default"),
+            ], "give the first form an automatic link and a direct entry")
+            saved = operations.held_app(unit, app_id).get_module(0).get_form(source_index)
+            assert len(saved.form_links) == 1 and saved.form_links[0].form_id == target.unique_id
+            with apps.served(published, formplayer_runner, database=database, label="linked-direct-selection") as served:
+                with served.run("linked-direct-selection"):
+                    web = apps.web(formplayer_runner, served)
+                    opened = web.navigate([], route="get_endpoint", endpoint_id="complete_linked_batch",
+                                          endpoint_args={"selected_cases": ",".join(ordered)})
+                    assert screen_kind(opened) == "form" and opened["title"] == NOT_HELD, opened
+                    first = web.submit(opened["session_id"], {})
+                    evidence("supplied-collection-first-submission", first)
+                    assert first["status"] == "success", first
+                    following = first["nextScreen"]
+                    assert screen_kind(following) == "form" and following["title"] == EVERY_TIME, following
+                    last = web.submit(following["session_id"], {})
+                    assert last["status"] == "success", last
+                    first_tx, last_tx = [_submitted(row.instance) for row in served.hq.submissions]
+                    assert first_tx["selected"] == last_tx["selected"] == ordered
+                    assert not first_tx["blocks"]
+                    assert last_tx["blocks"] == [(case_id, True) for case_id in ordered]
+                    effects = _held(served.domain, [*ordered, control.case_id])
+                    assert all(effects[case_id]["closed"] for case_id in ordered)
+                    assert not effects[control.case_id]["closed"]
+                    evidence("supplied-collection-linked-effects", {"first": first_tx, "last": last_tx, "hq": effects})
+
+
 @pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only", "large-basic-update", "large-positioned-update"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     hq, formplayer_runner, formplayer_documents, evidence, request, kind,
