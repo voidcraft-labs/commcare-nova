@@ -84,6 +84,20 @@ function args(doc = fixture()) {
 		rules: WEB_APPS_RULES,
 	};
 }
+it("keeps the exact ordered case argument even above the ordinary list limit", () => {
+	const launchArgs = args(fixture(true));
+	const caseIds = ["b", "a", "b", "a"];
+	const result = launch({
+		...launchArgs,
+		selections: [{ moduleUuid: M, caseIds }],
+	});
+	if (result.kind !== "ready") throw new Error(result.message);
+	expect(
+		result.launch.formTarget?.cases?.map((choice) => choice.caseId),
+	).toEqual(caseIds);
+	expect(result.claimCaseIds).toEqual(["b", "a"]);
+});
+
 it.each([
 	["Android", ANDROID_RULES],
 	["Web Apps", WEB_APPS_RULES],
