@@ -693,6 +693,8 @@ export interface ProposedValue {
 interface ProposedWrite {
 	readonly property: string;
 	readonly value: ProposedValue;
+	/** This destination needs an explicit projection of the typed source. */
+	readonly dayProjection?: true;
 	readonly fromLinkedRecord?: true;
 	readonly via?: CaseWriteVia;
 	readonly onlyIfChanged?: true;
@@ -1147,7 +1149,6 @@ function hiddenClockCalculation(
 		xform === null ||
 		xform === undefined ||
 		bind?.logic.calculate === undefined ||
-		bind.logic.relevant !== undefined ||
 		field.node.text !== ""
 	)
 		return false;
@@ -2343,10 +2344,20 @@ function readUpdateMap(
 			if (read.onlyIfChanged !== undefined) out.ownerOnlyIfChanged = true;
 			continue;
 		}
+		const field = read.value.field;
+		const conditionalHiddenDay =
+			slot === "own" &&
+			boundDateTime(r.form, field) &&
+			(read.onlyIfChanged ||
+				r.form.xform?.binds.get(field.node)?.logic.relevant !== undefined);
 		out.writes.push({
 			...(fromLinkedRecord && { fromLinkedRecord: true }),
 			property: viaFacet && property === "name" ? "case_name" : property,
 			value: read.value,
+			...(read.value.day &&
+				(slot === "usercase" || conditionalHiddenDay) && {
+					dayProjection: true,
+				}),
 			...(via !== undefined && { via }),
 			...(read.onlyIfChanged !== undefined && {
 				onlyIfChanged: read.onlyIfChanged,
@@ -3368,12 +3379,7 @@ export function writeBasicOperations(
 				externalIdCalendarDayField = write.value.field.uuid;
 			writes.push({
 				property: write.property,
-				value:
-					proposal.action === "update" &&
-					proposal.target === "worker-record" &&
-					write.value.day === true
-						? dateCoerce(value)
-						: value,
+				value: write.dayProjection === true ? dateCoerce(value) : value,
 				...(write.via !== undefined && { via: write.via }),
 				...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 				...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
