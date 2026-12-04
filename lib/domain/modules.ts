@@ -3638,6 +3638,14 @@ export const calculatedSortSchema = z
 			),
 		blanks: columnSortShape.blanks,
 		label: columnSortShape.label,
+		/** The saved name can be sparse. An empty translation is present and
+		 * falls back through the installed app's default locale. */
+		savedLabelTexts: z
+			.strictObject({
+				source: z.string(),
+				texts: z.record(z.string(), z.string()),
+			})
+			.optional(),
 	})
 	.superRefine((rule, ctx) => {
 		if (
@@ -4172,6 +4180,9 @@ export const caseListConfigSchema = z
 		 */
 		columns: z.array(columnSchema),
 		calculatedSorts: z.array(calculatedSortSchema).min(1).optional(),
+		/** Physical duplicates in an adopted named tile can affect its native
+		 * order strings. Every occurrence names the rule whose last row wins. */
+		savedNamedTileSortRows: z.array(uuidSchema).min(2).optional(),
 		/**
 		 * The Results sequence, and the Details sequence — each a complete
 		 * permutation of `columns` by uuid.
