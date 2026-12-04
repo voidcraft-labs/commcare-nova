@@ -31,6 +31,7 @@ import {
 	printProseTemplate,
 	resolveTranslationUnitValue,
 	type TranslationUnitId,
+	workerCalculatedListSorts,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import type { CaseListSortChoice } from "../caseListSortMenu";
@@ -54,6 +55,16 @@ export function previewCaseListOrderPlan(
 		caseProperties,
 		caseListOrderOptions({ ...mod, caseListConfig }, doc, true),
 	);
+}
+
+/** The calculations the built case list actually offers and orders by. */
+export function previewWorkerCaseListOrderPlan(
+	mod: Module,
+	doc: BlueprintDoc,
+	config: CaseListConfig,
+): CaseListOrderPlan {
+	const plan = previewCaseListOrderPlan(mod, doc, config);
+	return { ...plan, calculations: workerCalculatedListSorts(config, plan) };
 }
 
 /**
@@ -150,7 +161,7 @@ export function previewCaseStoreOrder(
 ): CaseStoreOrder {
 	const caseTypes = effectiveCaseTypes(doc);
 	return {
-		plan: previewCaseListOrderPlan(mod, doc, caseListConfig),
+		plan: previewWorkerCaseListOrderPlan(mod, doc, caseListConfig),
 		caseProperties:
 			caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [],
 		caseTypes,

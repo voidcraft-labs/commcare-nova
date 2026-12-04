@@ -84,6 +84,7 @@ import { w } from "@/lib/commcare/xpath/wire/builders";
 import { typedInstantValue } from "@/lib/commcare/xpath/wire/instant";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
@@ -134,6 +135,7 @@ import {
 	retiredSearchFilterNotices,
 } from "@/lib/publish/firstPublishChangeIds";
 import { connectDeliverRename } from "@/proof/targeted/documents/connectApps";
+import { independentCaseOrder } from "@/proof/targeted/documents/sortKeys";
 import {
 	type AdoptedMediaFile,
 	adoptedAppBaselineWrite,
@@ -3127,6 +3129,21 @@ const PAIRS: Readonly<
 		},
 		{ appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE) },
 	),
+	"calculated-sort-wording-rekeyed": editedPair(
+		() => hydratePersistedBlueprint(independentCaseOrder().doc),
+		{
+			...onMenu((menu) => {
+				const rows = menu.case_details.short.sort_elements;
+				rows.unshift({ ...rows[0] });
+			}),
+			root: {
+				translations: {
+					en: { "m0.case_short.case__3.header": "Visit priority" },
+				},
+			},
+		},
+		{ appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE) },
+	),
 	// A row that reads no field on a menu whose forms read the search.
 	"search-filter-joined-to-list": editedPair(
 		() => searched({ formsReadSearch: true }, notesIs("open")),
@@ -3326,12 +3343,19 @@ const PAIRS: Readonly<
 		off: async () => factsOf(await readAs(followUpDoc(), menuBadged(null), {})),
 	},
 	// A menu's icon stored under one language and shown in every language by
-	// HQ's "use for all" switch, which Nova writes as the file under each
-	// language. A map stored under one language alone, with no switch, is
-	// read as that language's file and the other's fallback, and written back
-	// as it was stored.
+	// Older HQ apps use null for an empty navigation dict. A saved image map
+	// and its language switch stay intact.
 	"media-maps-respelled": {
 		on: async () =>
+			factsOf(
+				await readAs(
+					twoLanguageDoc(),
+					onMenu((menu) => {
+						menu.media_image = null;
+					}),
+				),
+			),
+		off: async () =>
 			factsOf(
 				await readAs(
 					twoLanguageDoc(),
@@ -3342,17 +3366,8 @@ const PAIRS: Readonly<
 					MENU_ICON_INPUT,
 				),
 			),
-		off: async () =>
-			factsOf(
-				await readAs(
-					twoLanguageDoc(),
-					onMenu((menu) => {
-						menu.media_image = { en: MENU_ICON, es: MENU_ICON };
-					}),
-					MENU_ICON_INPUT,
-				),
-			),
 	},
+
 	// A menu's name with a space at its start, which every device shows.
 	"text-spaces-dropped": editedPair(
 		followUpDoc,
