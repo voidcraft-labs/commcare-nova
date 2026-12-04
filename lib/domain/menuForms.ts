@@ -14,8 +14,8 @@ import { menuFormUuidsOf, type PreparedMenuForm } from "./listedForms";
 import {
 	type AlwaysOfferedRegistration,
 	type CaseListRegistrationReturn,
-	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
+	moduleOwnFormsReadSearch,
 } from "./modules";
 import { effectivePostSubmit, moduleUuidOfForm } from "./postSubmit";
 import type { Uuid } from "./uuid";
@@ -148,7 +148,7 @@ export function searchInputNameResolver(
 		module === undefined ||
 		!(
 			afterEmptySearchRegistrationFormOf(doc, moduleUuid) === formUuid ||
-			moduleFormsReadSearch(module)
+			moduleOwnFormsReadSearch(module)
 		)
 	)
 		return () => undefined;

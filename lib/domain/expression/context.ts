@@ -43,7 +43,7 @@ import {
 import { formRouteBeforeCase } from "../menuScreens";
 import {
 	effectiveCaseSearchConfig,
-	moduleFormsReadSearch,
+	moduleOwnFormsReadSearch,
 	parentPathSearchRequestKey,
 	projectSearchOf,
 	SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES,
@@ -752,7 +752,7 @@ function buildFormFacts(
 				opensFromAnotherList: true,
 			}),
 		formsReadSearchModule:
-			module !== undefined && moduleFormsReadSearch(module),
+			module !== undefined && moduleOwnFormsReadSearch(module),
 		unitShowsAnswer: (unitId) =>
 			formTranslationUnits(doc, structure.formUuid).get(unitId)?.showsAnswer ===
 			true,
