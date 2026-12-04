@@ -55,6 +55,7 @@ import { expressionBuilder, sql } from "kysely";
 import { v7 as uuidv7 } from "uuid";
 import { caseOperationDependencyUuids } from "@/lib/doc/caseOperationOrder";
 import {
+	acceptsRetainedCaseText,
 	advancedIndexHoldsSelectedId,
 	authoredCaseIdPrefix,
 	type CaseOperationWrite,
@@ -938,7 +939,7 @@ interface EvalRequest {
 	/** A value saved to a text property, whose number reads back as a
 	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
-	readonly savedAsNumber?: boolean;
+	readonly keepsCaseLeaf?: boolean;
 }
 
 /** Execute the normal expression compiler against the signed entry's device rows.
@@ -1090,7 +1091,7 @@ async function evaluateBatch(
 									request.expression,
 									expressionContextFor(ctx),
 									request.savedAsText === true,
-									request.savedAsNumber,
+									request.keepsCaseLeaf,
 								)
 							: undefined;
 			if (projection === undefined) {
@@ -2788,7 +2789,7 @@ async function resolveOperationProgram(
 			expression?: DomainExpression;
 			predicate?: DomainExpression;
 			savedAsText?: true;
-			savedAsNumber?: boolean;
+			keepsCaseLeaf?: boolean;
 		},
 	) => {
 		valueSlots.push({ instance, kind });
@@ -2859,9 +2860,10 @@ async function resolveOperationProgram(
 				{ write: writeIndex },
 				{
 					expression: write.value,
-					savedAsNumber:
+					keepsCaseLeaf:
 						!write.fromLinkedRecord &&
-						["int", "decimal"].includes(
+						!isScalarColumnWrite(write.property) &&
+						acceptsRetainedCaseText(
 							writeDataType(program, instance.envelope, writeIndex),
 						),
 					...(!write.fromLinkedRecord &&

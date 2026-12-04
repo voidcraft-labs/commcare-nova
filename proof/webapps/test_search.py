@@ -385,7 +385,7 @@ def test_retained_guarded_name_search_messages(
     observations = {}
     suites = {}
     stored = {}
-    for label in ("authored", "merged-without-message", "guard-only", "guard-without-message"):
+    for label in ("authored", "merged-without-message", "guard-before-check", "guard-only", "guard-without-message"):
         publication = "A" if label == "authored" else "B"
         with webapps_hq.authored_project(document, publication) as project:
             def apply(app):
@@ -396,13 +396,14 @@ def test_retained_guarded_name_search_messages(
                 elif label == "guard-without-message":
                     [guard] = field["validations"]
                     field["validations"] = [{"test": guard["test"], "text": {}, "doc_type": "Assertion"}]
-                elif label == "merged-without-message":
+                elif label in ("merged-without-message", "guard-before-check"):
                     [guard] = field["validations"]
-                    # B supplies the actual compiler's guard and its protected
-                    # query wrapper. This reconstructs the narrow reader proof's
-                    # authorized change to the stored validation.
+                    # B supplies the actual compiler's guard and protected query.
+                    predicates = (assertion["test"], guard["test"])
+                    if label == "guard-before-check":
+                        predicates = tuple(reversed(predicates))
                     field["validations"] = [{
-                        **assertion, "test": f"({assertion['test']}) and ({guard['test']})",
+                        **assertion, "test": " and ".join(f"({test})" for test in predicates),
                     }]
             with project.released(formplayer_runner, change=apply, database=database, label=label) as release:
                 run = Session(release, editor_driver).run([

@@ -64,7 +64,7 @@ export interface IntervalTextKey {
 	readonly readFrom?: "worker-record";
 	/** The walk from the row to the case whose property it reads. */
 	readonly via?: readonly [RelationStep, ...RelationStep[]];
-	readonly display: "always" | "flag";
+	readonly display: "always" | "flag" | "count";
 	/** The threshold in days: the authored count times `divisorDays`. */
 	readonly thresholdDays: number;
 	/** Days in one unit (`TIME_SINCE_UNIT_DAYS`). */
@@ -191,14 +191,15 @@ export function compileIntervalText(
 		]),
 		"text",
 	);
-	return eb
+	const readable = eb
 		.case()
 		.when(blank)
 		.then(eb.val(""))
 		.when(unreadable)
-		.then(v)
-		.when(pastThreshold)
-		.then(text)
+		.then(v);
+	return (
+		key.display === "count" ? readable : readable.when(pastThreshold).then(text)
+	)
 		.else(units)
 		.end();
 }

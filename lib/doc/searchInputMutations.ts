@@ -340,6 +340,14 @@ export function searchInputUpdateMutation(
 		updated.validation?.message !== undefined
 	)
 		updated.validation.keepMessage = true;
+	if (
+		source === "editor" &&
+		current.kind !== "hidden" &&
+		current.validation?.guardPositions !== undefined &&
+		updated.kind !== "hidden" &&
+		updated.validation !== undefined
+	)
+		updated.validation.guardPositions = current.validation.guardPositions;
 	const { uuid: _uuid, ...searchInput } = {
 		...updated,
 		...(retainedDefault !== undefined && { savedDefault: retainedDefault }),

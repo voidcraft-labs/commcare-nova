@@ -523,15 +523,28 @@ function compileCaseMapping(
 	);
 	const value = sql<string>`coalesce((${deviceText})::text,'')`;
 	const padded = sql<string>`(' ' || ${value} || ' ')`;
-	return key.rows.reduceRight<RawBuilder<unknown>>((otherwise, row) => {
-		const matches =
+	const matched = key.rows.map((row) => ({
+		result: row.result,
+		when:
 			row.match === "condition"
 				? compilePredicate(row.when, ctx)
 				: row.match === "exact"
 					? sql<boolean>`${value} = ${row.value}::text`
-					: sql<boolean>`strpos(${padded}, ${` ${row.value} `}::text) > 0`;
-		return sql<unknown>`(case when ${matches} then ${row.result}::text else ${otherwise} end)`;
-	}, sql<unknown>`''::text`);
+					: sql<boolean>`strpos(${padded}, ${` ${row.value} `}::text) > 0`,
+	}));
+	const blank = sql<unknown>`''::text`;
+	if (key.allLabels && matched.length > 0) {
+		const arms = matched.map(
+			({ when, result }) =>
+				sql`case when ${when} then ${result}::text else ${blank} end`,
+		);
+		return sql`regexp_replace(concat_ws(' ', ${sql.join(arms)}), '[[:space:]]+', ' ', 'g')`;
+	}
+	return matched.reduceRight<RawBuilder<unknown>>(
+		(otherwise, { when, result }) =>
+			sql`(case when ${when} then ${result}::text else ${otherwise} end)`,
+		blank,
+	);
 }
 
 /**
@@ -586,7 +599,7 @@ function compileSortKey(
 				: compileDeviceTextExpression(key.expression, context);
 	const value =
 		key.kind === "distance"
-			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation)
+			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation, key.mode)
 			: rawValue;
 	const blanks = {
 		expression: sql<unknown>`((${value}) is null or (${value})::text = '')`,
@@ -1190,6 +1203,7 @@ export class PostgresCaseStore implements CaseStore {
 				compileCaseDistance(
 					compileDeviceTextExpression(key.expression, exprCtx),
 					exprCtx.bindings.viewerLocation,
+					key.mode,
 				).as(aliasFor(id)),
 			);
 		}
