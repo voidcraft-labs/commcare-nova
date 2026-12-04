@@ -18,6 +18,7 @@ import {
 	captureFieldKinds,
 	type Expression,
 	type FormType,
+	advancedCaseIndexNameProblem,
 	isAdvancedCaseIndexIdentifier,
 	isAdvancedWriteConnection,
 	isCaseScalarTextProperty,
@@ -485,6 +486,14 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 	),
 	subcaseNamedReference: take(
 		`${F}/subcases-reference-id-any-other-value`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	independentSubcases: refuse(
+		`${F}/basic-independent-subcase-changes-selection-on-save`,
+		"schema:FormActions.subcases",
+	),
+	subcaseInvalidXmlReference: refuse(
+		`${F}/subcases-reference-id-not-xml-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseReferenceOther: refuse(
@@ -2650,7 +2659,9 @@ export function readBasicActions(
 		? actions.subcases
 		: [];
 	if (storedSubcases.length > 0) {
-		if (!defaultCaseManagement) {
+		if (row.type === "survey" && ownUuid === undefined) {
+			A.refuse("subcases", BASIC_CLAIMS.independentSubcases);
+		} else if (!defaultCaseManagement) {
 			const sharing = ctx.app.peek("case_sharing") === true;
 			if (sharing) A.refuse("subcases", BASIC_CLAIMS.subcasesShared);
 			else {
@@ -2865,7 +2876,13 @@ function readSubcases(
 				),
 			);
 		else {
-			S.refuse("reference_id", BASIC_CLAIMS.subcaseReferenceOther);
+			S.refuse(
+				"reference_id",
+				typeof reference === "string" &&
+					advancedCaseIndexNameProblem(reference) === "invalid-xml"
+					? BASIC_CLAIMS.subcaseInvalidXmlReference
+					: BASIC_CLAIMS.subcaseReferenceOther,
+			);
 			ok = false;
 		}
 		const conditionClaim = inactive

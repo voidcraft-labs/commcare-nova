@@ -1750,14 +1750,19 @@ export function analyzeCaseOperationTargetOrder(
 		}
 	}
 
-	// The own arm of a loading form runs after every other operation on the
-	// wire (Case Management's block follows the authored tree), and it writes
-	// the loaded case as the module's declared type. Treat that final consumer
-	// as part of the same rolling proof, otherwise another operation's retype
-	// can make the own arm apply patient-shaped wire to a visit case. An own
-	// arm that only closes is deliberately absent here because close is
-	// type-blind.
+	// An actual Case Management block writes the selected ID even if an
+	// earlier form effect has changed the case that ID names. The signed
+	// executor uses the opened row to authorize the ID, then applies its
+	// leaves to the type at this point in the submitted block order.
+	const own = ownOperationOf(operations);
+	const ownPlacement =
+		own === undefined
+			? undefined
+			: (placements?.get(own.uuid)?.placement ?? own.placement);
+	const nativeOwn =
+		ownPlacement?.kind === "basic" || ownPlacement?.kind === "advanced";
 	if (
+		!nativeOwn &&
 		moduleCaseType !== undefined &&
 		ownOperationRequiresSessionType(doc, formUuid, operations)
 	) {
