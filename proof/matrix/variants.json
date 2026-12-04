@@ -51344,6 +51344,22 @@
 		]
 	},
 	{
+		"id": "hq-search/dormant-address-event-list-keeps-its-complete-selector",
+		"base": "hq-search",
+		"entry": "case-search/address-receiver-dormant-subscription",
+		"change": {
+			"op": "named",
+			"name": "address_picker_with_dormant_subscription"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/3/addressReceiver/selector",
+				"value": "absent.department nobody-constructor"
+			}
+		]
+	},
+	{
 		"id": "hq-search/two-address-fields-fill-one-answer",
 		"base": "hq-search",
 		"entry": "case-search/address-receiver-combined-event-subscriptions",

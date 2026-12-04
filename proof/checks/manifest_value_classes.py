@@ -6687,35 +6687,82 @@ def address_receiver_reserved_component(use, manifest):
     return _subscribed_text_component(use) in ADDRESS_OBJECT_MEMBERS
 
 
-def address_receive_outside_selector(use, manifest):
+_ADDRESS_EVENT_TYPES = {
+    "mouseenter": "mouseover", "mouseleave": "mouseout",
+    "pointerenter": "pointerover", "pointerleave": "pointerout",
+}
+_ADDRESS_SETUP_EVENTS = {"textchange", "hastext", "notext", "mousewheel"}
+
+
+def _address_event_type(topic):
+    event = topic.split(".", 1)[0]
+    return _ADDRESS_EVENT_TYPES.get(event, event)
+
+
+def _address_subscribe(config, selector):
+    subjects = re.findall(r"[^\t\r\n\f ]+", selector.partition("-")[0])
+    event_types = {_address_event_type(subject) for subject in subjects}
+    publishers = {
+        (row["name"], _address_event_type(row["name"]))
+        for row in config.get("properties") or []
+        if isinstance(row, dict) and isinstance(row.get("name"), str) and not row.get("is_group")
+        and (row.get("input_") == "address" or (row.get("appearance") == "address" and not row.get("input_")))
+    }
+    safe = all(subject.split(".", 1)[0] and not re.search(r"[\[\]{}()*+?^$|\\]", subject.partition(".")[2])
+               for subject in subjects)
+    return subjects, {name for name, event in publishers if event in event_types}, safe and not event_types & _ADDRESS_SETUP_EVENTS
+
+
+def _saved_address_subscription(use):
     at, config = _search(use)
     if config is None:
         return None
     prompt = at.nearest("CaseSearchProperty")
     if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) is None:
-        return False
+        return None
     value = prompt.get("receiver_expression")
-    return (isinstance(value, str) and bool(value)
-            and ADDRESS_RECEIVE_SELECTOR.fullmatch(value) is None
+    return (value, config) if isinstance(value, str) and value else None
+
+
+def address_receive_outside_selector(use, manifest):
+    saved = _saved_address_subscription(use)
+    if saved is None:
+        return False
+    value, config = saved
+    _, _, safe = _address_subscribe(config, value)
+    return (not safe or ADDRESS_RECEIVE_SELECTOR.fullmatch(value) is None
             and not ADDRESS_TOPIC.fullmatch(value)
-            and not address_receiver_combined_events(use, manifest))
+            and not address_receive_without_component(use, manifest)
+            and not address_receiver_combined_events(use, manifest)
+            and not address_receiver_dormant_subscription(use, manifest))
 
 
 def address_receiver_combined_events(use, manifest):
-    at, config = _search(use)
-    if config is None:
-        return None
-    prompt = at.nearest("CaseSearchProperty")
-    if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) is None:
+    saved = _saved_address_subscription(use)
+    if saved is None:
         return False
-    saved = prompt.get("receiver_expression")
-    if not isinstance(saved, str) or any(char in saved for char in '"\\\r\n\f'):
+    selector, config = saved
+    if any(char in selector for char in '"\\\r\n\f'):
         return False
-    topic, sep, remaining = saved.partition("-")
-    if not sep or not re.search(r"[.\t ]", topic) or not topic.strip():
+    topic, sep, remaining = selector.partition("-")
+    _, publishers, safe = _address_subscribe(config, selector)
+    if not sep or not safe or not publishers or not (
+        re.search(r"[.\t ]", topic) or any(name != topic for name in publishers)
+    ):
         return False
     parts = remaining.split("-", 1)[0].split("||")
     return not ADDRESS_OBJECT_MEMBERS.intersection(parts)
+
+
+def address_receiver_dormant_subscription(use, manifest):
+    saved = _saved_address_subscription(use)
+    if saved is None:
+        return False
+    selector, config = saved
+    topics, publishers, safe = _address_subscribe(config, selector)
+    return (safe and not publishers and "\x00" not in selector and not ADDRESS_TOPIC.fullmatch(selector)
+            and all(re.fullmatch(ADDRESS_TOPIC_PART, topic.split(".", 1)[0]) for topic in topics)
+            and ADDRESS_RECEIVE_SELECTOR.fullmatch(selector) is None)
 
 
 def address_receiver_retains_suffix(use, manifest):
@@ -6729,17 +6776,13 @@ def address_receiver_retains_suffix(use, manifest):
 
 
 def address_receive_without_component(use, manifest):
-    """Web Apps subscribes to a bare publisher name, then fails when its first address arrives."""
-    at, config = _search(use)
-    if config is None:
-        return None
-    prompt = at.nearest("CaseSearchProperty")
-    if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) != "text":
+    """The native handler tries to split an absent component when an address arrives."""
+    saved = _saved_address_subscription(use)
+    if saved is None:
         return False
-    value = prompt.get("receiver_expression")
-    return (isinstance(value, str)
-            and re.fullmatch(ADDRESS_TOPIC_PART, value) is not None
-            and _has_address_publisher(config, value))
+    selector, config = saved
+    _, publishers, safe = _address_subscribe(config, selector)
+    return "-" not in selector and safe and bool(publishers)
 
 
 def wrong_address_positions(options):
@@ -17271,6 +17314,7 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,
+    "case-search/address-receiver-dormant-subscription": address_receiver_dormant_subscription,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,

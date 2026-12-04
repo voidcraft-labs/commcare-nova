@@ -80,6 +80,7 @@ import {
 	type VisibleSearchInputDef,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
+import { searchAddressMatchesBlankPicker } from "@/lib/domain/modules";
 import { PLATFORMS } from "@/lib/domain/platforms";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import type { QuestionMessage } from "@/lib/preview/displayMessages";
@@ -457,10 +458,12 @@ export function SearchInputForm({
 		const { values } = addressBlanks();
 		for (const input of searchInputs) {
 			if (input.kind === "address" || input.allowBlank !== true) continue;
-			const receiver = input.addressReceiver;
 			if (
-				(receiver?.kind === "address" || receiver?.kind === "address-clear") &&
-				receiver.source === source
+				searchAddressMatchesBlankPicker(
+					input.addressReceiver,
+					searchInputs,
+					source,
+				)
 			)
 				values.set(searchForBlankKey(input.name), checked);
 		}

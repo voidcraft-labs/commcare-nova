@@ -795,6 +795,14 @@ def address_picker_with_two_topics(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties", prompts)
 
 
+def address_picker_with_dormant_subscription(authoring, app_id):
+    address_picker_with_two_topics(authoring, app_id)
+    prompts = _modules(authoring, app_id)[0]["search_config"]["properties"]
+    village = next(row for row in prompts if row["name"] == "village")
+    village["receiver_expression"] = "absent.department nobody-constructor"
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties", prompts)
+
+
 def address_picker_and_shared_choice(authoring, app_id):
     address_picker_and_two_receivers(authoring, app_id)
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-region")

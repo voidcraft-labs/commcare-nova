@@ -478,6 +478,12 @@ export const PLATFORM_CELLS: Readonly<
 		model("search-unmatched-address-topic"),
 	"case-search/address-receiver-on-an-unmatched-topic-without-a-component@android":
 		model("search-unmatched-address-topic"),
+	"case-search/address-receiver-dormant-subscription@web-apps": model(
+		"search-unmatched-address-topic",
+	),
+	"case-search/address-receiver-dormant-subscription@android": model(
+		"search-unmatched-address-topic",
+	),
 	"case-search/address-picker-with-a-saved-text-default@android": model(
 		"saved-address-default",
 	),

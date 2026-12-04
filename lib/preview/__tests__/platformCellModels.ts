@@ -1450,11 +1450,25 @@ export const PLATFORM_MODEL_CHECKS = {
 				},
 			},
 		);
-		const inputs = [picker, village, city];
+		const area = simpleSearchInputDef(
+			testUuid("dormant-address-area"),
+			"area",
+			"Area",
+			"text",
+			"area",
+			{
+				addressReceiver: {
+					kind: "dormant-subscription",
+					selector: "home_absent.area nobody-constructor",
+				},
+			},
+		);
+		const inputs = [picker, village, city, area];
 		const rules = previewPlatformRules(on);
 		const entered = new Map([
 			["village", "Hand-entered village"],
 			["city", "Hand-entered city"],
+			["area", "Hand-entered area"],
 		]);
 		const picked = applySearchAddressMessage(
 			entered,
@@ -1472,15 +1486,19 @@ export const PLATFORM_MODEL_CHECKS = {
 			undefined,
 			rules,
 		).answers;
-		expect(searchInputAnswerKeys(inputs)).toEqual(new Set(["village", "city"]));
+		expect(searchInputAnswerKeys(inputs)).toEqual(
+			new Set(["village", "city", "area"]),
+		);
 		expect(picked.get("village")).toBe("Hand-entered village");
 		expect(cleared.get("village")).toBe("Hand-entered village");
+		expect(picked.get("area")).toBe("Hand-entered area");
+		expect(cleared.get("area")).toBe("Hand-entered area");
 		if (on === "web-apps") {
 			expect(drawnSearchInputs(inputs, rules)).toEqual(inputs);
 			expect(picked.get("city")).toBe("Example Town");
 			expect(cleared.has("city")).toBe(false);
 		} else {
-			expect(drawnSearchInputs(inputs, rules)).toEqual([village, city]);
+			expect(drawnSearchInputs(inputs, rules)).toEqual([village, city, area]);
 			expect(picked).toEqual(entered);
 			expect(cleared).toEqual(entered);
 		}

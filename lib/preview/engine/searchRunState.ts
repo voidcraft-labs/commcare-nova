@@ -4,12 +4,12 @@ import {
 	joinMultiSelectSearchAnswer,
 	MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
 	type SearchInputDef,
+	searchAddressReceiveExpression,
+	searchAddressReceiverSources,
 	searchInputDefault,
 	searchInputLookupSortColumnId,
 	splitMultiSelectSearchAnswer,
 	type Uuid,
-	searchAddressReceiveExpression,
-	searchAddressReceiverSources,
 } from "@/lib/domain";
 import type { QuestionMessage } from "@/lib/preview/displayMessages";
 import { PreviewDataRefusal } from "@/lib/preview/engine/dataRefusal";
@@ -265,6 +265,7 @@ export function applySearchAddressMessage(
 			receiver === undefined ||
 			receiver.kind === "unsubscribed" ||
 			receiver.kind === "unsubscribed-topic" ||
+			receiver.kind === "dormant-subscription" ||
 			!searchAddressReceiverSources(receiver).includes(source)
 		)
 			continue;
