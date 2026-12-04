@@ -105,12 +105,12 @@ export function columnsReadHere(
 				columnOnList(column) &&
 				column.sort?.comparator === "distance") ||
 			(column.kind === "worker-distance" &&
-				columnShowsOn(column, config, screen) &&
+				columnShowsOn(column, config, screen, order) &&
 				(screen === "detail" ||
 					column.visibleInList !== false ||
 					!!column.sort)) ||
 			(column.kind === "calculated" &&
-				columnShowsOn(column, config, screen) &&
+				columnShowsOn(column, config, screen, order) &&
 				expressionReadsHere(column.expression)),
 	);
 }
@@ -119,10 +119,21 @@ function columnShowsOn(
 	column: Column,
 	config: CaseListConfig,
 	screen: "list" | "detail",
+	order?: CaseListOrderPlan,
 ): boolean {
 	if (screen === "detail") return column.visibleInDetail !== false;
 	// A column that is not on the list is no field of it in either layout.
 	if (!columnOnList(column)) return false;
+	const namedSlots = config.tile?.namedSlots;
+	if (namedSlots) {
+		if (Object.values(namedSlots).includes(column.uuid)) return true;
+		const rule = order?.fields.find(
+			(field) => field.column.uuid === column.uuid,
+		);
+		return order === undefined
+			? column.sort !== undefined
+			: rule?.rule !== undefined;
+	}
 	return config.tile === undefined || column.visibleInList !== false;
 }
 

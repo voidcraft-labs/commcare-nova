@@ -92,6 +92,8 @@ export function initialSharedChild(
 		for (const filter of config.searchFilters ?? [])
 			filter.uuid = mint("search-filter", filter.uuid);
 		config.listColumnOrder = config.listColumnOrder.map(mapped);
+		if (config.savedNamedTileSortRows)
+			config.savedNamedTileSortRows = config.savedNamedTileSortRows.map(mapped);
 		config.detailColumnOrder = config.detailColumnOrder.map(mapped);
 		if (config.detailTile)
 			config.detailTile.cells = Object.fromEntries(
@@ -171,14 +173,19 @@ export function initialSharedChild(
 				caseMappingTextUnit(copied.uuid, copied.mapping[position], role),
 			);
 	}
-	const copied = {
+	const copied: BlueprintDoc = {
 		...doc,
 		modules: { ...doc.modules, [route.uuid]: route },
 		moduleOrder: [...doc.moduleOrder, route.uuid],
 		formOrder: { ...doc.formOrder, [route.uuid]: [] },
 	};
 	const units = translationUnitsById(copied);
-	for (const language of localization.languageOrder) {
+	const original = localization.sourceLanguage;
+	let snapshot = copied;
+	for (const language of [
+		original,
+		...localization.languageOrder.filter((tag) => tag !== original),
+	]) {
 		const translations =
 			language === localization.sourceLanguage
 				? localization.generatedSourceWording
@@ -202,7 +209,7 @@ export function initialSharedChild(
 				);
 				const raw = units.get(unitId);
 				if (!raw) continue;
-				const { sourceFingerprint } = wordingSourceUnit(copied, raw);
+				const { sourceFingerprint } = wordingSourceUnit(snapshot, raw);
 				// Keep a former draft and its worker fallback as stored. The
 				// copy can restore that history only on its inspected source
 				// and before any translation of the new unit has been saved.
@@ -221,6 +228,18 @@ export function initialSharedChild(
 						restoreAgainst: { sourceFingerprint, previous: null },
 					}),
 				});
+				if (language === original) {
+					snapshot = {
+						...snapshot,
+						localization: {
+							...localization,
+							generatedSourceWording: {
+								...(snapshot.localization?.generatedSourceWording ?? {}),
+								[unitId]: entry,
+							},
+						},
+					};
+				}
 				break;
 			}
 		}

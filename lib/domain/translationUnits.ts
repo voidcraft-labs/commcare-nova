@@ -226,6 +226,8 @@ export interface TranslationUnit {
 	readonly valueKind: "text" | "prose";
 	readonly role: TranslationUnitRole;
 	readonly generated?: GeneratedWording;
+	/** The author can restore this wording by naming its calculation again. */
+	readonly dormant?: true;
 	readonly source: LocalizedValue;
 	readonly sourceFingerprint: string;
 	/** Whether the owning slot permits an empty/whitespace-only target value. */
@@ -877,20 +879,17 @@ export function collectTranslationUnits(
 			);
 		}
 		for (const rule of list?.calculatedSorts ?? []) {
-			if (rule.label)
+			const label = rule.label ?? rule.inactiveLabel;
+			if (label !== undefined)
 				out.push(
 					unit({
 						id: makeTranslationUnitId("case-sort", rule.uuid, "label"),
 						valueKind: "text",
 						role: "case-list-sort-label",
-						source: rule.label,
+						source: label,
+						...(rule.label === undefined && { dormant: true }),
 						owner: { kind: "module", moduleUuid },
-						breadcrumb: [
-							...moduleBreadcrumb,
-							"Cases",
-							"Default order",
-							rule.label,
-						],
+						breadcrumb: [...moduleBreadcrumb, "Cases", "Default order", label],
 						context: { moduleName: module.name },
 					}),
 				);
@@ -1746,12 +1745,28 @@ export function calculatedSortLabelTexts(
 		if (typeof current !== "string") continue;
 		if (
 			saved === undefined ||
-			sort.label !== saved.source ||
-			(stored.explicit !== undefined && stored.status !== "out-of-date")
+			(sort.label ?? sort.inactiveLabel) !== saved.source ||
+			(stored.explicit !== undefined &&
+				(stored.status !== "out-of-date" || stored.explicit.workerFallback)) ||
+			(language !== localization.sourceLanguage && saved.texts[code]?.trim())
 		)
 			texts.set(code, current);
 	}
 	return Object.fromEntries(texts);
+}
+
+export function calculatedSortForLabel(
+	doc: BlueprintDoc,
+	unit: TranslationUnit,
+): CalculatedSort | undefined {
+	if (unit.role !== "case-list-sort-label" || unit.owner.kind !== "module")
+		return undefined;
+	return doc.modules[
+		unit.owner.moduleUuid
+	]?.caseListConfig?.calculatedSorts?.find(
+		(rule) =>
+			makeTranslationUnitId("case-sort", rule.uuid, "label") === unit.id,
+	);
 }
 
 /** Select the ordinary saved name for a locale before applying overrides. */
@@ -1761,14 +1776,7 @@ export function calculatedSortBaseWording(
 	language: LanguageTag,
 	buildOrder?: readonly LanguageTag[],
 ): string | undefined {
-	if (unit.role !== "case-list-sort-label" || unit.owner.kind !== "module")
-		return undefined;
-	const sort = doc.modules[
-		unit.owner.moduleUuid
-	]?.caseListConfig?.calculatedSorts?.find(
-		(rule) =>
-			makeTranslationUnitId("case-sort", rule.uuid, "label") === unit.id,
-	);
+	const sort = calculatedSortForLabel(doc, unit);
 	if (!sort?.savedLabelTexts) return undefined;
 	const localization = effectiveAppLocalization(doc.localization);
 	const labels = calculatedSortLabelTexts(doc, sort, unit);
@@ -1904,7 +1912,7 @@ export function collectLocalizedTranslationUnits(
 	language: LanguageTag,
 ): readonly LocalizedTranslationUnit[] {
 	return collectTranslationUnits(doc)
-		.filter((unit) => !unit.generated?.dormant)
+		.filter((unit) => !unit.dormant && !unit.generated?.dormant)
 		.map((entry) => localizeTranslationUnit(doc, language, entry));
 }
 

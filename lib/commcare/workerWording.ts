@@ -38,7 +38,10 @@ function workerOutput(
 			? undefined
 			: {
 					text,
-					override: !!unit.explicit && unit.effective !== unit.defaultText,
+					override:
+						!!unit.explicit &&
+						unit.explicit.value !== "" &&
+						unit.effective !== unit.defaultText,
 				};
 	}
 	// HQ drops zero-length values from named files. Its default merge takes
@@ -56,6 +59,7 @@ function workerOutput(
 		if (typeof other.effective !== "string") continue;
 		const hasOwnWording =
 			other.explicit !== undefined &&
+			other.explicit.value !== "" &&
 			other.effective !== "" &&
 			(other.status !== "out-of-date" ||
 				other.explicit.workerFallback !== undefined);
@@ -72,7 +76,11 @@ function workerOutput(
 	// An image description with no wording in any locale is still a real
 	// suite reference. HQ emits its blank in the default file; the Web Apps
 	// image uses the resolved value verbatim as its accessible text.
-	if (unit.owner.kind === "case-list-column" && !unit.generated?.base) {
+	if (
+		(unit.owner.kind === "case-list-column" && !unit.generated?.base) ||
+		unit.generated?.role === "caseSortName" ||
+		unit.generated?.role === "searchSortName"
+	) {
 		const blank = readLocaleValueAsCore("wording", "");
 		if (blank !== undefined) return { text: blank, override: true };
 	}
@@ -115,7 +123,7 @@ function workerValues(
 	const values = new Map<TranslationUnitId, LocalizedValue>(),
 		overrides = new Map<TranslationUnitId, string>();
 	for (const unit of snapshotTranslationUnits(doc).values()) {
-		if (unit.generated?.dormant) continue;
+		if (unit.dormant || unit.generated?.dormant) continue;
 		const row = localizeTranslationUnit(doc, language, unit);
 		const output = workerOutput(doc, unit, row, profileUuid);
 		values.set(row.id, output?.text ?? row.effective);

@@ -55,6 +55,7 @@ import { expressionBuilder, sql } from "kysely";
 import { v7 as uuidv7 } from "uuid";
 import { caseOperationDependencyUuids } from "@/lib/doc/caseOperationOrder";
 import {
+	advancedIndexHoldsSelectedId,
 	authoredCaseIdPrefix,
 	type CaseOperationWrite,
 	type CasePropertyDataType,
@@ -103,6 +104,7 @@ import {
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
 import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
+import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import {
 	type Expression as DomainExpression,
 	MAX_CASE_TYPE_LENGTH,
@@ -184,6 +186,9 @@ export interface LinkedPropertyWrite {
 	readonly caseId: string;
 	readonly property: string;
 	readonly answerType: CasePropertyDataType;
+	/** A signed native opening can route an untyped submitted leaf to a
+	 * record whose already declared property uses another storage type. */
+	readonly keepsSubmittedText?: true;
 	readonly catalog: CaseType | undefined;
 }
 
@@ -3128,11 +3133,13 @@ async function resolveOperationProgram(
 		else if (operation.retype !== undefined) deviceCaseType = undefined;
 		if (operation !== openedInstance.envelope.operation)
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
+		const placement =
+			instance.envelope.physicalPlacement ?? operation.placement;
 		const usesOpeningTarget =
 			instance.envelope.own ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.directSelectionId === true) ||
-			(operation.placement?.kind === "advanced" &&
+			(placement?.kind === "save-to-case" &&
+				placement.directSelectionId === true) ||
+			(placement?.kind === "advanced" &&
 				isSelectedEntryCaseTarget(operation.target));
 		if (createsWithFormula || operation.retypeExpression !== undefined) {
 			const caseType = operation.retype ?? operation.caseType;
@@ -3434,8 +3441,7 @@ async function resolveOperationProgram(
 			}
 			const value = evaluatedText(bag?.links.get(linkIndex));
 			const selectedLink =
-				operation.placement?.kind === "advanced" &&
-				isSelectedEntryCaseTarget(link.target) &&
+				advancedIndexHoldsSelectedId(placement, link.target) &&
 				openingRows?.has(value) === true;
 			const directId =
 				link.target?.kind === "expression" &&
@@ -3573,7 +3579,10 @@ async function resolveOperationProgram(
 				relationship,
 				targetType: link.targetType,
 				targetCaseId: resolvedLink.caseId,
-				...((link.keepTargetId || link.target.kind === "op") && {
+				...((link.keepTargetId ||
+					link.target.kind === "op" ||
+					(link.target.kind === "session" &&
+						advancedIndexHoldsSelectedId(placement, link.target))) && {
 					keepTargetId: true,
 				}),
 				...(resolvedLink.snapshotCaseType === undefined
@@ -3818,7 +3827,10 @@ async function resolveOperationProgram(
 			let linkedType: CasePropertyDataType | undefined;
 			let linkedWrite: LinkedPropertyWrite | undefined;
 			let destinationCaseId = target.caseId;
-			let actualType = target.snapshotCaseType;
+			let actualType =
+				write.via === undefined
+					? (operation.retype ?? restoredType)
+					: target.snapshotCaseType;
 			if (
 				write.fromLinkedRecord ||
 				(opening && followsRestoredWritePath(write))
@@ -3958,6 +3970,7 @@ async function resolveOperationProgram(
 					caseId: destinationCaseId,
 					property: write.property,
 					answerType: authored?.data_type ?? "text",
+					keepsSubmittedText: true,
 					catalog,
 				};
 				linkedType = await host.linkedPropertyType(trx, linkedWrite, "lookup");
@@ -4053,8 +4066,14 @@ async function resolveOperationProgram(
 				}
 				value = prepared.value;
 			} else {
-				const dataType =
-					linkedType ?? writeDataType(program, instance.envelope, writeIndex);
+				const preservesSubmittedText =
+					linkedType !== undefined &&
+					linkedWrite?.keepsSubmittedText === true &&
+					!isWriteAssignable(linkedWrite.answerType, linkedType, false);
+				const dataType = preservesSubmittedText
+					? linkedWrite.answerType
+					: (linkedType ??
+						writeDataType(program, instance.envelope, writeIndex));
 				const submittedType =
 					dataType === "text" && sourceType === "datetime"
 						? "datetime"
@@ -4081,6 +4100,10 @@ async function resolveOperationProgram(
 				// HQ indexes an emitted empty leaf. A skipped leaf never reaches this
 				// write, including a blank skipped by an only-if-changed condition.
 				if (value === undefined) value = dataType === "multi_select" ? [] : "";
+				if (preservesSubmittedText) {
+					value = storedText(value);
+					preserveCaseLeaf = true;
+				}
 				// CommCare HQ copies a saved `hq_user_id` into the case's
 				// external id, a 255-character column, so the text it copies
 				// holds to that column's bound as an external id does.
