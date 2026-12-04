@@ -1869,6 +1869,7 @@ export function buildCaseOperations(
 						);
 					const savesInstant =
 						calendarDay === undefined &&
+						!write.untypedAnswer &&
 						(destination?.data_type === "datetime" ||
 							(destination?.data_type === "text" && sourceType === "datetime"));
 					if (savesInstant) notePlace(valueSlot, operationBindings(writePath));

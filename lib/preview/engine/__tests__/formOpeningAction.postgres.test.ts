@@ -461,6 +461,164 @@ it.each([
 	},
 );
 
+it.each([
+	["clock", true, undefined],
+	["pending", false, "pending"],
+	["007", false, "007"],
+	["2025-04-06T01:30:00.000Z", false, "2025-04-06T01:30:00.000000Z"],
+] as const)(
+	"keeps the native Hidden Value result class in signed Preview for %s",
+	async (note, usesDay, receivedText) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic typed Hidden Value opening");
+		const input = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/typed-hidden-mixed-calculation-source.json",
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(input);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = "signed-native-hidden-scalar";
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		const field = (id: string) =>
+			source.fieldOrder[form].find((uuid) => source.fields[uuid]?.id === id);
+		const question = field("note");
+		const hidden = field("recorded_at");
+		if (!question || !hidden) throw new Error("The HQ form lost a question.");
+		const label = {
+			parts: [{ kind: "text" as const, text: "Record the household visit" }],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: question,
+					targetKind: "text",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'visited-person','person','Visited person','open',$3,'{"kept":"original note"}')`,
+			[app, project, member.id],
+		);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const saved = hydratePersistedBlueprint(context.blueprint);
+		expect(saved.fields[question]).toMatchObject({ label });
+		const request = {
+			app,
+			module,
+			form,
+			run: v7(),
+			entry: v7(),
+			blueprintDigest: await blueprintRevisionDigest(saved),
+			bound: ["visited-person"],
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw new Error(JSON.stringify(opening));
+		const cases = restoreOpeningCases(
+			opening.projection.cases,
+			saved.caseTypes,
+		);
+		const person = cases.rows.find(
+			({ case_id }) => case_id === "visited-person",
+		);
+		if (!person)
+			throw new Error("The signed restore omitted the visited person.");
+		const docs = createBlueprintDocStore();
+		docs.getState().load(saved);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(docs);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(person)],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			expect(await engine.setValueAtAsync("/data/note", note)).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: request.bound },
+				request.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not prepare the signed visit.");
+			const answer = ready.mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === hidden,
+			);
+			expect(answer?.untypedAnswerClass).toBe(usesDay ? "date" : "string");
+			expect(typeof answer?.value).toBe("string");
+			const deviceValue = usesDay ? String(answer?.value).slice(0, 10) : note;
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opening.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			if (result.kind !== "followup") throw new Error(JSON.stringify(result));
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					({ case_id }) => case_id === "visited-person",
+				)?.properties,
+			).toMatchObject({ kept: "original note", visit_day: deviceValue });
+			const { rows } = await pool.query(
+				"SELECT properties FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id='visited-person'",
+				[app, project],
+			);
+			expect(rows).toEqual([
+				{
+					properties: {
+						kept: "original note",
+						visit_day: receivedText ?? deviceValue,
+					},
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
+
 it("opens the secondary type offered by an ordinary menu in signed Preview", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic secondary record type");
 	const app = "signed-secondary-menu-type";

@@ -484,6 +484,15 @@ export function caseOperationChangesForUpdate(
 		if (prior.onlyIfChanged !== write.onlyIfChanged) {
 			writePatch.onlyIfChanged = write.onlyIfChanged ?? null;
 		}
+		if (prior.fromLinkedRecord !== write.fromLinkedRecord) {
+			writePatch.fromLinkedRecord = write.fromLinkedRecord ?? null;
+		}
+		if (prior.nativeScalar !== write.nativeScalar) {
+			writePatch.nativeScalar = write.nativeScalar ?? null;
+		}
+		if (prior.untypedAnswer !== write.untypedAnswer) {
+			writePatch.untypedAnswer = write.untypedAnswer ?? null;
+		}
 		if (prior.requiresPresentAnswer !== write.requiresPresentAnswer) {
 			writePatch.requiresPresentAnswer = write.requiresPresentAnswer ?? null;
 		}

@@ -2247,12 +2247,32 @@ function caseOperationAnswerScopes(
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		for (const { fieldUuid, value, absent } of entries) {
+		const untypedAnswerClasses = new Map<
+			Uuid,
+			NonNullable<SubmissionAnswerEntry["untypedAnswerClass"]>
+		>();
+		for (const {
+			fieldUuid,
+			value,
+			absent,
+			untypedAnswerClass,
+		} of entries) {
 			const field = asUuid(fieldUuid);
 			formFields.set(field, value);
 			if (absent) absentFields.add(field);
+			if (
+				untypedAnswerClass === "date" ||
+				untypedAnswerClass === "number" ||
+				untypedAnswerClass === "boolean" ||
+				untypedAnswerClass === "string"
+			)
+				untypedAnswerClasses.set(field, untypedAnswerClass);
 		}
-		return { formFields, ...(absentFields.size > 0 && { absentFields }) };
+		return {
+			formFields,
+			...(absentFields.size > 0 && { absentFields }),
+			...(untypedAnswerClasses.size > 0 && { untypedAnswerClasses }),
+		};
 	};
 	const repeats = caseOperationRepeatScopes(doc, formUuid);
 	const supplied = new Map(
