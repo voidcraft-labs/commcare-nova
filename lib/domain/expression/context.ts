@@ -24,6 +24,7 @@ import { formOfField } from "../fieldForm";
 import type { SelectOption } from "../fields";
 import { resolveFormLinkTarget } from "../formLinkTargets";
 import {
+	CASE_LOADING_FORM_TYPES,
 	caseOperationRunsPerSelectedCase,
 	caseWriteKeyOf,
 	operationCaseType,
@@ -1317,7 +1318,8 @@ export function slotContext(
 								}),
 							},
 				{
-					...(caseSelectionCardinality(module) === "multiple" &&
+					...(CASE_LOADING_FORM_TYPES.has(saved.type) &&
+						caseSelectionCardinality(module) === "multiple" &&
 						caseOperationRunsPerSelectedCase(operation) && {
 							selectedCaseRowType: module.caseType,
 						}),

@@ -154,7 +154,7 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
         later_review = republish_linked_form(
             author, replace(case_lists.BASE, configuration=config), app_id, 0, 0, VALUE,
             "guarded-batch-update",
-            capture_source=lambda held: evidence("reader-source", held),
+            capture_source=lambda held: evidence("reader-source", {"input": held, "owner": owner._id}),
         )
         run_worker("published")
         later_review()
