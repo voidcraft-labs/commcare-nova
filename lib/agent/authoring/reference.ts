@@ -110,7 +110,7 @@ In a form that opens after one case list, instance('commcaresession')/session/da
 
 Forms and record expressions share concat(...), coalesce(...), if(condition,yes,no), number(value), date(value), format-date(value,format), and is-blank(value). Blank means missing or empty; zero, false and whitespace are values. coalesce returns the first nonblank value, or its last argument if all are blank. Other functions depend on the expression's scope; request this guide with functionName for a function's availability and argument count.
 
-In a Search screen calculation, numeric(value) reads a value as a number. string-length(value) counts the characters. Comparisons such as < and >= read text operands as numbers. Text that cannot be read as a number does not satisfy an ordering comparison.
+In a Search screen calculation, numeric(value) reads a value as a number. string-length(value) counts the characters. normalize-space(value) collapses spaces, tabs, and line breaks and removes leading and trailing spaces. Comparisons such as < and >= read text operands as numbers. Text that cannot be read as a number does not satisfy an ordering comparison.
 
 A case operation can save the sum of a whole-number answer and numeric(a Text answer) to a Text property. A Text answer that cannot be read as a number leaves the sum blank.
 

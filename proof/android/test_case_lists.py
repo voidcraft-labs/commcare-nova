@@ -1233,9 +1233,16 @@ def test_android_reads_the_generated_label_of_a_search_field_hidden_in_web_apps(
     assert "village" in query["prompts"] and wording in display and "Village" not in display, query
 
 
-@pytest.mark.parametrize("layout", ["list", "localized-shadowed-list", "named-tile", "named-tile-shadowed-order"])
+@pytest.mark.parametrize("layout", [
+    "list", "localized-shadowed-list", "localized-sparse-list", "localized-profile-list",
+    "named-tile", "named-tile-shadowed-order",
+])
 def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver, layout):
     """The worker's calculation keeps the wording and priority that HQ builds for the saved list."""
+    from copy import deepcopy
+
+    from lxml import etree
+
     from corehq.apps.app_manager import id_strings
     from corehq.apps.app_manager.util import create_temp_sort_column, get_sort_and_sort_only_columns
 
@@ -1246,10 +1253,12 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
     from proof.formplayer.hq import serve
     from proof.hq import operations
     from proof.hq.check import hq_check
+    from proof.hq.test_installation_profiles import profile_payload
     from proof.matrix import ops
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases.case_lists import BASE
     from proof.matrix.variants.menus_and_case_lists import all_named_tile_positions
+    from proof.matrix.variants.questions import _edit
     from proof.observe import casedata
     from proof.observe.record import Blobs
 
@@ -1267,6 +1276,12 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
     })
     named_tile = layout.startswith("named-tile")
     shadowed_tile = layout == "named-tile-shadowed-order"
+    localized = layout.startswith("localized-")
+    profiled = layout == "localized-profile-list"
+    spanish = ("Prioridad de visita", "Orden inverso")
+    languages = ["en", "es", "fr"] if profiled else ["en", "fr"]
+    if profiled:
+        configuration = replace(configuration, privileges=configuration.privileges | {"BUILD_PROFILES"})
     names = {"visits + 1": ("Visit score", "Visit priority")}
     if layout != "list":
         names["0 - visits"] = ("Reverse visits", "Reverse priority")
@@ -1285,17 +1300,33 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
         app_id = BASE.build(author)
         if named_tile:
             all_named_tile_positions(author, app_id)
-        if layout == "localized-shadowed-list":
-            ops.set_json(author, app_id, "/langs", ["en", "fr"])
-            ops.set_json(author, app_id, "/build_langs", ["en", "fr"])
+        if localized:
+            ops.set_json(author, app_id, "/langs", languages)
+            ops.set_json(author, app_id, "/build_langs", languages)
+        if profiled:
+            def add_spanish(source):
+                root = etree.fromstring(source.encode())
+                [english] = root.xpath("//*[local-name()='translation' and @lang='en']")
+                spanish = deepcopy(english)
+                spanish.set("lang", "es")
+                spanish.attrib.pop("default", None)
+                english.getparent().append(spanish)
+                return etree.tostring(root, encoding="unicode")
+
+            for mi, module in enumerate(operations.held_app(unit, app_id).modules):
+                for fi, _ in enumerate(module.forms):
+                    _edit(author, app_id, "add a Spanish form translation", add_spanish, menu=mi, form=fi)
+            ops.set_json(author, app_id, "/build_profiles", {
+                "local": profile_payload("Francophone team with Spanish support", ["es", "fr"]),
+            })
+        blank_french = {"fr": ""} if localized and layout != "localized-sparse-list" else {}
         rows = [{
             "field": "", "sort_calculation": formula, "type": "int",
-            "direction": "ascending", "blanks": "last", "display": {"en": name, "fr": ""}
-            if layout == "localized-shadowed-list" else {"en": name},
+            "direction": "ascending", "blanks": "last", "display": {"en": name, **blank_french},
             "doc_type": "SortElement",
         } for formula, (name, _) in names.items()]
-        if layout == "localized-shadowed-list":
-            rows.insert(0, {**rows[0], "display": {"en": "Earlier name", "fr": ""}})
+        if localized:
+            rows.insert(0, {**rows[0], "display": {"en": "Earlier name", **blank_french}})
         if shadowed_tile:
             rows[:0] = [{**rows[0], "display": {"en": "Earlier name"}} for _ in range(8)]
         ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", rows)
@@ -1308,6 +1339,9 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
         with author.step("sort-only-translation"):
             for formula, key in keys.items():
                 ops.upload_commcare_translation(unit, app_id, key, names[formula][1])
+                if profiled:
+                    words = dict(zip(names, spanish))
+                    ops.upload_commcare_translation(unit, app_id, key, words[formula], language="es")
         for phase in ("source", "published"):
             if phase == "published":
                 later_review = republish_linked_form(author, BASE, app_id, 0, 1, "/data/visit_note",
@@ -1325,7 +1359,7 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
                 assert displayed[-1] == names[formula][0], displayed
             with serve(unit, None, app_id, database=database, label=phase) as served:
                 archive = observe.release_archive(served)
-                if layout == "localized-shadowed-list":
+                if localized:
                     blobs = Blobs()
                     installed = observe.app(served, blobs, label=phase, archive=archive)
                     answer = blobs.get_json(installed["answer"])
@@ -1334,15 +1368,26 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
                         language: _first_list(answer["walks"][path])
                         for language, path in (("en", "m0/m0-f1"), ("fr", "@language:fr/m0/m0-f1"))
                     }
+                    if profiled:
+                        profile_archive = observe.release_archive(served, profile_key="local")
+                        installed = observe.app(served, blobs, label=phase + "-profile", archive=profile_archive,
+                                                installation_languages=["es", "fr"])
+                        answer = blobs.get_json(installed["answer"])
+                        assert answer["install"] == "Installed", answer["install"]
+                        lists["profile-fr"] = _first_list(answer["walks"]["@language:fr/m0/m0-f1"])
                 else:
                     lists = {layout: _list(served, archive, phase, "m0-f1", [])}
                 write_evidence(f"generated-calculated-sort-wording-{layout}-{phase}", {"keys": keys, "lists": lists})
-                for result in lists.values():
+                for language, result in lists.items():
                     wanted = ["case-ash", "case-birch"] if shadowed_tile else ["case-birch", "case-ash"]
                     assert result["order"] == wanted
                     options = result[f"{LIST}.getSortOptionsList"]
                     for position, (ordinary, wording) in enumerate(names.values()):
                         expected = int(not named_tile or position == int(shadowed_tile))
-                        assert sum(wording in option for option in options) == expected, options
-                        assert all(ordinary not in option for option in options), options
+                        visible = spanish[position] if language == "profile-fr" else (
+                            ordinary if layout == "localized-sparse-list" and language == "fr" else wording
+                        )
+                        assert sum(visible in option for option in options) == expected, options
+                        if visible != ordinary:
+                            assert all(ordinary not in option for option in options), options
         later_review()
