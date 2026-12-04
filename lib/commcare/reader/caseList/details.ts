@@ -37,7 +37,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { moduleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
-import { iconRefSchema } from "@/lib/domain/builtinIcons";
+import { iconRefSchema, isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import { caseListOrderPlan } from "@/lib/domain/caseListOrder";
 import {
 	caseMappingComparison,
@@ -2016,11 +2016,12 @@ function readDetailKeys(
 					const assetId = iconRefSchema.safeParse(ref.assetId);
 					if (assetId.success) {
 						lookup.icon = assetId.data;
-						recordMediaPlacementCandidate(ctx, {
-							asset: assetId.data,
-							sourcePath: image,
-							site: { kind: "lookup", owner: module.uuid },
-						});
+						if (!isBuiltinIconRef(assetId.data))
+							recordMediaPlacementCandidate(ctx, {
+								asset: assetId.data,
+								sourcePath: image,
+								site: { kind: "lookup", owner: module.uuid },
+							});
 					}
 				}
 			}
@@ -2465,7 +2466,7 @@ export function readCaseDetails(
 				: `search-input:results:${inlineName}`
 			: undefined;
 	const caseList = module.json.peek("case_list");
-	const standaloneAndroidTextAnswers =
+	const standaloneAndroidAnswers =
 		ctx.input.source.cloudcareEnabled === false &&
 		standalonePromptRoute &&
 		!search.case_search_endpoint_id &&
@@ -2476,12 +2477,7 @@ export function readCaseDetails(
 			? new Set(
 					search.properties.flatMap((prompt) =>
 						isJsonObject(prompt) &&
-						typeof prompt.name === "string" &&
-						!prompt.hidden &&
-						!prompt.appearance &&
-						(prompt.input_ == null ||
-							prompt.input_ === "" ||
-							prompt.input_ === "text")
+						typeof prompt.name === "string"
 							? [prompt.name]
 							: [],
 					),
@@ -2497,7 +2493,7 @@ export function readCaseDetails(
 		inlineResultProperty,
 		standaloneResultDetailText,
 		calculatedSearchInputInstance,
-		standaloneAndroidTextAnswers,
+		standaloneAndroidAnswers,
 	};
 	const longOptions: ColumnOptions = {
 		...shared,
