@@ -254,10 +254,13 @@ An inherited control continues to use its ordinary translated text.
 HQ’s generated locale keys contain changing positions. The reader resolves each exact key against the document’s current generator, and the emitter projects a saved override back through that generator after applying ordinary translations. A key with no output or a blank value stays inert. An active Search screen has a generated description even when its ordinary description is empty. A Search field hidden in Web Apps can still have a label on Android. Their overrides keep the same output identities as the description or field moves. For navigation files, compare a repeated value with the language’s own map entry because an installation may exclude the full app’s fallback language. A generated icon or playable audio override names an exact packaged path.
 A network icon address stays on the navigation item’s generated locale.
 The ordinary image activates the icon slot and keeps its existing package
-entry. Android resolves HTTP and HTTPS through its network reference factory.
-Web Apps passes a direct HTTP address to the browser and consults the release
-media map for other values. Preview applies the same platform rules. Switching
-the item back to its shared icon removes the locale override.
+entry. Android’s list and grid menus load recognized HTTP and HTTPS addresses
+on the main thread. The installed CommCare app’s Android policy denies that
+request. Nova offers Web Apps for a translation that would select such an
+icon in an installed language. Web Apps passes a direct lowercase HTTP
+address to the browser and consults the released media map for other values.
+A mixed-case scheme stays in the locale and draws the missing-image
+presentation. Switching the item back to its shared icon removes the override.
 
 Case list image mappings keep the files keyed by their saved language codes.
 An ordinary mapping still shares one asset. A localized mapping projects

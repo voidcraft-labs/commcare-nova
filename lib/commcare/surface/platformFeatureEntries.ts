@@ -38,6 +38,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/lookup-case-affixed-result-key",
 		"menus-and-case-lists/lookup-responses-key",
 	],
+	"network-navigation-icon": [
+		"application-and-settings/translations-generated-navigation-icon-address",
+	],
 	"case-list-icon-actions": [
 		"menus-and-case-lists/16-clickable-icon-endpoint-action-id-on-the-case-list",
 	],

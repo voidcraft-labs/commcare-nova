@@ -7,6 +7,10 @@ on:
         description: Run the signed Preview journey through an installed Android companion
         type: boolean
         default: true
+      nativeNavigation:
+        description: Run the pinned CommCare Android navigation image proof
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +21,7 @@ concurrency:
 
 jobs:
   android-preview:
+    if: ${{ !inputs.nativeNavigation || inputs.emulator }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -73,3 +78,53 @@ jobs:
             android-preview/build/reports/tests/
             e2e/playwright-report/
             ${{ runner.temp }}/nova-android-preview/
+
+  native-navigation:
+    if: inputs.nativeNavigation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-37.0 platforms;android-36 build-tools;35.0.0
+      - id: runtime
+        uses: ./.github/actions/proof-android-runtime
+        with:
+          build: 'true'
+          checks: 'false'
+          label: device-navigation-image
+      - name: Compile the pinned app and its instrumentation test
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        run: |
+          set -euo pipefail
+          version="$(jq -r .gradle.version proof/android/toolchain.json)"
+          where="$RUNTIME/commcare-android/app/instrumentation-tests/src/org/commcare"
+          cp proof/android/NavigationImageDeviceTest.java "$where/"
+          export GRADLE_USER_HOME="$RUNTIME/gradle-home"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          TZ=UTC "$RUNTIME/gradle-dist/gradle-$version/bin/gradle" --no-daemon --no-configuration-cache --max-workers=2 \
+            -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+            --dependency-verification strict -I "$GITHUB_WORKSPACE/proof/android/reader.init.gradle" \
+            -p "$RUNTIME/commcare-android" :app:assembleCommcareDebug :app:assembleCommcareDebugAndroidTest
+      - name: Enable the hosted emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Inflate a real media bitmap on the application main thread
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/navigation-image-device.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-navigation-image-receipt
+          path: ${{ runner.temp }}/nova-native-navigation

@@ -17,6 +17,7 @@
  */
 
 import { produce } from "immer";
+import { contentRunsOn } from "@/lib/domain/platformUses";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -1247,6 +1248,15 @@ describe("an override of a generated media key in `translations`", () => {
 			expect(findings(original)).toEqual([]);
 			if (original.kind !== "read") throw new Error("The menu did not read.");
 			const doc = original.draft.doc;
+			const nativeNetwork = scheme === "http" || scheme === "https";
+			expect(contentRunsOn(doc)).toEqual(
+				nativeNetwork ? ["web-apps"] : ["web-apps", "android"],
+			);
+			expect(
+				original.draft.declaration.choices.some(
+					({ runsOnlyOn }) => runsOnlyOn !== "web-apps",
+				),
+			).toBe(!nativeNetwork);
 			const uuid = doc.moduleOrder[0];
 			const menu = doc.modules[uuid];
 			const languages = effectiveAppLocalization(doc.localization);

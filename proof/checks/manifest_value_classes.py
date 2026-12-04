@@ -2619,7 +2619,8 @@ def _generated_navigation_address(use, locale_role, media_role, accepts):
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
         return None
     document = at.app.doc
-    languages = set(document.get("langs") or [])
+    ordered_languages = document.get("langs") or []
+    languages = set(ordered_languages)
     navigation = {}
     for menu_index, menu in enumerate(document.get("modules") or []):
         if not isinstance(menu, dict):
@@ -2655,11 +2656,19 @@ def generated_navigation_audio_without_local_reference(use, manifest):
     )
 
 
+def _navigation_icon_url(value, *, flags=0):
+    return bool(re.fullmatch(r"https?://[^\s/\x00]+[^\r\n\x00]*", value, flags=flags))
+
+
 def generated_navigation_icon_address(use, manifest):
-    """Android takes network image addresses; Web Apps takes direct HTTP."""
+    """The lowercase scheme selects Android's synchronous HTTP loader."""
+    return _generated_navigation_address(use, "icon", "media_image", _navigation_icon_url)
+
+
+def generated_unrecognized_navigation_icon_address(use, manifest):
     return _generated_navigation_address(
         use, "icon", "media_image",
-        lambda value: bool(re.fullmatch(r"https?://[^\s/\x00]+[^\s\x00]*", value)),
+        lambda value: _navigation_icon_url(value, flags=re.IGNORECASE) and not _navigation_icon_url(value),
     )
 
 
@@ -17100,6 +17109,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
+    "application-and-settings/translations-generated-navigation-icon-address-unrecognized-scheme": generated_unrecognized_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference
     ),

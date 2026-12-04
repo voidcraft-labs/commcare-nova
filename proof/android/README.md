@@ -23,6 +23,15 @@ selection, recursively reopening the Gregorian calendar's month callback. Form
 entry waits for CommCare's own pending edit actions before pressing Next or
 Finish, including the date picker's delayed change notification.
 
+The **Android Preview proof** workflow also accepts `nativeNavigation=true`
+and `emulator=false` to run the installed CommCare app’s image loader on
+Android API 35 without building the Nova companion. The instrumentation
+checks the UI thread used by the list and grid menu adapters. A loopback
+server supplies a known pixel as a positive off-thread control. The receipt
+keeps the bitmap result, the network request log, and the platform exception
+where it occurs. Robolectric can verify the menu’s address and the response
+bytes separately from Android’s UI-thread network policy.
+
 ## What it reads
 
 One request is one JVM and one device (`client.py`, `src/.../Runner.java`).

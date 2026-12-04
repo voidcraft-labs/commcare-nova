@@ -42,7 +42,8 @@ export function PreviewNavigationIcon({
 	if (
 		!address ||
 		address === failed ||
-		(platform === "web-apps" && !address.startsWith("http://"))
+		platform !== "web-apps" ||
+		!address.startsWith("http://")
 	)
 		return fallback;
 	return (

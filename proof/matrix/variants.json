@@ -27562,6 +27562,66 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-overrides-a-menu-icon-http",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-icon-address",
+		"declaration": {
+			"runsOnlyOn": "web-apps",
+			"splitDatetime": false
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "http://media.example.invalid/clinic.png"
+				}
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "http://media.example.invalid/clinic.png"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-overrides-a-menu-icon-mixed",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-icon-address-unrecognized-scheme",
+		"declaration": {
+			"runsOnlyOn": "android",
+			"splitDatetime": false
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "HtTp://media.example.invalid/clinic.png"
+				}
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "HtTp://media.example.invalid/clinic.png"
+			}
+		]
+	},
+	{
 		"id": "hq-media/translation-overrides-a-menu-icon-without-a-map-entry",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-icon-without-mapping",
