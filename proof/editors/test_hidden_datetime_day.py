@@ -69,7 +69,7 @@ def _source(xmlns, calculation):
     </h:html>"""
 
 
-def prepare_hidden_day(state, calculation="now()"):
+def prepare_hidden_day(state, calculation="now()", *, update_mode="always"):
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, DetailColumn
 
     app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
@@ -88,7 +88,7 @@ def prepare_hidden_day(state, calculation="now()"):
     form.actions.open_case.name_update = ConditionalCaseUpdate()
     form.actions.update_case.condition.type = "always"
     form.actions.update_case.update = {
-        "visit_day": ConditionalCaseUpdate(question_path="/data/recorded_at", update_mode="always"),
+        "visit_day": ConditionalCaseUpdate(question_path="/data/recorded_at", update_mode=update_mode),
     }
     app.save()
     _patched(state, app_id, form.unique_id, _source(form.xmlns, calculation), "save the day of the hidden timestamp")
@@ -178,6 +178,59 @@ def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
             capture_source=lambda source: write_evidence(f"hidden-timestamp-source-{request.node.callspec.id}", source),
         )
         observe("same-app-reopened")
+        review()
+
+
+def test_own_calendar_day_from_a_hidden_clock_compares_the_saved_day(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from proof.editors.conftest import write_evidence
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_case_management import BASE
+
+    with hq_check(Configuration(flags={"SAVE_ONLY_EDITED_FORM_FIELDS"})) as (state, record):
+        app_id, xmlns = prepare_hidden_day(state, update_mode="edit")
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        kept = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        assert kept.save and kept.save.status == 200 and not kept.refused, kept
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def observe(stage, prior):
+            initial_case = _case(PERSON, _create("person", "Person") +
+                                 f"<update><visit_day>{prior}</visit_day></update>")
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            restore.append(etree.fromstring(initial_case.encode()))
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                trace = core_runner.session(admission["app"], restore=etree.tostring(restore), clock=CLOCK)
+
+            [submitted] = [run for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == xmlns]
+            assert submitted["end"] == "submitted", submitted
+            payload, _ = unmarked_submission(submitted)
+            tree = etree.fromstring(payload)
+            assert datetime.fromisoformat(tree.findtext("{*}recorded_at")) == datetime.fromisoformat(CLOCK)
+            written = tree.findtext(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}visit_day")
+            assert written == (None if prior == DAY else DAY)
+            before = operations.process_case_blocks(state, _submission(initial_case))
+            assert before.refusal is None
+            after = operations.process_case_blocks(state, payload, cases=[before.touched[PERSON].case])
+            assert after.refusal is None
+            saved = after.touched.get(PERSON) or before.touched[PERSON]
+            assert saved.case.case_json == {"visit_day": DAY}
+            write_evidence(f"hidden-clock-edited-day-{stage}", {"prior": prior, "written": written})
+
+        observe("native-new-day", "2025-04-04")
+        observe("native-same-day", DAY)
+        review = republish_linked_form(
+            author, BASE, app_id, 0, 0, "/data/note", "hidden-clock-edited-day",
+            capture_source=lambda source: write_evidence("hidden-clock-edited-day-source", source),
+        )
+        observe("reopened-new-day", "2025-04-04")
+        observe("reopened-same-day", DAY)
         review()
 
 

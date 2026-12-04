@@ -207,6 +207,52 @@ it.each([
 	},
 );
 
+it.each([false, true])(
+	"keeps a changed-only day from a typed Hidden Value with relevance %s",
+	async (hasRelevance) => {
+		const body = hiddenClockBody("now()");
+		const changed = {
+			...body,
+			modules: produce(body.modules as Modules, (draft) => {
+				const row = draft[0].forms[0].actions.update_case.update.seen_on;
+				row.update_mode = "edit";
+			}),
+			...(hasRelevance && {
+				_attachments: Object.fromEntries(
+					Object.entries(body._attachments as Record<string, string>).map(
+						([file, xml]) => [
+							file,
+							xml.replace(
+								'calculate="now()"',
+								`calculate="now()" relevant="/data/note != ''"`,
+							),
+						],
+					),
+				),
+			}),
+		};
+		const read = await readHqApp(
+			await inputFor(changed, { saveOnlyEditedApplied: true }),
+		);
+		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+		const doc = read.draft.doc;
+		const field = Object.values(doc.fields).find(({ id }) => id === "seen");
+		if (!field) throw new Error("The Hidden Value should keep its identity.");
+		expect(field.relevant !== undefined).toBe(hasRelevance);
+		expect(Object.values(doc.forms)[0]?.caseOperations?.[0]?.writes).toEqual([
+			{
+				property: "seen_on",
+				onlyIfChanged: true,
+				value: dateCoerce(term(formField(field.uuid))),
+			},
+		]);
+		expect(update(exportedBody(doc).modules).seen_on).toMatchObject({
+			question_path: "/data/seen",
+			update_mode: "edit",
+		});
+	},
+);
+
 it.each([
 	"date(true())",
 	"date('soon')",
