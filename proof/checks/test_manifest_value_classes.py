@@ -9785,7 +9785,8 @@ def _lookup_count_shapes():
             refused("form", raw, key, site, readings=True, entry_suites=(suite(
                 '<datum id="fingerprintquery" function="&apos;Opening result&apos;"/>', select,
             ),)),
-            accepted("form", raw, key, site, readings=True, entry_suites=(suite(select),),
+            accepted("form", raw, key, site, readings=True, entry_suites=(suite(select),)),
+            accepted("form", guarded, key, site, readings=True, uses=2, entry_suites=(suite(select),),
                      standing=manifest_usage.HELD),
         ),
         "expressions-and-data/guarded-fingerprint-query-without-a-supplier": (
@@ -9806,11 +9807,12 @@ def _lookup_count_shapes():
             refused("form", ordered, key, site, readings=True, uses=3),
             refused("form", early_second, key, site, readings=True, uses=3),
             refused("form", filtered, key, site, readings=True),
-            accepted("form", unguarded_second, key, site, readings=True, uses=3),
-            accepted("form", raw, key, site, readings=True),
+            accepted("form", unguarded_second, key, site, readings=True, uses=3,
+                     standing=manifest_usage.UNDECIDED),
+            accepted("form", raw, key, site, readings=True, standing=manifest_usage.UNDECIDED),
         ),
         "expressions-and-data/companion-lookup-count": (
-            accepted("form", raw, key, site, readings=True),
+            accepted("form", raw, key, site, readings=True, standing=manifest_usage.UNDECIDED),
             replace(accepted("form", wrong_guard, key, site, readings=True, uses=2),
                     standing=manifest_usage.HELD),
             replace(unsettled("form", guarded, key, site, readings=True, uses=2),
