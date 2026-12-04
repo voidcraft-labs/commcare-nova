@@ -36,6 +36,7 @@ import {
 	type CasePlacement,
 	effectiveCaseTypes,
 	type FormCaseSelection,
+	isCaseOperationIdentifier,
 	isStandardCaseListProperty,
 	opensWithWorkerValue,
 	operationSavesOnlyChanged,
@@ -494,6 +495,8 @@ function ownCloseReasons(
  * Existing published places keep their original names and are checked against
  * the declaration. The operation's own ID still identifies it in every editor. */
 function receiverSafeOperationName(facts: CaseSlotFacts, id: string): string {
+	// Placement also runs against candidates still awaiting identifier validation.
+	if (!isCaseOperationIdentifier(id)) return "invalid_case_operation";
 	if (!submittedAction(id)) return id;
 	const taken = new Set(facts.operations.map((op) => op.id));
 	for (const op of facts.operations)
@@ -1158,6 +1161,31 @@ export function planPlacements(
 	};
 	forms.set(key, plan);
 	return plan;
+}
+
+/** Find the Basic worker update and overlapping authored root writes.
+ * The editor presents each repeat’s operations with that repeat. The
+ * physical submission plan puts the Basic update after authored content. */
+export function basicWorkerWriteOrder(doc: BlueprintDoc, formUuid: Uuid) {
+	const facts = caseSlotFacts(doc, formUuid);
+	const plan = planPlacements(doc, formUuid);
+	if (plan.formKind !== "basic") return undefined;
+	const updates = facts.operations.filter(isWorkerRecordUpdate);
+	const managed = updates.find((op) => {
+		const placement = plan.placements.get(op.uuid)?.placement;
+		return placement?.kind === "basic" && placement.slot === "usercase";
+	});
+	if (managed === undefined) return undefined;
+	const properties = new Set(managed.writes?.map(({ property }) => property));
+	const authored = updates
+		.filter(
+			(op) =>
+				op.forEach === undefined &&
+				plan.placements.get(op.uuid)?.placement.kind === "save-to-case" &&
+				op.writes?.some(({ property }) => properties.has(property)),
+		)
+		.map(({ uuid }) => uuid);
+	return { managed: managed.uuid, authored };
 }
 
 /** The authored fixed Text and the later Basic answer address the same
