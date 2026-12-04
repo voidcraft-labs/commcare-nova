@@ -7931,181 +7931,270 @@ it.each([
 	},
 );
 
-it("launches ordered direct-link case arguments through signed Preview and HQ-style claims", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic endpoint selection proof");
-	const app = "signed-supplied-case-arguments";
-	const endpoint = testUuid("direct-case-arguments");
-	const doc = buildDoc(
-		{
-			appId: app,
-			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-			caseTypes: [{ name: "person", properties: [] }],
-			modules: [
-				{
-					name: "Visits",
-					caseType: "person",
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: { kind: "multiple", maximum: 2 },
-					},
-					forms: [
-						{
-							name: "Close visits",
-							type: "close",
-							postSubmit: "app_home",
-							fields: [{ kind: "hidden", id: "done", calculate: "'yes'" }],
+it.each([false, true])(
+	"launches ordered direct-link case arguments through signed Preview and HQ-style claims (linked: %s)",
+	async (linked) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic endpoint selection proof");
+		const app = `signed-supplied-case-arguments-${linked}`;
+		const generation = testUuid("direct-case-arguments-generation");
+		const endpoint = testUuid("direct-case-arguments");
+		const doc = buildDoc(
+			{
+				appId: app,
+				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+				caseTypes: [{ name: "person", properties: [] }],
+				modules: [
+					{
+						name: "Visits",
+						caseType: "person",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: { kind: "multiple", maximum: 2 },
 						},
-					],
-				},
-			],
-		},
-		(candidate) => {
-			const [module] = candidate.moduleOrder;
-			const [form] = candidate.formOrder[module];
-			candidate.forms[form].entryPoint = { uuid: endpoint, id: "close_visits" };
-		},
-	);
-	await h.seedAppWithBlueprint(doc, {
-		id: app,
-		owner: member.id,
-		projectId: project,
-	});
-	await h.seedProjectMember(member.id, project, "editor");
-	const pool = h.pool();
-	await pool.query(
-		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+						forms: [
+							{
+								name: "Visit selection",
+								type: linked ? "followup" : "close",
+								postSubmit: "app_home",
+								fields: [{ kind: "hidden", id: "done", calculate: "'yes'" }],
+							},
+							...(linked
+								? [
+										{
+											name: "Close visits",
+											type: "close" as const,
+											postSubmit: "app_home" as const,
+											fields: [
+												{
+													kind: "hidden" as const,
+													id: "closed",
+													calculate: "'yes'",
+												},
+											],
+										},
+									]
+								: []),
+						],
+					},
+				],
+			},
+			(candidate) => {
+				const [module] = candidate.moduleOrder;
+				const [form, next] = candidate.formOrder[module];
+				if (linked) {
+					delete candidate.forms[form].postSubmit;
+					candidate.forms[form].formLinks = [
+						{
+							uuid: testUuid("direct-selection-to-close-form"),
+							target: { type: "form", moduleUuid: module, formUuid: next },
+						},
+					];
+				}
+				candidate.forms[form].entryPoint = {
+					uuid: endpoint,
+					id: "close_visits",
+				};
+			},
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		await h.seedProjectMember(member.id, project, "editor");
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
-		[member.session, member.id],
-	);
-	await pool.query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
 		SELECT $1,$2,'visit-' || i,'person','Visit ' || i,'open',
 		CASE WHEN i=3 THEN 'another-worker' ELSE $3 END, now(),'{}'
 		FROM generate_series(1,4) i`,
-		[app, project, member.id],
-	);
-	const [moduleUuid] = doc.moduleOrder;
-	const [form] = doc.formOrder[moduleUuid];
-	const device = webAppsDevice();
-	const run = testUuid("direct-case-arguments-run");
-	const context = await resolveAuthorizedPreviewContext({
-		appId: app,
-		required: "view",
-		loadBlueprint: true,
-		device,
-	});
-	if (context.kind !== "ready" || context.baseSeq === undefined)
-		throw new Error("No authenticated Preview context");
-	const blueprintDigest = await blueprintRevisionDigest(doc);
-	const args = {
-		appId: app,
-		entryPointUuid: endpoint,
-		moduleUuid,
-		run,
-		expectedSeq: context.baseSeq,
-		device,
-	};
-	const started = await updateEndpointCaseArgumentsAction({
-		...args,
-		edit: { kind: "begin" },
-	});
-	if (started.kind !== "argument-selection") throw new Error(started.message);
-	const { id, editRevision } = started.selection;
-	const ordered = ["visit-3", "visit-1", "visit-3", "visit-2"];
-	const appended = await updateEndpointCaseArgumentsAction({
-		...args,
-		edit: {
-			kind: "append",
-			id,
-			editRevision,
-			caseIds: [...ordered, "visit-4"],
-		},
-	});
-	if (appended.kind !== "argument-selection") throw new Error(appended.message);
-	expect(appended.selection.appendedAt).toBe("1");
-	const removeLast = await updateEndpointCaseArgumentsAction({
-		...args,
-		edit: {
-			kind: "remove",
-			id,
-			editRevision: appended.selection.editRevision,
-			ordinal: "5",
-		},
-	});
-	if (removeLast.kind !== "argument-selection")
-		throw new Error(removeLast.message);
-	const launch = await launchEntryPointAction({
-		appId: app,
-		entryPointUuid: endpoint,
-		expectedSeq: args.expectedSeq,
-		device,
-		argumentRun: run,
-		selections: [
-			{
-				moduleUuid,
-				argumentDraft: { id, editRevision: removeLast.selection.editRevision },
-			},
-		],
-	});
-	if (launch.kind !== "ready" || !launch.launch.formTarget?.recordSelection)
-		throw new Error(JSON.stringify(launch));
-	expect(launch.launch.run).toBe(run);
-	expect(launch.claimCaseIds).toEqual(["visit-3", "visit-1", "visit-2"]);
-	const recordSelection = launch.launch.formTarget.recordSelection;
-	const request = {
-		app,
-		form,
-		module: moduleUuid,
-		run,
-		entry: testUuid("direct-case-arguments-entry"),
-		blueprintDigest,
-		recordSelection,
-	};
-	expect(
-		await readFormOpeningAction(
-			{
-				...request,
-				run: testUuid("other-direct-case-arguments-run"),
-			},
+			[app, project, member.id],
+		);
+		const [moduleUuid] = doc.moduleOrder;
+		const [form, next] = doc.formOrder[moduleUuid];
+		const device = webAppsDevice();
+		const run = testUuid("direct-case-arguments-run");
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "view",
+			loadBlueprint: true,
 			device,
-		),
-	).toMatchObject({ kind: "record-unavailable" });
-	const opening = await readFormOpeningAction(request, device);
-	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
-	expect(opening.projection.primaryCaseIds).toEqual(ordered);
-	expect(
-		await submitFormAction(
-			{
-				kind: "close",
-				selectionFromOpening: true,
-				formUuid: form,
-				entryKey: request.entry,
-				attachmentRefs: [],
-				operationAnswers: { root: [], repeats: [] },
-				formOpening: { module: moduleUuid, run, evidence: opening.evidence },
+		});
+		if (context.kind !== "ready" || context.baseSeq === undefined)
+			throw new Error("No authenticated Preview context");
+		const blueprintDigest = await blueprintRevisionDigest(doc);
+		const args = {
+			appId: app,
+			entryPointUuid: endpoint,
+			moduleUuid,
+			run,
+			expectedSeq: context.baseSeq,
+			device,
+		};
+		const started = await updateEndpointCaseArgumentsAction({
+			...args,
+			edit: { kind: "begin" },
+		});
+		if (started.kind !== "argument-selection") throw new Error(started.message);
+		const { id, editRevision } = started.selection;
+		const ordered = ["visit-3", "visit-1", "visit-3", "visit-2"];
+		const appended = await updateEndpointCaseArgumentsAction({
+			...args,
+			edit: {
+				kind: "append",
+				id,
+				editRevision,
+				caseIds: [...ordered, "visit-4"],
 			},
+		});
+		if (appended.kind !== "argument-selection")
+			throw new Error(appended.message);
+		expect(appended.selection.appendedAt).toBe("1");
+		const removeLast = await updateEndpointCaseArgumentsAction({
+			...args,
+			edit: {
+				kind: "remove",
+				id,
+				editRevision: appended.selection.editRevision,
+				ordinal: "5",
+			},
+		});
+		if (removeLast.kind !== "argument-selection")
+			throw new Error(removeLast.message);
+		const launchRequest = {
+			appId: app,
+			entryPointUuid: endpoint,
+			expectedSeq: args.expectedSeq,
+			device,
+			argumentRun: run,
+			selections: [
+				{
+					moduleUuid,
+					argumentDraft: {
+						id,
+						editRevision: removeLast.selection.editRevision,
+					},
+				},
+			],
+		};
+		const launch = await launchEntryPointAction(launchRequest);
+		if (launch.kind !== "ready" || !launch.launch.formTarget?.recordSelection)
+			throw new Error(JSON.stringify(launch));
+		expect(launch.launch.run).toBe(run);
+		expect(launch.claimCaseIds).toEqual(["visit-3", "visit-1", "visit-2"]);
+		const recordSelection = launch.launch.formTarget.recordSelection;
+		const retry = await launchEntryPointAction(launchRequest);
+		expect(
+			retry.kind === "ready" && retry.launch.formTarget?.recordSelection,
+		).toEqual(recordSelection);
+		const request = {
 			app,
+			form,
+			module: moduleUuid,
+			run,
+			entry: testUuid("direct-case-arguments-entry"),
 			blueprintDigest,
-			undefined,
-			undefined,
-			undefined,
-			device,
-		),
-	).toMatchObject({
-		kind: "close",
-		caseIds: ordered,
-	});
-	expect(
-		(
-			await pool.query(
-				`SELECT case_id, status FROM cases WHERE app_id=$1 AND case_type='person' ORDER BY case_id`,
-				[app],
-			)
-		).rows,
-	).toEqual([
-		{ case_id: "visit-1", status: "closed" },
-		{ case_id: "visit-2", status: "closed" },
-		{ case_id: "visit-3", status: "closed" },
-		{ case_id: "visit-4", status: "open" },
-	]);
-});
+			recordSelection,
+		};
+		expect(
+			await readFormOpeningAction(
+				{
+					...request,
+					run: testUuid("other-direct-case-arguments-run"),
+				},
+				device,
+			),
+		).toMatchObject({ kind: "record-unavailable" });
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+		expect(opening.projection.primaryCaseIds).toEqual(ordered);
+		expect(
+			await submitFormAction(
+				{
+					kind: linked ? "followup" : "close",
+					selectionFromOpening: true,
+					formUuid: form,
+					entryKey: request.entry,
+					attachmentRefs: [],
+					operationAnswers: { root: [], repeats: [] },
+					formOpening: { module: moduleUuid, run, evidence: opening.evidence },
+				},
+				app,
+				blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				run,
+				undefined,
+				generation,
+			),
+		).toMatchObject({
+			kind: linked ? "followup" : "close",
+			caseIds: ordered,
+		});
+		if (linked) {
+			const nextRequest = {
+				...request,
+				form: next,
+				entry: testUuid("direct-case-arguments-close-entry"),
+				receiptRange: { generation, last: request.entry },
+				recordSelection: {
+					...recordSelection,
+					linkedFrom: { module: moduleUuid, form, entry: request.entry },
+				},
+			};
+			const following = await readFormOpeningAction(nextRequest, device);
+			if (following.kind !== "opening")
+				throw new Error(JSON.stringify(following));
+			expect(following.projection.primaryCaseIds).toEqual(ordered);
+			expect(
+				await submitFormAction(
+					{
+						kind: "close",
+						selectionFromOpening: true,
+						formUuid: next,
+						entryKey: nextRequest.entry,
+						attachmentRefs: [],
+						operationAnswers: { root: [], repeats: [] },
+						formOpening: {
+							module: moduleUuid,
+							run,
+							evidence: following.evidence,
+						},
+					},
+					app,
+					blueprintDigest,
+					undefined,
+					undefined,
+					undefined,
+					device,
+					undefined,
+					run,
+					undefined,
+					generation,
+				),
+			).toMatchObject({ kind: "close", caseIds: ordered });
+		}
+
+		expect(
+			(
+				await pool.query(
+					`SELECT case_id, status FROM cases WHERE app_id=$1 AND case_type='person' ORDER BY case_id`,
+					[app],
+				)
+			).rows,
+		).toEqual([
+			{ case_id: "visit-1", status: "closed" },
+			{ case_id: "visit-2", status: "closed" },
+			{ case_id: "visit-3", status: "closed" },
+			{ case_id: "visit-4", status: "open" },
+		]);
+	},
+);

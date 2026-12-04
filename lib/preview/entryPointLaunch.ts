@@ -140,6 +140,13 @@ export function prepareEntryPointLaunch(args: {
 			selection.caseIds.some((id) => !id)
 		)
 			return refuse("Choose the required cases and try again.");
+		if (
+			requirement.cardinality === "multiple" &&
+			selection.caseIds.some((id) => id.includes(","))
+		)
+			return refuse(
+				"Choose case IDs with no commas for a link that takes several cases.",
+			);
 		const selectedRows = selection.caseIds.map(
 			(id) => rows.get(id) ?? outsideRows.get(id),
 		);

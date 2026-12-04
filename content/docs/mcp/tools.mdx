@@ -1738,7 +1738,9 @@ A publish that stops for destination place IDs can be resumed after a workbook i
 `entry_point_uuid`, and `selections: [{ module_uuid, case_ids }]`. Supply every
 required selection from `get_entry_points`, using **external case IDs from
 that HQ project space**, never Nova Preview row IDs. Use an empty array when
-no cases are required. Where the form takes new case IDs from its link, also
+no cases are required. When a Web Apps link takes several cases, send the IDs
+in the order the form should receive them. An ID can appear more than once.
+Where the form takes new case IDs from its link, also
 supply `creations: [{ operation_uuid, case_id }]`, one fresh ID for each
 supplied creation; an ID that names a selected case is refused. The tool returns a URL only after a fresh release
 check; a stored `get_deployment` result is not evidence for constructing one.

@@ -2432,6 +2432,8 @@ function ReadyFormScreen({
 					sourceFormType: submitted.formType,
 					sourceFormUuid,
 					submittedCases: submitted.cases,
+					fromEndpointArguments:
+						submitted.recordSelection?.endpoint !== undefined,
 					resultCaseIds,
 					caseDatabase: refreshedCaseDatabase,
 				});
