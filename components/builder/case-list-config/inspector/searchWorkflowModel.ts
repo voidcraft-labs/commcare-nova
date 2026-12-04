@@ -13,6 +13,7 @@ import {
 } from "@/lib/doc/caseListRegistrationForm";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
+	type OrdinaryCaseSearchConfig,
 	type SearchWorkflow,
 	searchOpensOnList,
 	type Uuid,
@@ -72,15 +73,26 @@ export const FORMS_READ_SEARCH_LINE =
  */
 export function searchWorkflowPatch(
 	workflow: SearchWorkflow,
+	current?: OrdinaryCaseSearchConfig,
 ): SearchWorkflowPatch {
+	const restoresInline =
+		current?.inactiveFormsReadSearch === true
+			? { formsReadSearch: true as const, inactiveFormsReadSearch: null }
+			: {};
 	switch (workflow) {
 		case "searchFirst":
-			return { workflow: null };
+			return { workflow: null, ...restoresInline };
 		case "skipToResults":
-			return { workflow: "skipToResults" };
+			return { workflow: "skipToResults", ...restoresInline };
 		case "listFirst":
 		case "listFirstWithDefaultResults":
-			return { workflow, formsReadSearch: null };
+			return {
+				workflow,
+				formsReadSearch: null,
+				...(current?.formsReadSearch && {
+					inactiveFormsReadSearch: true as const,
+				}),
+			};
 	}
 }
 
@@ -88,13 +100,14 @@ export function searchWorkflowPatch(
 export function searchWorkflowMutations(
 	moduleUuid: Uuid,
 	workflow: SearchWorkflow,
+	current?: OrdinaryCaseSearchConfig,
 ): Mutation[] {
 	return [
 		{
 			kind: "updateModule",
 			uuid: moduleUuid,
 			patch: {},
-			caseSearchConfigPatch: searchWorkflowPatch(workflow),
+			caseSearchConfigPatch: searchWorkflowPatch(workflow, current),
 		},
 	];
 }

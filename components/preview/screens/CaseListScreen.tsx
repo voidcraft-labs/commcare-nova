@@ -139,7 +139,10 @@ import {
 	searchScreenTitleText,
 	visibleSearchInputs,
 } from "@/lib/domain";
-import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
+import {
+	menuEmittedAdvanced,
+	menuEntriesAreAdvanced,
+} from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
@@ -632,13 +635,20 @@ export function CaseListScreen({
 		moduleUuid,
 		language.profileUuid,
 	);
-	const listPurpose: WorkerListPurpose | undefined = entryStep
-		? "form-selection"
-		: openedFromCaseListMenuItem &&
-				moduleUuid &&
-				menuEmittedAdvanced(menuSource.doc, moduleUuid)
+	const requestingModuleUuid = selectsForParentRequest
+		? previewParentCaseRequest?.returnModuleUuids.at(-1)
+		: moduleUuid;
+	const advancedSelection =
+		requestingModuleUuid !== undefined &&
+		menuEntriesAreAdvanced(menuSource.doc, requestingModuleUuid);
+	const listPurpose: WorkerListPurpose | undefined =
+		openedFromCaseListMenuItem &&
+		moduleUuid &&
+		menuEmittedAdvanced(menuSource.doc, moduleUuid)
 			? "advanced-list-item"
-			: undefined;
+			: entryStep || advancedSelection
+				? "form-selection"
+				: undefined;
 	const mod = useMemo(
 		() => workerListFor(workerMenu, listPurpose),
 		[listPurpose, workerMenu],
