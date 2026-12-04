@@ -21,6 +21,8 @@ import type {
 	Module,
 } from "@/lib/domain";
 import { isBlank, prop } from "@/lib/domain/expression/builders";
+import { compileCczParts } from "../compiler";
+import { expandDoc } from "../expander";
 import {
 	type AdvancedFixtureOptions,
 	advancedFixture,
@@ -33,6 +35,7 @@ import {
 	VISIT_REVIEW,
 	VISITS,
 } from "./advancedPlacementFixture";
+import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 
 const OWN = OP("own");
 const LINK = OP("link");
@@ -150,15 +153,6 @@ describe("emittedModuleKind", () => {
 			twin: () => {},
 		},
 		{
-			name: "forms reading the search",
-			menu: "households",
-			block: (doc) =>
-				patchModule(doc, HOUSEHOLDS, {
-					caseSearchConfig: { formsReadSearch: true },
-				}),
-			twin: (doc) => patchModule(doc, HOUSEHOLDS, { caseSearchConfig: {} }),
-		},
-		{
 			name: "a chain whose types link under two names",
 			menu: "members",
 			block: (doc) => {
@@ -226,6 +220,58 @@ describe("emittedModuleKind", () => {
 		}).doc;
 		expect(emittedModuleKind(narrowed, HOUSEHOLDS)).toBe("advanced");
 	});
+
+	it.each([undefined, "skipToResults"] as const)(
+		"keeps Advanced case selection and sync with the saved inline workflow %s",
+		(workflow) => {
+			const doc = advancedFixture({
+				menu: "members",
+				formType: "followup",
+			}).doc;
+			doc.appSettings.runsOnlyOn = "web-apps";
+			const member = doc.modules[MEMBERS];
+			if (!member.caseListConfig) throw new Error("The menu needs a list.");
+			doc.modules[MEMBERS] = {
+				...member,
+				caseSearchConfig: {
+					formsReadSearch: true,
+					...(workflow && { workflow }),
+				},
+				caseListConfig: {
+					...member.caseListConfig,
+					searchInputs: [
+						{
+							uuid: testUuid("advanced-search-name"),
+							name: "name",
+							label: "Name",
+							kind: "simple",
+							type: "text",
+							property: "case_name",
+						},
+					],
+				},
+			};
+			const hq = expandDoc(doc);
+			const module = hq.modules.find((row) => row.case_type === "member");
+			expect(module).toMatchObject({
+				doc_type: "AdvancedModule",
+				search_config: {
+					inline_search: true,
+					default_search: workflow !== undefined,
+				},
+			});
+			const xmlns = module?.forms[0].xmlns;
+			const { files } = compileCczParts(hq, doc.appName, doc, {
+				runtimeTarget: TEST_RUNTIME_TARGET,
+			});
+			const entry = files["suite.xml"]
+				.split("</entry>")
+				.find((row) => row.includes(`<form>${xmlns}</form>`));
+			expect(entry).toContain("instance('casedb')");
+			expect(entry).not.toContain("<query ");
+			expect(entry).toContain("<post ");
+		},
+	);
 
 	it("keeps a menu basic where a blocker meets the create a link carries", () => {
 		const doc = carriedDoc("extension", {

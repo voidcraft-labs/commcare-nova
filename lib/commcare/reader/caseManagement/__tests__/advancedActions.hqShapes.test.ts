@@ -1738,9 +1738,9 @@ describe("an advanced form's loads and open actions", () => {
 
 	for (const [why, change, expected] of [
 		[
-			"whose forms read the search",
+			"with a retained inline-search setting",
 			{ caseSearchConfig: { formsReadSearch: true } },
-			["menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one"],
+			[],
 		],
 		[
 			"whose case list menu item is narrowed (its cases are chosen after a parent's)",
