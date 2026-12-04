@@ -278,12 +278,12 @@
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"valueClass": "bare-fingerprint-query-without-a-supplier",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: Core cannot open the form when the calculation reads the missing value directly or falls through to its second result after checking for one result",
+		"dispositionCell": "**REFUSED**: broken at runtime: Core cannot open the form when the calculation reaches a read of a missing lookup value",
 		"subject": "expressions",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Core cannot open the form when the calculation reads the missing value directly or falls through to its second result after checking for one result"
+				"named": "Core cannot open the form when the calculation reaches a read of a missing lookup value"
 			}
 		],
 		"platforms": {
@@ -300,7 +300,7 @@
 		"id": "expressions-and-data/guarded-fingerprint-query-without-a-supplier",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
-		"item": "A root Hidden Value in a direct Android survey keeps its text fallback when the absent lookup count is checked before reading its first or second value",
+		"item": "A root Hidden Value in a direct Android survey keeps its text fallback when its guard skips a read of the absent lookup value",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"disposition": "HELD",
 		"dispositionCell": "**HELD**: the survey always supplies the same fallback text. Nova saves that text as the calculation.",

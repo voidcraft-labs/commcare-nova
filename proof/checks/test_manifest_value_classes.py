@@ -9665,6 +9665,10 @@ def _lookup_count_shapes():
     guarded_second_source = guarded_source.replace(
         b"fingerprintquery[1]", b"fingerprintquery[2]",
     )
+    absent_in_reached_branch = guarded_second_source.replace(
+        b"fingerprintquery) = 0", b"fingerprintquery) = 2",
+    )
+    assert absent_in_reached_branch != guarded_second_source
     ordered = _form(data="<count/>", model=(
         f'<bind nodeset="/data/count" calculate="concat(count({path}), &apos;:&apos;,'
         f' if(count({path}) &gt;= 2, string({path}[2]), &apos;-&apos;))"/>'
@@ -9693,6 +9697,7 @@ def _lookup_count_shapes():
         ),
         "expressions-and-data/bare-fingerprint-query-without-a-supplier": (
             refused("app", survey(raw), key, site, readings=True, authored=True),
+            refused("app", survey(absent_in_reached_branch), key, site, readings=True, uses=2, authored=True),
             accepted("app", survey(guarded_source), key, site, readings=True, uses=2, authored=True),
             accepted("app", survey(raw, advanced=True), key, site, readings=True, authored=True),
         ),

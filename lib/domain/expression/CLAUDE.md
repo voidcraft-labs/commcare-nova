@@ -349,6 +349,10 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   `fingerprintquery`, and supplies no selection identity. A 1-based position
   addresses that result sequence. A filter over the sequence reads its
   current result as a numeric node.
+  A root Hidden Value in a direct Android survey with no lookup supplier
+  can use a count comparison to select literal fallback text. Nova saves
+  that text as the calculation. Core cannot open the form if the chosen
+  branch reads an absent lookup node.
 - An entry can put a computed opening value in the same session
   slot. Core writes that value first and appends every returned count in
   selection order. `case-list-lookup-values()` addresses this shared slot

@@ -30,7 +30,7 @@ async function survey(calculation: string) {
 	const source = body._attachments[attachment];
 	body._attachments[attachment] = source.replace(
 		/<bind [^>]*nodeset="\/data\/language"[^>]*>/,
-		`<bind nodeset="/data/language" calculate="${calculation}"/>`,
+		`<bind nodeset="/data/language" calculate="${calculation.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;")}"/>`,
 	);
 	expect(body._attachments[attachment]).not.toBe(source);
 	return readHqApp(await inputFor(body), { claims: "full" });
@@ -53,34 +53,34 @@ describe("bare fingerprint query in a Hidden Value", () => {
 		);
 	});
 
-	it.each([1, 2])(
-		"keeps only the fallback of the exact guard for result %s in a survey without a supplier",
-		async (position) => {
-			const outcome = await survey(
-				`if(count(${PATH}) = 0, 'No lookup result', string(${PATH}[${position}]))`,
-			);
-			expect(outcome.kind).toBe("read");
-			if (outcome.kind !== "read") throw new Error("The survey did not read.");
-			const held = Object.values(outcome.draft.doc.fields).find(
-				(field) => field.id === "language",
-			);
-			expect(held).toMatchObject({
-				kind: "hidden",
-				calculate: {
-					kind: "term",
-					term: { kind: "literal", value: "No lookup result" },
-				},
-			});
-			expect([...outcome.claims.records()]).toContainEqual(
-				expect.objectContaining({
-					key: KEY,
-					entry:
-						"expressions-and-data/guarded-fingerprint-query-without-a-supplier",
-					standing: "held",
-				}),
-			);
-		},
-	);
+	it.each([
+		`if(count(${PATH}) = 0, 'No lookup result', string(${PATH}[1]))`,
+		`if(count(${PATH}) = 0, 'No lookup result', string(${PATH}[2]))`,
+		`if(count(${PATH}[1]) < 1, 'No lookup result', string(${PATH}[3]))`,
+		`if(2 <= count(${PATH}), number(${PATH}[2]), 'No lookup result')`,
+	])("keeps the reachable fallback in %s", async (expression) => {
+		const outcome = await survey(expression);
+		expect(outcome.kind).toBe("read");
+		if (outcome.kind !== "read") throw new Error("The survey did not read.");
+		const held = Object.values(outcome.draft.doc.fields).find(
+			(field) => field.id === "language",
+		);
+		expect(held).toMatchObject({
+			kind: "hidden",
+			calculate: {
+				kind: "term",
+				term: { kind: "literal", value: "No lookup result" },
+			},
+		});
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				key: KEY,
+				entry:
+					"expressions-and-data/guarded-fingerprint-query-without-a-supplier",
+				standing: "held",
+			}),
+		);
+	});
 
 	it.each([
 		`if(count(${PATH}) = 1, 'No lookup result', string(${PATH}[2]))`,
