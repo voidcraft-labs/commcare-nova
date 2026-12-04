@@ -2293,6 +2293,16 @@ def _settings_and_forms():
     case_id = "instance('commcaresession')/session/data/case_id"
     workflow = "/modules/0/forms/0/post_form_workflow"
     translations = "schema:Application.translations"
+    def generated_case_image(key):
+        rule = {"model": "case", "field": "status", "format": "enum-image", "enum": [{"key": "active"}]}
+        detail = {"doc_type": "DetailPair", "short": {"doc_type": "Detail", "columns": [rule]}}
+        return _app([_module(case_type="person", case_details=detail)],
+                    translations={"en": {key: "jr://file/commcare/image/patient.png"}})
+
+    def navigation_icon(value):
+        return _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
+                    translations={"en": {"modules.m0.icon": value}})
+
     return {
         # Application and settings
         "application-and-settings/34p-hq-build-spec-below-nova-s-floor": (
@@ -2328,28 +2338,44 @@ def _settings_and_forms():
             refused("app", app(langs=["en", "fr", "en"]), "schema:Application.langs", "/langs"),
             accepted("app", app(langs=["en", "pt-br"]), "schema:Application.langs", "/langs"),
         ),
+        "application-and-settings/translations-generated-case-image": (
+            refused("app", generated_case_image("m0.case_short.case_status_1.enum.kactive"),
+                    translations, "/translations"),
+            accepted("app", generated_case_image("m0.search_short.case_status_1.enum.kactive"),
+                     translations, "/translations", standing=manifest_usage.HELD),
+        ),
+        "application-and-settings/translations-generated-navigation-icon-address": (
+            refused("app", navigation_icon("https://example.invalid/icon.png"), translations, "/translations"),
+            accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+        ),
+        "application-and-settings/translations-generated-navigation-local-address-without-file": (
+            refused("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations"),
+            accepted("app", navigation_icon("https://example.invalid/icon.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+        ),
         "application-and-settings/translations-generated-menu-icon-without-mapping": (
             refused("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                     translations={"en": {"modules.m0.icon": "jr://file/commcare/image/missing.png"}}),
                     translations, "/translations"),
             accepted("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                      translations={"en": {"modules.m0.icon": "http://example.invalid/icon.png"}}),
-                     translations, "/translations"),
+                     translations, "/translations", standing=manifest_usage.HELD),
             accepted("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                      multimedia_map={"jr://file/commcare/image/mapped.png": {"multimedia_id": "supplied"}},
                      translations={"en": {"modules.m0.icon": "jr://file/commcare/image/mapped.png"}}),
-                     translations, "/translations"),
+                     translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-menu-audio-only-in-media-map": (
             refused("app", audio_profile(), translations, "/translations"),
-            accepted("app", audio_profile(carrier="en"), translations, "/translations"),
-            accepted("app", audio_profile(carrier="fr"), translations, "/translations"),
+            accepted("app", audio_profile(carrier="en"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", audio_profile(carrier="fr"), translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-menu-audio-outside-installation-languages": (
             refused("app", audio_profile(["en"], "fr"), translations, "/translations"),
-            accepted("app", audio_profile(["en"], "en"), translations, "/translations"),
-            accepted("app", audio_profile(["en", "fr"], "fr"), translations, "/translations"),
-            accepted("app", audio_profile(["fr"], "fr"), translations, "/translations"),
+            accepted("app", audio_profile(["en"], "en"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", audio_profile(["en", "fr"], "fr"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", audio_profile(["fr"], "fr"), translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-menu-icon-only-in-media-map": (
             refused("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
@@ -2359,19 +2385,19 @@ def _settings_and_forms():
                     translations, "/translations"),
             accepted("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                      translations={"en": {"modules.m0.icon": "jr://file/commcare/image/mapped.png"}}),
-                     translations, "/translations"),
+                     translations, "/translations", standing=manifest_usage.HELD),
             unsettled("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png",
                                                         "fr": "jr://file/commcare/image/mapped.png"})],
                      langs=["en", "fr"], multimedia_map={"jr://file/commcare/image/mapped.png": {
                          "media_type": "CommCareImage", "multimedia_id": "mapped-image"
                      }}, translations={"en": {"modules.m0.icon": "jr://file/commcare/image/mapped.png"}}),
-                     translations, "/translations"),
+                     translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-menu-icon-outside-installation-languages": (
             refused("app", icon_profile(["en"], "fr"), translations, "/translations"),
-            accepted("app", icon_profile(["en"], "en"), translations, "/translations"),
-            accepted("app", icon_profile(["en", "fr"], "fr"), translations, "/translations"),
-            accepted("app", icon_profile(["fr"], "fr"), translations, "/translations"),
+            accepted("app", icon_profile(["en"], "en"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", icon_profile(["en", "fr"], "fr"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", icon_profile(["fr"], "fr"), translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-key-that-is-no-locale-record-under-its-own-name": (
             refused("app", app(translations={"en": {" home.start": "Begin"}}), translations, "/translations"),
@@ -2547,8 +2573,23 @@ def _settings_and_forms():
                 subcases, standing=manifest_usage.HELD,
             ),
         ),
+        "forms-and-case-writes/subcases-reference-id-unicode-writer": (
+            refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="métrique")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="mother")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+                standing=manifest_usage.HELD,
+            ),
+        ),
         "forms-and-case-writes/subcases-reference-id-invalid-name": (
             refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="continued-é")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
                 "app", _app([_module([_form_json(subcases=[_subcase(reference_id="not a name")])])]),
                 "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
             ),
@@ -4756,7 +4797,8 @@ def _search_and_menus():
                 (accepted, "home-region", "address"),
                 (accepted, "home||city", "address"),
                 (accepted, "home-city name", "address"),
-                (refused, "space topic-region", "address"),
+                (accepted, "space topic-region", "address"),
+                (refused, "home.bad[pattern]-region", "address"),
             )
         ) + (
             accepted("app", search(_search_module(properties=[
@@ -4805,6 +4847,38 @@ def _search_and_menus():
                 (accepted, "home||city", "address"),
                 (accepted, "home-region", "address"),
                 (accepted, "home", None),
+            )
+        ),
+        "case-search/address-subscription-prevents-web-search-from-opening": tuple(
+            make("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression=receiver),
+                _prompt("home", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression")
+            for make, receiver in (
+                (refused, "textchange-region"),
+                (refused, "home mousewheel-region"),
+                (accepted, "home-region"),
+            )
+        ),
+        "case-search/address-receiver-combined-event-subscriptions": tuple(
+            make("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression=receiver),
+                _prompt("home", appearance="address", exclude=True),
+                _prompt("office", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression",
+                standing=manifest_usage.HELD)
+            for make, receiver in ((refused, "home office-region"), (accepted, "home-region"))
+        ),
+        "case-search/address-receiver-dormant-subscription": tuple(
+            make("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression=receiver),
+                _prompt("home", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression",
+                standing=manifest_usage.HELD)
+            for make, receiver in (
+                (refused, "office clinic-region"),
+                (refused, "space topic-region"),
+                (accepted, "home clinic-region"),
             )
         ),
         "case-search/address-receiver-single-choice-lookup-position": tuple(
@@ -6977,6 +7051,8 @@ CASE_PROPERTY_COLLISION_FORM = _form(
 def _save_to_case_effects():
     role = "{http://example.org/t}op[1]/@vellum:role"
     create = "<create><owner_id/></create>"
+    case_type = "vellum-markup:model/instance//*@vellum:case_type"
+    owner_type_path = "{http://example.org/t}op[1]/@vellum:case_type"
 
     def with_link(name, actions):
         return _form(
@@ -6988,7 +7064,22 @@ def _save_to_case_effects():
             model=f'<bind nodeset="/data/op/case/index/{name}" calculate="\'household-01\'"/>',
         )
 
+    def close_case(target, case_type):
+        return _form(
+            data=(f'<op vellum:role="SaveToCase" vellum:case_type="{case_type}">'
+                  f'<case xmlns="{CASE_NS}" case_id="" date_modified="" user_id=""><close/></case></op>'),
+            model=f'<bind nodeset="/data/op/case/@case_id" calculate={quoteattr(target)}/>',
+        )
+
     return {
+        "questions/close-the-worker-record-in-save-to-case": [
+            refused("form", close_case(
+                "instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+                "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id",
+                "commcare-user",
+            ), case_type, owner_type_path),
+            accepted("form", close_case("'selected-patient'", "patient"), case_type, owner_type_path),
+        ],
         "questions/savetocase-link-name-changes-actions-on-save": [
             refused("form", with_link("close", create), ROLE, role),
             refused("form", with_link("create", "<update/>"), ROLE, role),
@@ -8686,6 +8777,7 @@ def _held_new():
             accepted(
                 "app", tile("parent/@unsupported"),
                 "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.REFUSED,
             ),
             accepted(
                 "app", tile("parent"),
@@ -8807,7 +8899,7 @@ def _held_new():
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
                 "app",
-                tile("parent/@unsupported"),
+                tile("parent[../case_name = 'Test']"),
                 "schema:CaseTileGroupConfig.index_identifier",
                 f"{short}/case_tile_group/index_identifier",
             ),

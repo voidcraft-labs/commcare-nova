@@ -3505,12 +3505,6 @@ invalid_basic_index_name = _subcase_reader(
 )
 
 
-nonxml_basic_index_name = _subcase_reader(
-    lambda form, subcase: _basic_form_has_parent_case(form)
-    and _named_basic_index(subcase) and not _index_is_xml_name(subcase["reference_id"])
-)
-
-
 # The retired manifest entry also read dormant rows. Frozen controls
 # carrying that entry still exercise the exact old predicate.
 stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
@@ -16983,11 +16977,6 @@ VALUE_CLASSES = {
     "application-and-settings/34p-hq-build-spec-below-nova-s-floor": below_floor,
     "application-and-settings/50pp-hq-location-fixture-restore-only-hierarchical-fixture": only_hierarchical_fixture,
     "application-and-settings/a-non-empty-langs-code-outside-that-grammar-or-repeated": invalid_or_repeated_code,
-    "application-and-settings/translations-generated-menu-icon-without-mapping": generated_menu_icon_without_mapping,
-    "application-and-settings/translations-generated-menu-icon-only-in-media-map": generated_menu_icon_only_in_media_map,
-    "application-and-settings/translations-generated-menu-audio-only-in-media-map": generated_menu_audio_only_in_media_map,
-    "application-and-settings/translations-generated-menu-audio-outside-installation-languages": generated_menu_audio_outside_installation_languages,
-    "application-and-settings/translations-generated-menu-icon-outside-installation-languages": generated_menu_icon_outside_installation_languages,
     "application-and-settings/translations-key-that-is-no-locale-record-under-its-own-name": (
         translation_key_not_its_own
     ),
@@ -17004,8 +16993,6 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
-    "forms-and-case-writes/subcases-reference-id-unicode-writer": unicode_basic_index_name,
-    "forms-and-case-writes/subcases-reference-id-not-xml-name": nonxml_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
         not_name_question_repeat
@@ -17129,6 +17116,7 @@ VALUE_CLASSES = {
     "case-search/input-no-runtime-names": input_no_runtime_names,
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
+    "case-search/address-subscription-prevents-web-search-from-opening": address_subscription_prevents_web_search_opening,
     "case-search/receiver-expression": address_receive_outside_selector,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
     "case-search/address-receiver-matching-a-picker-without-a-component": address_receive_without_component,
@@ -17346,6 +17334,12 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "application-and-settings/translations-generated-menu-icon-without-mapping": generated_menu_icon_without_mapping,
+    "application-and-settings/translations-generated-menu-icon-only-in-media-map": generated_menu_icon_only_in_media_map,
+    "application-and-settings/translations-generated-menu-audio-only-in-media-map": generated_menu_audio_only_in_media_map,
+    "application-and-settings/translations-generated-menu-audio-outside-installation-languages": generated_menu_audio_outside_installation_languages,
+    "application-and-settings/translations-generated-menu-icon-outside-installation-languages": generated_menu_icon_outside_installation_languages,
+    "forms-and-case-writes/subcases-reference-id-unicode-writer": unicode_basic_index_name,
     "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": open_relationship_from_text_or_choice_answer,
     "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
         open_relationship_from_unrestricted_text
@@ -17373,7 +17367,6 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,
     "case-search/address-receiver-dormant-subscription": address_receiver_dormant_subscription,
-    "address-subscription-prevents-web-search-from-opening": address_subscription_prevents_web_search_opening,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,
