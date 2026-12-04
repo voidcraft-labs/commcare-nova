@@ -1872,3 +1872,67 @@ def test_android_lookup_uses_the_current_menu_declarations(hq, editor_driver):
             held = operations.held_app(state, app_id).get_module_by_unique_id(menu)
             assert original == [(form.unique_id, form.xmlns) for form in held.forms]
             verify("lookup-menu-nova-republished", "4")
+
+
+def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq, editor_driver):
+    """The Android companion sees the actual query results before a row is selected."""
+    from corehq.apps.app_manager.models import DefaultCaseSearchProperty
+
+    from proof.editors import pages
+    from proof.hq import operations
+    from proof.matrix import registry
+
+    base = registry.base("hq-case-lists")
+    config = replace(
+        base.configuration,
+        privileges=base.configuration.privileges | CONFIGURATION.privileges,
+        flags=base.configuration.flags | CONFIGURATION.flags | {"CASE_SEARCH_ADVANCED", "SYNC_SEARCH_CASE_CLAIM"},
+        case_search_enabled=True,
+    )
+    cases = (
+        _case("case-cedar", "Cedar"),
+        replace(_case("case-juniper", "Juniper"), owner_id="another-worker"),
+    )
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), cases)
+    result_count = "count(instance('results:inline')/results/case)"
+    key = f"concat(@case_id, ':', {result_count})"
+    with hq_check(config) as (state, _):
+        app_id, menu_id = _lookup_case_list(
+            state, editor_driver, extras=[{"key": "visits", "value": result_count}],
+            result_template=key,
+        )
+        app = operations.held_app(state, app_id)
+        menu = app.get_module(0)
+        menu.search_config.inline_search = True
+        menu.search_config.auto_launch = True
+        menu.search_config.default_search = True
+        menu.search_config.default_properties = [DefaultCaseSearchProperty(
+            property="_xpath_query", defaultValue="'match-all()'",
+        )]
+        app.save()
+        for page in (pages.CASE_SEARCH, pages.CASE_LIST):
+            saved = pages.fresh_section_save(editor_driver, state, page, app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        with formplayer.serve(state, None, app_id, database=database, label="companion-inline-query") as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as built:
+                suite = etree.fromstring(built.read("suite.xml"))
+            [entry] = suite.xpath("./entry[session/query/@storage-instance='results:inline']")
+            [command] = entry.xpath("./command/@id")
+            [detail] = entry.xpath("./session/datum/@detail-select")
+            assert suite.xpath("./detail[@id=$detail]/lookup/extra/@value", detail=detail) == [result_count]
+            blobs = Blobs()
+            record = observe.app(
+                served, blobs, archive=archive, label="companion-inline-query", commands=[command],
+                search_answers={"results:inline": {}},
+                case_lookup_returns_by_detail={detail: [{"identifyKeys": ["case-juniper:2"]}]},
+            )
+            installed = blobs.get_json(record["answer"])
+        write_evidence("companion-inline-query", installed)
+        assert installed["install"] == "Installed", installed
+        walk = installed["walks"][command]
+        assert "raised" not in walk, walk
+        [reply] = [reply for step in walk["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
+        assert reply["sent"] == {"visits": "2"}, reply
+        assert sorted(reply["before"]) == ["Cedar", "Juniper"] and reply["after"] == ["Juniper"], reply
