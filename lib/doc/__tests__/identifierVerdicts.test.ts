@@ -499,6 +499,15 @@ describe("case-operation names HQ's form builder can't keep", () => {
 		},
 	);
 
+	it.each(["instance", "bind", "parsererror", "close", "create"])(
+		"passes a candidate connection named %s to the placement-aware validator",
+		(name) => {
+			expect(
+				caseOperationLinkIdentifierVerdict(name, new Set(), "free-here", true),
+			).toEqual({ ok: true });
+		},
+	);
+
 	it("offers a free name among the form's operations or the change's links", () => {
 		expect(
 			caseOperationIdVerdict("instance", new Set(["q_instance"])),

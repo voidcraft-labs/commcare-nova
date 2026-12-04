@@ -1301,18 +1301,28 @@ function validateLinks(
 				),
 			);
 		}
-		const linkNameProblem = invalidLinkFormat
+		let linkNameProblem = invalidLinkFormat
 			? undefined
-			: caseOperationLinkNameProblem(link.identifier, (action) => {
-					const { placements } = placementsOfForm();
-					if (placements.get(operation.uuid)?.placement.kind !== "save-to-case")
-						return false;
-					return saveToCaseActions(
-						operation,
-						ctx.form.type,
-						placements.get("own-close")?.sharesWith === operation.uuid,
-					)[action];
-				});
+			: caseOperationLinkNameProblem(link.identifier);
+		if (linkNameProblem !== undefined) {
+			const { placements } = placementsOfForm();
+			const placement = placements.get(operation.uuid)?.placement;
+			if (placement?.kind === "basic" || placement?.kind === "advanced") {
+				// HQ's build writes this element. Vellum opens the form source,
+				// where the generated Case Management block is absent.
+				linkNameProblem = undefined;
+			} else if (placement?.kind === "save-to-case") {
+				const actions = saveToCaseActions(
+					operation,
+					ctx.form.type,
+					placements.get("own-close")?.sharesWith === operation.uuid,
+				);
+				linkNameProblem = caseOperationLinkNameProblem(
+					link.identifier,
+					(action) => actions[action],
+				);
+			}
+		}
 		if (linkNameProblem !== undefined) {
 			// The free name avoids every link identifier of the operation.
 			const suggestedId = freeCaseOperationName(link.identifier, allLinkIds);
