@@ -839,6 +839,7 @@ function targetsWorkerRecord(target: ProposedTarget): boolean {
 interface ProposedRow {
 	readonly property: string;
 	readonly nativeScalar?: CaseOperationWrite["nativeScalar"];
+	readonly requiresPresentAnswer?: true;
 	readonly value:
 		| {
 				readonly kind: "text";
@@ -2080,8 +2081,12 @@ function readBlock(
 					selectionCaseType: selection.caseType,
 				};
 		}
-		// The worker's record is read only where an update of `commcare-user` names it.
-		if (targetsWorkerRecord(target) !== (caseType === "commcare-user"))
+		// A stored selection supplies the record regardless of Vellum's
+		// case type label. Direct worker-property XPath still identifies
+		// the dedicated worker update by its own case type.
+		const worker = targetsWorkerRecord(target);
+		const typedWorkerSelection = worker && target.kind === "expression";
+		if (!typedWorkerSelection && worker !== (caseType === "commcare-user"))
 			return { ok: false };
 		// One top-level repeat can update the same worker's record in row order.
 		if (
@@ -2405,11 +2410,6 @@ function readBlock(
 					],
 				});
 			}
-			const condition = rowCondition(
-				bind.attribs.relevant,
-				value.text,
-				presenceApplies && value.value === undefined,
-			);
 			const valueNode = parse(value.text);
 			const earlierId = earlierCaseIdFromContext(
 				valueNode,
@@ -2427,6 +2427,16 @@ function readBlock(
 						);
 			const readsField =
 				valuePath === undefined ? undefined : fieldAt(xform, valuePath);
+			const hasEntryTarget =
+				target.kind === "expression" && target.selectionCaseType !== undefined;
+			const condition = rowCondition(
+				bind.attribs.relevant,
+				value.text,
+				value.value === undefined &&
+					(presenceApplies || (hasEntryTarget && readsField !== undefined)),
+			);
+			const requiresPresentAnswer =
+				hasEntryTarget && condition !== bind.attribs.relevant;
 			const rawDay =
 				!fixedText &&
 				readsField?.kind === "datetime" &&
@@ -2484,6 +2494,7 @@ function readBlock(
 			}
 			writes.push({
 				property,
+				...(requiresPresentAnswer && { requiresPresentAnswer: true as const }),
 				value: value.value ??
 					directDay ?? {
 						kind: "text",
@@ -5034,6 +5045,9 @@ function operationOf(
 		if (value === undefined) return undefined;
 		writes.push({
 			property: write.property,
+			...(write.requiresPresentAnswer && {
+				requiresPresentAnswer: true as const,
+			}),
 			...(write.nativeScalar !== undefined && {
 				nativeScalar: write.nativeScalar,
 			}),

@@ -19,6 +19,8 @@ import {
 	type BlueprintDoc,
 	type CaseListConfig,
 	columnSort,
+	dateColumn,
+	NAMED_TILE_SLOTS,
 	plainColumn,
 	proseText,
 } from "@/lib/domain";
@@ -37,6 +39,7 @@ import type { CaseRowWithCalculated } from "../caseDataBindingTypes";
 import {
 	previewCaseListOrderPlan,
 	previewCaseStoreOrder,
+	previewWorkerCaseListOrderPlan,
 } from "../caseListOrder";
 
 const APP_ID = "app-case-list-sort-pick";
@@ -354,6 +357,116 @@ describe("a pick in the list's Sort by orders the rows in the case store", () =>
 			"m-3",
 		]);
 	});
+});
+
+it("uses the displayed date when a named tile slot lost its native sort node", async () => {
+	const first = dateColumn(
+		testUuid("tile-visit-first"),
+		"visited",
+		"Visit date",
+		"%d/%m/%y",
+	);
+	const second = dateColumn(
+		testUuid("tile-visit-second"),
+		"visited",
+		"Visit day text",
+		"%d/%m/%y",
+	);
+	const extra = dateColumn(
+		testUuid("tile-visit-extra"),
+		"next_visit",
+		"Next visit",
+		"%d/%m/%y",
+	);
+	const placed = NAMED_TILE_SLOTS.map((slot) =>
+		slot === "topLeftText"
+			? first
+			: slot === "topRightText"
+				? second
+				: plainColumn(testUuid(`tile-visit-${slot}`), "case_name", slot),
+	);
+	const config = {
+		searchInputs: [],
+		columns: [...placed, extra],
+		listColumnOrder: [...placed, extra].map(({ uuid }) => uuid),
+		detailColumnOrder: [...placed, extra].map(({ uuid }) => uuid),
+		tile: {
+			namedSlots: Object.fromEntries(
+				NAMED_TILE_SLOTS.map((slot, index) => [slot, placed[index].uuid]),
+			) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+		},
+	} satisfies CaseListConfig;
+	const doc = buildDoc({
+		appId: APP_ID,
+		appName: "Visit dates",
+		modules: [
+			{
+				name: "Members",
+				caseType: CASE_TYPE,
+				caseListMenuItem: {},
+				caseListConfig: config,
+			},
+		],
+		caseTypes: [
+			{
+				name: CASE_TYPE,
+				properties: ["visited", "next_visit"].map((name) => ({
+					name,
+					data_type: "date",
+					label: proseText(name),
+				})),
+			},
+		],
+	});
+	const store = await seededStore(doc, {});
+	for (const [case_id, visited, next_visit] of [
+		["jan", "2026-01-31", "2026-02-03"],
+		["feb", "2026-02-01", "2026-02-02"],
+	]) {
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id,
+				case_type: CASE_TYPE,
+				case_name: case_id,
+				properties: { visited, next_visit },
+			},
+		});
+	}
+	const module = doc.modules[doc.moduleOrder[0]];
+	const plan = previewWorkerCaseListOrderPlan(module, doc, config);
+	const pick = (column: string): CaseListSortChoice => ({
+		picks: [{ column, reversed: false }],
+		thenListOrder: false,
+	});
+	expect(plan.workerSortFields).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				id: `tile:topLeftText:${first.uuid}`,
+				hasSort: true,
+			}),
+			expect.objectContaining({
+				id: `tile:topRightText:${second.uuid}`,
+				hasSort: false,
+			}),
+			expect.objectContaining({
+				id: extra.uuid,
+				hasSort: true,
+				hasHeading: true,
+				rank: undefined,
+			}),
+		]),
+	);
+	expect(
+		await listed(store, doc, config, pick(`tile:topLeftText:${first.uuid}`)),
+	).toEqual(["jan", "feb"]);
+	expect(
+		await listed(store, doc, config, pick(`tile:topRightText:${second.uuid}`)),
+	).toEqual(["feb", "jan"]);
+	expect(await listed(store, doc, config, pick(extra.uuid))).toEqual([
+		"feb",
+		"jan",
+	]);
 });
 
 describe("a pick and the filter's closeness on Web Apps with fuzzy search", () => {
