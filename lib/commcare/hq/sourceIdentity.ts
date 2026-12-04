@@ -399,7 +399,10 @@ function plainAttribute(element: Element, name: string): string | null {
 
 /** `path` resolved against `context`, as `xform.py::XForm.resolve_path` resolves it. */
 function resolvePath(path: string, context: string): string {
-	return path.startsWith("/") ? path : `${context}/${path}`;
+	if (path === ".") return context;
+	return path.startsWith("/")
+		? path
+		: `${context}/${path.startsWith("./") ? path.slice(2) : path}`;
 }
 
 type FormRecord = Omit<FormIdentity, "xmlns" | "uniqueId" | "docType">;

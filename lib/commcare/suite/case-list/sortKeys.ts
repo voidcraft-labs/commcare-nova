@@ -113,6 +113,7 @@ export type ResolvedSortDirective = SortRuleAttributes &
 export interface PlannedSortNodes {
 	readonly byUuid: ReadonlyMap<Uuid, ResolvedSortDirective>;
 	readonly carriers: readonly {
+		readonly column: Uuid;
 		readonly property: string;
 		readonly field: string;
 		readonly via?: ColumnVia;
@@ -179,6 +180,10 @@ export function keyDirective(
 	condition?: (uuid: Uuid, entry: CaseMappingRow, field: WireExpr) => WireExpr,
 ): ResolvedSortDirective {
 	switch (key.kind) {
+		case "date-display":
+			throw new Error(
+				"A display-text fallback has no explicit CommCare sort node.",
+			);
 		case "independent-calculation":
 			throw new Error(
 				"An independent default order calculation has its own hidden field.",
@@ -273,6 +278,7 @@ export function planSortNodes(
 		);
 	}
 	const carriers = plan.carriers.map((carrier) => ({
+		column: carrier.column,
 		property: carrier.property,
 		field: carrier.field,
 		...(carrier.via !== undefined && { via: carrier.via }),

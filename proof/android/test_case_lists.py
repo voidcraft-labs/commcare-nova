@@ -1393,8 +1393,14 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
         later_review()
 
 
-@pytest.mark.parametrize("source_shape", ["distinct-source-keys", "same-source-key", "two-keys-on-one-column"])
-@pytest.mark.parametrize("first_rank", [2, 9], ids=["single-digit-ranks", "digit-boundary"])
+@pytest.mark.parametrize("source_shape,first_rank", [
+    *(pytest.param(shape, rank, id=f"{shape}-{rank}")
+      for shape in ("distinct-source-keys", "same-source-key", "two-keys-on-one-column",
+                    "typed-positional", "sort-only-alias")
+      for rank in (2, 9)),
+    pytest.param("single-positional", 2, id="single-positional"),
+    pytest.param("reorder-two-positional", 9, id="reorder-two-positional"),
+])
 def test_named_tile_uses_one_sort_for_two_fields_that_display_the_same_xpath(
     hq, editor_driver, source_shape, first_rank,
 ):
@@ -1425,30 +1431,54 @@ def test_named_tile_uses_one_sort_for_two_fields_that_display_the_same_xpath(
         columns = [column.to_json() for column in held.case_details.short.columns]
         same_source_key = source_shape != "distinct-source-keys"
         single_column = source_shape == "two-keys-on-one-column"
-        simple_field = "collision_rank" if same_source_key else "external-id"
-        expression = "collision_rank" if same_source_key else "external_id"
+        alias_carrier = source_shape == "sort-only-alias"
+        typed = source_shape == "typed-positional"
+        reorder = source_shape == "reorder-two-positional"
+        simple_field = ("name" if typed else "external_id" if alias_carrier else
+                        "collision_rank" if same_source_key else "external-id")
+        expression = ("case_name" if typed else
+                      "collision_rank" if same_source_key else "external_id")
         if not single_column:
             columns[1].update(field=simple_field, header={"en": "Rank column"})
-        columns[3].update(field=expression, format="markdown", useXpathExpression=True,
-                          header={"en": "Rank calculation"})
+        if reorder:
+            columns[1].update(field=expression, format="markdown", useXpathExpression=True)
+        if not alias_carrier:
+            columns[3].update(field=expression, format="markdown", useXpathExpression=True,
+                              header={"en": "Rank calculation"})
         ops.set_json(author, app_id, "/modules/0/case_details/short/columns", columns)
-        ascending = {"field": simple_field, "type": "plain", "direction": "ascending",
+        ascending = {"field": "_cc_calculated_1" if reorder else simple_field, "type": "plain", "direction": "ascending",
                      "blanks": "last", "display": {"en": ""}, "doc_type": "SortElement"}
-        descending = {**ascending, "field": "_cc_calculated_3", "direction": "descending"}
-        ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", [ascending] * first_rank + [descending])
+        descending = {
+            **ascending, "field": "external-id" if alias_carrier else "_cc_calculated_3",
+            "direction": "descending", "type": "int" if typed else "plain",
+            **({"display": {"en": "Hidden ID sort"}} if alias_carrier else {}),
+        }
+        sort_rows = [descending] if source_shape == "single-positional" else [ascending] * first_rank + [descending]
+        ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", sort_rows)
         stamp = "2025-12-01T08:00:00.000Z"
         database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
             casedata.CaseRecord(case_id, "patient", name, casedata.USER_ID, stamp, stamp, rank,
                                 (("dob", "2010-01-01"), ("collision_rank", rank)))
-            for case_id, name, rank in (("case-ash", "Ash", "a"), ("case-birch", "Birch", "b"))
+            for case_id, name, rank in (("case-ash", "2" if typed else "Ash", "a"),
+                                        ("case-birch", "12" if typed else "Birch", "b"))
         ))
-        ascending_wins = not same_source_key and first_rank == 2
-        wanted = ["case-ash", "case-birch"] if ascending_wins else ["case-birch", "case-ash"]
+        def swap_priorities(doc):
+            menu = doc["moduleOrder"][0]
+            configured = doc["modules"][menu]["caseListConfig"]["columns"]
+            return [{
+                "kind": "updateColumn", "moduleUuid": menu, "uuid": column["uuid"],
+                "sortPatch": {**column["sort"], "priority": 1 - column["sort"]["priority"]},
+            } for column in configured if "sort" in column]
+
         for phase in ("source", "published"):
+            edited_order = reorder and phase == "published"
+            ascending_wins = ((not same_source_key or alias_carrier) and first_rank == 2) or edited_order
+            wanted = ["case-ash", "case-birch"] if ascending_wins else ["case-birch", "case-ash"]
             if phase == "published":
                 later_review = republish_linked_form(
                     author, BASE, app_id, 0, 1, "/data/visit_note", f"named-tile-colliding-property-sort-{source_shape}-{first_rank}",
                     capture_source=lambda source: write_evidence(f"named-tile-colliding-sort-source-{source_shape}-{first_rank}", source),
+                    extra_mutations=swap_priorities if reorder else None,
                 )
             saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, held.unique_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
@@ -1457,10 +1487,14 @@ def test_named_tile_uses_one_sort_for_two_fields_that_display_the_same_xpath(
                 with ZipFile(BytesIO(archive)) as files:
                     suite = etree.fromstring(files.read("suite.xml"))
                 sorts = suite.xpath("./detail[@id='m0_case_short']/field/sort")
-                expected = (str(first_rank), "ascending") if ascending_wins else (str(first_rank + 1), "descending")
+                expected = (str(2 if edited_order else first_rank), "ascending") if ascending_wins else (
+                    str(len(sort_rows)), "descending",
+                )
                 assert [(node.get("order"), node.get("direction")) for node in sorts] == [expected], [
                     etree.tostring(node, encoding="unicode") for node in sorts
                 ]
+                if typed:
+                    assert sorts[0].get("type") == "int"
                 result = _list(served, archive, phase, "m0-f1", [])
                 assert result["order"] == wanted
                 choices = result[f"{LIST}.getSortOptionsList"]
@@ -1471,5 +1505,164 @@ def test_named_tile_uses_one_sort_for_two_fields_that_display_the_same_xpath(
                     ], choices
                 else:
                     assert [choice for choice in choices if "Rank column" in choice] == [f"{arrow} Rank column"], choices
-                    assert [choice for choice in choices if "Rank calculation" in choice] == ["Rank calculation"], choices
+                    expected_calculation = [] if alias_carrier else ["Rank calculation"]
+                    assert [choice for choice in choices if "Rank calculation" in choice] == expected_calculation, choices
+        later_review()
+
+
+def test_named_tile_picks_one_order_for_images_with_the_same_case_conditions(
+    hq, editor_driver,
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer.hq import serve
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.case_lists import BASE
+    from proof.matrix.variants.menus_and_case_lists import all_named_tile_positions
+    from proof.observe import casedata
+
+    config = replace(BASE.configuration, flags=BASE.configuration.flags | {"CASE_LIST_TILE"})
+    with hq_check(config) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        all_named_tile_positions(author, app_id)
+        module = operations.held_app(unit, app_id).modules[0]
+        columns = [column.to_json() for column in module.case_details.short.columns]
+        for column_index, case_key, stem in ((0, "external-id", "left"), (2, "external_id", "right")):
+            rows = []
+            for value in ("a", "b"):
+                asset = f"jr://file/commcare/image/{stem}-{value}.png"
+                _pages.attach_media(author, app_id, asset)
+                rows.append({
+                    "doc_type": "MappingItem", "key": value,
+                    "value": {"en": asset}, "alt_text": {"en": f"{stem} {value}"},
+                })
+            columns[column_index].update(field=case_key, format="enum-image", enum=rows)
+        root = "/modules/0/case_details/short"
+        ops.set_json(author, app_id, root + "/columns", columns)
+        first = {"doc_type": "SortElement", "field": "external-id", "type": "plain",
+                 "direction": "ascending", "blanks": "last", "display": {"en": ""}}
+        second = {**first, "field": "external_id", "direction": "descending"}
+        ops.set_json(author, app_id, root + "/sort_elements", [first] * 9 + [second])
+        stamp = "2025-12-01T08:00:00.000Z"
+        database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
+            casedata.CaseRecord(case_id, "patient", name, casedata.USER_ID, stamp, stamp, token, (("dob", "2010-01-01"),))
+            for case_id, name, token in (("case-ash", "Ash", "a"), ("case-birch", "Birch", "b"))
+        ))
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    author, BASE, app_id, 0, 1, "/data/visit_note", "named-tile-image-order",
+                    capture_source=lambda source: write_evidence("named-tile-image-sort-source", source),
+                )
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, module.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            with serve(unit, None, app_id, database=database, label=phase) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as files:
+                    suite = etree.fromstring(files.read("suite.xml"))
+                fields = suite.xpath("./detail[@id='m0_case_short']/field")
+                image_xpath = [fields[index].find("template/text/xpath").get("function") for index in (0, 2)]
+                ordered = [(index, field.find("sort")) for index, field in enumerate(fields)
+                           if field.find("sort") is not None and field.find("sort").get("order") is not None]
+                assert image_xpath[0] == image_xpath[1], image_xpath
+                assert [(index, sort.get("order"), sort.get("direction")) for index, sort in ordered] == [
+                    (0, "10", "descending"),
+                ]
+                result = _list(served, archive, phase, "m0-f1", [])
+                assert result["order"] == ["case-birch", "case-ash"]
+                write_evidence(f"named-tile-image-sort-{phase}", {"xpath": image_xpath, "result": result})
+        later_review()
+
+
+def test_named_tile_sorts_by_displayed_dates_when_a_slot_has_no_sort_node(
+    hq, editor_driver,
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer.hq import serve
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.case_lists import BASE
+    from proof.matrix.variants.menus_and_case_lists import all_named_tile_positions
+    from proof.observe import casedata
+
+    config = replace(BASE.configuration, flags=BASE.configuration.flags | {"CASE_LIST_TILE"})
+    with hq_check(config) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        all_named_tile_positions(author, app_id)
+        module = operations.held_app(unit, app_id).modules[0]
+        columns = [column.to_json() for column in module.case_details.short.columns]
+        for index, label in ((3, "Visit date"), (5, "Visit day text")):
+            columns[index].update(field="date_opened", header={"en": label}, format="date", date_format="%d/%m/%y")
+        extra = {**columns[5], "field": "next_visit", "header": {"en": "Next visit"}}
+        extra.pop("case_tile_field", None)
+        columns.append(extra)
+        root = "/modules/0/case_details/short"
+        ops.set_json(author, app_id, root + "/columns", columns)
+        first = {"doc_type": "SortElement", "field": columns[1]["field"], "type": "plain",
+                 "direction": "ascending", "blanks": "last", "display": {"en": ""}}
+        ops.set_json(author, app_id, root + "/sort_elements", [first])
+        stamp = "2025-12-01T08:00:00.000Z"
+        database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
+            casedata.CaseRecord(case_id, "patient", name, casedata.USER_ID, opened, stamp, None,
+                                (("dob", "2010-01-01"), ("next_visit", following)))
+            for case_id, name, opened, following in (
+                ("case-jan", "Anaya", "2025-01-31T09:00:00.000Z", "2025-02-03"),
+                ("case-feb", "Amaya", "2025-02-01T09:00:00.000Z", "2025-02-02"),
+            )
+        ))
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    author, BASE, app_id, 0, 1, "/data/visit_note", "named-tile-date-slots",
+                    capture_source=lambda source: write_evidence("named-tile-date-slots-native-source", source),
+                )
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, module.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            with serve(unit, None, app_id, database=database, label=phase) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as files:
+                    suite = etree.fromstring(files.read("suite.xml"))
+                    app_strings = files.read("en/app_strings.txt").decode()
+                fields = suite.xpath("./detail[@id='m0_case_short']/field")
+                def field_for(heading):
+                    [locale] = [line.split("=", 1)[0] for line in app_strings.splitlines() if line.endswith("=" + heading)]
+                    return next(field for field in fields if field.xpath(f"header/text/locale[@id='{locale}']"))
+                slot = field_for("Visit date")
+                text = field_for("Visit day text")
+                appended = field_for("Next visit")
+                assert slot.find("sort") is not None and slot.find("sort").get("order") is None
+                assert text.find("sort") is None
+                assert appended.find("sort") is not None and appended.find("sort").get("order") is None
+                result = _list(served, archive, phase, "m0-f1", [])
+                write_evidence(f"named-tile-date-slots-{phase}", result)
+                by_label = {one["option"]: one["rows"] for one in result["sorted"]
+                            if one["option"] in ("Visit date", "Visit day text", "Next visit")}
+                assert by_label == {
+                    "Visit date": ["Anaya", "Amaya"],
+                    "Visit day text": ["Amaya", "Anaya"],
+                    "Next visit": ["Amaya", "Anaya"],
+                }
         later_review()

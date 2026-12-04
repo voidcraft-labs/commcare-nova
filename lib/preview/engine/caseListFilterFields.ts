@@ -31,6 +31,7 @@ import {
 	type CaseProperty,
 	type Column,
 	caseListSingleFieldOrder,
+	caseListSortPick,
 	type MediaAssetId,
 	type Uuid,
 } from "@/lib/domain";
@@ -268,6 +269,7 @@ function sortKeyText(
 		case "mapping-label":
 		case "overdue-marker":
 		case "interval-text":
+		case "date-display":
 			return projectColumnDisplay(column, row, context).text;
 		case "calculated":
 			return column.kind === "calculated"
@@ -374,8 +376,9 @@ function pickOrderTerms(
 				comparator: order.comparator,
 			},
 		];
+	const { column: source } = caseListSortPick(plan, column);
 	const carrier = plan.carriers.find(
-		(candidate) => candidate.column === column,
+		(candidate) => candidate.column === source,
 	);
 	if (carrier !== undefined)
 		return [
@@ -390,7 +393,7 @@ function pickOrderTerms(
 			},
 		];
 	const field = plan.fields.find(
-		(candidate) => candidate.column.uuid === column,
+		(candidate) => candidate.column.uuid === source,
 	);
 	return field === undefined
 		? []
