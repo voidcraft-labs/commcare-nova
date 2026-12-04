@@ -1683,7 +1683,8 @@ function readUpdate(
 						dayWrites?.externalId === true &&
 						(updateMode === "always" || updateMode === "edit"),
 					categoryOrState:
-						dayWrites?.categoryOrState === true && updateMode === "always",
+						dayWrites?.categoryOrState === true &&
+						(updateMode === "always" || updateMode === "edit"),
 					name: dayWrites?.name === true && updateMode === "always",
 					owner: dayWrites?.owner === true && updateMode === "always",
 				})

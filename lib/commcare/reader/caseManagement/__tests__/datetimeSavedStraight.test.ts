@@ -113,6 +113,78 @@ async function read(body: Record<string, unknown>) {
 	return readHqApp(await inputFor(body));
 }
 
+it.each([
+	"date('2025-04-06T01:30:00.000Z')",
+	"if(string-length(/data/note) > 0, date('2025-04-06T01:30:00.000Z'), now())",
+])(
+	"keeps a calculated Hidden Value's instant in %s and saves its day",
+	async (calculation) => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{
+							name: "seen_on",
+							label: proseText("Visit day"),
+							data_type: "date",
+						},
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "hidden",
+									id: "seen",
+									answerType: "datetime",
+									calculate: { kind: "now" },
+									caseWrite: { caseType: "patient", property: "seen_on" },
+								}),
+								f({ kind: "text", id: "note", label: "Visit note" }),
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc, {
+			xml: (xml) =>
+				xml.replace(
+					'calculate="now()"',
+					`calculate="${calculation.replaceAll(">", "&gt;")}"`,
+				),
+		});
+		expect(source(body)).not.toContain('calculate="now()"');
+		const result = await read(body);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.draft.doc.caseTypes?.[0]?.properties).toContainEqual(
+			expect.objectContaining({
+				name: "seen_on",
+				data_type: "date",
+			}),
+		);
+		expect(Object.values(result.draft.doc.fields)).toContainEqual(
+			expect.objectContaining({
+				id: "seen",
+				kind: "hidden",
+				answerType: "datetime",
+			}),
+		);
+		const again = exportedBody(result.draft.doc);
+		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
+		expect(source(again)).not.toContain("nova_datetime_seen");
+	},
+);
+
 describe("a date-and-time question saved straight to a case", () => {
 	it("is exported to a date property as the question itself, with no sibling", () => {
 		const body = exportedBody(visits("date"));
