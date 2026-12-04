@@ -4669,6 +4669,26 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/legacy-detail-type-key",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "legacy `Detail.type` key",
+		"surfaceKeys": ["schema:Detail.<undeclared>"],
+		"valueClass": "legacy-detail-type",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: older app documents carry the former screen identifier. HQ builds each screen from its position in the detail pair.",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/legacy-detail-custom-variables-key",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

@@ -10915,6 +10915,17 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/obsolete-detail-type-metadata",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/legacy-detail-type-key",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/type",
+			"value": "case_short"
+		},
+		"holds": []
+	},
+	{
 		"id": "hq-case-lists/icon-alt-text",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/enum-mappingitem-alt-text-non-blank",

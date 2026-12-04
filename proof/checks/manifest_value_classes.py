@@ -14999,14 +14999,14 @@ def data_parent_on_a_group_or_repeat(use, manifest):
 # The keys a class does not declare that the inventory's rows name, by class (``menus-and-case-lists/
 # module-display-separately``, ``module-referral-label-case-label`` (HQ's agriculture template app carries both on
 # every menu), ``display-style-on-an-advanced-or-shadow-module``,
-# ``legacy-detail-custom-variables-key``, ``detail-print-template``, ``ui-bookkeeping-keys-…``;
+# ``legacy-detail-type-key``, ``legacy-detail-custom-variables-key``, ``detail-print-template``, ``ui-bookkeeping-keys-…``;
 # ``forms-and-case-writes/no-vellum-removed-field-dynamic-key``, ``put-in-root-on-a-form-dynamic-key``,
 # ``update-multi-name-update-multi``); the rows' own items spell them, which a test holds the map to.
 ROW_UNDECLARED_KEYS = {
     "Module": frozenset({"display_separately", "referral_label", "case_label"}),
     "AdvancedModule": frozenset({"display_style"}),
     "ShadowModule": frozenset({"display_style"}),
-    "Detail": frozenset({"custom_variables", "print_template"}),
+    "Detail": frozenset({"type", "custom_variables", "print_template"}),
     "DetailColumn": frozenset(
         {
             "hasAutocomplete",

@@ -323,6 +323,7 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}detail-custom-variables-dict-non-empty`,
 		"schema:Detail.custom_variables_dict",
 	),
+	legacyType: drop(`${A}legacy-detail-type-key`, "schema:Detail.<undeclared>"),
 	legacyVariables: drop(
 		`${A}legacy-detail-custom-variables-key`,
 		"schema:Detail.<undeclared>",
@@ -2077,7 +2078,8 @@ function readDetailKeys(
 		}
 	}
 	for (const key of detail.undeclared()) {
-		if (key === "custom_variables") detail.drop(key, D.legacyVariables);
+		if (key === "type") detail.drop(key, D.legacyType);
+		else if (key === "custom_variables") detail.drop(key, D.legacyVariables);
 		else if (key === "print_template") detail.drop(key, D.printTemplate);
 		else {
 			// A stored key is no word a person knows from HQ's pages, so the finding names nothing.
@@ -2348,6 +2350,7 @@ export function readCaseDetails(
 		] as const) {
 			detail.drop("columns", D.surveyColumns);
 			detail.drop("display", D.display);
+			detail.drop("type", D.legacyType);
 			readDetailTexts(ctx, detail, appCodes(ctx), screen);
 		}
 		return;
