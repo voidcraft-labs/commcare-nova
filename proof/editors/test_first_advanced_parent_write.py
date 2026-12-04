@@ -360,7 +360,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
 
 
 @pytest.mark.parametrize("scenario", [
-    "custom-property", "retype-to-editor-label", "automatic-different-type",
+    "custom-property", "worker-label-on-household", "retype-to-editor-label", "automatic-different-type",
     "automatic-custom-property", "automatic-retype-to-editor-label", "manual-retype-to-third-type",
     "automatic-native-update-and-link", "automatic-retype-and-native-link", "manual-retype-and-native-link",
     "automatic-native-update-close-and-link", "automatic-native-irrelevant-update-and-link",
@@ -399,7 +399,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
     linked_type = "member" if manual_native_link else "household"
     datum = f"case_id_{tag}"
     case_id = f"instance('commcaresession')/session/data/{datum}"
-    case_type = "household" if automatic else "member"
+    case_type = "commcare-user" if scenario == "worker-label-on-household" else "household" if automatic else "member"
     destination = "district" if scenario in {"manual-retype-to-third-type", "manual-retype-and-native-link"} else case_type
     if close:
         block = _block("record_area", case_type, "<close/>", case_id)
@@ -567,4 +567,103 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 "submission": body.decode() if isinstance(body, bytes) else body,
                 "household": selected.case_json, "householdType": selected.type,
             })
+        later_review()
+
+
+def test_advanced_repeat_indexes_to_an_open_id_before_its_root_create(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from corehq.apps.app_manager.models import (
+        AdvancedOpenCaseAction, CaseIndex, ConditionalCaseUpdate, FormActionCondition,
+    )
+
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.matrix.bases import _pages
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    def with_members(name):
+        form = XFormBuilder(name)
+        form.new_question("visited_on", "Visited on", "date")
+        form.new_question("age_seen", "Age on record", "int")
+        form.new_question("notes", "Notes", "string")
+        group = form.new_group("members", "New members", data_type="repeatGroup")
+        group.new_question("member_name", "New member name", "string")
+        return form.tostring(xml_declaration=True).decode()
+
+    with hq_check(BASE.configuration) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        ops.upload_form_source(author, app_id, 1, 0, with_members, "one member name per row")
+        reopened = ops.builder_save(author, app_id, 1, 0)
+        assert not reopened.question_errors(), reopened.question_errors()
+
+        def open_household_and_members(app):
+            form = app.get_module(1).get_form(0)
+            form.actions.open_cases = [
+                AdvancedOpenCaseAction(
+                    case_tag="open_new_household", case_type="household",
+                    open_condition=FormActionCondition(type="always"),
+                    name_update=ConditionalCaseUpdate(question_path="/data/notes"),
+                ),
+                AdvancedOpenCaseAction(
+                    case_tag="open_new_member", case_type="member",
+                    repeat_context="/data/members",
+                    open_condition=FormActionCondition(type="always"),
+                    name_update=ConditionalCaseUpdate(question_path="/data/members/member_name"),
+                    case_indices=[CaseIndex(tag="open_new_household", reference_id="parent", relationship="child")],
+                ),
+            ]
+
+        _pages.change_app_model(author, app_id, "Open one household and its repeated members", open_household_and_members)
+        visit = operations.held_app(unit, app_id).get_module(1).get_form(0)
+        visit.validate_form()
+        saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, visit.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for record in _seed():
+            restore.append(etree.fromstring(record.encode()))
+        seeded = operations.process_case_blocks(unit, _submission(*_seed()))
+        assert seeded.refusal is None
+
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    author, BASE, app_id, 1, 0, "/data/notes", "advanced-repeated-members-before-household",
+                    capture_source=lambda saved: write_evidence("advanced-repeated-members-before-household-source", saved),
+                )
+            ops.builder_save(author, app_id, 1, 0)
+            build = compare.build(unit, app_id, unit.record)
+            assert not build.errors, build.errors
+            with admitted(core_runner, arrange(build.files, tmp_path / phase)) as opened:
+                assert opened["admitted"], opened["problems"]
+                answers = load_answer_table()
+                answers["repeats"]["add"] = 2
+                answers["novaKinds"]["new-household-name"] = ["Maple household"]
+                answers["novaKinds"]["new-member-name"] = ["Maple member"]
+                walked = core_runner.session(
+                    opened["app"], restore=etree.tostring(restore), answer_table=answers,
+                    question_kinds={"/data/notes": "new-household-name", "/data/members/member_name": "new-member-name"},
+                )
+            matching = [run for run in walked["runs"] if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
+            write_evidence(f"advanced-repeated-members-before-household-walk-{phase}", {"walk": matching})
+            [run] = [run for run in matching if run["end"] == "submitted"]
+            body, _ = unmarked_submission(run)
+            submitted = etree.fromstring(body if isinstance(body, bytes) else body.encode())
+            blocks = [block for block in submitted.iter(f"{CASE}case") if block.find(f"{CASE}create") is not None]
+            assert [block.findtext(f"{CASE}create/{CASE}case_type") for block in blocks] == [
+                "member", "member", "household",
+            ]
+            household_id = blocks[-1].get("case_id")
+            member_ids = [block.get("case_id") for block in blocks[:2]]
+            assert household_id and all(member_ids) and len(set([household_id, *member_ids])) == 3
+            assert [block.findtext(f"{CASE}index/{CASE}parent") for block in blocks[:2]] == [household_id] * 2
+            applied = operations.process_case_blocks(unit, body, cases=[item.case for item in seeded.touched.values()])
+            assert applied.refusal is None
+            assert applied.touched[household_id].case.name == "Maple household"
+            for member_id in member_ids:
+                member = applied.touched[member_id].case
+                assert member.name == "Maple member"
+                [link] = member.indices
+                assert (link.identifier, link.referenced_type, link.referenced_id) == ("parent", "household", household_id)
         later_review()
