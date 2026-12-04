@@ -91,6 +91,7 @@ export const ADVANCED_CONFIG_KEYS = [
 export const INTERNAL_SLOT_NAMES = [
 	"searchActionEnabled",
 	"projectSearch",
+	"resultRecordTypes",
 ] as const;
 
 export type DisplaySlotName = (typeof DISPLAY_SLOT_NAMES)[number];
@@ -165,6 +166,16 @@ export function pickSearchActionIntent(config: CaseSearchConfig | undefined): {
 	return isOwnerOnlyCaseSearchConfig(config)
 		? { searchActionEnabled: false }
 		: {};
+}
+
+/** Preserve project and imported result settings across display and advanced edits. */
+export function pickSearchDestinationSettings(
+	config: CaseSearchConfig | undefined,
+): Partial<
+	Pick<OrdinaryCaseSearchConfig, "projectSearch" | "resultRecordTypes">
+> {
+	if (config === undefined || isOwnerOnlyCaseSearchConfig(config)) return {};
+	return pickClusterSlots(config, ["projectSearch", "resultRecordTypes"]);
 }
 
 /**

@@ -2117,7 +2117,8 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 )
             if create_id == "fixed":
                 write_evidence(f"{witness}-{stage}-run", run)
-                assert run["end"] == "submitted", run
+                assert run["end"] == "submission-refused", run
+                assert form_step(run)["processing"]["message"] == f"Case {selected} cannot index itself"
                 payload, _ = unmarked_submission(run)
                 before = operations.process_case_blocks(state, _submission(initial))
                 received = operations.process_case_blocks(state, payload, cases=[before.touched[selected].case])
@@ -2130,7 +2131,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 })
                 return
             assert run["end"] == "submitted", run
-            payload, _ = unmarked_submission(run)
+            payload, tokens = unmarked_submission(run)
             before = operations.process_case_blocks(state, _submission(initial))
             assert before.refusal is None
             after = operations.process_case_blocks(state, payload, cases=[before.touched[selected].case])
@@ -2149,8 +2150,9 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 [created_id] = [case_id for case_id in after.touched if case_id != selected]
                 [edge] = after.touched[created_id].case.indices
                 assert (edge.referenced_id, edge.referenced_type) == (selected, "case")
+                device_id = next((token for token, value in tokens.items() if value == created_id), created_id)
                 [device_link] = etree.fromstring(form_step(run)["caseDb"].encode()).xpath(
-                    "case[@case_id=$case_id]/index/selected", case_id=created_id,
+                    "case[@case_id=$case_id]/index/selected", case_id=device_id,
                 )
                 assert (device_link.text, device_link.get("case_type")) == (selected, "case")
             write_evidence(f"{witness}-{stage}", {"caseId": selected, "type": expected_type, "properties": observed})

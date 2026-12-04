@@ -27,7 +27,6 @@ import AdmZip from "adm-zip";
 import * as fc from "fast-check";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { f } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
@@ -237,12 +236,12 @@ it("keeps a root retype condition on a repeated change when a different repeat r
 		[notes, "notes"],
 		[other, "other"],
 	] as const) {
-		doc.fields[uuid] = f({
+		doc.fields[uuid] = {
 			uuid,
 			id,
 			kind: "repeat",
 			repeat_mode: "user_controlled",
-		});
+		};
 		doc.fieldOrder[formUuid].push(uuid);
 		doc.fieldOrder[uuid] = [];
 	}

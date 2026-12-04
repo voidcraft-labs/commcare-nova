@@ -204,9 +204,10 @@ export function completedSearchRequest(
 			})),
 		}),
 		additionalRequestTypes: [...additionalRequestTypes],
-		...(search?.resultRecordTypes === "primary-only" && {
-			offersPrimaryTypeOnly: true as const,
-		}),
+		...(!search?.projectSearch &&
+			search?.resultRecordTypes === "primary-only" && {
+				offersPrimaryTypeOnly: true as const,
+			}),
 		// HQ unwraps exactly one value. Two values remain a truthy list,
 		// including two empty strings.
 		includeRelatedHierarchy:

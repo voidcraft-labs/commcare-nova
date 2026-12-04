@@ -560,7 +560,10 @@ export function projectSpaceCompatibilityProbePlan(
 					`“${module.name}” keeps record types that its CommCare HQ Settings page would otherwise drop on save.`,
 				);
 			}
-			if (config?.resultRecordTypes === "primary-only") {
+			if (
+				!config?.projectSearch &&
+				config?.resultRecordTypes === "primary-only"
+			) {
 				mixedTypesNeedOriginalSettings = true;
 				addReason(
 					"mixed-record-case-lists",
