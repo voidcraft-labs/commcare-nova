@@ -113,6 +113,12 @@ passes direct HTTP addresses to the browser. An HTTPS address needs an entry
 in the release’s media map to show in Web Apps. Choose **Use shared icon** to
 return to the ordinary image for that language.
 
+A case list image can use a different file for each language. Select the
+language in the Builder, then open the image field in the case list and
+choose a file next to the saved value. The same value can show a different
+image when a worker switches languages. **Use shared image** clears that
+language's choice and returns to the app's fallback.
+
 ## Choose the languages a team installs
 
 In **App setup → Languages → Installation profiles**, give your team’s profile a name. It starts with the app’s current languages. Choose the languages the team needs and use **Move up** to put the language workers should see first at the top. Languages you add to the app later stay outside this profile until you choose them.
@@ -249,8 +255,7 @@ phrases to translate:
   rather than app text;
 - CommCare Connect stores learn and delivery names and descriptions in a
   single language;
-- images, audio, video, and other files are currently the same in every
-  language;
+- images, audio, video, and other files are managed in their own editors;
 - the search button reads “Search All Cases” in every language, which is
   CommCare HQ's own text and no phrase to translate; and
 - messages sent by automations follow the recipient's language settings rather

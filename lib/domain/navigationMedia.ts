@@ -36,9 +36,10 @@ export function isRetainedNavigationAudioAddress(address: string): boolean {
 
 export function isNavigationIconAddress(address: string): boolean {
 	return (
-		/^https?:\/\//.test(address) &&
+		/^https?:\/\//i.test(address) &&
 		!address.includes("\u0000") &&
-		!/\s/.test(address) &&
+		!address.includes("\r") &&
+		!address.includes("\n") &&
 		URL.canParse(address)
 	);
 }
@@ -57,6 +58,10 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 	return z.strictObject({
 		iconOverride: icon.optional(),
 		iconAddressOverride: z.string().refine(isNavigationIconAddress).optional(),
+		ordinaryIconAddress: z
+			.string()
+			.refine(isUnmappedNavigationRecording)
+			.optional(),
 		iconPackagedByLogo: z.literal(true).optional(),
 		audioLabelOverride: mediaAssetIdSchema.optional(),
 		ordinaryAudioAddress: z
@@ -114,6 +119,7 @@ export interface NavigationMedia<T extends IconRef = IconRef> {
 			audioLabel?: MediaAssetId | "blank" | null;
 			iconOverride?: T;
 			iconAddressOverride?: string;
+			ordinaryIconAddress?: string;
 			iconPackagedByLogo?: true;
 			audioLabelOverride?: MediaAssetId;
 			audioAddressOverride?: string;
@@ -125,6 +131,7 @@ export interface NavigationMedia<T extends IconRef = IconRef> {
 		{
 			icon?: T | "blank" | null;
 			audioLabel?: MediaAssetId | "blank" | null;
+			ordinaryIconAddress?: string;
 			ordinaryAudioAddress?: string;
 		}
 	>;
@@ -181,6 +188,13 @@ export function navigationAudioAddress(
 }
 
 /** An ordinary HQ recording whose file was unavailable during adoption. */
+export function ordinaryNavigationIconAddress(
+	carrier: NavigationMedia,
+	language: string,
+): string | undefined {
+	return ownRecordValue(carrier.mediaByLanguage, language)?.ordinaryIconAddress;
+}
+
 export function ordinaryNavigationAudioAddress(
 	carrier: NavigationMedia,
 	language: string,
@@ -217,7 +231,7 @@ export function navigationFilesInLanguage<T extends IconRef>(
 		const ordinaryAddress = (tag: string) =>
 			key === "audioLabel"
 				? ordinaryNavigationAudioAddress(carrier, fileLanguage(tag))
-				: undefined;
+				: ordinaryNavigationIconAddress(carrier, fileLanguage(tag));
 		const pick = (tag: string) => {
 			const override = navigationMediaOverride(carrier, key, tag);
 			const address =
@@ -253,7 +267,9 @@ export function navigationFilesInLanguage<T extends IconRef>(
 			)) {
 				const raw = slots[key];
 				const address =
-					key === "audioLabel" ? slots.ordinaryAudioAddress : undefined;
+					key === "audioLabel"
+						? slots.ordinaryAudioAddress
+						: slots.ordinaryIconAddress;
 				if (raw != null || address !== undefined)
 					choices.set(code, { file: raw, address });
 			}
@@ -263,7 +279,7 @@ export function navigationFilesInLanguage<T extends IconRef>(
 			const address =
 				key === "audioLabel"
 					? ordinaryNavigationAudioAddress(carrier, tag)
-					: undefined;
+					: ordinaryNavigationIconAddress(carrier, tag);
 			if (raw != null || address !== undefined)
 				choices.set(code, { file: raw, address });
 			else choices.delete(code);
@@ -360,6 +376,7 @@ export function editNavigationInLanguage<T extends IconRef>(
 		if (role === "icon") {
 			delete translated.iconPackagedByLogo;
 			delete translated.iconAddressOverride;
+			delete translated.ordinaryIconAddress;
 		} else {
 			delete translated.audioAddressOverride;
 			delete translated.ordinaryAudioAddress;
@@ -400,6 +417,11 @@ export function navigationMediaProblem(
 	doc?: BlueprintDoc,
 ): NavigationMediaProblem | undefined {
 	if (!carrier) return;
+	const ordinaryIconHeld =
+		carrier.icon !== undefined ||
+		Object.values(carrier.mediaByLanguage ?? {}).some(
+			(slots) => slots.ordinaryIconAddress !== undefined,
+		);
 	const ordinaryAudioHeld =
 		carrier.audioLabel !== undefined ||
 		Object.values(carrier.mediaByLanguage ?? {}).some(
@@ -419,7 +441,7 @@ export function navigationMediaProblem(
 		if (slots.iconAddressOverride !== undefined) {
 			if (slots.iconOverride !== undefined)
 				return { kind: "override-needs-package", role: "icon" };
-			if (!carrier.icon) return { kind: "needs-shared", role: "icon" };
+			if (!ordinaryIconHeld) return { kind: "needs-shared", role: "icon" };
 		}
 		if (slots.iconPackagedByLogo && !slots.iconOverride)
 			return { kind: "override-needs-package", role: "icon" };
@@ -478,13 +500,16 @@ function ordinaryNavigationAsset(
 	const used = (carrier: NavigationMedia | undefined) =>
 		carrier !== undefined &&
 		((storedNavigationFile(carrier, role, language) === asset &&
-			(role !== "audioLabel" ||
-				ordinaryNavigationAudioAddress(carrier, language) === undefined)) ||
+			(role === "audioLabel"
+				? ordinaryNavigationAudioAddress(carrier, language) === undefined
+				: ordinaryNavigationIconAddress(carrier, language) === undefined)) ||
 			(includeFormer &&
 				Object.values(carrier.mediaByFormerCode ?? {}).some(
 					(slots) =>
 						slots[role] === asset &&
-						(role !== "audioLabel" || slots.ordinaryAudioAddress === undefined),
+						(role === "audioLabel"
+							? slots.ordinaryAudioAddress === undefined
+							: slots.ordinaryIconAddress === undefined),
 				)));
 	if (
 		doc.moduleOrder.some((uuid) => {

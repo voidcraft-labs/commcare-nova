@@ -177,9 +177,12 @@ import {
 	alwaysOfferedRegistrationOf,
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
+	caseImageMapFile,
 	caseListActionHosts,
+	defaultCaseImageMapFile,
 	effectiveCaseSearchConfig,
 	effectivePostSubmit,
+	type ImageMapEntry,
 	makeTranslationUnitId,
 	menuContributionLayout,
 	moduleHasCaseListMenuItem,
@@ -573,6 +576,7 @@ function compileArchive(
 		"app.display.name": makeTranslationUnitId("app", "name"),
 	};
 	const columnWordings: Record<string, TranslationUnitId> = {};
+	const imageMappingLocales = new Map<string, ImageMapEntry>();
 	const menuMediaLocales = new Map<
 		string,
 		{ carrier: NavigationMedia; role: "icon" | "audioLabel" }
@@ -582,7 +586,12 @@ function compileArchive(
 		carrier: NavigationMedia | undefined,
 	) {
 		if (!carrier?.mediaByLanguage && !carrier?.mediaByFormerCode) return;
-		if (carrier.icon)
+		if (
+			carrier.icon ||
+			Object.values(carrier.mediaByLanguage ?? {}).some(
+				(slots) => slots.ordinaryIconAddress !== undefined,
+			)
+		)
 			menuMediaLocales.set(`${base}.icon`, { carrier, role: "icon" });
 		if (
 			carrier.audioLabel ||
@@ -885,6 +894,7 @@ function compileArchive(
 					? buildShortDetail({
 							module: mod,
 							moduleIndex: mIdx,
+							imageMappingLocales,
 							doc,
 							target: "search",
 							emptyCaseListText,
@@ -899,6 +909,7 @@ function compileArchive(
 					? buildLongDetail({
 							module: mod,
 							moduleIndex: mIdx,
+							imageMappingLocales,
 							doc,
 							target: "search",
 							...(assets && { assets }),
@@ -961,6 +972,7 @@ function compileArchive(
 			const shortEmission = buildShortDetail({
 				module: mod,
 				moduleIndex: mIdx,
+				imageMappingLocales,
 				doc,
 				...(caseSource !== undefined && { caseSource }),
 				...(assets && { assets }),
@@ -985,6 +997,7 @@ function compileArchive(
 			const longEmission = buildLongDetail({
 				module: mod,
 				moduleIndex: mIdx,
+				imageMappingLocales,
 				doc,
 				...(caseSource !== undefined && { caseSource }),
 				...(assets && { assets }),
@@ -1674,17 +1687,25 @@ function compileArchive(
 	// app-string table below is held to it.
 	const oracleSuite = readSuiteForOracle(suiteXml);
 	const retainedUnavailableAudio = new Map<string, ReadonlySet<string>>();
+	const retainedUnavailableImages = new Map<string, ReadonlySet<string>>();
 	for (const [locale, { carrier, role }] of menuMediaLocales) {
-		if (role !== "audioLabel") continue;
 		const addresses = new Set(
 			[
 				...Object.values(carrier.mediaByLanguage ?? {}),
 				...Object.values(carrier.mediaByFormerCode ?? {}),
-			].flatMap(({ ordinaryAudioAddress }) =>
-				ordinaryAudioAddress === undefined ? [] : [ordinaryAudioAddress],
-			),
+			].flatMap((slots) => {
+				const address =
+					role === "audioLabel"
+						? slots.ordinaryAudioAddress
+						: slots.ordinaryIconAddress;
+				return address === undefined ? [] : [address];
+			}),
 		);
-		if (addresses.size > 0) retainedUnavailableAudio.set(locale, addresses);
+		if (addresses.size > 0)
+			(role === "audioLabel"
+				? retainedUnavailableAudio
+				: retainedUnavailableImages
+			).set(locale, addresses);
 	}
 	const suiteErrors = [
 		...validateSuiteStructure(
@@ -1699,6 +1720,7 @@ function compileArchive(
 			appStringValues: new Map(Object.entries(appStrings)),
 			manifest: bundledWirePaths,
 			retainedUnavailableAudio,
+			retainedUnavailableImages,
 		}),
 	];
 	if (suiteErrors.length > 0) {
@@ -1777,11 +1799,28 @@ function compileArchive(
 					localization.languages,
 					generatedText,
 				);
+	const appLanguages = commCareLocalization(authoredDoc).languages;
 	const tables: Record<string, ReadonlyMap<string, string>> = {};
 	const retainedAudioLocales = new Set<string>();
 	for (const [language, dir] of langDirs) {
 		const table = new Map<string, string>();
 		for (const [localeId, source] of Object.entries(appStrings)) {
+			const image = imageMappingLocales.get(localeId);
+			if (image !== undefined && assets !== undefined) {
+				const file =
+					dir === "default"
+						? defaultCaseImageMapFile(image, localization.languages)
+						: caseImageMapFile(image, language, appLanguages);
+				if (file !== undefined && file !== "blank") {
+					table.set(
+						localeId,
+						requireAssetRef(file, assets, "case image translation"),
+					);
+				} else if (dir === "default") {
+					table.set(localeId, "");
+				}
+				continue;
+			}
 			const menuFile = menuMediaLocales.get(localeId);
 			if (menuFile && assets) {
 				if (menuFile.role === "audioLabel") {
@@ -1802,18 +1841,26 @@ function compileArchive(
 					}
 					continue;
 				}
-				const iconAddress =
+				const ordinary = localization.ordinaryMenuMedia(
+					language,
+					menuFile.carrier,
+				);
+				const override = localization.menuMediaOverride(
+					language,
+					menuFile.carrier,
+				);
+				const display =
 					dir === "default"
 						? localization.navigationMedia(language, menuFile.carrier)
-								.iconAddress
-						: localization.menuMediaOverride(language, menuFile.carrier)
-								.iconAddress;
-				const icon =
-					dir === "default"
-						? localization.navigationMedia(language, menuFile.carrier).icon
-						: (localization.menuMediaOverride(language, menuFile.carrier)
-								.icon ??
-							localization.ordinaryMenuMedia(language, menuFile.carrier).icon);
+						: {
+								icon: override.icon ?? ordinary.icon,
+								iconAddress:
+									override.iconAddress ??
+									(override.icon === undefined
+										? ordinary.iconAddress
+										: undefined),
+							};
+				const { icon, iconAddress } = display;
 				if (iconAddress !== undefined) table.set(localeId, iconAddress);
 				else if (icon && icon !== "blank")
 					table.set(
@@ -1863,6 +1910,7 @@ function compileArchive(
 				appStringValues: installed,
 				manifest: bundledWirePaths,
 				retainedUnavailableAudio,
+				retainedUnavailableImages,
 			},
 		);
 		if (localizedSuiteErrors.length > 0) {

@@ -326,6 +326,7 @@ export function buildShortDetail(args: {
 	/** The case-target rows' source; see `CaseListEmitContext.caseSource`. */
 	readonly caseSource?: "casedb" | `results:${string}`;
 	readonly assets?: AssetManifest;
+	readonly imageMappingLocales?: CaseListEmitContext["imageMappingLocales"];
 	/** Preview reads only physical sort fields, without loading any assets. */
 	readonly namedTileOrderOnly?: true;
 	readonly lookupNaming?: LookupWireNaming;
@@ -459,6 +460,9 @@ export function buildShortDetail(args: {
 		expressions,
 		...(config.tile !== undefined && { tileLayout: config.tile }),
 		...(args.assets && { assets: args.assets }),
+		...(args.imageMappingLocales && {
+			imageMappingLocales: args.imageMappingLocales,
+		}),
 		...(args.lookupNaming && { lookupNaming: args.lookupNaming }),
 		columnFieldWord,
 	};

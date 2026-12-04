@@ -39,7 +39,7 @@ import { produce } from "immer";
 import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import { type IconRef, isBuiltinIconRef } from "./builtinIcons";
 import { type Field, isContainer } from "./fields";
-import { caseListColumnTextShows } from "./modules";
+import { caseImageMapAssets, caseListColumnTextShows } from "./modules";
 import {
 	MEDIA_ROLE_KIND,
 	MEDIA_ROLES,
@@ -311,9 +311,8 @@ export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 			if (column.kind !== "image-map") continue;
 			for (let rowIndex = 0; rowIndex < column.mapping.length; rowIndex++) {
 				const row = column.mapping[rowIndex];
-				if (row.assetId === undefined) continue;
-				yield {
-					assetId: row.assetId,
+				for (const assetId of caseImageMapAssets(row)) yield {
+					assetId,
 					slotKind: "image",
 					location: {
 						kind: "image_map_mapping",
@@ -565,7 +564,7 @@ export function collectAuthoredAssetRefs(doc: BlueprintDoc): Set<IconRef> {
 		for (const column of mod.caseListConfig?.columns ?? []) {
 			if (column.kind !== "image-map") continue;
 			for (const row of column.mapping)
-				if (row.assetId !== undefined) ids.add(row.assetId);
+				for (const assetId of caseImageMapAssets(row)) ids.add(assetId);
 		}
 	}
 	return ids;
@@ -605,9 +604,8 @@ export function* walkAuthoredAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 			}
 			for (let rowIndex = 0; rowIndex < column.mapping.length; rowIndex++) {
 				const row = column.mapping[rowIndex];
-				if (row.assetId === undefined) continue;
-				yield {
-					assetId: row.assetId,
+				for (const assetId of caseImageMapAssets(row)) yield {
+					assetId,
 					slotKind: "image",
 					location: {
 						kind: "image_map_mapping",
@@ -693,6 +691,9 @@ export function remapAssetRefs(
 				for (const row of column.mapping) {
 					if (row.assetId !== undefined)
 						row.assetId = remapUploaded(row.assetId);
+					for (const [code, image] of Object.entries(row.filesByCode ?? {}))
+						if (row.filesByCode && image !== "blank")
+							row.filesByCode[code] = remapUploaded(image);
 				}
 			}
 		}
