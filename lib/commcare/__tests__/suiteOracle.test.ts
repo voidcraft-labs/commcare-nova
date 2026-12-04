@@ -193,6 +193,14 @@ describe("suite wire parser checks and explicit static joins", () => {
 		expect(
 			codes(suiteWire(lookup(extra("regions", `count(${table})`)) + entries)),
 		).toContain("SUITE_MISSING_INSTANCE");
+		for (const required of [
+			`if(true(), count(${table}), 0)`,
+			`if(1 = 1, count(${table}), count(${table}) + 1)`,
+		]) {
+			expect(
+				codes(suiteWire(lookup(extra("regions", required)) + entries)),
+			).toContain("SUITE_MISSING_INSTANCE");
+		}
 		expect(
 			codes(
 				suiteWire(
