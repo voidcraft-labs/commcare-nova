@@ -51460,6 +51460,14 @@
 		}
 	},
 	{
+		"id": "hq-search/address-receiver-blocks-the-search-view",
+		"base": "hq-search",
+		"entry": "case-search/address-subscription-prevents-web-search-from-opening",
+		"standing": "fix-in-hq",
+		"place": { "kind": "search", "menu": 0, "name": "Clients" },
+		"change": { "op": "named", "name": "address_picker_with_browser_control_subscription" }
+	},
+	{
 		"id": "hq-search/value-received-with-invalid-topic",
 		"base": "hq-search",
 		"entry": "case-search/address-receiver-on-an-unmatched-topic-without-a-component",
