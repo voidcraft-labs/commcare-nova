@@ -49,7 +49,11 @@ const HQ_COLUMN_PROPERTY_WORDS: SourceTable<readonly [string, string]> =
  * property's words, else the word Nova writes (`HQ_COLUMN_PROPERTY_WORDS`).
  * `fieldText` is the domain's text (`lib/domain/modules.ts::columnFieldText`).
  */
-export function hqColumnFieldText(fieldText: string, held?: string): string {
+export function hqColumnFieldText(
+	fieldText: string,
+	held?: string,
+	alternate = false,
+): string {
 	const steps = fieldText.split("/");
 	const property = steps.pop() as string;
 	const words = HQ_COLUMN_PROPERTY_WORDS.get(property);
@@ -58,7 +62,7 @@ export function hqColumnFieldText(fieldText: string, held?: string): string {
 			? property
 			: held !== undefined && words.includes(held)
 				? held
-				: words[0];
+				: words[alternate ? 1 : 0];
 	return [...steps, word].join("/");
 }
 

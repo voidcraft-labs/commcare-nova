@@ -132,6 +132,8 @@ def _repeated_worker_form_source(xmlns, counted, last_answer, guarded):
     count_bind = '<bind nodeset="/data/count" type="xsd:int"/>' if counted else ""
     count_input = '''<input ref="/data/count"><label ref="jr:itext('count-label')"/></input>''' if counted else ""
     count_attributes = ' jr:count="/data/count" jr:noAddRemove="true()"' if counted else ""
+    count_label = '<text id="count-label"><value>Number of members</value></text>' if counted else ""
+    gate_label = '<text id="gate-label"><value>Save these answers</value></text>' if guarded else ""
     member_calculate = (
         "if(position(..) = 0, 'member-0', '')" if last_answer == "empty"
         else "concat('member-', position(..))"
@@ -157,8 +159,7 @@ def _repeated_worker_form_source(xmlns, counted, last_answer, guarded):
         <bind nodeset="{worker}/@case_id" calculate="{TARGET}"/>
         <bind nodeset="{worker}/update/visits" calculate="{member_name}" relevant="count({member_name}) &gt; 0"/>
         <itext><translation lang="en" default="">
-          <text id="gate-label"><value>Save these answers</value></text>
-          <text id="count-label"><value>Number of members</value></text>
+          {gate_label}{count_label}
           <text id="members-label"><value>Members</value></text>
           <text id="note-label"><value>Note</value></text>
         </translation></itext>
@@ -306,3 +307,109 @@ def test_basic_worker_record_update_follows_the_saved_fixed_text_update(hq, core
                 )
                 assert applied.refusal is None
                 assert applied.touched[WORKER_CASE].case.case_json["last_visit_note"] == answer
+
+
+@pytest.mark.parametrize(
+    "repeat,counted,last_answer",
+    [
+        pytest.param(False, False, "present", id="guarded-root"),
+        pytest.param(True, False, "present", id="guarded-repeat"),
+        pytest.param(True, True, "present", id="guarded-counted-repeat"),
+        pytest.param(True, False, "irrelevant", id="guarded-repeat-irrelevant-tail"),
+        pytest.param(True, False, "empty", id="guarded-repeat-empty-tail"),
+    ],
+)
+def test_advanced_worker_id_keeps_its_effect_when_vellum_labels_the_target_household(
+    hq, core_runner, editor_driver, tmp_path, repeat, counted, last_answer,
+):
+    from dataclasses import replace
+
+    from corehq.apps.app_manager.models import AutoSelectCase, LoadUpdateAction
+
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_advanced import BASE
+
+    config = replace(
+        BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE", "USERCASE"},
+    )
+    with hq_check(config) as (state, record):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = BASE.build(author)
+        tag = "worker_route"
+        datum = f"case_id_{tag}"
+        reference = f"instance('commcaresession')/session/data/{datum}"
+
+        def worker_entry(app):
+            app.get_module(1).get_form(0).actions.load_update_cases = [LoadUpdateAction(
+                case_tag=tag, case_type="commcare-user",
+                auto_select=AutoSelectCase(mode="usercase", value_key=""),
+            )]
+
+        _pages.change_app_model(author, app_id, "the form opens the worker's record", worker_entry)
+        form = operations.held_app(state, app_id).get_module(1).get_form(0)
+        saved_action = pages.fresh_section_save(
+            editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id,
+        )
+        assert saved_action.save and saved_action.save.status == 200 and not saved_action.refused, saved_action
+        source = _repeated_worker_form_source(form.xmlns, counted, last_answer, True) if repeat else _form_source(form.xmlns)
+        source = source.replace(TARGET, reference).replace('vellum:case_type="commcare-user"', 'vellum:case_type="household"')
+        _patched(state, app_id, form.unique_id, source, "save a worker value using the entry's automatic ID")
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(_initial().encode()))
+        initial = operations.process_case_blocks(state, _submission(_initial()))
+        assert initial.refusal is None
+        known = [initial.touched[WORKER_CASE].case]
+        edited = "/data/gate" if repeat else "/data/decision"
+        shape = f"{repeat}-{counted}-{last_answer}"
+
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    author, BASE, app_id, 1, 0, edited, f"advanced-worker-labelled-household-{shape}",
+                    capture_source=lambda saved: write_evidence(f"advanced-worker-labelled-household-{shape}-source", saved),
+                )
+            reopened = ops.builder_save(author, app_id, 1, 0)
+            parsed = etree.fromstring(reopened.stored_source.encode())
+            assert parsed.xpath(
+                "//*[local-name()='worker']/@v:case_type",
+                namespaces={"v": "http://commcarehq.org/xforms/vellum"},
+            ) == ["household"]
+            assert any(node.get("calculate") == reference for node in parsed.iter(f"{{{XFORMS}}}bind"))
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / phase)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for should_write in (False, True):
+                    table = load_answer_table()
+                    table["repeats"]["add"] = 2 if repeat and not counted else 0
+                    answer = str(int(should_write)) if repeat else "save" if should_write else "keep"
+                    table["novaKinds"]["worker-guard-answer"] = [answer]
+                    question_kinds = {edited: "worker-guard-answer"}
+                    if counted:
+                        table["novaKinds"]["worker-repeat-count"] = ["2"]
+                        question_kinds["/data/count"] = "worker-repeat-count"
+                    trace = core_runner.session(
+                        admission["app"], restore=etree.tostring(restore), answer_table=table,
+                        question_kinds=question_kinds,
+                    )
+                    run, = (run for run in trace["runs"] if (step := form_step(run))
+                            and step.get("xmlns") == form.xmlns and run["end"] == "submitted")
+                    submission, _ = unmarked_submission(run)
+                    data = etree.fromstring(submission if isinstance(submission, bytes) else submission.encode())
+                    effects = list(data.iter(f"{{{CASE}}}case"))
+                    expected = (["member-0", "member-1"] if repeat else ["updated"]) if should_write else []
+                    if should_write and last_answer != "present":
+                        expected[-1] = None if last_answer == "irrelevant" else ""
+                    assert [case.get("case_id") for case in effects] == [WORKER_CASE] * len(expected)
+                    assert [case.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") for case in effects] == expected
+                    applied = operations.process_case_blocks(state, submission, cases=known)
+                    assert applied.refusal is None
+                    if should_write:
+                        final = "member-0" if last_answer == "irrelevant" else expected[-1]
+                        assert applied.touched[WORKER_CASE].case.case_json["visits"] == final
+                    else:
+                        assert not applied.touched
+        later_review()
