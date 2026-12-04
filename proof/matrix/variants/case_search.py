@@ -887,6 +887,17 @@ def search_text_prompt_with_prefix_in_web_apps_results_list(authoring, app_id):
                  "concat('Answer: ', instance('search-input:results')/input/field[@name = 'village'])")
 
 
+def search_wrapped_date_prompt_in_web_apps_results_list(authoring, app_id):
+    """Show the date Search submitted, including its explicit text conversion."""
+    _set_each(
+        authoring,
+        app_id,
+        ("/cloudcare_enabled", True),
+        ("/modules/0/case_details/short/columns/1/field",
+         "string(instance('search-input:results')/input/field[@name = 'dob'])"),
+    )
+
+
 def search_text_prompt_in_web_apps_results_list(authoring, app_id):
     """The ordinary standalone Results list displays its submitted text answer."""
     _set_each(
