@@ -37,7 +37,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { moduleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
-import { iconRefSchema } from "@/lib/domain/builtinIcons";
+import { iconRefSchema, isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import { caseListOrderPlan } from "@/lib/domain/caseListOrder";
 import {
 	caseMappingComparison,
@@ -2016,11 +2016,12 @@ function readDetailKeys(
 					const assetId = iconRefSchema.safeParse(ref.assetId);
 					if (assetId.success) {
 						lookup.icon = assetId.data;
-						recordMediaPlacementCandidate(ctx, {
-							asset: assetId.data,
-							sourcePath: image,
-							site: { kind: "lookup", owner: module.uuid },
-						});
+						if (!isBuiltinIconRef(assetId.data))
+							recordMediaPlacementCandidate(ctx, {
+								asset: assetId.data,
+								sourcePath: image,
+								site: { kind: "lookup", owner: module.uuid },
+							});
 					}
 				}
 			}

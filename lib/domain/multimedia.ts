@@ -1032,15 +1032,22 @@ export function mediaInLanguage(
 		media.mediaByLanguage,
 		media.formDefaultLanguage ?? defaultLanguage,
 	);
-	const result: MediaValues = {};
-	const copyRole = <Role extends MediaRole>(role: Role) => {
+	const roleValue = <Role extends MediaRole>(role: Role) => {
 		const file = translation?.[role];
-		const shown =
-			file === null ? (fallback?.[role] ?? media[role]) : (file ?? media[role]);
-		if (shown) result[role] = shown;
+		return file === null
+			? (fallback?.[role] ?? media[role])
+			: (file ?? media[role]);
 	};
-	MEDIA_ROLES.forEach(copyRole);
-	return result;
+	const image = roleValue("image");
+	const audio = roleValue("audio");
+	const video = roleValue("video");
+	const videoInline = roleValue("videoInline");
+	return {
+		...(image && { image }),
+		...(audio && { audio }),
+		...(video && { video }),
+		...(videoInline && { videoInline }),
+	};
 }
 
 /** Files explicitly carried by this translation. An inherited role stays absent

@@ -2657,10 +2657,20 @@ function readBlock(
 				);
 				if (read.kind === "worker-record" || read.kind === "new")
 					return { ok: false };
+				const selection =
+					read.kind === "session" ? selectionForId(text) : undefined;
+				// The final Advanced load gives the ordinary form selection,
+				// even when HQ aligns its datum to the parent menu's entry.
+				// Inside a selected-case row, session targets use that row instead.
+				const refersToDifferentSelection =
+					selection !== undefined &&
+					(selection !== advanced?.chosen.at(-1) ||
+						block.wrappers.some((wrapper) =>
+							isSelectedCaseWrapper(xform, wrapper),
+						));
 				if (
 					read.kind === "session" &&
-					(!isSessionDatumPath(linkNode) ||
-						selectionForId(text) !== undefined) &&
+					(!isSessionDatumPath(linkNode) || refersToDifferentSelection) &&
 					!isSelectedCaseRowId(xform, block, linkValuePath)
 				) {
 					linkTarget = {
@@ -2965,9 +2975,7 @@ function isSelectedCaseRowId(
 	if (path === undefined) return false;
 	const at = path.join("/");
 	return block.wrappers.some((wrapper) => {
-		const role = xform.roles.get(wrapper);
-		if (role?.kind !== "case-region" || role.container !== "selected-case")
-			return false;
+		if (!isSelectedCaseWrapper(xform, wrapper)) return false;
 		if ([...wrapper.path, "@id"].join("/") === at) return true;
 		if (wrapper.parent === null) return false;
 		// Inside a repeat the generated selection uses ordinary child
@@ -2980,6 +2988,14 @@ function isSelectedCaseRowId(
 		);
 		return selection?.id.path.join("/") === at;
 	});
+}
+
+function isSelectedCaseWrapper(
+	xform: ReadXForm,
+	wrapper: ReadSaveToCaseBlock["wrappers"][number],
+): boolean {
+	const role = xform.roles.get(wrapper);
+	return role?.kind === "case-region" && role.container === "selected-case";
 }
 
 /** A selected case or prior entry-created case is supplied as a session datum. */
