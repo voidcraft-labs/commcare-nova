@@ -42164,7 +42164,7 @@
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/additional_case_types",
-			"value": ["household"]
+			"value": ["client", "household"]
 		}
 	},
 	{
