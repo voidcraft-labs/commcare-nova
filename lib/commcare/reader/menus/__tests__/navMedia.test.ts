@@ -23,7 +23,7 @@ import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { effectiveAppLocalization, proseText } from "@/lib/domain";
 import {
 	navigationFilesInLanguage,
@@ -1366,7 +1366,12 @@ describe("an override of a generated media key in `translations`", () => {
 				);
 				expect(menu.caseListConfig?.columns[0]).toMatchObject({
 					kind: "image-map",
-					mapping: [{ value: "new", assetId: testMediaAssetId("other-icon") }],
+					mapping: [
+						{
+							value: "new",
+							filesByCode: { es: testMediaAssetId("other-icon") },
+						},
+					],
 				});
 			}
 		},
@@ -1439,6 +1444,48 @@ describe("an override of a generated media key in `translations`", () => {
 			{ value: { en: "", es: spanishPath } },
 		]);
 	});
+
+	it.each([false, true])(
+		"uses a named profile's translated case image only if HQ can package it (full carrier: %s)",
+		async (fullCarrier) => {
+			const result = await readWithMedia(caseListApp(), (json) => {
+				const menu = json.modules[1];
+				const details = menu.case_details as Record<
+					string,
+					Record<string, unknown>
+				>;
+				details.short.columns = [
+					{
+						model: "case",
+						field: "name",
+						format: "enum-image",
+						header: { en: "Status" },
+						enum: [{ key: "Ready", value: { en: MENU_ICON, es: OTHER_ICON } }],
+					},
+				];
+				if (fullCarrier) menu.media_image = { en: OTHER_ICON };
+				json.build_profiles = { spanish: { name: "Spanish", langs: ["es"] } };
+			});
+			expect(findings(result)).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error("The localized case list did not read.");
+			const doc = result.draft.doc;
+			const [profile] = Object.keys(doc.appSettings.installationProfiles ?? {});
+			expect(profile).toBeDefined();
+			const module = projectWorkerModule(
+				doc,
+				"spa",
+				doc.moduleOrder[1],
+				profile as Uuid,
+			);
+			const column = module?.caseListConfig?.columns[0];
+			if (column?.kind !== "image-map")
+				throw new Error("Expected a case image map.");
+			expect(column.mapping[0].assetId).toBe(
+				fullCarrier ? testMediaAssetId("other-icon") : undefined,
+			);
+		},
+	);
 
 	it("keeps an HTTP icon when the ordinary icon activates the locale but has no file", async () => {
 		const missing = "jr://file/commcare/image/original-unmapped.png";

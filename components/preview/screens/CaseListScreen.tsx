@@ -3163,6 +3163,8 @@ export function CaseListScreen({
 			return undefined;
 		const { formUuid, formModuleUuid } = registerAction;
 		const slot = menuSource.modules[moduleUuid]?.caseListRegistrationForm;
+		const authored =
+			menuSource.doc.modules[moduleUuid]?.caseListRegistrationForm;
 		const media =
 			platformRules.caseListActionMedia === "shown" && slot?.kind === "always"
 				? slot
@@ -3170,7 +3172,10 @@ export function CaseListScreen({
 		return {
 			label: registerLabel,
 			icon: media?.icon,
-			iconAddress: menuSource.iconAddressAt(media),
+			iconAddress:
+				media !== undefined && authored?.kind === "always"
+					? menuSource.iconAddressAt(authored)
+					: undefined,
 			onClick: () => {
 				setOpenCase(null);
 				const selections = caseListActionChoices(
