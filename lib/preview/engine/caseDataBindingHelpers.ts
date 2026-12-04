@@ -3038,11 +3038,17 @@ export function buildCaseOperationProgramFromDoc(args: {
 	 * client that sent too few, before any empty binding could blank-write a
 	 * property. */
 
+	const plannedPlacements = planPlacements(doc, formUuid).placements;
 	const {
 		guards,
 		expressionSnapshotTypes: snapshotTypes,
 		directTargetTypes,
-	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
+	} = analyzeCaseOperationTargetOrder(
+		doc,
+		formUuid,
+		operations,
+		plannedPlacements,
+	);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
 	const sharedLeaves =
@@ -3058,9 +3064,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			: undefined;
 	const caseWire = planFormCaseWire(doc, formUuid);
 	const advancedPlacements =
-		caseWire.kind === "advanced"
-			? planPlacements(doc, formUuid).placements
-			: undefined;
+		caseWire.kind === "advanced" ? plannedPlacements : undefined;
 	const advancedLoads = new Map(
 		caseWire.kind === "advanced"
 			? caseWire.actions.load_update_cases.map(
@@ -3113,10 +3117,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 	// an authored create shares one of their allocated IDs, both blocks can
 	// write the same row. Keep their physical order, including any close
 	// that occupies the same native subcase block.
-	const placements =
-		caseWire.kind === "basic"
-			? planPlacements(doc, formUuid).placements
-			: undefined;
+	const placements = caseWire.kind === "basic" ? plannedPlacements : undefined;
 	const rootSubcases = placements
 		? planBasicSubcases(doc, formUuid).flatMap(
 				({ operationUuid, inSource }) => {
@@ -3204,12 +3205,14 @@ export function buildCaseOperationProgramFromDoc(args: {
 		if (
 			absentRootFields.size === 0 ||
 			operation.writes === undefined ||
-			keepsAbsentAnswerWrites(operation)
+			operation.forEach !== undefined
 		)
 			return operation;
 		const writes = operation.writes.filter((write) => {
 			// HQ emits the linked case block even if its answer leaf is absent.
 			if (write.via !== undefined) return true;
+			if (!write.requiresPresentAnswer && keepsAbsentAnswerWrites(operation))
+				return true;
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
 			if (

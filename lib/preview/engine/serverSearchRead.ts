@@ -294,6 +294,8 @@ export async function serverRecordsRead(
 							world.doc,
 							mod.caseListConfig,
 							world.language,
+							undefined,
+							searched && !search.formsReadSearch ? "search" : "case",
 						),
 					}),
 					parentCase: request.formEntry

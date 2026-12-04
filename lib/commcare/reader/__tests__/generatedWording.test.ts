@@ -1221,6 +1221,35 @@ it("keeps a calculated order's generated list wording separate from the saved so
 	}
 });
 
+it("keeps sparse sort spacing without a worker-visible first-publish change", async () => {
+	const body = exportedBody(
+		hydratePersistedBlueprint(independentCaseOrder().doc),
+	);
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].case_details.short.sort_elements;
+	const named = rows.find((row) => row.display.en);
+	if (!named) throw new Error("The source needs a named calculation.");
+	const display = { en: " Visit priority", fr: "" };
+	named.display = display;
+	Object.assign(body, { langs: ["en", "fr"], build_langs: ["en", "fr"] });
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const path = `/modules/0/case_details/short/sort_elements/${rows.indexOf(named)}/display`;
+	expect(result.draft.facts.sameStateRewrites).not.toContainEqual(
+		expect.objectContaining({ path, register: "text-spaces-dropped" }),
+	);
+	const printed = expandDoc(result.draft.doc).modules[0].case_details.short
+		.sort_elements;
+	expect(
+		printed.some(
+			(row) => JSON.stringify(row.display) === JSON.stringify(display),
+		),
+	).toBe(true);
+});
+
 it.each([true, false])(
 	"keeps each effective sort name through shifted locale keys, with saved French blank %s",
 	async (explicitBlank) => {

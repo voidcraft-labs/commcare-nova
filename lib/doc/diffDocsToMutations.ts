@@ -2812,7 +2812,9 @@ function diffColumns(
 			);
 			continue;
 		}
-		out.push(...columnSnapshotMutations(moduleUuid, p, cloneEntity(col)));
+		out.push(
+			...columnSnapshotMutations(moduleUuid, p, cloneEntity(col), false),
+		);
 	}
 	for (const [surface, before, after] of [
 		["list", prev.listColumnOrder, next.listColumnOrder],

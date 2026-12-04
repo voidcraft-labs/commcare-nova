@@ -1172,13 +1172,25 @@ of its own loads. HQ aligns the child's load under a different entry name.
 Its update and close use the aligned name. A native Open Case index still
 reads the original name, which the parent supplies. Preview takes each ID
 from the signed entry. The same-app Core proof updates the child's case
-and links the new case to the parent's case.
+and links the new case to the parent's case. The selected record can be the
+worker's own record. Preview checks that the worker can restore that record
+and applies the link to the new case. The linked worker record is untouched.
+
+A guarded Save to Case block can use an automatic Advanced load of the
+worker's record while retaining a different case type label in Vellum. The
+form's guard decides whether the update runs. A form that saves an answer
+only when its question is present keeps that check distinct from the answer's
+text. A question that is relevant and blank can submit an empty value.
 
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation
 this depends on the branch that ran, including when the form saves the calculation
 through an untyped Hidden Value. A new numeric answer still passes the destination's
 numeric checks. The signed submission reads the saved case from the opening projection.
+Native untyped updates can also retain lexical text in date, datetime, time,
+location and multiple-choice properties. Queries that request a typed value
+interpret the retained text at read time. The stored text is available for
+labels, exact comparisons and recovery.
 The Postgres journey in `lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts`
 and the Vellum and Formplayer journey in `proof/editors/test_retype_retained_value.py`
 share HQ-authored sources, the multipart updates sent to their original app, and the
