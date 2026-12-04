@@ -1520,22 +1520,14 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
-	it("includes ordinary primary updates and subcase parent links in rolling type safety", () => {
+	it("keeps selected-ID writes and checks typed subcase links after retype", () => {
 		const primaryWrite = fixture();
 		mapFieldToCaseType(primaryWrite.doc, TEXT, "nickname", "patient");
 		primaryWrite.doc.forms[primaryWrite.formUuid].caseOperations = [
 			...ownArms(primaryWrite.doc.forms[primaryWrite.formUuid]),
 			update({ retype: "visit" }),
 		];
-		const primaryErrors = validateCandidate(primaryWrite.doc);
-		expect(primaryErrors.map((error) => error.code)).toContain(
-			"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-		);
-		expect(
-			primaryErrors.find(
-				(error) => error.code === "CASE_OPERATION_TARGET_TYPE_MISMATCH",
-			)?.message,
-		).toMatch(/^This form's own case is /);
+		expect(validateCandidate(primaryWrite.doc)).toEqual([]);
 
 		const primaryName = fixture();
 		mapFieldToCaseType(
@@ -1562,7 +1554,7 @@ describe("case-operation target and dependency safety", () => {
 		]);
 		expect(
 			validateCandidate(primaryName.doc).map((error) => error.code),
-		).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 
 		const runtimeAlias = fixture();
 		mapFieldToCaseType(runtimeAlias.doc, TEXT, "nickname", "patient");
@@ -1578,7 +1570,7 @@ describe("case-operation target and dependency safety", () => {
 		];
 		expect(
 			validateCandidate(runtimeAlias.doc).map((error) => error.code),
-		).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 
 		const childCase = fixture();
 		mapFieldToCaseType(childCase.doc, TEXT, "case_name", "visit");
@@ -1613,9 +1605,9 @@ describe("case-operation target and dependency safety", () => {
 			}),
 		];
 
-		expect(validateCandidate(built.doc).map((error) => error.code)).toContain(
-			"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-		);
+		expect(
+			validateCandidate(built.doc).map((error) => error.code),
+		).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 	});
 
 	it("keeps an ordinary close-only action type-agnostic", () => {

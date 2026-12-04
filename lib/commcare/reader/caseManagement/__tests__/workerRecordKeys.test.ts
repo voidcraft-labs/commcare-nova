@@ -625,19 +625,14 @@ describe("operation-level execution of a Save to Case worker update", () => {
 	});
 });
 
-/**
- * A Save to Case update of the worker's record beside another update of it in
- * the same form: CommCare HQ's form builder keeps each block, and a device
- * and HQ's server apply both in the form's order. Nova keeps disjoint direct
- * writes and refuses overlapping writes (`CASE_OPERATION_TARGET_INVALID`,
- * reason `worker-record-twice`). Each source is Nova's print of two such updates (a write's own
- * condition keeps an update in a block): `usercase_update` beside a block,
- * two blocks, and an advanced form's load of the worker's record beside a
- * block.
- */
+/** Keep the separate authored and managed updates and their calculations.
+ * The native witnesses check module processing order and the resulting value. */
 describe("a Save to Case update of the worker's record beside another update of it", () => {
-	const TWICE =
-		"questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record";
+	function isWorkerUpdate(operation: CaseOperation) {
+		return (
+			operation.action === "update" && operation.target.kind === "worker-record"
+		);
+	}
 	function conditionalUpdate(name: string, value: Expression): CaseOperation {
 		return {
 			uuid: testUuid(`worker-keys-${name}`),
@@ -754,16 +749,22 @@ describe("a Save to Case update of the worker's record beside another update of 
 		if (!managed) throw new Error("Expected the Basic worker update.");
 		const reversed = moveCaseOperationMutation(doc, FORM, managed.uuid, 1);
 		if (!reversed.ok) throw new Error("Expected a proposed reordering.");
-		const rejected = mutationCommitVerdict(
+		const reversedApp = mutationCommitVerdict(
 			doc,
 			reversed.mutations,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(rejected.ok ? [] : rejected.findings).toContainEqual(
-			expect.objectContaining({
-				details: expect.objectContaining({ reason: "worker-record-twice" }),
-			}),
-		);
+		expect(reversedApp.ok).toBe(true);
+		if (!reversedApp.ok)
+			throw Error("Expected the native placement to determine execution.");
+		const reopened = await readWith(reversedApp.nextDoc, WRITTEN);
+		expect(reopened.kind).toBe("read");
+		if (reopened.kind === "read")
+			expect(
+				reopened.draft.doc.forms[FORM].caseOperations
+					?.filter(isWorkerUpdate)
+					.map(({ placement }) => placement?.kind),
+			).toEqual(expectedOrder);
 	});
 
 	const cases: readonly (readonly [string, () => BlueprintDoc])[] = [
@@ -804,25 +805,35 @@ describe("a Save to Case update of the worker's record beside another update of 
 		],
 	];
 	for (const [name, app] of cases)
-		it(`is one finding at the form for ${name}`, async () => {
+		it(`keeps both updates of the same property for ${name}`, async () => {
 			const doc = app();
+			const formUuid = Object.values(doc.forms).find((form) =>
+				form.caseOperations?.some(({ id }) => id === "worker_b"),
+			)?.uuid;
+			if (!formUuid) throw Error("Expected the form with both updates.");
 			const verdict = mutationCommitVerdict(
 				doc,
 				[],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			);
-			expect(
-				(verdict.ok ? [] : verdict.findings).map(
-					(one) => (one.details as { reason?: string } | undefined)?.reason,
-				),
-			).toContain("worker-record-twice");
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const outcome = await readWith(doc, WRITTEN);
 			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account")
-				throw new Error(
-					"Two updates of the worker's record the gate refuses were read.",
+			if (outcome.kind !== "read")
+				throw Error(JSON.stringify(outcome.findings));
+			const updates =
+				outcome.draft.doc.forms[formUuid].caseOperations?.filter(
+					isWorkerUpdate,
 				);
-			expect(outcome.findings.map((one) => one.code)).toEqual([TWICE]);
+			expect(updates).toHaveLength(2);
+			expect(
+				updates?.flatMap(({ writes }) =>
+					writes?.map(({ property }) => property),
+				),
+			).toEqual([WRITTEN, WRITTEN]);
+			expect(
+				updates?.find(({ id }) => id === "worker_b")?.writes?.[0]?.condition,
+			).toBeDefined();
 		});
 
 	it("keeps distinct worker-record selection identities and the writes on each", async () => {
