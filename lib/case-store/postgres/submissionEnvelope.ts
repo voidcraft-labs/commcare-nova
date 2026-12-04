@@ -2883,8 +2883,8 @@ async function resolveOperationProgram(
 					...((write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&
-							writeDataType(program, instance.envelope, writeIndex) === "text")) &&
-						{ savedAsText: true as const }),
+							writeDataType(program, instance.envelope, writeIndex) ===
+								"text")) && { savedAsText: true as const }),
 				},
 			);
 		}
@@ -3397,7 +3397,7 @@ async function resolveOperationProgram(
 			(operation.action !== "update" ||
 				closes ||
 				operation.retype ||
-				operation.owner ||
+				(operation.owner && operation.target.kind !== "worker-record") ||
 				operation.rename ||
 				operation.links?.length)
 		) {

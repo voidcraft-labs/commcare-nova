@@ -2422,12 +2422,6 @@ function readBlock(
 					continue;
 				}
 				if (bind.attribs.relevant !== undefined) {
-					if (targetsWorkerRecord(target))
-						return {
-							ok: false,
-							claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-							at: { element: bind, attribute: "relevant" },
-						};
 					ownerCondition = {
 						text: bind.attribs.relevant,
 						site: { element: bind, attribute: "relevant" },

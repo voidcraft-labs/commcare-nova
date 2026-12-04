@@ -118,9 +118,14 @@ def test_worker_record_owner_guard_runs_beside_an_unconditional_case_write(
     hq, core_runner, editor_driver, tmp_path,
 ):
     """Isolate the owner leaf from a whole-block guard and keep the worker ID."""
+    from dataclasses import replace
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+
     config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
+    base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
     with hq_check(config) as (state, record):
-        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).get_module(0).get_form(0)
         source = _form_source(form.xmlns).replace(
             f'<bind nodeset="{WRAPPER}" relevant="{CONDITION}"/>', "",
@@ -131,17 +136,26 @@ def test_worker_record_owner_guard_runs_beside_an_unconditional_case_write(
             f'<bind nodeset="{PATH}/update/visits" calculate="\'updated\'"/>'
             f'<bind nodeset="{PATH}/update/owner_id" calculate="\'next-worker\'" relevant="{CONDITION}"/>',
         )
+        source = (source.replace('<nova_operations><nova_condition_worker>', '')
+                  .replace('</nova_condition_worker></nova_operations>', '')
+                  .replace(f'<group ref="/data/nova_operations"><group ref="{WRAPPER}"/></group>', '')
+                  .replace(PATH, "/data/worker/case"))
         _patched(state, app_id, form.unique_id, source, "guard the owner of the worker record")
-        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal)
-        tree = etree.fromstring(saved.stored_source.encode())
-        [owner_bind] = tree.xpath("//*[local-name()='bind'][@nodeset=$path]", path=f"{PATH}/update/owner_id")
-        assert owner_bind.get("relevant") == CONDITION
-        built = compare.build(state, app_id, record)
-        assert not built.errors, built.errors
-        results = {}
-        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
+
+        def observe(stage):
+            saved = ops.builder_save(author, app_id, 0, 0)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            tree = etree.fromstring(saved.stored_source.encode())
+            [owner_bind] = tree.xpath("//*[local-name()='bind'][@nodeset='/data/worker/case/update/owner_id']")
+            assert owner_bind.get("relevant") == CONDITION
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                return run_both_answers(admission)
+
+        def run_both_answers(admission):
             assert admission["admitted"], admission["problems"]
+            results = {}
             for decision, expected_owner in (("keep", WORKER), ("save", "next-worker")):
                 restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
                 restore.append(etree.fromstring(_initial().encode()))
@@ -172,7 +186,16 @@ def test_worker_record_owner_guard_runs_beside_an_unconditional_case_write(
                 assert worker.owner_id == device.get("owner_id") == expected_owner
                 results[decision] = {"submission": step["submission"], "deviceOwner": device.get("owner_id"),
                                      "serverOwner": worker.owner_id}
-        write_evidence("worker-record-owner-effect", results)
+            return results
+
+        before = observe("source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/decision", "worker-record-owner",
+            capture_source=lambda source: write_evidence("worker-record-owner-reader-source", source),
+        )
+        after = observe("published-and-reopened")
+        write_evidence("worker-record-owner-effect", {"source": before, "published": after})
+        later_review()
 
 
 def _new_worker_survey(state, driver, base):
