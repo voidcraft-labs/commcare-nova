@@ -15,6 +15,10 @@ import {
 	targetsCaseIdWithoutTypeAssertion,
 } from "@/lib/domain";
 import {
+	chainLoadOfTarget,
+	formCaseSelections,
+} from "@/lib/domain/advancedEntryDatums";
+import {
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
 	possibleCaseTypeFormulaOutputs,
@@ -1184,7 +1188,28 @@ export function caseOperationExpressionSnapshotTypes(
 
 /** Check target order and derive the facts needed by the case executor. */
 type CaseTypeFlow = ReadonlySet<string> | null;
-type DirectCaseTypes = Map<Uuid | "session", CaseTypeFlow>;
+type DirectCaseTypes = Map<
+	Uuid | "session" | `selection:${Uuid}`,
+	CaseTypeFlow
+>;
+
+function directOpeningSelection(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operation: TargetedCaseOperation,
+) {
+	if (
+		operation.action === "create" ||
+		operation.target.kind !== "expression" ||
+		operation.placement?.kind !== "save-to-case" ||
+		operation.placement.directSelectionId !== true
+	)
+		return undefined;
+	const index = chainLoadOfTarget(doc, formUuid, operation.target);
+	return index === undefined
+		? undefined
+		: formCaseSelections(doc, formUuid)[index];
+}
 
 /** Types a named case can have at each physical use. A repeated row has an
  * entry from before the repeat and an entry from every possible prior row.
@@ -1207,6 +1232,8 @@ function typesEnteringRepeatedCaseChanges(
 	const flow: DirectCaseTypes = new Map();
 	const caseType = moduleCaseTypeForForm(doc, formUuid);
 	const own = ownOperationOf(operations);
+	for (const selection of formCaseSelections(doc, formUuid))
+		flow.set(`selection:${selection.uuid}`, new Set([selection.caseType]));
 	if (caseType !== undefined) {
 		flow.set("session", new Set([caseType]));
 		if (own && doc.forms[formUuid]?.type === "registration")
@@ -1240,12 +1267,15 @@ function typesEnteringRepeatedCaseChanges(
 			);
 			return;
 		}
+		const selected = directOpeningSelection(doc, formUuid, operation);
 		const target =
-			operation.target.kind === "session"
-				? "session"
-				: operation.target.kind === "op"
-					? operation.target.opUuid
-					: undefined;
+			selected !== undefined
+				? (`selection:${selected.uuid}` as const)
+				: operation.target.kind === "session"
+					? "session"
+					: operation.target.kind === "op"
+						? operation.target.opUuid
+						: undefined;
 		if (target === undefined) return;
 		const before = current.get(target);
 		if (before === undefined) return;
@@ -1358,6 +1388,19 @@ export function analyzeCaseOperationTargetOrder(
 			});
 		}
 	}
+	const directSelections = new Set<Uuid>();
+	for (const operation of targetedOperations(physical)) {
+		const selection = directOpeningSelection(doc, formUuid, operation);
+		if (!selection || operation.target.kind !== "expression") continue;
+		directSelections.add(operation.uuid);
+		if (!findTargetState(state, operation.target))
+			state.push({
+				target: operation.target,
+				caseType: selection.caseType,
+				snapshotCaseType: selection.caseType,
+				guardUuids: new Set(),
+			});
+	}
 	const violations: CaseOperationTargetTypeOrderViolation[] = [];
 	const guards = new Map<Uuid, ReadonlySet<Uuid>>();
 	const expressionSnapshotTypes = new Map<
@@ -1390,7 +1433,10 @@ export function analyzeCaseOperationTargetOrder(
 			}
 		}
 		const direct =
-			slot === "target" && (target.kind === "op" || target.kind === "session");
+			slot === "target" &&
+			(target.kind === "op" ||
+				target.kind === "session" ||
+				directSelections.has(operationUuid));
 		const traced = direct ? repeatedInputs.get(operationUuid) : undefined;
 		const actual = traced?.size === 1 ? [...traced][0] : known?.caseType;
 		const directAlternatives = !direct
@@ -1579,7 +1625,9 @@ export function analyzeCaseOperationTargetOrder(
 		} else if (operation.target.kind !== "new") {
 			if (changedType === undefined) continue;
 			const direct =
-				operation.target.kind === "op" || operation.target.kind === "session";
+				operation.target.kind === "op" ||
+				operation.target.kind === "session" ||
+				directSelections.has(operation.uuid);
 			const previous = direct
 				? findTargetState(state, operation.target)
 				: undefined;

@@ -1789,8 +1789,16 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 			previous?.inactiveFormsReadSearch !== true
 		);
 	});
+	const unheldInactiveSearches = B.moduleOrder.filter(
+		(uuid) =>
+			B.modules[uuid].heldInactiveSearchInline &&
+			ref.modules[uuid] &&
+			!ref.modules[uuid].heldInactiveSearchInline,
+	);
 	let claimedBase =
-		readings.unrecordedPreloadForms?.length || unheldSearches.length
+		readings.unrecordedPreloadForms?.length ||
+		unheldSearches.length ||
+		unheldInactiveSearches.length
 			? UNFROZEN.produce(B, (draft) => {
 					for (const uuid of readings.unrecordedPreloadForms ?? []) {
 						const form = draft.forms[uuid];
@@ -1807,6 +1815,8 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 							...(previous.heldBasicOpening && { heldBasicOpening: true }),
 						});
 					}
+					for (const uuid of unheldInactiveSearches)
+						delete draft.modules[uuid].heldInactiveSearchInline;
 					for (const uuid of unheldSearches) {
 						const search = draft.modules[uuid]?.caseSearchConfig;
 						if (search && "inactiveFormsReadSearch" in search)

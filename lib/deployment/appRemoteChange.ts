@@ -1,3 +1,4 @@
+import { LIST_FIRST_SEARCH_LOSS } from "@/lib/commcare/hq/listFirstSearch";
 /**
  * The app's drift verdict at preflight: CommCare HQ's read against the
  * baseline, with the files the next import removes, as one
@@ -47,7 +48,7 @@ export function appRemoteChange(input: {
 	/** Languages the older cutover baseline could not attest as part of the Nova document. */
 	readonly legacyLanguageRemoval?: string;
 	/** The current HQ menus hold a saved Search setting the prepared Nova app would drop. */
-	readonly listFirstSearchRemoval?: boolean;
+	readonly listFirstSearchRemoval?: readonly number[];
 	/** A completed review may disclose a removal the shorter publish preview cannot show. */
 	readonly discards?: readonly RemoteChangeDiscard[];
 	readonly appName: string;
@@ -99,12 +100,9 @@ export function appRemoteChange(input: {
 	const earlier =
 		baseline !== null && baseline.origin !== "unread" ? baseline.source : null;
 	const layouts = input.layoutReplacements ?? [];
+	const searchLoss = input.listFirstSearchRemoval ?? [];
 	const lines = [
-		...(input.listFirstSearchRemoval
-			? [
-					"Publishing would remove a saved setting for forms that use Search results.",
-				]
-			: []),
+		...(searchLoss.length ? [LIST_FIRST_SEARCH_LOSS] : []),
 		...layouts,
 		...removed.map((file) =>
 			removedHqFileLine(file, removedHqFileReplaced(file, earlier)),
@@ -131,6 +129,7 @@ export function appRemoteChange(input: {
 			removed,
 			"complete",
 			layouts,
+			searchLoss,
 		);
 		const reviewed = input.discards?.some(
 			(discard) =>
@@ -166,6 +165,7 @@ export function appRemoteChange(input: {
 						removed,
 						"preview",
 						layouts,
+						searchLoss,
 					),
 			baselineKnown,
 			since: input.since,
