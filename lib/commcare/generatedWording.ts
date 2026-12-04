@@ -100,7 +100,9 @@ export function generatedWordingKeys(
 					(unit.owner.kind === "module" &&
 						(unit.generated.role === "caseDetailTabTitle" ||
 							unit.generated.role === "searchDetailTabTitle" ||
-							unit.generated.role === "lookupResultHeading"))
+							unit.generated.role === "lookupResultHeading" ||
+							unit.generated.role === "caseSortName" ||
+							unit.generated.role === "searchSortName"))
 				)
 					detailModules.add(unit.owner.moduleUuid);
 				if (

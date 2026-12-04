@@ -33,6 +33,8 @@ import type { Uuid } from "./uuid";
 
 export const generatedWordingRoles = {
 	caseRows: "Case list wording",
+	caseSortName: "Case list sort name",
+	searchSortName: "Search results sort name",
 	caseDetails: "Case detail wording",
 	caseDetailTabTitle: "Case detail tab title",
 	searchRows: "Search results wording",
@@ -77,6 +79,13 @@ export function generatedWordingId(
 	...slot: string[]
 ): TranslationUnitId {
 	return makeTranslationUnitId("generated", owner, role, ...slot);
+}
+
+export function calculatedSortWordingId(sortUuid: Uuid, search: boolean) {
+	return generatedWordingId(
+		sortUuid,
+		search ? "searchSortName" : "caseSortName",
+	);
 }
 
 export function detailTabWordingId(tabUuid: Uuid, search: boolean) {
@@ -315,6 +324,20 @@ export function generatedWordingUnits(
 				tab.title,
 				base,
 			);
+		}
+		for (const rule of mod.caseListConfig?.calculatedSorts ?? []) {
+			if (!rule.label) continue;
+			const base = makeTranslationUnitId("case-sort", rule.uuid, "label");
+			for (const searchView of [false, true])
+				add(
+					searchView && (!search || search.formsReadSearch === true),
+					owner,
+					rule.uuid,
+					searchView ? "searchSortName" : "caseSortName",
+					[...path, "Default order", rule.label],
+					rule.label,
+					base,
+				);
 		}
 		for (const column of mod.caseListConfig?.columns ?? []) {
 			const own = {

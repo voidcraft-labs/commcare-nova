@@ -150,7 +150,10 @@ import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimit
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	calculatedSortWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
 import {
 	searchResultDetailColumns,
 	showsSearchResultOnDetail,
@@ -2481,7 +2484,19 @@ export function CaseListScreen({
 	/* The quick filter matches what a device's search matches: every field's
 	 * text, the hidden fields and the order plan's carriers included, an
 	 * image map's field by the path a device holds for its image. */
-	const orderPlan = useCaseListOrderPlan(moduleUuid, config);
+	const orderConfig = useMemo(() => {
+		if (!config?.calculatedSorts) return config;
+		return {
+			...config,
+			calculatedSorts: config.calculatedSorts.map((rule) => {
+				const value = localizedValues.get(
+					calculatedSortWordingId(rule.uuid, claimsAtResult),
+				);
+				return typeof value === "string" ? { ...rule, label: value } : rule;
+			}),
+		};
+	}, [claimsAtResult, config, localizedValues]);
+	const orderPlan = useCaseListOrderPlan(moduleUuid, orderConfig);
 	/* The list's Sort by, as the platform Preview plays lists it, over the
 	 * plan in the language Preview shows. */
 	const sortOptions = useMemo(

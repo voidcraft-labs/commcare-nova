@@ -113,7 +113,10 @@ import {
 import type { FormIconRef } from "@/lib/domain/builtinIcons";
 import { simplifyForEmission } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	calculatedSortWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import { resolveSearchResultDetailText } from "@/lib/domain/searchResultDetail";
 import {
@@ -560,6 +563,11 @@ export function buildShortDetail(args: {
 		const emission = buildCalculatedSortField(calc, ctx);
 		fields.push(emission.element);
 		mergeFieldStrings(strings, translationUnits, emission);
+		for (const key of Object.keys(emission.translationUnits))
+			wordingUnits[key] = calculatedSortWordingId(
+				calc.sort.uuid,
+				target === "search",
+			);
 	}
 
 	return {
