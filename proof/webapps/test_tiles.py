@@ -743,7 +743,15 @@ def test_tile_connection_survives_editor_grouping_and_selection(
                     [submission] = release.hq.submissions
                     root = etree.fromstring(submission.instance)
                     case_node, = root.xpath("//*[local-name()='case' and *[local-name()='update']]")
+                    evidence("grouped-connection-submission", {
+                        "instance": submission.instance.decode(),
+                        "answerRequests": [reply.json() for reply in reopened.answered("answer")],
+                        "hq": [{"path": exchange.path, "status": exchange.status, "wrote": exchange.wrote}
+                               for exchange in release.hq.exchanges if exchange.path == submission.path],
+                    })
+                    assert root.findtext("{*}notes") == note
                     assert case_node.get("case_id") == "targeted-ada-visit"
+                    assert case_node.findtext("{*}update/{*}outcome") == note
                     ada = CommCareCase.objects.get_case("targeted-ada-visit", release.domain)
                     cal = CommCareCase.objects.get_case("targeted-cal-visit", release.domain)
                     assert (ada.case_json["outcome"], cal.case_json["outcome"]) == (note, "Referred")

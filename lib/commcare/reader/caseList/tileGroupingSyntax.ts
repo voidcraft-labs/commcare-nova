@@ -12,7 +12,15 @@ import {
 	isTilePositionTest,
 	tileConnectionPosition,
 } from "@/lib/domain/caseTileConnectionTest";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import {
+	FUNCTION_REGISTRY,
+	functionArityIssue,
+} from "@/lib/domain/expressionFunctions";
+import {
+	type FormSyntax,
+	staticBoolean,
+	visitSyntax,
+} from "../../xpath/formSyntax";
 import { sharedFormSyntax } from "../syntaxRead";
 import { literalText } from "./literalText";
 
@@ -84,6 +92,16 @@ function booleanTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 		};
 }
 
+function fixedTruth(
+	node: FormSyntax,
+	parsed: CaseTileConnectionTest | undefined,
+) {
+	return (
+		staticBoolean(node) ??
+		(parsed?.kind === "constant" ? parsed.matches : undefined)
+	);
+}
+
 function choiceTest(
 	args: readonly FormSyntax[],
 ): CaseTileConnectionTest | undefined {
@@ -93,7 +111,8 @@ function choiceTest(
 	const yes = connectionTest(args[1]);
 	const no = choiceTest(args.slice(2));
 	if (yes && no) return { kind: "choose", when, yes, no };
-	if (when.kind === "constant") return when.matches ? yes : no;
+	const fixed = fixedTruth(args[0], when);
+	if (fixed !== undefined) return fixed ? yes : no;
 }
 
 function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
@@ -131,12 +150,9 @@ function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 	if (node.op === "and" || node.op === "or") {
 		const left = booleanTest(node.left);
 		const right = booleanTest(node.right);
-		if (
-			!right &&
-			left?.kind === "constant" &&
-			left.matches === (node.op === "or")
-		)
-			return left;
+		const fixed = fixedTruth(node.left, left);
+		if (!right && fixed === (node.op === "or"))
+			return { kind: "constant", matches: fixed };
 		const kind = node.op === "and" ? "all" : "any";
 		return left && right && combineTests(kind, [left, right]);
 	}
@@ -210,7 +226,8 @@ function readPredicates(
 		}
 		predicates.push(parsed);
 		// A later filter receives no candidates, so Core never evaluates it.
-		candidates &&= !selectsNoConnections(parsed);
+		candidates &&=
+			!selectsNoConnections(parsed) && staticBoolean(node) !== false;
 	}
 	return predicates;
 }
@@ -293,9 +310,25 @@ type TileGroupSelector = Pick<
 	"identifier" | "key" | "test" | "predicates"
 >;
 
+function abbreviatedSelfAtTail(node: FormSyntax): boolean {
+	if (node.kind === "child") return abbreviatedSelfAtTail(node.step);
+	if (node.kind === "filter") return abbreviatedSelfAtTail(node.base);
+	return node.kind === "self";
+}
+
 function connectionSteps(node: FormSyntax): FormSyntax[] | undefined {
-	if (node.kind === "self") return [];
+	if (
+		node.kind === "self" ||
+		(node.kind === "axis" &&
+			node.axis === "self" &&
+			node.value.kind === "call" &&
+			node.value.name === "node" &&
+			node.value.args.length === 0)
+	)
+		return [];
 	if (node.kind === "filter") {
+		// Core only accepts the abbreviated self axis as a whole path step.
+		if (abbreviatedSelfAtTail(node.base)) return;
 		const steps = connectionSteps(node.base);
 		const last = steps?.pop();
 		if (steps && last) return [...steps, { ...node, base: last }];
@@ -308,13 +341,30 @@ function connectionSteps(node: FormSyntax): FormSyntax[] | undefined {
 	return prefix && suffix && [...prefix, ...suffix];
 }
 
+/** Core constructs each function before evaluating any filter or branch. */
+function knownGroupingCalls(node: FormSyntax): boolean {
+	let known = true;
+	visitSyntax(node, (part) => {
+		if (part.kind !== "call") return;
+		if (part.name === "last" || part.name === "node") {
+			known &&= part.args.length === 0;
+			return;
+		}
+		const signature = FUNCTION_REGISTRY.get(part.name);
+		known &&=
+			signature !== undefined &&
+			functionArityIssue(part.name, part.args.length, signature) === undefined;
+	});
+	return known;
+}
+
 /** Read a direct connection selector and the attribute the last step names. */
 function readTileGroupIdentifier(
 	value: unknown,
 ): (TileGroupSelector & { missingAttribute?: string }) | undefined {
 	if (typeof value !== "string") return;
 	const read = sharedFormSyntax(value);
-	if (!read.ok || !read.node) return;
+	if (!read.ok || !read.node || !knownGroupingCalls(read.node)) return;
 	const steps = connectionSteps(read.node);
 	if (!steps || steps.length < 1 || steps.length > 2) return;
 	let [selection, attributeStep] = steps;
@@ -396,7 +446,7 @@ export function tileGroupMissingAttribute(
  * the held selectors. A string mentioning "last()" is still just text. */
 export function tileGroupUsesLastPosition(value: string): boolean {
 	const read = sharedFormSyntax(value);
-	if (!read.ok || !read.node) return false;
+	if (!read.ok || !read.node || !knownGroupingCalls(read.node)) return false;
 	const callsLast = (node: FormSyntax): boolean => {
 		if (node.kind === "call") {
 			const { name, args } = node;
@@ -408,9 +458,10 @@ export function tileGroupUsesLastPosition(value: string): boolean {
 				for (let index = 0; index < args.length - 1; index += 2) {
 					if (callsLast(args[index])) return true;
 					const condition = booleanTest(args[index]);
-					if (condition?.kind === "constant" && !condition.matches) continue;
+					const fixed = fixedTruth(args[index], condition);
+					if (fixed === false) continue;
 					if (callsLast(args[index + 1])) return true;
-					if (condition?.kind === "constant") return false;
+					if (fixed === true) return false;
 				}
 				return callsLast(args[args.length - 1]);
 			}
@@ -422,8 +473,7 @@ export function tileGroupUsesLastPosition(value: string): boolean {
 			const left = booleanTest(node.left);
 			if (
 				(node.op === "and" || node.op === "or") &&
-				left?.kind === "constant" &&
-				left.matches === (node.op === "or")
+				fixedTruth(node.left, left) === (node.op === "or")
 			)
 				return false;
 			return callsLast(node.left) || callsLast(node.right);
@@ -434,7 +484,8 @@ export function tileGroupUsesLastPosition(value: string): boolean {
 		for (const node of unpackFilters(step).filters) {
 			if (callsLast(node)) return true;
 			const test = predicate(node);
-			if (test && selectsNoConnections(test)) return false;
+			if (test && (selectsNoConnections(test) || staticBoolean(node) === false))
+				return false;
 		}
 	}
 	return false;
