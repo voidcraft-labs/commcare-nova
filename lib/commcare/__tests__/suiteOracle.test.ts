@@ -277,6 +277,44 @@ describe("suite wire parser checks and explicit static joins", () => {
 		).toEqual(["SUITE_UNREAD_INSTANCE"]);
 	});
 
+	it("uses the menu command only for the companion on a common selection step", () => {
+		const session =
+			'<session><datum id="choose" nodeset="/x" value="./@id" detail-select="d"/></session>';
+		const detail = detailWire(
+			fieldWire() +
+				'<lookup action="org.example.LOOKUP"><extra key="worker" value="' +
+				expression +
+				'"/></lookup>',
+		);
+		const app = fixture + entryWire(session);
+		expect(
+			codes(
+				suiteWire(
+					app + detail + menu(command() + declaration, "m", expression),
+				),
+			),
+		).toEqual([]);
+		const ordinaryRead = detail.replace(
+			"</detail>",
+			`<group function="${expression}"/></detail>`,
+		);
+		expect(
+			codes(
+				suiteWire(
+					app + ordinaryRead + menu(command() + declaration, "m", expression),
+				),
+			),
+		).toEqual(["SUITE_MISSING_INSTANCE"]);
+		const next =
+			'<session><datum id="different" nodeset="/x" value="./@id" detail-select="d"/></session>';
+		const mixed =
+			app +
+			entryWire(next, "second") +
+			detail +
+			menu(command() + command("second") + declaration, "m", expression);
+		expect(codes(suiteWire(mixed))).toEqual(["SUITE_MISSING_INSTANCE"]);
+	});
+
 	it("counts detail grouping and relevance as reads in each referring entry", () => {
 		const session =
 			'<session><datum id="d" nodeset="/x" value="./@id" detail-select="d"/></session>';

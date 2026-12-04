@@ -91,6 +91,7 @@ import {
 } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import {
@@ -125,6 +126,7 @@ import {
 	caseListSortChoiceSchema,
 } from "../caseListSortMenu";
 import { previewPlatformRules } from "../platform";
+import { androidCalloutInstanceScope } from "./androidCalloutInstanceScope";
 import {
 	androidCompanionListFrame,
 	androidCompanionListFrameTexts,
@@ -495,6 +497,8 @@ type RunningCaseReadArgs = {
 	appId: string;
 	androidLookupReceipt?: string;
 	androidLookupDisplay?: "matches" | "all";
+	androidLookupCommand?: CalloutCommand;
+	androidLookupProfile?: Uuid;
 	caseType: string;
 	/** Exact selected identities for a bounded, authoritative validation read. */
 	caseIds?: readonly string[];
@@ -1176,6 +1180,16 @@ async function keepAndroidCalloutFormulaPage(args: {
 			: await loadExpressionLookupData(prepared.context.scope, [
 					lookup.resultFormula,
 				]);
+	const suiteScope =
+		lookupData === undefined
+			? undefined
+			: await androidCalloutInstanceScope(
+					prepared.context,
+					read.androidLookupCommand ?? { kind: "menu", module: moduleUuid },
+					moduleUuid,
+					read.androidLookupProfile,
+				);
+
 	const matched =
 		lookup.resultHeading === undefined
 			? []
@@ -1188,6 +1202,7 @@ async function keepAndroidCalloutFormulaPage(args: {
 					caseDatabase: snapshot,
 					searchResults: args.searchResults,
 					lookupData,
+					suiteScope,
 					session,
 					sessionData,
 					timeZone: read.viewerTimeZone,
@@ -1271,6 +1286,7 @@ export async function loadCasesAction(
 							context.identity.personaUuid,
 							args.chosenCaseIds,
 							lookup,
+							args.androidLookupCommand,
 						),
 					),
 				},

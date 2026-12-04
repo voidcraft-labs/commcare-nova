@@ -23,7 +23,13 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
-import type { BlueprintDoc, CaseListConfig, CaseType } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	CaseListConfig,
+	CaseType,
+	Uuid,
+} from "@/lib/domain";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import type {
 	CaseTileConnectionPredicate,
 	CaseTileConnectionTest,
@@ -245,6 +251,8 @@ export function useCases(args: {
 	previewRun?: string;
 	androidLookupReceipt?: string;
 	androidLookupDisplay?: "matches" | "all";
+	androidLookupCommand?: CalloutCommand;
+	androidLookupProfile?: Uuid;
 	retainSearchResult?: boolean;
 	/** What the device worked out for the search's `_xpath_query` rows,
 	 *  which the server folds (`useSearchCsqlRuntime`). */
@@ -292,6 +300,8 @@ export function useCases(args: {
 		previewRun,
 		androidLookupReceipt,
 		androidLookupDisplay,
+		androidLookupCommand,
+		androidLookupProfile,
 		retainSearchResult,
 		csqlRuntime,
 		chosenCaseIds,
@@ -329,7 +339,7 @@ export function useCases(args: {
 	 * re-reads through the case data revision and the settled rows stay on
 	 * screen. */
 	const requestIdentity = ready
-		? `${runtimeScopeId}\u0000${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${requestScopeKey}\u0000${replacementRevision}\u0000${pageOffset ?? "default"}\u0000${pageLimit ?? "default"}\u0000${personaUuid ?? "me"}\u0000${parentCaseSelectionKey(parentCase)}\u0000${caseIdsKey}\u0000${search}\u0000${defaultSearch}\u0000${deviceKey}\u0000${automaticSelection === true}\u0000${searchSubmission ?? ""}\u0000${previewRun ?? ""}\u0000${androidLookupReceipt ?? ""}\u0000${androidLookupDisplay ?? ""}`
+		? `${runtimeScopeId}\u0000${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${requestScopeKey}\u0000${replacementRevision}\u0000${pageOffset ?? "default"}\u0000${pageLimit ?? "default"}\u0000${personaUuid ?? "me"}\u0000${parentCaseSelectionKey(parentCase)}\u0000${caseIdsKey}\u0000${search}\u0000${defaultSearch}\u0000${deviceKey}\u0000${automaticSelection === true}\u0000${searchSubmission ?? ""}\u0000${previewRun ?? ""}\u0000${androidLookupReceipt ?? ""}\u0000${androidLookupDisplay ?? ""}\u0000${androidLookupCommand ? JSON.stringify(androidLookupCommand) : ""}\u0000${androidLookupProfile ?? ""}`
 		: "";
 	const reloadToken = useMemo(
 		() => [
@@ -427,6 +437,8 @@ export function useCases(args: {
 								...(androidLookupReceipt !== undefined && {
 									androidLookupReceipt,
 									androidLookupDisplay,
+									androidLookupCommand,
+									androidLookupProfile,
 									previewRun,
 								}),
 								...(csqlRuntime !== undefined && { csqlRuntime }),

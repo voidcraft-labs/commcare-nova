@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import type { CaseListDeviceLookup } from "@/lib/domain/modules";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
@@ -133,10 +134,16 @@ export function androidCompanionListFrameTexts(
 	personaUuid: string | undefined,
 	chosenCaseIds: Readonly<Record<string, string>> | undefined,
 	lookup: CaseListDeviceLookup,
+	command?: CalloutCommand,
 ): readonly [string, string] {
 	return [
 		canonicalJsonText(lookup),
-		canonicalJsonText([moduleUuid, personaUuid ?? null, chosenCaseIds ?? {}]),
+		canonicalJsonText([
+			moduleUuid,
+			personaUuid ?? null,
+			chosenCaseIds ?? {},
+			...(command === undefined ? [] : [command]),
+		]),
 	];
 }
 

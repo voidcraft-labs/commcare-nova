@@ -1,4 +1,3 @@
-import { CASE_LIST_LOOKUP_COUNT_DATA_NAME } from "@/lib/commcare/sessionContext";
 import type { CaseIndexRow } from "@/lib/case-store";
 import {
 	restoredCasePropertyText,
@@ -14,7 +13,10 @@ import {
 	workerFixtureRow,
 } from "@/lib/commcare/lookup/row";
 import { INLINE_SEARCH_RESULTS_INSTANCE } from "@/lib/commcare/session";
-import { COMMCARE_SESSION_CONTEXT_FIELDS } from "@/lib/commcare/sessionContext";
+import {
+	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+	COMMCARE_SESSION_CONTEXT_FIELDS,
+} from "@/lib/commcare/sessionContext";
 import { inlineSearchInstance } from "@/lib/commcare/suite/case-search/types";
 import { GROUPS_INSTANCE } from "@/lib/commcare/workerGroupsWire";
 import {
@@ -749,12 +751,19 @@ export function lookupXPathInstances(
 	data: PreviewLookupData | null,
 	options: {
 		readonly includeFixtureAliases?: boolean;
+		readonly suiteScope?: ReadonlyMap<string, string>;
 		readonly fixtureIteration?: PreviewSearchSessionValues["fixtureIteration"];
 	} = {},
 ): ReadonlyMap<string, XPathInstance> {
 	if (data === null) return new Map();
 	return new Map(
 		data.naming.tables.flatMap((table) => {
+			const suiteScope = options.suiteScope;
+			if (
+				suiteScope &&
+				suiteScope.get(table.fixtureId) !== `jr://fixture/${table.fixtureId}`
+			)
+				return [];
 			const rows = data.rowsByTable.get(table.tableId);
 			if (rows === undefined) return [];
 			const shape = new LookupFixtureShape(
@@ -1180,6 +1189,7 @@ export function secondaryXPathInstances(args: {
 	readonly organization?: OrganizationCollections;
 	/** Also serve each table under its suite fixture id (`item-list:<tag>`),
 	 * as a form link's source entry declares it. */
+	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly includeFixtureAliases?: boolean;
 }): ReadonlyMap<string, XPathInstance> {
 	const locations = args.caseDatabase?.locations;
@@ -1204,6 +1214,7 @@ export function secondaryXPathInstances(args: {
 			: []),
 		...lookupXPathInstances(args.lookupData, {
 			fixtureIteration: args.session.fixtureIteration,
+			suiteScope: args.suiteScope,
 			includeFixtureAliases: args.includeFixtureAliases,
 		}),
 		...(args.searchAnswers === undefined
