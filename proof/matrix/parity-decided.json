@@ -901,6 +901,8 @@
 		"hq-search/results-sorted-by-a-saved-owner",
 		"hq-search/results-sorted-by-case-location",
 		"hq-search/search-button-label",
+		"hq-search/search-date-wrapped-in-the-results-list",
+		"hq-search/search-date-wrapped-in-the-web-apps-results-list",
 		"hq-search/search-endpoint",
 		"hq-search/search-input-in-the-results-detail",
 		"hq-search/search-input-in-the-web-apps-results-list",

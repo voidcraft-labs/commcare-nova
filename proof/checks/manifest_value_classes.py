@@ -6035,7 +6035,7 @@ def _prompt_reader(test):
 
 
 def additional_record_type_without_menu(use, manifest):
-    """HQ's Module Settings only offers types in the app's menus (views/modules.py)."""
+    """A menu settings save sends only the currently offered selected types."""
     at = _json(use)
     if at is None:
         return None
@@ -6050,7 +6050,7 @@ def additional_record_type_without_menu(use, manifest):
         row["case_type"] for row in app.get("modules") or []
         if isinstance(row, dict) and isinstance(row.get("case_type"), str) and row["case_type"]
     }
-    return any(name != menu.get("case_type") and name not in available for name in requested)
+    return any(name in available for name in requested) and any(name not in available for name in requested)
 
 
 def search_group_layout_unreadable(use, manifest):
@@ -13434,7 +13434,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 

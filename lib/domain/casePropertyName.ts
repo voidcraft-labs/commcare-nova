@@ -25,9 +25,8 @@ export function isReadableCasePropertyName(value: string): boolean {
 	);
 }
 
-/** Only Advanced Case Management can author a Unicode property write.
- * Formplayer reads the generated element in a form's submitted instance
- * as ASCII, so Android must also be able to read its name. */
+/** Formplayer reads the generated element in a form's submitted instance
+ * as ASCII. A Unicode case property write needs an Android-readable name. */
 export function advancedCasePropertyNeedsAndroid(value: string): boolean {
 	return (
 		submittedElementNameNeedsAndroid(value) &&

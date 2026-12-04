@@ -110,6 +110,7 @@ export function retargetCaseOperationLink(
 	if (
 		link.keepTargetId &&
 		(target?.kind === "expression" ||
+   (target?.kind === "session" && link.target?.kind === "session") ||
 			(target?.kind === "op" &&
 				link.target?.kind === "op" &&
 				target.opUuid === link.target.opUuid))
