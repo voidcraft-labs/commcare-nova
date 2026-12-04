@@ -4,10 +4,14 @@
 // its ties through.
 
 import { describe, expect, it } from "vitest";
+import { testMediaAssetId } from "@/__tests__/helpers/uuid";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { proseText } from "@/lib/domain";
 import { caseListRawText } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
 import {
 	calculatedDeviceText,
+	installedImageReferences,
 	mediaImageReference,
 	orderTermsTie,
 } from "@/lib/preview/engine/caseListFilterFields";
@@ -62,6 +66,65 @@ describe("a property as a device holds it", () => {
 });
 
 describe("an uploaded image's path", () => {
+	it("uses the archive path when a retained filename collides after case folding", () => {
+		const assets = [
+			testMediaAssetId("uppercase"),
+			testMediaAssetId("lowercase"),
+		];
+		const paths = ["jr://file/images/Sign.png", "jr://file/images/sign.png"];
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Intake",
+							type: "survey",
+							fields: assets.map((asset, i) =>
+								f({
+									kind: "text",
+									id: i === 0 ? "first" : "second",
+									label: proseText("Description"),
+									label_media: { image: asset },
+								}),
+							),
+						},
+					],
+				},
+			],
+		});
+		doc.appSettings.retainedMediaPlacements = Object.values(doc.fields).map(
+			(field, index) => ({
+				asset: assets[index],
+				sourcePath: paths[index],
+				site: {
+					kind: "question",
+					owner: field.uuid,
+					role: "image",
+					slot: "label",
+					language: "en",
+				},
+			}),
+		);
+		const one = {
+			kind: "image",
+			status: "ready",
+			contentHash: "a".repeat(64),
+			extension: ".png",
+			sizeBytes: 112,
+		} as const;
+		const partial = installedImageReferences(doc, assets, { [assets[1]]: one });
+		expect(partial(assets[1], paths[1])).toBeUndefined();
+		const complete = installedImageReferences(doc, assets, {
+			[assets[0]]: one,
+			[assets[1]]: { ...one, contentHash: "b".repeat(64) },
+		});
+		expect(complete(assets[0], paths[0])).toBe(paths[0]);
+		expect(complete(assets[1], paths[1])).toMatch(
+			/^jr:\/\/file\/commcare\/b{64}-[-a-f0-9]+\.png$/,
+		);
+	});
+
 	it("names the file by its content hash and extension under jr://file/commcare/", () => {
 		expect(
 			mediaImageReference({ contentHash: "ab12", extension: ".png" }),

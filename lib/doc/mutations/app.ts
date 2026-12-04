@@ -145,6 +145,12 @@ export function applyAppMutation(
 				delete draft.appSettings.formMenuLayout;
 			else if (mut.settings.formMenuLayout !== undefined)
 				draft.appSettings.formMenuLayout = mut.settings.formMenuLayout;
+			if (mut.settings.retainedMediaPlacements === null)
+				delete draft.appSettings.retainedMediaPlacements;
+			else if (mut.settings.retainedMediaPlacements !== undefined)
+				draft.appSettings.retainedMediaPlacements = structuredClone(
+					mut.settings.retainedMediaPlacements,
+				);
 			if (mut.settings.requiredAndroidApps !== undefined) {
 				if (mut.settings.requiredAndroidApps.length === 0)
 					delete draft.appSettings.requiredAndroidApps;

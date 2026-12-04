@@ -54,6 +54,12 @@ export interface ResolveManifestOptions {
 	 */
 	withBytes: boolean;
 	streamBytes?: boolean;
+	/** A reading can add staged files before assigning physical paths. */
+	applyRetainedPlacements?: false;
+	/** An authorized metadata snapshot can supply the requested Project rows. */
+	loadAssets?: (
+		ids: readonly MediaAssetId[],
+	) => Promise<readonly MediaAssetRecord[]>;
 	/**
 	 * The paths the export's target holds for its uploaded files, by asset:
 	 * a file that came in from CommCare HQ keeps the path HQ holds it under
@@ -121,7 +127,10 @@ export async function resolveMediaManifest(
 	const rows =
 		realIds.length === 0
 			? []
-			: (await loadAssetsByIds(realIds, projectId)).filter(
+			: (
+					await (options.loadAssets?.(realIds) ??
+						loadAssetsByIds(realIds, projectId))
+				).filter(
 					(row): row is MediaAssetRecord & { kind: MediaKind } =>
 						row.status === "ready" && isMediaKind(row.kind),
 				);
@@ -179,7 +188,9 @@ export async function resolveMediaManifest(
 	const manifest = new Map<IconRef, ResolvedMediaAsset>();
 	for (const [id, asset] of entries) manifest.set(id, asset);
 	for (const [id, asset] of builtinEntries) manifest.set(id, asset);
-	return withPlacedMediaFiles(doc, manifest);
+	return options.applyRetainedPlacements === false
+		? manifest
+		: withPlacedMediaFiles(doc, manifest);
 }
 
 /**
