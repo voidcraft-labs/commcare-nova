@@ -2020,6 +2020,12 @@ export const searchInputValidationSchema = z.strictObject({
 	message: z.string().min(1).optional(),
 	/** Read HQ's existing message when a transport guard shares the check. */
 	keepMessage: z.literal(true).optional(),
+	/** Positions of transport checks in an adopted validation's conjunction. */
+	guardPositions: z
+		.array(z.number().int().nonnegative())
+		.min(1)
+		.refine((positions) => new Set(positions).size === positions.length)
+		.optional(),
 });
 export type SearchInputValidation = z.infer<typeof searchInputValidationSchema>;
 

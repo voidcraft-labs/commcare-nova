@@ -1353,6 +1353,35 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 		);
 	});
 
+	it("preserves a transport clause already written before the authored validation", async () => {
+		const baseline = await documentOf(() => {});
+		const [guard] = third(exportedBody(baseline.doc)).validations as {
+			test: string;
+		}[];
+		const authored = typedRule("status", "^[A-Z].*$");
+		const candidate = `(${guard.test}) and (${authored})`;
+		const { doc, rewrites } = await documentOf((body) => {
+			third(body).validations = [{ test: candidate, text: {} }];
+		});
+		const [published] = third(exportedBody(doc)).validations as JsonObject[];
+		expect(published).toEqual({
+			test: expect.stringMatching(/^[\s\S]+contains[\s\S]+regex[\s\S]+$/),
+			text: {},
+		});
+		expect(String(published.test).split("contains").length).toBe(3);
+		const input = doc.modules[
+			doc.moduleOrder[0]
+		].caseListConfig?.searchInputs.find(({ name }) => name === "status");
+		expect(input).toMatchObject({ validation: { guardPositions: [0] } });
+		const returned = await documentOf((body) => {
+			third(body).validations = [published];
+		});
+		expect(third(exportedBody(returned.doc)).validations).toEqual([published]);
+		expect(rewrites.filter(({ id }) => id === "search-value-guards")).toEqual(
+			[],
+		);
+	});
+
 	it.each([
 		["a different field's lowercase check", typedRule("case_name", "^[a-z]+$")],
 		["a rule allowing both quote kinds", typedRule("status", "^.+$")],

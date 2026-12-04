@@ -312,6 +312,7 @@ export type SortKey = { readonly showOwner?: "name" } & (
 	  }
 	| {
 			readonly kind: "distance";
+			readonly mode?: "display";
 			readonly valueId: string;
 			readonly expression: DomainExpression;
 			readonly comparator: "text" | "integer" | "decimal";
@@ -326,7 +327,7 @@ export type SortKey = { readonly showOwner?: "name" } & (
 			readonly relation?: {
 				readonly via: readonly [RelationStep, ...RelationStep[]];
 			};
-			readonly display: "always" | "flag";
+			readonly display: "always" | "flag" | "count";
 			readonly thresholdDays: number;
 			readonly divisorDays: number;
 			readonly text: string;
@@ -339,6 +340,7 @@ export type SortKey = { readonly showOwner?: "name" } & (
 			 *  matches where it is one of the value's space-separated tokens
 			 *  (commcare-core `XPathSelectedFunc`), compared as text. */
 			readonly kind: "case-mapping";
+			readonly allLabels?: true;
 			readonly expression: DomainExpression;
 			readonly rows: readonly ({
 				readonly result: string;
