@@ -40,6 +40,7 @@ import {
 import {
 	basicOwnTextOverlap,
 	basicWorkerTextOverlap,
+	basicWorkerWriteOrder,
 	type PlacementSubject,
 	placedBasic,
 	planPlacements,
@@ -112,7 +113,11 @@ import {
 	statedBack,
 } from "./conditions";
 import { retainOpeningDestinations } from "./openingAssignments";
-import { inWireScopeOrder, ORDER_CLAIMS } from "./operationOrder";
+import {
+	inWireScopeOrder,
+	orderBasicWorkerWrites,
+	ORDER_CLAIMS,
+} from "./operationOrder";
 import {
 	readPreloads,
 	settlePreloadDefaults,
@@ -946,26 +951,22 @@ function settleCaseChanges(
 	doc: BlueprintDoc,
 	form: DraftForm,
 ): void {
-	const workerOverlap = basicWorkerTextOverlap(doc, form.uuid);
-	let operations = doc.forms[form.uuid]?.caseOperations ?? [];
+	let operations: readonly CaseOperation[] =
+		doc.forms[form.uuid]?.caseOperations ?? [];
 	if (operations.length === 0) return;
-	if (workerOverlap !== undefined) {
-		const authoredAt = operations.findIndex(
-			({ uuid }) => uuid === workerOverlap.authored,
-		);
-		const managedAt = operations.findIndex(
-			({ uuid }) => uuid === workerOverlap.managed,
-		);
-		if (managedAt < authoredAt) {
-			const revised = [...operations];
-			revised.splice(managedAt, 1);
-			revised.splice(authoredAt, 0, operations[managedAt]);
+	const workerOrder = basicWorkerWriteOrder(doc, form.uuid);
+	if (workerOrder !== undefined) {
+		const revised = orderBasicWorkerWrites(operations, workerOrder);
+		if (revised !== operations) {
 			doc = withCandidate(doc, (draft) => {
-				draft.forms[form.uuid].caseOperations = revised;
+				draft.forms[form.uuid].caseOperations = [...revised];
 			});
 			ctx.doc = doc;
 			operations = revised;
 		}
+	}
+	const workerOverlap = basicWorkerTextOverlap(doc, form.uuid);
+	if (workerOverlap !== undefined) {
 		const authored = saveToCaseReading(form)?.proposals.find(
 			(one) => one.uuid === workerOverlap.authored,
 		);

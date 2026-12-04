@@ -831,3 +831,73 @@ def test_generated_navigation_icon_requests_the_saved_network_image(
     assert visit["image"]["uri"] == address, visit
     matches = [request for request in requests if request["url"] == (scheme.lower() + address[len(scheme):])]
     assert matches and any(request["status"] == 200 for request in matches), requests
+
+
+def test_named_installation_uses_its_packaged_icon_despite_another_languages_network_icon(
+    hq, android_documents, android_walk_evidence,
+):
+    from dataclasses import replace
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.hq.seams import build_seams
+    from proof.hq.test_installation_profiles import offline_download, profile_payload
+    from proof.observe import publish
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import Published
+
+    document = android_documents[DOCUMENT]
+    export = document.exports["maximum"]
+    base = export.configuration.hq()
+    configuration = replace(base, privileges=base.privileges | {"BUILD_PROFILES"})
+    address = "HTTPS://media.proof.test/menu.png"
+    key = "modules.m0.icon"
+    with hq_check(configuration) as (unit, _):
+        app_id, refusal, lookups = publish.create(unit, export)
+        assert refusal is None, refusal
+        assert lookups is None or not lookups["errors"], lookups
+        for request, _ in export.content.media_uploads():
+            result = operations.apply_media_upload(unit, app_id, request.upload())
+            assert result.status == 200, result.response
+        add_french = apps.generated_menu_icon(Published(document, export, unit, app_id), "other-language")
+
+        def profile_languages(stored):
+            add_french(stored)
+            app = operations.held_app(unit, app_id)
+            menu = app.get_module(0)
+            menu.media_image["fr"] = menu.media_image["en"]
+            app.set_translations("en", {**app.translations.get("en", {}), key: address})
+            app.save()
+            stored.clear()
+            stored.update(app.to_json())
+            stored["build_profiles"] = {
+                "french": profile_payload("French", ["fr"]),
+                "english": profile_payload("English", ["en"]),
+            }
+
+        with formplayer_hq.serve(unit, document, app_id, change=profile_languages) as release:
+            build = operations.held_app(unit, release.build_id)
+            with build_seams(), unit.committing():
+                french = offline_download(unit, build, "french")
+                english = offline_download(unit, build, "english")
+            french_icon = parse_app_strings(french["fr/app_strings.txt"].decode())[key]
+            assert french_icon.startswith("jr://file/"), french_icon
+            assert french[french_icon.removeprefix("jr://file/")]
+            assert parse_app_strings(french["default/app_strings.txt"].decode())[key] == french_icon
+            assert parse_app_strings(english["en/app_strings.txt"].decode())[key] == address
+            assert parse_app_strings(english["default/app_strings.txt"].decode())[key] == address
+            blobs = Blobs()
+            installed = nav(
+                release, blobs, label="french-packaged-icon", archive=observe.archive_bytes(french.items()), paths=[[]],
+            )
+            answer = blobs.get_json(installed["answer"])
+            android_walk_evidence(answer)
+            assert answer["install"] == "Installed", answer
+            assert answer["signIn"].startswith("Success("), answer
+            menu = answer["navs"][FIRST_MENU]["steps"][-1]["menu"]
+            (visit,) = [item for item in menu["items"] if item["id"] == VISITS]
+            assert visit["image"] == {"uri": french_icon, "held": True}, visit

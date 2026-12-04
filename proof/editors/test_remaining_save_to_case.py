@@ -1900,3 +1900,107 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
         assert result.status == 200 and result.response["success"], result
         assert renamed in open_and_save()
         exercise("nova-reopened")
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "independent"])
+def test_basic_editor_index_name_reaches_the_build_only_if_it_has_a_parent(
+    hq, core_runner, editor_driver, tmp_path, linked,
+):
+    import json
+    from pathlib import Path
+
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.editors.hq import EditorRunFailed
+    from proof.hq.configuration import Configuration
+    from proof.hq.conftest import nova_shaped_upload
+
+    from corehq import privileges
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+
+    invalid = "invalid/child"
+    fixture = Path(__file__).resolve().parents[1] / "hq-reads" / "targeted-migration-extension-children" / "app-source.json"
+    response = json.loads(fixture.read_text())
+    raw = response["body"]
+    source = json.loads(raw) if isinstance(raw, str) else raw
+    form = source["modules"][0]["forms"][0]
+    actions = form["actions"]
+    actions["open_case"]["name_update"]["question_path"] = "/data/patient_name"
+    if not linked:
+        actions["open_case"]["condition"]["type"] = "never"
+        actions["update_case"]["condition"]["type"] = "never"
+    _, child = actions["subcases"]
+    child["name_update"]["question_path"] = "/data/contact_name"
+    child["reference_id"] = invalid
+    actions["subcases"] = [child]
+    xml = XFormBuilder("Register")
+    for name in ("patient_name", "contact_name"):
+        xml.new_question(name, name.replace("_", " ").capitalize(), "string")
+    authored = xml.tostring(xml_declaration=True)
+    form["xmlns"] = xml.xmlns
+    source["_attachments"][f"{form['unique_id']}.xml"] = authored.decode()
+
+    with hq_check(Configuration(privileges={"CHILD_CASES"})) as (state, record):
+        with state.operation("retain-basic-subcase-reference", b"basic-subcase-reference"):
+            response = operations.apply_upload(state, nova_shaped_upload(source, source["name"]))
+        assert response.status == 201 and response.response["success"], response
+        app_id = response.response["app_id"]
+        actual = operations.held_app(state, app_id)
+        form_id = actual.get_module(0).get_form(0).unique_id
+        current = operations.held_app(state, app_id).get_form(form_id)
+        [kept] = current.actions.subcases
+        assert kept.reference_id == invalid and current.requires == "none"
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "basic-connection-check@example.invalid", edit_locations=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project, media = retain.project_data_reads(author, app_id, credential)
+        reader_source = retain.reading_input(answers, project, media, BASE, claims="full")
+        [read] = retain.run_bundle([{"id": f"basic-connection-{linked}", "mode": "first-read", "input": reader_source}])
+        expected = ("subcases-reference-id-not-xml-name" if linked
+                    else "basic-independent-subcase-changes-selection-on-save")
+        assert read["kind"] == "account" and f"forms-and-case-writes/{expected}" in {
+            finding["code"] for finding in read["findings"]
+        }, read
+        if linked:
+            with pytest.raises(ValueError, match="Invalid tag name") as problem:
+                compare.build(state, app_id, record)
+            with pytest.raises(EditorRunFailed, match="Invalid tag name"):
+                pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form_id)
+            write_evidence("basic-index-invalid-tag", {"saved": invalid, "build": str(problem.value)})
+            return
+
+        assert not current.actions.open_case.condition.is_active()
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            run = _survey_run(core_runner, application["app"], current, {
+                "/data/patient_name": "Untouched answer",
+                "/data/contact_name": "Independent contact",
+            })
+        assert run["end"] == "submitted", run
+        payload, _ = unmarked_submission(run)
+        tree = etree.fromstring(payload)
+        [created] = [node for node in tree.iter(f"{CASE}case") if node.find(f"{CASE}create") is not None]
+        assert created.findtext(f"{CASE}create/{CASE}case_name") == "Independent contact"
+        assert created.find(f"{CASE}index") is None
+        submitted = operations.process_case_blocks(state, payload)
+        assert submitted.refusal is None
+        [case] = list(submitted.touched.values())
+        assert case.case.name == "Independent contact" and case.case.indices == []
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        edited = operations.held_app(state, app_id).get_form(form_id)
+        assert edited.requires == "case"
+        [kept] = edited.actions.subcases
+        assert kept.reference_id == invalid
+        with pytest.raises(ValueError, match="Invalid tag name") as problem:
+            compare.build(state, app_id, record)
+        write_evidence("basic-index-unused-without-parent", {
+            "saved": invalid, "caseId": case.case.case_id, "requiresBefore": current.requires,
+            "requiresAfter": edited.requires, "buildAfter": str(problem.value),
+        })

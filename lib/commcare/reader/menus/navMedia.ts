@@ -11,7 +11,6 @@ import {
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import {
-	isAndroidNetworkIconAddress,
 	isNavigationIconAddress,
 	isRetainedNavigationAudioAddress,
 	isUnmappedNavigationRecording,
@@ -296,10 +295,6 @@ const generatedIconAddress = take(
 	"application-and-settings/translations-generated-navigation-icon-address",
 	"schema:Application.translations",
 );
-const generatedUnrecognizedIconAddress = take(
-	"application-and-settings/translations-generated-navigation-icon-address-unrecognized-scheme",
-	"schema:Application.translations",
-);
 const generatedAudioAddress = take(
 	"application-and-settings/translations-generated-navigation-audio-without-local-reference",
 	"schema:Application.translations",
@@ -335,7 +330,6 @@ const generatedMediaNoEffect = account(
 defineClaims("menus.navMedia", {
 	generatedMediaClaim,
 	generatedIconAddress,
-	generatedUnrecognizedIconAddress,
 	generatedAudioAddress,
 	generatedMediaNotPackaged,
 	generatedMenuIconWithoutMapping,
@@ -679,11 +673,7 @@ export function accountNavigationMediaOverride(
 		if (carrier && readAddress(carrier, override.language) === override.path) {
 			held.json.take(
 				held.key,
-				audio
-					? generatedAudioAddress
-					: isAndroidNetworkIconAddress(override.path)
-						? generatedIconAddress
-						: generatedUnrecognizedIconAddress,
+				audio ? generatedAudioAddress : generatedIconAddress,
 				() => override.path,
 			).value;
 		} else {

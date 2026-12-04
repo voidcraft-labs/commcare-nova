@@ -54,6 +54,11 @@ import { PortaledContentDirectionProvider } from "@/components/shadcn/portaled-c
 import { Spinner } from "@/components/shadcn/spinner";
 import { useProjectToast } from "@/lib/collab/useProjectToast";
 import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
+import { useBlueprintDocShallow } from "@/lib/doc/hooks/useBlueprintDoc";
+import {
+	androidNavigationIconIssue,
+	pickAndroidNavigationSource,
+} from "@/lib/domain/navigationAvailability";
 import type { Uuid } from "@/lib/doc/types";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
@@ -213,6 +218,31 @@ export function PreviewShell() {
 	const installed = usePreviewInstalledAndroidApps();
 	const setInstalled = useSetPreviewAndroidAppInstalled();
 	const missing = missingAndroidApps(platform, requiredAndroidApps, installed);
+	const { profileUuid } = useBuilderLanguage();
+	const blueprint = useBlueprintDocShallow(pickAndroidNavigationSource);
+	const useAndroid =
+		mode === "preview" && !atDeviceHome && platform === "android";
+	const installationIssue = useMemo(
+		() =>
+			useAndroid
+				? androidNavigationIconIssue(blueprint, profileUuid)
+				: undefined,
+		[blueprint, profileUuid, useAndroid],
+	);
+	if (installationIssue) {
+		return (
+			<section
+				className="mx-auto my-8 max-w-sm space-y-3 px-4"
+				aria-labelledby="installation-issue-heading"
+			>
+				<h2 id="installation-issue-heading" className="text-sm font-medium">
+					This installation can’t open on Android
+				</h2>
+				<p className="text-sm text-nova-text-muted">{installationIssue}</p>
+			</section>
+		);
+	}
+
 	if (mode === "preview" && !atDeviceHome && missing.length) {
 		return (
 			<section

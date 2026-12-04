@@ -17,7 +17,6 @@
  */
 
 import { produce } from "immer";
-import { contentRunsOn } from "@/lib/domain/platformUses";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -26,10 +25,12 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { effectiveAppLocalization, proseText } from "@/lib/domain";
+import { installationArchiveIssue } from "@/lib/domain/installationProfiles";
 import {
 	navigationFilesInLanguage,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
+import { contentRunsOn } from "@/lib/domain/platformUses";
 import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
 import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
@@ -1248,15 +1249,13 @@ describe("an override of a generated media key in `translations`", () => {
 			expect(findings(original)).toEqual([]);
 			if (original.kind !== "read") throw new Error("The menu did not read.");
 			const doc = original.draft.doc;
-			const nativeNetwork = scheme === "http" || scheme === "https";
-			expect(contentRunsOn(doc)).toEqual(
-				nativeNetwork ? ["web-apps"] : ["web-apps", "android"],
-			);
+			expect(contentRunsOn(doc)).toEqual(["web-apps"]);
 			expect(
-				original.draft.declaration.choices.some(
-					({ runsOnlyOn }) => runsOnlyOn !== "web-apps",
-				),
-			).toBe(!nativeNetwork);
+				original.draft.declaration.kind === "choices" &&
+					original.draft.declaration.choices.some(
+						({ runsOnlyOn }) => runsOnlyOn !== "web-apps",
+					),
+			).toBe(false);
 			const uuid = doc.moduleOrder[0];
 			const menu = doc.modules[uuid];
 			const languages = effectiveAppLocalization(doc.localization);
@@ -1295,6 +1294,70 @@ describe("an override of a generated media key in `translations`", () => {
 			).toBeUndefined();
 		},
 	);
+
+	it("keeps the Android installation whose languages use packaged icons", async () => {
+		const address = "HTTPS://media.example.invalid/clinic.png";
+		const result = await readWithMedia(app(), (json) => {
+			json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+			json.translations = { en: { "modules.m0.icon": address } };
+			json.build_profiles = {
+				spanish: { name: "Spanish", langs: ["es"] },
+				english: { name: "English", langs: ["en"] },
+			};
+		});
+		if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+		const doc = result.draft.doc;
+		const profiles = Object.values(doc.appSettings.installationProfiles ?? {});
+		const spanish = profiles.find(({ name }) => name === "Spanish");
+		const english = profiles.find(({ name }) => name === "English");
+		if (!spanish || !english)
+			throw Error("Expected both installation profiles.");
+		expect(contentRunsOn(doc)).toEqual(["web-apps", "android"]);
+		expect(installationArchiveIssue(doc)).toContain("uses a web address");
+		expect(installationArchiveIssue(doc, english.uuid)).toContain(
+			"uses a web address",
+		);
+		expect(installationArchiveIssue(doc, spanish.uuid)).toBeUndefined();
+		const assets = manifestFor(doc);
+		const { tables } = compileCczParts(
+			expandDoc(doc, { assets }),
+			doc.appName,
+			doc,
+			{
+				assets,
+				installationProfileUuid: spanish.uuid,
+				runtimeTarget: {
+					server: "production",
+					domain: "media-proof",
+					appId: doc.appId,
+				},
+			},
+		);
+		expect(tables.default.get("modules.m0.icon")).toMatch(/^jr:\/\/file\//);
+		expect(tables.es.get("modules.m0.icon")).toMatch(/^jr:\/\/file\//);
+	});
+
+	it("retains addresses on a module without a tile and a permanently hidden form", async () => {
+		const address = "https://media.example.invalid/clinic.png";
+		const result = await readWithMedia(app(), (json) => {
+			const module = json.modules[0];
+			module.put_in_root = true;
+			module.media_image = { en: MENU_ICON, es: MENU_ICON };
+			const form = module.forms[0];
+			form.form_filter = "false()";
+			form.media_image = { en: MENU_ICON, es: MENU_ICON };
+			json.translations = {
+				en: { "modules.m0.icon": address, "forms.m0f0.icon": address },
+			};
+		});
+		if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+		const module = result.draft.doc.modules[result.draft.doc.moduleOrder[0]];
+		const form =
+			result.draft.doc.forms[result.draft.doc.formOrder[module.uuid][0]];
+		expect(module.mediaByLanguage?.eng?.iconAddressOverride).toBe(address);
+		expect(form.mediaByLanguage?.eng?.iconAddressOverride).toBe(address);
+		expect(contentRunsOn(result.draft.doc)).toEqual(["web-apps", "android"]);
+	});
 
 	it("keeps network icon keys on form commands, case list entries and registration actions", async () => {
 		const address = "http://media.example.invalid/linked.png";

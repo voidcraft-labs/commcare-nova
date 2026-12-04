@@ -2014,7 +2014,7 @@
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-navigation-icon-address",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: preserves the address for Web Apps. Web Apps passes direct HTTP to the browser and looks up other values in the released media map. The Android menu loads lowercase HTTP and HTTPS addresses on its UI thread and stops when Android denies the request.",
+		"dispositionCell": "**HELD**: preserves the address for Web Apps. Web Apps passes direct HTTP to the browser and looks up other values in the released media map. The Android menu loads HTTP and HTTPS addresses on its UI thread and stops when Android denies the request.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -2027,28 +2027,6 @@
 		},
 		"emission": {
 			"cell": "The saved network address under the navigation item’s current icon key",
-			"markers": []
-		},
-		"gates": []
-	},
-	{
-		"id": "application-and-settings/translations-generated-navigation-icon-address-unrecognized-scheme",
-		"area": "application-and-settings",
-		"section": "Application",
-		"item": "A navigation icon URL has uppercase letters in the HTTP or HTTPS scheme",
-		"surfaceKeys": ["schema:Application.translations"],
-		"valueClass": "generated-navigation-icon-address-unrecognized-scheme",
-		"disposition": "HELD",
-		"dispositionCell": "**HELD**: retains the exact string. Both clients use their missing-image presentation when they cannot resolve this address.",
-		"slotChanges": [],
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
-		},
-		"emission": {
-			"cell": "The saved locale value under the item’s generated icon key",
 			"markers": []
 		},
 		"gates": []
