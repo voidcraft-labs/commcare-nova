@@ -16,6 +16,10 @@ import {
 	menuWithInheritedCaseSettings,
 } from "@/lib/domain/listedForms";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
+import {
+	activeRetainedMediaPlacements,
+	retainedMediaFileIsInstalled,
+} from "@/lib/domain/mediaPlacement";
 import { walkAssetRefs } from "@/lib/domain/mediaRefs";
 import {
 	isUnmappedNavigationRecording,
@@ -29,7 +33,8 @@ import {
 	generatedWordingOverrides,
 } from "./generatedWording";
 import { projectMenuBadge } from "./menuBadge";
-import { requireAssetRef } from "./multimedia/assetWirePath";
+import { jrFileRef, requireAssetRef } from "./multimedia/assetWirePath";
+import { placedMediaRef, withPlacedMediaFiles } from "./multimedia/placedFiles";
 import { basicActionsWriteWorker } from "./session";
 import { inlineSearchInstance } from "./suite/case-search/types";
 import type { TargetFacts } from "./targetFacts";
@@ -380,14 +385,32 @@ function installedMediaOf(
 		}
 	}
 	for (const asset of otherUses) caseImages.delete(asset);
-	if (caseImages.size === 0 && navigation.size === 0) return assets;
+	const placements = [...activeRetainedMediaPlacements(doc).values()];
+	if (caseImages.size === 0 && navigation.size === 0 && placements.length === 0)
+		return assets;
 	const app = effectiveAppLocalization(doc.localization);
 	const languages =
 		profileUuid === undefined
 			? undefined
 			: installationLanguages(doc, profileUuid);
+	const codes =
+		languages && new Set(languages.map((language) => app.wireCodes[language]));
 	return new Map(
-		[...assets].filter(([id]) => {
+		[...assets].filter(([id, asset]) => {
+			const source = asset.retainedSourcePath ?? jrFileRef(asset.wirePath);
+			if (
+				placements.some(
+					(placement) =>
+						placement.sourcePath === source &&
+						placement.asset === asset.assetId,
+				)
+			)
+				return retainedMediaFileIsInstalled(
+					placements,
+					asset.assetId,
+					source,
+					codes,
+				);
 			const role =
 				navigation.get(id) ?? (caseImages.has(id) ? "icon" : undefined);
 			return (
@@ -552,7 +575,7 @@ function compileArchive(
 			),
 		),
 	);
-	const assets = opts.assets;
+	const assets = opts.assets && withPlacedMediaFiles(authoredDoc, opts.assets);
 	const lookupNaming = opts.lookupNaming;
 	const localization = commCareLocalization(
 		authoredDoc,
@@ -1776,6 +1799,23 @@ function compileArchive(
 			)
 				addresses.add(requireAssetRef(asset, assets, "unavailable menu file"));
 		}
+		if (assets) {
+			const installed = new Set(
+				[...installedMedia.values()].map((file) => jrFileRef(file.wirePath)),
+			);
+			for (const code of localization.languages) {
+				const saved = localization.menuMediaOverride(code, carrier);
+				const id = role === "icon" ? saved.icon : saved.audioLabel;
+				const path = localization.navigationSourcePath(
+					code,
+					carrier,
+					role === "icon" ? "icon" : "audio",
+					"override",
+				);
+				const placed = id && placedMediaRef(id, path, assets);
+				if (placed && !installed.has(placed)) addresses.add(placed);
+			}
+		}
 		if (addresses.size > 0)
 			(role === "audioLabel"
 				? retainedUnavailableAudio
@@ -1963,18 +2003,33 @@ function compileArchive(
 						? localization.navigationMedia(language, menuFile.carrier)
 						: {
 								icon: override.icon ?? ordinary.icon,
+								iconSourcePath:
+									override.icon !== undefined
+										? localization.navigationSourcePath(
+												language,
+												menuFile.carrier,
+												"icon",
+												"override",
+											)
+										: localization.navigationSourcePath(
+												language,
+												menuFile.carrier,
+												"icon",
+												"ordinary",
+											),
 								iconAddress:
 									override.iconAddress ??
 									(override.icon === undefined
 										? ordinary.iconAddress
 										: undefined),
 							};
-				const { icon, iconAddress } = display;
+				const { icon, iconAddress, iconSourcePath } = display;
 				if (iconAddress !== undefined) table.set(localeId, iconAddress);
 				else if (icon && icon !== "blank")
 					table.set(
 						localeId,
-						requireAssetRef(icon, assets, "local menu translation"),
+						placedMediaRef(icon, iconSourcePath, assets) ??
+							requireAssetRef(icon, assets, "local menu translation"),
 					);
 				continue;
 			}

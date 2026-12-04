@@ -15,6 +15,7 @@ import {
 	type ResolvedMediaAsset,
 	wirePathFor,
 } from "@/lib/commcare/multimedia/assetWirePath";
+import { withPlacedMediaFiles } from "@/lib/commcare/multimedia/placedFiles";
 import type { BlueprintDoc } from "@/lib/domain";
 import { walkAssetRefs } from "@/lib/domain/mediaRefs";
 import type { PreparedExportBoundary } from "@/lib/export/boundaryValidation";
@@ -84,7 +85,7 @@ export function adoptionExportBoundary(
 			: lookupWireNaming(lookupDefinitions);
 	return {
 		doc,
-		assets: assets as AssetManifest,
+		assets: withPlacedMediaFiles(doc, assets as AssetManifest),
 		attachmentTarget: { origin: target.origin, domain: target.domain },
 		...(naming !== undefined && { lookupNaming: naming }),
 	};

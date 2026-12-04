@@ -36,6 +36,7 @@ import type { MediaAssetId } from "@/lib/domain/multimedia";
 import type { ProjectedMenuBadge } from "../menuBadge";
 import type { InstanceSink } from "../xpath/wire/instances";
 import { type AssetManifest, requireAssetRef } from "./assetWirePath";
+import { placedMediaRef } from "./placedFiles";
 
 /** The HQ-shell media dicts a carrier needs stamped. Empty objects when
  *  the carrier has no media — matching the shell's default and the
@@ -104,6 +105,22 @@ export function localizedNavMediaDicts(
 		};
 	const media_image: Record<string, string> = {};
 	const media_audio: Record<string, string> = {};
+	const print = (
+		asset: IconRef,
+		code: string,
+		role: "icon" | "audioLabel",
+		files: AssetManifest,
+	) =>
+		placedMediaRef(
+			asset,
+			localization.navigationSourcePath(
+				code,
+				carrier,
+				role === "icon" ? "icon" : "audio",
+				"ordinary",
+			),
+			files,
+		) ?? requireAssetRef(asset, files, where);
 	if (manifest)
 		for (const code of localization.languages) {
 			const stored = localization.storedMenuMedia(code, carrier);
@@ -123,7 +140,7 @@ export function localizedNavMediaDicts(
 						: stored.iconAddress === undefined)
 				)
 					dictionary[code] =
-						asset === "blank" ? "" : requireAssetRef(asset, manifest, where);
+						asset === "blank" ? "" : print(asset, code, role, manifest);
 			}
 		}
 	if (manifest)
@@ -147,7 +164,7 @@ export function localizedNavMediaDicts(
 						: slots.ordinaryIconAddress === undefined)
 				)
 					dictionary[code] =
-						asset === "blank" ? "" : requireAssetRef(asset, manifest, where);
+						asset === "blank" ? "" : print(asset, code, role, manifest);
 			}
 		}
 	return { ...switches, media_image, media_audio };
