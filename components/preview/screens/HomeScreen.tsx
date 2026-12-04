@@ -72,7 +72,11 @@ import {
 } from "@/lib/session/hooks";
 import { DeviceHomeScreen } from "./DeviceHomeScreen";
 import { PreviewMenuChoice, PreviewMenuChoices } from "./MenuLayout";
-import { PreviewCaseListRow, PreviewFormRow } from "./MenuScreenRows";
+import {
+	PreviewCaseListRow,
+	PreviewFormRow,
+	PreviewNavigationIcon,
+} from "./MenuScreenRows";
 import { choosePreviewMenuTile } from "./moduleScreenNavigation";
 
 const FIRST_MENU: MenuScreen = { kind: "first-menu" };
@@ -332,6 +336,9 @@ function ModuleListHome() {
 								badge={badges?.get(key)}
 								key={key}
 								form={form}
+								iconAddress={menuSource.iconAddressAt(
+									menuSource.doc.forms[form.uuid],
+								)}
 								audioAddress={
 									menuSource.audioAt(menuSource.doc.forms[form.uuid])
 										.audioAddress
@@ -398,6 +405,9 @@ function ModuleListHome() {
 								key={key}
 								entry={{ ...caseList, audioLabel: navigationAudio.audioLabel }}
 								audioAddress={navigationAudio.audioAddress}
+								iconAddress={menuSource.iconAddressAt(
+									menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,
+								)}
 								index={mIdx}
 								label={
 									(localizedValues.get(
@@ -476,24 +486,23 @@ function ModuleListHome() {
 								}
 								className="nova-focusable w-full flex items-center gap-4 p-4 rounded-xl bg-pv-surface border border-pv-input-border hover:border-pv-input-focus hover:translate-y-[-1px] transition-all duration-200 cursor-pointer text-left group"
 							>
-								{mod.icon ? (
-									// Module menu-tile icon: CommCare shows it on the
-									// module's home-screen tile.
-									<ProjectMediaImage
-										assetId={mod.icon}
-										alt=""
-										className="w-10 h-10 rounded-lg object-cover shrink-0"
-									/>
-								) : (
-									<div className="w-10 h-10 rounded-lg bg-pv-accent/10 flex items-center justify-center shrink-0">
-										<Icon
-											icon={tablerGridDots}
-											width="20"
-											height="20"
-											className="text-pv-accent-bright"
-										/>
-									</div>
-								)}
+								<PreviewNavigationIcon
+									assetId={mod.icon}
+									address={menuSource.iconAddressAt(
+										menuSource.doc.modules[mod.uuid],
+									)}
+									className="w-10 h-10 rounded-lg object-cover shrink-0"
+									fallback={
+										<div className="w-10 h-10 rounded-lg bg-pv-accent/10 flex items-center justify-center shrink-0">
+											<Icon
+												icon={tablerGridDots}
+												width="20"
+												height="20"
+												className="text-pv-accent-bright"
+											/>
+										</div>
+									}
+								/>
 								<div className="flex-1 min-w-0">
 									<div className="font-medium text-nova-text group-hover:text-pv-accent-bright transition-colors">
 										{localizedModuleName}

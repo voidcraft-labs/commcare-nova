@@ -455,6 +455,10 @@ export function readMediaMap(
 		readonly place: HqPlace;
 		readonly slot: string;
 		readonly mediaKind: MediaKind;
+		readonly imageMappingPackage?: (path: string) => {
+			readonly full: boolean;
+			readonly languages: readonly string[];
+		};
 	},
 ):
 	| { readonly kind: "asset"; readonly assetId: string }
@@ -492,6 +496,7 @@ export function readMediaMap(
 			ctx.facts.mediaReferences.push({
 				path,
 				shownLanguages: languagesByPath.get(path),
+				imageMappingPackage: at.imageMappingPackage?.(path),
 				assetId: asset.assetId,
 				mediaKind: at.mediaKind,
 				place: at.place,
@@ -513,6 +518,7 @@ export function readMediaMap(
 		path,
 		mediaKind: at.mediaKind,
 		resolution: resolution.kind,
+		imageMappingPackage: at.imageMappingPackage?.(path),
 		place: at.place,
 		...(pointer !== undefined && { pointer }),
 		slot: at.slot,

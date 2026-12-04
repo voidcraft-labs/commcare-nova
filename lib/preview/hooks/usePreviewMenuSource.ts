@@ -22,6 +22,9 @@ export function usePreviewMenuSource(
 	profileUuid?: Uuid,
 ): PreviewMenuSource & {
 	readonly doc: BlueprintDoc;
+	readonly iconAddressAt: (
+		carrier: NavigationMedia | undefined,
+	) => string | undefined;
 	readonly audioAt: (carrier: NavigationMedia | undefined) => {
 		readonly audioLabel?: MediaAssetId;
 		readonly audioAddress?: string;
@@ -32,7 +35,7 @@ export function usePreviewMenuSource(
 	// keeps their updates from restarting an unchanged case-data request.
 	const doc = useBlueprintDocShallow(pickBlueprintDoc);
 	return useMemo(() => {
-		const { projected, audioAt } = previewNavigationMedia(
+		const { projected, iconAddressAt, audioAt } = previewNavigationMedia(
 			doc,
 			language,
 			profileUuid,
@@ -70,6 +73,7 @@ export function usePreviewMenuSource(
 			moduleOrder: doc.moduleOrder,
 			caseTypes: doc.caseTypes ?? EMPTY_CASE_TYPES,
 			formOrder: doc.formOrder,
+			iconAddressAt,
 			audioAt,
 		};
 	}, [doc, language, profileUuid]);

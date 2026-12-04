@@ -145,6 +145,9 @@ export function localizedNavMediaDicts(
 	return { ...switches, media_image, media_audio };
 }
 
+/** A navigation image can use a saved URL outside the asset manifest. */
+export type NavigationImageReference = IconRef | { readonly address: string };
+
 /** A localized recording can use a saved reference outside the asset manifest. */
 export type NavigationAudioReference =
 	| MediaAssetId
@@ -177,7 +180,7 @@ export interface NavMenuNode {
 export function buildNavMenuNode(
 	textLocaleId: string,
 	mediaLocaleBase: string,
-	icon: IconRef | undefined,
+	icon: NavigationImageReference | undefined,
 	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
@@ -224,7 +227,7 @@ export function buildNavMenuNode(
  */
 export function buildActionDisplay(
 	labelLocaleId: string,
-	icon: IconRef | undefined,
+	icon: NavigationImageReference | undefined,
 	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
@@ -243,7 +246,7 @@ export function buildActionDisplay(
  *  the app strings their locales resolve against. None without a manifest. */
 function mediaTextsOf(
 	mediaLocaleBase: string,
-	icon: IconRef | undefined,
+	icon: NavigationImageReference | undefined,
 	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
@@ -253,7 +256,10 @@ function mediaTextsOf(
 	if (manifest === undefined) return { texts, strings };
 	if (icon) {
 		const iconLocale = `${mediaLocaleBase}.icon`;
-		strings[iconLocale] = requireAssetRef(icon, manifest, where);
+		strings[iconLocale] =
+			typeof icon === "string"
+				? requireAssetRef(icon, manifest, where)
+				: icon.address;
 		texts.push(
 			el("text", { form: "image" }, [el("locale", { id: iconLocale })]),
 		);

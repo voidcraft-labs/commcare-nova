@@ -8,6 +8,7 @@ import {
 	type NavigationMedia,
 	navigationAudioAddress,
 	navigationFilesInLanguage,
+	navigationIconAddress,
 	navigationMediaOverride,
 	ordinaryNavigationAudioAddress,
 } from "@/lib/domain/navigationMedia";
@@ -50,6 +51,14 @@ export function useNavigationFileLens<T extends IconRef>(
 					: role === "icon"
 						? "Use shared icon"
 						: "Use shared spoken label",
+		clearIconAddressLabel:
+			carrier && navigationIconAddress(carrier, language) !== undefined
+				? "Use shared icon"
+				: undefined,
+		emptyIconReading:
+			projected.iconAddress === undefined
+				? undefined
+				: "This language uses an icon address from CommCare HQ.",
 		clearAudioAddressLabel:
 			carrier !== undefined &&
 			(navigationAudioAddress(carrier, language) !== undefined ||

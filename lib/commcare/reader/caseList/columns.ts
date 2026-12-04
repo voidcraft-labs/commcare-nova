@@ -78,7 +78,7 @@ import {
 } from "../heldText";
 import { dotInterpolate } from "../hqInterpolation";
 import { COLUMN_FORMAT_LABELS } from "../hqPageLabels";
-import { shownText } from "../hqText";
+import { cleanTrans, shownText } from "../hqText";
 import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { pendingPlaceholder, type ReadMode } from "../pendingExpressions";
 import { provisionalDocument } from "../provisional";
@@ -2804,12 +2804,26 @@ function readImageAsset(
 	// Each language's image as HQ's build writes its app string, so a path stored in one
 	// language is the image of every language.
 	// A path the reader cannot know is left unclaimed, for the close to name at the entry.
-	const shown = shownTexts(item.peek("value"), appCodes(ctx));
+	const stored = item.peek("value");
+	const codes = appCodes(ctx);
+	const shown = shownTexts(stored, codes);
 	if (shown === undefined) return undefined;
+	// HQ packages this mapping through clean_trans before applying locale fallback.
+	// A present blank is therefore different from an absent language for packaging.
+	const full = cleanTrans(stored, codes);
+	const perLanguage = codes.map(
+		(code) => [code, cleanTrans(stored, [code, ...codes])] as const,
+	);
 	const read = readMediaMap(ctx, shown, {
 		site: { json: item, key: "value" },
 		place: item.place,
 		slot: "image_map_mapping",
+		imageMappingPackage: (path) => ({
+			full: full.ok && full.text === path,
+			languages: perLanguage.flatMap(([code, media]) =>
+				media.ok && media.text === path ? [code] : [],
+			),
+		}),
 		mediaKind: "image",
 	});
 	if (read.kind !== "asset" && read.kind !== "none") return undefined;

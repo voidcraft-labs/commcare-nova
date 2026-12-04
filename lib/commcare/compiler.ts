@@ -319,7 +319,10 @@ function registerActionFor(
 		),
 		...(relevant !== undefined && { relevant }),
 		labelLocaleId: `case_list_form.m${moduleIndexOf(linkContext, hostModuleUuid)}`,
-		icon: media?.icon,
+		icon:
+			media?.iconAddress !== undefined
+				? { address: media.iconAddress }
+				: media?.icon,
 		audioLabel:
 			media?.audioAddress !== undefined
 				? { address: media.audioAddress }
@@ -604,7 +607,9 @@ function compileArchive(
 		return buildNavMenuNode(
 			label,
 			base,
-			media?.icon,
+			media?.iconAddress !== undefined
+				? { address: media.iconAddress }
+				: media?.icon,
 			media?.audioAddress !== undefined
 				? { address: media.audioAddress }
 				: media?.audioLabel,
@@ -1797,13 +1802,20 @@ function compileArchive(
 					}
 					continue;
 				}
+				const iconAddress =
+					dir === "default"
+						? localization.navigationMedia(language, menuFile.carrier)
+								.iconAddress
+						: localization.menuMediaOverride(language, menuFile.carrier)
+								.iconAddress;
 				const icon =
 					dir === "default"
 						? localization.navigationMedia(language, menuFile.carrier).icon
 						: (localization.menuMediaOverride(language, menuFile.carrier)
 								.icon ??
 							localization.ordinaryMenuMedia(language, menuFile.carrier).icon);
-				if (icon && icon !== "blank")
+				if (iconAddress !== undefined) table.set(localeId, iconAddress);
+				else if (icon && icon !== "blank")
 					table.set(
 						localeId,
 						requireAssetRef(icon, assets, "local menu translation"),

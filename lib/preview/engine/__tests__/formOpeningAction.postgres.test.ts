@@ -34,6 +34,7 @@ import {
 	eq,
 	literal,
 	matchAll,
+	matchNone,
 	neq,
 	prop,
 	tableLookup,
@@ -2581,6 +2582,8 @@ it.each([
 	["shared", "property"],
 	["automatic", "native-property"],
 	["shared", "native-property"],
+	["automatic", "native-absent"],
+	["shared", "native-absent"],
 	["automatic", "retype"],
 	["shared", "retype"],
 ] as const)(
@@ -2610,12 +2613,35 @@ it.each([
 						"The Advanced visit needs two choices and two writes.",
 					);
 				const target = earlier.target;
+				const absent = testUuid("native-irrelevant-first-note");
+				if (change === "native-absent") {
+					const note = Object.values(blueprint.fields).find(
+						(field) => field.id === "note",
+					);
+					if (note?.kind !== "text")
+						throw new Error("Expected the visit's Notes question.");
+					blueprint.fields[absent] = {
+						...note,
+						uuid: absent,
+						id: "absent_note",
+						relevant: matchNone(),
+					};
+					blueprint.fieldOrder[visit.uuid].push(absent);
+				}
 				visit.caseOperations = visit.caseOperations?.map((action) => {
 					if (action !== earlier) return action;
 					if (change.startsWith("native-")) {
 						return {
 							...earlier,
 							placement: { kind: "advanced", tag: first.tag },
+							...(change === "native-absent" && {
+								writes: [
+									{
+										property: "first_note",
+										value: term({ kind: "field", uuid: absent }),
+									},
+								],
+							}),
 						};
 					}
 					const id = change === "close" ? "close_first" : "update_first";
@@ -2687,9 +2713,17 @@ it.each([
 			(pool, app) =>
 				pool.query(
 					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-				 VALUES ($1,$2,$3,$4,'Visitor reached through the entry','open',$5,'{}'),
+				 VALUES ($1,$2,$3,$4,'Visitor reached through the entry','open',$5,
+						 CASE WHEN $6 THEN '{"first_note":"Prior note"}'::jsonb ELSE '{}'::jsonb END),
 				 ($1,$2,'visitor-absent',$4,'Visitor outside the entry','open',$5,'{}')`,
-					[app, project, actual, alternate, member.id],
+					[
+						app,
+						project,
+						actual,
+						alternate,
+						member.id,
+						change === "native-absent",
+					],
 				),
 		);
 		const launch = {
@@ -2737,7 +2771,18 @@ it.each([
 					evidence: opened.evidence,
 				},
 				operationAnswers: {
-					root: [{ fieldUuid: note.uuid, value: "Visit completed" }],
+					root: [
+						{ fieldUuid: note.uuid, value: "Visit completed" },
+						...(change === "native-absent"
+							? [
+									{
+										fieldUuid: testUuid("native-irrelevant-first-note"),
+										value: "",
+										absent: true as const,
+									},
+								]
+							: []),
+					],
 					repeats: [],
 				},
 			},
@@ -2776,7 +2821,11 @@ it.each([
 				status: change === "close" ? "closed" : "open",
 				case_type: change === "retype" ? "person" : alternate,
 				note: null,
-				earlier: change.endsWith("property") ? "Visit completed" : null,
+				earlier: change.endsWith("property")
+					? "Visit completed"
+					: change === "native-absent"
+						? "Prior note"
+						: null,
 			},
 		]);
 	},
