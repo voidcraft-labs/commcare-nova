@@ -60,15 +60,15 @@ import { decrypt } from "@/lib/commcare/encryption";
 import { wireBuildProfiles } from "@/lib/commcare/installationProfiles";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
 import { derivedFormXmlns, derivedUniqueId } from "@/lib/commcare/wireIdentity";
-import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
-import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
-import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
 import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
 import {
 	findDataElement,
 	findModelElement,
 	parseXForm,
 } from "@/lib/commcare/xform/domSplice";
+import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
+import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
 import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
 import {
 	hydratePersistedBlueprint,
@@ -78,6 +78,7 @@ import {
 	ASSET_SIZE_CAPS_BYTES,
 	type BlueprintDoc,
 	makeTranslationUnitId,
+	simpleSearchInputDef,
 	translationSourceFingerprint,
 } from "@/lib/domain";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
@@ -4115,6 +4116,13 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				confirm,
 				discardRemoteChanges,
 			});
+			if (
+				!options.stopsBeforeRemoteReads &&
+				!peer.getCallHistory()?.calls().length
+			)
+				throw new Error(
+					`The publish stopped before consulting HQ: ${JSON.stringify(outcome)}`,
+				);
 			const requests = (peer.getCallHistory()?.calls() ?? [])
 				.map(
 					({ method, fullUrl }) =>
@@ -4128,6 +4136,96 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			return { outcome, requests, imported };
 		});
 	}
+
+	it("recovers the saved list-first Search setting from an unchanged HQ app", async () => {
+		const doc = clinic({});
+		doc.appSettings.runsOnlyOn = "android";
+		const menu = doc.modules[doc.moduleOrder[0]];
+		menu.caseSearchConfig = { workflow: "listFirst" };
+		if (!menu.caseListConfig) throw new Error("Patients has a case list.");
+		menu.caseListConfig.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("patient-search"),
+				"case_name",
+				"Patient name",
+				"text",
+				"case_name",
+			),
+		];
+		const appId = await broughtIn(doc);
+		const native = emission(
+			produce(doc, (draft) => {
+				draft.modules[menu.uuid].caseSearchConfig = {
+					workflow: "listFirst",
+					inactiveFormsReadSearch: true,
+				};
+			}),
+			2,
+		);
+		const source = normalizeHqAppSource(retainedBodyJson(native.source));
+		if ("malformed" in source) throw new Error(source.malformed);
+		await h
+			.db()
+			.updateTable("app_deployment_baselines")
+			.set({
+				source_gzip: gzipSync(source.text),
+				source_bytes: source.bytes,
+				source_digest: source.digest,
+			})
+			.where(
+				"deployment_id",
+				"in",
+				h
+					.db()
+					.selectFrom("app_deployments")
+					.select("id")
+					.where("app_id", "=", appId),
+			)
+			.execute();
+		const before = await headDocOf(appId);
+		expect(before.modules[before.moduleOrder[0]].caseSearchConfig).toEqual({
+			workflow: "listFirst",
+		});
+		const blocked = await publishOver(
+			appId,
+			native.source,
+			false,
+			native.source,
+			2,
+		);
+		expect(blocked.outcome.refusal?.remoteChanges?.[0]).toMatchObject({
+			kind: "app",
+			canBringIn: true,
+			parts: expect.arrayContaining([
+				expect.stringContaining("forms that use Search results"),
+			]),
+		});
+		expect(blocked.imported).toEqual([]);
+
+		const { outcome } = await reviewAndBringIn(appId, doc, native);
+		expect(outcome.kind).toBe("brought-in");
+		const head = await headDocOf(appId);
+		expect(head.moduleOrder).toEqual(before.moduleOrder);
+		expect(head.formOrder).toEqual(before.formOrder);
+		expect(head.modules[head.moduleOrder[0]].caseSearchConfig).toEqual({
+			workflow: "listFirst",
+			inactiveFormsReadSearch: true,
+		});
+		const published = await publishOver(
+			appId,
+			native.source,
+			true,
+			native.source,
+			2,
+		);
+		expect(published.outcome.landed).toBe(true);
+		const [sent] = published.imported;
+		const [publishedMenu] = sent.modules as { search_config: unknown }[];
+		expect(publishedMenu.search_config).toMatchObject({
+			auto_launch: false,
+			inline_search: true,
+		});
+	}, 30_000);
 
 	it("recovers an older deployment's starting-value order before publishing to the same HQ app", async () => {
 		const doc = buildDoc({
