@@ -10,6 +10,7 @@ import {
 	type RuntimeTarget,
 } from "@/lib/commcare/runtimeTarget";
 import { caseListActionCondition } from "@/lib/commcare/suite/case-list/actionCondition";
+import type { IconRef } from "@/lib/domain/builtinIcons";
 import { installationLanguages } from "@/lib/domain/installationProfiles";
 import {
 	menuFormUuidsOf,
@@ -24,7 +25,6 @@ import { walkAssetRefs } from "@/lib/domain/mediaRefs";
 import {
 	isUnmappedNavigationRecording,
 	type NavigationMedia,
-	ordinaryAssetInInstallation,
 } from "@/lib/domain/navigationMedia";
 import { declaresWebApps } from "@/lib/domain/platforms";
 import { buildEntryPointSuite } from "./entryPointSuite";
@@ -385,45 +385,34 @@ function installedMediaOf(
 	profileUuid: Uuid | undefined,
 	hqJson: HqApplication,
 ): AssetManifest {
-	const caseImages = new Set<string>();
-	const otherUses = new Set<string>();
-	const navigation = new Map<string, "icon" | "audioLabel">();
+	const selective = new Set<IconRef>();
 	for (const reference of walkAssetRefs(doc)) {
-		if (reference.location.kind === "image_map_mapping") {
-			caseImages.add(reference.assetId);
-		} else {
-			otherUses.add(reference.assetId);
-			if (
-				"translationOverride" in reference.location &&
-				reference.location.translationOverride &&
-				!reference.location.iconPackagedByLogo
-			)
-				navigation.set(
-					reference.assetId,
-					reference.slotKind === "audio" ? "audioLabel" : "icon",
-				);
-		}
+		const location = reference.location;
+		if (
+			location.kind === "image_map_mapping" ||
+			("translationOverride" in location &&
+				location.translationOverride &&
+				!location.iconPackagedByLogo)
+		)
+			selective.add(reference.assetId);
 	}
-	for (const asset of otherUses) caseImages.delete(asset);
 	const placements = [...activeRetainedMediaPlacements(doc).values()];
 	const hasRetainedLogoPath = placements.some(
 		({ site }) => site.kind === "logo",
 	);
-	const placedAssets = new Set<string>(
-		placements.map((placement) => placement.asset),
-	);
-	const publishedPaths = placements.length
-		? hqFileReferences(hqJson)
-		: undefined;
-	if (caseImages.size === 0 && navigation.size === 0 && placements.length === 0)
-		return assets;
+	const placedAssets = new Set(placements.map(({ asset }) => asset));
+	if (selective.size === 0 && placements.length === 0) return assets;
 	const app = effectiveAppLocalization(doc.localization);
-	const languages =
+	const codes =
 		profileUuid === undefined
 			? undefined
-			: installationLanguages(doc, profileUuid);
-	const codes =
-		languages && new Set(languages.map((language) => app.wireCodes[language]));
+			: new Set(
+					installationLanguages(doc, profileUuid).map(
+						(tag) => app.wireCodes[tag],
+					),
+				);
+	const full = hqFileReferences(hqJson);
+	const selected = codes === undefined ? full : hqFileReferences(hqJson, codes);
 	const isRetainedFileInstalled = retainedMediaAvailability(
 		doc,
 		placements,
@@ -431,23 +420,16 @@ function installedMediaOf(
 	);
 	return new Map(
 		[...assets].filter(([id, asset]) => {
-			if (
-				placedAssets.has(asset.assetId) &&
-				!asset.retainedSourcePath &&
-				(id !== doc.logo || hasRetainedLogoPath) &&
-				!publishedPaths?.has(asset.wirePath)
-			)
-				return false;
 			const source = asset.retainedSourcePath ?? jrFileRef(asset.wirePath);
-			const installed = isRetainedFileInstalled(asset.assetId, source);
-			if (installed !== undefined) return installed;
-			const role =
-				navigation.get(id) ?? (caseImages.has(id) ? "icon" : undefined);
-			return (
-				role === undefined ||
-				id === doc.logo ||
-				ordinaryAssetInInstallation(doc, app, role, id, languages)
-			);
+			const retained = isRetainedFileInstalled(asset.assetId, source);
+			if (retained !== undefined) return retained;
+			if (id === doc.logo && !hasRetainedLogoPath) return true;
+			if (
+				(!asset.retainedSourcePath && placedAssets.has(asset.assetId)) ||
+				selective.has(id)
+			)
+				return full.has(asset.wirePath) && selected.has(asset.wirePath);
+			return true;
 		}),
 	);
 }

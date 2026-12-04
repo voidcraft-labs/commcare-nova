@@ -33,6 +33,7 @@ import {
 	recordWithValue,
 } from "@/lib/domain/records";
 import type { HqPlace } from "@/lib/publish/hqFindings";
+import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import { uploadedLogoPaths } from "../../targetLogoRefs";
 import { applicationReading, type HeldTranslationKey } from "../appShell";
 import { withCandidate } from "../candidate";
@@ -484,6 +485,19 @@ function sourceInstallationSignatures(ctx: ReadContext) {
 	return result;
 }
 
+export function sourceInstallationSignatureOf(
+	ctx: ReadContext,
+	path: string,
+): string {
+	const { full, byLanguage } = ordinarySourcePaths(ctx);
+	return JSON.stringify([
+		full.has(path),
+		...[...byLanguage].flatMap(([code, paths]) =>
+			paths.has(path) ? [code] : [],
+		),
+	]);
+}
+
 export function separateInstallationPaths(
 	ctx: ReadContext,
 	asset: MediaAssetId,
@@ -618,23 +632,63 @@ export function sourceBuildCarriesPath(
 	);
 }
 
-const navigationOverridePaths = new WeakMap<ReadContext, ReadonlySet<string>>();
+const generatedMediaOverridePaths = new WeakMap<
+	ReadContext,
+	ReadonlySet<string>
+>();
 
 /** A former language can remain the ordinary carrier of a file another
  * screen's generated locale names. Keep that carrier in the full release. */
-function pathsNamedByNavigationOverrides(
-	ctx: ReadContext,
-): ReadonlySet<string> {
-	const known = navigationOverridePaths.get(ctx);
+/** These generated case locales are image values, not textual enum
+ * translations that happen to contain the same file name. */
+function sourceCaseImageOverrideKeys(ctx: ReadContext): Set<string> {
+	const keys = new Set<string>();
+	const modules = ctx.input.source.raw.modules;
+	if (!Array.isArray(modules)) return keys;
+	for (const [moduleIndex, mod] of modules.entries()) {
+		if (!isJsonObject(mod) || !isJsonObject(mod.case_details)) continue;
+		for (const side of ["short", "long"] as const) {
+			const screen = mod.case_details[side];
+			if (!isJsonObject(screen) || !Array.isArray(screen.columns)) continue;
+			for (const [index, column] of screen.columns.entries()) {
+				if (
+					!isJsonObject(column) ||
+					(column.format !== "enum-image" &&
+						column.format !== "clickable-icon") ||
+					typeof column.field !== "string" ||
+					!Array.isArray(column.enum)
+				)
+					continue;
+				const field = column.field.replace(/[#=]/g, "");
+				for (const row of column.enum) {
+					if (!isJsonObject(row) || typeof row.key !== "string") continue;
+					for (const view of ["case", "search"])
+						keys.add(
+							`m${moduleIndex}.${view}_${side}.case_${field}_${index + 1}.enum.${keyAsVariable(row.key)}`,
+						);
+				}
+			}
+		}
+	}
+	return keys;
+}
+
+function pathsNamedByMediaOverrides(ctx: ReadContext): ReadonlySet<string> {
+	const known = generatedMediaOverridePaths.get(ctx);
 	if (known !== undefined) return known;
 	const paths = new Set<string>();
 	const locale =
 		/^(?:modules\.m\d+|forms\.m\d+f\d+|case_lists\.m\d+|case_list_form\.m\d+)\.(?:icon|audio)$/;
+	const caseImages = sourceCaseImageOverrideKeys(ctx);
 	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
-		if (typeof held.value === "string" && held.value && locale.test(held.key))
+		if (
+			typeof held.value === "string" &&
+			held.value &&
+			(locale.test(held.key) || caseImages.has(held.key))
+		)
 			paths.add(held.value);
 	}
-	navigationOverridePaths.set(ctx, paths);
+	generatedMediaOverridePaths.set(ctx, paths);
 	return paths;
 }
 
@@ -1200,7 +1254,7 @@ function readMap(
 	const missing = new Set<string>();
 	const unresolved: PendingMedia[] = [];
 	const formerCarriers = new Map<string, string>();
-	const translatedPaths = pathsNamedByNavigationOverrides(ctx);
+	const translatedPaths = pathsNamedByMediaOverrides(ctx);
 	for (const [code, path] of Object.entries(stored)) {
 		if (
 			!codes.includes(code) &&

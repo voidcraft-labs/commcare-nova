@@ -47,7 +47,7 @@ import {
 import { bulkUploadAssets } from "../../../multimedia/hqJsonExportArchive";
 import { workerNavigationAudio } from "../../../multimedia/navigationAudioLocale";
 import { mediaUploadBatches } from "../../../multimedia/uploadBatches";
-import { missingNavigationLogoCarriers } from "../../../targetLogoRefs";
+import { missingTargetLogoCarriers } from "../../../targetLogoRefs";
 import { runValidation } from "../../../validator/runner";
 import {
 	readerInput,
@@ -153,6 +153,20 @@ function app(): BlueprintDoc {
 		}),
 		new Map(),
 	);
+}
+
+/** These witnesses use distinct installed addresses for their two pictures. */
+function manifestWithIconPaths(doc: BlueprintDoc): AssetManifest {
+	const manifest = new Map(manifestFor(doc));
+	for (const [key, path] of [
+		["menu-icon", MENU_ICON],
+		["other-icon", OTHER_ICON],
+	] as const) {
+		const id = testMediaAssetId(key);
+		const asset = manifest.get(id);
+		if (asset) manifest.set(id, { ...asset, wirePath: path.slice(10) });
+	}
+	return manifest;
 }
 
 /** `doc` emitted on HQ's shell, `edit` applied as HQ's page stores it, and read back, with the
@@ -775,23 +789,18 @@ describe("an override of a generated media key in `translations`", () => {
 			logo_refs: logoRefs,
 			multimedia_map: { [LOGO_ICON]: mapped },
 		});
-		expect(missingNavigationLogoCarriers(doc, manifest, source)).toEqual([]);
+		expect(missingTargetLogoCarriers(doc, manifest, source)).toEqual([]);
 		expect(
-			missingNavigationLogoCarriers(doc, manifest, { ...source, logoRefs: {} }),
+			missingTargetLogoCarriers(doc, manifest, { ...source, logoRefs: {} }),
 		).toHaveLength(1);
 		expect(
-			missingNavigationLogoCarriers(doc, manifest, {
+			missingTargetLogoCarriers(doc, manifest, {
 				...source,
 				multimediaMap: [],
 			}),
 		).toHaveLength(1);
 		expect(
-			missingNavigationLogoCarriers(
-				doc,
-				manifest,
-				source,
-				new Set([LOGO_ICON]),
-			),
+			missingTargetLogoCarriers(doc, manifest, source, new Set([LOGO_ICON])),
 		).toHaveLength(1);
 	});
 
@@ -853,10 +862,10 @@ describe("an override of a generated media key in `translations`", () => {
 			};
 		});
 		const assets = manifestFor(onlyEnglish);
-		expect(missingNavigationLogoCarriers(all, assets, null)).toEqual([]);
-		expect(
-			missingNavigationLogoCarriers(onlyEnglish, assets, null),
-		).toHaveLength(1);
+		expect(missingTargetLogoCarriers(all, assets, null)).toEqual([]);
+		expect(missingTargetLogoCarriers(onlyEnglish, assets, null)).toHaveLength(
+			1,
+		);
 	});
 
 	it("packages only the retained logo file when a named installation has no other use for its bytes", () => {
@@ -1322,7 +1331,7 @@ describe("an override of a generated media key in `translations`", () => {
 			if (outcome.kind !== "read")
 				throw new Error("The named app did not read.");
 			const doc = outcome.draft.doc;
-			const assets = manifestFor(doc);
+			const assets = manifestWithIconPaths(doc);
 			const [profile] = Object.values(
 				doc.appSettings.installationProfiles ?? {},
 			);
@@ -1772,6 +1781,103 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
+	it.each(["current-language", "former-language", "target-logo"] as const)(
+		"uses exactly the installed case-image file from a %s carrier",
+		async (carrier) => {
+			const path = carrier === "target-logo" ? LOGO_ICON : OTHER_ICON;
+			const image =
+				carrier === "target-logo"
+					? testMediaAssetId("other-icon")
+					: builtinIconRef("register");
+			const key = "m1.case_short.case_name_1.enum.kRegistered";
+			const reading = await readWithMedia(
+				caseListApp(),
+				(json) => {
+					const menu = json.modules[1];
+					const details = menu.case_details as Record<
+						string,
+						Record<string, unknown>
+					>;
+					details.short.columns = [
+						{
+							model: "case",
+							field: "name",
+							format: "enum-image",
+							header: { en: "Status", es: "Estado" },
+							enum: [
+								{ key: "Registered", value: { en: MENU_ICON, es: MENU_ICON } },
+							],
+						},
+					];
+					if (carrier === "target-logo") {
+						const mapped = {
+							media_type: "CommCareImage",
+							multimedia_id: "case-map-logo",
+						};
+						json.multimedia_map = { [path]: mapped };
+						(json as Record<string, unknown>).logo_refs = {
+							[LOGO_SLOT]: { path, m_id: mapped.multimedia_id },
+						};
+					} else {
+						(menu.forms[0] as Record<string, unknown>).media_image = {
+							[carrier === "former-language" ? "fr" : "en"]: path,
+						};
+					}
+					json.translations = { es: { [key]: path } };
+					json.build_profiles = { spanish: { name: "Spanish", langs: ["es"] } };
+				},
+				undefined,
+				{
+					...ASSETS,
+					[path]: { kind: "asset", assetId: image, mediaKind: "image" },
+				},
+			);
+			expect(findings(reading)).toEqual([]);
+			if (reading.kind !== "read") throw Error("The image did not read.");
+			const { doc } = reading.draft;
+			const [profile] = Object.values(
+				doc.appSettings.installationProfiles ?? {},
+			);
+			const column = doc.modules[doc.moduleOrder[1]].caseListConfig?.columns[0];
+			if (column?.kind !== "image-map" || !profile)
+				throw Error("The image column and profile must survive.");
+			const assets = new Map(manifestFor(doc));
+			const file = assets.get(image);
+			if (!file)
+				throw new Error("The installation did not resolve the selected image.");
+			assets.set(image, { ...file, wirePath: path.slice(10) });
+			const emitted = expandDoc(doc, { assets });
+			for (const uuid of [undefined, profile.uuid]) {
+				const available = uuid === undefined || carrier === "target-logo";
+				const parts = compileCczParts(emitted, doc.appName, doc, {
+					assets,
+					installationProfileUuid: uuid,
+					runtimeTarget: {
+						server: "production",
+						domain: "media-proof",
+						appId: doc.appId,
+					},
+				});
+				expect(parts.tables.es.get(key)).toBe(path);
+				expect(
+					[...parts.installedMedia.values()].some(
+						({ wirePath }) => jrFileRef(wirePath) === path,
+					),
+				).toBe(available);
+				expect(
+					workerCaseImageFile(doc, "spa", uuid)(
+						column.mapping[0],
+						"caseRows",
+						column.uuid,
+					).visible,
+				).toBe(available ? image : undefined);
+			}
+			expect(missingTargetLogoCarriers(doc, assets, null)).toHaveLength(
+				carrier === "target-logo" ? 1 : 0,
+			);
+		},
+	);
+
 	it("brings in both case images and uses the released language's file in Preview and CCZ", async () => {
 		const original = await readWithMedia(caseListApp(), (json) => {
 			const menu = json.modules[1];
@@ -1879,7 +1985,7 @@ describe("an override of a generated media key in `translations`", () => {
 			expect(column.mapping[0].assetId).toBe(
 				fullCarrier ? testMediaAssetId("other-icon") : undefined,
 			);
-			const assets = manifestFor(doc);
+			const assets = manifestWithIconPaths(doc);
 			const expanded = expandDoc(doc, { assets });
 			const archive = compileCczParts(expanded, doc.appName, doc, {
 				assets,
