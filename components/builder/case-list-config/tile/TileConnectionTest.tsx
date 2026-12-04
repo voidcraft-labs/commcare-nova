@@ -15,7 +15,9 @@ import {
 import {
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
+	type CaseTileTextOperand,
 	caseTileConnectionFields,
+	caseTileTextOperations,
 } from "@/lib/domain/caseTileConnectionTest";
 
 const START: CaseTileConnectionTest = {
@@ -28,6 +30,12 @@ const LABELS = {
 	"case-type": "Connected case type",
 	relationship: "Connection kind",
 };
+const TEXT_OPERATORS = {
+	"starts-with": "Starts with",
+	"ends-with": "Ends with",
+	contains: "Contains",
+} as const;
+const EMPTY_TEXT = { kind: "text", value: "" } as const;
 
 const POSITION_COMPARE = {
 	kind: "compare-position",
@@ -87,6 +95,141 @@ function PositionOperand({
 				/>
 			)}
 		</Field>
+	);
+}
+
+function TextOperand({
+	label,
+	value,
+	onChange,
+}: {
+	readonly label: string;
+	readonly value: CaseTileTextOperand;
+	readonly onChange: (value: CaseTileTextOperand) => void;
+}) {
+	const id = useId();
+	return (
+		<Field>
+			<FieldLabel htmlFor={id}>{label}</FieldLabel>
+			<Select
+				value={value.kind === "connection" ? value.field : value.kind}
+				onValueChange={(selection) => {
+					const field = caseTileConnectionFields.find(
+						(item) => item === selection,
+					);
+					if (field) onChange({ kind: "connection", field });
+					else if (selection === "text" && value.kind !== "text")
+						onChange(EMPTY_TEXT);
+					else if (selection === "concat" && value.kind !== "concat")
+						onChange({ kind: "concat", parts: [value] });
+				}}
+			>
+				<SelectTrigger id={id}>
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					{caseTileConnectionFields.map((field) => (
+						<SelectItem key={field} value={field}>
+							{LABELS[field]}
+						</SelectItem>
+					))}
+					<SelectItem value="text">Text</SelectItem>
+					<SelectItem value="concat">Join values</SelectItem>
+				</SelectContent>
+			</Select>
+			{value.kind === "text" && (
+				<Input
+					aria-label={`${label} text`}
+					value={value.value}
+					onChange={(event) =>
+						onChange({ kind: "text", value: event.currentTarget.value })
+					}
+				/>
+			)}
+			{value.kind === "concat" && (
+				<div className="space-y-2 border-l pl-3">
+					{value.parts.map((part, index) => (
+						// biome-ignore lint/suspicious/noArrayIndexKey: Equal operands are allowed and edit in their physical order.
+						<div key={index} className="space-y-2">
+							<TextOperand
+								label={`Part ${index + 1}`}
+								value={part}
+								onChange={(next) =>
+									onChange({
+										kind: "concat",
+										parts: value.parts.map((item, position) =>
+											position === index ? next : item,
+										),
+									})
+								}
+							/>
+							{value.parts.length > 1 && (
+								<Button
+									type="button"
+									variant="ghost"
+									onClick={() =>
+										onChange({
+											kind: "concat",
+											parts: value.parts.filter(
+												(_, position) => position !== index,
+											),
+										})
+									}
+								>
+									Remove part
+								</Button>
+							)}
+						</div>
+					))}
+					<Button
+						type="button"
+						variant="outline"
+						onClick={() =>
+							onChange({
+								kind: "concat",
+								parts: [...value.parts, EMPTY_TEXT],
+							})
+						}
+					>
+						Add part
+					</Button>
+				</div>
+			)}
+		</Field>
+	);
+}
+
+function ConnectionConditionActions({
+	value,
+	onChange,
+	alternate,
+	label,
+}: {
+	readonly value: CaseTileConnectionTest;
+	readonly onChange: (value: CaseTileConnectionTest) => void;
+	readonly alternate: CaseTileConnectionTest;
+	readonly label: string;
+}) {
+	return (
+		<div className="flex flex-wrap gap-1">
+			<Button type="button" variant="ghost" onClick={() => onChange(alternate)}>
+				{label}
+			</Button>
+			<Button
+				type="button"
+				variant="outline"
+				onClick={() => onChange({ kind: "all", tests: [value, START] })}
+			>
+				Add condition
+			</Button>
+			<Button
+				type="button"
+				variant="ghost"
+				onClick={() => onChange({ kind: "not", test: value })}
+			>
+				Negate
+			</Button>
+		</div>
 	);
 }
 
@@ -152,28 +295,56 @@ function ConnectionCondition({
 					value={value.right}
 					onChange={(right) => onChange({ ...value, right })}
 				/>
-				<div className="flex flex-wrap gap-1">
-					<Button type="button" variant="ghost" onClick={() => onChange(START)}>
-						Compare a connection value
-					</Button>
-					<Button
-						type="button"
-						variant="outline"
-						onClick={() => onChange({ kind: "all", tests: [value, START] })}
-					>
-						Add condition
-					</Button>
-					<Button
-						type="button"
-						variant="ghost"
-						onClick={() => onChange({ kind: "not", test: value })}
-					>
-						Negate
-					</Button>
-				</div>
+				<ConnectionConditionActions
+					value={value}
+					onChange={onChange}
+					alternate={START}
+					label="Compare a connection value"
+				/>
 			</div>
 		);
 	}
+	if (value.kind === "match-text")
+		return (
+			<div className="space-y-2">
+				<TextOperand
+					label="First value"
+					value={value.value}
+					onChange={(operand) => onChange({ ...value, value: operand })}
+				/>
+				<Select
+					value={value.operation}
+					onValueChange={(selection) => {
+						const operation = caseTileTextOperations.find(
+							(item) => item === selection,
+						);
+						if (operation) onChange({ ...value, operation });
+					}}
+				>
+					<SelectTrigger aria-label="Text comparison">
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						{caseTileTextOperations.map((operation) => (
+							<SelectItem key={operation} value={operation}>
+								{TEXT_OPERATORS[operation]}
+							</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+				<TextOperand
+					label="Second value"
+					value={value.pattern}
+					onChange={(pattern) => onChange({ ...value, pattern })}
+				/>
+				<ConnectionConditionActions
+					value={value}
+					onChange={onChange}
+					alternate={START}
+					label="Compare a connection value"
+				/>
+			</div>
+		);
 	if (value.kind === "not")
 		return (
 			<div className="space-y-2">
@@ -283,6 +454,18 @@ function ConnectionCondition({
 				value={value.kind}
 				onValueChange={(kind) => {
 					if (kind === "is" || kind === "is-not") onChange({ ...value, kind });
+					else {
+						const operation = caseTileTextOperations.find(
+							(item) => item === kind,
+						);
+						if (operation)
+							onChange({
+								kind: "match-text",
+								operation,
+								value: { kind: "connection", field: value.field },
+								pattern: { kind: "text", value: value.value },
+							});
+					}
 				}}
 			>
 				<SelectTrigger aria-label="Comparison">
@@ -291,6 +474,11 @@ function ConnectionCondition({
 				<SelectContent>
 					<SelectItem value="is">Is</SelectItem>
 					<SelectItem value="is-not">Is not</SelectItem>
+					{caseTileTextOperations.map((operation) => (
+						<SelectItem key={operation} value={operation}>
+							{TEXT_OPERATORS[operation]}
+						</SelectItem>
+					))}
 				</SelectContent>
 			</Select>
 			<Field>
@@ -303,29 +491,12 @@ function ConnectionCondition({
 					}
 				/>
 			</Field>
-			<div className="flex flex-wrap gap-1">
-				<Button
-					type="button"
-					variant="ghost"
-					onClick={() => onChange(POSITION_COMPARE)}
-				>
-					Compare positions
-				</Button>
-				<Button
-					type="button"
-					variant="outline"
-					onClick={() => onChange({ kind: "all", tests: [value, START] })}
-				>
-					Add condition
-				</Button>
-				<Button
-					type="button"
-					variant="ghost"
-					onClick={() => onChange({ kind: "not", test: value })}
-				>
-					Negate
-				</Button>
-			</div>
+			<ConnectionConditionActions
+				value={value}
+				onChange={onChange}
+				alternate={POSITION_COMPARE}
+				label="Compare positions"
+			/>
 		</div>
 	);
 }

@@ -384,6 +384,52 @@ describe("tiles", () => {
 		});
 	});
 
+	it("reads joined grouping operands back as editable parts, including quoted text", async () => {
+		const grouping = {
+			identifier: "*",
+			headerRows: 1,
+			key: "relationship",
+			predicates: [
+				{
+					kind: "match-text",
+					operation: "contains",
+					value: {
+						kind: "concat",
+						parts: [
+							{ kind: "connection", field: "relationship" },
+							{ kind: "text", value: `a 'single' and "double" quote` },
+							{ kind: "concat", parts: [{ kind: "text", value: "!" }] },
+						],
+					},
+					pattern: {
+						kind: "concat",
+						parts: [
+							{ kind: "text", value: "a" },
+							{ kind: "text", value: "b" },
+						],
+					},
+				},
+				{ kind: "position", position: 1 },
+			],
+		} satisfies NonNullable<CaseTileLayout["grouping"]>;
+		const reading = await readLists(
+			patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					plainColumn(uuid(2), "notes", "Notes", {
+						tile: tileCell(0, 1, 12, 1),
+					}),
+				],
+				{ list: { tile: { grouping } } },
+			),
+			{ firstPassOnly: false },
+		);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).tile?.grouping).toEqual(grouping);
+	});
+
 	it.each([
 		["-my-parent", "case-tile-group-identifier-starts-with-a-hyphen"],
 		["my parent", "case-tile-group-identifier-with-interior-space"],
