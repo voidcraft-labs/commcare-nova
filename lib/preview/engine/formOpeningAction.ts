@@ -965,6 +965,10 @@ async function readOpening(
 			if (
 				choice.androidLookup &&
 				(choice.androidLookup.moduleUuid !== next.moduleUuid ||
+					(choice.androidLookup.command !== undefined &&
+						(choice.androidLookup.command.kind !== "form" ||
+							choice.androidLookup.command.module !== args.module ||
+							choice.androidLookup.command.form !== args.form)) ||
 					!(await observeLookup(choice.androidLookup, next.chosenCaseIds)))
 			)
 				return unavailable;

@@ -1,7 +1,7 @@
 import { type Element, isTag } from "domhandler";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
-import { compileCczParts } from "../../compiler";
+import { compileSuiteNavigation } from "../../compiler";
 import { emissionPlan } from "../../emissionPlan";
 import { expandDoc } from "../../expander";
 import {
@@ -10,12 +10,10 @@ import {
 	menuIdOf,
 	moduleIndexOf,
 } from "../../formLinkProjection";
-import { buildLookupFixtures } from "../../lookup/fixtures";
 import {
 	type LookupNamingDefinition,
 	lookupWireNaming,
 } from "../../lookup/naming";
-import { tryParseXml } from "../../xmlParse";
 
 function namedChildren(node: Element, name: string): Element[] {
 	return node.children.filter(
@@ -30,26 +28,25 @@ function declarations(node: Element): readonly (readonly [string, string])[] {
 }
 
 /** Retain the navigation declaration graph and discard form and locale bytes. */
-function navigationDeclarations(suite: Element) {
+function navigationDeclarations(nodes: readonly Element[]) {
 	const menus = new Map<
 		string,
 		{ first?: string; instances: Map<string, string> }
 	>();
-	for (const menu of namedChildren(suite, "menu")) {
+	for (const menu of nodes.filter((node) => node.name === "menu")) {
 		const id = menu.attribs.id;
 		if (!id) continue;
-		const held = menus.get(id) ?? { instances: new Map() };
+		const held = menus.get(id) ?? { first: undefined, instances: new Map() };
 		held.first ??= namedChildren(menu, "command")[0]?.attribs.id;
 		for (const [name, src] of declarations(menu)) held.instances.set(name, src);
 		menus.set(id, held);
 	}
 	const entries = new Map<string, ReturnType<typeof declarations>>();
-	for (const child of suite.children) {
+	for (const child of nodes) {
 		if (
-			!isTag(child) ||
-			(child.name !== "entry" &&
-				child.name !== "remote-request" &&
-				child.name !== "view")
+			child.name !== "entry" &&
+			child.name !== "remote-request" &&
+			child.name !== "view"
 		)
 			continue;
 		const id = namedChildren(child, "command")[0]?.attribs.id;
@@ -70,8 +67,7 @@ export type CalloutInstanceScopes = (
 	command: CalloutCommand,
 ) => ReadonlyMap<string, string>;
 
-/** Read the declarations Nova ships. Empty fixtures suffice to compile the
- * graph, even when the worker's data is large. */
+/** Read the declarations Nova ships before worker fixtures are loaded. */
 export function compileCalloutInstanceScopes(
 	doc: BlueprintDoc,
 	definitions: readonly LookupNamingDefinition[],
@@ -95,30 +91,24 @@ export function compileCalloutInstanceScopes(
 		]),
 	);
 	const lookupNaming = lookupWireNaming(definitions);
-	const lookupFixtures = buildLookupFixtures(
-		lookupNaming,
-		new Map(lookupNaming.tables.map(({ tableId }) => [tableId, []])),
-	);
 	const runtimeTarget = {
 		server: "production",
 		domain: "nova-preview-scope",
 		appId: doc.appId,
 	} as const;
-	const hq = expandDoc(doc, { runtimeTarget, lookupNaming });
-	const { files } = compileCczParts(hq, doc.appName, doc, {
+	const hq = expandDoc(doc, {
 		runtimeTarget,
 		lookupNaming,
-		lookupFixtures,
 		installationProfileUuid,
+		entryMetadataOnly: true,
 	});
-	const parsed = tryParseXml(files["suite.xml"]);
-	if ("issue" in parsed)
-		throw new Error("The compiled suite could not be read for the lookup.");
-	const root = parsed.doc.children.find(
-		(child): child is Element => isTag(child) && child.name === "suite",
+	const instances = navigationDeclarations(
+		compileSuiteNavigation(hq, doc, {
+			runtimeTarget,
+			lookupNaming,
+			installationProfileUuid,
+		}),
 	);
-	if (root === undefined) throw new Error("The compiled lookup has no suite.");
-	const instances = navigationDeclarations(root);
 	return (command) => {
 		const owner = modules.get(command.module);
 		if (!owner)

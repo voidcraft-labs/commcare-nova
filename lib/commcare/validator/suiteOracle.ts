@@ -17,6 +17,7 @@ import {
 	locationsInstance,
 } from "@/lib/commcare/xpath/wire/instances";
 import { tryParseXml } from "../xmlParse";
+import { alwaysReadLookupInstances, readFormSyntax } from "../xpath/formSyntax";
 import {
 	type ValidationError,
 	type ValidationLocation,
@@ -1461,6 +1462,7 @@ function collectMenuLookupInstances(
 function checkFixtures(
 	model: SuiteModel,
 	loc: ValidationLocation,
+	assignedLookupSources: readonly string[],
 ): ValidationError[] {
 	const errors: ValidationError[] = [];
 	const fixtureIds = new Set<string>();
@@ -1524,6 +1526,7 @@ function checkFixtures(
 	const restoreDelivered = new Set([
 		locationsInstance().src,
 		groupsInstance().src,
+		...assignedLookupSources,
 	]);
 	for (const inst of findAll(
 		(el) => el.name === "instance",
@@ -1696,6 +1699,11 @@ function checkInstanceResolution(
 			findAll((el) => el.name === "lookup", detail.children).length > 0;
 		if (hasLookup) menuLookupScopes ??= collectMenuLookupInstances(model);
 		const menuLookupInstances = menuLookupScopes?.get(detailId);
+		const directLookupInstances = new Set(
+			hasLookup
+				? referrers.flatMap((entry) => [...entry.declaredInstances])
+				: [],
+		);
 		for (const [fn, node] of collectScopeXPathSites(detail)) {
 			let carrier = node.parent;
 			while (
@@ -1705,13 +1713,24 @@ function checkInstanceResolution(
 				carrier.name !== "lookup"
 			)
 				carrier = carrier.parent;
-			const menuLookup =
+			const companion =
 				carrier !== null && isTag(carrier) && carrier.name === "lookup";
+			const parsed = companion ? readFormSyntax(fn) : undefined;
+			const unconditional =
+				parsed?.ok && parsed.node
+					? alwaysReadLookupInstances(parsed.node)
+					: undefined;
 			for (const ref of collectOracleInstanceRefs(fn)) {
 				if (ref === "next_input" && autoLaunchConditions.has(fn)) continue;
 				if (
 					!resolvable.has(ref) &&
-					!(menuLookup && menuLookupInstances?.has(ref))
+					!(
+						companion &&
+						(menuLookupInstances?.has(ref) ||
+							directLookupInstances.has(ref) ||
+							(ref.startsWith("item-list:") &&
+								unconditional?.has(ref) === false))
+					)
 				) {
 					errors.push(
 						validationError(
@@ -1847,11 +1866,21 @@ function collectScopeXPathSites(
 			case "extra":
 				// A suite lookup evaluates each argument in the entry that opens
 				// its case list. The reserved parsing switch is configuration.
-				if (
-					parentName === "lookup" &&
-					getAttributeValue(element, "key") !== "force_xpath_parsing"
-				)
-					attributes.add("value");
+				if (parentName === "lookup") {
+					const key = getAttributeValue(element, "key");
+					let next = element.nextSibling;
+					while (next !== null) {
+						if (
+							isTag(next) &&
+							next.name === "extra" &&
+							getAttributeValue(next, "key") === key
+						)
+							break;
+						next = next.nextSibling;
+					}
+					if (key !== "force_xpath_parsing" && next === null)
+						attributes.add("value");
+				}
 				break;
 			case "action":
 				attributes.add("relevant");
@@ -2264,7 +2293,10 @@ export type OracleSuite =
 
 /** Every check of `validateSuite` that reads no app-string table: run once
  *  for a suite whatever tables it is held to. */
-export function validateSuiteStructure(suite: OracleSuite): ValidationError[] {
+export function validateSuiteStructure(
+	suite: OracleSuite,
+	assignedLookupSources: readonly string[] = [],
+): ValidationError[] {
 	if (suite.kind === "unread") return [...suite.errors];
 	const { model } = suite;
 	const loc: ValidationLocation = {};
@@ -2286,7 +2318,7 @@ export function validateSuiteStructure(suite: OracleSuite): ValidationError[] {
 		...checkDetailReferences(model, loc),
 		...checkInstanceResolution(model, loc),
 		...checkUnreadInstances(model, loc),
-		...checkFixtures(model, loc),
+		...checkFixtures(model, loc, assignedLookupSources),
 		// Sort — silently tolerated.
 		...checkSort(model, loc),
 	];

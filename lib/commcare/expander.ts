@@ -195,6 +195,8 @@ export function toHqFormLink(
  * logo reaches an app built on CommCare HQ when a person adds it there.
  */
 export interface ExpandOptions {
+	/** Suite inspection uses the same HQ entry shells without XForm bodies. */
+	readonly entryMetadataOnly?: true;
 	/** Compare the partly read form while the reader accounts for its receiver actions and platform choices. */
 	readonly readingComparison?: true;
 	/** Device builds may install an ordered subset of the app languages. */
@@ -268,42 +270,43 @@ function formSourceProjection(
 		const multipleCaseDatum =
 			ownCaseDatum?.maxSelectValue !== undefined ? ownCaseDatum : undefined;
 
-		const source = form.shadowOf
-			? undefined
-			: buildXFormSource(doc, formUuid, {
-					readingComparison: opts.readingComparison,
-					installationProfileUuid: opts.installationProfileUuid,
-					xmlns,
-					expressionDoc: authoredDoc,
-					datumId: entryDatumIdResolver(
-						entryDatumIds(doc, linkContext, moduleUuid, formUuid),
-					),
-					// Raw `mod.caseType` (not the case-activity-gated `caseType`) so the
-					// reachable-case-type depth map matches the deep validator's accept
-					// map, which builds from `mod.caseType` directly.
-					...(mod.caseType && { moduleCaseType: mod.caseType }),
-					// A form can read any query that its entry actually loaded. The
-					// generated empty-results command takes its answers from its host.
-					searchAnswers:
-						synthetic === undefined
-							? searchAnswersOf(authoredDoc, moduleUuid, formUuid)
-							: searchAnswersOf(authoredDoc, synthetic.hostModuleUuid),
-					...(ownCaseDatumId !== undefined &&
-						multipleCaseDatum === undefined && {
-							selectedCaseIdRef: sessionDataRef(ownCaseDatumId),
+		const source =
+			form.shadowOf || opts.entryMetadataOnly
+				? undefined
+				: buildXFormSource(doc, formUuid, {
+						readingComparison: opts.readingComparison,
+						installationProfileUuid: opts.installationProfileUuid,
+						xmlns,
+						expressionDoc: authoredDoc,
+						datumId: entryDatumIdResolver(
+							entryDatumIds(doc, linkContext, moduleUuid, formUuid),
+						),
+						// Raw `mod.caseType` (not the case-activity-gated `caseType`) so the
+						// reachable-case-type depth map matches the deep validator's accept
+						// map, which builds from `mod.caseType` directly.
+						...(mod.caseType && { moduleCaseType: mod.caseType }),
+						// A form can read any query that its entry actually loaded. The
+						// generated empty-results command takes its answers from its host.
+						searchAnswers:
+							synthetic === undefined
+								? searchAnswersOf(authoredDoc, moduleUuid, formUuid)
+								: searchAnswersOf(authoredDoc, synthetic.hostModuleUuid),
+						...(ownCaseDatumId !== undefined &&
+							multipleCaseDatum === undefined && {
+								selectedCaseIdRef: sessionDataRef(ownCaseDatumId),
+							}),
+						...(multipleCaseDatum !== undefined && {
+							selectedCasesInstanceId: multipleCaseDatum.id,
 						}),
-					...(multipleCaseDatum !== undefined && {
-						selectedCasesInstanceId: multipleCaseDatum.id,
-					}),
-					...(assets && { assets }),
-					...(opts.lookupNaming && { lookupNaming: opts.lookupNaming }),
-					...(opts.attachmentTarget && {
-						attachmentTarget: opts.attachmentTarget,
-					}),
-					...(opts.keyedCaseIdPrefixes && {
-						keyedCaseIdPrefixes: opts.keyedCaseIdPrefixes,
-					}),
-				});
+						...(assets && { assets }),
+						...(opts.lookupNaming && { lookupNaming: opts.lookupNaming }),
+						...(opts.attachmentTarget && {
+							attachmentTarget: opts.attachmentTarget,
+						}),
+						...(opts.keyedCaseIdPrefixes && {
+							keyedCaseIdPrefixes: opts.keyedCaseIdPrefixes,
+						}),
+					});
 
 		return { source, xmlns, ownCaseDatumId };
 	};
