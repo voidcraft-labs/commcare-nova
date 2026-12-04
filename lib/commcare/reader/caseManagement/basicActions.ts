@@ -370,6 +370,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/a-date-and-time-saved-straight-in-no-shape-nova-keeps`,
 		null,
 	),
+	invalidClockConversion: refuse(
+		`${F}/typed-hidden-clock-cannot-convert-in-commcare`,
+		null,
+	),
 	datetimeSibling: take(
 		`${F}/update-from-a-date-and-time-question-through-a-hidden-sibling`,
 		"schema:ConditionalCaseUpdate.question_path",
@@ -1083,6 +1087,8 @@ export function questionValue(
 		const held = hiddenClockCalculation(form, field);
 		if (held === "unknown")
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
+		if (held === "invalid")
+			return { kind: "finding", claim: BASIC_CLAIMS.invalidClockConversion };
 		// The source bind holds the instant, though the untyped case leaf
 		// saves its day. Keep the explicit field type beside the date catalog.
 		ctx.writeDraft(() => {
@@ -1142,7 +1148,7 @@ export function questionValue(
 /** A typed Hidden Value whose calculation returns a native date or no
  * answer. Core keeps the clock in the Hidden Value and truncates the date
  * only when the untyped case leaf copies it. */
-type ClockAnswer = "day" | "scalar" | "unknown";
+type ClockAnswer = "day" | "scalar" | "invalid" | "unknown";
 
 function hiddenClockCalculation(
 	form: DraftForm,
@@ -1197,17 +1203,24 @@ function hiddenClockCalculation(
 		readAnswer,
 		assignment !== undefined,
 	);
-	// An opening assignment casts to the bind. A scalar needs separate
-	// evidence that all of its possible values supply a valid clock.
-	const answer =
-		assignment !== undefined && held === "scalar" ? "unknown" : held;
+	// Opening casts hold only a clock or a blank once they succeed. A
+	// field or restored case can supply the text of a clock at runtime.
+	const answer = assignment !== undefined && held === "scalar" ? "day" : held;
 	known.set(field, answer);
 	return answer;
 }
 
 function mergeClockAnswers(left: ClockAnswer, right: ClockAnswer): ClockAnswer {
+	if (left === "invalid") return right;
+	if (right === "invalid") return left;
 	if (left === "unknown" || right === "unknown") return "unknown";
 	return left === "day" && right === "day" ? "day" : "scalar";
+}
+
+function clockOperandIssue(
+	answer: ClockAnswer,
+): "unknown" | "invalid" | undefined {
+	return answer === "unknown" || answer === "invalid" ? answer : undefined;
 }
 
 function nativeClockAnswer(
@@ -1216,40 +1229,56 @@ function nativeClockAnswer(
 	castsText: boolean,
 ): ClockAnswer {
 	while (syntax.kind === "group") syntax = syntax.value;
-	if (syntax.kind === "string")
-		return syntax.value === "" ||
-			(castsText && isJavaRosaDateText(syntax.value))
-			? "day"
-			: "scalar";
+	if (syntax.kind === "string") {
+		if (syntax.value === "") return "day";
+		if (!castsText) return "scalar";
+		return isJavaRosaDateText(syntax.value) ? "day" : "unknown";
+	}
 	const result = (child: FormSyntax) =>
 		nativeClockAnswer(child, readAnswer, castsText);
+	const operand = (child: FormSyntax) =>
+		nativeClockAnswer(child, readAnswer, false);
+	if (syntax.kind === "number" && castsText) return "unknown";
 	if (syntax.kind === "negative")
-		return result(syntax.value) === "unknown" ? "unknown" : "scalar";
+		return (
+			clockOperandIssue(operand(syntax.value)) ??
+			(castsText ? "unknown" : "scalar")
+		);
 	if (syntax.kind === "binary") {
-		if (result(syntax.left) === "unknown") return "unknown";
+		const left = clockOperandIssue(operand(syntax.left));
+		if (left) return left;
 		const known = staticBoolean(syntax.left);
 		if (
 			(syntax.op === "or" && known === true) ||
 			(syntax.op === "and" && known === false)
 		)
-			return "scalar";
-		return result(syntax.right) === "unknown" ? "unknown" : "scalar";
+			return castsText ? "unknown" : "scalar";
+		return (
+			clockOperandIssue(operand(syntax.right)) ??
+			(castsText ? "unknown" : "scalar")
+		);
 	}
 	if (syntax.kind !== "call") return readAnswer(syntax);
 	switch (syntax.name) {
 		case "now":
 		case "today":
 			return syntax.args.length === 0 ? "day" : "unknown";
-		case "date":
-			return syntax.args.length === 1 &&
-				!impossibleDateArgument(syntax.args[0]) &&
-				result(syntax.args[0]) !== "unknown"
-				? "day"
-				: "unknown";
+		case "true":
+		case "false":
+			return !castsText && syntax.args.length === 0 ? "scalar" : "unknown";
+		case "date": {
+			if (syntax.args.length !== 1) return "unknown";
+			const [value] = syntax.args;
+			return (
+				clockOperandIssue(operand(value)) ??
+				(impossibleDateArgument(value) ? "invalid" : "day")
+			);
+		}
 		case "if": {
 			const [test, yes, no] = syntax.args;
-			if (syntax.args.length !== 3 || result(test) === "unknown")
-				return "unknown";
+			if (syntax.args.length !== 3) return "unknown";
+			const issue = clockOperandIssue(operand(test));
+			if (issue) return issue;
 			const truth = staticBoolean(test);
 			return truth === undefined
 				? mergeClockAnswers(result(yes), result(no))
@@ -1258,29 +1287,43 @@ function nativeClockAnswer(
 		case "cond": {
 			const args = syntax.args;
 			if (args.length < 3 || args.length % 2 !== 1) return "unknown";
-			let held: ClockAnswer = "day";
+			let held: ClockAnswer | undefined;
+			const include = (answer: ClockAnswer): ClockAnswer =>
+				held === undefined ? answer : mergeClockAnswers(held, answer);
 			for (let i = 0; i < args.length - 1; i += 2) {
-				if (result(args[i]) === "unknown") return "unknown";
+				const issue = clockOperandIssue(operand(args[i]));
+				if (issue) return include(issue);
 				const truth = staticBoolean(args[i]);
 				if (truth === false) continue;
-				held = mergeClockAnswers(held, result(args[i + 1]));
+				held = include(result(args[i + 1]));
 				if (truth === true || held === "unknown") return held;
 			}
-			return mergeClockAnswers(held, result(args[args.length - 1]));
+			return include(result(args[args.length - 1]));
 		}
 		case "coalesce": {
 			if (syntax.args.length === 0) return "unknown";
+			// Core first evaluates every argument, then selects the first
+			// nonempty value. An unselected argument can still throw.
+			for (const arg of syntax.args) {
+				const issue = clockOperandIssue(operand(arg));
+				if (issue) return issue;
+			}
 			let held: ClockAnswer = "day";
 			for (const child of syntax.args) {
-				held = mergeClockAnswers(held, result(child));
-				if (held === "unknown" || alwaysNonemptyClockAnswer(child)) return held;
+				const answer = result(child);
+				if (answer === "unknown") return answer;
+				if (alwaysNonemptyClockAnswer(child))
+					return held === "day" ? answer : mergeClockAnswers(held, answer);
+				held = mergeClockAnswers(held, answer);
 			}
 			return held;
 		}
 		default:
-			return syntax.args.some((arg) => result(arg) === "unknown")
-				? "unknown"
-				: readAnswer(syntax);
+			for (const arg of syntax.args) {
+				const issue = clockOperandIssue(operand(arg));
+				if (issue) return issue;
+			}
+			return readAnswer(syntax);
 	}
 }
 
@@ -2350,8 +2393,7 @@ function readUpdateMap(
 			});
 		const read = readUpdate(r, cursor, property, edit, pathClaim, keyClaim, {
 			hiddenClock:
-				slot === "usercase" ||
-				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
+				slot === "usercase" || !RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
 			parent: linkedDay,
 			categoryOrState: ordinaryOwnFollowup && categoryOrState,
 			externalId: ordinaryOwnFollowup && property === "external_id",

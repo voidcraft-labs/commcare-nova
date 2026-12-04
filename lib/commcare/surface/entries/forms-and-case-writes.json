@@ -5653,6 +5653,27 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"subsection": "Case-property typing",
+		"item": "A typed Hidden Value always reaches a date conversion CommCare cannot evaluate",
+		"surfaceKeys": [],
+		"noSurfaceKey": "This is the result of evaluating the calculation, including the arguments Core always evaluates.",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare stops the form when the Hidden Value tries to convert this input to a date.",
+		"subject": "writer-types",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core's XPathTypeMismatchException while evaluating date() in the Hidden Value's calculation."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

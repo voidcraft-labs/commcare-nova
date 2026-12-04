@@ -180,7 +180,7 @@ it.each([
 	["coalesce('', now(), today())", false],
 	["if(false(), date('2025-02-29'), now())", false],
 	["cond(false(), date('2025-02-29'), true(), now(), date('soon'))", false],
-	["coalesce('', now(), date('soon'))", false],
+	["coalesce('', now(), date('2025-04-06'))", false],
 	[
 		"date(if(substr('2025-04-05T23:00:00Z', 10, 11) = 'T', '2025-04-06T01:30:00Z', '2025-04-05T23:00:00Z'))",
 		false,
@@ -372,10 +372,9 @@ it("applies and reverses an HQ edit changing the class of a direct case answer",
 });
 
 it.each([
-	"coalesce(/data/note, 7, date('soon'))",
-	"coalesce('pending', date('soon'))",
-	"coalesce(false(), date('soon'))",
 	"if(1, 'yes', date('soon'))",
+	"if(0, date('soon'), 'yes')",
+	"cond(false(), date('soon'), 'yes')",
 ])(
 	"retains a direct saved answer when an invalid date sits in an unreachable branch of %s",
 	async (expression) => {
@@ -392,6 +391,10 @@ it.each([
 	"string(date('soon'))",
 	"concat('clock: ', date('soon'))",
 	"string(date(true()))",
+	"coalesce(/data/note, 7, date('soon'))",
+	"coalesce('pending', date('soon'))",
+	"coalesce(false(), date('soon'))",
+	"coalesce('', now(), date('soon'))",
 ])(
 	"keeps the native invalid-date finding when %s evaluates that argument",
 	async (expression) => {
@@ -400,7 +403,7 @@ it.each([
 			kind: "account",
 			findings: expect.arrayContaining([
 				expect.objectContaining({
-					code: expect.stringMatching(/a-date-and-time-saved-straight/),
+					code: "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
 				}),
 			]),
 		});
@@ -469,7 +472,8 @@ it.each([
 		if (response.kind === "account")
 			expect(response.findings).toContainEqual(
 				expect.objectContaining({
-					code: "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
+					code: "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+					standing: "fix-in-hq",
 				}),
 			);
 	},
