@@ -332,6 +332,7 @@ export function queryPrinter(context: QueryPrintContext) {
 				if (
 					value.fn === "position" ||
 					value.fn === "string-length" ||
+					value.fn === "normalize-space" ||
 					value.fn === "string"
 				)
 					return call(value.fn, ...value.args.map(expression));

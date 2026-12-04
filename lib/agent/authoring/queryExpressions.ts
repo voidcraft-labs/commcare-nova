@@ -408,8 +408,10 @@ function compiler(bindings: QueryBindings) {
 				)
 					return { ...reference, spelling: "absolute" };
 				if (name === "search" && reference.kind === "input") {
-					if (qualifier === "current") return { ...reference, relativeToAnswer: true };
-					if (qualifier === "original") return { ...reference, originalSearchContext: true };
+					if (qualifier === "current")
+						return { ...reference, relativeToAnswer: true };
+					if (qualifier === "original")
+						return { ...reference, originalSearchContext: true };
 				}
 				throw new AuthoringInputError(
 					name === "field"
@@ -659,7 +661,12 @@ function compiler(bindings: QueryBindings) {
 				interval: interval.endsWith("s") ? interval : `${interval}s`,
 			};
 		}
-		if (name === "numeric" || name === "string-length" || name === "string") {
+		if (
+			name === "numeric" ||
+			name === "string-length" ||
+			name === "string" ||
+			name === "normalize-space"
+		) {
 			arity(name, args);
 			return {
 				kind: "call",
