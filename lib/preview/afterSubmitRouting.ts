@@ -8,7 +8,10 @@ import {
 	menuScreenOf,
 	menuTileScreenOf,
 } from "@/lib/domain";
-import { routeContainsForm } from "@/lib/domain/listedForms";
+import {
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import type {
 	PreviewCaseChoice,
@@ -782,8 +785,14 @@ export function automaticLinkedCaseCollection(args: {
 	) {
 		return undefined;
 	}
-	const sourceModule = args.doc.modules[args.sourceModuleUuid];
-	const targetModule = args.doc.modules[target.moduleUuid];
+	const sourceModule = menuWithInheritedCaseSettings(
+		args.doc,
+		args.sourceModuleUuid,
+	);
+	const targetModule = menuWithInheritedCaseSettings(
+		args.doc,
+		target.moduleUuid,
+	);
 	if (
 		sourceModule?.caseListConfig?.selection?.kind !== "multiple" ||
 		targetModule?.caseListConfig?.selection?.kind !== "multiple" ||
@@ -819,7 +828,7 @@ export function automaticLinkedCaseCollection(args: {
 		const row = rowById.get(caseId);
 		if (
 			row === undefined ||
-			!menuOffersRecordType(sourceModule, row.case_type)
+			!menuOffersRecordType(targetModule, row.case_type)
 		) {
 			throw new Error(
 				"A selected case was missing from the carried post-submit device snapshot.",

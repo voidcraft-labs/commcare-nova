@@ -7,8 +7,6 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
-import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
-import { PREVIEW_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import { readCases } from "../engine/caseDataBindingHelpers";
@@ -22,7 +20,7 @@ import {
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
-import type { AppTestContext } from "./context";
+import { type AppTestContext, appTestFlatSelection } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
 import { isCaseListMenuItemList } from "./navigation";
@@ -156,9 +154,8 @@ export async function appTestRecords(
 			: undefined;
 	const boundedFlatClose =
 		automaticMaximum !== undefined &&
-		automaticMaximum <= PREVIEW_CASE_SELECTION_MAXIMUM &&
 		!screen.formEntry &&
-		!!authoredBoundedFlatSelection(
+		!!appTestFlatSelection(
 			context.doc,
 			screen.moduleUuid,
 			context.doc.formOrder[screen.moduleUuid]?.[0],

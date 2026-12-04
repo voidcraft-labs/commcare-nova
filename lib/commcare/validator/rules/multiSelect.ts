@@ -37,7 +37,10 @@ import {
 	type SlotContextRef,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	menuFormUuidsOf,
+	menuWithInheritedCaseSettings,
+} from "@/lib/domain/listedForms";
 import {
 	expressionSlotValues,
 	translatedFieldProse,
@@ -93,20 +96,20 @@ export function multiSelectTopology(
 	}
 	if (!isMultiple(module)) return errors;
 
-	const ownConsumer = (doc.formOrder[moduleUuid] ?? []).some((formUuid) =>
+	const ownConsumer = menuFormUuidsOf(doc, moduleUuid).some((formUuid) =>
 		isBatchConsumer(doc.forms[formUuid]),
 	);
 	const compatibleChildConsumer =
 		moduleIsBareCaseList(doc, moduleUuid) &&
 		doc.moduleOrder.some((childUuid) => {
-			const child = doc.modules[childUuid];
+			const child = menuWithInheritedCaseSettings(doc, childUuid);
 			if (
 				child?.parentModuleUuid !== moduleUuid ||
 				!caseSelectionCanFlowBetweenModules(module, child)
 			) {
 				return false;
 			}
-			return (doc.formOrder[childUuid] ?? []).some((formUuid) =>
+			return menuFormUuidsOf(doc, childUuid).some((formUuid) =>
 				isBatchConsumer(doc.forms[formUuid]),
 			);
 		});

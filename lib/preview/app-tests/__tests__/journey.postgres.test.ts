@@ -6458,8 +6458,22 @@ it.each([
 		count: 501,
 		writesNote: true,
 	},
+	{
+		type: "followup",
+		automatic: false,
+		maximum: 501,
+		count: 501,
+		writesNote: false,
+	},
+	{
+		type: "followup",
+		automatic: true,
+		maximum: 501,
+		count: 501,
+		writesNote: false,
+	},
 ] as const)(
-	"opens a bounded $type App Test with automatic selection $automatic, a limit of $maximum and writes $writesNote",
+	"opens a bounded $type App Test with automatic selection $automatic, a limit of $maximum, $count cases and writes $writesNote",
 	{
 		timeout: 60_000,
 	},
@@ -6522,7 +6536,8 @@ it.each([
 			name: `Name ${count - index}`,
 		}));
 		const caseIds = records.map(({ id }) => id);
-		const staged = !automatic && count > 200;
+		const seedInDatabase = count > 200;
+		const staged = !automatic && seedInDatabase;
 		let ordered = automatic ? caseIds : caseIds.toReversed();
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
@@ -6535,7 +6550,7 @@ it.each([
 			expectedBlueprintSeq: 0,
 			input: {
 				purpose: "Submit the form for all chosen records together",
-				...(!staged && { scenario: { records } }),
+				...(!seedInDatabase && { scenario: { records } }),
 			},
 		});
 		let request = 0;
@@ -6549,7 +6564,7 @@ it.each([
 			return current.observation;
 		};
 		try {
-			if (staged) {
+			if (seedInDatabase) {
 				// The normal seed input is limited to 200 rows. Only this isolated
 				// namespace supplies the larger worker population for the test.
 				const cases = sql.id(appTestNamespace(current.testId), "cases");

@@ -2770,6 +2770,7 @@ function ReadyFormScreen({
 									linkedFrom: {
 										entry: submitted.entryKey,
 										form: sourceFormUuid,
+										module: submitted.moduleUuid,
 									},
 								}
 							: undefined;
@@ -3081,9 +3082,9 @@ function ReadyFormScreen({
 						? undefined
 						: effectivePostSubmit(doc, submittedBase.formUuid),
 				moduleCaseType:
-					submittedBase.moduleUuid === undefined
+					submittedBase.formUuid === undefined
 						? undefined
-						: doc.modules[submittedBase.moduleUuid]?.caseType,
+						: formEntryRecord(doc, submittedBase.formUuid).caseType,
 				links: submittedForm?.formLinks,
 				doc,
 				caseDatabase: controller.previewCaseDatabaseSnapshot,

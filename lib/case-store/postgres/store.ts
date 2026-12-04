@@ -3552,6 +3552,9 @@ export class PostgresCaseStore implements CaseStore {
 						revision: args.recordSelection.revision,
 					},
 				}),
+				...(args.submissionReceipt.openingModuleUuid && {
+					openingModuleUuid: args.submissionReceipt.openingModuleUuid,
+				}),
 				...(args.submissionReceipt.openingCarryScope && {
 					openingCarryScope: args.submissionReceipt.openingCarryScope,
 				}),

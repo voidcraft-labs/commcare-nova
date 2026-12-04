@@ -369,9 +369,9 @@ export function workerListDocument(
 	purpose?: WorkerListPurpose,
 	searchResults = true,
 ): BlueprintDoc {
-	if (!purpose) return doc;
-	const module = workerListFor(doc.modules[moduleUuid], purpose);
-	if (!module) return doc;
+	const menu = menuWithInheritedCaseSettings(doc, moduleUuid);
+	const module = purpose ? workerListFor(menu, purpose) : menu;
+	if (!module || module === doc.modules[moduleUuid]) return doc;
 	const caseListConfig = workerListReadConfig(
 		module.caseListConfig,
 		purpose,

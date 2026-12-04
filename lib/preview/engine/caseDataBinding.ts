@@ -107,6 +107,10 @@ import {
 import type { Expression } from "@/lib/domain/expression";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { caseQueryReadingFor } from "@/lib/domain/expression/temporalType";
+import {
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "@/lib/domain/listedForms";
 import type { CaseListDeviceLookup } from "@/lib/domain/modules";
 import {
 	moduleFormsReadSearch,
@@ -991,7 +995,9 @@ function selectionAudience(
 	const doc = context.blueprint && hydratePersistedBlueprint(context.blueprint);
 	if (
 		!context.sessionId ||
-		!doc?.modules[args.moduleUuid]?.caseListConfig?.selection ||
+		!doc ||
+		!menuWithInheritedCaseSettings(doc, args.moduleUuid)?.caseListConfig
+			?.selection ||
 		!previewPlatformRules(context.device.platform).severalCaseSelection ||
 		canonicalJsonDigest(toPersistableDoc(doc)) !== args.blueprintDigest
 	)
@@ -1035,7 +1041,10 @@ export async function openPreviewSelectionAction(
 		const committed =
 			prepared.context.blueprint &&
 			hydratePersistedBlueprint(prepared.context.blueprint);
-		const saved = committed?.modules[request.data.moduleUuid]?.caseListConfig;
+		const saved =
+			committed &&
+			menuWithInheritedCaseSettings(committed, request.data.moduleUuid)
+				?.caseListConfig;
 		if (
 			!audience ||
 			!saved?.selection ||
@@ -3371,7 +3380,15 @@ export async function submitFormAction(
 		assertAndroidPreviewProject(session, scope.projectId);
 		const binding = projection.formOpening;
 		const committed = hydratePersistedBlueprint(authorized.app.blueprint);
-		const module = moduleUuidOfForm(committed, projection.formUuid);
+		const module =
+			binding?.module ?? moduleUuidOfForm(committed, projection.formUuid);
+		if (
+			binding &&
+			!routeContainsForm(committed, binding.module, projection.formUuid)
+		)
+			throw new CaptureSubmissionRejectedError(
+				"Reopen this form from the menu that lists it.",
+			);
 		const boundedFlatClose =
 			module !== undefined &&
 			!!authoredBoundedFlatSelection(committed, module, projection.formUuid);
@@ -3537,6 +3554,11 @@ export async function submitFormAction(
 				}),
 			submissionReceipt: {
 				...envelope.submissionReceipt,
+				...(recordSelection &&
+					opening &&
+					binding && {
+						openingModuleUuid: binding.module,
+					}),
 				openingCarryScope: run
 					? openingCarryScope({
 							...receiptAudience,
