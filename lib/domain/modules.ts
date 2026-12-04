@@ -36,7 +36,11 @@ import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
 import { formIconRefSchema, moduleIconRefSchema } from "./builtinIcons";
 import { caseFormContextSchema } from "./caseFormContext";
-import { caseImageMapAssets } from "./caseImageFiles";
+import {
+	caseImageFileSlotSchema,
+	caseImageMapAssets,
+	caseImageOverridesSchema,
+} from "./caseImageFiles";
 import { uniqueCaseMappingRows } from "./caseMappingRows";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import {
@@ -997,8 +1001,10 @@ const imageMapEntrySchema = z
 		/** Saved image slots by language code, including a present empty slot. */
 		filesByCode: ownRecordSchema(
 			z.string().min(1),
-			z.union([mediaAssetIdSchema, z.literal("blank")]),
+			caseImageFileSlotSchema,
 		).optional(),
+		/** A saved file in a specific worker view, independent of the ordinary image. */
+		imageOverrides: caseImageOverridesSchema.optional(),
 	})
 	.refine(oneMappingSource, { error: mappingSourceIssue })
 	.refine((row) => !(row.when && row.match), {

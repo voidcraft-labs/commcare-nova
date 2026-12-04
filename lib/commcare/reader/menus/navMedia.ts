@@ -432,6 +432,21 @@ function ordinarySourcePaths(ctx: ReadContext) {
 	return packaged;
 }
 
+/** Whether native full-build media pruning keeps this exact address. */
+export function sourceBuildCarriesPath(
+	ctx: ReadContext,
+	path: string,
+): boolean {
+	const logos = ctx.input.source.raw.logo_refs;
+	return (
+		ordinarySourcePaths(ctx).full.has(path) ||
+		(isJsonObject(logos) &&
+			Object.values(logos).some(
+				(logo) => isJsonObject(logo) && logo.path === path,
+			))
+	);
+}
+
 const navigationOverridePaths = new WeakMap<ReadContext, ReadonlySet<string>>();
 
 /** A former language can remain the ordinary carrier of a file another

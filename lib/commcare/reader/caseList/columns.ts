@@ -2755,7 +2755,10 @@ function readImageMap(
 	const mapping: (Omit<
 		Extract<Column, { kind: "image-map" }>["mapping"][number],
 		"assetId" | "filesByCode"
-	> & { assetId?: string; filesByCode?: Record<string, string> })[] = [];
+	> & {
+		assetId?: string;
+		filesByCode?: Record<string, string | { address: string }>;
+	})[] = [];
 	const texts = recordFromEntries<Readonly<Record<string, string>>>([]);
 	let ok = true;
 	items.forEach((item, index) => {
@@ -2800,7 +2803,12 @@ function readImageMap(
 function readImageAsset(
 	ctx: ReadContext,
 	item: JsonCursor,
-): { assetId?: string; filesByCode?: Record<string, string> } | undefined {
+):
+	| {
+			assetId?: string;
+			filesByCode?: Record<string, string | { address: string }>;
+	  }
+	| undefined {
 	const stored = item.peek("value");
 	const codes = appCodes(ctx);
 	const shown = shownTexts(stored, codes);
@@ -2821,11 +2829,30 @@ function readImageAsset(
 		raw.length === codes.length &&
 		codes.every((code) => paths.has(stored[code] as string));
 	const preserveMap = paths.size > 0 && !oneSharedPath;
+	// An uncatalogued file on a former language can be retained by address
+	// when no build reads or packages it. The saved row still owns it.
+	const active = new Set([
+		...Object.values(shown),
+		...(full.ok ? [full.text] : []),
+		...perLanguage.flatMap(([, media]) => (media.ok ? [media.text] : [])),
+	]);
+	const retained = new Set(
+		[...paths].filter(
+			(path) =>
+				!active.has(path) &&
+				path.startsWith("jr://file/") &&
+				!path.includes("\u0000") &&
+				ctx.input.media.resolve(path).kind === "no-entry",
+		),
+	);
+	const resolvedPaths = new Set(
+		[...paths].filter((path) => !retained.has(path)),
+	);
 	const read = readMediaMap(ctx, shown, {
 		site: { json: item, key: "value" },
 		place: item.place,
 		slot: "image_map_mapping",
-		...(preserveMap && { storedImagePaths: paths }),
+		...(preserveMap && { storedImagePaths: resolvedPaths }),
 		imageMappingPackage: (path) => ({
 			full: full.ok && full.text === path,
 			languages: perLanguage.flatMap(([code, media]) =>
@@ -2837,10 +2864,17 @@ function readImageAsset(
 	if (read.kind !== "asset" && read.kind !== "none" && read.kind !== "files")
 		return undefined;
 	item.take("value", C.enumImageValue, languageMap).value;
-	if (read.kind === "files") {
+	if (preserveMap) {
 		const filesByCode = recordFromEntries(
 			raw.map(([code, path]) => {
-				const file = path === "" ? "blank" : read.byPath.get(path);
+				const file =
+					path === ""
+						? "blank"
+						: retained.has(path)
+							? { address: path }
+							: read.kind === "files"
+								? read.byPath.get(path)
+								: undefined;
 				if (file === undefined)
 					throw new Error("A resolved case image map is missing a saved file.");
 				return [code, file] as const;

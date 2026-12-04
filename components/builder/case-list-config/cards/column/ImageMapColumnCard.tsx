@@ -368,8 +368,9 @@ function MappingRow({
 	const sourceCode = app.wireCodes[sourceLanguage];
 	const codes = app.languageOrder.map((tag) => app.wireCodes[tag]);
 	const saved = caseImageMapFile(entry, code, codes);
-	const image =
+	const file =
 		saved === "blank" ? defaultCaseImageMapFile(entry, codes) : saved;
+	const image = typeof file === "string" ? file : undefined;
 	const editImage = (asset: MediaAssetId | null | undefined) => {
 		if (isSource && entry.filesByCode === undefined) {
 			onUpdate({ assetId: asset ?? undefined });

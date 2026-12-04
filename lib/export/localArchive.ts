@@ -146,6 +146,6 @@ export function streamLocalArchive(
 				localeFileText(table, parts.retainedAudioLocales),
 			),
 		),
-		...mediaMembers(options.assets),
+		...mediaMembers(parts.installedMedia),
 	]);
 }

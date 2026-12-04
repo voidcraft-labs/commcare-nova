@@ -314,6 +314,8 @@ export interface PreviewPlatformRules {
 	 *  text never makes the builder's page request anything
 	 *  (`lib/markdown.tsx::labelMarkdownOptions`). */
 	readonly readsCaseImageDescriptions: boolean;
+	/** File addresses the case list and details pass to the image renderer. */
+	readonly caseImageAddress: "plain-http" | "http-and-https";
 	readonly caseLocationDetail: "text" | "show-address";
 	readonly labelMarkdown: {
 		readonly singleNewline: "break" | "space";
@@ -681,6 +683,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		helpMediaWithoutText: "hidden",
 		hint: "markdown",
 		readsCaseImageDescriptions: true,
+		caseImageAddress: "plain-http",
 		caseLocationDetail: "text",
 		messageConfirmation: "automatic",
 		labelMarkdown: Object.freeze({
@@ -802,6 +805,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		helpMediaWithoutText: "shown",
 		hint: "plain",
 		readsCaseImageDescriptions: false,
+		caseImageAddress: "http-and-https",
 		caseLocationDetail: "show-address",
 		messageConfirmation: "checkbox",
 		labelMarkdown: Object.freeze({

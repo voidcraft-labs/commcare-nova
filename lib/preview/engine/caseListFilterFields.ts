@@ -136,9 +136,14 @@ export function columnDeviceText(
 			const entry = column.mapping[Number(position)];
 			if (entry === undefined) return "";
 			// Core retains a blank app-string as a nonbreaking space. No matching arm is the empty string.
-			return entry.assetId === undefined
+			const image = context.imageFile
+				? context.imageFile(entry).reference
+				: entry.assetId;
+			return image === undefined
 				? "\u00a0"
-				: (imageReference(entry.assetId) ?? "");
+				: typeof image === "string"
+					? (imageReference(image) ?? "")
+					: image.address;
 		}
 		case "calculated":
 			return calculatedDeviceText(
