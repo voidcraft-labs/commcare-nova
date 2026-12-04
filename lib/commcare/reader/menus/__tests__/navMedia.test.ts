@@ -1359,6 +1359,29 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(contentRunsOn(result.draft.doc)).toEqual(["web-apps", "android"]);
 	});
 
+	it.each(["false()", "1 = 0"])(
+		"keeps a network icon on a registration action Core omits (%s)",
+		async (condition) => {
+			const address = "https://media.example.invalid/register.png";
+			const result = await readWithMedia(caseListApp(), (json) => {
+				const { register } = listBlocks(json);
+				register.relevancy_expression = condition;
+				register.media_image = { en: MENU_ICON };
+				json.translations = { en: { "case_list_form.m1.icon": address } };
+			});
+			if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+			const doc = result.draft.doc;
+			expect(contentRunsOn(doc)).toEqual(["web-apps", "android"]);
+			expect(installationArchiveIssue(doc)).toBeUndefined();
+			expect(
+				doc.modules[doc.moduleOrder[1]].caseListRegistrationForm,
+			).toMatchObject({
+				kind: "always",
+				mediaByLanguage: { eng: { iconAddressOverride: address } },
+			});
+		},
+	);
+
 	it("keeps network icon keys on form commands, case list entries and registration actions", async () => {
 		const address = "http://media.example.invalid/linked.png";
 		const original = await readWithMedia(caseListApp(), (json) => {
