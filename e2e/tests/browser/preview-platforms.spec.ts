@@ -10,6 +10,7 @@ import { expect, test } from "../../lib/fixtures";
 import type {} from "../../lib/preview-navigation-client";
 import type {} from "../../lib/preview-platforms-client";
 import type {} from "../../lib/preview-search-client";
+import { verifyAndroidMenuIcons } from "../../lib/previewMenuIconJourney";
 import {
 	NAVIGATION_APP_ID,
 	NAVIGATION_CASES,
@@ -407,6 +408,7 @@ async function checkWebAppsDatetimePicker(page: Page) {
 const PREVIEW_PLATFORM_CHECKS: Readonly<
 	Record<PreviewPlatformScenarioId, (page: Page) => Promise<void>>
 > = {
+	"android-menu-icons": verifyAndroidMenuIcons,
 	"datetime-picker-android": checkAndroidDatetimePicker,
 	"datetime-picker-web-apps": checkWebAppsDatetimePicker,
 	async "face-photo-android"(page) {

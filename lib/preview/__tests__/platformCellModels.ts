@@ -1093,6 +1093,24 @@ export const PLATFORM_MODEL_CHECKS = {
 		).toBe(1);
 	},
 
+	"search-original-context-android": () => {
+		const doc =
+			PLATFORM_FEATURE_FIXTURES["search-original-validation-context"].with();
+		const [moduleUuid] = doc.moduleOrder;
+		const inputs = doc.modules[moduleUuid].caseListConfig?.searchInputs;
+		if (!inputs?.length) throw new Error("Expected the saved Search check");
+		const { session } = searchFixture();
+		expect(
+			searchInputConstraintErrors(
+				ANDROID,
+				inputs,
+				new Map([[inputs[0].name, "Different from the required value"]]),
+				session,
+				{ doc, moduleUuid },
+			).size,
+		).toBe(0);
+	},
+
 	"search-headings-android": () => {
 		const first = {
 			...simpleSearchInputDef(

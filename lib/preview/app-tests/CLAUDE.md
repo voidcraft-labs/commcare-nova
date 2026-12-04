@@ -22,7 +22,7 @@ another phone session with the needed apps installed. Web Apps skips that check.
 identity/language choices; omission creates `default`. The first session is
 primary. Each ordered action may address `sessionId`; omission uses primary.
 An unknown ID refuses before identity materialization, navigation or submission,
-and a duplicate ID refuses before namespace admission. Version 20 uses the completed round-trip document and worker settings. Version 21 also uses the expanded Search, case selection and case submission behavior. Members can read stored observations from earlier versions. The owner can finish an
+and a duplicate ID refuses before namespace admission. Version 20 uses the completed round-trip document and worker settings. Version 21 also uses the expanded Search, case selection and case submission behavior. Version 22 checks the retained icon when a journey chooses an Android menu row. Members can read stored observations from earlier versions. The owner can finish an
 older test without a session ID, which disposes its namespace without executing
 its old checkpoint. New actions start from a new test of the saved app.
 Session IDs are opaque
@@ -64,7 +64,9 @@ namespace; saved lookup rows and actual place context are authorized read inputs
 Test-only persona assignments do not provision workers or establish deployment
 readiness. The narrow store cannot alter schemas or dispatch media effects.
 
-Navigation shares production menu, selection and routing projections.
+Navigation shares production menu, selection and routing projections. An Android
+journey refuses an explicit choice whose effective icon cannot load on Android.
+The test has no menu viewport and can only observe drawing a row it chooses.
 On a list that lets the worker check several records, `checkRecords` records
 checked choices from the current page. Paging keeps those choices. A fresh
 search starts its own selection. `continueSelection` checks each saved choice

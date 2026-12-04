@@ -28,7 +28,7 @@ import { type AppDatabase, withAppTx } from "./pg";
 /** The App Test runtime a journey was started under. A journey pins its
  * document, so changes to how the runtime reads or runs it require a fresh
  * journey. See `lib/preview/app-tests/CLAUDE.md` for the version history. */
-export const RUNTIME_VERSION = 21;
+export const RUNTIME_VERSION = 22;
 const MAX_STEPS = 200;
 const MAX_ACTIVE_TESTS = 8;
 type JsonRecord = Record<string, unknown>;
