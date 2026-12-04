@@ -10,10 +10,13 @@ import org.commcare.test.utilities.TestInstanceInitializer;
 import org.commcare.util.CommCarePlatform;
 import org.commcare.util.mocks.*;
 import org.commcare.xml.SuiteParser;
+import org.javarosa.core.model.condition.EvaluationContext;
 import org.javarosa.core.model.instance.*;
 import org.javarosa.core.model.instance.utils.InstanceUtils;
 import org.javarosa.test_utils.ExprEvalUtils;
 import org.javarosa.xpath.XPathMissingInstanceException;
+import org.javarosa.xpath.XPathException;
+import org.javarosa.xpath.expr.XPathReference;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -31,6 +34,12 @@ public class TileGroupingRuntimeTest {
   private Runtime(MockUserDataSandbox sandbox,CommCareSession session){
    super(sandbox);this.session=session;
    Case patient=new Case("Patient","patient");patient.setCaseId("p1");patient.setIndex(new CaseIndex("parent","household","h1"));sandbox.getCaseStorage().write(patient);
+  }
+  void addCase(String id, CaseIndex... indices) {
+   Case row = new Case(id, "visit");
+   row.setCaseId(id);
+   for (CaseIndex index : indices) row.setIndex(index);
+   sandbox.getCaseStorage().write(row);
   }
   @Override public InstanceRoot generateRoot(ExternalDataInstance instance){
    if(!instance.getInstanceId().equals("commcaresession"))return super.generateRoot(instance);
@@ -54,5 +63,58 @@ public class TileGroupingRuntimeTest {
    session.setComputedDatum(session.getEvaluationContext(runtime));assertNull(session.getNeededDatum());
    assertEquals("h1",ExprEvalUtils.xpathEval(session.getEvaluationContext(runtime),"string(instance('commcaresession')/session/data/case_id_parent_ids)"));
   }
+ }
+
+ @Test public void listKeysAndFormValuesEvaluateAgainstNativeCaseIndexSteps() throws Exception {
+  CommCareSession session = session("/tile/grouped-one.suite.xml");
+  Runtime runtime = new Runtime(session);
+  runtime.addCase("one", new CaseIndex("a", "household", "h1"));
+  runtime.addCase("two", new CaseIndex("a", "household", "h1"),
+    new CaseIndex("b", "household", "household", CaseIndex.RELATIONSHIP_EXTENSION));
+  runtime.addCase("same", new CaseIndex("a", "household", "h1"),
+    new CaseIndex("b", "household", "h2"));
+  runtime.addCase("none");
+  EvaluationContext context = session.getEvaluationContext(runtime);
+  String cases = "instance('casedb')/casedb/case";
+
+  String[][] keys = {
+    {"two", "child::b[true()]/attribute::relationship", "extension"},
+    {"two", "./b/./@relationship", "extension"},
+    {"two", "b/@relationship[. = 'extension']", "extension"},
+    {"two", "b[../../@case_type = 'visit']/@relationship", "extension"},
+    {"two", "b[. = @case_type]/@relationship", "extension"},
+    {"two", "b[@relationship]/@relationship", ""},
+    {"two", "b[boolean(@relationship)]/@relationship", "extension"},
+    {"two", "b[if(@relationship='extension',true(),false())]/@relationship", "extension"},
+    {"two", "*[string-length(@case_type) > 4][1]/@relationship", "child"},
+    {"two", "*[position() mod 2 = 0][1]/@relationship", "extension"},
+    {"two", "b[true() or last()]/@relationship", "extension"},
+    {"two", "b[false()][last()]/@relationship", ""},
+    {"two", "b[contains(concat(), '')]/@relationship", "extension"},
+    {"none", "b[@relationship = '']/@relationship", ""},
+  };
+  for (String[] row : keys) {
+   String path = cases + "[@case_id = '" + row[0] + "']";
+   List<TreeReference> refs = context.expandReference(XPathReference.getPathExpr(path).getReference());
+   assertEquals(path, 1, refs.size());
+   EvaluationContext selected = new EvaluationContext(context, refs.get(0));
+   assertEquals(row[0] + " / " + row[1], row[2],
+     ExprEvalUtils.xpathEval(selected, "string(./index/" + row[1] + ")"));
+  }
+
+  for (String id : new String[]{"two", "same"}) {
+   String path = cases + "[@case_id = '" + id + "']";
+   TreeReference ref = context.expandReference(XPathReference.getPathExpr(path).getReference()).get(0);
+   EvaluationContext selected = new EvaluationContext(context, ref);
+   assertEquals("child", ExprEvalUtils.xpathEval(selected, "string(./index/*[1]/@relationship)"));
+   try {
+    ExprEvalUtils.xpathEval(selected, "string(./index/*/@relationship[1])");
+    fail("Two attributes remain after applying [1] to each connection");
+   } catch (XPathException error) {
+    assertTrue(error.toString(), error.getMessage().contains("more than one node"));
+   }
+  }
+  assertEquals("child extension", ExprEvalUtils.xpathEval(context,
+    "join(' ', distinct-values(" + cases + "[@case_id != 'none']/index/*/@relationship[1]))"));
  }
 }
