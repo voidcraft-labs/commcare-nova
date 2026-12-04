@@ -2351,10 +2351,7 @@ function readUpdateMap(
 		const read = readUpdate(r, cursor, property, edit, pathClaim, keyClaim, {
 			hiddenClock:
 				slot === "usercase" ||
-				(slot === "own" &&
-					r.type === "followup" &&
-					via === undefined &&
-					!RESERVED_CASE_OPERATION_TYPES.has(r.caseType)),
+				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
 			parent: linkedDay,
 			categoryOrState: ordinaryOwnFollowup && categoryOrState,
 			externalId: ordinaryOwnFollowup && property === "external_id",
@@ -2363,7 +2360,12 @@ function readUpdateMap(
 		});
 		if (!read.ok || read.value === undefined) continue;
 		// The catalog types a supported parent write at its reached case.
-		if (read.value.day === true && via !== undefined && !linkedDay) {
+		if (
+			read.value.day === true &&
+			via !== undefined &&
+			!linkedDay &&
+			!boundDateTime(r.form, read.value.field)
+		) {
 			finding(
 				r.ctx,
 				BASIC_CLAIMS.datetimeStraight,
@@ -2405,7 +2407,9 @@ function readUpdateMap(
 		const explicitHiddenDay =
 			slot === "own" &&
 			boundDateTime(r.form, field) &&
-			(read.onlyIfChanged ||
+			(r.type !== "followup" ||
+				via !== undefined ||
+				read.onlyIfChanged ||
 				bind?.logic.calculate === undefined ||
 				bind.logic.relevant !== undefined);
 		out.writes.push({
@@ -3194,6 +3198,8 @@ function readSubcases(
 					? BASIC_CLAIMS.editFacet
 					: BASIC_CLAIMS.editElsewhere,
 				BASIC_CLAIMS.subcaseQuestionPath,
+				undefined,
+				{ hiddenClock: true, parent: false },
 			);
 			if (!read.ok || read.value === undefined) {
 				ok = false;

@@ -2880,10 +2880,11 @@ async function resolveOperationProgram(
 						acceptsRetainedCaseText(
 							writeDataType(program, instance.envelope, writeIndex),
 						),
-					...(!write.fromLinkedRecord &&
-						!isScalarColumnWrite(write.property) &&
-						writeDataType(program, instance.envelope, writeIndex) ===
-							"text" && { savedAsText: true as const }),
+					...((write.untypedAnswer ||
+						(!write.fromLinkedRecord &&
+							!isScalarColumnWrite(write.property) &&
+							writeDataType(program, instance.envelope, writeIndex) === "text")) &&
+						{ savedAsText: true as const }),
 				},
 			);
 		}
@@ -3930,12 +3931,14 @@ async function resolveOperationProgram(
 					const answer = caseWriteValueField(write.value);
 					const fieldType =
 						answer && !answer.link && program.formFieldTypes?.get(answer.field);
-					const answerType = day
-						? "date"
-						: write.fromLinkedRecord
-							? fieldType
-							: fieldType ||
-								writeDataType(program, instance.envelope, writeIndex);
+					const answerType = write.untypedAnswer
+						? "text"
+						: day
+							? "date"
+							: write.fromLinkedRecord
+								? fieldType
+								: fieldType ||
+									writeDataType(program, instance.envelope, writeIndex);
 					if (!answerType)
 						throw new CaptureSubmissionRejectedError(
 							"The answer type could not be verified. Reopen the form.",
@@ -3946,7 +3949,7 @@ async function resolveOperationProgram(
 						caseId: linked.receivedCaseId ?? destinationCaseId,
 						property: write.property,
 						answerType,
-						...(day && { keepsSubmittedText: true }),
+						...((day || write.untypedAnswer) && { keepsSubmittedText: true }),
 						catalog: program.caseTypeSchemas.get(actualType),
 					};
 					linkedType = await host.linkedPropertyType(

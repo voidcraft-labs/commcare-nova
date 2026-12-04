@@ -169,6 +169,14 @@ def republish_linked_form(
         pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
                      "last_member_visit", "/data/visited_on", "2026-01-30T16:37:09.125Z", id="advanced-parent-calendar-day"),
         pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
+                     "last_member_visit", "/data/notes", "clock", id="advanced-parent-hidden-clock"),
+        pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
+                     "last_member_visit", "/data/notes", "007", id="advanced-parent-hidden-text"),
+        pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "parent",
+                     "status_note", "/data/status_note", "clock", id="basic-parent-hidden-clock"),
+        pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "parent",
+                     "status_note", "/data/status_note", "007", id="basic-parent-hidden-text"),
+        pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-declared-parent"),
         pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "parent",
                      "status_note", "/data/status_note", "One visit", id="basic-declared-parent"),
@@ -219,6 +227,8 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     journey = request.node.callspec.id
     close_selected = journey == "basic-close-linked-parent"
     calendar_day = journey == "advanced-parent-calendar-day"
+    hidden_clock = journey.endswith(("-hidden-clock", "-hidden-text"))
+    clock = "2026-01-30T16:37:09.125Z"
 
     def seed(target_type, linked_id):
         # The route is an ordered walk through actual restored rows. A
@@ -280,6 +290,24 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
             result = ops.builder_save(authoring, app_id, menu, form_index)
             assert result.saved and not result.form_errors, result
             expected_value = datetime.fromisoformat(answer).strftime("%Y-%m-%d")
+        if hidden_clock:
+            def add_hidden_clock(root, _form):
+                [model] = root.xpath("//*[local-name()='model']")
+                [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
+                etree.SubElement(data, f"{{{etree.QName(data).namespace}}}recorded_at")
+                etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                    "nodeset": "/data/recorded_at",
+                    "type": "xsd:dateTime",
+                    "calculate": f"if({question} = 'clock', now(), {question})",
+                })
+
+            ops.set_form_source(authoring, app_id, menu, form_index, add_hidden_clock,
+                                what="save the actual kind of a typed hidden result")
+            result = ops.builder_save(authoring, app_id, menu, form_index)
+            assert result.saved and not result.form_errors, result
+            value = {**value, "question_path": "/data/recorded_at"}
+            if answer == "clock":
+                expected_value = clock.split("T", 1)[0]
         if retained_trim:
             leaf = question.rsplit("/", 1)[-1]
             hidden = f"/data/nova_trimmed_{leaf}"
@@ -319,7 +347,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                 later_review = republish_linked_form(
                     authoring, base, app_id, menu, form_index, question, journey,
                     **({"capture_source": lambda source: write_evidence(f"linked-case-update-{journey}-source", source)}
-                       if calendar_day else {}),
+                       if calendar_day or hidden_clock else {}),
                 )
                 saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
                 assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
@@ -340,6 +368,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                     walk = core_runner.session(
                         application["app"], restore=etree.tostring(restore), answer_table=table,
                         question_kinds={question: "answer-for-index-write"},
+                        **({"clock": clock} if hidden_clock else {}),
                     )
                     runs = [run for run in walk["runs"]
                             if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
@@ -354,6 +383,14 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                     root = etree.fromstring(submission)
                     if calendar_day:
                         assert root.findtext(f"{{*}}{question.rsplit('/', 1)[1]}") == answer
+                    if hidden_clock:
+                        from datetime import datetime
+
+                        hidden = root.findtext("{*}recorded_at")
+                        if answer == "clock":
+                            assert datetime.fromisoformat(hidden) == datetime.fromisoformat(clock)
+                        else:
+                            assert hidden == answer
                     (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
                     wire_property = "case_name" if property_name == "name" else property_name
                     assert update.findtext(f"{CASE}{wire_property}") == expected_value
