@@ -2198,6 +2198,7 @@ export function bindSlot(
 		}
 	}
 	const prepared = preparedSource(doc, pending);
+if (pending.key === "schema:CaseSearch.blacklisted_owner_ids_expression" && pending.ref.slot === "search_filter_value") process.stderr.write(JSON.stringify({phase:"prepare", prepared}) + "\n");
 	if (!prepared.ok) return { kind: "refused", cause: prepared.cause };
 	const fallback = missingFingerprintFallback(
 		doc,
@@ -2267,6 +2268,7 @@ export function bindSlot(
 		native.localIds,
 	);
 	const parsed = bindFormSyntax(prepared.text, scope, native.syntax);
+if (pending.key === "schema:CaseSearch.blacklisted_owner_ids_expression" && pending.ref.slot === "search_filter_value") process.stderr.write(JSON.stringify({phase:"parse", parsed}) + "\n");
 	if (!parsed.ok)
 		return { kind: "refused", cause: { kind: "parse", issues: parsed.issues } };
 	if (parsed.expression === undefined)
@@ -2325,6 +2327,7 @@ export function judgeSlot(
 ): SlotJudgment {
 	const { candidate, source, foldSites } = bound;
 	const print = printedSyntax(doc, pending, candidate, env, rewrites);
+if (pending.key === "schema:CaseSearch.blacklisted_owner_ids_expression" && pending.ref.slot === "search_filter_value") process.stderr.write(JSON.stringify({phase:"print",candidate,print}) + "\n");
 	if (print === undefined)
 		return { kind: "unprintable", candidate, source, foldSites };
 	const context = slotContext(doc, pending.ref, lookupTypes(env));

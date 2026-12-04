@@ -941,12 +941,32 @@ export function caseListOrderPlan(
 		const id = ruleId(rule);
 		return id === undefined ? 0 : (lastSaved.get(id) ?? 0);
 	});
+	const firstSaved = new Map(
+		saved?.map((uuid, index) => [uuid, index] as const).reverse(),
+	);
+	const savedChoiceOrderMatches = (
+		choices: readonly (Pending | CalculatedSort)[],
+	) =>
+		choices.every((rule, index) => {
+			const own = ruleId(rule);
+			if (own === undefined) return false;
+			const position = firstSaved.get(own);
+			if (position === undefined) return false;
+			if (index === 0) return true;
+			const previous = ruleId(choices[index - 1]);
+			return (
+				previous !== undefined &&
+				position > (firstSaved.get(previous) ?? Infinity)
+			);
+		});
 	const keepsSavedRows =
 		saved &&
 		lastSaved.size === sequence.length &&
 		physicalOrder.every(
 			(position, index) => position > (physicalOrder[index - 1] ?? 0),
-		);
+		) &&
+		savedChoiceOrderMatches(carrierRules) &&
+		savedChoiceOrderMatches(calculations);
 	for (const [index, { rule }] of sequence.entries())
 		orderOf.set(
 			rule,
