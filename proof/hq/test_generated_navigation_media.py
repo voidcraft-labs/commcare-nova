@@ -109,3 +109,46 @@ def test_named_packages_follow_exact_paths_even_when_hq_maps_them_to_one_file(hq
                 assert any(location.endswith("/translated.png") for location in resource_locations) == (
                     ordinary_language is not None
                 )
+
+
+def test_image_map_packaging_uses_the_raw_language_value_before_locale_fallback(hq, documents):
+    menu_details = [
+        {"header": {"en": "Image"}, "model": "case", "field": "name", "format": "enum-image",
+         "enum": [{"key": "example", "value": {"fr": OVERRIDE}}]},
+    ]
+
+    def configure(body):
+        body["langs"] = ["en", "fr"]
+        body["build_profiles"] = {
+            "english": {"name": "English", "langs": ["en"]},
+            "french": {"name": "French", "langs": ["fr"]},
+        }
+        menu = body["modules"][0]
+        menu["media_image"] = {"en": ORIGINAL}
+        menu["case_details"]["short"]["columns"].extend(menu_details)
+        body["translations"].setdefault("en", {})[KEY] = OVERRIDE
+        body["multimedia_map"] = {
+            path: {
+                "doc_type": "HQMediaMapItem", "media_type": "CommCareImage", "multimedia_id": "a" * 32,
+                "unique_id": marker * 32, "version": None,
+            } for path, marker in ((ORIGINAL, "b"), (OVERRIDE, "c"))
+        }
+
+    with published(documents["case-list-inline"], None, configuration="maximum") as app:
+        for blank in (False, True):
+            if blank:
+                menu_details[0]["enum"][0]["value"]["en"] = ""
+            with app.unit.fork():
+                app._write(edited(configure))
+                native = app._app()
+                assert parse_app_strings(native.create_app_strings("en"))[KEY] == OVERRIDE
+                assert (OVERRIDE in native.all_media_paths()) is (not blank)
+                assert (OVERRIDE in native.all_media_paths(lang="en")) is (not blank)
+                assert OVERRIDE in native.all_media_paths(lang="fr")
+                # Full pruning happens before named language selection. Re-open
+                # native state for each copy so one pruning call cannot hide it.
+                for profile in (None, "english", "french"):
+                    native = app._app()
+                    suite = etree.fromstring(native.create_media_suite(build_profile_id=profile))
+                    locations = suite.xpath("./media/resource/location/text()")
+                    assert any(location.endswith("/translated.png") for location in locations) is (not blank)

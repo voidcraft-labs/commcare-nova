@@ -14,9 +14,9 @@
  *   `CASE_WRITE_DUPLICATE_PROPERTY` reason `operation`): two sibling data
  *   nodes of one name, the data tree's one finding at the form
  *   (`xform/model.ts::readDataTree`), whose refusal covers the block around
- *   them and every bind, setvalue and control that reaches them; two blocks
- *   of one name in two groups (a condition group, a keyed create's repeat):
- *   the later block outside Nova's block shape.
+ *   them and every bind, setvalue and control that reaches them. Two blocks
+ *   of one name in separate groups have different native paths and each
+ *   receives a distinct operation identity.
  * - A create keyed by an answer the gate takes as no key: the authored create
  *   id's finding at the block, its `nova_keyed_<id>` repeat and that repeat's
  *   count standing under it (`saveToCase.ts::claimAccepted`).
@@ -82,7 +82,6 @@ import type { ReadOutcome } from "../../types";
 import { readHqApp } from "./heldReading";
 
 const SIBLINGS = "questions/two-sibling-data-nodes-with-one-name";
-const OUTSIDE = "questions/savetocase-block-outside-nova-s-own-block-shape";
 const VOCABULARY =
 	"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id";
 const AUTHORED_ID =
@@ -450,40 +449,6 @@ describe("two data nodes of one name in a Save to Case block's group or in one b
 				]),
 			`${SIBLINGS} @form`,
 		],
-		[
-			"two conditional updates of one name, each in a group of its own",
-			"CASE_OPERATION_DUPLICATE_ID",
-			() =>
-				app([
-					own,
-					update("one-cause-u1", "again", {
-						condition: onYes,
-						writes: [{ property: "kept", value: answer }],
-					}),
-					update("one-cause-u2", "again", {
-						condition: onYes,
-						writes: [{ property: "photo", value: answer }],
-					}),
-				]),
-			`${OUTSIDE} @question:nova_operations/nova_condition_again_1/again`,
-		],
-		[
-			"two keyed creates of one name, each in a repeat of its own",
-			"CASE_OPERATION_DUPLICATE_ID",
-			() =>
-				app([
-					own,
-					create("one-cause-c1", "mk", {
-						caseType: "patient",
-						target: { kind: "new", idFrom: NOTE },
-					}),
-					create("one-cause-c2", "mk", {
-						caseType: "patient",
-						target: { kind: "new", idFrom: NOTE },
-					}),
-				]),
-			`${OUTSIDE} @question:nova_operations/nova_keyed_mk_1/mk`,
-		],
 	];
 	for (const [name, code, make, finding] of cases)
 		it(`reads ${name} as one finding`, async () => {
@@ -491,6 +456,52 @@ describe("two data nodes of one name in a Save to Case block's group or in one b
 			expect(gateCodes(doc)).toContain(code);
 			expect(account(await readBack(doc))).toEqual([finding]);
 		});
+	it.each([
+		[
+			"condition groups",
+			() => [
+				update("one-cause-u1", "again", {
+					condition: onYes,
+					writes: [{ property: "kept", value: answer }],
+				}),
+				update("one-cause-u2", "again", {
+					condition: onYes,
+					writes: [{ property: "photo", value: answer }],
+				}),
+			],
+			"again",
+		],
+		[
+			"keyed repeats",
+			() => [
+				create("one-cause-c1", "mk", { target: { kind: "new", idFrom: NOTE } }),
+				create("one-cause-c2", "mk", { target: { kind: "new", idFrom: NOTE } }),
+			],
+			"mk",
+		],
+	] as const)(
+		"keeps two blocks with the same name in separate %s",
+		async (_, changes, name) => {
+			const doc = app([own, ...changes()]);
+			expect(gateCodes(doc)).toContain("CASE_OPERATION_DUPLICATE_ID");
+			const outcome = await readBack(doc);
+			expect(account(outcome)).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("The two paths did not read.");
+			const operations = outcome.draft.doc.forms[FORM].caseOperations;
+			const scoped = operations.filter(
+				(one) => one.placement?.kind === "save-to-case",
+			);
+			expect(scoped).toHaveLength(2);
+			expect(
+				scoped.map(
+					(one) =>
+						one.placement?.kind === "save-to-case" && one.placement.path.at(-1),
+				),
+			).toEqual([name, name]);
+			expect(new Set(scoped.map((one) => one.id)).size).toBe(2);
+		},
+	);
 });
 
 describe("a Save to Case change the gate refuses, as its one finding", () => {

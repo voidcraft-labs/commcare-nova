@@ -788,3 +788,46 @@ def test_an_all_language_carrier_packages_a_generated_menu_icon(hq, editor_drive
                 assert item["image"] == {"uri": path, "held": True}, item
                 result[profile] = {"resources": locations, "menuIcon": item["image"]}
     write_evidence(f"{carrier}-installs-menu-icon-for-all-languages", result)
+
+
+
+@pytest.mark.parametrize("scheme", ["http", "https", "HTTPS", "HtTp"])
+def test_generated_navigation_icon_requests_the_saved_network_image(
+    hq, android_documents, android_walk_evidence, scheme,
+):
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    key = "modules.m0.icon"
+    address = None
+
+    with published(android_documents[DOCUMENT], None) as app:
+        def change(stored):
+            nonlocal address
+            ordinary = stored["modules"][0]["media_image"]["en"]
+            media = stored["multimedia_map"][ordinary]
+            name = ordinary.rsplit("/", 1)[-1]
+            address = f"{scheme}://media.proof.test/hq/multimedia/file/{media['media_type']}/{media['multimedia_id']}/{name}"
+            native = operations.held_app(app.unit, app.app_id)
+            native.set_translations("en", {**native.translations.get("en", {}), key: address})
+            native.save()
+            stored.clear()
+            stored.update(native.to_json())
+
+        with formplayer_hq.serve(app.unit, app.document, app.app_id, change=change) as release:
+            blobs = Blobs()
+            walk = nav(release, blobs, label=f"network-icon-{scheme}", archive=observe.release_archive(release), paths=[[]])
+            answer = blobs.get_json(walk["answer"])
+            requests = blobs.get_json(walk["hq"])
+
+    android_walk_evidence({"answer": answer, "requests": requests})
+    assert answer["install"] == "Installed", answer
+    menu = answer["navs"][FIRST_MENU]["steps"][-1]["menu"]
+    (visit,) = [item for item in menu["items"] if item["id"] == VISITS]
+    assert visit["image"]["uri"] == address, visit
+    matches = [request for request in requests if request["url"] == (scheme.lower() + address[len(scheme):])]
+    assert matches and any(request["status"] == 200 for request in matches), requests

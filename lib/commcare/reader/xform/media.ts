@@ -455,9 +455,16 @@ export function readMediaMap(
 		readonly place: HqPlace;
 		readonly slot: string;
 		readonly mediaKind: MediaKind;
+		/** Keep distinct saved paths, including ones under former language codes. */
+		readonly storedImagePaths?: ReadonlySet<string>;
+		readonly imageMappingPackage?: (path: string) => {
+			readonly full: boolean;
+			readonly languages: readonly string[];
+		};
 	},
 ):
 	| { readonly kind: "asset"; readonly assetId: string }
+	| { readonly kind: "files"; readonly byPath: ReadonlyMap<string, string> }
 	| { readonly kind: "none" }
 	| { readonly kind: "handed-off" }
 	| { readonly kind: "differs" } {
@@ -475,31 +482,46 @@ export function readMediaMap(
 		languages.push(code);
 		languagesByPath.set(one.text, languages);
 	}
-	const paths = [...languagesByPath.keys()];
+	const paths = [...(at.storedImagePaths ?? languagesByPath.keys())];
 	if (paths.every((path) => path === "")) return { kind: "none" };
 	// A language that shows no file beside one that shows a file differs, as two files do.
-	if (languagesByPath.has("")) return { kind: "differs" };
+	if (!at.storedImagePaths && languagesByPath.has("")) return { kind: "differs" };
 	for (const languages of languagesByPath.values()) languages.sort();
 	const pointer =
 		"json" in at.site
 			? `${at.site.json.pointer}/${pointerToken(at.site.key)}`
 			: undefined;
-	const hold = (asset: {
-		readonly assetId: string;
-		readonly mediaKind: MediaKind;
-	}) => {
+	const reference = (path: string) => ({
+		path,
+		shownLanguages: languagesByPath.get(path),
+		imageMappingPackage: at.imageMappingPackage?.(path),
+		mediaKind: at.mediaKind,
+		place: at.place,
+		...(pointer !== undefined && { pointer }),
+		slot: at.slot,
+	});
+	const hold = (asset: { readonly assetId: string }) => {
 		for (const path of paths)
-			ctx.facts.mediaReferences.push({
-				path,
-				shownLanguages: languagesByPath.get(path),
-				assetId: asset.assetId,
-				mediaKind: at.mediaKind,
-				place: at.place,
-				...(pointer !== undefined && { pointer }),
-				slot: at.slot,
-			});
+			ctx.facts.mediaReferences.push({ ...reference(path), assetId: asset.assetId });
 		return { kind: "asset", assetId: asset.assetId } as const;
 	};
+	if (at.storedImagePaths) {
+		const byPath = new Map<string, string>();
+		const pending: ReadFacts["pendingMedia"] = [];
+		for (const path of paths) {
+			const resolution = ctx.input.media.resolve(path);
+			if (resolution.kind === "asset") {
+				ctx.facts.mediaReferences.push({ ...reference(path), assetId: resolution.assetId });
+				byPath.set(path, resolution.assetId);
+			} else pending.push({ ...reference(path), resolution: resolution.kind });
+		}
+		if (pending.length > 0) {
+			ctx.accounting.handOffAt(at.site, "media-reference", pending[0].path);
+			ctx.facts.pendingMedia.push(...pending);
+			return { kind: "handed-off" };
+		}
+		return { kind: "files", byPath };
+	}
 	// Several paths are one file where the media index gives every one the same asset.
 	if (paths.length !== 1) {
 		const joined = oneAsset(ctx, paths);
@@ -509,14 +531,6 @@ export function readMediaMap(
 	const resolution = ctx.input.media.resolve(path);
 	if (resolution.kind === "asset") return hold(resolution);
 	ctx.accounting.handOffAt(at.site, "media-reference", path);
-	ctx.facts.pendingMedia.push({
-		path,
-		mediaKind: at.mediaKind,
-		resolution: resolution.kind,
-		place: at.place,
-		...(pointer !== undefined && { pointer }),
-		slot: at.slot,
-		shownLanguages: languagesByPath.get(path),
-	});
+	ctx.facts.pendingMedia.push({ ...reference(path), resolution: resolution.kind });
 	return { kind: "handed-off" };
 }

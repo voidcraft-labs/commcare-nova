@@ -147,6 +147,7 @@ export function buildLongDetail(args: {
 	/** The case-target rows' source; see `CaseListEmitContext.caseSource`. */
 	readonly caseSource?: CaseListEmitContext["caseSource"];
 	readonly assets?: AssetManifest;
+	readonly imageMappingLocales?: CaseListEmitContext["imageMappingLocales"];
 	readonly lookupNaming?: LookupWireNaming;
 	/** The word the archive's target keeps each column's property under (`CaseListEmitContext.columnFieldWord`). */
 	readonly columnFieldWord?: ColumnFieldWordOf;
@@ -210,6 +211,9 @@ export function buildLongDetail(args: {
 			args.lookupNaming,
 		),
 		...(args.assets && { assets: args.assets }),
+		...(args.imageMappingLocales && {
+			imageMappingLocales: args.imageMappingLocales,
+		}),
 		...(args.lookupNaming && { lookupNaming: args.lookupNaming }),
 		...(args.columnFieldWord && { columnFieldWord: args.columnFieldWord }),
 	};

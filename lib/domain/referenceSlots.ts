@@ -2813,6 +2813,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].mapping[].value": "data-literal",
 	"caseListConfig.columns[].mapping[].label": "display-text",
 	"caseListConfig.columns[].mapping[].assetId": "media",
+	"caseListConfig.columns[].mapping[].filesByCode": "media",
 	"caseListConfig.columns[].threshold": "config",
 	"caseListConfig.columns[].unit": "config",
 	"caseListConfig.columns[].display": "discriminator",

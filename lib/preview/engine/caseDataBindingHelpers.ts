@@ -180,7 +180,7 @@ import {
 import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
-import { walkExpressionTerms } from "@/lib/domain/expression";
+import { formPositionField, walkExpression } from "@/lib/domain/expression";
 import {
 	ancestorPath,
 	concat,
@@ -2295,6 +2295,12 @@ function caseOperationAnswerScopes(
 		siblings.push(repeat);
 		children.set(parentRepeat, siblings);
 		const count = scope.iterations.length;
+		const instancePositions = scope.instancePositions;
+		if (
+			instancePositions !== undefined &&
+			(!Array.isArray(instancePositions) || instancePositions.length !== count)
+		)
+			throw invalid();
 		const parents =
 			parentRepeat === undefined ? undefined : supplied.get(parentRepeat);
 		if (
@@ -2323,6 +2329,16 @@ function caseOperationAnswerScopes(
 					throw invalid();
 			}
 			const siblings = byParent.get(parent) ?? [];
+			if (instancePositions !== undefined) {
+				const position = instancePositions[iteration];
+				const previous = siblings.at(-1);
+				if (
+					!Number.isSafeInteger(position) ||
+					position < 0 ||
+					(previous !== undefined && position <= instancePositions[previous])
+				)
+					throw invalid();
+			}
 			siblings.push(iteration);
 			byParent.set(parent, siblings);
 		}
@@ -2419,7 +2435,10 @@ function caseOperationAnswerScopes(
 		for (const [parent, siblings] of rows.get(repeat) ?? []) {
 			for (const [offset, iteration] of siblings.entries()) {
 				const row = new Map(enclosing?.[parent]);
-				row.set(repeat, offset);
+				row.set(
+					repeat,
+					supplied.get(repeat)?.instancePositions?.[iteration] ?? offset,
+				);
 				offsets[iteration] = row;
 			}
 		}
@@ -2801,8 +2820,22 @@ function operationFormFieldRefs(
 	const refs = new Set<Uuid>();
 	/* `field` is a TERM kind, not a Expression kind — walking expression
 	 * nodes only ever sees the `{ kind: "term" }` wrapper around it. */
-	const note = (term: Term) => {
-		if (term.kind === "field") refs.add(term.uuid);
+	const readAnswers = (expression: Expression): void => {
+		let positionArgument: Term | undefined;
+		walkExpression(expression, {
+			visitExpression: (node) => {
+				positionArgument = formPositionField(node) ?? positionArgument;
+			},
+			visitTerm: (term) => {
+				// position(repeat) reads the instance's ordinal, not an answer
+				// on the repeat node itself.
+				if (term === positionArgument) {
+					positionArgument = undefined;
+				} else if (term.kind === "field") {
+					refs.add(term.uuid);
+				}
+			},
+		});
 	};
 	for (const operation of operations) {
 		if (operation.forEach?.repeat !== repeatUuid) continue;
@@ -2834,7 +2867,7 @@ function operationFormFieldRefs(
 			),
 			...(operation.writes ?? []).map((write) => write.value),
 		]) {
-			if (expression !== undefined) walkExpressionTerms(expression, note);
+			if (expression !== undefined) readAnswers(expression);
 		}
 		for (const predicate of [
 			operation.condition,
@@ -2850,12 +2883,12 @@ function operationFormFieldRefs(
 				write.condition === undefined ? [] : [write.condition],
 			),
 		]) {
-			if (predicate !== undefined) walkExpressionTerms(predicate, note);
+			if (predicate !== undefined) readAnswers(predicate);
 		}
 	}
 	// The form's open and close conditions run once, at the root.
 	if (repeatUuid === undefined) {
-		for (const condition of ownConditions) walkExpressionTerms(condition, note);
+		for (const condition of ownConditions) readAnswers(condition);
 	}
 	return refs;
 }

@@ -20,14 +20,20 @@ import {
 	type GeneratedWordingRole,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
+import { installationLanguages } from "@/lib/domain/installationProfiles";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
+	effectiveAppLocalization,
 	type LanguageTag,
 	makeTranslationUnitId,
 	type TranslationUnitId,
 } from "@/lib/domain/localization";
 import { projectLocalizedModule } from "@/lib/domain/localizedBlueprintProjection";
-import { searchHeadingWordingKeys } from "@/lib/domain/modules";
+import {
+	caseImageMapFile,
+	defaultCaseImageMapFile,
+	searchHeadingWordingKeys,
+} from "@/lib/domain/modules";
 import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
@@ -68,6 +74,24 @@ export function projectWorkerModule(
 		original;
 	const mod = structuredClone(projected);
 	mod.name = word(uuid, "menuTitle", mod.name);
+	const app = effectiveAppLocalization(doc.localization);
+	const allCodes = app.languageOrder.map((tag) => app.wireCodes[tag]);
+	const installedCodes = installationLanguages(doc, profileUuid).map(
+		(tag) => app.wireCodes[tag],
+	);
+	for (const column of mod.caseListConfig?.columns ?? []) {
+		if (column.kind !== "image-map") continue;
+		column.mapping = column.mapping.map((entry) => {
+			if (entry.filesByCode === undefined) return entry;
+			const local = caseImageMapFile(entry, app.wireCodes[language], allCodes);
+			const asset =
+				local === undefined || local === "blank"
+					? defaultCaseImageMapFile(entry, installedCodes)
+					: local;
+			const { assetId: _source, ...mapping } = entry;
+			return asset === undefined ? mapping : { ...mapping, assetId: asset };
+		});
+	}
 	const lookup = mod.caseListConfig?.deviceLookup;
 	if (lookup?.resultHeading !== undefined)
 		lookup.resultHeading = word(

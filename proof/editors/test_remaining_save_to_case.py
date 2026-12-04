@@ -1741,3 +1741,127 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
         result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert result.status == 200 and result.response["success"], result
         check("reopened", title)
+
+
+def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from corehq import privileges
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.bases.new_app import BASE as CASE_LIST
+    from proof.matrix.variants.questions import MENU_CASE, _block
+
+    witness = "same-case-block-name-in-two-groups"
+    configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
+    with hq_check(configuration) as (state, record):
+        author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
+        app_id = CASE_LIST.build(author)
+
+        def authored_form(name):
+            source = XFormBuilder(name)
+            for group_name in ("arrival", "departure"):
+                group = source.new_group(group_name, group_name.title())
+                group.new_question("note", "Add a note", "string")
+            return source.tostring(xml_declaration=True).decode("utf-8")
+
+        ops.upload_form_source(author, app_id, 0, 1, authored_form, witness)
+
+        def add_case_changes(source, _form):
+            [model] = source.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance']/*")
+            xf = "{" + etree.QName(model).namespace + "}"
+            model.insert(1, etree.Element(f"{xf}instance", src="jr://instance/session", id="commcaresession"))
+            for group_name in ("arrival", "departure"):
+                prop = f"{group_name}_note"
+                path = f"/data/{group_name}"
+                content, binds = _block(
+                    "save_note", "case", f"<update><{prop}/></update>", MENU_CASE,
+                    [(f"update/{prop}", f'calculate="{path}/note"')], group=path,
+                )
+                wrapper = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'
+                data.find(f"{{*}}{group_name}").extend(etree.fromstring(wrapper.encode())[:])
+                models = f'<nodes xmlns="{etree.QName(model).namespace}">{binds}</nodes>'
+                model.extend(etree.fromstring(models.encode())[:])
+
+        ops.set_form_source(author, app_id, 0, 1, add_case_changes, what=witness)
+        form = operations.held_app(state, app_id).get_module(0).get_form(1)
+        form_id, xmlns = form.unique_id, form.xmlns
+        selected = "scoped-notes"
+        initial = _case(selected, _create("case", "Earlier name").replace("u-1", "test_uuid"))
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(initial.encode()))
+        expected = {"arrival_note": "Checked in", "departure_note": "On the way home"}
+
+        def open_and_save():
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            xml = etree.fromstring(saved.stored_source.encode())
+            blocks = xml.xpath("//*[local-name()='save_note']")
+            assert [etree.QName(block.getparent()).localname for block in blocks] == ["arrival", "departure"]
+            return saved.stored_source
+
+        def worker(stage):
+            current = operations.held_app(state, app_id).get_form(form_id)
+            assert current.xmlns == xmlns
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                run = _survey_run(
+                    core_runner, application["app"], current,
+                    {f"/data/{group}/note": expected[f"{group}_note"] for group in ("arrival", "departure")},
+                    restore=etree.tostring(restore),
+                )
+            assert run["end"] == "submitted", run
+            payload, _ = unmarked_submission(run)
+            before = operations.process_case_blocks(state, _submission(initial))
+            assert before.refusal is None
+            after = operations.process_case_blocks(state, payload, cases=[before.touched[selected].case])
+            assert after.refusal is None
+            server = after.touched[selected].case
+            [device] = etree.fromstring(form_step(run)["caseDb"].encode()).xpath(
+                "case[@case_id=$case_id]", case_id=selected,
+            )
+            assert {key: server.case_json[key] for key in expected} == expected
+            assert {key: device.findtext(key) for key in expected} == expected
+            write_evidence(f"{witness}-{stage}", {"caseId": selected, "properties": expected})
+
+        open_and_save()
+        worker("hq-source")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "scoped-notes@example.invalid", edit_locations=True)
+            captured = retain.app_reads(author, app_id, credential)
+            project, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(captured, project, media, CASE_LIST, claims="full")
+        write_evidence(f"{witness}-reader-source", source)
+        [reading] = retain.run_bundle([{
+            "id": witness, "mode": "first-read", "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert reading["kind"] == "read", reading
+        fields = reading["held"][0]["found"]["fields"]
+        arrival = next(uuid for uuid, question in fields.items() if question["id"] == "arrival")
+        renamed = "Arrival and check-in"
+        [edited] = retain.run_bundle([{
+            "id": f"{witness}-edited", "mode": "first-read", "input": source,
+            "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                "kind": "updateField", "uuid": arrival, "targetKind": "group",
+                "patch": {"label": {"parts": [{"kind": "text", "text": renamed}]}},
+            }]},
+        }])
+        assert edited["kind"] == "read", edited
+        application = edited["application"]
+        with author.step("republish-scoped-notes"):
+            result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        assert renamed in open_and_save()
+        worker("nova-reopened")
