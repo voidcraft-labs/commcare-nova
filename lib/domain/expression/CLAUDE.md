@@ -389,7 +389,13 @@ readers read what the question held: `instantOperand.ts::byType` classes it
 `typed` and its comparisons lower by instant. Form logic has no spelling of
 `datetime-coerce`, whose only Core spelling is `date()`, already `date-coerce`'s;
 the record rule set keeps its own `datetime-coerce` and types every `date()` a
-date.
+date. A form brought in from HQ can already use Core's direct reading of
+timestamp text. `date-coerce.deviceReading` preserves that expression through
+Preview, expression editing and publishing. Nova displays it as
+`device-date(...)` in the form editor and emits CommCare's plain `date(...)`
+with the same argument. The presentation spelling is only a form-authoring
+function. An explicit date-and-time bind preserves a calculated clock, and a
+direct Basic calendar-day case write keeps the day in its separate case leaf.
 
 ## Blank semantics: a locked invariant
 

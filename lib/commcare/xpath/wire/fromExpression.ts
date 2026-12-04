@@ -1385,7 +1385,11 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 			return result;
 		}
 		case "date-coerce":
-			return w.call("date", [deviceTemporalValue(expr.value, ctx)]);
+			return w.call("date", [
+				expr.deviceReading
+					? emit(expr.value)
+					: deviceTemporalValue(expr.value, ctx),
+			]);
 		case "datetime-coerce":
 			if (ctx.dayComparison === true)
 				return w.call("date", [emitExpression(expr.value, plain)]);

@@ -86,6 +86,7 @@ describe("structured form expression canonicality", () => {
 			"if(#form/age > 1, 'yes', 'no')",
 			"concat('a', #form/name, 'b')",
 			"format-date(today(), '%Y-%m-%d')",
+			"device-date('2025-04-06T01:30:00.000Z') = now()",
 			"selected(#form/name, 'a')",
 			"starts-with(#form/name, 'a')",
 			"true()",
