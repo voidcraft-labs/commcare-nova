@@ -34,7 +34,11 @@ import type { HqLocationType } from "@/lib/commcare/hq/locations";
 import { LOCATION_LEVELS } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
 import { levelsAsPublished } from "@/lib/commcare/reader/worldEntities";
 import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
-import { type BlueprintDoc, NEW_APP_SETTINGS } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	isOrdinaryCaseSearchConfig,
+	NEW_APP_SETTINGS,
+} from "@/lib/domain";
 import { count, eq, literal, term } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { projectSearchOf } from "@/lib/domain/modules";
@@ -356,8 +360,12 @@ describe("both readings of one app", () => {
 			if (made.kind !== "readings") throw new Error(made.reason);
 			const { base, now } = made.readings;
 			if (now.kind !== "read") throw new Error(JSON.stringify(now.findings));
-			const settings = (draft: BlueprintDoc) =>
-				draft.modules[draft.moduleOrder[0]].caseSearchConfig;
+			const settings = (draft: BlueprintDoc) => {
+				const config = draft.modules[draft.moduleOrder[0]].caseSearchConfig;
+				if (!isOrdinaryCaseSearchConfig(config))
+					throw new Error("The mixed case list lost its Search settings.");
+				return config;
+			};
 			expect(settings(base.draft.doc)).toMatchObject({
 				searchOnClear: enabled ? off : on,
 			});
