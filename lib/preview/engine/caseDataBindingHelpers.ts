@@ -2525,6 +2525,9 @@ function authoredCaseEffectOrder(
 					});
 					break;
 				}
+				case "relevant-group":
+					walk(node.children, repeat, iteration, answers);
+					break;
 				case "repeat":
 					for (const row of rows.get(node.repeat)?.get(iteration) ?? []) {
 						const entries = supplied.get(node.repeat)?.iterations[row] ?? [];
