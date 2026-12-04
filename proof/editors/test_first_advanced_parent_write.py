@@ -86,7 +86,7 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
         assert OTHER not in applied.touched
 
 
-def republish_linked_form(authoring, base, app_id, menu, form, question, journey):
+def republish_linked_form(authoring, base, app_id, menu, form, question, journey, *, capture_source=None):
     from corehq import privileges
     from proof.editors import vellum
     from proof.hq import redis as hq_redis
@@ -111,6 +111,8 @@ def republish_linked_form(authoring, base, app_id, menu, form, question, journey
             answers = retain.app_reads(authoring, app_id, credential)
             project, media = retain.project_data_reads(authoring, app_id, credential)
         source = retain.reading_input(answers, project, media, base, claims="full")
+        if stage == "source" and capture_source:
+            capture_source(source)
         [result] = retain.run_bundle([{
             "id": f"linked-case-{journey}-{stage}", "mode": "first-read", "input": source,
             "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
@@ -350,5 +352,80 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                 "answer": answer, "property": property_name, "targetTypes": ["district", "outreach"],
                 "missingLink": "submission-refused",
                 "repointedAfterOpening": "updates-the-restored-target",
+            })
+        later_review()
+
+
+def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from proof.editors.conftest import write_evidence
+    from proof.matrix.variants.questions import _block, _edit, _with_blocks
+
+    case_id = "instance('commcaresession')/session/data/case_id_load_household0"
+    block = _block(
+        "record_area", "member", "<update><recorded_area/></update>", case_id,
+        [("update/recorded_area", "calculate=\"'Cedar district'\"")],
+    )
+    configuration = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        authoring = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(authoring)
+        for position in BASE.vellum:
+            ops.builder_save(authoring, app_id, *position)
+        _edit(authoring, app_id, "record-area-on-selected-household", lambda text: _with_blocks(
+            text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
+        ), menu=1)
+        original = operations.held_app(unit, app_id).get_module(1).get_form(0)
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for record in _seed():
+            restore.append(etree.fromstring(record.encode()))
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    authoring, BASE, app_id, 1, 0, "/data/notes", "advanced-selection-editor-type",
+                    capture_source=lambda source: write_evidence("advanced-direct-selection-source", source),
+                )
+            reopened = ops.builder_save(authoring, app_id, 1, 0)
+            parsed = etree.fromstring(reopened.stored_source.encode())
+            editor_type = parsed.xpath(
+                "//*[local-name()='record_area']/@v:case_type",
+                namespaces={"v": "http://commcarehq.org/xforms/vellum"},
+            )
+            assert editor_type == ["member"], reopened.stored_source
+            target = "/data/nova_operations/record_area/case/@case_id"
+            assert parsed.xpath("//*[local-name()='bind'][@nodeset=$target]/@calculate", target=target) == [case_id], reopened.stored_source
+            built = compare.build(unit, app_id, unit.record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / phase)) as opened:
+                assert opened["admitted"], opened["problems"]
+                walked = core_runner.session(opened["app"], restore=etree.tostring(restore))
+            matched = [run for run in walked["runs"]
+                       if (step := form_step(run)) and step.get("xmlns") == original.xmlns]
+            [entry] = [entry for entry in etree.fromstring(built.files["suite.xml"]).findall("entry")
+                       if entry.findtext("form") == original.xmlns]
+            datums = [datum.get("id") for datum in entry.findall("session/datum")]
+            assert "case_id_load_household0" in datums, datums
+            summary = [{"end": run["end"], "processing": form_step(run).get("processing"),
+                        "caseIds": [case.get("case_id") for case in etree.fromstring(
+                            form_step(run)["submission"].encode(),
+                        ).findall(f".//{CASE}case")] if "submission" in form_step(run) else []}
+                       for run in matched]
+            write_evidence(f"advanced-selection-walk-{phase}", {"datums": datums, "walk": matched})
+            assert matched and all(run["end"] == "submitted" for run in matched), summary
+            body, _ = unmarked_submission(matched[0])
+            seeded = operations.process_case_blocks(unit, _submission(*_seed()))
+            assert seeded.refusal is None
+            applied = operations.process_case_blocks(
+                unit, body, cases=[entry.case for entry in seeded.touched.values()],
+            )
+            assert applied.refusal is None
+            assert applied.touched[HOUSEHOLD].case.case_json["recorded_area"] == "Cedar district"
+            assert "recorded_area" not in applied.touched[MEMBER].case.case_json
+            write_evidence(f"advanced-selection-editor-type-{phase}", {
+                "submission": body.decode() if isinstance(body, bytes) else body,
+                "household": applied.touched[HOUSEHOLD].case.case_json,
             })
         later_review()
