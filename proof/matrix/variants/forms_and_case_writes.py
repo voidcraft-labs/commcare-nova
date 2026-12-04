@@ -1096,7 +1096,7 @@ def open_relationship_from_optional_constrained_text(authoring, app_id):
 
 
 def load_writes_a_banner_and_closes(authoring, app_id):
-    """A floating message is not a passive write beside an Advanced close."""
+    """A floating message writes the blank answer before an Advanced close."""
     load_writes_a_banner(authoring, app_id)
     ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/close_condition", _condition("always"))
 

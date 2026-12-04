@@ -128,7 +128,11 @@ import {
 	settleConfirmations,
 } from "./confirmations";
 import { DeploymentError } from "./errors";
-import { usablePair } from "./hqChanges/reference";
+import {
+	DeploymentFoldBindingChangedError,
+	loadReferenceDocument,
+	usablePair,
+} from "./hqChanges/reference";
 import {
 	type HqMediaPath,
 	type HqMediaRecord,
@@ -213,6 +217,7 @@ import {
 	readSiblingLookupMappings,
 	readTargetIdentity,
 	readWorkbookLookupTags,
+	withDeploymentReadSnapshot,
 } from "./store";
 import { exportIdentityOf, type TargetIdentity } from "./targetIdentity";
 import type {
@@ -970,10 +975,9 @@ export async function runDeploymentPreflight(
 	// because it never carried a Nova identity to begin with.
 	/* Where this target keeps the app's entities: the files' paths below,
 	 * and the menu ids the layouts CommCare HQ holds are matched by. */
-	const targetExport = exportIdentityOf(
-		input.doc,
-		input.compiledIdentity ?? (await readTargetIdentity(input.access, target)),
-	);
+	const compiledIdentity =
+		input.compiledIdentity ?? (await readTargetIdentity(input.access, target));
+	const targetExport = exportIdentityOf(input.doc, compiledIdentity);
 	const boundary = await prepareExportBoundary({
 		mode: "hq-upload",
 		streamMedia: true,
@@ -2307,13 +2311,52 @@ export async function runDeploymentPreflight(
 			appBaseline?.origin === "cutover"
 				? read.source.langs.filter((code) => !emittedLanguages.includes(code))
 				: [];
-		const listFirstSearches = unheldListFirstSearchPositions(
+		let listFirstSearches = unheldListFirstSearchPositions(
 			boundary.prepared.doc,
 			targetExport.identity,
 			read.source,
 		);
+		const foldSeq = await greatestFoldBaselineSeq(
+			await getAppDb(),
+			input.access.appId,
+		);
+		const canBringIn = usablePair(appBaseline, input.inPlaceUpdate, foldSeq);
+		if (
+			listFirstSearches.length &&
+			canBringIn &&
+			appBaseline?.origin !== "unread" &&
+			appBaseline?.novaRevision != null
+		) {
+			const { novaRevision, foldBinding } = appBaseline;
+			const referenceInput = {
+				appId: input.access.appId,
+				novaRevision,
+				binding: foldBinding,
+				head: { doc: input.doc, seq: input.compiledAtSeq },
+			};
+			const reference = await (foldBinding
+				? withDeploymentReadSnapshot(input.access, "edit", ({ db }) =>
+						loadReferenceDocument({ ...referenceInput, db }),
+					)
+				: loadReferenceDocument(referenceInput)
+			).catch((error: unknown) => {
+				if (error instanceof DeploymentFoldBindingChangedError) return null;
+				throw error;
+			});
+			if (reference?.kind === "ok")
+				listFirstSearches = unheldListFirstSearchPositions(
+					boundary.prepared.doc,
+					targetExport.identity,
+					read.source,
+					{
+						doc: reference.doc,
+						identity: exportIdentityOf(reference.doc, compiledIdentity)
+							.identity,
+					},
+				);
+		}
 		const change = appRemoteChange({
-			listFirstSearchRemoval: listFirstSearches.length > 0,
+			listFirstSearchRemoval: listFirstSearches,
 			legacyLanguageRemoval:
 				legacyLanguagesRemoved.length > 0
 					? `Publishing would remove ${legacyLanguagesRemoved.map(buildProfileLanguageLabel).join(", ")} from this app in CommCare HQ.`
@@ -2355,11 +2398,7 @@ export async function runDeploymentPreflight(
 			languageNames: input.languageNames,
 			mediaChanged:
 				media?.paths.filter((path) => path.standing === "replaced").length ?? 0,
-			canBringIn: usablePair(
-				appBaseline,
-				input.inPlaceUpdate,
-				await greatestFoldBaselineSeq(await getAppDb(), input.access.appId),
-			),
+			canBringIn,
 			/* A shell's baseline accounts for nothing a person chose there
 			 * before its first complete upload. */
 			layoutReplacements: legacyMenuLayoutLines({

@@ -1121,6 +1121,33 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/inline-preference-without-search-rows",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search configuration",
+		"item": "A saved inline Search preference after the menu's last Search field or filter is removed",
+		"surfaceKeys": [
+			"schema:CaseSearch.inline_search",
+			"schema:CaseSearch.auto_launch",
+			"schema:CaseSearch.default_search"
+		],
+		"valueClass": "inline-without-search-rows",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the saved preferences remain in the app. With no Search rows CommCare opens the case workflow without running Search. CommCare HQ's Case List editor can reset the launch mode on save and keeps the inline preference.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved flags in search_config with no Search rows.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "case-search/search-button-display-condition-lifting-into-predicate",
 		"area": "case-search",
 		"section": "Case search",

@@ -746,6 +746,7 @@ export function hqDiscardDigest(
 	removed: readonly RemovedHqFile[],
 	disclosure: "preview" | "complete" | "unavailable" = "preview",
 	layoutReplacements: readonly string[] = [],
+	listFirstSearchRemoval: readonly number[] = [],
 ): string {
 	return canonicalJsonDigest({
 		v: 2,
@@ -754,6 +755,7 @@ export function hqDiscardDigest(
 		source,
 		removed: removed.map((file) => file.digest),
 		...(layoutReplacements.length > 0 && { layoutReplacements }),
+		...(listFirstSearchRemoval.length > 0 && { listFirstSearchRemoval }),
 		disclosure,
 	});
 }
