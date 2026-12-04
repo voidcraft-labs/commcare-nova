@@ -37,6 +37,7 @@ import {
 	type LaneReading,
 	readForLane,
 } from "@/proof/reader/laneReading";
+import { previewPlatformRules } from "../../platform";
 import { previewCaseChoiceOf } from "../../searchClaims";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
 import {
@@ -67,6 +68,7 @@ import {
 	SearchDetailFrameTooLarge,
 } from "../searchResultReceipt";
 import {
+	applySearchAddressMessage,
 	changeSearchRunDraft,
 	openSearchRunState,
 	webSearchOpeningState,
@@ -2404,3 +2406,144 @@ it.each(["opening", "submission"])(
 	},
 	20_000,
 );
+
+it("lets either imported address picker find and open the same signed Postgres case after a Nova edit", async () => {
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/shared-address-subscription.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...input, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const lookup = await seedRetainedDistricts(reading.lookup);
+	const appId = "signed-shared-address-subscription";
+	const original = { ...reading.doc, appId };
+	const [moduleUuid] = original.moduleOrder;
+	const [, form] = original.formOrder[moduleUuid];
+	const configBefore = original.modules[moduleUuid].caseListConfig;
+	const home = configBefore?.searchInputs.find((item) => item.name === "home");
+	const office = configBefore?.searchInputs.find(
+		(item) => item.name === "office",
+	);
+	if (home?.kind !== "address" || office?.kind !== "address")
+		throw new Error("The source should have two address pickers.");
+	const { uuid: homeId, ...editedHome } = home;
+	const changed = mutationCommitVerdict(
+		original,
+		[
+			{
+				kind: "updateSearchInput",
+				moduleUuid,
+				uuid: homeId,
+				searchInput: { ...editedHome, name: "home_address" },
+			},
+		],
+		{ kind: "available", ...lookup, projectId: PROJECT },
+	);
+	if (!changed.ok) throw new Error(JSON.stringify(changed.findings));
+	const doc = changed.nextDoc;
+	const config = doc.modules[moduleUuid].caseListConfig;
+	if (!config) throw new Error("The source should have a case list.");
+
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic search opening secret");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now())`.execute(
+		h.db(),
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "client",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	for (const [id, village] of [
+		["upper-valley-client", "Upper valley"],
+		["other-village-client", "Lower valley"],
+	]) {
+		await store.insert({
+			appId,
+			row: {
+				case_id: id,
+				case_type: "client",
+				case_name: id,
+				properties: { village, district: "d1", last_visit: "2025-01-01" },
+			},
+		});
+	}
+	const saved = await setPreviewSearchSettings(
+		{ appId, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: {
+			target: LOCAL,
+			revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+		},
+	};
+	const blueprint = toRscSerializableDoc(doc);
+	const digest = await blueprintRevisionDigest(doc);
+	for (const picker of [homeId, office.uuid]) {
+		const filled = applySearchAddressMessage(
+			new Map([["village", "Lower valley"]]),
+			config.searchInputs,
+			picker,
+			{ region: "Upper valley" },
+			undefined,
+			previewPlatformRules("web-apps"),
+		);
+		expect(filled).toEqual({
+			answers: new Map([["village", "Upper valley"]]),
+			changedField: true,
+		});
+		const previewRun = crypto.randomUUID();
+		const result = await loadCasesAction({
+			appId,
+			moduleUuid,
+			caseType: "client",
+			blueprint,
+			caseListConfig: config,
+			search: true,
+			previewRun,
+			searchSubmission: crypto.randomUUID(),
+			device,
+			inputValues: Object.fromEntries(filled.answers),
+			page: { offset: 0, limit: 10 },
+		});
+		expect(result).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: "upper-valley-client" }],
+		});
+		const entry = crypto.randomUUID();
+		const opening = await readFormOpeningAction(
+			{
+				app: appId,
+				module: moduleUuid,
+				form,
+				run: previewRun,
+				entry,
+				bound: ["upper-valley-client"],
+				blueprintDigest: digest,
+			},
+			device,
+		);
+		expect(opening).toMatchObject({
+			kind: "opening",
+			projection: { complete: true, primaryCaseIds: ["upper-valley-client"] },
+			evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
+		});
+	}
+});
