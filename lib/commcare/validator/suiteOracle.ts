@@ -1789,6 +1789,7 @@ function collectScopeXPathSites(
 	includeRoot = true,
 ): [string, Element][] {
 	const expressions: [string, Element][] = [];
+	const lastLookupExtras = new Map<Element, Map<string | undefined, Element>>();
 	for (const element of findAll(
 		() => true,
 		includeRoot ? [root] : root.children,
@@ -1867,18 +1868,17 @@ function collectScopeXPathSites(
 				// A suite lookup evaluates each argument in the entry that opens
 				// its case list. The reserved parsing switch is configuration.
 				if (parentName === "lookup") {
-					const key = getAttributeValue(element, "key");
-					let next = element.nextSibling;
-					while (next !== null) {
-						if (
-							isTag(next) &&
-							next.name === "extra" &&
-							getAttributeValue(next, "key") === key
-						)
-							break;
-						next = next.nextSibling;
+					const lookup = element.parent as Element;
+					let last = lastLookupExtras.get(lookup);
+					if (last === undefined) {
+						last = new Map();
+						for (const child of lookup.children)
+							if (isTag(child) && child.name === "extra")
+								last.set(getAttributeValue(child, "key"), child);
+						lastLookupExtras.set(lookup, last);
 					}
-					if (key !== "force_xpath_parsing" && next === null)
+					const key = getAttributeValue(element, "key");
+					if (key !== "force_xpath_parsing" && last.get(key) === element)
 						attributes.add("value");
 				}
 				break;

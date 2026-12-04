@@ -16,10 +16,13 @@ import { literalText } from "../../reader/caseList/literalText";
 import { sameXPathText } from "../../reader/syntaxCompare";
 import { sharedFormSyntax } from "../../reader/syntaxRead";
 import { w } from "../../xpath/wire/builders";
-import { sessionContextPath, toWire } from "../../xpath/wire/fromExpression";
+import {
+	sessionContextPath,
+	toWire,
+	type WireTermBindings,
+} from "../../xpath/wire/fromExpression";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
-import { inlineSearchInstance } from "../case-search/types";
 
 export const lookupEvaluateExtrasControl = {
 	key: "force_xpath_parsing",
@@ -40,6 +43,7 @@ function deviceLookupExtraWire(
 	expressions: ModuleExpressionContexts,
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
+	datumId?: WireTermBindings["datumId"],
 ): WireExpr {
 	if ("formula" in extra)
 		return deviceLookupExtraFormulaWire(
@@ -48,6 +52,7 @@ function deviceLookupExtraWire(
 			expressions,
 			target,
 			naming,
+			datumId,
 		);
 	if ("value" in extra) return w.str(extra.value);
 	const expression = extra.expression;
@@ -68,6 +73,7 @@ export function deviceLookupArgumentRows(
 	expressions: ModuleExpressionContexts,
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
+	datumId?: WireTermBindings["datumId"],
 ) {
 	const controls =
 		lookup.evaluationControls ??
@@ -115,6 +121,7 @@ export function deviceLookupArgumentRows(
 			expressions,
 			target,
 			naming,
+			datumId,
 		);
 		const spelling = extra.savedSpelling;
 		const printed =
@@ -184,6 +191,7 @@ export function deviceLookupExtraFormulaWire(
 	expressions: ModuleExpressionContexts,
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
+	datumId?: WireTermBindings["datumId"],
 ): WireExpr {
 	const types = expressions({
 		slot: "device_lookup_extra_value",
@@ -193,7 +201,12 @@ export function deviceLookupExtraFormulaWire(
 		target,
 		types,
 		bindings: {
-			searchResultInstance: inlineSearchInstance(types.searchResultsName),
+			datumId,
+			searchResultInstance: types.companionSearchStorage,
+			searchInputInstanceId:
+				types.companionSearchStorage === undefined
+					? undefined
+					: `search-input:${types.companionSearchStorage}`,
 			lookup: {
 				naming: naming ?? identityLookupWireNaming(),
 				instanceScope: "suite",
@@ -208,13 +221,19 @@ export function deviceLookupResultFormulaWire(
 	expressions: ModuleExpressionContexts,
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
+	datumId?: WireTermBindings["datumId"],
 ): WireExpr {
 	const types = expressions({ slot: "device_lookup_result_key" });
 	return toWire(formula, {
 		target,
 		types,
 		bindings: {
-			searchResultInstance: inlineSearchInstance(types.searchResultsName),
+			datumId,
+			searchResultInstance: types.companionSearchStorage,
+			searchInputInstanceId:
+				types.companionSearchStorage === undefined
+					? undefined
+					: `search-input:${types.companionSearchStorage}`,
 			lookup: {
 				naming: naming ?? identityLookupWireNaming(),
 				instanceScope: "suite",
@@ -228,6 +247,7 @@ export function deviceLookupResultWire(
 	expressions: ModuleExpressionContexts,
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
+	datumId?: WireTermBindings["datumId"],
 ): WireExpr {
 	return lookup.resultFormula === undefined
 		? lookupCaseKeyWire(lookup.resultProperty, lookup.resultKeyAffixes)
@@ -236,6 +256,7 @@ export function deviceLookupResultWire(
 				expressions,
 				target,
 				naming,
+				datumId,
 			);
 }
 

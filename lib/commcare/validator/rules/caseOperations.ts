@@ -737,13 +737,37 @@ function validateOperation(
 		caseSelectionCardinality(ctx.module) === "single" &&
 		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
 		operation.target.kind === "session";
+	const directSelectionId =
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.directSelectionId === true;
+	const directlyChosen =
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "expression" &&
+		operation.target.expr.kind === "term" &&
+		operation.target.expr.term.kind === "session-datum" &&
+		operation.target.expr.term.datum.kind === "form-selection" &&
+		menuEmittedAdvanced(ctx.doc, ctx.moduleUuid);
+	if (directSelectionId && !directlyChosen)
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				"This case change uses the case chosen at one of this form’s opening steps.",
+				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
+			),
+		);
 	const directlyCreated =
 		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "op" &&
 		priorCreates.has(operation.target.opUuid);
 	if (
 		editorCaseType !== undefined &&
-		(!(directlyCreated || directlySelected) ||
+		(!(
+			directlyCreated ||
+			directlySelected ||
+			(directSelectionId && directlyChosen)
+		) ||
 			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
 			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
 	)

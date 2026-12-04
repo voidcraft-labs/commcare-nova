@@ -69,18 +69,76 @@ export function literalInstanceId(
 	return argument.kind === "string" ? argument : undefined;
 }
 
-/** Keep a table identity even when only a branch or predicate can read it.
- * Core's control flow can leave that instance untouched for a worker. */
+function literalNumber(node: FormSyntax): number | undefined {
+	if (node.kind === "number") return node.value;
+	if (node.kind === "group") return literalNumber(node.value);
+	if (node.kind === "negative") {
+		const value = literalNumber(node.value);
+		return value === undefined ? undefined : -value;
+	}
+	return undefined;
+}
+
+/** Decide literal conditions that JavaRosa evaluates the same way for every worker. */
+function staticBoolean(node: FormSyntax): boolean | undefined {
+	if (node.kind === "group") return staticBoolean(node.value);
+	if (node.kind === "call") {
+		if (node.args.length === 0 && node.name === "true") return true;
+		if (node.args.length === 0 && node.name === "false") return false;
+		if (node.args.length === 1 && node.name === "not") {
+			const value = staticBoolean(node.args[0]);
+			return value === undefined ? undefined : !value;
+		}
+	}
+	if (node.kind !== "binary") return undefined;
+	const left = literalNumber(node.left);
+	const right = literalNumber(node.right);
+	if (left === undefined || right === undefined) return undefined;
+	switch (node.op) {
+		case "=":
+			return left === right;
+		case "!=":
+			return left !== right;
+		case "<":
+			return left < right;
+		case "<=":
+			return left <= right;
+		case ">":
+			return left > right;
+		case ">=":
+			return left >= right;
+		default:
+			return undefined;
+	}
+}
+
+/** Every instance a companion expression has to read, before worker values
+ * can choose a branch or a collection can supply a row for a predicate. */
 export function alwaysReadLookupInstances(
 	node: FormSyntax,
 ): ReadonlySet<string> {
 	const found = new Set<string>();
-	const staticBoolean = (part: FormSyntax): boolean | undefined => {
-		while (part.kind === "group") part = part.value;
-		if (part.kind !== "call" || part.args.length !== 0) return undefined;
-		if (part.name === "true") return true;
-		if (part.name === "false") return false;
-		return undefined;
+	const visitBranches = (
+		args: readonly FormSyntax[],
+		index: number,
+		into: Set<string>,
+	): void => {
+		const condition = args[index];
+		if (index === args.length - 1) {
+			visit(condition, into);
+			return;
+		}
+		visit(condition, into);
+		const known = staticBoolean(condition);
+		if (known === true) visit(args[index + 1], into);
+		else if (known === false) visitBranches(args, index + 2, into);
+		else {
+			const chosen = new Set<string>();
+			const other = new Set<string>();
+			visit(args[index + 1], chosen);
+			visitBranches(args, index + 2, other);
+			for (const id of chosen) if (other.has(id)) into.add(id);
+		}
 	};
 	const visit = (part: FormSyntax, into: Set<string>): void => {
 		const id = literalInstanceId(part);
@@ -114,23 +172,14 @@ export function alwaysReadLookupInstances(
 				break;
 			}
 			case "call": {
-				if (part.name === "if" && part.args.length === 3) {
-					const [condition, yes, no] = part.args;
-					visit(condition, into);
-					const known = staticBoolean(condition);
-					if (known !== undefined) visit(known ? yes : no, into);
-					else {
-						const first = new Set<string>();
-						const second = new Set<string>();
-						visit(yes, first);
-						visit(no, second);
-						for (const id of first) if (second.has(id)) into.add(id);
-					}
-				} else if (part.name === "cond") {
-					if (part.args[0]) visit(part.args[0], into);
-				} else {
-					for (const argument of part.args) visit(argument, into);
-				}
+				if (
+					(part.name === "if" && part.args.length === 3) ||
+					(part.name === "cond" &&
+						part.args.length >= 3 &&
+						part.args.length % 2 === 1)
+				)
+					visitBranches(part.args, 0, into);
+				else for (const argument of part.args) visit(argument, into);
 				break;
 			}
 		}

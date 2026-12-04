@@ -821,6 +821,8 @@ type ProposedTarget =
 	| { readonly kind: "session"; readonly text: string }
 	| {
 			readonly kind: "expression";
+			/** For an Advanced selection the stored session reference is the case ID. */
+			readonly selectionCaseType?: string;
 			readonly text: string;
 			readonly site: ClaimSite;
 	  };
@@ -2042,6 +2044,20 @@ function readBlock(
 			earlierCreates,
 			site("case/@case_id", "calculate"),
 		);
+		if (target.kind === "session") {
+			const selection = advancedCaseReading(form)?.chosen.find(({ tag }) =>
+				sameXPathText(idText, serializeForm(sessionDataRef(`case_id_${tag}`)), {
+					ruleSet: "form",
+				}),
+			);
+			if (selection)
+				target = {
+					kind: "expression",
+					text: idText,
+					site: site("case/@case_id", "calculate"),
+					selectionCaseType: selection.caseType,
+				};
+		}
 		// The worker's record is read only where an update of `commcare-user` names it.
 		if ((target.kind === "worker-record") !== (caseType === "commcare-user"))
 			return { ok: false };
@@ -3517,16 +3533,37 @@ export function readSaveToCaseBlocks(
 							.filter((earlier) => targetsSelectedCase(earlier.target)),
 					)
 				: [];
-		const reachableTypes = addressesSelectedCase
-			? selectedTypes
-			: proposal.target.kind === "op" && proposal.kind !== "create"
-				? createdTargetTypes(
-						root,
-						proposal.target.path,
+		const advancedTarget =
+			proposal.target.kind === "expression" &&
+			proposal.target.selectionCaseType !== undefined
+				? proposal.target
+				: undefined;
+		const reachableTypes =
+			advancedTarget?.selectionCaseType !== undefined
+				? caseTypesAfterChanges(
+						[advancedTarget.selectionCaseType],
 						proposal.block,
-						proposed,
+						proposed
+							.map(({ read }) => read)
+							.filter(
+								({ target }) =>
+									target.kind === "expression" &&
+									target.selectionCaseType !== undefined &&
+									sameXPathText(target.text, advancedTarget.text, {
+										ruleSet: "form",
+									}),
+							),
 					)
-				: [];
+				: addressesSelectedCase
+					? selectedTypes
+					: proposal.target.kind === "op" && proposal.kind !== "create"
+						? createdTargetTypes(
+								root,
+								proposal.target.path,
+								proposal.block,
+								proposed,
+							)
+						: [];
 		const typed = withTargetTypes(proposal, reachableTypes);
 		proposed.push({
 			read:
@@ -3550,7 +3587,11 @@ export function readSaveToCaseBlocks(
 			candidate.read = read;
 		}
 		const binds = bindsUnder(xform, read.block.path);
-		if (read.rename !== undefined && read.shared === undefined && read.kind !== "create") {
+		if (
+			read.rename !== undefined &&
+			read.shared === undefined &&
+			read.kind !== "create"
+		) {
 			const calculate = binds.get("case/update/case_name")?.attribs.calculate;
 			const rawRename =
 				calculate !== undefined && !untrimmed(calculate).trimmed;
@@ -4917,6 +4958,10 @@ function operationOf(
 		...(one.editorCaseType !== undefined && {
 			editorCaseType: one.editorCaseType,
 		}),
+		...(one.target.kind === "expression" &&
+			one.target.selectionCaseType !== undefined && {
+				directSelectionId: true as const,
+			}),
 		...(one.noImplicitUpdate !== undefined && {
 			noImplicitUpdate: true as const,
 		}),

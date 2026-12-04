@@ -6,8 +6,15 @@ import {
 	wireTable,
 } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import { compileCalloutInstanceScopes } from "@/lib/commcare/suite/case-list/calloutInstanceScope";
+import { simpleSearchInputDef } from "@/lib/domain";
 import { count, gt } from "@/lib/domain/expression";
-import { concat, literal, prop, term } from "@/lib/domain/expression/builders";
+import {
+	concat,
+	eq,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import type { CaseListDeviceLookup } from "@/lib/domain/modules";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
 import {
@@ -378,6 +385,123 @@ it.each([undefined, "assigned"] as const)(
 		expect(directScope.has("item-list:regions")).toBe(false);
 		await expect(run(menuScope)).resolves.toEqual([["regions", "2"]]);
 		await expect(run(directScope)).rejects.toThrow("item-list:regions");
+	},
+);
+
+it.each(["results", "results:inline"] as const)(
+	"passes typed query rows and Search answers to a companion from %s",
+	async (storage) => {
+		const moduleUuid = testUuid("companion search context");
+		const district = testUuid("companion district prompt");
+		const amount = prop("visit", "amount");
+		const lookup: CaseListDeviceLookup = {
+			action: "org.example.SEARCH",
+			label: "Match",
+			responses: ["match"],
+			extras: [
+				{
+					name: "decimal",
+					uuid: testUuid("companion query decimal"),
+					formula: {
+						kind: "project",
+						of: {
+							kind: "cases",
+							source: "search-results",
+							includeRelatedSearchRows: true,
+							where: [
+								eq(
+									term({ kind: "case-row-type" }),
+									term({ kind: "case-type", caseType: "visit" }),
+								),
+							],
+						},
+						value: amount,
+					},
+				},
+				{
+					name: "district",
+					uuid: testUuid("companion query district"),
+					formula: term({ kind: "input", searchInputUuid: district }),
+				},
+			],
+		};
+		const doc = buildDoc(
+			{
+				caseTypes: [
+					{
+						name: "visit",
+						properties: [
+							{ name: "amount", label: "Amount", data_type: "decimal" },
+						],
+					},
+				],
+				modules: [
+					{
+						uuid: moduleUuid,
+						name: "Visits",
+						caseType: "visit",
+						caseListConfig: {
+							columns: [],
+							searchInputs: [
+								simpleSearchInputDef(
+									district,
+									"district",
+									"District",
+									"text",
+									"case_name",
+								),
+							],
+							deviceLookup: lookup,
+						},
+					},
+				],
+			},
+			(draft) => {
+				if (storage === "results:inline")
+					draft.modules[moduleUuid].caseSearchConfig = {
+						formsReadSearch: true,
+					};
+			},
+		);
+		const extras = await androidListLookupExtraValues({
+			lookup,
+			doc,
+			moduleUuid,
+			legacyPlainText: false,
+			session: { context: {}, user: {}, userPropertySlugs: {} },
+			sessionData: {},
+			caseDatabase: null,
+			searchResults: {
+				totalMatches: 1,
+				rows: [
+					{
+						case_id: "case-visit",
+						case_name: "Clinic visit",
+						case_type: "visit",
+						status: "open",
+						owner_id: "worker",
+						opened_on: null,
+						modified_on: null,
+						external_id: null,
+						properties: { amount: 7 },
+						indices: [],
+					},
+				],
+			},
+			searchResultsInstance: storage,
+			searchAnswers: new Map([["district", "Cedar"]]),
+			evaluate: async ({ source, instances }) =>
+				evaluate(source, {
+					getValue: () => undefined,
+					contextPath: "",
+					position: undefined,
+					resolveXPathInstance: (id) => instances.get(id),
+				}),
+		});
+		expect(extras).toEqual([
+			["decimal", "7.0"],
+			["district", "Cedar"],
+		]);
 	},
 );
 
