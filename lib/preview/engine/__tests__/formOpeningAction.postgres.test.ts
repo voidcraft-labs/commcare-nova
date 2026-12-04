@@ -276,6 +276,186 @@ it.each(["family", "member"])(
 	},
 );
 
+it.each([
+	["always", "before"],
+	["always", "2025-04-06"],
+	["edit", "before"],
+	["edit", "2025-04-06"],
+] as const)(
+	"saves the Basic worker calendar day in signed Preview with %s and opening value %s",
+	async (mode, previous) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic Basic worker calendar day");
+		const sourceInput = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/worker-day-${mode}-source.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(sourceInput);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = `signed-worker-day-${mode}-${previous}`;
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const form = source.formOrder[module][3];
+		const question = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === "seen_at",
+		);
+		if (!question)
+			throw new Error("The retained form needs its Date and Time question.");
+		const label = {
+			parts: [
+				{ kind: "text" as const, text: "Date and time of the household visit" },
+			],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: question,
+					targetKind: "datetime",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'visited-household','household','Visited household','open',$3,'{"kept":"original note"}'),
+				($1,$2,'own-worker','commcare-user','Practice worker','open',$3,
+					jsonb_build_object('hq_user_id',$3::text,'visits',$4::text)),
+				($1,$2,'other-worker','commcare-user','Other worker','open','other',
+					'{"hq_user_id":"other","visits":"untouched"}')`,
+			[app, project, member.id, previous],
+		);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const saved = hydratePersistedBlueprint(context.blueprint);
+		expect(saved.fields[question]).toMatchObject({ label });
+		const request = {
+			app,
+			module,
+			form,
+			run: v7(),
+			entry: v7(),
+			blueprintDigest: await blueprintRevisionDigest(saved),
+			bound: ["visited-household"],
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw new Error(JSON.stringify(opening));
+		const cases = restoreOpeningCases(
+			opening.projection.cases,
+			saved.caseTypes,
+		);
+		const household = cases.rows.find(
+			({ case_id }) => case_id === "visited-household",
+		);
+		if (!household)
+			throw new Error("The signed restore omitted the visited household.");
+		expect(
+			cases.rows.find(({ case_id }) => case_id === "own-worker")?.properties
+				.visits,
+		).toBe(previous);
+		await pool.query(
+			`UPDATE cases SET properties = properties || '{"visits":"changed after opening"}'
+			WHERE app_id=$1 AND project_id=$2 AND case_id='own-worker'`,
+			[app, project],
+		);
+		const docs = createBlueprintDocStore();
+		docs.getState().load(saved);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(docs);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(household)],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			const instant = "2025-04-06T06:24:47.125Z";
+			expect(await engine.setValueAtAsync("/data/seen_at", instant)).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: request.bound },
+				request.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not prepare the signed visit.");
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opening.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(result.kind, JSON.stringify(result)).toBe("followup");
+			const { rows } = await pool.query(
+				`SELECT case_id, properties->>'visits' AS day, properties->>'kept' AS kept,
+					(properties->>'seen_at')::timestamptz = $3::timestamptz AS full_clock
+				FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+				[app, project, instant],
+			);
+			expect(rows).toEqual([
+				{
+					case_id: "other-worker",
+					day: "untouched",
+					kept: null,
+					full_clock: null,
+				},
+				{
+					case_id: "own-worker",
+					day:
+						mode === "edit" && previous === "2025-04-06"
+							? "changed after opening"
+							: "2025-04-06",
+					kept: null,
+					full_clock: null,
+				},
+				{
+					case_id: "visited-household",
+					day: null,
+					kept: "original note",
+					full_clock: true,
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
+
 it("opens the secondary type offered by an ordinary menu in signed Preview", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic secondary record type");
 	const app = "signed-secondary-menu-type";
