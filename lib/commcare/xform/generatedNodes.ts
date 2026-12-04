@@ -714,20 +714,25 @@ function allocateGeneratedNodes(
 		const scope = operationNamespace(scopePath);
 		const allocate = (base: string) =>
 			allocateFor(scopePath, operation.uuid, base);
-		if (isKeyedRootCreate(operation)) {
-			const keyedBase = generatedBaseName("keyed", operation.id);
-			// The count node is named for the repeat, whose own name is taken
-			// next; both join the namespace before anything else of the operation.
-			const keyed =
-				heldRest.get(scopePath)?.get(keyedBase)?.has(operation.uuid) === true
-					? keyedBase
-					: scope.peek(keyedBase);
+		const keyedRoot = isKeyedRootCreate(operation);
+		const heldPath = operation.placement?.kind === "save-to-case"
+			? operation.placement.path
+			: undefined;
+		const keyedId = keyedRoot ? (heldPath?.at(-1) ?? operation.id) : operation.id;
+		if (keyedRoot) {
+			const keyedBase = generatedBaseName("keyed", keyedId);
+			// A saved repeat can already have a suffix. The operation's
+			// local child name and its logical editor id can differ.
+			const savedWrapper = heldPath?.at(-2);
+			const keyed = savedWrapper !== undefined
+				? savedWrapper
+				: scope.peek(keyedBase);
 			record(
 				"keyed-count",
 				operation.uuid,
 				allocate(generatedBaseName("keyed-count", keyed)),
 			);
-			record("keyed", operation.uuid, allocate(keyedBase));
+			record("keyed", operation.uuid, allocate(savedWrapper ?? keyedBase));
 		}
 		const conditional =
 			operation.condition !== undefined ||
@@ -744,7 +749,7 @@ function allocateGeneratedNodes(
 		for (const kind of operationGuardKinds(operation)) {
 			const base = generatedBaseName(
 				"guard",
-				position?.fieldId ?? operation.id,
+				position?.fieldId ?? keyedId,
 				kind,
 			);
 			record(

@@ -1,0 +1,29 @@
+[
+	{
+		"id": "forms-and-case-writes/subcases-relationship-extension",
+		"surfaceKeys": [
+			"schema:Form.actions",
+			"schema:FormActions.subcases",
+			"schema:OpenSubCaseAction.relationship"
+		],
+		"valueClass": "extension",
+		"disposition": "REFUSED",
+		"reasons": [
+			"not-hq-editable"
+		]
+	},
+	{
+		"id": "forms-and-case-writes/subcases-condition-never",
+		"surfaceKeys": [
+			"schema:Form.actions",
+			"schema:FormActions.subcases",
+			"schema:OpenSubCaseAction.condition",
+			"schema:FormActionCondition.type"
+		],
+		"valueClass": "subcase-never",
+		"disposition": "REFUSED",
+		"reasons": [
+			"broken-at-runtime"
+		]
+	}
+]
