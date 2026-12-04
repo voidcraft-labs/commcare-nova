@@ -256,11 +256,14 @@ A network icon address stays on the navigation item’s generated locale.
 The ordinary image activates the icon slot and keeps its existing package
 entry. Android’s list and grid menus load recognized HTTP and HTTPS addresses
 on the main thread. The installed CommCare app’s Android policy denies that
-request. Nova offers Web Apps for a translation that would select such an
-icon in an installed language. Web Apps passes a direct lowercase HTTP
+request, including mixed-case HTTP and HTTPS schemes. Nova checks each
+Android installation against the icons its languages and screens can reach.
+If an icon requires a network request, Nova explains the stop in Preview and
+when downloading that installation. A profile whose languages use packaged
+icons can still run on Android. Web Apps passes a direct lowercase HTTP
 address to the browser and consults the released media map for other values.
-A mixed-case scheme stays in the locale and draws the missing-image
-presentation. Switching the item back to its shared icon removes the override.
+A failed request for a direct HTTP icon leaves the reserved image area
+blank. Switching the item back to its shared icon removes the override.
 
 Case list image mappings keep the files keyed by their saved language codes.
 An ordinary mapping still shares one asset. A localized mapping projects

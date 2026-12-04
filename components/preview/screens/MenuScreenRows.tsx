@@ -39,13 +39,10 @@ export function PreviewNavigationIcon({
 	const [failed, setFailed] = useState<string>();
 	if (assetId)
 		return <ProjectMediaImage assetId={assetId} alt="" className={className} />;
-	if (
-		!address ||
-		address === failed ||
-		platform !== "web-apps" ||
-		!address.startsWith("http://")
-	)
+	if (!address || platform !== "web-apps" || !address.startsWith("http://"))
 		return fallback;
+	if (address === failed)
+		return <span className={className} aria-hidden="true" />;
 	return (
 		// biome-ignore lint/performance/noImgElement: Load the worker’s image in the browser without a Nova server fetch.
 		<img

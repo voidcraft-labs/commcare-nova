@@ -27594,9 +27594,9 @@
 	{
 		"id": "hq-media/translation-overrides-a-menu-icon-mixed",
 		"base": "hq-media",
-		"entry": "application-and-settings/translations-generated-navigation-icon-address-unrecognized-scheme",
+		"entry": "application-and-settings/translations-generated-navigation-icon-address",
 		"declaration": {
-			"runsOnlyOn": "android",
+			"runsOnlyOn": "web-apps",
 			"splitDatetime": false
 		},
 		"change": {

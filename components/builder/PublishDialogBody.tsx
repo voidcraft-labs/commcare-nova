@@ -149,6 +149,11 @@ import {
 	useAppSettings,
 	useNeedsProjectSearchDestination,
 } from "@/lib/doc/hooks/useAppSettings";
+import { useBlueprintDocShallow } from "@/lib/doc/hooks/useBlueprintDoc";
+import {
+	androidNavigationIconIssue,
+	pickAndroidNavigationSource,
+} from "@/lib/domain/navigationAvailability";
 import {
 	CONNECTION_CHECK_FAILED,
 	DRIFT_STOP_EDITOR_LINE,
@@ -468,6 +473,12 @@ export function PublishDialogBody({
 	const selectedProfile = profiles.find(
 		(profile) => profile.uuid === selectedProfileUuid,
 	);
+	const navigation = useBlueprintDocShallow(pickAndroidNavigationSource);
+	const installationIconIssue = useMemo(
+		() => androidNavigationIconIssue(navigation, selectedProfile?.uuid),
+		[navigation, selectedProfile?.uuid],
+	);
+
 	/**
 	 * Counts what changed where a CCZ can be made while this is open, a
 	 * publish that landed, a stop and a CCZ download that was refused, so
@@ -1904,13 +1915,17 @@ export function PublishDialogBody({
 											))}
 										</SelectContent>
 									</Select>
-									{selectedProfile?.requiresPracticeWorker && (
-										<FieldDescription>
-											This profile needs a practice worker from{" "}
-											{cczTarget.domain}. Publish to that project space to check
-											which version can supply its installation.
-										</FieldDescription>
+									{installationIconIssue && (
+										<FieldDescription>{installationIconIssue}</FieldDescription>
 									)}
+									{!installationIconIssue &&
+										selectedProfile?.requiresPracticeWorker && (
+											<FieldDescription>
+												This profile needs a practice worker from{" "}
+												{cczTarget.domain}. Publish to that project space to
+												check which version can supply its installation.
+											</FieldDescription>
+										)}
 								</Field>
 							)}
 						{target === "mobile" && !downloadComplete && (
@@ -2483,6 +2498,7 @@ export function PublishDialogBody({
 								isWorking ||
 								(downloadTarget === "mobile" &&
 									(cczTarget === null ||
+										installationIconIssue !== undefined ||
 										selectedProfile?.requiresPracticeWorker === true))
 							}
 						>

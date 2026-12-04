@@ -21,7 +21,8 @@ public class NavigationImageDeviceTest {
         assertTrue(context.getApplicationInfo().targetSdkVersion >= 36);
         assertEquals("network-on-main-thread", onUiThread(url));
         assertEquals("network-on-main-thread", onUiThread(url.replace("http:", "https:")));
-        assertEquals("no-bitmap", onUiThread(url.replace("http:", "HTTP:")));
+        assertEquals("network-on-main-thread", onUiThread(url.replace("http:", "HTTP:")));
+        assertEquals("network-on-main-thread", onUiThread(url.replace("http:", "HtTpS:")));
         Bitmap offMain = MediaUtil.inflateDisplayImage(context, url, 24, 24, true);
         assertNotNull("The same native loader must decode the image when called off the main thread.", offMain);
         assertEquals(0xffff0000, offMain.getPixel(0, 0));

@@ -2644,7 +2644,10 @@ def _generated_navigation_address(use, locale_role, media_role, accepts):
             if value in (document.get("multimedia_map") or {}):
                 continue
             ordinary = carrier.get(media_role)
-            if isinstance(ordinary, dict) and any(ordinary.values()) and value != ordinary.get(code):
+            shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")
+            active = ordered_languages[:1] if shared else ordered_languages
+            effective = active[0] if shared and active else code
+            if isinstance(ordinary, dict) and any(ordinary.get(lang) for lang in active) and value != ordinary.get(effective):
                 return True
     return False
 
@@ -2656,19 +2659,11 @@ def generated_navigation_audio_without_local_reference(use, manifest):
     )
 
 
-def _navigation_icon_url(value, *, flags=0):
-    return bool(re.fullmatch(r"https?://[^\s/\x00]+[^\r\n\x00]*", value, flags=flags))
-
-
 def generated_navigation_icon_address(use, manifest):
-    """The lowercase scheme selects Android's synchronous HTTP loader."""
-    return _generated_navigation_address(use, "icon", "media_image", _navigation_icon_url)
-
-
-def generated_unrecognized_navigation_icon_address(use, manifest):
+    """Android's network factory reads HTTP and HTTPS schemes case-insensitively."""
     return _generated_navigation_address(
         use, "icon", "media_image",
-        lambda value: _navigation_icon_url(value, flags=re.IGNORECASE) and not _navigation_icon_url(value),
+        lambda value: bool(re.fullmatch(r"https?://[^\s/?#\x00]+(?:[/?#][^\r\n\x00]*)?", value, flags=re.IGNORECASE)),
     )
 
 
@@ -17109,7 +17104,6 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
-    "application-and-settings/translations-generated-navigation-icon-address-unrecognized-scheme": generated_unrecognized_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference
     ),
