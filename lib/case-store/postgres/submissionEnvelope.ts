@@ -3718,12 +3718,13 @@ async function resolveOperationProgram(
 		}
 		// An owner saved only when changed (`CaseFacetOnlyIfChanged`) is
 		// compared with the case's `owner_id` leaf, which a case holds as an
-		// attribute, so the comparison reads "" and a blank answer saves
-		// nothing. On a case the form creates, CommCare HQ's build then leaves
+		// attribute, so the comparison reads "". It compares the answer
+		// before the case processor trims its text. On a case the form creates,
+		// CommCare HQ's build then leaves
 		// the create block's own owner `-` (`autoset_owner_id_for_*`).
 		const ownerKept =
 			operation.ownerOnlyIfChanged === true &&
-			blankText(evaluatedText(bag?.owner));
+			evaluatedText(bag?.owner) === "";
 		let preparedOwner: string | undefined;
 		if (operation.action === "create") {
 			const groupOwner =
@@ -3773,11 +3774,13 @@ async function resolveOperationProgram(
 				"owner",
 				evaluatedText(bag?.owner),
 				writesFromBasicUserProperties(instance.envelope) ||
+					instance.envelope.advancedWorkerLoad ||
 					instance.envelope.blankSavesNothing ||
 					(updateOwner !== undefined && !updateOwner.guarded)
 					? "allow"
 					: "reject",
-				writesFromBasicUserProperties(instance.envelope)
+				writesFromBasicUserProperties(instance.envelope) ||
+					instance.envelope.advancedWorkerLoad
 					? "native-raw"
 					: updateOwner?.raw
 						? updateOwner.guarded
@@ -3827,13 +3830,15 @@ async function resolveOperationProgram(
 						"rename",
 						evaluatedText(bag?.rename),
 						writesFromBasicUserProperties(instance.envelope) ||
+							instance.envelope.advancedWorkerLoad ||
 							instance.envelope.basicOwnNameDay ||
 							instance.envelope.allowBlankRename ||
 							instance.envelope.blankSavesNothing ||
 							savedRename?.noRenameGuard
 							? "allow"
 							: "reject",
-						writesFromBasicUserProperties(instance.envelope)
+						writesFromBasicUserProperties(instance.envelope) ||
+							instance.envelope.advancedWorkerLoad
 							? "native-raw"
 							: savedRename?.rawRename
 								? savedRename.noRenameGuard
@@ -4810,7 +4815,11 @@ async function applyOperationEffects(
 					? undefined
 					: entry.preparedOwner;
 		if (earlyOwner !== undefined)
-			deviceOwners.set(localId, { value: earlyOwner });
+			deviceOwners.set(localId, {
+				value: entry.instance.envelope.advancedWorkerLoad
+					? normalizeCaseScalarTextValue(earlyOwner)
+					: earlyOwner,
+			});
 		for (const write of entry.writes) {
 			keepDeviceText(localId, write.property, write.deviceValue);
 			if (write.property === "case-id") deviceCaseIdLeaves.add(localId);
@@ -5320,11 +5329,13 @@ async function applyMutationEffect(
 					caseId: entry.caseId,
 					submittedCaseType: entry.submittedCaseType,
 					...((entry.instance.envelope.basicOwnNameDay ||
+						entry.instance.envelope.advancedWorkerLoad ||
 						entry.instance.envelope.allowBlankRename ||
 						savedRename?.noRenameGuard) && {
 						allowBlankName: true,
 					}),
 					...((writesFromBasicUserProperties(entry.instance.envelope) ||
+						entry.instance.envelope.advancedWorkerLoad ||
 						savedRename?.rawRename) && { keepNameText: true }),
 					patch: {
 						...(entry.preparedRename === undefined

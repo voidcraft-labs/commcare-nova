@@ -6977,6 +6977,219 @@ it.each([
 );
 
 it.each([
+	["name", "always", "New worker name"],
+	["name", "edit", "New worker name"],
+	["owner_id", "always", "another-owner"],
+	["owner_id", "edit", "another-owner"],
+	["name", "always", ""],
+	["name", "edit", ""],
+	["owner_id", "always", ""],
+	["owner_id", "edit", ""],
+	["name", "always", "  "],
+	["name", "edit", "  "],
+	["owner_id", "always", "  "],
+	["owner_id", "edit", "  "],
+] as const)(
+	"runs the retained Advanced worker %s write (%s, %j) through signed Preview",
+	async (facet, mode, note) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic advanced worker opening proof");
+		const fixture = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/advanced-worker-${facet}-${mode}-source.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(fixture);
+		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+		const app = "signed-hq-advanced-worker";
+		const source = { ...imported.doc, appId: app };
+		const [households, module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		const field = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === "notes",
+		);
+		if (!field) throw Error("The imported notes question is missing.");
+		const label = {
+			parts: [{ kind: "text" as const, text: "Check the worker record" }],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: field,
+					targetKind: "text",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'district','district','District','open',$3,'{}'),
+		       ($1,$2,'household','household','Household','open',$3,'{}'),
+		       ($1,$2,'member','member','Member','open',$3,'{"notes":"Earlier note"}'),
+		       ($1,$2,'worker','commcare-user','Test worker','open',$3,jsonb_build_object('hq_user_id',$3::text,'kept','Original value')),
+		       ($1,$2,'other-worker','commcare-user','Other worker','open','other','{"hq_user_id":"other"}')`,
+			[app, project, member.id],
+		);
+		await pool.query(`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+		VALUES ('household','district','district','parent','child',1),
+		       ('member','household','household','parent','child',1)`);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw Error(JSON.stringify(context));
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		expect(doc.fields[field]).toMatchObject({ label });
+		const request = {
+			app,
+			module,
+			form,
+			run: testUuid("advanced-worker-run"),
+			entry: testUuid("advanced-worker-entry"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const independent = doc.forms[form].caseSelections !== undefined;
+		let opening = await readFormOpeningAction(
+			independent
+				? request
+				: {
+						...request,
+						bound: ["member"],
+						parentChoices: { [households]: ["household"] },
+					},
+			device,
+		);
+		for (const caseId of independent ? ["household", "member"] : []) {
+			if (opening.kind !== "opening" || !opening.next)
+				throw Error(JSON.stringify(opening));
+			opening = await readFormOpeningAction(
+				{
+					...request,
+					previous: opening.evidence,
+					choice: { selection: opening.next.selectionUuid, caseId },
+				},
+				device,
+			);
+		}
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw Error(JSON.stringify(opening));
+		const { projection, evidence } = opening;
+		expect(projection.primaryCaseIds).toEqual(["member"]);
+		const cases = restoreOpeningCases(projection.cases, doc.caseTypes);
+		const held = (id: string) => {
+			const row = cases.rows.find((candidate) => candidate.case_id === id);
+			if (!row) throw Error(`The signed opening did not include ${id}.`);
+			return previewCaseChoiceOf(row);
+		};
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: projection.primaryCaseIds.map(held),
+				entryChoices: projection.choices.map(({ selection, caseId }) => ({
+					...held(caseId),
+					selectionUuid: selection,
+				})),
+				menuSelections: independent
+					? {}
+					: {
+							[households]: {
+								caseType: "household",
+								cases: [held("household")],
+							},
+						},
+				openedEntryKey: request.entry,
+				heldEntryValues: projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(projection.lookup),
+			});
+			expect(
+				await engine.setValueAtAsync("/data/visited_on", "2026-01-30"),
+			).toBe(true);
+			if (note)
+				expect(await engine.setValueAtAsync("/data/notes", note)).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: projection.primaryCaseIds },
+				request.entry,
+			);
+			if (!ready) throw Error("Preview did not prepare the Advanced visit.");
+			const saved = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			if (saved.kind !== "followup") throw Error(JSON.stringify(saved));
+			const changedWorker = saved.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === "worker",
+			);
+			const ownerWasSent =
+				facet === "owner_id" && (mode === "always" || note !== "");
+			if (facet === "name" || ownerWasSent) {
+				expect(changedWorker).toMatchObject({
+					case_name: facet === "name" ? note.trim() : "Test worker",
+					owner_id: ownerWasSent ? note.trim() : member.id,
+				});
+			}
+			const { rows } = await pool.query(
+				`SELECT case_id, case_name, owner_id, properties FROM cases
+			WHERE app_id=$1 AND project_id=$2 AND case_type='commcare-user' ORDER BY case_id`,
+				[app, project],
+			);
+			expect(rows).toEqual([
+				{
+					case_id: "other-worker",
+					case_name: "Other worker",
+					owner_id: "other",
+					properties: { hq_user_id: "other" },
+				},
+				{
+					case_id: "worker",
+					case_name: facet === "name" ? note : "Test worker",
+					owner_id: facet === "owner_id" && note ? note : member.id,
+					properties: { hq_user_id: member.id, kept: "Original value" },
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
+
+it.each([
 	{
 		scenario: "overlapping worker updates with a filled answer",
 		fixture: "worker-overlap-two-with-conditional-source",
