@@ -850,7 +850,7 @@ it.each(typeFormulaCases)(
 				`SELECT case_id, case_type, case_name, properties->>'source_category' AS category,
 				       properties->>'retype_note' AS note, properties->'visit_total' AS total,
 				       closed_on IS NOT NULL AS closed
-			FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+			FROM cases WHERE app_id=$1 AND project_id=$2 AND case_type='sample' ORDER BY case_id`,
 				[app, project],
 			);
 			return rows;
