@@ -13,10 +13,10 @@ import org.commcare.xml.SuiteParser;
 import org.javarosa.core.model.condition.EvaluationContext;
 import org.javarosa.core.model.instance.*;
 import org.javarosa.core.model.instance.utils.InstanceUtils;
+import org.javarosa.model.xform.XPathReference;
 import org.javarosa.test_utils.ExprEvalUtils;
 import org.javarosa.xpath.XPathMissingInstanceException;
 import org.javarosa.xpath.XPathException;
-import org.javarosa.xpath.expr.XPathReference;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -30,9 +30,10 @@ public class TileGroupingRuntimeTest {
  private static final class Parser extends SuiteParser { Parser(InputStream in)throws IOException{super(in,null,"group-proof",null,true,true,false);} }
  private static final class Runtime extends TestInstanceInitializer {
   final CommCareSession session;
+  final MockUserDataSandbox sandbox;
   Runtime(CommCareSession session){this(MockDataUtils.getStaticStorage(),session);}
   private Runtime(MockUserDataSandbox sandbox,CommCareSession session){
-   super(sandbox);this.session=session;
+   super(sandbox);this.session=session;this.sandbox=sandbox;
    Case patient=new Case("Patient","patient");patient.setCaseId("p1");patient.setIndex(new CaseIndex("parent","household","h1"));sandbox.getCaseStorage().write(patient);
   }
   void addCase(String id, CaseIndex... indices) {
@@ -116,5 +117,9 @@ public class TileGroupingRuntimeTest {
   }
   assertEquals("child extension", ExprEvalUtils.xpathEval(context,
     "join(' ', distinct-values(" + cases + "[@case_id != 'none']/index/*/@relationship[1]))"));
+  String withEmpty = (String)ExprEvalUtils.xpathEval(context,
+    "join(' ', distinct-values(" + cases + "[@case_id = 'none' or @case_id = 'two']/index/b/@relationship))");
+  assertTrue("Expected an empty key as well as extension: " + withEmpty,
+    withEmpty.equals(" extension") || withEmpty.equals("extension "));
  }
 }
