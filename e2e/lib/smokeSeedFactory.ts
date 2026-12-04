@@ -4,6 +4,7 @@ import type { UIMessage } from "ai";
 import { betterAuth } from "better-auth";
 import { sql } from "kysely";
 import { v7 as uuidV7 } from "uuid";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	caseChoiceDoc,
 	caseChoiceSnapshot,
@@ -64,6 +65,7 @@ import {
 	type BlueprintDoc,
 	NEW_APP_SETTINGS,
 	organizationLevelSchema,
+	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
 	eq,
@@ -1546,6 +1548,60 @@ export async function createSmokeBuilders(
 					distractorCaseId: distractor.caseId,
 				},
 			};
+		},
+		"advanced-inline-search": async () => {
+			const name = "Advanced household visits";
+			const appId = await seedRuntimeApp(name, (appId) =>
+				buildDoc(
+					{
+						appId,
+						appName: name,
+						appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+						caseTypes: [{ name: "household", properties: [] }],
+						modules: [
+							{
+								name: "Household visits",
+								caseType: "household",
+								caseListConfig: {
+									...caseListConfig([{ field: "case_name", header: "Name" }]),
+									searchInputs: [
+										simpleSearchInputDef(
+											testUuid("advanced-unused-prompt"),
+											"date_opened",
+											"Opening date",
+											"date",
+											"date_opened",
+										),
+									],
+								},
+								caseSearchConfig: { formsReadSearch: true },
+								forms: [
+									{
+										name: "Visit household",
+										type: "followup",
+										fields: [
+											f({ kind: "text", id: "note", label: "Visit note" }),
+										],
+									},
+								],
+							},
+						],
+					},
+					(doc) => {
+						doc.modules[doc.moduleOrder[0]].heldKind = "advanced";
+					},
+				),
+			);
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "household",
+					case_name: "Cedar household",
+					status: "open",
+					properties: {},
+				},
+			});
+			return { advancedInlineSearch: { appId } };
 		},
 		"forms-read-search": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
