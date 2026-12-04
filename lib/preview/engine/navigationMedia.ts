@@ -11,6 +11,7 @@ import {
 	isNavigationIconAddress,
 	type NavigationMedia,
 	navigationFilesInLanguage,
+	ordinaryAssetInInstallation,
 } from "@/lib/domain/navigationMedia";
 
 export function previewNavigationMedia(
@@ -23,15 +24,39 @@ export function previewNavigationMedia(
 		profileUuid && doc.appSettings.installationProfiles?.[profileUuid]
 			? installationLanguages(doc, profileUuid)
 			: undefined;
+	const audioAt = (carrier: NavigationMedia | undefined) => {
+		if (!carrier || !language) return { audioLabel: carrier?.audioLabel };
+		const audio = workerNavigationAudio(carrier, app, language, order);
+		return audio.audioLabel !== undefined &&
+			order !== undefined &&
+			!ordinaryAssetInInstallation(
+				doc,
+				app,
+				"audioLabel",
+				audio.audioLabel,
+				order,
+			)
+			? { audioAddress: "" }
+			: audio;
+	};
 	return {
 		projected<T extends NavigationMedia>(carrier: T): T {
 			if (!language || (!carrier.mediaByLanguage && !carrier.mediaByFormerCode))
 				return carrier;
+			const { icon } = navigationFilesInLanguage(carrier, language, app, order);
 			return {
 				...carrier,
-				icon: navigationFilesInLanguage(carrier, language, app, order).icon,
-				audioLabel: workerNavigationAudio(carrier, app, language, order)
-					.audioLabel,
+				icon:
+					icon !== undefined &&
+					order !== undefined &&
+					icon !== doc.logo &&
+					!ordinaryAssetInInstallation(doc, app, "icon", icon, order) &&
+					!Object.values(carrier.mediaByLanguage ?? {}).some(
+						(slots) => slots.iconOverride === icon && slots.iconPackagedByLogo,
+					)
+						? undefined
+						: icon,
+				audioLabel: audioAt(carrier).audioLabel,
 			};
 		},
 		iconAddressAt(carrier: NavigationMedia | undefined) {
@@ -47,9 +72,6 @@ export function previewNavigationMedia(
 				? selected
 				: undefined;
 		},
-		audioAt(carrier: NavigationMedia | undefined) {
-			if (!carrier || !language) return { audioLabel: carrier?.audioLabel };
-			return workerNavigationAudio(carrier, app, language, order);
-		},
+		audioAt,
 	};
 }

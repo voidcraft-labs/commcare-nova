@@ -18,6 +18,7 @@ import {
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { walkAssetRefs } from "@/lib/domain/mediaRefs";
 import {
+	isUnmappedNavigationRecording,
 	type NavigationMedia,
 	ordinaryAssetInInstallation,
 } from "@/lib/domain/navigationMedia";
@@ -359,26 +360,42 @@ function installedMediaOf(
 	assets: AssetManifest,
 	profileUuid: Uuid | undefined,
 ): AssetManifest {
-	const onlyCaseImages = new Set<string>();
+	const caseImages = new Set<string>();
 	const otherUses = new Set<string>();
-	for (const reference of walkAssetRefs(doc))
-		(reference.location.kind === "image_map_mapping"
-			? onlyCaseImages
-			: otherUses
-		).add(reference.assetId);
-	for (const asset of otherUses) onlyCaseImages.delete(asset);
-	if (onlyCaseImages.size === 0) return assets;
+	const navigation = new Map<string, "icon" | "audioLabel">();
+	for (const reference of walkAssetRefs(doc)) {
+		if (reference.location.kind === "image_map_mapping") {
+			caseImages.add(reference.assetId);
+		} else {
+			otherUses.add(reference.assetId);
+			if (
+				"translationOverride" in reference.location &&
+				reference.location.translationOverride &&
+				!reference.location.iconPackagedByLogo
+			)
+				navigation.set(
+					reference.assetId,
+					reference.slotKind === "audio" ? "audioLabel" : "icon",
+				);
+		}
+	}
+	for (const asset of otherUses) caseImages.delete(asset);
+	if (caseImages.size === 0 && navigation.size === 0) return assets;
 	const app = effectiveAppLocalization(doc.localization);
 	const languages =
 		profileUuid === undefined
 			? undefined
 			: installationLanguages(doc, profileUuid);
 	return new Map(
-		[...assets].filter(
-			([id]) =>
-				!onlyCaseImages.has(id) ||
-				ordinaryAssetInInstallation(doc, app, "icon", id, languages),
-		),
+		[...assets].filter(([id]) => {
+			const role =
+				navigation.get(id) ?? (caseImages.has(id) ? "icon" : undefined);
+			return (
+				role === undefined ||
+				id === doc.logo ||
+				ordinaryAssetInInstallation(doc, app, role, id, languages)
+			);
+		}),
 	);
 }
 
@@ -1732,18 +1749,33 @@ function compileArchive(
 	const retainedUnavailableAudio = new Map<string, ReadonlySet<string>>();
 	const retainedUnavailableImages = new Map<string, ReadonlySet<string>>();
 	for (const [locale, { carrier, role }] of menuMediaLocales) {
-		const addresses = new Set(
-			[
-				...Object.values(carrier.mediaByLanguage ?? {}),
-				...Object.values(carrier.mediaByFormerCode ?? {}),
-			].flatMap((slots) => {
-				const address =
-					role === "audioLabel"
-						? slots.ordinaryAudioAddress
-						: slots.ordinaryIconAddress;
-				return address === undefined ? [] : [address];
-			}),
-		);
+		const addresses = new Set<string>();
+		for (const slots of [
+			...Object.values(carrier.mediaByLanguage ?? {}),
+			...Object.values(carrier.mediaByFormerCode ?? {}),
+		]) {
+			const ordinary =
+				role === "audioLabel"
+					? slots.ordinaryAudioAddress
+					: slots.ordinaryIconAddress;
+			if (ordinary !== undefined) addresses.add(ordinary);
+		}
+		for (const slots of Object.values(carrier.mediaByLanguage ?? {})) {
+			const address =
+				role === "audioLabel"
+					? slots.audioAddressOverride
+					: slots.iconAddressOverride;
+			if (address !== undefined && isUnmappedNavigationRecording(address))
+				addresses.add(address);
+			const asset =
+				role === "audioLabel" ? slots.audioLabelOverride : slots.iconOverride;
+			if (
+				asset !== undefined &&
+				assets?.has(asset) &&
+				!installedMedia.has(asset)
+			)
+				addresses.add(requireAssetRef(asset, assets, "unavailable menu file"));
+		}
 		if (addresses.size > 0)
 			(role === "audioLabel"
 				? retainedUnavailableAudio
