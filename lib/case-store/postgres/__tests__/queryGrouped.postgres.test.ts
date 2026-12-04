@@ -482,6 +482,42 @@ describe("PostgresCaseStore.queryGrouped", () => {
 		expect(
 			await names([{ kind: "all", tests: [child, firstByComparison] }]),
 		).toEqual(await names([first, child]));
+		const relationship = { kind: "connection", field: "relationship" } as const;
+		const textLiteral = (value: string) => ({ kind: "text" as const, value });
+		const childFirst = await names([child, first]);
+		const firstChild = await names([first, child]);
+		for (const [operation, pattern] of [
+			["starts-with", "chi"],
+			["ends-with", "ild"],
+			["contains", "hil"],
+		] as const) {
+			const text: CaseTileConnectionPredicate = {
+				kind: "match-text",
+				operation,
+				value: relationship,
+				pattern: textLiteral(pattern),
+			};
+			expect(await names([text, first])).toEqual(childFirst);
+			expect(await names([first, text])).toEqual(firstChild);
+		}
+		expect(await names([{
+			kind: "match-text",
+			operation: "contains",
+			value: { kind: "concat", parts: [textLiteral("role:"), relationship] },
+			pattern: textLiteral("ole:chi"),
+		}, first])).toEqual(childFirst);
+		expect(await names([{
+			kind: "match-text",
+			operation: "contains",
+			value: textLiteral("role:child"),
+			pattern: relationship,
+		}, first])).toEqual(childFirst);
+		expect(await names([{
+			kind: "match-text",
+			operation: "starts-with",
+			value: relationship,
+			pattern: textLiteral(""),
+		}, first])).toEqual(await names([first]));
 
 		expect(
 			await store.count({
