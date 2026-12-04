@@ -135,6 +135,12 @@ export interface OperationScopeIterations {
  */
 export interface EnvelopeCaseOperation {
 	readonly operation: CaseOperation;
+	/** Where the exporter puts the operation, including a native block
+	 * shared by several logical operations or created by the own arm. */
+	readonly physicalPlacement?: CaseOperation["placement"];
+	/** Native Open Case indexes read these signed entry values by their
+	 * physical datum IDs. The map is keyed by link array index. */
+	readonly nativeEntryLinkIds?: ReadonlyMap<number, string>;
 	/**
 	 * Inherited producer conditions from
 	 * `caseOperationConditionalGuardUuids`, resolved to their predicate
