@@ -233,6 +233,19 @@ async function contextFor(
 }
 export type AppTestContext = Awaited<ReturnType<typeof contextFor>>;
 
+/** Larger authored lists use App Test’s ordinary disposable snapshot and
+ * its own population budget. The fast path only holds smaller selections. */
+export function appTestFlatSelection(
+	doc: AppTestContext["doc"],
+	module: Uuid,
+	form: Uuid | undefined,
+) {
+	const profile = authoredBoundedFlatSelection(doc, module, form);
+	return profile && profile.selection.maximum === profile.previewMaximum
+		? profile
+		: undefined;
+}
+
 export function readAppTestDeviceCaseDatabase(
 	context: AppTestContext,
 	appId: string,
@@ -240,7 +253,7 @@ export function readAppTestDeviceCaseDatabase(
 	const module = context.doc.moduleOrder[0];
 	if (
 		module &&
-		authoredBoundedFlatSelection(
+		appTestFlatSelection(
 			context.doc,
 			module,
 			context.doc.formOrder[module]?.[0],
