@@ -3592,7 +3592,7 @@ export function readSaveToCaseBlocks(
 		const typed = withTargetTypes(proposal, reachableTypes);
 		proposed.push({
 			read:
-				reachableTypes.length === 1
+				reachableTypes.length === 1 && advancedTarget === undefined
 					? withoutOrderingTypeWrite(xform, typed, guards)
 					: typed,
 		});
