@@ -331,19 +331,6 @@ export function sharedEntryWriteFindings(
 	}));
 }
 
-function positionedChangeHasConditionalContainer(
-	doc: BlueprintDoc,
-	fieldUuid: Uuid,
-): boolean {
-	for (let parent = doc.fieldParent[fieldUuid]; parent !== undefined; ) {
-		const field = doc.fields[parent];
-		if (field === undefined) return false;
-		if ("relevant" in field && field.relevant !== undefined) return true;
-		parent = doc.fieldParent[parent];
-	}
-	return false;
-}
-
 /** HQ's build adds its managed case blocks after authored root data, but
  * inserts some single repeat actions first. Until the two plans share the
  * physical order of those mixed blocks, only independent effects are safe. */
@@ -503,14 +490,7 @@ export function validateCaseOperations(
 										message:
 											"Keep the case change that runs for each selected case in the form's case settings.",
 									}
-								: operation.retype !== undefined &&
-										positionedChangeHasConditionalContainer(doc, uuid)
-									? {
-											reason: "conditional-type-change",
-											message:
-												"Place a change of case type outside sections that can be skipped.",
-										}
-									: undefined;
+								: undefined;
 		const orderDependency =
 			invalid === undefined &&
 			operation !== undefined &&

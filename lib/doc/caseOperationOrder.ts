@@ -177,6 +177,11 @@ type CaseEffectLayoutNode =
 			readonly kind: "repeat";
 			readonly repeat: Uuid;
 			readonly children: readonly CaseEffectLayoutNode[];
+	  }
+	| {
+			readonly kind: "relevant-group";
+			readonly condition: Expression;
+			readonly children: readonly CaseEffectLayoutNode[];
 	  };
 
 /** The case blocks' order in the authored submission template. The root's
@@ -235,7 +240,21 @@ export function caseEffectLayout(
 				const nested = [...walk(uuid), ...generatedAt(uuid)];
 				if (nested.length > 0)
 					nodes.push({ kind: "repeat", repeat: uuid, children: nested });
-			} else nodes.push(...walk(uuid));
+			} else {
+				const nested = walk(uuid);
+				if (nested.length === 0) continue;
+				if (
+					"relevant" in field &&
+					field.relevant &&
+					field.relevant.kind !== "match-all"
+				)
+					nodes.push({
+						kind: "relevant-group",
+						condition: field.relevant,
+						children: nested,
+					});
+				else nodes.push(...nested);
+			}
 		}
 		return nodes;
 	};
@@ -1186,21 +1205,17 @@ export function caseOperationExpressionSnapshotTypes(
 type CaseTypeFlow = ReadonlySet<string> | null;
 type DirectCaseTypes = Map<Uuid | "session", CaseTypeFlow>;
 
-/** Types a named case can have at each physical use. A repeated row has an
- * entry from before the repeat and an entry from every possible prior row.
- * Join those at its boundary, while an operation inside the row sees only
- * branches that reach that point. Null denotes an open type calculation. */
-function typesEnteringRepeatedCaseChanges(
+/** Types a named case can have at each physical use. A repeated row can
+ * start after any number of previous rows. A relevant group joins its
+ * executed and skipped branches only after its last submitted child.
+ * Null denotes an open type calculation. */
+function typesEnteringCaseChanges(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
 	const incoming = new Map<Uuid, CaseTypeFlow>();
-	if (
-		!operations.some(
-			(op) => op.forEach && (op.retype !== undefined || op.retypeExpression),
-		)
-	)
+	if (!operations.some((op) => op.retype !== undefined || op.retypeExpression))
 		return incoming;
 	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
 	if (layout === undefined) return incoming;
@@ -1276,6 +1291,14 @@ function typesEnteringRepeatedCaseChanges(
 				apply(current, node.operation);
 			} else if (node.kind === "generated") {
 				for (const operation of node.operations) apply(current, operation);
+			} else if (node.kind === "relevant-group") {
+				if (node.condition.kind === "match-none") continue;
+				const entered = new Map(current);
+				walk(node.children, entered);
+				for (const [key, before] of current) {
+					const after = entered.get(key);
+					if (after !== undefined) current.set(key, join(before, after));
+				}
 			} else {
 				const rowEntry = new Map(current);
 				let grew: boolean;
@@ -1317,11 +1340,7 @@ export function analyzeCaseOperationTargetOrder(
 	>;
 } {
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
-	const repeatedInputs = typesEnteringRepeatedCaseChanges(
-		doc,
-		formUuid,
-		operations,
-	);
+	const physicalInputs = typesEnteringCaseChanges(doc, formUuid, operations);
 	const state: TargetTypeState[] = [];
 	const typeChangingTargets: TypeChangingTargetState[] = [];
 	const conditions = new Map(
@@ -1391,7 +1410,7 @@ export function analyzeCaseOperationTargetOrder(
 		}
 		const direct =
 			slot === "target" && (target.kind === "op" || target.kind === "session");
-		const traced = direct ? repeatedInputs.get(operationUuid) : undefined;
+		const traced = direct ? physicalInputs.get(operationUuid) : undefined;
 		const actual = traced?.size === 1 ? [...traced][0] : known?.caseType;
 		const directAlternatives = !direct
 			? undefined
@@ -1605,7 +1624,7 @@ export function analyzeCaseOperationTargetOrder(
 				!targetsCaseIdWithoutTypeAssertion(operation) &&
 				!repeatedRetypeTargetsFreshCorrelatedCase(operation, createsByUuid)
 			) {
-				const typesAtEntry = repeatedInputs.get(operation.uuid);
+				const typesAtEntry = physicalInputs.get(operation.uuid);
 				if (typesAtEntry !== undefined && typesAtEntry !== null)
 					directTargetTypes.set(operation.uuid, typesAtEntry);
 				else if (alternatives !== undefined && typesAtEntry === undefined)
