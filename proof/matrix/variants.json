@@ -42132,6 +42132,28 @@
 	{
 		"id": "hq-search/another-case-type-searched",
 		"base": "hq-search",
+		"entry": "case-search/additional-case-types",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/additional_case_types",
+			"value": ["household"]
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/additionalCaseTypes",
+				"value": ["household"]
+			}
+		]
+	},
+	{
+		"id": "hq-search/unlisted-checked-type-alongside-a-visible-type",
+		"base": "hq-search",
 		"entry": "case-search/additional-record-type-without-menu",
 		"standing": "fix-in-hq",
 		"place": {

@@ -4457,6 +4457,12 @@ def _search_and_menus():
             ),
             accepted(
                 "app",
+                search(_search_module(additional_case_types=["household", "visit"])),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
+            accepted(
+                "app",
                 search(_search_module(additional_case_types=["patient"])),
                 "schema:CaseSearch.additional_case_types",
                 f"{config}/additional_case_types",
