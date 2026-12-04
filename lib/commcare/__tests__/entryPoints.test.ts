@@ -243,6 +243,25 @@ describe("entry points", () => {
 			["case_id", undefined],
 		]);
 	});
+	it("finds the HQ claim build limit when a several-case destination takes a scalar parent", () => {
+		const doc = endpointWireFixture("child");
+		const target = { kind: "form" as const, moduleUuid: M, formUuid: F };
+		expect(
+			projectEntryPoint(doc, target).requiredSelections.map(
+				({ cardinality }) => cardinality,
+			),
+		).toEqual(["one", "one"]);
+		expect(doc.modules[M].caseListConfig).toBeDefined();
+		const list = doc.modules[M].caseListConfig;
+		if (!list) throw new Error("The child menu needs a case list.");
+		list.selection = { kind: "multiple", maximum: 3 };
+		const finding =
+			"combines a single case argument with a menu that selects several cases";
+		expect(entryPointProjectionIssue(doc, target)).toContain(finding);
+		expect(
+			entryPointProjectionIssue(doc, { kind: "module", moduleUuid: M }),
+		).toContain(finding);
+	});
 	it("preserves multiple selection cardinality and maximum", () => {
 		const p = projectEntryPoint(fixture(true), {
 			kind: "form",

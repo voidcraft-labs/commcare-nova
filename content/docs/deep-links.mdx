@@ -26,7 +26,9 @@ this does not promise an immediate case list.
 A menu that shows its forms in the menu above takes no deep link of its own;
 link to one of its forms.
 
-Some destinations cannot be opened directly. A case list that starts with
+Some destinations cannot be opened directly. CommCare HQ can build a link
+that takes one parent case and one child case. It cannot build a link that
+takes one parent case into a menu that selects several children. A case list that starts with
 Search still needs its Search workflow, and a registration form shown only
 when Search has no matches cannot be a link destination. Nova explains the
 restriction when you choose a destination.
@@ -64,8 +66,8 @@ Preview uses real Nova case data available to that worker. It checks the
 selected cases, parent relationships, and display conditions before opening
 anything. When a case is unavailable, Nova asks you to choose again.
 
-When Preview runs as Web Apps, opening an entry point claims the cases it names,
-as Web Apps does. When it runs as Android it claims nothing, and you can choose
+When Preview runs as Web Apps, opening an entry point claims any of its chosen
+cases missing from the worker’s device. When it runs as Android it claims nothing, and you can choose
 a case the worker's phone doesn't have to see the form open without its saved
 values. Preview's case choices test your app in Nova; they do not fill the case
 IDs for a shared HQ link.

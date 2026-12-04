@@ -130,6 +130,7 @@ import {
 	expressionContextFor,
 	type PredicateCompileContext,
 	type RestoreScopeQuery,
+	searchRelatedLiveScope,
 } from "../sql";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { coreSortNumber } from "../sql/coreSortNumber";
@@ -1531,6 +1532,45 @@ export class PostgresCaseStore implements CaseStore {
 				request,
 			);
 			return this.readSearchInstanceByIds(tx, args.appId, ids, supporting);
+		}, true);
+	}
+
+	async readEndpointCaseFixture(
+		args: Parameters<CaseStore["readEndpointCaseFixture"]>[0],
+	): Promise<SearchResultInstance> {
+		const projectId = this.requireProjectId();
+		const ids = new Set(args.caseIds);
+		return this.dataTransaction(async (tx) => {
+			const roots = await tx
+				.selectFrom("cases")
+				.select("case_id")
+				.where("app_id", "=", args.appId)
+				.where("project_id", "=", projectId)
+				.where("case_type", "=", args.caseType)
+				.where(sql<boolean>`case_id = ANY(${[...ids]}::text[])`)
+				.orderBy("case_id")
+				.execute();
+			const primary = roots.map(({ case_id }) => case_id);
+			const matched = new Set(primary);
+			const absent = [...ids].find((id) => !matched.has(id));
+			if (absent !== undefined) throw new CaseNotFoundError(absent);
+			const closure = searchRelatedLiveScope(
+				tx,
+				{ appId: args.appId, projectId },
+				primary,
+			);
+			const related = await closure.liveRows
+				.select("live.case_id")
+				.orderBy("live.case_id")
+				.execute();
+			return this.readSearchInstanceByIds(
+				tx,
+				args.appId,
+				primary,
+				related
+					.map(({ case_id }) => case_id)
+					.filter((caseId) => !matched.has(caseId)),
+			);
 		}, true);
 	}
 
@@ -4448,6 +4488,18 @@ export class PostgresCaseStore implements CaseStore {
 					for (const record of selected.records) {
 						if (record.heldOnDevice === false) requested.add(record.caseId);
 					}
+			}
+			const restore = this.buildRestoreScopeFor(
+				args.appId,
+				args.entryPointRestoreScope,
+				trx,
+			);
+			if (restore && requested.size > 0) {
+				const held = await restore.liveRows
+					.select("live.case_id")
+					.where(sql<boolean>`live.case_id = ANY(${[...requested]}::text[])`)
+					.execute();
+				for (const row of held) requested.delete(row.case_id);
 			}
 			const caseIds = [...requested].sort();
 			// The claim row's schema lock, before any row lock. A missing row

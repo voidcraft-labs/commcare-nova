@@ -238,6 +238,19 @@ export function projectEntryPoint(
 			},
 		];
 	});
+	// The HQ claim factory chooses the shape for every argument from the
+	// destination menu. A single case argument has no selected-entities
+	// instance, so a several-case destination makes the native build fail
+	// when that factory tries to read the nonexistent instance.
+	const caseMenu =
+		doc.modules[mod.formsFromMenu?.menuUuid ?? target.moduleUuid];
+	if (
+		caseMenu?.caseListConfig?.selection?.kind === "multiple" &&
+		requiredSelections.some((selection) => selection.cardinality === "one")
+	)
+		throw new Error(
+			"CommCare HQ can’t build this link because it combines a single case argument with a menu that selects several cases.",
+		);
 	for (const child of frame) {
 		if (child.type !== "datum" || !child.datum.query) continue;
 		const query = child.datum.query;

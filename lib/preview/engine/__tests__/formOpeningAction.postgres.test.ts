@@ -7931,11 +7931,12 @@ it.each([
 	},
 );
 
-it.each([false, true])(
-	"launches ordered direct-link case arguments through signed Preview and HQ-style claims (linked: %s)",
-	async (linked) => {
+it.each(["form", "linked", "menu"] as const)(
+	"launches ordered direct-link case arguments through signed Preview and HQ-style claims (%s)",
+	async (route) => {
+		const linked = route === "linked";
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic endpoint selection proof");
-		const app = `signed-supplied-case-arguments-${linked}`;
+		const app = `signed-supplied-case-arguments-${route}`;
 		const generation = testUuid("direct-case-arguments-generation");
 		const endpoint = testUuid("direct-case-arguments");
 		const doc = buildDoc(
@@ -7990,10 +7991,9 @@ it.each([false, true])(
 						},
 					];
 				}
-				candidate.forms[form].entryPoint = {
-					uuid: endpoint,
-					id: "close_visits",
-				};
+				const holder =
+					route === "menu" ? candidate.modules[module] : candidate.forms[form];
+				holder.entryPoint = { uuid: endpoint, id: "close_visits" };
 			},
 		);
 		await h.seedAppWithBlueprint(doc, {
@@ -8083,15 +8083,33 @@ it.each([false, true])(
 			],
 		};
 		const launch = await launchEntryPointAction(launchRequest);
-		if (launch.kind !== "ready" || !launch.launch.formTarget?.recordSelection)
-			throw new Error(JSON.stringify(launch));
+		if (launch.kind !== "ready") throw new Error(JSON.stringify(launch));
+		const recordSelection =
+			launch.launch.menuSelections[moduleUuid]?.recordSelection;
+		if (!recordSelection)
+			throw new Error("The endpoint did not hold the ordered case arguments.");
+		expect(launch.launch.location.kind).toBe(
+			route === "menu" ? "module" : "form",
+		);
 		expect(launch.launch.run).toBe(run);
-		expect(launch.claimCaseIds).toEqual(["visit-3", "visit-1", "visit-2"]);
-		const recordSelection = launch.launch.formTarget.recordSelection;
+		expect(launch.claimCaseIds).toEqual(["visit-3"]);
+		expect(
+			(
+				await pool.query(
+					`SELECT e.ancestor_id FROM case_indices e JOIN cases c USING (case_id)
+				WHERE c.app_id=$1 AND e.depth=1 AND e.identifier='host' AND relationship='extension'`,
+					[app],
+				)
+			).rows,
+		).toEqual([{ ancestor_id: "visit-3" }]);
+		await h.seedProjectMember(member.id, project, "viewer");
 		const retry = await launchEntryPointAction(launchRequest);
 		expect(
-			retry.kind === "ready" && retry.launch.formTarget?.recordSelection,
+			retry.kind === "ready" &&
+				retry.launch.menuSelections[moduleUuid]?.recordSelection,
 		).toEqual(recordSelection);
+		expect(retry.kind === "ready" && retry.claimCaseIds).toEqual([]);
+		await h.seedProjectMember(member.id, project, "editor");
 		const request = {
 			app,
 			form,
@@ -8198,5 +8216,166 @@ it.each([false, true])(
 			{ case_id: "visit-3", status: "closed" },
 			{ case_id: "visit-4", status: "open" },
 		]);
+	},
+);
+
+it.each([false, true])(
+	"signs the inline case fixture before opening the linked form (several: %s)",
+	async (several) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic inline endpoint");
+		const app = `signed-case-fixture-${several}`;
+		const endpoint = testUuid("inline-case-fixture-entry-point");
+		const doc = buildDoc(
+			{
+				appId: app,
+				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+				caseTypes: [
+					{ name: "person", properties: [] },
+					{ name: "household", properties: [] },
+				],
+				modules: [
+					{
+						name: "Visit",
+						caseType: "person",
+						caseSearchConfig: { formsReadSearch: true },
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							...(several && { selection: { kind: "multiple", maximum: 2 } }),
+							searchInputs: [
+								simpleSearchInputDef(
+									testUuid("inline-case-fixture-name"),
+									"name",
+									"Name",
+									"text",
+									"case_name",
+								),
+							],
+						},
+						forms: [
+							{
+								name: "Visit",
+								type: "close",
+								fields: [{ kind: "hidden", id: "done", calculate: "'yes'" }],
+							},
+						],
+					},
+				],
+			},
+			(candidate) => {
+				const [module] = candidate.moduleOrder;
+				const [form] = candidate.formOrder[module];
+				candidate.forms[form].entryPoint = {
+					uuid: endpoint,
+					id: "visit_fixture",
+				};
+			},
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		await h.seedProjectMember(member.id, project, "editor");
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+			VALUES ($1,$2,'outside','person','Snapshot name','open','other-worker',now(),'{}'),
+				($1,$2,'held','person','Other chosen record','open',$3,now(),'{}'),
+				($1,$2,'control','person','Never chosen','open',$3,now(),'{}'),
+				($1,$2,'home','household','Related household','open','other-worker',now(),'{}')`,
+			[app, project, member.id],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+			VALUES ('outside','home','household','parent','child',1)`,
+		);
+		const [moduleUuid] = doc.moduleOrder;
+		const [form] = doc.formOrder[moduleUuid];
+		const device = webAppsDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "view",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || context.baseSeq === undefined)
+			throw new Error("No authenticated Preview context");
+		const expectedSeq = context.baseSeq;
+		const caseIds = several ? ["outside", "held", "outside"] : ["outside"];
+		const launched = await launchEntryPointAction({
+			appId: app,
+			entryPointUuid: endpoint,
+			expectedSeq,
+			device,
+			selections: [{ moduleUuid, caseIds }],
+		});
+		if (
+			launched.kind !== "ready" ||
+			!launched.launch.run ||
+			!launched.launch.formTarget?.recordSelection
+		)
+			throw new Error(JSON.stringify(launched));
+		expect(launched.claimCaseIds).toEqual([]);
+		const { run } = launched.launch;
+		const { recordSelection } = launched.launch.formTarget;
+		const request = {
+			app,
+			form,
+			module: moduleUuid,
+			run,
+			entry: testUuid("inline-snapshot-preview-form"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		expect(
+			await readFormOpeningAction(
+				{
+					...request,
+					recordSelection: {
+						...recordSelection,
+						fixtureDigest: "0".repeat(64),
+					},
+				},
+				device,
+			),
+		).toMatchObject({ kind: "record-unavailable" });
+		expect(
+			(
+				await pool.query(
+					`SELECT case_id FROM cases WHERE app_id=$1 AND case_type='commcare-case-claim'`,
+					[app],
+				)
+			).rows,
+		).toEqual([]);
+		await pool.query(
+			`UPDATE cases SET case_name='After the link was opened' WHERE app_id=$1 AND case_id='outside'`,
+			[app],
+		);
+		const opened = await readFormOpeningAction(
+			{ ...request, recordSelection },
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		expect(opened.projection.primaryCaseIds).toEqual(caseIds);
+		expect(opened.projection.endpointSearchResults?.rows).toMatchObject([
+			...(several ? [{ case_id: "held" }] : []),
+			{ case_id: "outside", case_name: "Snapshot name" },
+			{ case_id: "home", properties: {} },
+		]);
+		expect(
+			opened.projection.endpointSearchResults?.rows.at(-1)?.properties,
+		).not.toHaveProperty("commcare_is_related_case");
+		expect(restoreOpeningCases(opened.projection.cases).rows).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					case_id: "outside",
+					case_name: "After the link was opened",
+				}),
+			]),
+		);
 	},
 );
