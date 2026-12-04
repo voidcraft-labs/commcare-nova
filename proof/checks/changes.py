@@ -154,6 +154,7 @@ CASE_SCALAR_TRIM = "".join(chr(unit) for unit in range(0x21))
 UNSHOWN_MEDIA = "unshown-form-media-removed"
 LEGACY_RELATED_CASE_TEXT = "legacy-related-case-text-rekeyed"
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
+CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
 SEARCH_GROUP_WORDING_DUPLICATE_PATH = "/translations/*/identical_search_group_heading"
 SEARCH_GROUP_WORDING_REPLACED_PATH = "/translations/*/replaced_dormant_search_group_heading"
@@ -582,6 +583,7 @@ class Sites:
     builds: Mapping = field(default_factory=dict)
     media: Mapping = field(default_factory=dict)
     served: Mapping = field(default_factory=dict)
+    calculated_sort_wording: Mapping = field(default_factory=dict)
     search_groups: Mapping = field(default_factory=dict)
     search_group_duplicates: Mapping = field(default_factory=dict)
     search_order_rows: Mapping = field(default_factory=dict)
@@ -608,7 +610,7 @@ class Sites:
         return cls(**{name: {read(key): read(held) for key, held in value.get(name) or ()} for name in SITE_MAPS})
 
 
-SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries")
+SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries")
 NO_SITES = Sites()
 
 
@@ -1621,6 +1623,12 @@ def holders(
                 if difference.check == "source" else search_group_wording.holds(difference, where, siblings, sites)
             )
             score = 1 + len(unescaped(difference.at)) if matches else None
+        elif change.change == CALCULATED_SORT_WORDING:
+            from proof.checks import calculated_sort_wording
+
+            score = 1 + len(unescaped(difference.at)) if calculated_sort_wording.holds(
+                difference, where, siblings, sites,
+            ) else None
         elif change.change == SEARCH_ORDER_SUFFIX:
             owner = _search_order_location(difference, sites)
             score = len(owner) if owner and any(tuple(unescaped(place)) == owner for place in where) else None
@@ -1734,7 +1742,8 @@ def naming(difference, changes, applying, sites=NO_SITES) -> str | None:
         (row, change)
         for change in changes
         for row in change.rows
-        if change.change != LEGACY_SEARCH_GROUP_WORDING or row.check == "source"
+        if change.change != CALCULATED_SORT_WORDING
+        and (change.change != LEGACY_SEARCH_GROUP_WORDING or row.check == "source")
     ]
     holders_of: dict[Row, set[str]] = {}
     for row, change in named_rows:
