@@ -2737,6 +2737,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.calculatedSorts[].blanks": "config",
 	"caseListConfig.calculatedSorts[].comparator": "config",
 	"caseListConfig.calculatedSorts[].label": "display-text",
+	"caseListConfig.calculatedSorts[].inactiveLabel": "display-text",
 	"caseListConfig.calculatedSorts[].savedLabelTexts.source": "display-text",
 	"caseListConfig.calculatedSorts[].savedLabelTexts.texts": "display-text",
 	"caseListConfig.savedNamedTileSortRows[]": "identity",
