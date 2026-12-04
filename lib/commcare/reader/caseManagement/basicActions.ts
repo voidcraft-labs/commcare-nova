@@ -70,7 +70,7 @@ import {
 	VELLUM_NS,
 	XFORMS_NS,
 } from "../../xmlNamespaces";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { type FormSyntax, staticBoolean } from "../../xpath/formSyntax";
 import type { Admitted } from "../accounting";
 import {
 	type Claim,
@@ -1221,21 +1221,36 @@ function nativeClockAnswer(
 			(castsText && isJavaRosaDateText(syntax.value))
 			? "day"
 			: "scalar";
-	if (syntax.kind !== "call") return readAnswer(syntax);
 	const result = (child: FormSyntax) =>
 		nativeClockAnswer(child, readAnswer, castsText);
+	if (syntax.kind === "negative")
+		return result(syntax.value) === "unknown" ? "unknown" : "scalar";
+	if (syntax.kind === "binary") {
+		if (result(syntax.left) === "unknown") return "unknown";
+		const known = staticBoolean(syntax.left);
+		if (
+			(syntax.op === "or" && known === true) ||
+			(syntax.op === "and" && known === false)
+		)
+			return "scalar";
+		return result(syntax.right) === "unknown" ? "unknown" : "scalar";
+	}
+	if (syntax.kind !== "call") return readAnswer(syntax);
 	switch (syntax.name) {
 		case "now":
 		case "today":
 			return syntax.args.length === 0 ? "day" : "unknown";
 		case "date":
-			return syntax.args.length === 1 && !impossibleDateArgument(syntax.args[0])
+			return syntax.args.length === 1 &&
+				!impossibleDateArgument(syntax.args[0]) &&
+				result(syntax.args[0]) !== "unknown"
 				? "day"
 				: "unknown";
 		case "if": {
 			const [test, yes, no] = syntax.args;
-			if (syntax.args.length !== 3 || !yes || !no) return "unknown";
-			const truth = literalTruth(test);
+			if (syntax.args.length !== 3 || result(test) === "unknown")
+				return "unknown";
+			const truth = staticBoolean(test);
 			return truth === undefined
 				? mergeClockAnswers(result(yes), result(no))
 				: result(truth ? yes : no);
@@ -1245,7 +1260,8 @@ function nativeClockAnswer(
 			if (args.length < 3 || args.length % 2 !== 1) return "unknown";
 			let held: ClockAnswer = "day";
 			for (let i = 0; i < args.length - 1; i += 2) {
-				const truth = literalTruth(args[i]);
+				if (result(args[i]) === "unknown") return "unknown";
+				const truth = staticBoolean(args[i]);
 				if (truth === false) continue;
 				held = mergeClockAnswers(held, result(args[i + 1]));
 				if (truth === true || held === "unknown") return held;
@@ -1255,30 +1271,30 @@ function nativeClockAnswer(
 		case "coalesce": {
 			if (syntax.args.length === 0) return "unknown";
 			let held: ClockAnswer = "day";
-			for (let child of syntax.args) {
+			for (const child of syntax.args) {
 				held = mergeClockAnswers(held, result(child));
-				if (held === "unknown") return held;
-				while (child.kind === "group") child = child.value;
-				if (
-					child.kind === "call" &&
-					(child.name === "now" || child.name === "today")
-				)
-					return held;
+				if (held === "unknown" || alwaysNonemptyClockAnswer(child)) return held;
 			}
 			return held;
 		}
 		default:
-			return readAnswer(syntax);
+			return syntax.args.some((arg) => result(arg) === "unknown")
+				? "unknown"
+				: readAnswer(syntax);
 	}
 }
 
-/** The fixed yes/no values that can make a lazy branch unreachable. */
-function literalTruth(syntax: FormSyntax | undefined): boolean | undefined {
-	while (syntax?.kind === "group") syntax = syntax.value;
-	if (syntax?.kind === "call" && syntax.args.length === 0) {
-		if (syntax.name === "true") return true;
-		if (syntax.name === "false") return false;
-	}
+/** Values that end a Core coalesce, even when false or zero. */
+function alwaysNonemptyClockAnswer(syntax: FormSyntax): boolean {
+	while (syntax.kind === "group" || syntax.kind === "negative")
+		syntax = syntax.value;
+	if (syntax.kind === "number") return !Number.isNaN(syntax.value);
+	if (syntax.kind === "string") return syntax.value !== "";
+	return (
+		syntax.kind === "call" &&
+		syntax.args.length === 0 &&
+		["now", "today", "true", "false"].includes(syntax.name)
+	);
 }
 
 /** A literal input that always throws in Core's date conversion. */

@@ -283,6 +283,18 @@ function caseOperationPatchSchemaFor(
 		.strictObject({
 			value: writeSchema.shape.value.optional(),
 			condition: writeSchema.shape.condition.unwrap().nullable().optional(),
+			fromLinkedRecord: writeSchema.shape.fromLinkedRecord
+				.unwrap()
+				.nullable()
+				.optional(),
+			nativeScalar: writeSchema.shape.nativeScalar
+				.unwrap()
+				.nullable()
+				.optional(),
+			untypedAnswer: writeSchema.shape.untypedAnswer
+				.unwrap()
+				.nullable()
+				.optional(),
 			requiresPresentAnswer: writeSchema.shape.requiresPresentAnswer
 				.unwrap()
 				.nullable()

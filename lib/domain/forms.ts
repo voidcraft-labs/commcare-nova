@@ -636,7 +636,7 @@ export type CaseWriteKey = {
 };
 
 /** The key of `write`. */
-export function caseWriteKeyOf(write: CaseOperationWrite): CaseWriteKey {
+export function caseWriteKeyOf(write: CaseWriteKey): CaseWriteKey {
 	return write.via === undefined
 		? { property: write.property }
 		: { property: write.property, via: write.via };
