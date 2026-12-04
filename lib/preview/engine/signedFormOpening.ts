@@ -259,6 +259,18 @@ export async function verifyFormOpening(
 	};
 }
 
+/** A companion reads the signed earlier choices without reopening the full restore. */
+export async function verifyFormOpeningEntry(
+	secret: string,
+	audience: FormOpeningAudience,
+	value: SignedFormOpening,
+) {
+	return readLocation(
+		audience,
+		authenticatedManifest(secret, audience, value).entry,
+	);
+}
+
 async function readLocation<T>(
 	audience: FormOpeningAudience,
 	location: DataLocation<T>,

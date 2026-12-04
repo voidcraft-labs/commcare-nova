@@ -2228,6 +2228,8 @@ function readBlock(
 					literal !== caseType ||
 					creates ||
 					target.kind === "op" ||
+					(target.kind === "expression" &&
+						target.selectionCaseType !== undefined) ||
 					targetsSelectedCase(target) ||
 					rows.length > 1 ||
 					retypeCondition !== undefined

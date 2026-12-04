@@ -3620,6 +3620,17 @@ def inactive_inline_search_is_retained(use, manifest):
     )
 
 
+def inline_preference_without_search_rows(use, manifest):
+    """HQ exposes the saved flag but builds no Search without properties or default properties."""
+    at = _json(use)
+    if at is None:
+        return None
+    settings = at.nearest("CaseSearch")
+    return (isinstance(settings, dict)
+            and settings.get("inline_search") is True
+            and not (settings.get("properties") or settings.get("default_properties")))
+
+
 def root_advanced_inline_search_without_query(use, manifest):
     """The root Advanced entry uses manual load datums but does not emit its inline Query."""
     at = _json(use)
@@ -17032,6 +17043,7 @@ VALUE_CLASSES = {
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
     "case-search/inline-search-true-with-auto-launch-false": inactive_inline_search_is_retained,
+    "case-search/inline-preference-without-search-rows": inline_preference_without_search_rows,
     "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,

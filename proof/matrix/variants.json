@@ -24,6 +24,90 @@
 		}
 	},
 	{
+		"id": "hq-advanced/inline-preference-without-search-rows",
+		"base": "hq-advanced",
+		"entry": "case-search/inline-preference-without-search-rows",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config",
+			"value": {
+				"search_button_label": {
+					"en": "Search All Cases"
+				},
+				"properties": [],
+				"auto_launch": false,
+				"default_search": false,
+				"default_properties": [],
+				"custom_sort_properties": [],
+				"additional_case_types": [],
+				"additional_registry_cases": [],
+				"title_label": {},
+				"description": {},
+				"include_all_related_cases": false,
+				"search_on_clear": false,
+				"inline_search": true,
+				"doc_type": "CaseSearch"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/heldInactiveSearchInline",
+				"value": {
+					"opensSearchFirst": false,
+					"showsDefaultResults": false
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/inline-preference-without-search-rows-with-automatic-start",
+		"base": "hq-advanced",
+		"entry": "case-search/inline-preference-without-search-rows",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config",
+			"value": {
+				"search_button_label": {
+					"en": "Search All Cases"
+				},
+				"properties": [],
+				"auto_launch": true,
+				"default_search": true,
+				"default_properties": [],
+				"custom_sort_properties": [],
+				"additional_case_types": [],
+				"additional_registry_cases": [],
+				"title_label": {},
+				"description": {},
+				"include_all_related_cases": false,
+				"search_on_clear": false,
+				"inline_search": true,
+				"doc_type": "CaseSearch"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/heldInactiveSearchInline",
+				"value": {
+					"opensSearchFirst": true,
+					"showsDefaultResults": true
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/a-connection-uses-a-name-its-parent-replaced",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/automatic-connection-to-a-load-renamed-by-its-parent",
