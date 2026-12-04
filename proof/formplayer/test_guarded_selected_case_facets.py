@@ -17,6 +17,7 @@ from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
 from proof.observe.casedata import document_case_database
 
+CASE_NS = "{http://commcarehq.org/case/transaction/v2}"
 MODEL = "http://www.w3.org/2002/xforms"
 VELLUM = "http://commcarehq.org/xforms/vellum"
 BLOCK = "/data/nova_selected_cases/item/nova_operations/nova_condition_update_selected_cases/nova_update_selected_cases"
@@ -34,14 +35,14 @@ def _shared_update_source(selected_id, destination, facets):
         "//*[local-name()='nova_update_selected_cases' and *[local-name()='case']]",
     )
     holder.set(f"{{{VELLUM}}}case_type", "sample")
-    update = holder.find(f"{CASE}case/{CASE}update")
+    update = holder.find(f"{CASE}/{CASE_NS}update")
     [model] = root.xpath("//*[local-name()='model']")
     [answer] = model.xpath("./*[local-name()='bind' and @nodeset=$value]", value=VALUE)
     answer.set("calculate", "'Recalled'")
     [control] = root.xpath("//*[local-name()='input' and @ref=$value]", value=VALUE)
     control.getparent().remove(control)
     for property_id, calculation in facets:
-        etree.SubElement(update, f"{CASE}{property_id}")
+        etree.SubElement(update, f"{CASE_NS}{property_id}")
         guard = f"current()/../../../../../../@id = '{selected_id}'"
         etree.SubElement(model, f"{{{MODEL}}}bind", {
             "nodeset": f"{BLOCK}/case/update/{property_id}",
@@ -57,7 +58,6 @@ def _build_app(unit, driver, source):
     _pages.rename_app(author, app_id, "Batches")
     _pages.turn_web_apps_on(author, app_id)
     _pages.new_case_module(author, app_id, name="Batches", case_type="sample")
-    _pages.delete_form(author, app_id, 0, 0)
     ops.upload_form_source(author, app_id, 0, 0, lambda _name: source, "shared update with guarded effects")
     ops.set_json(author, app_id, "/modules/0/forms/0/requires", "case")
     ops.set_json(author, app_id, "/modules/0/forms/0/name", {"en": "Batch update"})
@@ -127,13 +127,13 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
                 [submission] = served.hq.submissions[seen:]
                 submitted = etree.fromstring(submission.instance)
                 instance_id = submitted.findtext(f".//{INSTANCE_ID}")
-                updates = {block.get("case_id"): block.find(f"{CASE}update")
+                updates = {block.get("case_id"): block.find(f"{CASE_NS}update")
                            for block in submitted.iter(CASE)}
                 assert set(updates) == set(selected), updates
-                assert all(update.findtext(f"{CASE}village") == "Recalled" for update in updates.values())
+                assert all(update.findtext(f"{CASE_NS}village") == "Recalled" for update in updates.values())
                 for property_id, _ in facets:
-                    assert updates[chosen[0]].findtext(f"{CASE}{property_id}") is not None
-                    assert updates[chosen[1]].find(f"{CASE}{property_id}") is None
+                    assert updates[chosen[0]].findtext(f"{CASE_NS}{property_id}") is not None
+                    assert updates[chosen[1]].find(f"{CASE_NS}{property_id}") is None
                 results = {}
                 for case_id in offered:
                     after = CommCareCase.objects.get_case(case_id, served.domain)
