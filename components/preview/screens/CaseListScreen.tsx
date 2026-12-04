@@ -3161,10 +3161,16 @@ export function CaseListScreen({
 			registerLabel === undefined
 		)
 			return undefined;
-		const { formUuid, formModuleUuid, icon } = registerAction;
+		const { formUuid, formModuleUuid } = registerAction;
+		const slot = menuSource.modules[moduleUuid]?.caseListRegistrationForm;
+		const media =
+			platformRules.caseListActionMedia === "shown" && slot?.kind === "always"
+				? slot
+				: undefined;
 		return {
 			label: registerLabel,
-			icon,
+			icon: media?.icon,
+			iconAddress: menuSource.iconAddressAt(media),
 			onClick: () => {
 				setOpenCase(null);
 				const selections = caseListActionChoices(
@@ -3189,7 +3195,8 @@ export function CaseListScreen({
 		moduleUuid,
 		registerAction,
 		registerLabel,
-		menuSource.doc,
+		menuSource,
+		platformRules.caseListActionMedia,
 		menuCaseSelections,
 		showListForm,
 		setPreviewCaseTarget,
@@ -4992,11 +4999,7 @@ export function CaseListScreen({
 					>
 						<PreviewNavigationIcon
 							assetId={alwaysRegisterAction.icon}
-							address={menuSource.iconAddressAt(
-								mod?.caseListRegistrationForm?.kind === "always"
-									? mod.caseListRegistrationForm
-									: undefined,
-							)}
+							address={alwaysRegisterAction.iconAddress}
 							className="size-6 shrink-0 rounded-md object-cover"
 							fallback={<Icon icon={tablerPlus} width="16" height="16" />}
 						/>
