@@ -94,7 +94,7 @@ function elements(node: Node): Node[] {
 
 /** The source with the block `photo` moved under the element at `to`, every
  *  bind and setvalue that names it moved with it. */
-function moved(to: readonly string[]) {
+function moved(to: readonly string[], carryGuard: boolean) {
 	return (xml: string) => {
 		const document = parseXml(xml) as unknown as Node;
 		const all = elements(document);
@@ -110,6 +110,12 @@ function moved(to: readonly string[]) {
 		const into = `/data/${[...to, "photo"].join("/")}`;
 		removeElement(block as unknown as Element);
 		appendChild(target as unknown as Element, block as unknown as Element);
+		const guardName = "nova_guard_photo_text";
+		if (carryGuard) {
+			const guard = all.find((one) => one.name === guardName) as Node;
+			removeElement(guard as unknown as Element);
+			appendChild(target as unknown as Element, guard as unknown as Element);
+		}
 		for (const one of all) {
 			for (const key of ["nodeset", "ref"]) {
 				const path = one.attribs?.[key];
@@ -120,6 +126,11 @@ function moved(to: readonly string[]) {
 				)
 					(one.attribs as Record<string, string>)[key] =
 						into + path.slice(from.length);
+				const guardFrom = `/data/nova_operations/${guardName}`;
+				if (carryGuard && path?.startsWith(guardFrom))
+					(one.attribs as Record<string, string>)[key] =
+						`/data/${[...to, guardName].join("/")}` +
+						path.slice(guardFrom.length);
 			}
 		}
 		return serializeXml(document as never);
@@ -133,13 +144,25 @@ describe("moving an authored block without updating HQ's save metadata", () => {
 	] as const)
 		it(`flags a stale save path for a create ${where}`, async () => {
 			const reading = readHqApp(
-				await inputFor(exportedBody(app(), { xml: moved(to) })),
+				await inputFor(exportedBody(app(), { xml: moved(to, true) })),
 			);
 			if (reading.kind !== "account")
 				throw new Error("The save path is stale.");
 			expect(reading.defects).toEqual([]);
 			expect(reading.findings.map((one) => one.code)).toEqual([STALE_SAVE]);
 		});
+});
+
+it("flags a guard whose block moved without it", async () => {
+	const reading = readHqApp(
+		await inputFor(exportedBody(app(), { xml: moved(["details"], false) })),
+	);
+	if (reading.kind !== "account")
+		throw new Error("The detached guard lost its target.");
+	expect(reading.defects).toEqual([]);
+	expect(reading.findings.map((one) => one.code)).toEqual([
+		"questions/savetocase-block-outside-nova-s-own-block-shape",
+	]);
 });
 
 /** The emitted source of the one form, and a reading of it edited by `edit`. */
