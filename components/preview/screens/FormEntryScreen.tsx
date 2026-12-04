@@ -263,7 +263,8 @@ function ConfiguredFormEntry({
 	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
 	const recordSelection =
 		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
-	const selectingMenu = firstMenuSupplier ?? screen.moduleUuid;
+	const selectingMenu =
+		recordSelection?.sourceModule ?? firstMenuSupplier ?? screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};
 		const seen = new Set([selectingMenu]);

@@ -36,6 +36,10 @@ import {
 	entrySelectionSettings,
 	formContentUuid,
 } from "@/lib/domain/formEntryCases";
+import {
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "@/lib/domain/listedForms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { getLookupDefinitions } from "@/lib/lookup/service";
@@ -222,7 +226,7 @@ async function readOpening(
 			return reopen;
 		const doc = hydratePersistedBlueprint(context.blueprint);
 		if (
-			moduleUuidOfForm(doc, args.form) !== args.module ||
+			!routeContainsForm(doc, args.module, args.form) ||
 			canonicalJsonDigest(toPersistableDoc(doc)) !== args.blueprintDigest
 		)
 			return reopen;
@@ -258,12 +262,14 @@ async function readOpening(
 			| readonly { caseId: string; caseType: string }[]
 			| undefined;
 		let sealedParents: ParentCaseSelection | null = null;
-		const destination = doc.modules[args.module];
+		const linkedCaseTypes = new Map<string, string>();
+		const destination = menuWithInheritedCaseSettings(doc, args.module);
 		const selectionSource =
 			args.recordSelection?.sourceModule ??
 			args.firstMenuSupplier ??
 			args.module;
 		if (args.recordSelection) {
+			if (!destination) return reopen;
 			const linked = args.recordSelection.linkedFrom;
 			const linkedForm = linked && doc.forms[linked.form];
 			const linkedModule = linked && moduleUuidOfForm(doc, linked.form);
@@ -291,7 +297,7 @@ async function readOpening(
 						target.formUuid === args.form
 					);
 				});
-			const source = doc.modules[selectionSource];
+			const source = menuWithInheritedCaseSettings(doc, selectionSource);
 			const selection = source?.caseListConfig?.selection;
 			const shared =
 				args.firstMenuSupplier === selectionSource &&
@@ -326,6 +332,12 @@ async function readOpening(
 				return reopen;
 			const db = await getCaseStoreDatabase();
 			const { id, revision } = args.recordSelection;
+			const linkedCarryScope =
+				linked &&
+				openingCarryScope({
+					...audience,
+					journalGeneration: receiptRange?.generation,
+				});
 			const sealed = await db.transaction().execute((tx) =>
 				readSealedPreviewSelection(
 					tx,
@@ -342,15 +354,31 @@ async function readOpening(
 					id,
 					revision,
 					Math.min(selection.maximum, caseSelectionMaximum(destination)),
-					linked && {
-						...linked,
-						openingCarryScope: openingCarryScope(audience),
-					},
+					linked && linkedCarryScope !== undefined
+						? { ...linked, openingCarryScope: linkedCarryScope }
+						: undefined,
 				),
 			);
 			sealedRecords = sealed?.records;
 			sealedParents = sealed?.parents ?? null;
 			if (!sealedRecords?.length) return unavailable;
+			if (linked && linkedCarryScope !== undefined) {
+				// The selected identities stay in their original order. Only the
+				// form that passed them can establish a new type for this entry.
+				const patch = await context.store.readSubmittedCaseDatabasePatch({
+					appId: args.app,
+					entryKey: linked.entry,
+					openingCarryScope: linkedCarryScope,
+				});
+				if (!patch) return unavailable;
+				if (patch.unchangedCaseIds !== "all") {
+					const unchanged = new Set(patch.unchangedCaseIds);
+					for (const row of patch.rows) {
+						if (!unchanged.has(row.case_id))
+							linkedCaseTypes.set(row.case_id, row.case_type);
+					}
+				}
+			}
 		}
 
 		if (
@@ -658,9 +686,11 @@ async function readOpening(
 			boundAfterSubmit = false,
 		) {
 			if (ids.length === 0) return true;
-			const listed = explicit
-				? workerListDocument(doc, module, "form-selection")
-				: doc;
+			const listed = workerListDocument(
+				doc,
+				module,
+				explicit ? "form-selection" : undefined,
+			);
 			const list = listed.modules[module];
 			if (
 				!list?.caseType ||
@@ -811,11 +841,18 @@ async function readOpening(
 				return reopen;
 			if (
 				sealedRecords
-					? sealedRecords.some(
-							({ caseId, caseType }) =>
-								rows.get(caseId)?.case_type !== caseType ||
-								!menuOffersRecordType(doc.modules[selectingMenu], caseType),
-						)
+					? sealedRecords.some(({ caseId, caseType }) => {
+							const actual = restoredTypeOf(caseId);
+							const expected = linkedCaseTypes.get(caseId) ?? caseType;
+							const menu = args.recordSelection?.linkedFrom
+								? destination
+								: menuWithInheritedCaseSettings(doc, selectingMenu);
+							return (
+								menu === undefined ||
+								actual !== expected ||
+								!menuOffersRecordType(menu, expected)
+							);
+						})
 					: !(await available(
 							selectingMenu,
 							bound,

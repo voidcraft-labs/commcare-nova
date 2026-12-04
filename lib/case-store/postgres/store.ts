@@ -2276,7 +2276,7 @@ export class PostgresCaseStore implements CaseStore {
 			.selectAll("c")
 			.where("c.app_id", "=", args.appId)
 			.where("c.project_id", "=", args.projectId)
-			.where("c.case_id", "in", caseIds);
+			.where(sql<boolean>`c.case_id = ANY(${caseIds}::text[])`);
 
 		const storedRows = args.boundedFlatClose
 			? await this.readWithinFlatCloseTransferBudget(
@@ -2309,7 +2309,7 @@ export class PostgresCaseStore implements CaseStore {
 							"ci.target_case_type",
 						])
 						.where("ci.depth", "=", 1)
-						.where("ci.case_id", "in", tenantCaseIds)
+						.where(sql<boolean>`ci.case_id = ANY(${tenantCaseIds}::text[])`)
 						.where((eb) =>
 							eb.exists(
 								eb
@@ -4098,7 +4098,8 @@ export class PostgresCaseStore implements CaseStore {
 		const workerId = this.requireOwnerId();
 		if (
 			args.workerProfileSync &&
-			(existing.case_type !== USERCASE_CASE_TYPE || existing.properties.hq_user_id !== workerId)
+			(existing.case_type !== USERCASE_CASE_TYPE ||
+				existing.properties.hq_user_id !== workerId)
 		)
 			throw new CaseNotFoundError(args.caseId);
 		let parentTargetType: string | undefined;

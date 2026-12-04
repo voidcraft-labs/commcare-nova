@@ -142,7 +142,7 @@ export async function snapshotPreviewSelection(
 	population: RawBuilder<unknown>,
 ): Promise<PreviewSelectionStatus | undefined> {
 	const row = await lockDraft(tx, audience, draft);
-	if (!row?.selected_count) return;
+	if (!row?.selected_count || row.selected_count > row.maximum) return;
 	const result = await sql<SelectionHeader>`
 		WITH eligible AS MATERIALIZED (
 			SELECT i.selected_ordinal, e.case_id, e.case_type, e.case_name, e.held_on_device
@@ -220,7 +220,6 @@ export async function editPreviewSelection(
 			const changes = choices.rows
 				.filter((item) => item.selected_ordinal === null)
 				.map((item) => item.case_id);
-			if (count + changes.length > row.maximum) return;
 			await sql`UPDATE public.preview_case_selection_items i
 				SET selected_ordinal = ${next.toString()}::bigint + choice.n - 1
 				FROM unnest(${changes}::text[]) WITH ORDINALITY AS choice(case_id, n)
@@ -239,7 +238,6 @@ export async function editPreviewSelection(
 			const before = choice.rows[0];
 			if (!before) return;
 			if (before.checked === edit.checked) return status(row);
-			if (edit.checked && count === row.maximum) return;
 			await sql`UPDATE public.preview_case_selection_items SET selected_ordinal = ${edit.checked ? next.toString() : null}
 				WHERE selection_id = ${id} AND case_id = ${edit.caseId}`.execute(tx);
 			count += edit.checked ? 1 : -1;

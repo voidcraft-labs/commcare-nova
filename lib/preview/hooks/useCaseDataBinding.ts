@@ -95,7 +95,7 @@ import type { AndroidLookupOpening } from "../engine/formOpeningSnapshot";
 const subscribeToNoJournal = () => () => undefined;
 const noJournal = () => undefined;
 
-function useDeviceJournal() {
+export function useDeviceJournal() {
 	const session = useOptionalBuilderSessionApi();
 	return useSyncExternalStore(
 		session?.subscribe ?? subscribeToNoJournal,
