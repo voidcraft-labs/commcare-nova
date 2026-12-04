@@ -49,7 +49,9 @@ export function useImageReference(
 		return (assetId: (typeof assetIds)[number]) => byId.get(assetId);
 	}, [key]);
 	const physicalKey = exactPaths
-		? JSON.stringify(requested.map((id) => [id, rows[id]]))
+		? JSON.stringify(
+				requested.map((id) => [id, rows[id] === undefined, rows[id]]),
+			)
 		: "";
 	// biome-ignore lint/correctness/useExhaustiveDependencies: physicalKey covers the requested rows
 	const physical = useMemo(
