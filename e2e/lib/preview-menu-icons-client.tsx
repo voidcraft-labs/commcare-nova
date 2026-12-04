@@ -1,6 +1,7 @@
 import { Activity, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
+import { PreviewMenuChoices } from "@/components/preview/screens/MenuLayout";
 import {
 	PreviewNavigationIcon,
 	PreviewNetworkIconScope,
@@ -43,6 +44,7 @@ function Menu() {
 	const [showEarlierVisit, setShowEarlierVisit] = useState(true);
 	const [loadWithScreen, setLoadWithScreen] = useState(false);
 	const [http, setHttp] = useState(false);
+	const [grid, setGrid] = useState(false);
 	const activeCarrier = http
 		? {
 				...carrier,
@@ -94,6 +96,9 @@ function Menu() {
 				<button type="button" onClick={() => setHttp(true)}>
 					Use an HTTP icon
 				</button>
+				<button type="button" onClick={() => setGrid(true)}>
+					Use grid layout
+				</button>
 			</nav>
 			<Activity mode={screen === "home" ? "visible" : "hidden"}>
 				<PreviewNetworkIconScope
@@ -107,18 +112,33 @@ function Menu() {
 							Start visit
 						</button>
 						<div style={{ height: 700 }} aria-hidden="true" />
-						{showEarlierVisit && (
-							<button type="button">
-								<PreviewNavigationIcon
-									assetId={media.projected(activeCarrier).icon}
-									address={media.iconAddressAt(activeCarrier)}
-									className="inline-block size-7"
-									fallback={<span data-menu-fallback />}
-									loadWithScreen={loadWithScreen}
-								/>
-								Check an earlier visit
-							</button>
-						)}
+						<PreviewMenuChoices
+							doc={
+								grid
+									? {
+											...doc,
+											appSettings: {
+												...doc.appSettings,
+												firstMenuLayout: "grid",
+											},
+										}
+									: doc
+							}
+							screen={{ kind: "first-menu" }}
+						>
+							{showEarlierVisit && (
+								<button type="button">
+									<PreviewNavigationIcon
+										assetId={media.projected(activeCarrier).icon}
+										address={media.iconAddressAt(activeCarrier)}
+										className="inline-block size-7"
+										fallback={<span data-menu-fallback />}
+										loadWithScreen={loadWithScreen}
+									/>
+									Check an earlier visit
+								</button>
+							)}
+						</PreviewMenuChoices>
 					</section>
 				</PreviewNetworkIconScope>
 			</Activity>

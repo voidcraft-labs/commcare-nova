@@ -12,6 +12,7 @@ import { PREVIEW_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import { readCases } from "../engine/caseDataBindingHelpers";
+import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
 import {
 	retainSearchCalculation,
@@ -239,9 +240,21 @@ export async function appTestRecords(
 	});
 	const regular = alwaysOfferedRegistrationOf(context.doc, screen.moduleUuid);
 	const offerVisible =
-		regular?.showWhen?.kind === "empty-search"
+		!(state.platform === "android" && searched) &&
+		(regular?.showWhen?.kind === "empty-search"
 			? emptySearch
-			: search.formActionRelevant;
+			: search.formActionRelevant);
+	// Android prepares this options-menu icon on the browse screen itself,
+	// before a worker needs to choose Register or an existing record.
+	if (
+		state.platform === "android" &&
+		offerVisible &&
+		regular !== undefined &&
+		previewNavigationMedia(context.doc, context.language).iconAddressAt(regular)
+	)
+		throw new AppTestActionError(
+			"CommCare for Android cannot open this record list because its Register icon uses a web address.",
+		);
 	return {
 		state: next,
 		search,

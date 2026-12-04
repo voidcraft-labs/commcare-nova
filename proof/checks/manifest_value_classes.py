@@ -3485,10 +3485,17 @@ def _basic_form_has_parent_case(form):
 
 custom_index_name = _subcase_reader(
     lambda form, subcase: _basic_form_has_parent_case(form)
-    and _named_basic_index(subcase) and _portable_basic_index(subcase)
+    and _named_basic_index(subcase) and _portable_basic_index(subcase) and subcase["reference_id"].isascii()
 )
 custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
 subcase's portable saved index name other than ``parent``."""
+
+
+unicode_basic_index_name = _subcase_reader(
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and _portable_basic_index(subcase)
+    and not subcase["reference_id"].isascii()
+)
 
 
 invalid_basic_index_name = _subcase_reader(
@@ -6690,7 +6697,25 @@ def address_receive_outside_selector(use, manifest):
     value = prompt.get("receiver_expression")
     return (isinstance(value, str) and bool(value)
             and ADDRESS_RECEIVE_SELECTOR.fullmatch(value) is None
-            and not ADDRESS_TOPIC.fullmatch(value))
+            and not ADDRESS_TOPIC.fullmatch(value)
+            and not address_receiver_combined_events(use, manifest))
+
+
+def address_receiver_combined_events(use, manifest):
+    at, config = _search(use)
+    if config is None:
+        return None
+    prompt = at.nearest("CaseSearchProperty")
+    if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) is None:
+        return False
+    saved = prompt.get("receiver_expression")
+    if not isinstance(saved, str) or any(char in saved for char in '"\\\r\n\f'):
+        return False
+    topic, sep, remaining = saved.partition("-")
+    if not sep or not re.search(r"[.\t ]", topic) or not topic.strip():
+        return False
+    parts = remaining.split("-", 1)[0].split("||")
+    return not ADDRESS_OBJECT_MEMBERS.intersection(parts)
 
 
 def address_receiver_retains_suffix(use, manifest):
@@ -13348,7 +13373,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -16879,6 +16904,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
+    "forms-and-case-writes/subcases-reference-id-unicode-writer": unicode_basic_index_name,
     "forms-and-case-writes/subcases-reference-id-not-xml-name": nonxml_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
@@ -17244,6 +17270,7 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
+    "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,

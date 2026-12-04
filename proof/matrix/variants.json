@@ -10937,7 +10937,9 @@
 			{
 				"key": ["module", { "$menu": 0 }],
 				"pointer": "/caseListConfig/columns/5/mapping/1/imageOverrides/caseRows/en",
-				"value": { "$projectFile": "jr://file/commcare/image/status-override.png" }
+				"value": {
+					"$projectFile": "jr://file/commcare/image/status-override.png"
+				}
 			},
 			{
 				"key": ["module", { "$menu": 0 }],
@@ -19107,6 +19109,40 @@
 				"key": ["form", { "$xmlns": [0, 0] }],
 				"pointer": "/caseOperations/1/links/0/identifier",
 				"value": "household"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/child-case-index-with-a-period",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-any-other-value",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": "parent.probe"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/links/0/identifier",
+				"value": "parent.probe"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/child-case-index-with-an-android-unicode-name",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-unicode-writer",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": "probeé"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/links/0/identifier",
+				"value": "probeé"
 			}
 		]
 	},
@@ -34102,6 +34138,24 @@
 		]
 	},
 	{
+		"id": "hq-new-app/save-to-case-keep-native-rename",
+		"base": "hq-new-app",
+		"entry": "questions/a-saved-rename-keeps-its-native-text",
+		"change": { "op": "named", "name": "save_to_case_keep_native_rename" },
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/rename/parts/0/term/value",
+				"value": "  "
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/placement/rawRename",
+				"value": true
+			}
+		]
+	},
+	{
 		"id": "hq-new-app/short-odk-url",
 		"base": "hq-new-app",
 		"entry": "application-and-settings/short-odk-url-short-odk-media-url",
@@ -40965,7 +41019,7 @@
 	{
 		"id": "hq-questions/save-to-case-type-expression",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"entry": "questions/savetocase-calculated-create-type",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_type_expression"
@@ -51306,6 +51360,29 @@
 				],
 				"pointer": "/caseListConfig/searchInputs/6/type",
 				"value": "select"
+			}
+		]
+	},
+	{
+		"id": "hq-search/two-address-fields-fill-one-answer",
+		"base": "hq-search",
+		"entry": "case-search/address-receiver-combined-event-subscriptions",
+		"change": { "op": "named", "name": "address_picker_with_two_topics" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/3/addressReceiver/kind",
+				"value": "address-events"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/3/addressReceiver/subscriptions/0/event/namespace",
+				"value": ".area"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/3/addressReceiver/subscriptions/1/event/kind",
+				"value": "picker"
 			}
 		]
 	},

@@ -5062,6 +5062,31 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/subcases-reference-id-unicode-writer",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic child connection uses a non-ASCII name Android can read",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "basic-subcase-index-unicode-writer",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android reads and submits the exact name. Formplayer saves the primary instance as ASCII and cannot open the form.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE (it cannot open a form that writes this connection name) / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "it cannot open a form that writes this connection name"
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The exact link identifier in the Basic Case Management action and the built case index element",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/subcases-reference-id-not-xml-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
