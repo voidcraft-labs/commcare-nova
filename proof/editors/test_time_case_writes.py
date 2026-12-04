@@ -365,3 +365,106 @@ def test_one_hidden_writer_keeps_each_of_its_native_case_value_shapes(hq, core_r
         )
         observe("published")
         review()
+
+
+def test_a_linked_calendar_day_and_direct_text_share_the_property(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from proof.editors.test_first_advanced_parent_write import (
+        HOUSEHOLD, MEMBER, OTHER, republish_linked_form,
+    )
+    from proof.matrix.bases.hq_case_management import BASE, _source
+
+    day = "2025-04-05"
+    instant = f"{day}T23:24:47.125Z"
+    member_question = "/data/status_note"
+    household_question = "/data/visit_note"
+    rows = [
+        _case(HOUSEHOLD, _create("household", "Selected household")),
+        _case(MEMBER, _create("member", "Selected member") +
+              f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
+        _case(OTHER, _create("household", "Unrelated household")),
+    ]
+    with hq_check(BASE.configuration) as (unit, record):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        ops.upload_form_source(
+            author, app_id, 1, 0, _source(("status_note", "Visited at", "dateTime")), "linked-day-question",
+        )
+        _pages.save_case_actions(author, app_id, 1, 0, updates={f"parent/{PROPERTY}": member_question})
+        _pages.save_case_actions(author, app_id, 0, 1, updates={PROPERTY: household_question})
+        for menu, form in ((1, 0), (0, 1)):
+            ops.builder_save(author, app_id, menu, form)
+            form_id = operations.held_app(unit, app_id).get_module(menu).get_form(form).unique_id
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, form_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for block in rows:
+            restore.append(etree.fromstring(block.encode()))
+
+        def observe(stage):
+            app = operations.held_app(unit, app_id)
+            witness = [
+                (app.get_module(1).get_form(0).xmlns, instant, day),
+                (app.get_module(0).get_form(1).xmlns, "007", "007"),
+            ]
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            table = load_answer_table()
+            table["novaKinds"]["linked-day-answer"] = [instant]
+            table["novaKinds"]["direct-note-answer"] = ["007"]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as opened:
+                assert opened["admitted"], opened["problems"]
+                trace = core_runner.session(
+                    opened["app"], restore=etree.tostring(restore), answer_table=table,
+                    question_kinds={member_question: "linked-day-answer", household_question: "direct-note-answer"},
+                    clock=instant,
+                )
+            observed = []
+            initial = operations.process_case_blocks(unit, _submission(*rows))
+            assert initial.refusal is None, initial.refusal
+            cases = {case_id: entry.case for case_id, entry in initial.touched.items()}
+            for namespace, entered, expected in witness:
+                selected = [
+                    run for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == namespace
+                ]
+                assert selected, namespace
+                for walk in selected:
+                    assert walk["end"] == "submitted", form_step(walk).get("processing", walk)
+                path = f"{CASE}update/{CASE}{PROPERTY}"
+                updates = []
+                for walk in selected:
+                    instance, _ = unmarked_submission(walk)
+                    root = etree.fromstring(instance)
+                    values = {
+                        block.get("case_id"): block.findtext(path)
+                        for block in root.findall(f".//{CASE}case")
+                        if block.find(path) is not None
+                    }
+                    if HOUSEHOLD in values:
+                        assert values == {HOUSEHOLD: expected}, values
+                        updates.append(instance)
+                    else:
+                        # The Core walk can open the ordinary form for the
+                        # unrelated household. The linked form has one route.
+                        assert entered == "007" and values == {OTHER: expected}, values
+                assert updates, (entered, selected)
+                instance = updates[0]
+                stored = operations.process_case_blocks(unit, instance, cases=cases.values())
+                assert stored.refusal is None, stored.refusal
+                assert stored.touched[HOUSEHOLD].case.case_json[PROPERTY] == expected
+                assert OTHER not in stored.touched
+                assert PROPERTY not in cases[MEMBER].case_json and PROPERTY not in cases[OTHER].case_json
+                cases.update({key: value.case for key, value in stored.touched.items()})
+                observed.append({"input": entered, "saved": expected, "case": HOUSEHOLD})
+            write_evidence(f"mixed-linked-writers-{stage}", observed)
+
+        observe("hq-source")
+        review = republish_linked_form(
+            author, BASE, app_id, 1, 0, member_question, "mixed-linked-writers",
+            capture_source=lambda source: write_evidence("mixed-linked-writers-reader-source", source),
+        )
+        observe("same-app-reopened")
+        review()
