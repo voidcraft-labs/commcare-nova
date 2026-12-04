@@ -78,6 +78,7 @@ import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	declaresWebApps,
+	effectiveCaseSearchConfig,
 	effectivePostSubmit,
 	makeTranslationUnitId,
 	moduleHasCaseListMenuItem,
@@ -892,6 +893,12 @@ export function* expandDocSteps(
 		// any module).
 		if (hasCases) {
 			shell.search_config = projection.searchConfig;
+		}
+		const savedInline = mod.heldInactiveSearchInline;
+		if (savedInline && (!hasCases || !effectiveCaseSearchConfig(mod))) {
+			shell.search_config.inline_search = true;
+			shell.search_config.auto_launch = savedInline.opensSearchFirst;
+			shell.search_config.default_search = savedInline.showsDefaultResults;
 		}
 		if (mod.searchResultsName !== undefined)
 			shell.search_config.instance_name = mod.searchResultsName;

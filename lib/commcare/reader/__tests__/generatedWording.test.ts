@@ -29,6 +29,7 @@ import { generatedWordingKeys } from "@/lib/commcare/generatedWording";
 import { readLocaleFileAsCore } from "@/lib/commcare/localeFile";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	workerLocalizedValues,
 	workerOutputOverrides,
@@ -43,6 +44,7 @@ import {
 	snapshotTranslationUnits,
 } from "@/lib/domain";
 import {
+	calculatedSortWordingId,
 	detailTabWordingId,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
@@ -63,6 +65,7 @@ import {
 	projectWorkerModule,
 	workerDetailTabTitle,
 } from "@/lib/preview/workerModule";
+import { independentCaseOrder } from "@/proof/targeted/documents/sortKeys";
 import { patients, uuid } from "../caseList/__tests__/fixtures";
 import { readHqApp } from "../index";
 import { exportedBody, inputFor } from "./novaExport";
@@ -1170,6 +1173,51 @@ it("does not register a form badge for the synthetic empty-Search registration c
 	]);
 	const keys = generatedWordingKeys(doc, plan);
 	expect(keys.has("forms.m2f0.badge")).toBe(false);
+});
+
+it("keeps a calculated order's generated list wording separate from the saved sort row", async () => {
+	const original = hydratePersistedBlueprint(independentCaseOrder().doc);
+	const body = exportedBody(original);
+	const table = localAppStringTable(original, []);
+	const key = Object.keys(table.languages.en).find(
+		(key) =>
+			key.includes("case_short") &&
+			table.languages.en[key] === "Appointment number",
+	);
+	if (!key)
+		throw new Error("The order calculation needs its native sort name.");
+	const translation = "Visit priority";
+	const prior = body.translations as Record<string, Record<string, string>>;
+	prior.en[key] = translation;
+	const read = async (source: ReturnType<typeof exportedBody>) => {
+		const result = readHqApp(
+			await inputFor(source, {
+				appStrings: (doc) => localAppStringTable(doc, []),
+			}),
+			{ claims: "full" },
+		);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect([...result.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				entry: "application-and-settings/translations-generated-wording",
+				at: `/translations/en/${key}`,
+			}),
+		);
+		return result.draft.doc;
+	};
+	const imported = await read(body);
+	for (const doc of [imported, await read(exportedBody(imported))]) {
+		const sort =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.calculatedSorts?.[0];
+		if (!sort) throw new Error("The source needs its order calculation.");
+		expect(sort.label).toBe("Appointment number");
+		expect(
+			workerWording(doc, "eng", calculatedSortWordingId(sort.uuid, false)),
+		).toBe(translation);
+		expect(expandDoc(doc).translations?.en?.[key]).toBe(translation);
+		expect(localAppStringTable(doc, []).languages.en[key]).toBe(translation);
+	}
 });
 
 it("owns a lookup heading on its list route, including the short Search detail's copy", async () => {

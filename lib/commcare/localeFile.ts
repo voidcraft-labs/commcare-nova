@@ -130,6 +130,9 @@ export function outputLocaleRole(unit: TranslationUnit): TranslationUnitRole {
 			return "search-input-label";
 		case "lookupResultHeading":
 			return "case-list-lookup-result-heading";
+		case "caseSortName":
+		case "searchSortName":
+			return "case-list-sort-label";
 		case "caseDetailTabTitle":
 		case "searchDetailTabTitle":
 			return "case-detail-tab-title";

@@ -68,6 +68,11 @@ export function addressesWorkerRecord(
 	)
 		return false;
 	const ref = target.expr.term.datum;
+	if (ref.kind === "worker-record")
+		return (
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.directSelectionId === true
+		);
 	return (
 		ref.kind === "form-selection" &&
 		!!entrySelectionSettings(form)?.some(

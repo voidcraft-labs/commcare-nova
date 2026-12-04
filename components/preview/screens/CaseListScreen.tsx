@@ -150,7 +150,10 @@ import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimit
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	calculatedSortWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
 import {
 	searchResultDetailColumns,
 	showsSearchResultOnDetail,
@@ -249,7 +252,10 @@ import {
 } from "@/lib/preview/engine/displayConditionEvaluation";
 import { expressionReadsCaseDatabase } from "@/lib/preview/engine/expressionCaseReads";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
-import type { SealedPreviewSelection } from "@/lib/preview/engine/formOpeningSnapshot";
+import type {
+	AndroidLookupOpening,
+	SealedPreviewSelection,
+} from "@/lib/preview/engine/formOpeningSnapshot";
 import {
 	awaitsPreviewIdentity,
 	previewSessionValues,
@@ -442,8 +448,10 @@ interface CaseListScreenProps {
 	readonly caseListMapConfirmed?: boolean | null;
 	entryStep?: {
 		readonly command: Extract<CalloutCommand, { kind: "form" }>;
+		readonly opening: AndroidLookupOpening;
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
 		readonly sessionData: Readonly<Record<string, string>>;
+		readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 		readonly confirms: boolean;
 		readonly autoSelectSingle: boolean;
 		readonly under?: {
@@ -771,6 +779,7 @@ export function CaseListScreen({
 				? {
 						chosenCaseIds: entryStep.chosenCaseIds,
 						data: entryStep.sessionData,
+						selectedCases: entryStep.selectedCases,
 					}
 				: ordinaryStep,
 		[entryStep, ordinaryStep],
@@ -1517,12 +1526,19 @@ export function CaseListScreen({
 		requestingModuleUuid === undefined
 			? (seededFormUuid ?? retainedFormUuid)
 			: parentRequestFormUuid;
+	const formCommand = entryStep?.command;
 	const command: CalloutCommand | undefined =
 		commandModule === undefined
 			? undefined
 			: step === "results" && !formsReadSearch && moduleUuid !== undefined
-				? { kind: "search", module: moduleUuid }
-				: (entryStep?.command ??
+				? {
+						kind: "search",
+						module: moduleUuid,
+						...(formCommand?.kind === "form" && {
+							forForm: { module: formCommand.module, form: formCommand.form },
+						}),
+					}
+				: (formCommand ??
 					(directForm !== undefined
 						? { kind: "form", module: commandModule, form: directForm }
 						: {
@@ -1537,12 +1553,15 @@ export function CaseListScreen({
 					stepSession.chosenCaseIds,
 					lookup,
 					command,
+					stepSession.selectedCases,
 				)
 			: [];
+	const [retryLookupSetup, setRetryLookupSetup] = useState(0);
 	const [resolvedLookupFrame, setResolvedLookupFrame] = useState<{
 		definition: string;
 		choices: string;
-		frame: string;
+		frame?: string;
+		attempt: number;
 	}>();
 	useEffect(() => {
 		if (!lookupDefinition || !lookupChoices) return;
@@ -1554,19 +1573,29 @@ export function CaseListScreen({
 						definition: lookupDefinition,
 						choices: lookupChoices,
 						frame,
+						attempt: retryLookupSetup,
 					});
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) setResolvedLookupFrame(undefined);
+				if (!controller.signal.aborted)
+					setResolvedLookupFrame({
+						definition: lookupDefinition,
+						choices: lookupChoices,
+						attempt: retryLookupSetup,
+					});
 			});
 		return () => controller.abort();
-	}, [lookupDefinition, lookupChoices]);
-	const lookupFrame =
+	}, [lookupDefinition, lookupChoices, retryLookupSetup]);
+	const activeFrame =
 		resolvedLookupFrame &&
 		resolvedLookupFrame.definition === lookupDefinition &&
-		resolvedLookupFrame.choices === lookupChoices
-			? resolvedLookupFrame.frame
+		resolvedLookupFrame.choices === lookupChoices &&
+		resolvedLookupFrame.attempt === retryLookupSetup
+			? resolvedLookupFrame
 			: undefined;
+	const lookupFrame = activeFrame?.frame;
+	const lookupFrameFailed =
+		activeFrame !== undefined && lookupFrame === undefined;
 	const [lookupMatch, setLookupMatch] = useState<{
 		frame: string;
 		run: string;
@@ -1632,8 +1661,7 @@ export function CaseListScreen({
 		return reads;
 	});
 	const companionResults = useSearchResultsSnapshot({
-		enabled:
-			lookupReadsResults && formsReadSearch && step === "results" && current,
+		enabled: lookupReadsResults && step === "results" && current,
 		appId,
 		doc: menuSource.doc,
 		moduleUuid,
@@ -1653,7 +1681,6 @@ export function CaseListScreen({
 		lookupWaitsForCases ||
 		lookupWaitsForTables ||
 		(lookupReadsResults &&
-			formsReadSearch &&
 			step === "results" &&
 			lookupResults === undefined &&
 			!lookupResultsFailed);
@@ -1664,7 +1691,6 @@ export function CaseListScreen({
 
 	// Android constructs the Intent when the entity list opens. Freeze its
 	// extras for that visit, including a failed instance resolution.
-	const [retryLookupSetup, setRetryLookupSetup] = useState(0);
 	const prepareLookup = useEffectEvent(
 		async (signal: AbortSignal): Promise<AndroidCompanionLaunch> => {
 			if (!lookup || !moduleUuid || !command || !appId)
@@ -1697,11 +1723,15 @@ export function CaseListScreen({
 					moduleUuid,
 					session: searchSession,
 					sessionData: stepSession.data,
+					selectedCases: stepSession.selectedCases,
 					caseDatabase: navigationDeviceCases.snapshot,
 					lookupData: searchEnvironment.lookup,
 					searchResults: lookupResults,
+					...(command.kind === "search" && {
+						searchResultsInstance: "results",
+					}),
 					searchAnswers:
-						searchState?.kind === "completed"
+						step === "results" && searchState?.kind === "completed"
 							? new Map(Object.entries(searchState.answers))
 							: undefined,
 					suiteScope,
@@ -2214,6 +2244,8 @@ export function CaseListScreen({
 			androidLookupReceipt: lookupMatchesHere.receipt,
 			androidLookupDisplay: activeLookup ? "matches" : "all",
 			androidLookupCommand: command,
+			androidLookupOpening: entryStep?.opening,
+			androidLookupSelectedCases: stepSession.selectedCases,
 			androidLookupProfile: language.profileUuid,
 			previewRun: previewSessionId,
 		}),
@@ -2481,7 +2513,19 @@ export function CaseListScreen({
 	/* The quick filter matches what a device's search matches: every field's
 	 * text, the hidden fields and the order plan's carriers included, an
 	 * image map's field by the path a device holds for its image. */
-	const orderPlan = useCaseListOrderPlan(moduleUuid, config);
+	const orderConfig = useMemo(() => {
+		if (!config?.calculatedSorts) return config;
+		return {
+			...config,
+			calculatedSorts: config.calculatedSorts.map((rule) => {
+				const value = localizedValues.get(
+					calculatedSortWordingId(rule.uuid, claimsAtResult),
+				);
+				return typeof value === "string" ? { ...rule, label: value } : rule;
+			}),
+		};
+	}, [claimsAtResult, config, localizedValues]);
+	const orderPlan = useCaseListOrderPlan(moduleUuid, orderConfig);
 	/* The list's Sort by, as the platform Preview plays lists it, over the
 	 * plan in the language Preview shows. */
 	const sortOptions = useMemo(
@@ -3348,7 +3392,10 @@ export function CaseListScreen({
 	if (
 		lookupOpensHere &&
 		activeLookupSetup === undefined &&
-		(identity !== undefined || lookupRun !== undefined) &&
+		identity !== null &&
+		lookupRun !== undefined &&
+		lookupDefinition !== undefined &&
+		!lookupFrameFailed &&
 		!lookupCasesFailed &&
 		!lookupTablesFailed
 	) {
@@ -3358,7 +3405,11 @@ export function CaseListScreen({
 			</ContentFrame>
 		);
 	}
-	if (activeLookupSetup !== undefined && "error" in activeLookupSetup) {
+	if (
+		lookupOpensHere &&
+		identity !== null &&
+		(lookupFrameFailed || (activeLookupSetup && "error" in activeLookupSetup))
+	) {
 		return (
 			<ContentFrame width="5xl" className="px-6 pt-6 pb-24">
 				<CaseListEmptyNotice

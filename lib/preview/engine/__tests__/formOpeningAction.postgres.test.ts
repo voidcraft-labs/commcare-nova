@@ -13,6 +13,11 @@ import {
 } from "@/lib/commcare/formLinkProjection";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import {
+	claimAndroidPreviewCallout,
+	completeAndroidPreviewCallout,
+	createAndroidPreviewCallout,
+} from "@/lib/db/androidPreviewCallouts";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -22,7 +27,9 @@ import {
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
+	simpleSearchInputDef,
 } from "@/lib/domain";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import {
 	eq,
 	literal,
@@ -36,6 +43,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { uuidSchema } from "@/lib/domain/uuid";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
@@ -44,6 +52,11 @@ import { independentChoicesBlueprint } from "@/proof/targeted/documents/independ
 import { previewMenuCaseContext } from "../../menuProjection";
 import { previewPlatformRules } from "../../platform";
 import { previewCaseChoiceOf } from "../../searchClaims";
+import {
+	ANDROID_COMPANION_VERSION,
+	androidCompanionListFrame,
+	androidCompanionListFrameTexts,
+} from "../androidCompanionProtocol";
 import {
 	loadCasesAction,
 	openPreviewSelectionAction,
@@ -2065,6 +2078,149 @@ async function openPracticeForm(
 		throw new Error(`Could not open first choice: ${first.kind}`);
 	return { app, pool, device, doc, module, request, first, next: first.next };
 }
+
+it("binds an Android Search companion receipt to its Advanced opening and choice", async () => {
+	const lookup = {
+		action: "org.nova.proof.LOOKUP",
+		label: "Find the member",
+		extras: [{ name: "purpose", value: "Visit" }],
+		responses: ["match"],
+		resultHeading: "Match",
+	};
+	const { app, device, doc, module, request, first, next } =
+		await openPracticeForm(
+			3,
+			(blueprint) => {
+				blueprint.appSettings.runsOnlyOn = "android";
+				const menu = blueprint.modules[blueprint.moduleOrder[0]];
+				const list = menu.caseListConfig;
+				if (!list) throw new Error("The Advanced choices need a list.");
+				menu.caseSearchConfig = { workflow: "listFirst" };
+				list.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("training-search"),
+						"case_name",
+						"Member",
+						"text",
+						"case_name",
+					),
+				];
+				list.deviceLookup = lookup;
+			},
+			false,
+			androidDevice(),
+		);
+	const second = await readFormOpeningAction(
+		{
+			...request,
+			previous: first.evidence,
+			choice: { selection: next.selectionUuid, caseId: "training-1" },
+		},
+		device,
+	);
+	if (second.kind !== "opening" || !second.next)
+		throw new Error(JSON.stringify(second));
+	const { moduleUuid: list, selectionUuid } = second.next;
+	const command = {
+		kind: "search",
+		module: list,
+		forForm: { module, form: request.form },
+	} satisfies CalloutCommand;
+	const args = {
+		appId: app,
+		projectId: project,
+		actorId: member.id,
+		sessionId: member.session,
+		previewRun: uuidSchema.parse(request.run),
+	};
+	const made = await createAndroidPreviewCallout(
+		{
+			...args,
+			frame: await androidCompanionListFrame(
+				...androidCompanionListFrameTexts(
+					list,
+					undefined,
+					second.next.chosenCaseIds,
+					lookup,
+					command,
+					second.projection.selectedCases,
+				),
+			),
+		},
+		{
+			kind: "case-list",
+			protocol: ANDROID_COMPANION_VERSION,
+			action: lookup.action,
+			extras: [["purpose", "Visit"]],
+			responseKeys: lookup.responses,
+		},
+		list,
+	);
+	const claimed = await claimAndroidPreviewCallout(made.claim);
+	if (!claimed) throw new Error("The companion could not claim the lookup.");
+	expect(
+		await completeAndroidPreviewCallout(claimed.reply, {
+			kind: "case-list",
+			matches: [{ key: "training-2", strength: "strong" }],
+		}),
+	).toBe(true);
+	const blueprint = hydratePersistedBlueprint(doc);
+	const read = {
+		appId: app,
+		caseType: "person",
+		moduleUuid: list,
+		blueprint,
+		caseListConfig: blueprint.modules[list].caseListConfig,
+		search: true,
+		inputValues: { case_name: "Member" },
+		device,
+		previewRun: request.run,
+		chosenCaseIds: second.next.chosenCaseIds,
+		androidLookupReceipt: made.id,
+		androidLookupCommand: command,
+	};
+	const androidLookupOpening = {
+		entry: request.entry,
+		blueprintDigest: request.blueprintDigest,
+		evidence: second.evidence,
+	};
+	expect(await loadCasesAction(read)).toMatchObject({ kind: "error" });
+	expect(
+		await loadCasesAction({
+			...read,
+			androidLookupOpening: {
+				...androidLookupOpening,
+				entry: testUuid("another-entry"),
+			},
+		}),
+	).toMatchObject({ kind: "error" });
+	const results = await loadCasesAction({ ...read, androidLookupOpening });
+	if (results.kind !== "rows") throw new Error(JSON.stringify(results));
+	expect(results).toMatchObject({
+		kind: "rows",
+		rows: [{ case_id: "training-2" }],
+	});
+	const choose = (route: CalloutCommand) =>
+		readFormOpeningAction(
+			{
+				...request,
+				previous: second.evidence,
+				choice: {
+					selection: selectionUuid,
+					caseId: "training-2",
+					androidLookup: { command: route, moduleUuid: list, receipt: made.id },
+				},
+			},
+			device,
+		);
+	expect(await choose({ kind: "search", module: list })).toMatchObject({
+		kind: "record-unavailable",
+	});
+	expect(await choose(command)).toMatchObject({
+		kind: "opening",
+		projection: { complete: true, caseListLookupCounts: [1] },
+	});
+});
 
 it("rejects an over-limit bound selection before reading the signed worker restore", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed selection secret");

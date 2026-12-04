@@ -356,25 +356,53 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         later_review()
 
 
+@pytest.mark.parametrize("scenario", ["custom-property", "retype-to-editor-label", "automatic-different-type"])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, scenario,
 ):
     from dataclasses import replace
 
+    from corehq.apps.app_manager.models import AutoSelectCase, LoadUpdateAction
+
+    from proof.editors import pages
     from proof.editors.conftest import write_evidence
+    from proof.matrix.bases import _pages
     from proof.matrix.variants.questions import _block, _edit, _with_blocks
 
-    case_id = "instance('commcaresession')/session/data/case_id_load_household0"
-    block = _block(
-        "record_area", "member", "<update><recorded_area/></update>", case_id,
-        [("update/recorded_area", "calculate=\"'Cedar district'\"")],
-    )
+    automatic = scenario == "automatic-different-type"
+    retype = scenario == "retype-to-editor-label"
+    tag = "load_external_household" if automatic else "load_household0"
+    datum = f"case_id_{tag}"
+    case_id = f"instance('commcaresession')/session/data/{datum}"
+    if automatic:
+        case_type = "household"
+        block = _block("record_area", case_type, "<close/>", case_id)
+    else:
+        case_type = "member"
+        key = "case_type" if retype else "recorded_area"
+        value = "member" if retype else "Cedar district"
+        block = _block(
+            "record_area", case_type, f"<update><{key}/></update>", case_id,
+            [(f"update/{key}", f'calculate="{value!r}"')],
+        )
     configuration = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(configuration) as (unit, _):
         authoring = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
         app_id = BASE.build(authoring)
         for position in BASE.vellum:
             ops.builder_save(authoring, app_id, *position)
+        if automatic:
+            def add_automatic_case(app):
+                form = app.get_module(1).get_form(0)
+                form.actions.load_update_cases.append(LoadUpdateAction(
+                    case_tag=tag, case_type="household",
+                    auto_select=AutoSelectCase(mode="raw", value_key=repr(OTHER)),
+                ))
+
+            _pages.change_app_model(authoring, app_id, "use a saved case ID", add_automatic_case)
+            form_id = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
+            saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
         _edit(authoring, app_id, "record-area-on-selected-household", lambda text: _with_blocks(
             text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
         ), menu=1)
@@ -384,9 +412,13 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             restore.append(etree.fromstring(record.encode()))
         for phase in ("source", "published"):
             if phase == "published":
+                def capture(source):
+                    name = "advanced-direct-selection-source" if scenario == "custom-property" else f"advanced-direct-{scenario}-source"
+                    write_evidence(name, source)
+
                 later_review = republish_linked_form(
-                    authoring, BASE, app_id, 1, 0, "/data/notes", "advanced-selection-editor-type",
-                    capture_source=lambda source: write_evidence("advanced-direct-selection-source", source),
+                    authoring, BASE, app_id, 1, 0, "/data/notes", f"advanced-selection-{scenario}",
+                    capture_source=capture,
                 )
             reopened = ops.builder_save(authoring, app_id, 1, 0)
             parsed = etree.fromstring(reopened.stored_source.encode())
@@ -394,7 +426,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 "//*[local-name()='record_area']/@v:case_type",
                 namespaces={"v": "http://commcarehq.org/xforms/vellum"},
             )
-            assert editor_type == ["member"], reopened.stored_source
+            assert editor_type == [case_type], reopened.stored_source
             target = "/data/nova_operations/record_area/case/@case_id"
             assert parsed.xpath("//*[local-name()='bind'][@nodeset=$target]/@calculate", target=target) == [case_id], reopened.stored_source
             built = compare.build(unit, app_id, unit.record)
@@ -407,13 +439,13 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             [entry] = [entry for entry in etree.fromstring(built.files["suite.xml"]).findall("entry")
                        if entry.findtext("form") == original.xmlns]
             datums = [datum.get("id") for datum in entry.findall("session/datum")]
-            assert "case_id_load_household0" in datums, datums
+            assert datum in datums, datums
             summary = [{"end": run["end"], "processing": form_step(run).get("processing"),
                         "caseIds": [case.get("case_id") for case in etree.fromstring(
                             form_step(run)["submission"].encode(),
                         ).findall(f".//{CASE}case")] if "submission" in form_step(run) else []}
                        for run in matched]
-            write_evidence(f"advanced-selection-walk-{phase}", {"datums": datums, "walk": matched})
+            write_evidence(f"advanced-selection-{scenario}-walk-{phase}", {"datums": datums, "walk": matched})
             assert matched and all(run["end"] == "submitted" for run in matched), summary
             body, _ = unmarked_submission(matched[0])
             seeded = operations.process_case_blocks(unit, _submission(*_seed()))
@@ -422,10 +454,21 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 unit, body, cases=[entry.case for entry in seeded.touched.values()],
             )
             assert applied.refusal is None
-            assert applied.touched[HOUSEHOLD].case.case_json["recorded_area"] == "Cedar district"
+            selected = applied.touched[OTHER if automatic else HOUSEHOLD].case
+            if automatic:
+                assert selected.type == "district"
+                assert selected.closed
+                assert not applied.touched[HOUSEHOLD].case.closed
+                assert not applied.touched[MEMBER].case.closed
+            elif retype:
+                assert selected.type == "member"
+                assert selected.name == "Selected household"
+            else:
+                assert selected.type == "household"
+                assert selected.case_json["recorded_area"] == "Cedar district"
             assert "recorded_area" not in applied.touched[MEMBER].case.case_json
-            write_evidence(f"advanced-selection-editor-type-{phase}", {
+            write_evidence(f"advanced-selection-{scenario}-{phase}", {
                 "submission": body.decode() if isinstance(body, bytes) else body,
-                "household": applied.touched[HOUSEHOLD].case.case_json,
+                "household": selected.case_json, "householdType": selected.type,
             })
         later_review()
