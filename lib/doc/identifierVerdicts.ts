@@ -598,11 +598,10 @@ export function isReservedCaseOperationProperty(property: string): boolean {
 /**
  * Adjudicate a link identifier — the name of one connection between two
  * cases ("parent", "host", "referred_by"). It is an XML element name on
- * the wire, capped by CommCare's index-identifier length, never a name
- * HQ's form builder can't open a form with, and unique within its operation.
- * The candidate validator checks whether a link called `close` or `create`
- * changes the actions of its actual Save to Case block.
- * An Advanced-name candidate goes to that same validator for its placement.
+ * the wire, capped by CommCare's index-identifier length and unique within its
+ * operation. Authoring candidates defer form source names to the validator.
+ * It distinguishes generated Case Management links from Save to Case XML
+ * and checks whether the source link changes the block's actions.
  */
 export function caseOperationLinkIdentifierVerdict(
 	identifier: string,
@@ -633,7 +632,9 @@ export function caseOperationLinkIdentifierVerdict(
 			userMessage: `Keep it to ${MAX_CASE_INDEX_IDENTIFIER_LENGTH} characters or fewer.`,
 		};
 	}
-	const nameProblem = caseOperationIdNameProblem(trimmed);
+	const nameProblem = allowAdvancedCandidate
+		? undefined
+		: caseOperationIdNameProblem(trimmed);
 	if (nameProblem !== undefined) {
 		return {
 			ok: false,
