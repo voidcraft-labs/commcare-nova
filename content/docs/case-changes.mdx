@@ -125,6 +125,11 @@ still save the worker's other details when a condition is false. The
 worker's account and the record's ID stay the same. Changing ownership can
 affect who receives the record on their next sync.
 
+An Advanced Case Management update can clear the worker's case name with a
+blank answer. If the form sends a blank owner, the device clears its local
+owner and HQ assigns the record to the submitting worker. A blank owner
+answer set to **Save only if changed** leaves the owner as it was.
+
 In Preview, a running form keeps the record and table values it opened with. If another worker changes a record while you are filling it out, an answer set to save only when edited compares with the value you saw. If you lose access to a record the form needs to update, Preview asks you to reopen the form. Refreshing the browser starts a new Preview session.
 
 If a form deliberately uses date and time text as a record ID, CommCare HQ can

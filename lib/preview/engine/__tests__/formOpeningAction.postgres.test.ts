@@ -7008,6 +7008,10 @@ it.each([
 	["name", "edit", ""],
 	["owner_id", "always", ""],
 	["owner_id", "edit", ""],
+	["name", "always", "  "],
+	["name", "edit", "  "],
+	["owner_id", "always", "  "],
+	["owner_id", "edit", "  "],
 ] as const)(
 	"runs the retained Advanced worker %s write (%s, %j) through signed Preview",
 	async (facet, mode, note) => {
@@ -7170,7 +7174,18 @@ it.each([
 				undefined,
 				request.run,
 			);
-			expect(saved.kind, JSON.stringify(saved)).toBe("followup");
+			if (saved.kind !== "followup") throw Error(JSON.stringify(saved));
+			const changedWorker = saved.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === "worker",
+			);
+			const ownerWasSent =
+				facet === "owner_id" && (mode === "always" || note !== "");
+			if (facet === "name" || ownerWasSent) {
+				expect(changedWorker).toMatchObject({
+					case_name: facet === "name" ? note.trim() : "Test worker",
+					owner_id: ownerWasSent ? note.trim() : member.id,
+				});
+			}
 			const { rows } = await pool.query(
 				`SELECT case_id, case_name, owner_id, properties FROM cases
 			WHERE app_id=$1 AND project_id=$2 AND case_type='commcare-user' ORDER BY case_id`,
@@ -7185,7 +7200,7 @@ it.each([
 				},
 				{
 					case_id: "worker",
-					case_name: facet === "name" && note ? note : "Test worker",
+					case_name: facet === "name" ? note : "Test worker",
 					owner_id: facet === "owner_id" && note ? note : member.id,
 					properties: { hq_user_id: member.id, kept: "Original value" },
 				},

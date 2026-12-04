@@ -887,8 +887,9 @@ def test_user_properties_can_keep_a_case_name_or_owner_mapping(
 
 @pytest.mark.parametrize("key,leaf", [("name", "case_name"), ("owner_id", "owner_id")])
 @pytest.mark.parametrize("mode", ["always", "edit"])
+@pytest.mark.parametrize("answer_kind", ["text", "blank", "spaces"])
 def test_advanced_worker_selection_keeps_the_case_name_and_owner_facets(
-    hq, core_runner, editor_driver, tmp_path, key, leaf, mode,
+    hq, core_runner, editor_driver, tmp_path, key, leaf, mode, answer_kind,
 ):
     """The automatic worker selection supplies the case ID beside ordinary loads."""
     from copy import deepcopy
@@ -942,7 +943,8 @@ def test_advanced_worker_selection_keeps_the_case_name_and_owner_facets(
                 restore.append(etree.fromstring(block.encode()))
             store = operations.process_case_blocks(state, _submission(*initial))
             assert store.refusal is None
-            value = "Reviewed worker" if key == "name" else "next-worker"
+            value = {"text": "Reviewed worker" if key == "name" else "next-worker",
+                     "blank": "", "spaces": "  "}[answer_kind]
             table = load_answer_table()
             table["novaKinds"]["worker-notes"] = [value]
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
@@ -950,18 +952,40 @@ def test_advanced_worker_selection_keeps_the_case_name_and_owner_facets(
                 trace = core_runner.session(admission["app"], restore=etree.tostring(restore), answer_table=table,
                                             question_kinds={"/data/notes": "worker-notes"})
             runs = [run for run in trace["runs"]
-                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted"]
+                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
             assert runs, trace
+            if answer_kind != "text":
+                write_evidence(f"advanced-worker-{key}-{mode}-{answer_kind}-{stage}-run", runs[0])
+                assert runs[0]["end"] == "submitted", runs[0]
             submission, _ = unmarked_submission(runs[0])
             write_evidence(f"advanced-worker-{key}-{mode}-{stage}-submission", submission.decode())
-            [transaction] = etree.fromstring(submission).xpath("//*[local-name()='case' and @case_id=$id]", id=WORKER_CASE)
-            assert transaction.findtext(f"{{{CASE}}}update/{{{CASE}}}{leaf}") == value
+            transactions = etree.fromstring(submission).xpath("//*[local-name()='case' and @case_id=$id]", id=WORKER_CASE)
+            if answer_kind == "text":
+                [transaction] = transactions
+                assert transaction.findtext(f"{{{CASE}}}update/{{{CASE}}}{leaf}") == value
             applied = operations.process_case_blocks(state, submission, cases=[entry.case for entry in store.touched.values()])
             assert applied.refusal is None
             assert "other-worker" not in applied.touched
-            worker = applied.touched[WORKER_CASE].case
+            worker = applied.touched.get(WORKER_CASE, store.touched[WORKER_CASE]).case
             assert worker.case_json["hq_user_id"] == WORKER
-            assert (worker.name if key == "name" else worker.owner_id) == value
+            if answer_kind == "text":
+                assert runs[0]["end"] == "submitted", runs[0]
+                assert (worker.name if key == "name" else worker.owner_id) == value
+            else:
+                device = etree.fromstring(form_step(runs[0])["caseDb"].encode())
+                [device_worker] = device.xpath("case[@case_id=$id]", id=WORKER_CASE)
+                sent = [transaction.findtext(f"{{{CASE}}}update/{{{CASE}}}{leaf}") for transaction in transactions]
+                owner_sent = key == "owner_id" and (mode == "always" or value != "")
+                assert sent == ([value] if key == "name" or owner_sent else [None])
+                assert (worker.name, worker.owner_id) == (value if key == "name" else "Worker", value if owner_sent and value else WORKER)
+                assert (device_worker.findtext("case_name"), device_worker.get("owner_id")) == (
+                    value.strip() if key == "name" else "Worker", value.strip() if owner_sent else WORKER,
+                )
+                write_evidence(f"advanced-worker-{key}-{mode}-{answer_kind}-{stage}-result", {
+                    "leaves": sent,
+                    "hq_name": worker.name, "hq_owner": worker.owner_id,
+                    "device_worker": [etree.tostring(row, encoding="unicode") for row in device.xpath("case[@case_id=$id]", id=WORKER_CASE)],
+                })
         verify("original")
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             credential = operations.seed_api_user(state, "advanced-worker-change@example.invalid", edit_locations=True)
