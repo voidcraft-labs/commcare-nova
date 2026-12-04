@@ -693,8 +693,7 @@ export function remapAssetRefs(
 			for (const column of mod.caseListConfig?.columns ?? []) {
 				if (column.kind !== "image-map") continue;
 				for (const row of column.mapping) {
-					if (row.assetId !== undefined)
-						row.assetId = remapUploaded(row.assetId);
+					if (row.assetId !== undefined) row.assetId = remapIcon(row.assetId);
 					for (const [code, image] of Object.entries(row.filesByCode ?? {}))
 						if (
 							row.filesByCode &&

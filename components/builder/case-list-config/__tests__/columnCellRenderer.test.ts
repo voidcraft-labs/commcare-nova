@@ -843,7 +843,7 @@ describe("case-list Preview cell formatting", () => {
 			imageMapEntry("primary", primary),
 			imageMapEntry("secondary", secondary),
 		]);
-		const paths = new Map([
+		const paths = new Map<Parameters<ImageReference>[0], string>([
 			[primary, "jr://file/commcare/a1b2.png"],
 			[secondary, "jr://file/commcare/c3d4.png"],
 		]);

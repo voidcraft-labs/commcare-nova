@@ -34,7 +34,11 @@
 
 import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
-import { formIconRefSchema, moduleIconRefSchema } from "./builtinIcons";
+import {
+	formIconRefSchema,
+	iconRefSchema,
+	moduleIconRefSchema,
+} from "./builtinIcons";
 import { caseFormContextSchema } from "./caseFormContext";
 import {
 	caseImageFileSlotSchema,
@@ -997,7 +1001,7 @@ const imageMapEntrySchema = z
 		/** With no comparison the image looks for the value among the worker's selected choices. */
 		match: z.literal("exact").optional(),
 		altText: z.string().optional(),
-		assetId: mediaAssetIdSchema.optional(),
+		assetId: iconRefSchema.optional(),
 		/** Saved image slots by language code, including a present empty slot. */
 		filesByCode: ownRecordSchema(
 			z.string().min(1),

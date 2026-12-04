@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { type IconRef, iconRefSchema } from "./builtinIcons";
 import { languageWireCodeSchema } from "./localization";
-import type { MediaAssetId } from "./multimedia";
 import { ownRecordSchema, ownRecordValue } from "./records";
 
 export const CASE_IMAGE_VIEWS = [
@@ -45,7 +44,7 @@ export const caseImageFileSlotSchema = z.union([
 type CaseImageFileSlot = z.infer<typeof caseImageFileSlotSchema>;
 
 interface CaseImageFiles {
-	readonly assetId?: MediaAssetId;
+	readonly assetId?: IconRef;
 	readonly filesByCode?: Readonly<Record<string, CaseImageFileSlot>>;
 	readonly imageOverrides?: z.infer<typeof caseImageOverridesSchema>;
 }

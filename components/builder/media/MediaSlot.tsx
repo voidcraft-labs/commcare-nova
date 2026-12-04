@@ -360,6 +360,13 @@ interface UploadedAssetSlotProps extends SingleAssetSlotBase {
 	iconLibrary?: undefined;
 }
 
+/** A case image can reopen a built-in file already selected in HQ.
+ * Replacement still chooses an uploaded image. */
+type RetainedIconSlotProps = Omit<UploadedAssetSlotProps, "kind" | "value"> & {
+	kind: "image";
+	value: IconRef | undefined;
+};
+
 interface ModuleIconSlotProps extends SingleAssetSlotBase {
 	kind: "image";
 	value: ModuleIconRef | undefined;
@@ -376,6 +383,7 @@ interface FormIconSlotProps extends SingleAssetSlotBase {
 
 export type SingleAssetSlotProps =
 	| UploadedAssetSlotProps
+	| RetainedIconSlotProps
 	| ModuleIconSlotProps
 	| FormIconSlotProps;
 
