@@ -2843,6 +2843,10 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 		"discriminator",
 	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.source":
 		"search-input-connection",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.otherSources[]":
+		"search-input-connection",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.eventName":
+		"wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.namespace":
 		"wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.name":

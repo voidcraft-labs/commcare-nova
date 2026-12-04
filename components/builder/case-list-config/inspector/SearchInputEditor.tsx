@@ -114,8 +114,6 @@ import {
 	type LookupOptionsSource,
 	multiSelectSearchInputRefusal,
 	SEARCH_ADDRESS_PARTS,
-	searchAddressReceiveExpression,
-	searchAddressReceiverSources,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
 	SEARCH_INPUT_TYPE_PROPERTY_TYPES,
 	SEARCH_INPUT_TYPES,
@@ -129,6 +127,9 @@ import {
 	type SearchInputValidation,
 	type SelectSearchInputType,
 	type SimpleSearchInputDef,
+	sameSearchAddressEvent,
+	searchAddressReceiveExpression,
+	searchAddressReceiverSources,
 	searchInputDefault,
 	searchInputNameRefusal,
 	searchInputOptions,
@@ -470,6 +471,20 @@ function AddressFillSetting({
 		receiver?.kind === "address" || receiver?.kind === "address-events"
 			? receiver
 			: undefined;
+	const subscriptionFor = (picker: SearchInputDef) => {
+		const otherSources = addresses
+			.filter(
+				(input) =>
+					input.uuid !== picker.uuid &&
+					sameSearchAddressEvent(input.name, picker.name),
+			)
+			.map(({ uuid }) => uuid);
+		return {
+			kind: "picker" as const,
+			source: picker.uuid,
+			...(otherSources.length > 0 && { otherSources, eventName: picker.name }),
+		};
+	};
 	const sourceIds = searchAddressReceiverSources(receiver);
 	const selection = addresses.filter((input) => sourceIds.includes(input.uuid));
 	const selector = searchAddressReceiveExpression(receiver, inputs);
@@ -494,6 +509,9 @@ function AddressFillSetting({
 				(input.kind !== "address" && input.type === "text"),
 		);
 	const source = selection.length === 1 ? selection[0] : undefined;
+	const removable = selection.filter(
+		(picker) => !subscriptionFor(picker).otherSources?.length,
+	);
 	const label = selection.length
 		? selection.map((input) => input.label || input.name).join(", ")
 		: undefined;
@@ -549,23 +567,31 @@ function AddressFillSetting({
 				</DropdownMenuTrigger>
 				<DropdownMenuContent>
 					<DropdownMenuRadioGroup
-						value={source?.uuid ?? savedTopic ?? ""}
+						value={source?.uuid ?? savedTopic ?? (receiver ? "linked" : "")}
 						onValueChange={(choice) => {
+							if (choice === source?.uuid) return;
 							const selected = addresses.find((input) => input.uuid === choice);
-							onChange(
-								selected === undefined
-									? undefined
-									: clearing
-										? { ...clearing, source: selected.uuid }
-										: {
-												kind: "address",
-												source: selected.uuid,
-												parts: linked?.parts ?? ["city"],
-												...(linked?.suffix !== undefined && {
-													suffix: linked.suffix,
-												}),
-											},
-							);
+							if (!selected) {
+								onChange(undefined);
+								return;
+							}
+							const event = subscriptionFor(selected);
+							const parts =
+								linked?.parts ?? (clearing ? [clearing.component] : ["city"]);
+							const suffix = linked?.suffix ?? clearing?.suffix;
+							const fields = { parts, ...(suffix !== undefined && { suffix }) };
+							if (event.otherSources) {
+								onChange({
+									kind: "address-events",
+									subscriptions: [{ before: "", event }],
+									trailingSpace: "",
+									...fields,
+								});
+							} else if (clearing) {
+								onChange({ ...clearing, source: selected.uuid });
+							} else {
+								onChange({ kind: "address", source: selected.uuid, ...fields });
+							}
 						}}
 					>
 						<DropdownMenuRadioItem value="" closeOnClick>
@@ -583,55 +609,59 @@ function AddressFillSetting({
 					</DropdownMenuRadioGroup>
 				</DropdownMenuContent>
 			</DropdownMenu>
-			{linked?.kind === "address-events" && selection.length > 1 && (
-				<DropdownMenu>
-					<DropdownMenuTrigger
-						render={<Button type="button" variant="ghost" />}
-					>
-						Remove an address field
-					</DropdownMenuTrigger>
-					<DropdownMenuContent>
-						<DropdownMenuRadioGroup
-							value=""
-							onValueChange={(choice) => {
-								const subscriptions = linked.subscriptions.filter(
-									({ event }) =>
-										event.kind !== "picker" || event.source !== choice,
-								);
-								const [remaining] = subscriptions;
-								if (
-									subscriptions.length === 1 &&
-									remaining?.event.kind === "picker" &&
-									remaining.event.namespace === undefined &&
-									remaining.before === "" &&
-									linked.trailingSpace === ""
-								) {
-									onChange({
-										kind: "address",
-										source: remaining.event.source,
-										parts: linked.parts,
-										...(linked.suffix === undefined
-											? {}
-											: { suffix: linked.suffix }),
-									});
-								} else if (subscriptions.length > 0) {
-									onChange({ ...linked, subscriptions });
-								}
-							}}
+			{linked?.kind === "address-events" &&
+				selection.length > 1 &&
+				removable.length > 0 && (
+					<DropdownMenu>
+						<DropdownMenuTrigger
+							render={<Button type="button" variant="ghost" />}
 						>
-							{selection.map((input) => (
-								<DropdownMenuRadioItem
-									key={input.uuid}
-									value={input.uuid}
-									closeOnClick
-								>
-									{input.label || input.name}
-								</DropdownMenuRadioItem>
-							))}
-						</DropdownMenuRadioGroup>
-					</DropdownMenuContent>
-				</DropdownMenu>
-			)}
+							Remove an address field
+						</DropdownMenuTrigger>
+						<DropdownMenuContent>
+							<DropdownMenuRadioGroup
+								value=""
+								onValueChange={(choice) => {
+									const subscriptions = linked.subscriptions.filter(
+										({ event }) =>
+											event.kind !== "picker" || event.source !== choice,
+									);
+									const [remaining] = subscriptions;
+									if (
+										subscriptions.length === 1 &&
+										remaining?.event.kind === "picker" &&
+										remaining.event.namespace === undefined &&
+										remaining.event.otherSources === undefined &&
+										remaining.event.eventName === undefined &&
+										remaining.before === "" &&
+										linked.trailingSpace === ""
+									) {
+										onChange({
+											kind: "address",
+											source: remaining.event.source,
+											parts: linked.parts,
+											...(linked.suffix === undefined
+												? {}
+												: { suffix: linked.suffix }),
+										});
+									} else if (subscriptions.length > 0) {
+										onChange({ ...linked, subscriptions });
+									}
+								}}
+							>
+								{removable.map((input) => (
+									<DropdownMenuRadioItem
+										key={input.uuid}
+										value={input.uuid}
+										closeOnClick
+									>
+										{input.label || input.name}
+									</DropdownMenuRadioItem>
+								))}
+							</DropdownMenuRadioGroup>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				)}
 			{linked && additional.length > 0 && (
 				<DropdownMenu>
 					<DropdownMenuTrigger
@@ -665,7 +695,7 @@ function AddressFillSetting({
 										...subscriptions,
 										{
 											before: " ",
-											event: { kind: "picker", source: added.uuid },
+											event: subscriptionFor(added),
 										},
 									],
 									trailingSpace:

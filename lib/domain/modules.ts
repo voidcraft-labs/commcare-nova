@@ -1919,6 +1919,8 @@ const searchAddressSubscriptionSchema = z.strictObject({
 		z.strictObject({
 			kind: z.literal("picker"),
 			source: uuidSchema,
+			otherSources: z.array(uuidSchema).min(1).optional(),
+			eventName: z.string().regex(ADDRESS_EVENT_NAME).optional(),
 			namespace: z.string().regex(ADDRESS_EVENT_NAMESPACE).optional(),
 		}),
 		z.strictObject({
@@ -1976,7 +1978,9 @@ export function searchAddressReceiverSources(
 		return [receiver.source];
 	if (receiver?.kind === "address-events")
 		return receiver.subscriptions.flatMap(({ event }) =>
-			event.kind === "picker" ? [event.source] : [],
+			event.kind === "picker"
+				? [event.source, ...(event.otherSources ?? [])]
+				: [],
 		);
 	return [];
 }
@@ -1985,6 +1989,28 @@ export function searchAddressReceiverSources(
  * segment to namespace subscriptions and still dispatches unqualified events. */
 export function searchAddressEventType(name: string): string {
 	return name.split(".", 1)[0] ?? "";
+}
+
+/** jQuery dispatches these pairs on the same event type in the plain-object
+ * pubsub used by Web Apps. Namespaces qualify listeners on that type. */
+export function searchAddressDispatchType(name: string): string {
+	const type = searchAddressEventType(name);
+	switch (type) {
+		case "mouseenter":
+			return "mouseover";
+		case "mouseleave":
+			return "mouseout";
+		case "pointerenter":
+			return "pointerover";
+		case "pointerleave":
+			return "pointerout";
+		default:
+			return type;
+	}
+}
+
+export function sameSearchAddressEvent(left: string, right: string): boolean {
+	return searchAddressDispatchType(left) === searchAddressDispatchType(right);
 }
 
 /** The complete receive selector is also the worker's grouping key. */
@@ -2002,10 +2028,21 @@ export function searchAddressReceiveExpression(
 	if (receiver.kind === "address-events") {
 		const selected = receiver.subscriptions.map(({ event, before }) => {
 			if (event.kind === "inactive") return before + event.name;
-			const name = picker(event.source);
-			return name === undefined
-				? undefined
-				: before + name + (event.namespace ?? "");
+			const sources = [event.source, ...(event.otherSources ?? [])].map(picker);
+			if (sources.some((name) => name === undefined)) return undefined;
+			const types = new Set(
+				sources.flatMap((name) => {
+					if (name === undefined) return [];
+					return event.eventName &&
+						sameSearchAddressEvent(name, event.eventName)
+						? [event.eventName]
+						: [name];
+				}),
+			);
+			return (
+				before +
+				[...types].map((name) => name + (event.namespace ?? "")).join(" ")
+			);
 		});
 		if (selected.includes(undefined)) return undefined;
 		topic = selected.join("") + receiver.trailingSpace;
@@ -2024,6 +2061,26 @@ export function searchAddressReceiveExpression(
 	return receiver.suffix === undefined
 		? `${topic}-${fields}`
 		: `${topic}-${fields}-${receiver.suffix}`;
+}
+
+/** The blank toggle uses an exact topic comparison, rather than jQuery's
+ * dispatch rule for an address pick. */
+export function searchAddressMatchesBlankPicker(
+	receiver: SearchAddressReceiver | undefined,
+	inputs: readonly SearchInputDef[],
+	source: Uuid,
+): boolean {
+	if (receiver?.kind === "address" || receiver?.kind === "address-clear")
+		return receiver.source === source;
+	if (receiver?.kind !== "address-events") return false;
+	const picker = inputs.find(
+		(input) => input.kind === "address" && input.uuid === source,
+	);
+	return (
+		picker !== undefined &&
+		searchAddressReceiveExpression(receiver, inputs)?.split("-", 1)[0] ===
+			picker.name
+	);
 }
 
 // Common slots present on every SearchInputDef arm.
@@ -3361,6 +3418,7 @@ export function searchForBlankRefusal(
 		| "hidden"
 		| "addressReceiver"
 	>,
+	inputs: readonly SearchInputDef[] = [],
 ): string | undefined {
 	// A hidden checkbox cannot add a term unless an address picker toggles it.
 	const receiver = input.addressReceiver;
@@ -3368,7 +3426,9 @@ export function searchForBlankRefusal(
 		input.hidden &&
 		receiver?.kind !== "address" &&
 		(receiver?.kind !== "address-events" ||
-			searchAddressReceiverSources(receiver).length === 0)
+			!searchAddressReceiverSources(receiver).some((source) =>
+				searchAddressMatchesBlankPicker(receiver, inputs, source),
+			))
 	)
 		return undefined;
 	if (input.matching === "project-space" && parentPathSearchKey(input))
@@ -4316,17 +4376,31 @@ export function searchAddressReceiverProblem(
 						(source) =>
 							source.kind === "address" &&
 							canSubscribeToSearchAddress(source.name) &&
-							source.name === searchAddressEventType(event.name),
+							sameSearchAddressEvent(source.name, event.name),
 					)
 				)
 					return "source-link";
 				continue;
 			}
-			const source = inputs.find(
-				(one) => one.kind === "address" && one.uuid === event.source,
+			const ids = [event.source, ...(event.otherSources ?? [])];
+			const sources = inputs.filter(
+				(one) => one.kind === "address" && ids.includes(one.uuid),
 			);
-			if (source === undefined) return "source-link";
-			if (!canSubscribeToSearchAddress(source.name)) return "source-topic";
+			if (sources.length !== ids.length) return "source-link";
+			if (sources.some(({ name }) => !canSubscribeToSearchAddress(name)))
+				return "source-topic";
+			const receivedTypes = new Set(
+				sources.map(({ name }) => searchAddressDispatchType(name)),
+			);
+			if (
+				inputs.some(
+					({ kind, name, uuid }) =>
+						kind === "address" &&
+						receivedTypes.has(searchAddressDispatchType(name)) &&
+						!ids.includes(uuid),
+				)
+			)
+				return "source-link";
 		}
 		return undefined;
 	}
