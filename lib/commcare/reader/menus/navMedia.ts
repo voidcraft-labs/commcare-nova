@@ -11,7 +11,7 @@ import {
 	type MediaKind,
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
-import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
+import { type MediaAssetId, mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import {
 	isNavigationIconAddress,
 	isRetainedNavigationAudioAddress,
@@ -707,8 +707,9 @@ export function withReadNavigationMediaFiles(
 ): BlueprintDoc {
 	const files: {
 		override: AcceptedOverride;
-		assetId: ReturnType<typeof mediaAssetIdSchema.parse>;
+		assetId: MediaAssetId;
 	}[] = [];
+	const app = effectiveAppLocalization(doc.localization);
 	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
 		const override = acceptedOverrides.get(held);
 		const local = override?.local;
@@ -723,7 +724,6 @@ export function withReadNavigationMediaFiles(
 		if (resolution.mediaKind !== occurrence.mediaKind) continue;
 		const assetId = mediaAssetIdSchema.parse(resolution.assetId);
 		const carrier = adoptedNavigationCarrier(ctx, doc, override);
-		const app = effectiveAppLocalization(doc.localization);
 		if (
 			!carrier ||
 			(!override.iconPackagedByLogo &&

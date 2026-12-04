@@ -45,7 +45,9 @@ def test_navigation_translation_keeps_the_files_each_installation_holds(hq, edit
         if carrier == "french":
             ops.set_json(author, app_id, "/modules/0/forms/0/media_image", {"fr": TRANSLATED_IMAGE})
             ops.set_json(author, app_id, "/modules/0/forms/0/media_audio", {"fr": TRANSLATED_AUDIO})
-        _pages.save_ui_translations(author, app_id, {"en": OVERRIDES})
+        kept = operations.held_app(state, app_id).translations.get("en", {})
+        translations = {**kept, **OVERRIDES}
+        _pages.save_ui_translations(author, app_id, {"en": translations})
         ops.set_json(author, app_id, "/build_profiles", {
             "english": profile_payload("English", ["en"]),
             "both": profile_payload("English and French", ["en", "fr"]),
@@ -53,7 +55,7 @@ def test_navigation_translation_keeps_the_files_each_installation_holds(hq, edit
 
         def observe(stage):
             app = operations.held_app(state, app_id)
-            assert app.translations["en"] == OVERRIDES
+            assert app.translations["en"] == translations
             assert app.modules[0].media_image["en"] == ORDINARY_IMAGE
             assert app.modules[0].media_audio["en"] == ORDINARY_AUDIO
             built = compare.build(state, app_id, record)

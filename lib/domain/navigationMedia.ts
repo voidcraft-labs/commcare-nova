@@ -460,8 +460,9 @@ export function navigationMediaProblem(
 		for (const role of ["icon", "audioLabel"] as const) {
 			const override = slots[`${role}Override`];
 			if (
-				(slots[role] !== undefined || override !== undefined) &&
-				!carrier[role]
+				(slots[role] !== undefined && !carrier[role]) ||
+				(override !== undefined &&
+					!(role === "icon" ? ordinaryIconHeld : ordinaryAudioHeld))
 			)
 				return { kind: "needs-shared", role };
 			if (
