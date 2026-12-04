@@ -104,12 +104,15 @@ def test_inline_results_read_the_profile_selected_case_tree(
 ):
     stamp = "2025-12-01T08:00:00.000Z"
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        casedata.CaseRecord("home", "household", "Ada's home", casedata.USER_ID, stamp, stamp, None, ()),
         casedata.CaseRecord(
             "served", "patient", "Ada", casedata.USER_ID, stamp, stamp, "ext-007",
             (("code", "keep"), ("village", "  north  ")),
             (("parent", "household", "home", "child"),),
         ),
-        casedata.CaseRecord("home", "household", "Ada's home", casedata.USER_ID, stamp, stamp, None, ()),
+        casedata.CaseRecord(
+            "control", "patient", "Unlinked control", casedata.USER_ID, stamp, stamp, None, (("code", "keep"),),
+        ),
     ))
     current = "instance('results:inline')/results/case[@case_id = current()/@case_id]"
     formulas = {
@@ -151,8 +154,8 @@ def test_inline_results_read_the_profile_selected_case_tree(
                     "searches": [{"params": search.params, "fixture": search.fixture.decode() if search.fixture else None}
                                  for search in served.hq.searches],
                 })
-                [entity] = results["entities"]
-                assert entity["id"] == "served", results
+                assert {entity["id"] for entity in results["entities"]} == {"served", "control"}, results
+                entity = next(entity for entity in results["entities"] if entity["id"] == "served")
                 observations[label] = dict(zip(results["headers"], entity["data"], strict=True))
     assert observations["indexed"]["Connection"] == "[child]", observations
     assert observations["raw"]["Connection"] == "[]", observations

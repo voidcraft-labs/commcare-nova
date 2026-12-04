@@ -676,6 +676,7 @@ export function createHqSourceFlagReader(
 			options.cancel,
 		);
 	let membership: ReturnType<typeof list> | undefined;
+	const filtered = new Map<string, ReturnType<typeof list>>();
 	return async (
 		id:
 			| Extract<
@@ -696,7 +697,12 @@ export function createHqSourceFlagReader(
 			id === "save-only-edited-answers" || id === "no-matches-registration"
 				? hqPrivateFeatureFlag(id)
 				: domainFeatureFlag(id);
-		const flagged = await list(flag.slug);
+		let filter = filtered.get(flag.slug);
+		if (filter === undefined) {
+			filter = list(flag.slug);
+			filtered.set(flag.slug, filter);
+		}
+		const flagged = await filter;
 		if (!Array.isArray(flagged)) {
 			/* A slug HQ no longer knows answers 400, which is Nova's to fix. */
 			if (flagged.status === 400 && flagged.cause === undefined)
