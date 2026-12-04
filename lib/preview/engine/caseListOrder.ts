@@ -14,6 +14,7 @@ import type { Uuid } from "@/lib/domain/uuid";
 // print under `identityLookupWireNaming()`, as the validator's do.
 
 import { caseListOrderOptions } from "@/lib/commcare/suite/case-list/orderPlanOptions";
+import { namedTileSortOrders } from "@/lib/commcare/suite/case-list/shortDetail";
 import {
 	type BlueprintDoc,
 	type CaseListConfig,
@@ -31,7 +32,6 @@ import {
 	printProseTemplate,
 	resolveTranslationUnitValue,
 	type TranslationUnitId,
-	workerCalculatedListSorts,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import type { CaseListSortChoice } from "../caseListSortMenu";
@@ -64,7 +64,22 @@ export function previewWorkerCaseListOrderPlan(
 	config: CaseListConfig,
 ): CaseListOrderPlan {
 	const plan = previewCaseListOrderPlan(mod, doc, config);
-	return { ...plan, calculations: workerCalculatedListSorts(config, plan) };
+	if (config.tile?.namedSlots === undefined) return plan;
+	const orders = namedTileSortOrders({
+		module: { ...mod, caseListConfig: config },
+		moduleIndex: doc.moduleOrder.indexOf(mod.uuid),
+		doc,
+	});
+	return {
+		...plan,
+		fields: plan.fields.map((field) =>
+			field.rule === undefined || orders.has(field.rule.order)
+				? field
+				: { ...field, rule: undefined },
+		),
+		carriers: plan.carriers.filter(({ rule }) => orders.has(rule.order)),
+		calculations: plan.calculations.filter(({ order }) => orders.has(order)),
+	};
 }
 
 /**

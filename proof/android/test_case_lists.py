@@ -1391,3 +1391,60 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
                         if visible != ordinary:
                             assert all(ordinary not in option for option in options), options
         later_review()
+
+
+def test_named_tile_uses_one_sort_for_two_fields_that_display_the_same_xpath(hq, editor_driver):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer.hq import serve
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.case_lists import BASE
+    from proof.matrix.variants.menus_and_case_lists import all_named_tile_positions
+    from proof.observe import casedata
+
+    config = replace(BASE.configuration, flags=BASE.configuration.flags | {"CASE_LIST_TILE"})
+    with hq_check(config) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        all_named_tile_positions(author, app_id)
+        held = operations.held_app(unit, app_id).modules[0]
+        columns = [column.to_json() for column in held.case_details.short.columns]
+        columns[1].update(field="owner_id", header={"en": "Owner column"})
+        columns[3].update(field="@owner_id", format="markdown", useXpathExpression=True,
+                          header={"en": "Owner calculation"})
+        ops.set_json(author, app_id, "/modules/0/case_details/short/columns", columns)
+        ascending = {"field": "owner_id", "type": "plain", "direction": "ascending",
+                     "blanks": "last", "display": {"en": ""}, "doc_type": "SortElement"}
+        descending = {**ascending, "field": "_cc_calculated_3", "direction": "descending"}
+        ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", [ascending] * 9 + [descending])
+        stamp = "2025-12-01T08:00:00.000Z"
+        database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
+            casedata.CaseRecord(case_id, "patient", name, owner, stamp, stamp, None, (("dob", "2010-01-01"),))
+            for case_id, name, owner in (("case-ash", "Ash", "a"), ("case-birch", "Birch", "b"))
+        ))
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    author, BASE, app_id, 0, 1, "/data/visit_note", "named-tile-colliding-owner-sort",
+                )
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, held.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            with serve(unit, None, app_id, database=database, label=phase) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as files:
+                    suite = etree.fromstring(files.read("suite.xml"))
+                sorts = suite.xpath("./detail[@id='m0_case_short']/field/sort")
+                assert [(node.get("order"), node.get("direction")) for node in sorts] == [("10", "descending")], [
+                    etree.tostring(node, encoding="unicode") for node in sorts
+                ]
+                assert _list(served, archive, phase, "m0-f1", [])["order"] == ["case-birch", "case-ash"]
+        later_review()
