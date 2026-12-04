@@ -57,7 +57,10 @@ export type ColumnDisplayContext = {
 		column: Column["uuid"],
 		row: CaseMappingRow,
 	) => string | undefined;
-	readonly imageFile?: (row: ImageMapEntry) => {
+	readonly imageFile?: (
+		row: ImageMapEntry,
+		column: Column["uuid"],
+	) => {
 		readonly reference?: CaseImageOverride;
 		readonly visible?: CaseImageOverride;
 	};
@@ -222,7 +225,8 @@ export function projectColumnDisplay(
 				context.projectProse,
 				context.readsCaseImageDescriptions !== false,
 				(row) => context.imageDescription?.(column.uuid, row),
-				context.imageFile,
+				context.imageFile &&
+					((row) => context.imageFile?.(row, column.uuid)?.visible),
 			);
 		case "calculated":
 			return projectCalculatedValue(
@@ -452,7 +456,9 @@ function projectImageMappedValue(
 	projectProse: ProseProjector,
 	readsDescription: boolean,
 	description: (row: CaseMappingRow) => string | undefined,
-	imageFile: ColumnDisplayContext["imageFile"],
+	imageFile:
+		| ((row: ImageMapEntry) => CaseImageOverride | undefined)
+		| undefined,
 ): PreviewFormattedValue {
 	const index = firstMatchingRuleIndex(mapping, source, row);
 	if (index === undefined) return unsupportedStoredValue();
@@ -468,7 +474,7 @@ function projectImageMappedValue(
 		match === undefined
 			? undefined
 			: imageFile
-				? imageFile(match).visible
+				? imageFile(match)
 				: match.assetId;
 	return match === undefined || file === undefined
 		? {

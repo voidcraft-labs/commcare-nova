@@ -99,7 +99,10 @@ import {
 	translatedDistanceProperty,
 } from "@/lib/domain";
 import { caseContextLine } from "@/lib/domain/caseFormContext";
-import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
+import {
+	caseMappingRowUuid,
+	caseMappingTextUnit,
+} from "@/lib/domain/caseMappingRows";
 import {
 	detailTabForColumn,
 	detailTabSearchChildType,
@@ -130,6 +133,7 @@ import {
 	type AssetManifest,
 	requireAssetRef,
 } from "../multimedia/assetWirePath";
+import { placedMediaRef } from "../multimedia/placedFiles";
 import { detailTabConditionWire } from "../suite/case-list/detailTabCondition";
 import { detailTabOrderField } from "../suite/case-list/detailTabOrder";
 import { detailRowExpressionWire } from "../suite/case-list/detailTabRows";
@@ -483,14 +487,28 @@ function projectColumnBody(
 			// 'image'`). A map with no entries names no path, so it is the
 			// image column with a manifest and without one.
 			if (!imageMapShowsImages(column, ctx.mediaOn)) return base;
-			const imagePath = (asset: (typeof column.mapping)[number]["assetId"]) =>
-				asset === undefined
-					? ""
-					: requireAssetRef(
-							asset,
-							ctx.assets ?? new Map(),
-							"projectColumnToDetail image-map",
-						);
+			const imagePath = (
+				entry: (typeof column.mapping)[number],
+				language?: string,
+			) => {
+				const asset =
+					language === undefined
+						? entry.assetId
+						: entry.filesByCode?.[language];
+				if (asset === undefined || asset === "blank") return "";
+				if (typeof asset !== "string") return asset.address;
+				const source = localization.retainedMediaSourcePath({
+					kind: "case-image",
+					owner: column.uuid,
+					row: caseMappingRowUuid(column.uuid, entry),
+					language,
+				});
+				const assets = ctx.assets ?? new Map();
+				return (
+					placedMediaRef(asset, source, assets) ??
+					requireAssetRef(asset, assets, "projectColumnToDetail image-map")
+				);
+			};
 			const keys = mappingKeys(column.mapping);
 			// Only the case list runs an icon's action, so the case detail
 			// keeps the image (`menus-and-case-lists/16pp-…`).
@@ -516,16 +534,11 @@ function projectColumnBody(
 					}),
 					value:
 						entry.filesByCode === undefined
-							? repeatForLanguages(
-									localization.languages,
-									imagePath(entry.assetId),
-								)
+							? repeatForLanguages(localization.languages, imagePath(entry))
 							: Object.fromEntries(
-									Object.entries(entry.filesByCode).map(([code, asset]) => [
+									Object.keys(entry.filesByCode).map((code) => [
 										code,
-										typeof asset !== "string"
-											? asset.address
-											: imagePath(asset === "blank" ? undefined : asset),
+										imagePath(entry, code),
 									]),
 								),
 				})),
