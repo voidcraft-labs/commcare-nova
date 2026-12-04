@@ -498,6 +498,7 @@ type RunningCaseReadArgs = {
 	androidLookupReceipt?: string;
 	androidLookupDisplay?: "matches" | "all";
 	androidLookupCommand?: CalloutCommand;
+	androidLookupSelectedCases?: Readonly<Record<string, readonly string[]>>;
 	androidLookupProfile?: Uuid;
 	caseType: string;
 	/** Exact selected identities for a bounded, authoritative validation read. */
@@ -1204,6 +1205,7 @@ async function keepAndroidCalloutFormulaPage(args: {
 					searchAnswers: prepared.read.inputValues,
 					lookupData,
 					suiteScope,
+					selectedCases: read.androidLookupSelectedCases,
 					session,
 					sessionData,
 					timeZone: read.viewerTimeZone,
@@ -1288,6 +1290,7 @@ export async function loadCasesAction(
 							args.chosenCaseIds,
 							lookup,
 							args.androidLookupCommand,
+							args.androidLookupSelectedCases,
 						),
 					),
 				},
