@@ -741,9 +741,7 @@ function projectSortElements(
 					display:
 						sort.label === undefined
 							? { [localization.languages[0] ?? "en"]: "" }
-							: localization.textMap(
-									makeTranslationUnitId("case-sort", sort.uuid, "label"),
-								),
+							: localization.calculatedSortTextMap(sort),
 					sort_calculation: wire,
 				},
 			};

@@ -407,7 +407,6 @@ export interface ReadFacts {
 		readonly menu: number;
 		readonly row: number;
 		readonly pointer: string;
-		readonly display: Readonly<Record<string, string>>;
 	}[];
 	/** The rematched link owning a physical form_links row. HQ's array order and
 	 * scrubbed destination IDs can both change between reads of the same app. */

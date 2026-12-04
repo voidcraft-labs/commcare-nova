@@ -1760,7 +1760,8 @@ function compileArchive(
 		return base === undefined
 			? appStrings[key]
 			: ((typeof base === "string"
-					? localization.searchGroupText(language, base, forDefault)
+					? (localization.calculatedSortText(language, base, forDefault) ??
+						localization.searchGroupText(language, base, forDefault))
 					: undefined) ?? localization.wireTextFor(language, base));
 	};
 	const defaultHeldText =

@@ -368,6 +368,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"format-date",
 		"not",
 		"is-blank",
+		"normalize-space",
 		"concat",
 		"coalesce",
 		"if",
