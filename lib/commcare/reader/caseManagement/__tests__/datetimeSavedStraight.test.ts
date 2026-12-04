@@ -39,6 +39,7 @@ import type {
 	CaseOperationWrite,
 	CasePropertyDataType,
 } from "@/lib/domain";
+import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
@@ -115,7 +116,9 @@ async function read(body: Record<string, unknown>) {
 
 function hiddenClockBody(calculation: string, question = false) {
 	const doc = buildDoc({
-		...(question && { appSettings: { runsOnlyOn: "android" } }),
+		...(question && {
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+		}),
 		caseTypes: [
 			{
 				name: "patient",
@@ -170,6 +173,7 @@ it.each([
 		false,
 	],
 	["coalesce('', now(), today())", false],
+	["if(false(), date('2025-02-29'), now())", false],
 	[
 		"date(if(substr('2025-04-05T23:00:00Z', 10, 11) = 'T', '2025-04-06T01:30:00Z', '2025-04-05T23:00:00Z'))",
 		false,

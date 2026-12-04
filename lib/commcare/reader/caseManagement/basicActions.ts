@@ -1136,7 +1136,7 @@ function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
 		xform === undefined ||
 		bind?.logic.calculate === undefined ||
 		bind.logic.relevant !== undefined ||
-		field.node.initial !== undefined
+		field.node.text !== ""
 	)
 		return false;
 	const parsed = sharedFormSyntax(bind.logic.calculate);
@@ -1176,8 +1176,14 @@ function nativeDateOrBlank(
 			return (
 				syntax.args.length === 1 && !impossibleDateArgument(syntax.args[0])
 			);
-		case "if":
-			return syntax.args.length === 3 && syntax.args.slice(1).every(keepsDate);
+		case "if": {
+			const [test, yes, no] = syntax.args;
+			if (syntax.args.length !== 3 || !yes || !no) return false;
+			const truth = literalTruth(test);
+			return truth === undefined
+				? keepsDate(yes) && keepsDate(no)
+				: keepsDate(truth ? yes : no);
+		}
 		case "cond":
 			return (
 				syntax.args.length >= 3 &&
@@ -1190,6 +1196,15 @@ function nativeDateOrBlank(
 			return syntax.args.length > 0 && syntax.args.every(keepsDate);
 		default:
 			return isDateAnswer(syntax);
+	}
+}
+
+/** The fixed yes/no values that can make a lazy branch unreachable. */
+function literalTruth(syntax: FormSyntax | undefined): boolean | undefined {
+	while (syntax?.kind === "group") syntax = syntax.value;
+	if (syntax?.kind === "call" && syntax.args.length === 0) {
+		if (syntax.name === "true") return true;
+		if (syntax.name === "false") return false;
 	}
 }
 
