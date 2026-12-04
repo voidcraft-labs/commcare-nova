@@ -145,6 +145,7 @@ import {
 	type ColumnVia,
 	caseListColumnRuns,
 	caseListSingleFieldOrder,
+	caseListSortPick,
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
 	caseSelectionMaximum,
@@ -152,6 +153,7 @@ import {
 	caseWriteValueField,
 	columnPropertyCaseType,
 	creationLaunchSchema,
+	DATE_COUNT_DAYS,
 	entryPointByUuid,
 	type Form,
 	type FormType,
@@ -181,7 +183,9 @@ import { walkExpressionTerms } from "@/lib/domain/expression";
 import {
 	ancestorPath,
 	concat,
+	dateCoerce,
 	eq,
+	formatDate,
 	ifExpr,
 	isBlank,
 	isIn,
@@ -1534,7 +1538,8 @@ function buildCaseStoreSortKeys(
 		),
 	);
 	const picked = (order.choice?.picks ?? []).flatMap((pick) => {
-		if (unavailableIds.has(pick.column)) return [];
+		const { column } = caseListSortPick(order.plan, pick.column);
+		if (unavailableIds.has(column)) return [];
 		const alone = caseListSingleFieldOrder(
 			order.plan,
 			pick.column,
@@ -1719,6 +1724,30 @@ function sortKeysForRule(
 	}
 	if (column.kind === "calculated") return [];
 	const raw = read(column.field, column.via);
+	if (key.kind === "display-text" && column.kind === "date")
+		return [
+			expressionKey(
+				ifExpr(
+					isBlank(raw),
+					textLiteral(""),
+					formatDate(dateCoerce(term(raw)), column.pattern),
+				),
+				"text",
+			),
+		];
+	if (key.kind === "display-text" && column.kind === "worker-distance")
+		return [
+			{
+				kind: "distance",
+				...displayOwner,
+				mode: "display",
+				expression: term(raw),
+				valueId: caseSortDistanceValue(column.uuid),
+				comparator: "text",
+				direction,
+				blanks,
+			},
+		];
 	if (key.kind === "mapping-label" || key.kind === "mapping-position") {
 		if (column.kind !== "id-mapping" && column.kind !== "image-map") return [];
 		return [
@@ -1728,6 +1757,9 @@ function sortKeysForRule(
 				expression: term(raw),
 				direction,
 				blanks,
+				...(key.kind === "mapping-label" &&
+					column.kind === "id-mapping" &&
+					column.behavior !== "first-match" && { allLabels: true as const }),
 				rows: column.mapping.map((row, index) => {
 					const result =
 						key.kind === "mapping-label" && column.kind === "id-mapping"
@@ -1735,7 +1767,9 @@ function sortKeysForRule(
 							: String(index);
 					if (row.when) return { match: "condition", when: row.when, result };
 					const entire =
-						key.kind === "mapping-label" ||
+						(key.kind === "mapping-label" &&
+							column.kind === "id-mapping" &&
+							column.behavior === "first-match") ||
 						("match" in row && row.match === "exact");
 					return {
 						match: entire ? "exact" : "selected",
@@ -1751,9 +1785,18 @@ function sortKeysForRule(
 			? [expressionKey(linkDisplayValue(column), "text")]
 			: [];
 	}
-	if (column.kind !== "interval" && column.kind !== "overdue-marker") return [];
+	if (
+		column.kind !== "interval" &&
+		column.kind !== "overdue-marker" &&
+		column.kind !== "date-count"
+	)
+		return [];
 	const divisorDays =
-		column.kind === "interval" ? TIME_SINCE_UNIT_DAYS[column.unit] : 1;
+		column.kind === "interval"
+			? TIME_SINCE_UNIT_DAYS[column.unit]
+			: column.kind === "date-count"
+				? DATE_COUNT_DAYS[column.period]
+				: 1;
 	return [
 		{
 			kind: "interval-text",
@@ -1763,11 +1806,18 @@ function sortKeysForRule(
 			...(column.via !== undefined && {
 				relation: { via: column.via },
 			}),
-			display: column.kind === "interval" ? column.display : "flag",
+			display:
+				column.kind === "interval"
+					? column.display
+					: column.kind === "date-count"
+						? "count"
+						: "flag",
 			thresholdDays:
 				column.kind === "interval"
 					? column.threshold * divisorDays
-					: column.afterDays,
+					: column.kind === "overdue-marker"
+						? column.afterDays
+						: 0,
 			divisorDays,
 			text:
 				column.kind === "interval" ? order.locale.intervalText(column) : "*",

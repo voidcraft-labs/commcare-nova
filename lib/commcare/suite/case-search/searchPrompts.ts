@@ -56,6 +56,7 @@ import {
 	type InstanceDecl,
 	InstanceSink,
 } from "@/lib/commcare/xpath/wire/instances";
+import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	makeTranslationUnitId,
@@ -886,7 +887,18 @@ function buildValidation(
 			authored.fn === "true"
 		)
 			tests.pop();
-		tests.push(runtimeValidation.test);
+		// A check can already include one or more of the transport clauses,
+		// anywhere among its top-level conditions. Keep the authored order.
+		const clausesOf = (test: WireExpr) =>
+			test.k === "and" ? test.items : [test];
+		const textOf = (test: WireExpr) =>
+			serializeWire(test, { target: "suite" }).text;
+		const held = new Set(tests.flatMap(clausesOf).map(textOf));
+		tests.push(
+			...clausesOf(runtimeValidation.test).filter(
+				(test) => !held.has(textOf(test)),
+			),
+		);
 	}
 	return { test: w.and(...tests), ...(message !== undefined && { message }) };
 }

@@ -336,7 +336,7 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}input-no-runtime-names`,
 		"schema:CaseSearchProperty.input_",
 	),
-	addressDuplicateInput: drop(
+	addressDuplicateInput: take(
 		`${S}address-picker-redundant-input`,
 		"schema:CaseSearchProperty.input_",
 	),
@@ -2104,7 +2104,7 @@ function readPrompt(
 			if (address) {
 				const legacy = hasLegacyAddressInput(prompt);
 				if (legacy) prompt.take("input_", P.legacyAddressPicker, String).value;
-				else prompt.drop("input_", P.addressDuplicateInput);
+				else prompt.take("input_", P.addressDuplicateInput, String).value;
 				sameState(
 					ctx,
 					(legacy ? P.legacyAddressPicker : P.addressDuplicateInput).entry,

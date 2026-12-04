@@ -1187,6 +1187,10 @@ A direct copy keeps the selected leaf's lexical value. For a conditional calcula
 this depends on the branch that ran, including when the form saves the calculation
 through an untyped Hidden Value. A new numeric answer still passes the destination's
 numeric checks. The signed submission reads the saved case from the opening projection.
+Native untyped updates can also retain lexical text in date, datetime, time,
+location and multiple-choice properties. Queries that request a typed value
+interpret the retained text at read time. The stored text is available for
+labels, exact comparisons and recovery.
 The Postgres journey in `lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts`
 and the Vellum and Formplayer journey in `proof/editors/test_retype_retained_value.py`
 share HQ-authored sources, the multipart updates sent to their original app, and the
