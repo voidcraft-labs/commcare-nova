@@ -312,12 +312,12 @@
 		],
 		"valueClass": "child-cases-without-open",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: no editor produces it, since the Case Management tab offers only open and update (`caseConfigViewModel.actionType`) and an open writes its condition as `always` (`case_config_ui.js`)",
+		"dispositionCell": "**REFUSED**: not HQ-editable: the current Case Management editor saves the independent form as requiring an existing case and changes what workers select. An independent case can be opened through the form builder’s Save to Case question.",
 		"subject": "child-cases",
 		"reasons": [
 			{
 				"kind": "not-hq-editable",
-				"named": "no editor produces it, since the Case Management tab offers only open and update (`caseConfigViewModel.actionType`) and an open writes its condition as `always` (`case_config_ui.js`)"
+				"named": "the current Case Management editor saves the independent form as requiring an existing case and changes what workers select. An independent case can be opened through the form builder’s Save to Case question."
 			}
 		],
 		"platforms": {
@@ -5059,6 +5059,26 @@
 			"cell": "A basic subcase's link identifier writes `reference_id`, which names its index element in a build.",
 			"markers": []
 		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/subcases-reference-id-not-xml-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic child case’s saved connection cannot be an XML element name",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "subcase-index-not-xml-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare HQ uses the connection name as an XML element and cannot build the form.",
+		"subject": "child-cases",
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "Building the index in XFormCaseBlock.add_index_ref raises Invalid tag name."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
 		"gates": []
 	},
 	{

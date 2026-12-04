@@ -3401,24 +3401,31 @@ def _portable_basic_index(subcase):
     return _index_is_xml_name(name) and all(_worker_name_acceptance(name))
 
 
+def _basic_form_has_parent_case(form):
+    own = (form.get("actions") or {}).get("open_case") or {}
+    return form.get("requires") != "none" or _condition(own) != "never"
+
+
 custom_index_name = _subcase_reader(
-    lambda form, subcase: _named_basic_index(subcase) and _portable_basic_index(subcase)
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and _portable_basic_index(subcase)
 )
 custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
 subcase's portable saved index name other than ``parent``."""
 
+
 invalid_basic_index_name = _subcase_reader(
-    lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and _index_is_xml_name(subcase["reference_id"])
+    and not _portable_basic_index(subcase)
 )
 
-# The retired manifest entry also read dormant rows. Frozen controls
-# carrying that entry still exercise the exact old predicate.
-stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
 
-extension = _subcase_reader(
-    lambda form, subcase: subcase.get("relationship") == "extension" and _condition(subcase) != "never"
+nonxml_basic_index_name = _subcase_reader(
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and not _index_is_xml_name(subcase["reference_id"])
 )
-extension.__doc__ = """``forms-and-case-writes/subcases-relationship-extension``: ``relationship: extension``."""
+
 
 
 def not_name_question_repeat(use, manifest):
@@ -13255,7 +13262,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -13269,9 +13276,9 @@ def _quoted(text):
 
 def reserved_save_to_case_type(use, manifest):
     """``questions/savetocase-create-close-or-link-of-commcare-user-or-type-user``: a SaveToCase node whose case type
-    is ``user-owner-mapping-case``, or ``commcare-user`` where it creates, closes or links that case (its case holds
-    a ``create``, ``close`` or ``index``), which Vellum marks as an error (``saveToCase.js``'s ``case_type``
-    validation). The case type is the one Vellum reads: a create's quoted ``case_type`` calculate where one is
+    is ``user-owner-mapping-case``, or ``commcare-user`` with a create, close or link, which Vellum
+    marks as an error in ``saveToCase.js``'s ``case_type`` validation. A close on the actual worker record has its
+    own boundary. The case type is the one Vellum reads: a create's quoted ``case_type`` calculate where one is
     written, else ``vellum:case_type``; a create whose ``case_type`` is an expression is no case type it checks."""
     form, element = _form_element(use)
     if form is None:
@@ -13291,8 +13298,38 @@ def reserved_save_to_case_type(use, manifest):
         return True
     if case_type != USER_CASE_TYPE or case is None:
         return False
-    return any(case.find(f".//{{{CASE}}}{action}") is not None for action in ("create", "close", "index"))
+    return (
+        any(case.find(f".//{{{CASE}}}{action}") is not None for action in ("create", "index"))
+        or (case.find(f".//{{{CASE}}}close") is not None and not save_to_case_closes_worker_record(use, manifest))
+    )
 
+
+
+def save_to_case_closes_worker_record(use, manifest):
+    """The authored block addresses the actual worker's record and can close it."""
+    form, block = _form_element(use)
+    if form is None:
+        return None
+    if block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
+        return False
+    if block.find(f"{{{CASE}}}case/{{{CASE}}}close") is None:
+        return False
+    bind = form.bind(f"{form.paths[block]}/case/@case_id")
+    target = expression_tree(bind.get("calculate") or "") if bind is not None else None
+    if target is None:
+        return None
+    worker = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+              "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+    if target == expression_tree(worker):
+        return True
+    source = form.app_form[1] if form.app_form is not None else {}
+    for load in (source.get("actions") or {}).get("load_update_cases") or []:
+        if not isinstance(load, dict) or (load.get("auto_select") or {}).get("mode") != "usercase":
+            continue
+        tag = load.get("case_tag")
+        if isinstance(tag, str) and target == expression_tree(f"instance('commcaresession')/session/data/case_id_{tag}"):
+            return True
+    return False
 
 def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     update = case.find(f"{{{CASE}}}update")
@@ -16698,6 +16735,7 @@ VALUE_CLASSES = {
     "questions/relevance-bound-on-the-savetocase-node-itself": relevance_on_save_to_case,
     "questions/constraint-on-savetocase-case-leaves": constraint_in_save_to_case,
     "questions/create-case-id-live-calculate-outside-a-repeat": live_create_id,
+    "questions/close-the-worker-record-in-save-to-case": save_to_case_closes_worker_record,
     "questions/savetocase-create-close-or-link-of-commcare-user-or-type-user": reserved_save_to_case_type,
     "questions/bind-calculate-on-a-visible-question": calculate_on_shown_question,
     "questions/bind-on-an-attribute-path-not-owned-by-a-plugin-savetocase-model": attribute_bind_no_plugin_owns,
@@ -16755,6 +16793,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
+    "forms-and-case-writes/subcases-reference-id-not-xml-name": nonxml_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
         not_name_question_repeat

@@ -147,6 +147,60 @@ export interface AppendedBlockName {
 	readonly placement: CasePlacement;
 }
 
+/** Operations for the case blocks HQ appends to the primary instance root,
+ * in the same order as the compiled actions. A subcase already carried by
+ * source uses its source position, even when HQ also manages its settings. */
+export function appendedRootCaseOperations(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	plan: FormCaseWirePlan,
+	placements: ReadonlyMap<PlacementSubjectKey, PlannedPlacement>,
+): readonly Uuid[] {
+	const subcases =
+		plan.kind === "basic"
+			? new Map(
+					planBasicSubcases(doc, formUuid).map((subcase) => [
+						subcase.index,
+						subcase,
+					]),
+				)
+			: undefined;
+	return plan.appendedNames.flatMap(({ scope, placement }) => {
+		if (scope.segments().length !== 1) return [];
+		if (placement.kind === "advanced")
+			return operations.flatMap(({ uuid }) => {
+				const assigned = placements.get(uuid)?.placement;
+				return assigned?.kind === "advanced" && assigned.tag === placement.tag
+					? [uuid]
+					: [];
+			});
+		if (placement.kind !== "basic") return [];
+		if (placement.slot === "subcase") {
+			const subcase = subcases?.get(placement.index);
+			if (!subcase || subcase.inSource) return [];
+			return [
+				subcase.operationUuid,
+				...operations.flatMap(({ uuid }) =>
+					placements.get(uuid)?.sharesWith === subcase.operationUuid
+						? [uuid]
+						: [],
+				),
+			];
+		}
+		if (placement.slot === "own") {
+			const own = operations.find(({ action }) => action === "own");
+			return own === undefined ? [] : [own.uuid];
+		}
+		if (placement.slot !== "usercase") return [];
+		const worker = operations.find(({ uuid }) => {
+			const assigned = placements.get(uuid)?.placement;
+			return assigned?.kind === "basic" && assigned.slot === "usercase";
+		});
+		return worker === undefined ? [] : [worker.uuid];
+	});
+}
+
 /**
  * A Hidden Value an advanced form's source holds for an open action:
  * `nova_owner_<operation id>`, which the action names as its `owner_id`
@@ -651,7 +705,8 @@ function buildPlan(
 	const writesOwnBlock =
 		opensCase ||
 		(CASE_LOADING_FORM_TYPES.has(form.type) &&
-			actions.update_case.condition.type !== "never" &&
+			(actions.update_case.condition.type !== "never" ||
+				actions.close_case.condition.type !== "never") &&
 			!severalCasesForm(doc, form, moduleUuid));
 	if (writesOwnBlock)
 		appendedNames.push({
