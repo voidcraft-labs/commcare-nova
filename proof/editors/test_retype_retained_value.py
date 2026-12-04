@@ -442,7 +442,7 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
             assert "Which restored record should supply the value?" in edited.stored_source
             assert _identity(unit, app_id) == (app_id, menu_id, form_id, xmlns)
             reads = _reads(unit, app_id)
-            write_evidence("case-copy-later-hq-edit", {
+            write_evidence(f"case-copy-later-hq-edit-{choice}", {
                 key: reads[key] for key in ("application", "source", "currentVersion")
             })
 

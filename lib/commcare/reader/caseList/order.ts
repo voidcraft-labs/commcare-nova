@@ -643,6 +643,7 @@ export function readSortElements(
 								column?.short !== undefined &&
 								column.visibleInList !== false &&
 								body?.kind === "link" &&
+								(!tileList || column.sortPropertyWord === undefined) &&
 								columnFieldText(body) === property &&
 								body.field !== "case_id"
 							);
@@ -759,6 +760,13 @@ export function readSortElements(
 		}
 		// Every other key of the element is claimed whether or not it lands on a column.
 		const column = target === undefined ? undefined : joined.columns[target];
+		if (
+			tileList &&
+			column &&
+			(sortOnly || column.proposal.column.kind === "link") &&
+			calculated === null
+		)
+			column.sortPropertyWord = text;
 		const shadowedField =
 			calculated === null &&
 			field !== "" &&
@@ -1105,10 +1113,8 @@ export function retainSortComparisons(
 		properties,
 		caseListOrderOptions(mod, doc, mediaOn, lookupNaming),
 	);
-	const byOrder = new Map(
-		[...plan.fields, ...plan.carriers].flatMap((field) =>
-			field.rule ? [[field.rule.order, field.comparator] as const] : [],
-		),
+	const comparisonByColumn = new Map(
+		plan.authored.map(({ column, comparison }) => [column, comparison]),
 	);
 	const overrides = new Map<number, SortComparison>();
 	for (const column of config.columns) {
@@ -1126,9 +1132,7 @@ export function retainSortComparisons(
 							(index !== undefined && reading.textual.has(index))
 						? "text"
 						: undefined;
-		const derived = byOrder.get(
-			plan.introductionOrders.length + rule.priority + 1,
-		);
+		const derived = comparisonByColumn.get(column.uuid);
 		if (
 			comparison === undefined ||
 			derived === undefined ||
