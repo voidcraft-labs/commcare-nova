@@ -1932,6 +1932,7 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
     pytest.param(True, "household", "kept", id="optional-retype-secondary-case-type"),
     pytest.param(True, "household", "renamed", id="optional-retype-renamed-type-menu"),
     pytest.param(True, "household", "mixed", id="mixed-types-settings-lose-unlisted-type"),
+    pytest.param(True, "household", "mixed-flag-off", id="mixed-types-settings-keep-unlisted-with-flag-off"),
 ])
 def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
     hq, core_runner, editor_driver, tmp_path, conditional_retype, selected_type, menu_state,
@@ -1946,7 +1947,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
     from proof.editors.conftest import write_evidence
     from proof.hq import redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
-    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.seams import also_granted, api_rate_limits, flags
     from proof.matrix import retain
     from proof.matrix.bases import _pages
     from proof.matrix.bases.new_app import BASE as CASE_LIST, registration_source
@@ -1972,7 +1973,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             for position in (0, 1):
                 ops.upload_form_source(author, app_id, 1, position, registration_source, f"secondary-{position}")
             _pages.save_case_actions(author, app_id, 1, 0, name_path="/data/full_name")
-            requested = ["case", selected_type] if menu_state == "mixed" else [selected_type]
+            requested = ["case", selected_type] if menu_state.startswith("mixed") else [selected_type]
             _pages.save_module_attributes(author, app_id, 0, [
                 ("additional_case_types", one) for one in requested
             ], "second case type")
@@ -1981,7 +1982,11 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                     ("case_type", "historic_household"),
                 ], "rename the secondary type menu")
             menu_id = operations.held_app(state, app_id).get_module(0).unique_id
-            saved = pages.fresh_section_save(editor_driver, state, pages.MODULE_SETTINGS, app_id, menu_id)
+            if menu_state == "mixed-flag-off":
+                with flags(replace(configuration, flags=set()), record):
+                    saved = pages.fresh_section_save(editor_driver, state, pages.MODULE_SETTINGS, app_id, menu_id)
+            else:
+                saved = pages.fresh_section_save(editor_driver, state, pages.MODULE_SETTINGS, app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
             sent = [value for key, value in parse_qsl(saved.save.body.decode())
                     if key == "additional_case_types"]
@@ -1990,6 +1995,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 "kept": ([selected_type], [selected_type]),
                 "renamed": ([], [selected_type]),
                 "mixed": (["case"], ["case"]),
+                "mixed-flag-off": ([], requested),
             }
             assert (sent, held) == expected[menu_state], (sent, held)
             write_evidence(f"{witness}-settings-save", {"requested": requested, "sent": sent, "held": held})
@@ -2097,6 +2103,10 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 worker(stage, decision)
 
         open_and_save()
+        if menu_state == "mixed-flag-off":
+            with flags(replace(configuration, flags=set()), record):
+                exercise("hq-source-flag-off")
+            return
         exercise("hq-source")
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             credential = operations.seed_api_user(state, "scoped-notes@example.invalid", edit_locations=True)
