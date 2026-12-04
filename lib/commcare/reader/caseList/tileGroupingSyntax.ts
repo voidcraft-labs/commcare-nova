@@ -227,6 +227,67 @@ function unpackFilters(node: FormSyntax): {
 	return { step: node, filters };
 }
 
+/** Each connection supplies one attribute of the selected kind. Its filter
+ * sees the attribute text and position one. */
+function projectKeyTest(
+	node: FormSyntax,
+	attribute: string,
+): FormSyntax | undefined {
+	switch (node.kind) {
+		case "self":
+			return {
+				...node,
+				kind: "axis",
+				axis: "attribute",
+				value: { ...node, kind: "name", name: attribute, wildcard: false },
+			};
+		case "binary": {
+			const left = projectKeyTest(node.left, attribute);
+			const right = projectKeyTest(node.right, attribute);
+			return left && right && { ...node, left, right };
+		}
+		case "call": {
+			if (node.name === "position" && node.args.length === 0)
+				return { from: node.from, to: node.to, kind: "number", value: 1 };
+			const args = node.args.map((part) => projectKeyTest(part, attribute));
+			if (args.every((part) => part !== undefined)) return { ...node, args };
+			return;
+		}
+		case "group":
+		case "negative": {
+			const value = projectKeyTest(node.value, attribute);
+			return value && { ...node, value };
+		}
+		case "number":
+		case "string":
+			return node;
+	}
+}
+
+function readKeyTests(
+	filters: readonly FormSyntax[],
+	attribute: string,
+	room: CaseTileConnectionPredicate[],
+): boolean {
+	for (const filter of filters) {
+		const projected = projectKeyTest(filter, attribute);
+		const test = projected && predicate(projected);
+		if (!test) {
+			if (room.some(selectsNoConnections)) continue;
+			return false;
+		}
+		room.push(
+			test.kind === "position"
+				? {
+						kind: "constant",
+						matches: tileConnectionPosition(test.position) === 1,
+					}
+				: test,
+		);
+	}
+	return true;
+}
+
 type TileGroupSelector = Pick<
 	CaseTileGrouping,
 	"identifier" | "key" | "test" | "predicates"
@@ -259,12 +320,14 @@ function readTileGroupIdentifier(
 	let [selection, attributeStep] = steps;
 	let key: CaseTileGrouping["key"];
 	let missingAttribute: string | undefined;
+	let keyFilters: FormSyntax[] = [];
 	if (attributeStep) {
-		const attribute = connectionField(attributeStep);
+		const { step, filters } = unpackFilters(attributeStep);
+		keyFilters = filters;
+		const attribute = connectionField(step);
 		if (attribute === "case-type" || attribute === "relationship")
 			key = attribute;
 		else {
-			const step = attributeStep;
 			if (
 				step.kind !== "axis" ||
 				step.axis !== "attribute" ||
@@ -279,6 +342,15 @@ function readTileGroupIdentifier(
 	selection = step;
 	const predicates = readPredicates(filters);
 	if (!predicates) return;
+	if (
+		key !== undefined &&
+		!readKeyTests(
+			keyFilters,
+			key === "case-type" ? "case_type" : "relationship",
+			predicates,
+		)
+	)
+		return;
 	if (selection.kind === "axis" && selection.axis === "child")
 		selection = selection.value;
 	if (
