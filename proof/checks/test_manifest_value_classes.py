@@ -8703,6 +8703,21 @@ def _held_new():
                      standing=manifest_usage.REFUSED),
             accepted("app", tile("*[@not_supported = 'child']"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
         ),
+        "menus-and-case-lists/case-tile-group-web-apps-connection-name": (
+            refused("app", tile("ʰ"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("ʰ[@relationship = 'child']"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("café"), "schema:CaseTileGroupConfig.index_identifier",
+                     f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
+        ),
+        "menus-and-case-lists/case-tile-group-uses-last-position": (
+            refused("app", tile("parent[last()]"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[position() = last()]/@case_type"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("*[position() = 1]/@case_type"), "schema:CaseTileGroupConfig.index_identifier",
+                     f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
+        ),
         "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": (
             refused(
                 "app",
@@ -10057,7 +10072,25 @@ def _inline_preference_shapes():
     }
 
 
+def _navigation_audio_address_shapes():
+    local = "jr://file/commcare/audio/data/default.mp3"
+    url = "https://example.org/audio/visit.mp3"
+    key = "schema:Application.translations"
+
+    def app(value, locale_key="modules.m0.audio"):
+        return _app([_module([_form_json("none")], media_audio={"en": local})],
+                    langs=["en"], translations={"en": {locale_key: value}})
+
+    return (
+        refused("app", app(url), key, "/translations"),
+        refused("app", app("legacy audio address"), key, "/translations"),
+        accepted("app", app(url, locale_key="modules.m1.audio"), key, "/translations"),
+        accepted("app", app(local), key, "/translations", standing=manifest_usage.HELD),
+    )
+
+
 SHAPES = {
+    "application-and-settings/translations-generated-navigation-audio-without-local-reference": _navigation_audio_address_shapes(),
     **_inline_preference_shapes(),
     "menus-and-case-lists/advanced-inline-search-without-entry-query": _root_advanced_inline_search_shapes(),
     "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer": _basic_root_datetime_owner_shapes(),
