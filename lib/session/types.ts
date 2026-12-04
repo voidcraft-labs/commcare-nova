@@ -15,6 +15,7 @@ import type { CommCareServer } from "@/lib/deployment";
 import type { DeploymentView } from "@/lib/deployment/actions";
 import type { RemoteChangeDiscard } from "@/lib/deployment/types";
 import type { Uuid } from "@/lib/doc/types";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import type { MediaKind } from "@/lib/domain/multimedia";
 import type { PreviewAfterSubmitFrame } from "@/lib/preview/afterSubmitRouting";
 import type { AfterSubmitStackState } from "@/lib/preview/afterSubmitStack";
@@ -100,6 +101,7 @@ export type SidebarState = { open: boolean; stashed: boolean | undefined };
 export interface PreviewAndroidLookupReceipt {
 	readonly moduleUuid: Uuid;
 	readonly receipt: Uuid;
+	readonly command?: CalloutCommand;
 }
 
 export interface PreviewCaseChoice {

@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	wireRow,
+	wireTable,
+} from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
+import { compileCalloutInstanceScopes } from "@/lib/commcare/suite/case-list/calloutInstanceScope";
+import { count, gt } from "@/lib/domain/expression";
 import { concat, literal, prop, term } from "@/lib/domain/expression/builders";
 import type { CaseListDeviceLookup } from "@/lib/domain/modules";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
@@ -14,6 +20,7 @@ import {
 	androidListLookupRows,
 	rankAndroidCalloutFormulaRows,
 } from "../androidListLookup";
+import { previewLookupData } from "../lookupEvaluation";
 
 it("keeps the Android marker and the ordered fallback semantics", () => {
 	const responseKeys = ["first", "second", "third"];
@@ -111,6 +118,20 @@ it("binds a returned lookup to its exact definition and earlier choices", async 
 			{ parent: longId, ancestor: "household" },
 		),
 	).not.toBe(original);
+	const withCommand = async (kind: "menu" | "list") =>
+		androidCompanionListFrame(
+			...androidCompanionListFrameTexts(
+				"list",
+				"persona",
+				{ parent: longId },
+				lookup,
+				{
+					kind,
+					module: testUuid("same-lookup-module"),
+				},
+			),
+		);
+	expect(await withCommand("menu")).not.toBe(await withCommand("list"));
 });
 
 it("runs each surviving argument in normal mode and retains the exact legacy spelling until the last control opts in", async () => {
@@ -267,4 +288,88 @@ it("uses the current remote row without adding it to the restored case database"
 	expect(matched).toEqual([
 		{ ...candidate, calculated: { "android-callout-strength": "correct" } },
 	]);
+});
+
+it("loads the lookup table for the current menu command and refuses it for the direct form command", async () => {
+	const module = testUuid("companion-regions");
+	const form = testUuid("companion-region-visit");
+	const table = wireTable("regions", [{ name: "code", type: "text" }]);
+	const formula = count({ kind: "table-rows", tableId: table.id, where: [] });
+	const lookup: CaseListDeviceLookup = {
+		action: "org.example.SCAN",
+		label: "Scan",
+		responses: [],
+		extras: [
+			{ name: "regions", uuid: testUuid("companion-regions-extra"), formula },
+		],
+	};
+	const doc = buildDoc(
+		{
+			modules: [
+				{
+					uuid: module,
+					name: "Regions",
+					caseType: "region",
+					caseListConfig: {
+						columns: [],
+						searchInputs: [],
+						deviceLookup: lookup,
+					},
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "text", id: "notes" })],
+						},
+					],
+				},
+			],
+		},
+		(app) => {
+			app.appSettings.runsOnlyOn = "android";
+			app.modules[module].displayCondition = gt(formula, literal(0));
+		},
+	);
+	const data = previewLookupData({
+		projectRevision: "1",
+		definitions: [table],
+		rowsByTable: new Map([
+			[
+				table.id,
+				[
+					wireRow(table, "north", { code: "north" }),
+					wireRow(table, "south", { code: "south" }),
+				],
+			],
+		]),
+	});
+	const run = (suiteScope: ReadonlyMap<string, string>) =>
+		androidListLookupExtraValues({
+			lookup,
+			doc,
+			moduleUuid: module,
+			lookupData: data,
+			suiteScope,
+			session: { context: {}, user: {}, userPropertySlugs: {} },
+			sessionData: {},
+			caseDatabase: null,
+			legacyPlainText: false,
+			evaluate: async ({ source, instances }) =>
+				evaluate(source, {
+					getValue: () => undefined,
+					contextPath: "",
+					position: undefined,
+					resolveXPathInstance: (id) => instances.get(id),
+				}),
+		});
+	const scopeFor = compileCalloutInstanceScopes(doc, data.definitions);
+	const menuScope = scopeFor({ kind: "menu", module });
+	const directScope = scopeFor({ kind: "form", module, form });
+	expect(menuScope.get("item-list:regions")).toBe(
+		"jr://fixture/item-list:regions",
+	);
+	expect(directScope.has("item-list:regions")).toBe(false);
+	await expect(run(menuScope)).resolves.toEqual([["regions", "2"]]);
+	await expect(run(directScope)).rejects.toThrow("item-list:regions");
 });

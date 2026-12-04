@@ -29,6 +29,7 @@ import {
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { calloutCommandSchema } from "@/lib/domain/calloutCommand";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import {
@@ -98,6 +99,7 @@ import {
 import { workerLocationFixture, workerPlaceIds } from "./workerLocationFixture";
 
 const lookupChoiceSchema = z.strictObject({
+	command: calloutCommandSchema.optional(),
 	moduleUuid: uuidSchema,
 	receipt: uuidSchema,
 });
@@ -840,6 +842,7 @@ async function readOpening(
 					context.identity.personaUuid,
 					chosen,
 					lookup,
+					receipt.command,
 				),
 			);
 			const returned = await readAndroidPreviewCallout(
