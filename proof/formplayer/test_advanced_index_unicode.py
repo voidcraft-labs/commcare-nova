@@ -503,8 +503,14 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
 
 @pytest.mark.reader("formplayer")
 @pytest.mark.parametrize(
-    "name", ["parent.probe", "probeé", "აprobe", "AⅣprobe"],
-    ids=["ascii-dot", "common-unicode", "web-lexer-only", "xml-only"],
+    "name",
+    [
+        pytest.param("parent.probe", id="ascii-dot"),
+        pytest.param("probeé", id="common-unicode"),
+        pytest.param("აprobe", id="web-lexer-only"),
+        pytest.param("AⅣprobe", id="xml-only"),
+        *(pytest.param(name, id=f"generated-{name}") for name in ("close", "create", "bind", "instance", "parsererror")),
+    ],
 )
 def test_formplayer_reads_basic_registration_connection_names(
     hq, formplayer_runner, editor_driver, evidence, name,
@@ -551,10 +557,19 @@ def test_formplayer_reads_basic_registration_connection_names(
                         "//*[local-name()='index']/*[local-name()=$name]", name=name,
                     )
                     child_id = index.getparent().getparent().get("case_id")
+                    [parent] = [
+                        node for node in etree.fromstring(submission.instance).xpath("//*[local-name()='case']")
+                        if node.find("{*}create/{*}case_type") is not None
+                        and node.findtext("{*}create/{*}case_type") == menu.case_type
+                    ]
+                    parent_id = parent.get("case_id")
                     case = CommCareCase.objects.get_case(child_id, state.domain)
+                    target = CommCareCase.objects.get_case(parent_id, state.domain)
                     [saved_index] = [item for item in case.indices if item.identifier == name]
-                    assert (index.tag, saved_index.referenced_id) == (f"{{{CASE}}}{name}", index.text)
-                    evidence("basic-index-submitted", {"name": name, "caseType": case.type})
+                    assert index.tag == f"{{{CASE}}}{name}"
+                    assert parent_id == index.text == saved_index.referenced_id
+                    assert case.case_id != target.case_id and not case.closed and not target.closed
+                    evidence("basic-index-submitted", {"name": name, "caseType": case.type, "parentType": target.type})
 
         observe("hq")
         if name.isascii():
@@ -591,18 +606,46 @@ def _basic_registration_connection(state, base, driver, name, *, web):
 
 @pytest.mark.reader("android")
 @pytest.mark.parametrize(
-    "name,submits", [("parent.probe", True), ("probeé", True), ("აprobe", True), ("AⅣprobe", False)],
-    ids=["ascii-dot", "common-unicode", "modern-android-only", "xml-only"],
+    "name,submits",
+    [
+        pytest.param("parent.probe", True, id="ascii-dot"),
+        pytest.param("probeé", True, id="common-unicode"),
+        pytest.param("აprobe", True, id="modern-android-only"),
+        pytest.param("AⅣprobe", False, id="xml-only"),
+        *(pytest.param(name, True, id=f"generated-{name}") for name in ("close", "create", "bind", "instance", "parsererror")),
+    ],
 )
-def test_installed_android_reads_basic_registration_connection_names(hq, editor_driver, evidence, name, submits):
+def test_installed_android_reads_basic_registration_connection_names(
+    hq, editor_driver, evidence, monkeypatch, name, submits,
+):
     """The Robolectric device uses the host JVM table. The Android 23 instrumented parser verifies the floor."""
     from lxml import etree
 
+    from corehq.form_processor.models import CommCareCase
+
     from proof.android import observe
+    from proof.android.hq import DevicePeer
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.matrix import registry
     from proof.matrix.authoring import Authoring
     from proof.observe.record import Blobs
+
+    original_receipts = DevicePeer._stored
+
+    def read_saved_connections(peer, submissions):
+        receipts = original_receipts(peer, submissions)
+        for receipt in receipts:
+            receipt["connections"] = {
+                case_id: {
+                    "closed": case.closed,
+                    "links": {index.identifier: index.referenced_id for index in case.indices},
+                }
+                for case_id in receipt["cases"]
+                for case in [CommCareCase.objects.get_case(case_id, peer.served.domain)]
+            }
+        return receipts
+
+    monkeypatch.setattr(DevicePeer, "_stored", read_saved_connections)
 
     base = registry.base("hq-case-management")
     with hq_check(base.configuration) as (state, _):
@@ -630,10 +673,18 @@ def test_installed_android_reads_basic_registration_connection_names(hq, editor_
                 kept, = etree.fromstring(receipt["form"]["xml"].encode()).xpath(
                     "//*[local-name()='index']/*[local-name()=$name]", name=name,
                 )
-                assert kept.text == index.text and kept.get("case_type") == "household", receipt
+                [parent] = [
+                    node for node in etree.fromstring(receipt["form"]["xml"].encode()).xpath("//*[local-name()='case']")
+                    if node.findtext("{*}create/{*}case_type") == "household"
+                ]
+                parent_id = parent.get("case_id")
+                assert kept.text == index.text == parent_id and kept.get("case_type") == "household", receipt
+                assert child_id != parent_id
+                assert receipt["connections"][child_id] == {"closed": False, "links": {name: parent_id}}
+                assert receipt["connections"][parent_id]["closed"] is False
 
         observe_android("hq")
-        if name in ("parent.probe", "probeé"):
+        if submits and (name.isascii() or name == "probeé"):
             author = Authoring(state, {}, base.id, editor_driver, state.operation)
             later_review = republish_linked_form(
                 author, base, app_id, 0, 0, "/data/first_member", "basic-android-connection",
