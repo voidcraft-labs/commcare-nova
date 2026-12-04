@@ -1,7 +1,8 @@
 /** The deep-link journey owns a fresh app and two real cases per attempt.
  * A distractor sorts first, so falling back to the first case cannot pass. */
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import { asUuid } from "@/lib/domain";
+import { asUuid, NEW_APP_SETTINGS } from "@/lib/domain";
 import { buildUrl } from "@/lib/routing/location";
 import { buildFormLinksBlueprint, FORM_LINKS_SEED } from "./formLinksSeed";
 
@@ -72,4 +73,53 @@ export function deepLinksRoute(appId: string) {
 		kind: "app-setup",
 		section: "deep-links",
 	});
+}
+
+export const BATCH_DEEP_LINK_SEED = {
+	appName: "Smoke · Batch deep link",
+	moduleName: "Batch visits",
+	formName: "Close visits",
+	formUuid: testUuid("deep-links-batch-close"),
+	entryPointUuid: testUuid("deep-links-batch-endpoint"),
+	caseType: "visit",
+	fieldLabel: "Reason",
+} as const;
+
+export function buildBatchDeepLinkBlueprint(appId: string) {
+	const seed = BATCH_DEEP_LINK_SEED;
+	return buildDoc(
+		{
+			appId,
+			appName: seed.appName,
+			caseTypes: [{ name: seed.caseType, properties: [] }],
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			modules: [
+				{
+					name: seed.moduleName,
+					caseType: seed.caseType,
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple", maximum: 2 },
+					},
+					forms: [
+						{
+							uuid: seed.formUuid,
+							name: seed.formName,
+							type: "close",
+							postSubmit: "app_home",
+							fields: [
+								f({ kind: "text", id: "reason", label: seed.fieldLabel }),
+							],
+						},
+					],
+				},
+			],
+		},
+		(doc) => {
+			doc.forms[seed.formUuid].entryPoint = {
+				uuid: seed.entryPointUuid,
+				id: "close_visits",
+			};
+		},
+	);
 }

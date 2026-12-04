@@ -223,7 +223,7 @@ export function EntryPointPreviewLaunch({
 					<EntryPointCasePicker
 						key={`${entryPointUuid}:${persona}:${requirement.moduleUuid}`}
 						moduleUuid={requirement.moduleUuid}
-						caseType={requirement.caseType}
+						caseTypes={requirement.caseTypes}
 						multiple={multiple}
 						name={requirement.name}
 						personaUuid={persona === "me" ? undefined : persona}
@@ -300,9 +300,9 @@ export function EntryPointPreviewLaunch({
 	);
 }
 
-function EntryPointCasePicker(props: {
+interface EntryPointCasePickerProps {
 	moduleUuid: Uuid;
-	caseType: string;
+	caseTypes: readonly string[];
 	multiple: boolean;
 	name: string;
 	personaUuid?: string;
@@ -311,7 +311,43 @@ function EntryPointCasePicker(props: {
 	disabled: boolean;
 	onAppend: (caseId: string) => Promise<void>;
 	onRemove: (ordinal: string) => Promise<void>;
-}) {
+}
+function EntryPointCasePicker(props: EntryPointCasePickerProps) {
+	const [type, setType] = useState<string>();
+	const caseType =
+		type && props.caseTypes.includes(type) ? type : props.caseTypes[0];
+	const label = useId();
+	return (
+		<>
+			{props.caseTypes.length > 1 && (
+				<Field>
+					<FieldLabel htmlFor={label}>{props.name} case type</FieldLabel>
+					<Select
+						value={caseType}
+						onValueChange={(value) => setType(value ?? undefined)}
+						disabled={props.disabled}
+					>
+						<SelectTrigger id={label}>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{props.caseTypes.map((caseType) => (
+								<SelectItem key={caseType} value={caseType}>
+									{caseType}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</Field>
+			)}
+			<EndpointCasesOfType key={caseType} {...props} caseType={caseType} />
+		</>
+	);
+}
+
+function EndpointCasesOfType(
+	props: EntryPointCasePickerProps & { caseType: string },
+) {
 	const appId = useAppId();
 	const epoch = useProjectScopeEpoch();
 	const id = useId();
