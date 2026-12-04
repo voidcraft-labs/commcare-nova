@@ -1626,13 +1626,15 @@ with no case type of its own. Separate direct updates can write different
 properties when each runs at most once. A basic managed worker update can
 accompany a namespaced repeated create because the worker has an independent
 UUID. A single direct Save to Case update can also run once for each entry of
-one top-level repeat, including a query-driven repeat. The destination must be
-a declared worker property (the slug is emitted as an XML element name), never
-a built-in worker field, and never `case_name`: HQ permits writing the name and
-its byte oracle asserts exactly that, but materialization owns the worker's
-name here, so a form-written one would be silently replaced by the next persona
-edit. That refusal is a Nova authoring fence rather than a wire constraint, and
-it says so. On the wire this populates `usercase_update` and emits the
+one top-level repeat, including a query-driven repeat. An ordinary property
+write addresses a declared worker property. A Save to Case block for the
+submitting worker may also change the case's name or owner with a separate
+condition on either effect. It keeps the same case ID and `hq_user_id`.
+Signed Preview holds the ID seen at entry and verifies the worker can still
+access it at submission. A transfer can remove the record from the original
+worker's next restore. A later profile sync can set the name and owner back
+on the same row. Workspace roles and the worker's identity stay independent
+of those case effects. A basic worker update populates `usercase_update` and emits the
 `commcare_usercase` block, the computed `usercase_id` datum, and the
 `count(…) = 1` assertion — all three gated exactly as HQ gates them on
 `actions_use_usercase`, and the datum rides forms only, so a case list menu

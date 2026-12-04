@@ -3436,7 +3436,12 @@ async function resolveOperationProgram(
 				closes ||
 				operation.retype ||
 				((operation.owner || operation.rename) &&
-					operation.target.kind !== "worker-record") ||
+					operation.target.kind !== "worker-record" &&
+					!(
+						instance.envelope.advancedWorkerLoad &&
+						openingRows?.get(target.caseId)?.properties.hq_user_id ===
+							host.actingUserId
+					)) ||
 				operation.links?.length)
 		) {
 			throw new SubmissionRejectedError({

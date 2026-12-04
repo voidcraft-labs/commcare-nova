@@ -3360,6 +3360,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 		const placement = advancedPlacements?.get(
 			committedOperation.uuid,
 		)?.placement;
+		const load =
+			placement?.kind === "advanced"
+				? advancedLoads.get(placement.tag)
+				: undefined;
+		const advancedWorkerLoad = load?.auto_select?.mode === "usercase";
 		// HQ's native case actions emit count(answer) > 0 on their direct
 		// update leaves, even on an Open and on a non-primary load.
 		const withNativePresence =
@@ -3376,6 +3381,24 @@ export function buildCaseOperationProgramFromDoc(args: {
 					}
 				: boundOperation;
 		let operation = withoutAbsentAnswerWrites(withNativePresence);
+		if (advancedWorkerLoad && operation.action === "update") {
+			const omitted = (value: Expression | undefined) => {
+				const field = value === undefined ? undefined : bareRead(value);
+				return field !== undefined && absentRootFields.has(field);
+			};
+			operation = {
+				...operation,
+				...(omitted(operation.rename) && {
+					rename: undefined,
+					renameOnlyIfChanged: undefined,
+				}),
+				...(omitted(operation.owner) && {
+					owner: undefined,
+					ownerOnlyIfChanged: undefined,
+				}),
+			};
+		}
+
 		const calendarName = nameDayField(boundOperation);
 		if (
 			operation.action === "own" &&
@@ -3413,10 +3436,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 			blueprint.caseTypes ?? [],
 		);
 
-		const load =
-			placement?.kind === "advanced"
-				? advancedLoads.get(placement.tag)
-				: undefined;
 		const indexDatums =
 			placement?.kind === "advanced"
 				? advancedOpen.get(placement.tag)?.case_indices
@@ -3487,6 +3506,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(placement !== undefined && { physicalPlacement: placement }),
 			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
+			...(advancedWorkerLoad && { advancedWorkerLoad: true as const }),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
 				(ownSaveToCase ||
