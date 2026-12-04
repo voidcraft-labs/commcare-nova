@@ -146,6 +146,39 @@ describe("case-list Preview cell formatting", () => {
 			expect(html).not.toContain("commcarehq.org<");
 		});
 
+		it("reads link targets from the case data the device holds", () => {
+			const context = { ...EMPTY_CONTEXT, reading: "casedb" } as const;
+			const actual = {
+				...makeRow({ "case-id": "https://example.test/stored" }),
+				case_id: "https://example.test/actual",
+			};
+			const opaque = linkColumn(COLUMN_UUID, "case-id", "Case", "Open case");
+			const owner = linkColumn(COLUMN_UUID, "userid", "Owner", "Open owner");
+
+			const link = renderToStaticMarkup(
+				renderColumnCell(opaque, actual, context),
+			);
+			expect(link).toContain('href="https://example.test/actual"');
+			expect(
+				renderToStaticMarkup(renderColumnCell(owner, actual, context)),
+			).toBe("owner-test");
+		});
+
+		it("uses the saved choice text for a case-property link", () => {
+			const column = linkColumn(COLUMN_UUID, "asset", "Asset", "View asset");
+			const row = makeRow({ asset: ["https://example.test/asset"] });
+			const context = { ...EMPTY_CONTEXT, reading: "casedb" } as const;
+			const html = renderToStaticMarkup(renderColumnCell(column, row, context));
+			expect(html).toContain('href="https://example.test/asset"');
+			expect(html).toContain(">View asset</a>");
+			expect(
+				projectColumnDisplay(column, row, {
+					...context,
+					linkColumnInList: "raw-text",
+				}),
+			).toMatchObject({ text: "[View asset](https://example.test/asset)" });
+		});
+
 		it("refuses to make a script URL clickable, and still shows it", () => {
 			// The value is whatever a worker submitted, so a case property
 			// can hold anything. `target="_blank"` and `rel="noopener"`
@@ -201,9 +234,13 @@ describe("case-list Preview cell formatting", () => {
 		});
 	});
 
-	it.each(["not an address", "javascript:alert(1)", "   "])(
+	it.each([
+		["not an address", true],
+		["javascript:alert(1)", true],
+		["   ", false],
+	] as const)(
 		"shows a link fallback as written and filters it by the markdown a device holds for %j",
-		(address) => {
+		(address, hasLinkLabel) => {
 			const column = linkColumn(
 				COLUMN_UUID,
 				"photo_url",
@@ -235,9 +272,9 @@ describe("case-list Preview cell formatting", () => {
 				text: address.trim(),
 			});
 			/* The device's field is the column's display expression,
-			 * `[View photo](<value>)`, whatever the cell draws. */
+			 * `[View photo](<value>)` for a nonempty restored leaf. */
 			expect(filterKeepsRow([column], row, "View photo", EMPTY_CONTEXT)).toBe(
-				true,
+				hasLinkLabel,
 			);
 			if (address.trim())
 				expect(
@@ -438,57 +475,72 @@ describe("case-list Preview cell formatting", () => {
 			).toEqual({ kind: "value", text });
 		},
 	);
-	it("renders built-in case dates at native calendar precision across Results, Details and Quick Filter", () => {
-		const instant = new Date("2026-09-30T06:57:00.123Z");
-		const row = {
-			...makeRow({ attempt_at: "2026-09-29T23:57:00.123-07:00" }),
-			opened_on: instant,
-			modified_on: instant,
-		};
-		for (const property of ["date_opened", "last_modified"]) {
-			const plain = plainColumn(COLUMN_UUID, property, "When");
-			expect(filterKeepsRow([plain], row, "2026-09-29", EMPTY_CONTEXT)).toBe(
-				true,
-			);
-			expect(filterKeepsRow([plain], row, "23:57", EMPTY_CONTEXT)).toBe(false);
-			expect(projectColumnDisplay(plain, row, EMPTY_CONTEXT)).toEqual({
-				kind: "value",
-				text: "2026-09-29",
-			});
-			const date = dateColumn(COLUMN_UUID, property, "When", "%Y-%m-%d %H:%M");
-			expect(projectColumnDisplay(date, row, EMPTY_CONTEXT)).toEqual({
-				kind: "value",
-				text: "2026-09-29 00:00",
-			});
-			const mapping = idMappingColumn(COLUMN_UUID, property, "When", [
-				idMappingEntry("2026-09-29", "Yesterday"),
-			]);
-			expect(projectColumnDisplay(mapping, row, EMPTY_CONTEXT)).toEqual({
-				kind: "value",
-				text: "Yesterday",
-			});
-		}
-		expect(
-			projectColumnDisplay(
-				plainColumn(COLUMN_UUID, "attempt_at", "Event time"),
-				row,
-				EMPTY_CONTEXT,
-			),
-		).toEqual({ kind: "value", text: "2026-09-29T23:57:00.123-07:00" });
-		expect(
-			projectColumnDisplay(
-				dateColumn(COLUMN_UUID, "attempt_at", "Event time", "%Y-%m-%d %H:%M"),
-				row,
-				EMPTY_CONTEXT,
-			),
-		).toEqual({ kind: "value", text: "2026-09-29 23:57" });
-		expect(row.opened_on).toEqual(instant);
-	});
+	it.each([
+		[false, "2026-09-30"],
+		[true, "2026-09-29"],
+	] as const)(
+		"renders built-in case dates in Results, Details and Quick Filter when an unsynced transaction is present = %s",
+		(local, day) => {
+			const instant = new Date("2026-09-30T06:57:00.123Z");
+			const row = {
+				...makeRow({ attempt_at: "2026-09-29T23:57:00.123-07:00" }),
+				opened_on: instant,
+				modified_on: instant,
+				...(local &&
+					({
+						deviceLocalOpenedOn: true,
+						deviceLocalModifiedOn: true,
+					} as const)),
+			};
+			for (const property of ["date_opened", "last_modified"]) {
+				const plain = plainColumn(COLUMN_UUID, property, "When");
+				expect(filterKeepsRow([plain], row, day, EMPTY_CONTEXT)).toBe(true);
+				expect(filterKeepsRow([plain], row, "23:57", EMPTY_CONTEXT)).toBe(
+					false,
+				);
+				expect(projectColumnDisplay(plain, row, EMPTY_CONTEXT)).toEqual({
+					kind: "value",
+					text: day,
+				});
+				const date = dateColumn(
+					COLUMN_UUID,
+					property,
+					"When",
+					"%Y-%m-%d %H:%M",
+				);
+				expect(projectColumnDisplay(date, row, EMPTY_CONTEXT)).toEqual({
+					kind: "value",
+					text: `${day} 00:00`,
+				});
+				const mapping = idMappingColumn(COLUMN_UUID, property, "When", [
+					idMappingEntry(day, "Recorded day"),
+				]);
+				expect(projectColumnDisplay(mapping, row, EMPTY_CONTEXT)).toEqual({
+					kind: "value",
+					text: "Recorded day",
+				});
+			}
+			expect(
+				projectColumnDisplay(
+					plainColumn(COLUMN_UUID, "attempt_at", "Event time"),
+					row,
+					EMPTY_CONTEXT,
+				),
+			).toEqual({ kind: "value", text: "2026-09-29T23:57:00.123-07:00" });
+			expect(
+				projectColumnDisplay(
+					dateColumn(COLUMN_UUID, "attempt_at", "Event time", "%Y-%m-%d %H:%M"),
+					row,
+					EMPTY_CONTEXT,
+				),
+			).toEqual({ kind: "value", text: "2026-09-29 23:57" });
+			expect(row.opened_on).toEqual(instant);
+		},
+	);
 
 	it("renders a Search result's built-in case dates as HQ's results row writes them", () => {
-		// 06:57 UTC on 30 September is still 29 September in the viewer's
-		// zone, which is the day a browse list shows; a results row carries
-		// HQ's UTC day and HQ's instant text instead.
+		// A fresh browse reads both dates from the restore. A Search result
+		// preserves the clock for its last modification.
 		const instant = new Date("2026-09-30T06:57:00.123Z");
 		const row = { ...makeRow({}), opened_on: instant, modified_on: instant };
 		const results: ColumnDisplayContext = {
@@ -513,10 +565,10 @@ describe("case-list Preview cell formatting", () => {
 			kind: "value",
 			text: "2026-09-30T06:57:00.123000Z",
 		});
-		// The same row in a browse list shows the worker's day for both.
+		// The same row in a fresh browse uses the day from the restore.
 		expect(projectColumnDisplay(opened, row, EMPTY_CONTEXT)).toEqual({
 			kind: "value",
-			text: "2026-09-29",
+			text: "2026-09-30",
 		});
 	});
 

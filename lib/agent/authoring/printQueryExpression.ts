@@ -9,6 +9,7 @@ import { searchChoiceLengthColumn } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
+	isConditionArm,
 	isExpression,
 	isRelationPath,
 	type Literal,
@@ -159,7 +160,10 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
-		const reference = context.reference(value);
+		const reference =
+			value.kind === "field" && value.spelling === "absolute"
+				? undefined
+				: context.reference(value);
 		if (reference !== undefined) return reference;
 		switch (value.kind) {
 			case "literal":
@@ -206,7 +210,11 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "capture-link":
 				return call("capture-link", term({ kind: "field", uuid: value.field }));
 			case "field":
-				return call("field", quote(value.uuid));
+				return call(
+					"field",
+					quote(value.uuid),
+					...(value.spelling === "absolute" ? [quote("absolute")] : []),
+				);
 			case "session-user":
 				return call(
 					value.source === "worker-record" ? "worker-record" : "external-user",
@@ -243,6 +251,15 @@ export function queryPrinter(context: QueryPrintContext) {
 					quote(value.ownerCaseType),
 				);
 			case "session-datum": {
+				if (value.datum.kind === "new-case") return call("new-case-id");
+				if (value.datum.kind === "new-child-case")
+					return call(
+						"new-case-id",
+						quote(value.datum.caseType),
+						...(value.datum.operation === undefined
+							? []
+							: [identity("operation", value.datum.operation)]),
+					);
 				const chosen = readChosenCaseId(value);
 				if (chosen === undefined)
 					throw new Error(
@@ -270,6 +287,18 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "unowned":
 				return call(value.kind);
 			case "call":
+				if (value.fn === "cond")
+					return call(
+						value.fn,
+						...value.args.map((argument, index) =>
+							index % 2 === 0 &&
+							index < value.args.length - 1 &&
+							(isConditionArm(argument) ||
+								(argument.kind === "call" && argument.fn === "boolean"))
+								? predicate(argument)
+								: expression(argument),
+						),
+					);
 				if (value.fn === "position")
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")

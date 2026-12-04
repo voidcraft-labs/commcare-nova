@@ -90,6 +90,7 @@ describe("case-store harness — schema", () => {
 				"owner_id",
 				"status",
 				"opened_on",
+				"modified_by",
 				"modified_on",
 				"closed_on",
 				"case_name",
@@ -100,6 +101,7 @@ describe("case-store harness — schema", () => {
 				// The record's link history: whether every link change since it was
 				// created is known, and the links known cleared.
 				"index_history_complete",
+				"legacy_time_tags",
 				"cleared_index_identifiers",
 			]),
 		);
@@ -133,6 +135,7 @@ describe("case-store harness — schema", () => {
 				"case_type",
 				"property",
 				"original_value",
+				"legacy_time_tag",
 				"reason",
 				"from_type",
 				"to_type",

@@ -3,7 +3,7 @@
  * HQ's whole answer, each form's XForm under `_attachments` included, with
  * each form id replaced by its position token and every reference to a form
  * rewritten to the same token (`hqSourceBaseline.ts::normalizeHqAppSource`),
- * stored as canonical JSON text, every object's keys sorted. A form id in a source is a key into that read only, and the tokens are
+ * stored as canonical JSON text with starting-value maps in their saved order. A form id in a source is a key into that read only, and the tokens are
  * consistent keys, so the reader resolves a link or a case list form through
  * them as through a read's own ids.
  *
@@ -19,7 +19,10 @@ import { parseHqJsonText } from "@/lib/commcare/hq/jsonText";
 import { expectedXmlnsOf } from "@/lib/commcare/hq/sharedFormSource";
 import type { WireIdentity } from "@/lib/commcare/wireIdentity";
 import type { BlueprintDoc } from "@/lib/domain";
-import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
+import {
+	hqSourceBaselineText,
+	ORDERED_PRELOAD_BASELINE_KEY,
+} from "../hqSourceBaseline";
 
 function notASource(key: string): string {
 	return `Nova tried to read a stored baseline as an app source and it is not one (missing ${key}). \`readAppBaseline\` verifies a baseline before it is read; this value did not come from it.`;
@@ -34,22 +37,19 @@ export function sourceFromBaseline(normalized: unknown): HqAppSource {
 		Array.isArray(normalized)
 	)
 		throw new Error(notASource("doc_type"));
-	const parsed = parseHqAppSource(normalized as Record<string, unknown>, {
-		admit: "any",
-	});
+	const { [ORDERED_PRELOAD_BASELINE_KEY]: _ordered, ...source } =
+		normalized as Record<string, unknown>;
+	const parsed = parseHqAppSource(source, { admit: "any" });
 	if (parsed.kind === "malformed") throw new Error(notASource(parsed.key));
 	return parsed.source;
 }
 
 /**
- * `source` with every object's keys in the order a stored baseline holds
- * them: sorted by code unit, as `canonicalJsonText` writes the stored text.
- * The reader reads some maps in their key order (an operation's writes from
- * HQ's `update` map), so a source read beside a baseline is read in this
- * order, and the two readings of one app are one document.
+ * Read a live source using the same map ordering as a stored baseline.
+ * HQ's starting-value maps preserve their own order in both reads.
  */
 export function inStoredKeyOrder(source: HqAppSource): HqAppSource {
-	return sourceFromBaseline(parseHqJsonText(canonicalJsonText(source.raw)));
+	return sourceFromBaseline(parseHqJsonText(hqSourceBaselineText(source.raw)));
 }
 
 /**

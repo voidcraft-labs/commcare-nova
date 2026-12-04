@@ -23,12 +23,12 @@ import type {
 import type {
 	CalculatedValue,
 	CaseGroup,
-	CaseIndexRow,
 	CasePropertyFailure,
 	CaseRow,
 	CaseRowWithCalculated,
 	ConversionImpact,
 	CreatedChildCaseReceipt,
+	DeviceCaseDatabase,
 	JsonObject,
 	JsonValue,
 	ParkedValueEntry,
@@ -497,6 +497,8 @@ export interface SubmissionOperationAnswers {
 		readonly iterations: ReadonlyArray<ReadonlyArray<SubmissionAnswerEntry>>;
 		/** For each nested row, the zero-based live row of its enclosing repeat. */
 		readonly parentIterations?: readonly number[];
+		/** Physical row within its parent when irrelevant earlier rows were omitted. */
+		readonly instancePositions?: readonly number[];
 	}>;
 }
 
@@ -584,6 +586,10 @@ export type SubmissionResult =
 	| {
 			kind: "registration";
 			receiptOutsideRun?: true;
+			deviceJournal?: {
+				readonly order: string;
+				readonly hasLocalCases?: true;
+			};
 			submissionLocation?: DeviceLocation | null;
 			caseId: string;
 			/** Flat compatibility alias for a pre-deploy FormScreen. */
@@ -592,17 +598,15 @@ export type SubmissionResult =
 			 * authored-child/parent mapping cannot be reconstructed safely. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "followup";
 			receiptOutsideRun?: true;
+			deviceJournal?: {
+				readonly order: string;
+				readonly hasLocalCases?: true;
+			};
 			submissionLocation?: DeviceLocation | null;
 			caseIds: ReadonlyArray<string>;
 			/** Present only for a singleton result. A true batch has no scalar
@@ -613,17 +617,15 @@ export type SubmissionResult =
 			/** Absent only for a historical flat child-id receipt. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "close";
 			receiptOutsideRun?: true;
+			deviceJournal?: {
+				readonly order: string;
+				readonly hasLocalCases?: true;
+			};
 			submissionLocation?: DeviceLocation | null;
 			caseIds: ReadonlyArray<string>;
 			/** Present only for a singleton result. A true batch has no scalar
@@ -634,26 +636,18 @@ export type SubmissionResult =
 			/** Absent only for a historical flat child-id receipt. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "survey";
 			receiptOutsideRun?: true;
+			deviceJournal?: {
+				readonly order: string;
+				readonly hasLocalCases?: true;
+			};
 			submissionLocation?: DeviceLocation | null;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| PreviewUnavailableResult
 	| { kind: "unauthenticated" }

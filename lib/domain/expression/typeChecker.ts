@@ -1,9 +1,12 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
-import { restoredCasePosition } from "./types";
+import { formPositionField, restoredCasePosition } from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
-import type { CasePropertyDataType } from "../casePropertyTypes";
+import {
+	CASTING_PROPERTY_TYPES,
+	type CasePropertyDataType,
+} from "../casePropertyTypes";
 import { caseDataTypeForFieldKind } from "../caseTypes";
 import { reachedPropertyType } from "../columnRelation";
 import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
@@ -72,6 +75,7 @@ import {
 	unlowerableLeaves,
 } from "./instantOperand";
 import { numericAnswerText } from "./numberLiteral";
+import { repeatHasAtMostOneRow } from "./openingRepeat";
 import { type SlotProfile, serverOnlySearchSlot } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import {
@@ -801,6 +805,14 @@ export function typeOf(
 				...(type.caseIdOf === undefined ? {} : { caseIdOf: type.caseIdOf }),
 			};
 }
+/** The native value class used by an untyped case-write leaf. */
+export function heldTypeOf(
+	expression: Expression,
+	ctx: RecordQueryContext,
+): NodeType["held"] | undefined {
+	return infer(expression, ctx, undefined, true).type?.held;
+}
+
 export function checkExpression(
 	expression: Expression,
 	ctx: ExpressionContext,
@@ -812,8 +824,30 @@ export function checkExpression(
 		expectation.kind === "condition" ? "condition" : "value",
 		true,
 	);
+	const branchErrors = outcome.errors.filter(
+		({ code }) => code === "branch-values",
+	);
+	const lexicalOutputs: CheckPath[] = [];
+	if (
+		branchErrors.length > 0 &&
+		ctx.slot.slot === "case_operation_write_value" &&
+		expectation.kind === "assignment" &&
+		expectation.destinations.length > 0 &&
+		expectation.destinations.every((type) => type === "text")
+	)
+		visitAssignmentOutputs(expression, [], (_, path) =>
+			lexicalOutputs.push(path),
+		);
 	const errors = [
-		...outcome.errors,
+		...outcome.errors.filter(
+			(error) =>
+				error.code !== "branch-values" ||
+				!lexicalOutputs.some(
+					(path) =>
+						error.path.length <= path.length &&
+						error.path.every((step, index) => path[index] === step),
+				),
+		),
 		...searchRuntimeFindings(expression, ctx),
 		...csqlFindings(expression, ctx),
 	];
@@ -937,7 +971,20 @@ export function checkExpression(
 		);
 	if (expectation.kind === "value" && expectation.type !== undefined) {
 		const data = scalarDataType(outcome.type?.data);
-		if (data !== undefined && !typesCompatible(data, expectation.type))
+		// A case property is a saved lexical value. The opening assignment
+		// casts that particular value when the typed question opens.
+		const castsCaseText =
+			ctx.slot.entity === "field" &&
+			ctx.slot.slot === "default_value" &&
+			data === "text" &&
+			expression.kind === "term" &&
+			expression.term.kind === "form-case" &&
+			CASTING_PROPERTY_TYPES.has(expectation.type as CasePropertyDataType);
+		if (
+			data !== undefined &&
+			!castsCaseText &&
+			!typesCompatible(data, expectation.type)
+		)
 			errors.push({
 				path: [],
 				code: "expected-value",
@@ -1304,6 +1351,17 @@ function admission(
 		);
 
 	if (ctx.ruleSet === "record") {
+		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
+			const repeat = formPositionField(expression)?.uuid;
+			const source = ctx.sourceNode.uuid;
+			if (
+				repeat !== undefined &&
+				ctx.form?.fields.get(repeat)?.kind === "repeat" &&
+				(repeat === source ||
+					ctx.form.fields.get(source)?.repeats.includes(repeat))
+			)
+				return undefined;
+		}
 		// The no-argument position reads the current choice candidate. Core's
 		// one-argument form reads the first named node and fails if it is absent.
 		if (
@@ -1447,6 +1505,12 @@ function admission(
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
 				!choiceLengthOperand &&
 				!searchDefaultNumber(expression, profile) &&
+				!(
+					expression.kind === "call" &&
+					expression.fn === "cond" &&
+					ctx.slot.slot === "case_operation_write_value" &&
+					position !== "condition"
+				) &&
 				!effectiveBooleanOfAnswer(expression, position)) ||
 			(!tabCollection &&
 				(expression.kind === "cases" || expression.kind === "table-rows")) ||
@@ -2011,15 +2075,16 @@ function chosenCaseAdmission(
 	datum: DatumRef,
 	ctx: ExpressionContext,
 ): CheckError | undefined {
-	// A case change's target, or a link's, may name a case the form's entry
-	// chose (an advanced form's chain load is that session value), read as
-	// the form reads any session value: supplied by its entry as one case.
+	// A case change's target or link can read a case ID supplied by its
+	// entry, including an ID allocated there before the form opens.
 	if (
 		ctx.slot.slot === "case_operation_target_expression" ||
 		ctx.slot.slot === "case_operation_link_target_expression"
 	)
 		return (datum.kind === "selected-case" ||
-			datum.kind === "form-selection") &&
+			datum.kind === "form-selection" ||
+			datum.kind === "new-case" ||
+			datum.kind === "new-child-case") &&
 			ctx.supplies.refs.some(
 				(supply) =>
 					supply.scalar && datumRefKey(supply.ref) === datumRefKey(datum),
@@ -3146,8 +3211,31 @@ function inferNode(
 		case "call": {
 			const spec = FUNCTION_REGISTRY.get(expression.fn);
 			const ordered = ORDERED_NODESET_FUNCTIONS.has(expression.fn);
+			const branches =
+				spec?.returnsBranch && spec.passThrough?.(expression.args.length);
 			const argumentNodes = expression.args.map((argument, index) => {
-				const type = read(argument, ["call", "args", index]);
+				const path = ["call", "args", index];
+				const recordTest =
+					branches && ctx.ruleSet === "record" && !branches.has(index);
+				// Core's cond() takes any scalar it can unpack and convert
+				// to a boolean. A record's outer predicate slot stays typed.
+				const scalarTest =
+					recordTest &&
+					expression.fn === "cond" &&
+					(!("profile" in ctx) ||
+						ctx.slot.slot === "case_operation_write_value") &&
+					!effectiveBooleanOfAnswer(argument, "condition");
+				const type = scalarTest
+					? inferAt(argument, ctx, errors, path)
+					: read(
+							argument,
+							path,
+							recordTest
+								? "condition"
+								: branches && ctx.ruleSet === "record"
+									? position
+									: undefined,
+						);
 				if (spec?.paramTypes?.[index] === "number")
 					numericLiteral(argument, ["call", "args", index], errors);
 				if (ordered && readsSearchResults(argument))
@@ -3157,10 +3245,9 @@ function inferNode(
 					});
 				return type;
 			});
-			if (spec?.returnsBranch === true) {
-				const branches = spec.passThrough?.(expression.args.length);
+			if (branches) {
 				return branchResult(
-					argumentNodes.filter((_, index) => branches?.has(index) === true),
+					argumentNodes.filter((_, index) => branches.has(index)),
 					ctx,
 					errors,
 					["call"],
@@ -4107,7 +4194,10 @@ function structuralSeveral(
 		),
 	);
 	const crossed = repeatsOn(term.kind === "form-node" ? term.node : term).find(
-		(repeat) => !inside.has(repeat) && !filtered.has(repeat),
+		(repeat) =>
+			!inside.has(repeat) &&
+			!filtered.has(repeat) &&
+			!repeatHasAtMostOneRow(form, repeat),
 	);
 	return crossed === undefined
 		? undefined

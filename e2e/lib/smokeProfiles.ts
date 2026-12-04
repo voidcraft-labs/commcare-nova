@@ -25,6 +25,7 @@ export const SMOKE_PROFILES = [
 	"form-refused",
 	"menu-held-case",
 	"independent-form-choices",
+	"received-case-identities",
 	"shared-form-entries",
 	"here-column",
 	"sort-by",

@@ -55,6 +55,12 @@ through the projection `lib/commcare/suite/case-search/xpathQuery.ts` reads for
 the wire. Calculated columns and sort keys, ordinary and grouped, compile under
 the columns half, the filter under the filter half.
 
+A restored case type uses Core’s boundary trim for local list membership,
+case-type expressions, related records and the signed form selection. HQ
+keeps the submitted type for Search and server processing. PostgreSQL
+keeps that spelling on the row. The existing exact type index covers
+ordinary rows and a partial index covers only types Core trims on restore.
+
 Under `casedb`, `date_opened` and `last_modified` read as the date of
 `javaLocalTimestamp(viewerTimeZone, stored_timestamp)`, Core's casedb `DateData`. Under
 `results`, `date_opened` is the UTC calendar date of `opened_on` (HQ's
@@ -198,35 +204,16 @@ dates have different spellings.
 HQ's exact `terms` on the text a case holds (`compileTerm.ts::compileStoredText`:
 `properties->>'p'` uncast, a system anchor its column, a multi-select its
 choices joined by spaces), each item bound as the text the device sends and
-none dropped; a `''` item matches the property absent or empty, and `!=` is
-the two-valued negation (`compilePredicate.ts::compileValueListEquality`). A
-number property and a time property are the two respellings, because Nova
-stores neither as the text a device wrote
-(`submissionEnvelope.ts::storageValueFromEvaluation`). A number's stored text
-is its canonical spelling (`formatNumeric`), and each item that reads as a
-number is compared as the text Nova would store for it (`'1.10'` as `'1.1'`,
-as HQ finds the case a device wrote `1.10` for). A time is stored as its wall
-clock with the `Z` storage tag (`10:00:00.000Z`; `10:00:00Z` from before the
-millisecond rule), where a device writes the bare `HH:MM:SS.mmm` that HQ
-holds, so each item that reads as a time is compared as the typed `time` a
-single value's equality compares (`'10:00:00.000'` finds that case, as HQ
-does), and an item that reads as no time matches no time. A date needs no
-respelling: a device writes `yyyy-MM-dd` and Nova stores that text. The
-divergence left: HQ matches only the exact spelling, so where the item or the
-device's text is not the canonical one (a case a device wrote `05`, an item
-`'5.0'` for a case written `5`, an item `'10:00'` for a time written
-`10:00:00.000`), HQ finds nothing while Nova finds every spelling of the
-same number or clock.
-A blank item is the other: HQ reads a list with a terms query and never as
-its missing-property check (`es/case_search.py::case_property_query` takes
-the `case_property_missing` branch only for a bare `''`), so it finds a case
-whose property a device wrote blank and not one that never held the property.
-Nova stores both as the key's absence, so a `''` item, fixed or a runtime
-value that is blank, finds both, the same blank `= ''` reads everywhere in
-Nova. A Search field's condition authors lists in the builder, the record
-dialect and MCP, so an authored search meets both divergences; a list item
-that is the field's own answer, read inside its `when-input-present`, is never
-blank. A
+none dropped. A `''` item matches a present empty property. `!=` is
+the two-valued negation (`compilePredicate.ts::compileValueListEquality`). A Decimal written by a form is read with the text of the case update's
+untyped bind. Core writes a whole seven as `7`, a fraction as its Java text,
+and values within a billionth of a Java long as that long. Postgres computes
+this text from the stored binary64 value. A numeric property carrying a
+string across a retype keeps that string, including leading zeros. Search
+compares each offered term exactly. `007`, `7` and `7.0` can select different cases.
+A time term compares the full stored spelling, including precision and offset.
+An empty term in a list only finds a present empty property. A bare blank Search
+input follows the separate missing-property rule in HQ. A
 `within-distance` whose radius or unit is a value (a browse list's filter can
 hold one; a CSQL slot's fold makes both literal) compiles as a `CASE` over the
 nine units' meter factors (`lib/domain/expression/distance.ts::METERS_PER_DISTANCE_UNIT`),
@@ -367,3 +354,5 @@ casts, including constant operands in untaken branches. A nonempty malformed
 operand still fails. Submission evaluation attributes SQL temporal format and
 range failures to the operation, property slot and source field identities,
 retaining the original database cause and rolling back all effects.
+
+Core trims restored property text through U+0020 at either end. Queries over the device case database and signed form openings apply that rule before comparing or copying a leaf. A saved property named `case-id` reads as the opaque case ID. The effective owner comes from the restored `userid` entry. Online Search still reads indexed values with their stored spelling.

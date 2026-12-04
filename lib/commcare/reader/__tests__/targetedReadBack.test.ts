@@ -79,6 +79,7 @@ import {
 	publishExpansion,
 	publishedCorpus,
 	publishRefuses,
+	withPublishedKeyOrigins,
 } from "./publishedDocuments";
 import { retainedSourceBody } from "./readerInput";
 
@@ -93,9 +94,11 @@ const MEDIA_KIND_OF_EXTENSION: Readonly<Record<string, MediaKind>> = {
 
 /** The document as the reader returns its pair's member. */
 function canonical(doc: BlueprintDoc): BlueprintDoc {
-	return READER_CANONICAL_CHOICES.reduce(
-		(current, choice) => choice.apply(current),
-		doc,
+	return withPublishedKeyOrigins(
+		READER_CANONICAL_CHOICES.reduce(
+			(current, choice) => choice.apply(current),
+			doc,
+		),
 	);
 }
 

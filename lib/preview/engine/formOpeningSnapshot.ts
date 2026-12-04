@@ -1,7 +1,12 @@
 import { z } from "zod";
+import {
+	restoreRetainedCaseClocks,
+	withSnapshotDecimals,
+} from "@/lib/case-store/restoredCaseValue";
 import type { CaseRow } from "@/lib/case-store/store";
 import {
 	type BlueprintDoc,
+	type CaseType,
 	operationSavesOnlyChanged,
 	type Uuid,
 	uuidSchema,
@@ -13,6 +18,7 @@ import type {
 	WebFormActivityEntry,
 	WebFormActivityNotice,
 } from "@/lib/domain/webFormActivity";
+import type { DeviceReceiptRange } from "./deviceJournal";
 import type { EntrySessionData } from "./entrySessionData";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { LookupFixtureDataWire } from "./lookupDataBinding";
@@ -54,15 +60,20 @@ export function openingCaseData(
 
 export function restoreOpeningCases(
 	snapshot: FormOpeningCaseData,
+	caseTypes?: readonly CaseType[] | null,
 ): CaseDatabaseSnapshot {
+	const restored = restoreRetainedCaseClocks(snapshot, caseTypes);
 	return {
-		...snapshot,
-		rows: snapshot.rows.map((row) => ({
-			...row,
-			opened_on: row.opened_on === null ? null : new Date(row.opened_on),
-			modified_on: row.modified_on === null ? null : new Date(row.modified_on),
-			closed_on: row.closed_on === null ? null : new Date(row.closed_on),
-		})),
+		...restored,
+		rows: withSnapshotDecimals(restored.rows, restored.propertyTypes).map(
+			(row) => ({
+				...row,
+				opened_on: row.opened_on === null ? null : new Date(row.opened_on),
+				modified_on:
+					row.modified_on === null ? null : new Date(row.modified_on),
+				closed_on: row.closed_on === null ? null : new Date(row.closed_on),
+			}),
+		),
 	};
 }
 
@@ -102,6 +113,7 @@ export interface ReceiptRunTransition {
 }
 
 export interface FormOpeningProjection {
+	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 	readonly webActivity?: WebFormActivityEntry;
 	/** A bound restore's start is the conservative proof of when the
 	 * worker could first see the rows. Held through the choice walk. */
@@ -129,6 +141,9 @@ export interface FormOpeningProjection {
 	 * (`afterSubmission`), held there until sync though a restore may omit
 	 * them (a case it closed). */
 	readonly submittedCaseIds?: readonly string[];
+	/** Receipt identities kept in the sealed opening for the next manual choice. */
+	readonly submittedEntryKeys?: readonly string[];
+	readonly submittedReceiptRange?: DeviceReceiptRange;
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;
@@ -138,7 +153,7 @@ export interface FormOpeningProjection {
 }
 
 export const signedOpeningSchema = z.strictObject({
-	version: z.literal(1),
+	version: z.union([z.literal(1), z.literal(2)]),
 	content: z.string(),
 	signature: z.string().regex(/^[0-9a-f]{64}$/),
 });

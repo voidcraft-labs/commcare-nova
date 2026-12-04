@@ -354,8 +354,29 @@ export function applyFormMutation(
 								!Object.hasOwn(patch, "typeChoice"))
 						)
 							delete prospective.typeChoice;
+						if (
+							prospective.action !== "create" ||
+							(prospective.caseType !== current.caseType &&
+								!Object.hasOwn(patch, "typeExpression"))
+						)
+							delete prospective.typeExpression;
 						if (prospective.action !== "create")
 							delete prospective.ownerAfterCreate;
+						if (
+							prospective.action !== "update" &&
+							prospective.action !== "create"
+						) {
+							delete prospective.retypeExpression;
+							delete prospective.retypeCondition;
+						}
+						if (
+							(prospective.action !== "update" &&
+								prospective.action !== "create") ||
+							(Object.hasOwn(patch, "rename") &&
+								!Object.hasOwn(patch, "renameCondition") &&
+								(patch.rename === null || patch.rename === undefined))
+						)
+							delete prospective.renameCondition;
 						// Saving a name or owner only when changed means nothing once
 						// the patch stops saving that name or owner. A flag the patch
 						// itself sets stays for the gate to judge.
@@ -502,11 +523,19 @@ export function applyFormMutation(
 						 * Assign these keys directly so a granular unlink remains a
 						 * complete CaseOperationLink and composes with concurrent edits
 						 * to its type or relationship. */
+						const previousOpUuid =
+							link.target?.kind === "op" ? link.target.opUuid : undefined;
 						for (const [key, value] of Object.entries(semantic.patch)) {
 							if (value !== undefined) {
 								(link as unknown as Record<string, unknown>)[key] = value;
 							}
 						}
+						if (
+							link.target?.kind !== "expression" &&
+							(link.target?.kind !== "op" ||
+								link.target.opUuid !== previousOpUuid)
+						)
+							delete link.keepTargetId;
 						form.caseOperations = operations;
 						return;
 					}

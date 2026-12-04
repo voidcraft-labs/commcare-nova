@@ -1,4 +1,8 @@
 import type { CaseIndexRow } from "@/lib/case-store";
+import {
+	restoredCasePropertyText,
+	restoredLegacyWallClock,
+} from "@/lib/case-store/restoredCaseValue";
 import { workerFixtureRow } from "@/lib/commcare/lookup/row";
 import { INLINE_SEARCH_RESULTS_INSTANCE } from "@/lib/commcare/session";
 import { COMMCARE_SESSION_CONTEXT_FIELDS } from "@/lib/commcare/sessionContext";
@@ -21,11 +25,11 @@ import {
 	orderedOrganizationLevels,
 	type Uuid,
 } from "@/lib/domain";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import {
 	entryDatumSupplies,
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
-import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	walkExpressionNodes,
@@ -38,9 +42,10 @@ import type {
 	XPathInstance,
 	XPathNode,
 } from "@/lib/preview/xpath/runtimeValues";
-import { XPathDate, type XPathValue } from "@/lib/preview/xpath/types";
+import type { XPathValue } from "@/lib/preview/xpath/types";
 import type { CaseRow, JsonValue } from "./caseDataBindingTypes";
 import type { PreviewDataRefusalReason } from "./dataRefusal";
+import { deviceCaseDate } from "./deviceCaseDate";
 import type { PreviewSearchSessionValues } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { PREVIEW_UNKNOWN_WORKER_KEYS } from "./workerSessionKeys";
@@ -52,6 +57,9 @@ export interface CaseDatabaseSnapshot {
 	readonly workerGroups?: readonly import("@/lib/domain/workerGroups").WorkerGroupRow[];
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	/** Server-created identities suppressed by the signed run's submission receipts. */
+	readonly unsyncedReceivedCaseIds?: readonly string[];
+	readonly legacyTimeTagsKnown?: true;
 	/** Stored-schema types survive case-type retirement and let Preview preserve
 	 * the exact Java lexical form of typed JSONB values. */
 	readonly propertyTypes?: Readonly<
@@ -362,32 +370,6 @@ class StaticXPathNode implements XPathNode {
 	}
 }
 
-function jsonXPathValue(
-	value: JsonValue,
-	dataType: CasePropertyDataType | undefined,
-): XPathValue {
-	if (value === null) return "";
-	if (Array.isArray(value)) return value.map(String).join(" ");
-	if (typeof value === "object") return JSON.stringify(value);
-	/* Case XML stores custom properties as lexical element text. JSONB keeps
-	 * Nova's authored scalar type, but casedb is the post-serialization device
-	 * instance: numbers and booleans therefore arrive as strings just like
-	 * values parsed from an XML restore. */
-	return dataType === "decimal" && typeof value === "number"
-		? openJdk17DoubleToString(value)
-		: String(value);
-}
-
-function caseDateValue(value: Date | string | null): XPathValue {
-	if (value === null) return "";
-	const parsed = value instanceof Date ? value : new Date(value);
-	if (Number.isNaN(parsed.getTime())) return "";
-	/* Core exposes both casedb values through DateData. DateData.getValue()
-	 * rounds its backing Date before XPath sees it, so these are calendar dates,
-	 * not DateTimeData values carrying the database timestamp. */
-	return XPathDate.localDateOf(parsed.getTime());
-}
-
 const CASE_ATTRIBUTE_TEMPLATES = [
 	"case_id",
 	"case_type",
@@ -443,8 +425,37 @@ function caseElement(
 	const properties = Object.entries(row.properties).map(
 		([name, value]): ElementSpec => ({
 			name,
-			value: jsonXPathValue(value, propertyTypes.get(name)),
+			// CaseChildElement enumerates the stored keys, then calls Case.getProperty.
+			// The hyphenated key reads the real ID only when the key exists.
+			value:
+				name === "case-id"
+					? row.case_id
+					: normalizeCaseScalarTextValue(
+							restoredCasePropertyText(
+								restoredLegacyWallClock(row, name, value),
+								propertyTypes.get(name),
+							),
+						),
 		}),
+	);
+	// Core stores the restored owner under Case.USER_ID_KEY. A later
+	// <update><userid> writes that same entry in the device case map.
+	const externalId = row.external_id;
+	const hasExternalId =
+		externalId !== null &&
+		(externalId !== "" || row.deviceEmptyExternalId === true);
+	const hasLocationId =
+		typeof row.location_id === "string" &&
+		(row.location_id !== "" || row.deviceEmptyLocationId === true);
+	const hasStoredUserId = Object.hasOwn(row.properties, "userid");
+	const restoreOwner = row.owner_id || row.modified_by;
+	const deviceOwner = normalizeCaseScalarTextValue(
+		hasStoredUserId
+			? restoredCasePropertyText(
+					row.properties.userid,
+					propertyTypes.get("userid"),
+				)
+			: (restoreOwner ?? ""),
 	);
 	return {
 		name: "case",
@@ -454,39 +465,59 @@ function caseElement(
 		childTemplates: ["*"],
 		attributes: {
 			case_id: row.case_id,
-			case_type: row.case_type,
-			owner_id: row.owner_id ?? "",
+			case_type: normalizeCaseScalarTextValue(row.case_type),
+			owner_id: deviceOwner,
 			status: row.status ?? "open",
-			...(row.external_id === null ? {} : { external_id: row.external_id }),
+			...(!hasExternalId
+				? {}
+				: { external_id: normalizeCaseScalarTextValue(externalId) }),
 			// Core also carries category/state as separate case metadata. Nova's
 			// case row has no corresponding persisted values, so their template
 			// attributes remain valid while live rows honestly leave them absent.
 		},
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
-			{ name: "case_name", value: row.case_name },
-			{ name: "date_opened", value: caseDateValue(row.opened_on) },
+			{ name: "case_name", value: normalizeCaseScalarTextValue(row.case_name) },
+			{
+				name: "date_opened",
+				value: deviceCaseDate(row.opened_on, row.deviceLocalOpenedOn) ?? "",
+			},
 			{
 				name: "last_modified",
-				value: caseDateValue(row.modified_on),
+				value: deviceCaseDate(row.modified_on, row.deviceLocalModifiedOn) ?? "",
 			},
+			...(!hasStoredUserId && restoreOwner != null
+				? [{ name: "userid", value: deviceOwner }]
+				: []),
 			// Core also copies external_id from Case.data into a child element.
-			...(row.external_id === null
+			...(!hasExternalId
 				? []
-				: [{ name: "external_id", value: row.external_id }]),
+				: [
+						{
+							name: "external_id",
+							value: normalizeCaseScalarTextValue(externalId),
+						},
+					]),
 			// The case's own location column, which CommCare HQ's restore
 			// writes as a `location_id` element where it holds text
 			// (`V2CaseXMLGenerator.add_custom_properties`) and a device's own
 			// write keeps as a property of that name (`CaseXmlParser.updateCase`).
-			...(typeof row.location_id === "string" && row.location_id !== ""
-				? [{ name: "location_id", value: row.location_id }]
+			...(hasLocationId
+				? [
+						{
+							name: "location_id",
+							value: normalizeCaseScalarTextValue(row.location_id),
+						},
+					]
 				: []),
 			...properties,
 			{
 				...CASE_INDEX_TEMPLATE,
 				children: indices.map((index) => ({
 					name: index.identifier,
-					value: index.ancestor_id,
+					// Core trims restored index element text, while HQ keeps the
+					// exact target identifier and case_id attributes stay exact.
+					value: normalizeCaseScalarTextValue(index.ancestor_id),
 					attributes: {
 						case_type: index.target_case_type,
 						relationship: index.relationship,
@@ -527,8 +558,13 @@ export function caseDatabaseXPathInstance(
 	);
 	const propertyTypesFor = (caseType: string) =>
 		new Map([
-			...(propertyTypesByCaseType.get(caseType) ?? new Map()),
-			...(storedPropertyTypesByCaseType.get(caseType) ?? new Map()),
+			...(propertyTypesByCaseType.get(normalizeCaseScalarTextValue(caseType)) ??
+				[]),
+			...(storedPropertyTypesByCaseType.get(caseType) ??
+				storedPropertyTypesByCaseType.get(
+					normalizeCaseScalarTextValue(caseType),
+				) ??
+				[]),
 		]);
 	const indicesByCaseId = new Map<string, CaseIndexRow[]>();
 	for (const index of snapshot?.indices ?? []) {
@@ -806,7 +842,7 @@ function searchResultPropertyText(
 		const text = hqDatetimeText(value);
 		if (text !== "") return text;
 	}
-	return jsonXPathValue(value, dataType);
+	return restoredCasePropertyText(value, dataType);
 }
 
 /**

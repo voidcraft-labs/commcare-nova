@@ -281,13 +281,15 @@ const ROWS: readonly ConditionRow[] = [
 		reason: "keyed-id",
 	},
 	{
-		condition: "its one link is a parent link to the own case",
+		condition: "its one link makes it a child of this form's case",
 		formType: "followup",
 		subject: OP("kid"),
 		placement: SUBCASE_0,
-		holds: withChild("followup"),
-		fails: withChild("followup", {
+		holds: withChild("followup", {
 			links: [{ ...ownCaseLink("followup"), identifier: "mother" }],
+		}),
+		fails: withChild("followup", {
+			links: [{ ...ownCaseLink("followup"), relationship: "extension" }],
 		}),
 		reason: "subcase-link",
 	},

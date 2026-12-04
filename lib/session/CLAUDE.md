@@ -177,7 +177,11 @@ phone's home screen through `setPreviewAtDeviceHome(true)`, which clears it
 with every other navigation fact. `previewDeviceSyncedAt` is this Preview run's
 last sync on Android, set when Preview starts on Android, by a change of worker
 or an entry-point launch there, and by Sync with server; it clears on leaving
-Preview. `previewAndroidDeviceId` is the UUID of Android's `deviceid`, minted
+Preview. Sync starts a fresh `previewJournalGeneration` without changing
+the navigation run. `previewUnsyncedEntries` holds the latest acknowledged
+server receipt for the generation. The server orders receipts with their
+committed effects, so an older response cannot move the cursor backward or
+bring back a previous Sync generation. `previewAndroidDeviceId` is the UUID of Android's `deviceid`, minted
 when the store is created and kept by `reset()`: one page load is one install.
 The platform Preview plays is derived, never stored:
 `usePreviewPlatform()` is `effectivePreviewPlatform(declaredPlatforms(doc),

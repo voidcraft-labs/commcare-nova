@@ -70,6 +70,10 @@ import {
 	type Term,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
+import {
+	fixedRetypeGuardType,
+	skippedRetypeGuardType,
+} from "@/lib/domain/forms";
 import { languageDisplayLabel } from "@/lib/domain/languageRegistry";
 import { translatedFieldProse } from "@/lib/domain/referenceSlots";
 
@@ -610,7 +614,11 @@ function collectFormSlotReferences(
 		) {
 			out.push(sameRef(`${operationLabel} in ${where} targets "${caseType}"`));
 		}
-		if (operation.retype === caseType) {
+		if (
+			operation.retype === caseType ||
+			fixedRetypeGuardType(operation) === caseType ||
+			skippedRetypeGuardType(operation) === caseType
+		) {
 			out.push(
 				sameRef(`${operationLabel} in ${where} retypes to "${caseType}"`),
 			);
@@ -630,11 +638,21 @@ function collectFormSlotReferences(
 				case "case_operation_condition":
 				case "case_operation_close_condition":
 				case "case_operation_type_condition":
+				case "case_operation_retype_condition":
+				case "case_operation_rename_condition":
 				case "case_operation_owner_condition":
 				case "case_operation_later_owner_condition":
 					out.push(
 						sameRef(
 							`${operationLabel} in ${where} has a condition using "${caseType}"`,
+						),
+					);
+					break;
+				case "case_operation_type_expression":
+				case "case_operation_retype_expression":
+					out.push(
+						sameRef(
+							`${operationLabel} in ${where} derives its case type from "${caseType}"`,
 						),
 					);
 					break;

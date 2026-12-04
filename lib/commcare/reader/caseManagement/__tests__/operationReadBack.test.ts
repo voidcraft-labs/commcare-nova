@@ -20,6 +20,7 @@
  * different document with no finding, which a test that asks only for no
  * finding passes.
  */
+
 import { type Element, isTag } from "domhandler";
 import { removeElement, replaceElement } from "domutils";
 import { produce } from "immer";
@@ -72,6 +73,7 @@ import {
 	exportedBody,
 	inputFor,
 } from "../../__tests__/novaExport";
+import { withPublishedKeyOrigins } from "../../__tests__/publishedDocuments";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
 import {
 	judgeReadBack,
@@ -468,7 +470,9 @@ describe("every place Nova keeps a case operation in", () => {
 				(current, choice) => choice.apply(current),
 				doc,
 			);
-			expect(caseFacts(outcome.draft.doc)).toEqual(caseFacts(want));
+			expect(caseFacts(outcome.draft.doc)).toEqual(
+				caseFacts(withPublishedKeyOrigins(want)),
+			);
 			// A generated node read as a question of the person's own (a
 			// trimmed sibling no change reads) adds a field.
 			expect(outcome.draft.doc.fieldOrder).toEqual(want.fieldOrder);

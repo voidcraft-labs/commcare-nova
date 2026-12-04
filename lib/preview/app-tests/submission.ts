@@ -27,6 +27,7 @@ import {
 	submissionEnvelopeArgs,
 } from "../engine/caseDataBindingHelpers";
 import {
+	localDeviceCasePatch,
 	overlayCaseDatabasePatch,
 	submissionWorkerValues,
 } from "../engine/caseDatabasePatch";
@@ -110,8 +111,12 @@ export async function submitAppTest(
 		screen.moduleUuid,
 		screen.formUuid,
 	);
+	const receivedRows = formContext.cases.rows.filter(
+		(row) => row.deviceReceivedCaseId !== undefined,
+	);
 	const retainsOpening =
 		boundedFlatClose ||
+		receivedRows.length > 0 ||
 		form?.caseOperations?.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
@@ -143,8 +148,14 @@ export async function submitAppTest(
 				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads: {
 					cases: formContext.cases,
+					aliasLinks: formContext.aliasLinks,
 					locations: formContext.cases.locations,
 					currentOwnerIds: context.restoreScope.ownerIds,
+					submittedCaseIds: receivedRows.flatMap((row) =>
+						row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn
+							? [row.case_id]
+							: [],
+					),
 				},
 			},
 		}),
@@ -173,9 +184,12 @@ export async function submitAppTest(
 	);
 	// A linked task sees the submitting entry plus its own committed effects.
 	// The session catalog also retains unrelated records learned by later Sync.
-	const deviceCases = boundedFlatClose
-		? state.deviceCases
-		: overlayCaseDatabasePatch(state.deviceCases, result.caseDatabasePatch);
+	const retainedPatch = boundedFlatClose
+		? localDeviceCasePatch(result.caseDatabasePatch)
+		: result.caseDatabasePatch;
+	const deviceCases = retainedPatch
+		? overlayCaseDatabasePatch(state.deviceCases, retainedPatch)
+		: state.deviceCases;
 	const identity = {
 		...context.identity,
 		usercase: submissionWorkerValues(

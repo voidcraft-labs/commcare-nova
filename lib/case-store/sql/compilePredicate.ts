@@ -106,10 +106,6 @@ import {
 	walkPropertyRefs,
 } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
-import {
-	isReadableTemporalValue,
-	wireTimeOfDay,
-} from "@/lib/domain/temporalValues";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
 import {
@@ -128,7 +124,6 @@ import {
 	isBlankComparand,
 	recordQueryContextFor,
 	reservedColumnFor,
-	storedTextDataType,
 	type TermCompileContext,
 } from "./compileTerm";
 import { compileCoreDayNumber } from "./coreDayNumber";
@@ -631,6 +626,25 @@ function compileEquality(
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
+	if (ctx.reading === "casedb") {
+		const leftText = lexicalDeviceCaseLeaf(left, ctx);
+		const rightText = lexicalDeviceCaseLeaf(right, ctx);
+		if (leftText && rightText) {
+			// Typed declarations do not change the text of a restored leaf.
+			const text = (leaf: PropertyRef) =>
+				eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val(""));
+			return eb(text(leftText), "=", text(rightText));
+		}
+		const a = numericDeviceCaseLeaf(left, ctx);
+		const b = numericDeviceCaseLeaf(right, ctx);
+		const other = a ? right : b ? left : undefined;
+		if (other !== undefined && !readsAsDeviceText(other, ctx)) {
+			const sqlCtx = expressionContextFor(ctx);
+			const x = compileExpression(left, sqlCtx);
+			const y = compileExpression(right, sqlCtx);
+			return sql<SqlBool>`abs((${x})::float8 - (${y})::float8) < 1e-12`;
+		}
+	}
 	const typed = compileOrderedComparison(left, "=", right, ctx);
 	if (
 		leftConstant !== undefined ||
@@ -643,6 +657,27 @@ function compileEquality(
 		typed,
 		eb.and([compileAbsenceCheck(left, ctx), compileAbsenceCheck(right, ctx)]),
 	]);
+}
+
+/** Excludes values the wire lowers to a day or an instant. */
+function lexicalDeviceCaseLeaf(
+	expr: DomainExpression,
+	ctx: PredicateCompileContext,
+): PropertyRef | undefined {
+	if (expr.kind !== "term" || expr.term.kind !== "prop") return;
+	const leaf = expr.term;
+	if (SYSTEM_DATETIME_CASE_PROPERTIES.has(leaf.property)) return;
+	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	return type === "datetime" ? undefined : leaf;
+}
+
+function numericDeviceCaseLeaf(
+	expr: DomainExpression,
+	ctx: PredicateCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "prop") return;
+	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	if (type === "int" || type === "decimal") return expr.term;
 }
 
 /**
@@ -822,35 +857,9 @@ const DAY_TEXT_PATTERN = "^[0-9]+-[0-9]+-[0-9]+-*$";
  * `'2026-02-01'`, which is the text a device writes for a date and the text
  * Nova stores for it.
  *
- * A number property and a time property are the two exceptions, because
- * Nova doesn't store the text a device wrote for either
- * (`submissionEnvelope.ts::storageValueFromEvaluation`). It stores a number
- * as the number, whose text is its canonical spelling (`formatNumeric`), so
- * an item matches the text Nova would have stored had the device written
- * that item: `'1.10'` finds the case a device wrote `1.10` for, as HQ's term
- * does. It stores a time as its wall clock with the `Z` storage tag
- * (`temporalValues.ts::storageTimeValue`) where a device writes the bare
- * `HH:MM:SS.mmm` (Core's `TimeData.uncast`), and rows from before the
- * millisecond rule hold `HH:MM:SS` with the tag, so an item that reads as a
- * time matches the case whose time is that wall clock, read as the typed
- * `time` a single value's equality reads (`compileOrderedComparison`):
- * `'10:00:00.000'` finds the case a device wrote `10:00:00.000` for, as HQ's
- * term does, and an item that reads as no time matches no time. What stays
- * apart: HQ matches only the exact spelling, so where the item or the
- * device's text is not canonical (`05` written, `'5.0'` asked; `'10:00'` or
- * `'10:00:00.000Z'` asked for a time a device wrote `10:00:00.000`), HQ
- * misses the case and Nova finds it (`lib/case-store/sql/CLAUDE.md`).
- *
- * A `''` item matches a blank value. HQ indexes every property a case holds,
- * blank ones included, and a device's blank answer writes `''`; Nova stores
- * that blank as the key's absence (`submissionEnvelope.ts::storageValueFromEvaluation`),
- * so the item matches a property absent or empty. HQ's terms query misses a
- * case that never held the property, which Nova's storage does not tell
- * apart from one written blank (`lib/case-store/sql/CLAUDE.md`). A row matching no item is
- * false, never unknown, and `!=` is the two-valued negation of this atom
- * (`not coalesce(... , false)`), HQ's `NOT(terms)`. Each item is decided
- * before the query runs: a CSQL slot's fold has already made a runtime item,
- * and a node-set item's values, literal.
+ * The list may include the empty string. An explicitly empty stored leaf
+ * matches that term. A missing leaf yields SQL NULL and its negation is
+ * handled as HQ's two-valued NOT(terms) by the surrounding predicate.
  */
 function compileValueListEquality(
 	anchor: DomainExpression,
@@ -885,45 +894,8 @@ function compileValueListEquality(
 		texts.add(text);
 	}
 	const stored = compileStoredText(anchor.term, ctx);
-	const dataType = storedTextDataType(anchor.term, ctx);
-	const filled = [...texts].filter((text) => text !== "");
-	const matches: Expression<SqlBool>[] = [];
-	if (dataType === "time") {
-		const clocks = [
-			...new Set(
-				filled
-					.filter((text) => isReadableTemporalValue("time", text))
-					.map(wireTimeOfDay),
-			),
-		];
-		if (clocks.length > 0)
-			matches.push(
-				eb(
-					compileTerm(anchor.term, ctx),
-					"in",
-					clocks.map((clock) => eb.cast(eb.val(clock), "time")),
-				),
-			);
-	} else {
-		const numeric = dataType === "int" || dataType === "decimal";
-		const spelled = [
-			...new Set(
-				filled.map((text) => (numeric ? storedNumberText(text) : text)),
-			),
-		];
-		if (spelled.length > 0) matches.push(eb(stored, "in", spelled));
-	}
-	if (texts.has("")) {
-		matches.push(
-			dataType === "date" && ctx.reading === "search"
-				? eb(stored, "=", eb.val(""))
-				: blankText(stored),
-		);
-	}
-	if (matches.length === 0) return eb.lit(false) as Expression<SqlBool>;
-	return matches.length === 1
-		? (matches[0] as Expression<SqlBool>)
-		: eb.or(matches);
+	if (!texts.size) return eb.lit(false) as Expression<SqlBool>;
+	return eb(stored, "in", [...texts]);
 }
 
 /**
@@ -937,19 +909,6 @@ function listItemText(value: FormFieldBindingValue): string | undefined {
 	if (typeof value === "string") return value;
 	if (typeof value === "boolean") return String(value);
 	return undefined;
-}
-
-/**
- * The text a number property holds once Nova stores `text` for it: the
- * number `storageValueFromEvaluation` reads it as (`Number`), spelled as
- * Postgres prints that JSONB number, which is `formatNumeric`'s spelling. An
- * item that reads as no finite number is no stored number's text, and is
- * kept as it is.
- */
-function storedNumberText(text: string): string {
-	if (text.trim() === "") return text;
-	const value = Number(text);
-	return Number.isFinite(value) ? formatNumeric(value) : text;
 }
 
 /** A list item's value when it is decided before the query runs. */
@@ -982,12 +941,13 @@ function compileOrderedComparison(
 	) {
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
+		const rightType = scalarDataType(typeOf(right, typing)?.data);
 		let mode = searchIndexedComparison(
 			operator === "=",
 			left,
 			leftType,
 			right,
-			scalarDataType(typeOf(right, typing)?.data),
+			rightType,
 		);
 		if (mode === "runtime") {
 			const concrete = decidedListItem(right, ctx);
@@ -1025,6 +985,11 @@ function compileOrderedComparison(
 							: openJdk17DoubleToString(right.term.value),
 					),
 				);
+			}
+			if (mode === "exact-text" && rightType === "time") {
+				const spelling = decidedListItem(right, ctx);
+				if (typeof spelling === "string")
+					return eb(raw, operator, eb.val(spelling));
 			}
 			const bound = compileExpression(right, expressionContextFor(ctx));
 			if (mode === "exact-text")
@@ -1131,7 +1096,8 @@ function readsAsDeviceText(
 	ctx: PredicateCompileContext,
 ): boolean {
 	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-	if (type === "date" || type === "datetime" || type === "time") return false;
+	if (type === "date" || type === "datetime") return false;
+	if (type === "time") return ctx.reading === "casedb";
 	if (expr.kind === "term" && expr.term.kind === "prop") return true;
 	return type !== "int" && type !== "decimal" && type !== "boolean";
 }
@@ -1247,6 +1213,25 @@ function compileMultiSelectContains(
 			);
 		}
 		stringValues.push(v.value);
+	}
+
+	if (ctx.reading === "casedb") {
+		const text =
+			pred.property.kind === "prop"
+				? compileStoredText(pred.property, ctx)
+				: sql`case when jsonb_typeof(${left}) = 'array' then
+					(select string_agg(token, ' ' order by position)
+					 from jsonb_array_elements_text(${left}) with ordinality as tokens(token, position))
+					else ${left} #>> '{}' end`;
+		// Core tests space-delimited substrings, including when a former Text
+		// property or a calculated selection supplied the lexical value.
+		const matches = stringValues.map(
+			(option) => sql<boolean>`strpos(
+			' ' || coalesce(${text}, '') || ' ',
+			' ' || btrim(${option}, ${JAVA_TRIMMED_CHARACTERS}) || ' '
+		) > 0`,
+		);
+		return pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
 	}
 
 	const operatorToken = quantifierToOperator(pred.quantifier);
@@ -2151,29 +2136,16 @@ function compilePropertyAbsenceCheck(
 		);
 	}
 
-	// Reserved scalars live outside the JSONB document. A non-blankable one
-	// (a timestamp column) collapses to `IS NULL`: `''` is not a value the
-	// column can hold, and comparing a timestamp with `''` is a Postgres type
-	// error, not `false`.
-	const sourceAlias = ctx.anchorAlias;
+	// A timestamp facet cannot hold an empty string. Custom properties use
+	// the same lexical projection as other reads, including empty selections.
 	const reserved = reservedColumnFor(propertyName, ctx);
-	if (reserved !== undefined) {
-		const columnRef = (eb as DynamicExprBuilder).ref(
-			`${sourceAlias}.${reserved.column}`,
+	if (reserved?.blankable === false) {
+		const column = (eb as DynamicExprBuilder).ref(
+			`${ctx.anchorAlias}.${reserved.column}`,
 		);
-		if (!reserved.blankable) {
-			return eb(columnRef, "is", null);
-		}
-		return blankText(columnRef);
+		return eb(column, "is", null);
 	}
-
-	// JSONB-document property: absent, JSON `null`, or empty text. `->>` reads
-	// all three as SQL `NULL` or `''`, so one coalesce keeps the check
-	// two-valued.
-	const textRead = (eb as DynamicExprBuilder)
-		.ref(`${sourceAlias}.properties`, "->>")
-		.key(propertyName);
-	return blankText(textRead);
+	return blankText(compileStoredText(property, ctx));
 }
 
 /** `coalesce(text, '') = ''`: true or false, never unknown. */

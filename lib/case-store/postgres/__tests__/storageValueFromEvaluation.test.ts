@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { castAnswerText } from "@/lib/preview/engine/answerCast";
+import { receivedCaseDatetimeText } from "../../receivedDatetime";
 import { storageValueFromEvaluation } from "../submissionEnvelope";
 
 describe("storageValueFromEvaluation", () => {
@@ -26,16 +28,15 @@ describe("storageValueFromEvaluation", () => {
 		);
 	});
 
-	it("tags an offset-less pg time for storage, keeping explicit offsets", () => {
-		// The wire's time answer is a wall clock with three fractional
-		// digits and no zone (`TimeData::uncast`); the `Z` is the tag the
-		// strict `format: "time"` schema requires on top of it.
-		expect(storageValueFromEvaluation("05:12:11", "time")).toBe(
-			"05:12:11.000Z",
+	it("saves a typed Time answer and a copied case clock with their own spellings", () => {
+		const answer = castAnswerText("time", "05:12:11", "UTC");
+		if (!answer.ok) throw new Error("The typed clock was refused.");
+		expect(storageValueFromEvaluation(answer.text, "time")).toBe(
+			"05:12:11.000",
 		);
-		expect(storageValueFromEvaluation("05:12:11+02:00", "time")).toBe(
-			"05:12:11.000+02:00",
-		);
+		for (const copied of ["05:12:11+02:00", "05:12:11.000Z", "05:12:11"]) {
+			expect(storageValueFromEvaluation(copied, "time")).toBe(copied);
+		}
 	});
 
 	it("reads a naive datetime answer in the submitting viewer's zone, and stores its moment as CommCare HQ does", () => {
@@ -136,5 +137,23 @@ describe("storageValueFromEvaluation", () => {
 		expect(storageValueFromEvaluation(new Date(2024, 4, 1), "text")).toBe(
 			"2024-05-01",
 		);
+	});
+});
+
+describe("received datetime-shaped case text", () => {
+	it.each([
+		["2025-04-06T00:24:47.125+05:30", "2025-04-05T18:54:47.125000Z"],
+		["20250406T002447.125+0530", "2025-04-05T18:54:47.125000Z"],
+		["2025-0406T00:24:47,125", "2025-04-06T00:24:47.125000Z"],
+		["2025-04-06T00:24.125Z", "2025-04-06T00:00:24.125000Z"],
+		["2025-04-06T00:24Z", "2025-04-06T00:24:00.000000Z"],
+		["2025-04-06T00:24z", "2025-04-06T00:24z"],
+		["2025-04-06T00:24:47.12Z", "2025-04-06T00:24:47.12Z"],
+		["2025-04-06T00:24:47.1234567Z", "2025-04-06T00:24:47.1234567Z"],
+		["2025-04-06t00:24:47Z", "2025-04-06t00:24:47Z"],
+		["2025-02-29T00:24:47Z", "2025-02-29T00:24:47Z"],
+		["2025-04-06", "2025-04-06"],
+	])("matches the pinned receiving parser for %s", (sent, restored) => {
+		expect(receivedCaseDatetimeText(sent)).toBe(restored);
 	});
 });

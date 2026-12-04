@@ -53,6 +53,7 @@ import {
 } from "@/lib/doc/hooks/useCaseOperationFacts";
 import { useCaseOperations } from "@/lib/doc/hooks/useCaseOperations";
 import { useCasePlacements } from "@/lib/doc/hooks/useCasePlacements";
+import { useExpressionSlotContext } from "@/lib/doc/hooks/useExpressionSlotContext";
 import { useFormFieldEntries } from "@/lib/doc/hooks/useFormFieldEntries";
 import {
 	type CaseOperationIdVerdict,
@@ -128,6 +129,12 @@ export function CaseOperationInspectorBody({
 	const targetDraft = useCaseTargetDraft(formUuid, operationUuid);
 
 	const fieldEntries = useFormFieldEntries(formUuid);
+	const conditionContext = useExpressionSlotContext({
+		entity: "form",
+		uuid: formUuid,
+		slot: "case_operation_condition",
+		member: { operationUuid },
+	});
 	const sessionCaseAvailable = useFormHasSessionCase(moduleUuid, formUuid);
 	const moduleCaseType = useModuleCaseType(moduleUuid);
 
@@ -293,7 +300,7 @@ export function CaseOperationInspectorBody({
 		(retype: string) =>
 			operation === undefined
 				? { ok: true as const }
-				: editVerdict({ ...operation, retype }),
+				: editVerdict({ ...operation, retype, retypeExpression: undefined }),
 		[operation, editVerdict],
 	);
 
@@ -377,11 +384,15 @@ export function CaseOperationInspectorBody({
 				<Row
 					title="Kind of case"
 					description={
-						operation.action === "create" && operation.typeChoice !== undefined
-							? operation.typeChoice.reapplyPrimaryAtEnd
-								? "The imported form applies this case type after creation. Choosing a different type replaces the imported calculation."
-								: `The imported condition chooses between ${humanizeId(operation.caseType)} and ${humanizeId(operation.typeChoice.otherwise)}. Choosing a different type replaces the condition.`
-							: "The type of case this change acts on."
+						operation.action === "create" &&
+						operation.typeExpression !== undefined
+							? "The formula in this case change chooses its type. Choosing a named type replaces the formula."
+							: operation.action === "create" &&
+									operation.typeChoice !== undefined
+								? operation.typeChoice.reapplyPrimaryAtEnd
+									? "The imported form applies this case type after creation. Choosing a different type replaces the imported calculation."
+									: `The imported condition chooses between ${humanizeId(operation.caseType)} and ${humanizeId(operation.typeChoice.otherwise)}. Choosing a different type replaces the condition.`
+								: "The type of case this change acts on."
 					}
 				>
 					<CaseTypePicker
@@ -471,7 +482,12 @@ export function CaseOperationInspectorBody({
 								})
 							}
 							wouldStrandReads={(repeat) =>
-								operationReadsOutsideRepeat(fieldEntries, operation, repeat)
+								operationReadsOutsideRepeat(
+									fieldEntries,
+									operation,
+									repeat,
+									conditionContext?.form,
+								)
 							}
 							onChange={(repeat) =>
 								commit({
@@ -483,7 +499,7 @@ export function CaseOperationInspectorBody({
 					</Row>
 				)}
 
-				{operation.action === "update" && (
+				{(operation.action === "create" || operation.action === "update") && (
 					<Row
 						title="Change the case's type"
 						description="Rare. Turns the case into another type, keeping its values."
@@ -492,17 +508,48 @@ export function CaseOperationInspectorBody({
 							value={operation.retype}
 							disabled={!operationCanEdit}
 							exclude={RESERVED_CASE_OPERATION_TYPES}
-							placeholder="Leave the type alone"
+							placeholder={
+								operation.retypeExpression
+									? "Choose a fixed type"
+									: "Leave the type alone"
+							}
 							ariaLabel="Change the case's type"
 							choiceVerdict={retypeVerdict}
 							clearLabel="Keep the current type"
 							clearVerdict={view.editVerdict({
 								...operation,
 								retype: undefined,
+								retypeExpression: undefined,
+								retypeCondition: undefined,
 							})}
-							onChange={(retype) => commit({ ...operation, retype })}
-							onClear={() => commit({ ...operation, retype: undefined })}
+							onChange={(retype) =>
+								commit({ ...operation, retype, retypeExpression: undefined })
+							}
+							onClear={() =>
+								commit({
+									...operation,
+									retype: undefined,
+									retypeExpression: undefined,
+									retypeCondition: undefined,
+								})
+							}
 						/>
+						{operation.retypeExpression !== undefined && (
+							<Button
+								type="button"
+								variant="ghost"
+								disabled={!operationCanEdit}
+								onClick={() =>
+									commit({
+										...operation,
+										retypeExpression: undefined,
+										retypeCondition: undefined,
+									})
+								}
+							>
+								Keep the current type
+							</Button>
+						)}
 					</Row>
 				)}
 

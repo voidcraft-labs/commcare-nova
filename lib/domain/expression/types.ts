@@ -29,6 +29,7 @@ export type { DistanceUnit } from "./distance";
 export type CheckPath = readonly (string | number)[];
 /** CommCare HQ's case type grammar, as its menu page checks it. */
 export const CASE_TYPE_PATTERN = /^[A-Za-z0-9_-]+$/;
+export const MAX_CASE_TYPE_LENGTH = 255;
 export const CASE_PROPERTY_PATTERN = AUTHORED_CASE_PROPERTY_NAME_PATTERN;
 export const XML_ELEMENT_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export const caseTypeNameSchema = z.string().regex(CASE_TYPE_PATTERN);
@@ -132,6 +133,8 @@ export const datumRefSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("new-child-case"),
 		caseType: caseTypeNameSchema,
+		/** Distinguishes two IDs allocated for the same case type. */
+		operation: uuidSchema.optional(),
 	}),
 	z.strictObject({ kind: z.literal("worker-record") }),
 	z.strictObject({ kind: z.literal("tile-group-parents"), module: uuidSchema }),
@@ -162,7 +165,9 @@ export function datumRefKey(datum: DatumRef): string {
 		case "tile-group-parents":
 			return `${datum.kind}:${datum.module}`;
 		case "new-child-case":
-			return `${datum.kind}:${datum.caseType}`;
+			return datum.operation === undefined
+				? `${datum.kind}:${datum.caseType}`
+				: `${datum.kind}:${datum.caseType}:${datum.operation}`;
 		case "new-case":
 		case "worker-record":
 			return datum.kind;
@@ -279,6 +284,28 @@ export type FormFieldRef = {
 	spelling?: FieldSpelling;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
+
+/** A named form node used to locate its live row. Core contextualizes the
+ * absolute spelling within the operation's enclosing repeat as well. */
+export function formPositionField(
+	expression: Expression,
+): FormFieldRef | undefined {
+	if (
+		expression.kind !== "call" ||
+		expression.fn !== "position" ||
+		expression.args.length !== 1
+	)
+		return;
+	const argument = expression.args[0];
+	if (
+		argument.kind === "term" &&
+		argument.term.kind === "field" &&
+		argument.term.role === undefined &&
+		argument.term.filters === undefined
+	)
+		return argument.term;
+}
+
 export const formFieldRefSchema = z
 	.strictObject({
 		kind: z.literal("field"),
@@ -1251,10 +1278,14 @@ export type FormExpressionSlotRef =
 				| "case_operation_name"
 				| "case_operation_owner"
 				| "case_operation_type_condition"
+				| "case_operation_type_expression"
+				| "case_operation_retype_expression"
+				| "case_operation_retype_condition"
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
-				| "case_operation_rename";
+				| "case_operation_rename"
+				| "case_operation_rename_condition";
 			readonly member: { readonly operationUuid: Uuid };
 	  }
 	| {

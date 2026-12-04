@@ -1589,11 +1589,14 @@ describe("FormEngine", () => {
 			},
 		);
 
-		it("preloads a time as the case store holds it and a date and time at its instant", () => {
-			// The instance mirrors storage rather than the device's own
-			// instance spelling, so that a field's preloaded value and the
-			// same property read through `#patient/<prop>` cannot disagree.
-			// Rendering that value for a person is the question widget's job.
+		const locallyCastTime = new Intl.DateTimeFormat("en-GB", {
+			hour: "2-digit",
+			minute: "2-digit",
+			second: "2-digit",
+			fractionalSecondDigits: 3,
+			hourCycle: "h23",
+		}).format(new Date("1970-01-01T07:30:00.000Z"));
+		it("casts a preloaded time and datetime into the worker’s zone", () => {
 			const input = dTree(
 				[
 					{
@@ -1624,7 +1627,7 @@ describe("FormEngine", () => {
 			]);
 			const engine = new FormEngine(input, "patient", caseData);
 
-			expect(engine.getState("/data/wake_time").value).toBe("07:30:00.000Z");
+			expect(engine.getState("/data/wake_time").value).toBe(locallyCastTime);
 			// A date and time is held as Core's cast holds it: the instant,
 			// written in the viewer's zone.
 			expect(engine.getState("/data/last_seen").value).toBe(
@@ -1635,7 +1638,7 @@ describe("FormEngine", () => {
 			);
 		});
 
-		it("reads a preloaded field and its typed case reference identically", () => {
+		it("reads the original case spelling and casts a Time question from that value", () => {
 			// The defect this pins: a field's preload and the expression
 			// resolver are two separate readers of one property bag. If only
 			// one of them adapts the stored spelling, a `default_value` of
@@ -1670,15 +1673,60 @@ describe("FormEngine", () => {
 			);
 
 			expect(engine.getState("/data/echoed").value).toBe("07:30:00.000Z");
-			expect(engine.getState("/data/wake_time").value).toBe("07:30:00.000Z");
+			expect(engine.getState("/data/wake_time").value).toBe(locallyCastTime);
 		});
 
-		it("hands a preloaded time back to the case operations as the case holds it", () => {
-			// A follow-up that submits without touching the question saves the
-			// value it opened with. Any adaptation of the stored spelling on the
-			// way in that the case store does not undo on the way out shows up
-			// here as a value that drifts each time the form is submitted.
-			const stored = "07:30:00.000Z";
+		it("keeps the fractional digits of a migrated clock during a direct preload", () => {
+			const clock = "07:30:01.001Z";
+			const engine = new FormEngine(
+				dTree(
+					[
+						{
+							id: "wake_time",
+							kind: "time",
+							caseWrite: { caseType: "patient", property: "wake_time" },
+						},
+					],
+					"followup",
+					[patientFixtureType],
+					"patient",
+				),
+				"patient",
+				caseDataFor("patient", [
+					["case_id", "clock-case"],
+					["wake_time", clock.slice(0, -1)],
+				]),
+				null,
+				null,
+				{
+					rows: [
+						{
+							case_id: "clock-case",
+							app_id: "test",
+							case_type: "patient",
+							case_name: "Clock",
+							owner_id: null,
+							status: "open",
+							opened_on: null,
+							modified_on: null,
+							closed_on: null,
+							external_id: null,
+							parent_case_id: null,
+							properties: { wake_time: clock },
+							legacy_time_tags: { wake_time: clock },
+						},
+					],
+					indices: [],
+				},
+				{ sessionData: { case_id: "clock-case" } },
+			);
+			expect(engine.getState("/data/wake_time").value).toBe("07:30:01.001");
+		});
+
+		it.each([
+			["07:30:00.000Z", locallyCastTime],
+			["07:30:00.000", "07:30:00.000"],
+		])("submits the clock the worker sees for %s", (stored, expected) => {
 			const reader = new FormEngine(
 				dTree(
 					[
@@ -1704,12 +1752,12 @@ describe("FormEngine", () => {
 				]),
 			);
 
-			expect(reader.getState("/data/wake_time").value).toBe(stored);
+			expect(reader.getState("/data/wake_time").value).toBe(expected);
 			const resubmitted = reader.computeSubmissionMutation({
 				caseIds: ["case-1"],
 				entryKey: ENTRY_KEY,
 			});
-			expect(submittedAnswer(resubmitted, "wake_time")).toBe(stored);
+			expect(submittedAnswer(resubmitted, "wake_time")).toBe(expected);
 		});
 	});
 

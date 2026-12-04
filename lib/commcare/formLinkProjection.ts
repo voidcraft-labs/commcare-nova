@@ -1417,6 +1417,18 @@ export function entryDatumIds(
 	return rows;
 }
 
+/** An allocated child's exact reference remains available after any other
+ * action that opens the same type is added, removed or reordered. */
+export function entryDatumRefs(row: EntryDatumId): readonly DatumRef[] {
+	const child = row.refs.find((ref) => ref.kind === "new-child-case");
+	if (
+		child?.kind !== "new-child-case" ||
+		row.caseCreationOperationUuid === undefined
+	)
+		return row.refs;
+	return [...row.refs, { ...child, operation: row.caseCreationOperationUuid }];
+}
+
 /**
  * The id of the datum that supplies each ref. A ref two rows supply (two
  * creates of one type outside a repeat both give `new-child-case`) names the
@@ -1428,7 +1440,7 @@ export function entryDatumIdResolver(
 ): (ref: DatumRef) => string | undefined {
 	const ids = new Map<string, string>();
 	for (const row of rows)
-		for (const ref of row.refs) {
+		for (const ref of entryDatumRefs(row)) {
 			const key = datumRefKey(ref);
 			if (!ids.has(key)) ids.set(key, row.id);
 		}

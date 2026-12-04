@@ -636,7 +636,11 @@ function writersDoc(): BlueprintDoc {
 					name: "patient",
 					properties: [
 						{ name: "case_name", label: proseText("Name") },
-						{ name: "visit_date", label: proseText("Visit date") },
+						{
+							name: "visit_date",
+							label: proseText("Visit date"),
+							data_type: "date",
+						},
 						{ name: "stage", label: proseText("Stage") },
 					],
 				},

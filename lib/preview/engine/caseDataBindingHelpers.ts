@@ -36,7 +36,6 @@ import "server-only";
 
 import { workerDistanceValueId } from "@/lib/domain";
 import {
-	caseWriteLabelSavesEmpty,
 	entryOperationCaseType,
 	formEntryRecord,
 	menuEmittedAdvanced,
@@ -52,6 +51,10 @@ import {
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
 import { caseContextLine } from "@/lib/domain/caseFormContext";
+import {
+	caseNameUsesSavedRequired,
+	caseNameUsesSavedValidation,
+} from "@/lib/domain/caseScalarTextGuard";
 import { columnReadsDetailTabRow } from "@/lib/domain/detailTabs";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
@@ -79,6 +82,8 @@ import type {
 	CaseRow,
 	CaseStore,
 	SortKey as CaseStoreSortKey,
+	DeviceCaseDatabase,
+	EnvelopeCaseOperation,
 	LookupTableSchemas,
 	OpeningReadSet,
 	OperationScopeIterations,
@@ -106,17 +111,19 @@ import {
 } from "@/lib/commcare/lookup/naming";
 import {
 	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
+	planBasicSubcases,
+	planPlacements,
 } from "@/lib/commcare/placement";
+import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
+import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
 import type { AppDoc } from "@/lib/db/types";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseEffectLayout,
-	caseOperationConditionalGuardUuids,
 	caseOperationDependencyUuids,
-	caseOperationExpressionSnapshotTypes,
 	caseOperationRepeatScopes,
 } from "@/lib/doc/caseOperationOrder";
 import { deepEqual } from "@/lib/doc/deepEqual";
@@ -169,7 +176,7 @@ import {
 } from "@/lib/domain/captureFormats";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
-import { walkExpressionTerms } from "@/lib/domain/expression";
+import { formPositionField, walkExpression } from "@/lib/domain/expression";
 import {
 	ancestorPath,
 	concat,
@@ -194,6 +201,7 @@ import {
 } from "@/lib/domain/expression/context";
 import { compilerBugMessage } from "@/lib/domain/expression/errors";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
+import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { isExpression } from "@/lib/domain/expression/types";
@@ -418,6 +426,7 @@ function caseReadCore(
 		readonly bindings?: TermBindings;
 		readonly lookupTableSchemas?: LookupTableSchemas;
 		readonly restoreScope?: RestoreScope;
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 		readonly searchPopulation?: SearchPopulation;
 		readonly caseListConfig?: CaseListConfig;
 	},
@@ -442,6 +451,7 @@ function caseReadCore(
 				data_type: searchInputRuntimeValueType(input),
 			})),
 		restoreScope: args.restoreScope,
+		deviceCasePatch: args.deviceCasePatch,
 		searchPopulation: args.searchPopulation,
 	};
 }
@@ -609,6 +619,7 @@ export async function readCases(
 		 * the tenant, because neither is standing at a device.
 		 */
 		restoreScope?: RestoreScope;
+		deviceCasePatch?: DeviceCaseDatabase;
 		/**
 		 * Read as a search does: the Project's open cases, each row saying
 		 * whether the searching worker's restore holds it. Never with
@@ -870,10 +881,11 @@ async function casesOutsideRestore(
 	// note's whole job is to say how much the restore left out, which only a
 	// tenant-wide count of the same query can answer. Destructured rather
 	// than omitted so the deviation is a statement instead of a gap.
-	const { restoreScope: _wholeTenant, ...tenantWide } = caseReadCore(
-		args,
-		composedQuery.predicate,
-	);
+	const {
+		restoreScope: _wholeTenant,
+		deviceCasePatch: _localChanges,
+		...tenantWide
+	} = caseReadCore(args, composedQuery.predicate);
 	const everything = await store.count(tenantWide);
 	const outside = everything - restricted;
 	return outside > 0 ? outside : undefined;
@@ -1750,6 +1762,7 @@ export async function readCaseData(
 		 * up-rule), so the chain cannot leave the restore.
 		 */
 		restoreScope?: RestoreScope;
+		deviceCasePatch?: DeviceCaseDatabase;
 		/** Read a case chosen from a search's Results as the search found it
 		 *  (`readCases`' contract); its row says whether the worker holds it. */
 		searchPopulation?: SearchPopulation;
@@ -1782,6 +1795,7 @@ export async function readCaseData(
 			args.appId,
 			found,
 			args.ancestorDepth,
+			args.deviceCasePatch,
 		),
 	};
 }
@@ -1838,6 +1852,7 @@ async function walkAncestors(
 	appId: string,
 	anchor: CaseRow,
 	depth: number,
+	deviceCasePatch?: DeviceCaseDatabase,
 ): Promise<CaseRow[]> {
 	const maxDepth = Number.isFinite(depth)
 		? Math.min(Math.max(0, Math.floor(depth)), ANCESTOR_WALK_DEPTH_CEILING)
@@ -1850,6 +1865,7 @@ async function walkAncestors(
 			const parents = await store.traverse({
 				appId,
 				caseId: current.case_id,
+				...(deviceCasePatch && { deviceCasePatch }),
 				via: ancestorPath(relationStep("parent")),
 			});
 			const parent = parents[0];
@@ -2001,6 +2017,7 @@ export interface BuiltSubmissionOperations {
 		ApplySubmissionArgs["submissionReceipt"]
 	>;
 	readonly captureIntent?: NonNullable<ApplySubmissionArgs["captureIntent"]>;
+	readonly selectionOpening?: OpeningReadSet;
 }
 
 function canonicalJson(value: unknown): string {
@@ -2091,6 +2108,7 @@ function caseOperationAnswerScopes(
 	formUuid: Uuid,
 	answers: SubmissionOperationAnswers,
 	operations: readonly CaseOperation[],
+	ownConditions: readonly Expression[],
 	appendedRoot?: readonly Uuid[],
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
@@ -2125,16 +2143,7 @@ function caseOperationAnswerScopes(
 				"The submitted form could not match its nested repeat rows. Reload the form and submit again.",
 			);
 	}
-	const scopes: OperationScopeIterations[] = [
-		{ iterations: [bindings(answers.root)] },
-		...repeats.map(({ repeat }) => ({
-			repeat,
-			iterations: (supplied.get(repeat)?.iterations ?? []).map(bindings),
-		})),
-	];
 	const layout = caseEffectLayout(doc, formUuid, operations, appendedRoot);
-	if (!layout && !repeats.some((scope) => scope.parentRepeat !== undefined))
-		return { scopes };
 
 	const children = new Map<Uuid | undefined, Uuid[]>();
 	const rows = new Map<Uuid, Map<number, number[]>>();
@@ -2150,6 +2159,12 @@ function caseOperationAnswerScopes(
 		siblings.push(repeat);
 		children.set(parentRepeat, siblings);
 		const count = scope.iterations.length;
+		const instancePositions = scope.instancePositions;
+		if (
+			instancePositions !== undefined &&
+			(!Array.isArray(instancePositions) || instancePositions.length !== count)
+		)
+			throw invalid();
 		const parents =
 			parentRepeat === undefined ? undefined : supplied.get(parentRepeat);
 		if (
@@ -2178,11 +2193,135 @@ function caseOperationAnswerScopes(
 					throw invalid();
 			}
 			const siblings = byParent.get(parent) ?? [];
+			if (instancePositions !== undefined) {
+				const position = instancePositions[iteration];
+				const previous = siblings.at(-1);
+				if (
+					!Number.isSafeInteger(position) ||
+					position < 0 ||
+					(previous !== undefined && position <= instancePositions[previous])
+				)
+					throw invalid();
+			}
 			siblings.push(iteration);
 			byParent.set(parent, siblings);
 		}
 		rows.set(repeat, byParent);
 	}
+	const form =
+		repeats.length > 0 ? formExpressionFacts(doc, formUuid) : undefined;
+	const parents = new Map(
+		repeats.map(({ repeat, parentRepeat }) => [repeat, parentRepeat]),
+	);
+	const readsByScope = new Map<
+		Uuid | undefined,
+		ReadonlyMap<Uuid, readonly Uuid[]>
+	>();
+	const readsFrom = (scope: Uuid | undefined) => {
+		const cached = readsByScope.get(scope);
+		if (cached !== undefined) return cached;
+		const reads = new Map<Uuid, readonly Uuid[]>();
+		const path =
+			scope === undefined ? [] : (form?.fields.get(scope)?.repeats ?? []);
+		const context = scope === undefined ? [] : [...path, scope];
+		if (form !== undefined) {
+			for (const field of operationFormFieldRefs(
+				operations,
+				scope,
+				ownConditions,
+			)) {
+				const repeats = form.fields.get(field)?.repeats;
+				const last = repeats?.at(-1);
+				if (
+					repeats &&
+					last !== undefined &&
+					!context.includes(last) &&
+					scalarRepeatPathFrom(form, repeats, context)
+				)
+					reads.set(field, repeats);
+			}
+		}
+		readsByScope.set(scope, reads);
+		return reads;
+	};
+	const boundAnswers = (
+		entries: readonly SubmissionAnswerEntry[],
+		scope: Uuid | undefined,
+		index: number,
+	) => {
+		const reads = readsFrom(scope);
+		if (reads.size === 0) return bindings(entries);
+		const enclosing = new Map<Uuid, number>();
+		for (
+			let repeat = scope, row = index;
+			repeat !== undefined;
+			repeat = parents.get(repeat)
+		) {
+			enclosing.set(repeat, row);
+			row = supplied.get(repeat)?.parentIterations?.[row] ?? 0;
+		}
+		const resolve = (field: Uuid, path: readonly Uuid[]) => {
+			let parent = 0;
+			for (const repeat of path) {
+				const seen = enclosing.get(repeat);
+				if (seen !== undefined) {
+					parent = seen;
+					continue;
+				}
+				const children = rows.get(repeat)?.get(parent) ?? [];
+				if (children.length > 1) throw invalid();
+				if (children.length === 0)
+					return { fieldUuid: field, value: "", absent: true as const };
+				parent = children[0];
+			}
+			const last = path.at(-1) as Uuid;
+			return supplied
+				.get(last)
+				?.iterations[parent]?.find(({ fieldUuid }) => fieldUuid === field);
+		};
+		const derived = [...reads].flatMap(([field, path]) => {
+			const found = resolve(field, path);
+			return found === undefined ? [] : [found];
+		});
+		return bindings([
+			...entries.filter(({ fieldUuid }) => !reads.has(asUuid(fieldUuid))),
+			...derived,
+		]);
+	};
+	// Each instance gets the ordinal within its actual siblings, followed
+	// by those of its enclosing rows. The supplied arrays are flattened by
+	// repeat definition, so a flattened index cannot stand for position().
+	const positions = new Map<Uuid, ReadonlyMap<Uuid, number>[]>();
+	for (const { repeat, parentRepeat } of [...repeats].reverse()) {
+		const offsets: ReadonlyMap<Uuid, number>[] = [];
+		const enclosing =
+			parentRepeat === undefined ? undefined : positions.get(parentRepeat);
+		for (const [parent, siblings] of rows.get(repeat) ?? []) {
+			for (const [offset, iteration] of siblings.entries()) {
+				const row = new Map(enclosing?.[parent]);
+				row.set(
+					repeat,
+					supplied.get(repeat)?.instancePositions?.[iteration] ?? offset,
+				);
+				offsets[iteration] = row;
+			}
+		}
+		positions.set(repeat, offsets);
+	}
+	const scopes: OperationScopeIterations[] = [
+		{ iterations: [boundAnswers(answers.root, undefined, 0)] },
+		...repeats.map(({ repeat }) => ({
+			repeat,
+			iterations: (supplied.get(repeat)?.iterations ?? []).map(
+				(entries, index) => ({
+					...boundAnswers(entries, repeat, index),
+					repeatPositions: positions.get(repeat)?.[index],
+				}),
+			),
+		})),
+	];
+	if (!layout && !repeats.some((scope) => scope.parentRepeat !== undefined))
+		return { scopes };
 
 	if (layout)
 		return {
@@ -2250,6 +2389,9 @@ function authoredCaseEffectOrder(
 					});
 					break;
 				}
+				case "relevant-group":
+					walk(node.children, repeat, iteration, answers);
+					break;
 				case "repeat":
 					for (const row of rows.get(node.repeat)?.get(iteration) ?? []) {
 						const entries = supplied.get(node.repeat)?.iterations[row] ?? [];
@@ -2544,8 +2686,22 @@ function operationFormFieldRefs(
 	const refs = new Set<Uuid>();
 	/* `field` is a TERM kind, not a Expression kind — walking expression
 	 * nodes only ever sees the `{ kind: "term" }` wrapper around it. */
-	const note = (term: Term) => {
-		if (term.kind === "field") refs.add(term.uuid);
+	const readAnswers = (expression: Expression): void => {
+		let positionArgument: Term | undefined;
+		walkExpression(expression, {
+			visitExpression: (node) => {
+				positionArgument = formPositionField(node) ?? positionArgument;
+			},
+			visitTerm: (term) => {
+				// position(repeat) reads the instance's ordinal, not an answer
+				// on the repeat node itself.
+				if (term === positionArgument) {
+					positionArgument = undefined;
+				} else if (term.kind === "field") {
+					refs.add(term.uuid);
+				}
+			},
+		});
 	};
 	for (const operation of operations) {
 		if (operation.forEach?.repeat !== repeatUuid) continue;
@@ -2566,6 +2722,8 @@ function operationFormFieldRefs(
 			operation.owner,
 			operation.ownerAfterCreate?.value,
 			operation.rename,
+			operation.retypeExpression,
+			operation.action === "create" ? operation.typeExpression : undefined,
 			...(operation.target?.kind === "expression" ||
 			(operation.target?.kind === "new" && operation.target.expr !== undefined)
 				? [operation.target.expr]
@@ -2575,7 +2733,7 @@ function operationFormFieldRefs(
 			),
 			...(operation.writes ?? []).map((write) => write.value),
 		]) {
-			if (expression !== undefined) walkExpressionTerms(expression, note);
+			if (expression !== undefined) readAnswers(expression);
 		}
 		for (const predicate of [
 			operation.condition,
@@ -2585,16 +2743,18 @@ function operationFormFieldRefs(
 				: undefined,
 			operation.ownerCondition,
 			operation.ownerAfterCreate?.condition,
+			operation.renameCondition,
+			operation.retypeCondition,
 			...(operation.writes ?? []).flatMap((write) =>
 				write.condition === undefined ? [] : [write.condition],
 			),
 		]) {
-			if (predicate !== undefined) walkExpressionTerms(predicate, note);
+			if (predicate !== undefined) readAnswers(predicate);
 		}
 	}
 	// The form's open and close conditions run once, at the root.
 	if (repeatUuid === undefined) {
-		for (const condition of ownConditions) walkExpressionTerms(condition, note);
+		for (const condition of ownConditions) readAnswers(condition);
 	}
 	return refs;
 }
@@ -2724,6 +2884,19 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const record = formEntryRecord(doc, entryUuid);
 	const ordinaryAction = committedSelection(form, record, mutation);
 	const sites = connectActivitySites(doc, formUuid);
+	const openingReads: OpeningReadSet | undefined = args.opening
+		? {
+				currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
+				aliasLinks: args.opening.aliasLinks,
+				submittedCaseIds: args.opening.submittedCaseIds,
+				cases: restoreOpeningCases(args.opening.cases, doc.caseTypes),
+				locations: args.opening.cases.locations,
+			}
+		: args.testOpening?.reads;
+	const selectionOnly =
+		openingReads && ordinaryAction.kind === "followup"
+			? { selectionOpening: openingReads }
+			: {};
 	const ordinaryStructure = {
 		...(sites.length || mutation.activities !== undefined
 			? { connect: { sites, occurrences: mutation.activities } }
@@ -2757,7 +2930,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 				)
 			: committed.operations;
 	if (operations.length === 0 && mutation.entrySupplies === undefined)
-		return ordinaryStructure;
+		return { ...ordinaryStructure, ...selectionOnly };
 	const entryCaseKeys = entryNamedCreates(doc, entryUuid);
 	const suppliedCaseIds = new Map<Uuid, string>();
 	if (mutation.entrySupplies !== undefined) {
@@ -2788,7 +2961,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 			suppliedCaseIds.set(creation.operationUuid, creation.caseId);
 		}
 	}
-	if (operations.length === 0) return ordinaryStructure;
+	if (operations.length === 0)
+		return { ...ordinaryStructure, ...selectionOnly };
 	/* A client that sent no answers sent none for any question: a form whose
 	 * operations read none (an own case that only touches the case it
 	 * loaded) needs none, and one whose operations read a question, or run
@@ -2796,14 +2970,42 @@ export function buildCaseOperationProgramFromDoc(args: {
 	 * client that sent too few, before any empty binding could blank-write a
 	 * property. */
 
-	const guards = caseOperationConditionalGuardUuids(doc, formUuid, operations);
-	const snapshotTypes = caseOperationExpressionSnapshotTypes(
-		doc,
-		formUuid,
-		operations,
-	);
+	const {
+		guards,
+		expressionSnapshotTypes: snapshotTypes,
+		directTargetTypes,
+	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
+	const sharedLeaves =
+		own !== undefined &&
+		(ordinaryAction.kind === "followup" || ordinaryAction.kind === "close") &&
+		ordinaryAction.selection.kind === "multiple"
+			? sharedCaseUpdateLeaves(
+					doc,
+					formUuid,
+					own,
+					planGeneratedNodes(doc, formUuid),
+				)
+			: undefined;
+	const caseWire = planFormCaseWire(doc, formUuid);
+	const advancedPlacements =
+		caseWire.kind === "advanced"
+			? planPlacements(doc, formUuid).placements
+			: undefined;
+	const advancedLoads = new Map(
+		caseWire.kind === "advanced"
+			? caseWire.actions.load_update_cases.map(
+					(load) => [load.case_tag, load] as const,
+				)
+			: [],
+	);
+	const authoredCaseChanges = new Set(
+		caseWire.saveToCase.flatMap(({ subject }) =>
+			subject.kind === "operation" ? [subject.operationUuid] : [],
+		),
+	);
+	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
 	const ownCaseType = record.caseType;
 	const ownCase =
 		own === undefined || ownCaseType === undefined || form.type === "survey"
@@ -2830,8 +3032,56 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const ownOpenCondition = ownCase?.openCondition;
 	const overlap =
 		entryUuid === formUuid ? basicOwnTextOverlap(doc, formUuid) : undefined;
-	const workerOverlap =
-		entryUuid === formUuid ? basicWorkerTextOverlap(doc, formUuid) : undefined;
+
+	// HQ appends native Basic subcase blocks after the authored source. When
+	// an authored create shares one of their allocated IDs, both blocks can
+	// write the same row. Keep their physical order, including any close
+	// that occupies the same native subcase block.
+	const placements =
+		caseWire.kind === "basic"
+			? planPlacements(doc, formUuid).placements
+			: undefined;
+	const rootSubcases = placements
+		? planBasicSubcases(doc, formUuid).flatMap(
+				({ operationUuid, inSource }) => {
+					const operation = committed.operations.find(
+						(other) => other.uuid === operationUuid,
+					);
+					return operation?.action === "create" &&
+						!operation.forEach &&
+						!inSource
+						? [operation]
+						: [];
+				},
+			)
+		: [];
+	const sharesOpeningId = committed.operations.some((operation) => {
+		if (
+			operation.action !== "create" ||
+			operation.target.kind !== "new" ||
+			placements?.get(operation.uuid)?.placement.kind !== "save-to-case"
+		)
+			return false;
+		const expression = operation.target.expr;
+		if (expression?.kind !== "term" || expression.term.kind !== "session-datum")
+			return false;
+		const { datum } = expression.term;
+		if (datum.kind !== "new-child-case") return false;
+		const native =
+			datum.operation === undefined
+				? rootSubcases.find((other) => other.caseType === datum.caseType)
+				: rootSubcases.find((other) => other.uuid === datum.operation);
+		return native !== undefined && native.condition?.kind !== "match-none";
+	});
+	const appendedRoot = sharesOpeningId
+		? rootSubcases.flatMap(({ uuid }) => [
+				uuid,
+				...committed.operations
+					.filter((other) => placements?.get(other.uuid)?.sharesWith === uuid)
+					.map((other) => other.uuid),
+			])
+		: overlap?.appended;
+
 	/* A question's answer saved as it is to the own case of a form that
 	 * updates it, or to the worker's record, saves nothing while the question
 	 * takes no part in the submission, as the wire's `count(path) > 0`
@@ -2883,7 +3133,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			return operation;
 		const writes = operation.writes.filter((write) => {
 			// HQ emits the linked case block even if its answer leaf is absent.
-			if (write.fromLinkedRecord) return true;
+			if (write.via !== undefined) return true;
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
 			if (
@@ -2967,30 +3217,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 			const { name: _name, ...otherEffects } = operation;
 			operation = otherEffects;
 		}
-		const emptyTextWrites = new Set<number>();
-		if (workerOverlap?.managed === operation.uuid) {
-			const index = operation.writes?.findIndex(
-				(write) => write.property === workerOverlap.property,
-			);
-			if (index !== undefined && index >= 0) emptyTextWrites.add(index);
-		}
-		if (operation.action === "own" && form.type === "followup") {
-			for (const [index, write] of (operation.writes ?? []).entries()) {
-				const answer = caseWriteValueField(write.value);
-				const field =
-					answer === undefined ? undefined : doc.fields[answer.field];
-				if (
-					(overlap?.own === operation.uuid &&
-						overlap.property === write.property) ||
-					(write.via === undefined &&
-						answer?.link === false &&
-						field?.kind === "label" &&
-						caseWriteLabelSavesEmpty(field.askForConfirmation, field.banner))
-				) {
-					emptyTextWrites.add(index);
-				}
-			}
-		}
 		const guardConditions = [...(guards.get(operation.uuid) ?? [])]
 			.map((uuid) => operationsByUuid.get(uuid)?.condition)
 			.filter((condition): condition is Expression => condition !== undefined);
@@ -3033,16 +3259,79 @@ export function buildCaseOperationProgramFromDoc(args: {
 			);
 		}
 
+		const placement = advancedPlacements?.get(operation.uuid)?.placement;
+		const load =
+			placement?.kind === "advanced"
+				? advancedLoads.get(placement.tag)
+				: undefined;
+		const loadKeys =
+			load === undefined ? [] : Object.keys(load.case_properties);
+		const advancedLoadBlock: EnvelopeCaseOperation["advancedLoadBlock"] =
+			load === undefined
+				? undefined
+				: loadKeys.some((key) => !key.includes("/"))
+					? "update"
+					: loadKeys.length > 0 || load.close_condition.type !== "never"
+						? "childless"
+						: "omitted";
+		const targetTypes = directTargetTypes.get(operation.uuid);
+		const usesSavedNameRules = (value: Expression | undefined) => {
+			if (value === undefined || authoredCaseChanges.has(operation.uuid))
+				return false;
+			const fieldUuid = bareRead(value);
+			const field = fieldUuid === undefined ? undefined : doc.fields[fieldUuid];
+			return (
+				field !== undefined &&
+				(caseNameUsesSavedValidation(field) || caseNameUsesSavedRequired(field))
+			);
+		};
+		const creates =
+			operation.action === "create" ||
+			(operation.action === "own" && form.type === "registration");
+		const rename =
+			operation.action === "own" && form.type !== "registration"
+				? operation.name
+				: operation.action === "create" || operation.action === "update"
+					? operation.rename
+					: undefined;
+		const blankNameWrites = new Set(
+			operation.writes?.flatMap(({ property, value, via }, index) =>
+				property === "case_name" &&
+				via !== undefined &&
+				usesSavedNameRules(value)
+					? [index]
+					: [],
+			),
+		);
 		return {
 			operation,
 			guardConditions,
+			...(blankNameWrites.size > 0 && {
+				allowBlankNameWrites: blankNameWrites,
+			}),
+			...(creates &&
+				usesSavedNameRules(operation.name) && {
+					allowBlankCreateName: true as const,
+				}),
+			...(usesSavedNameRules(rename) && {
+				allowBlankRename: true as const,
+			}),
+			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
+			...(operation.action === "own" && sharedLeaves),
+			...(boundOperation.action === "own" &&
+				(ownSaveToCase ||
+					boundOperation.name !== undefined ||
+					boundOperation.owner !== undefined ||
+					boundOperation.writes?.some((write) => write.via === undefined)) && {
+					declaresOwnUpdate: true as const,
+				}),
+			...(targetTypes !== undefined && { directTargetTypes: targetTypes }),
 			expressionSnapshotTypes: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),
 			},
 			...(viaCaseTypes.size > 0 && { viaCaseTypes }),
 			...(linkedRecordTypes.size > 0 && { linkedRecordTypes }),
-			...(emptyTextWrites.size > 0 && { emptyTextWrites }),
 			...(calendarName !== undefined && { basicOwnNameDay: true as const }),
 			...(dateOverwrite !== undefined &&
 				(dateOverwrite.mayBeEmpty
@@ -3058,12 +3347,17 @@ export function buildCaseOperationProgramFromDoc(args: {
 	});
 
 	const answers = mutation.operationAnswers ?? { root: [], repeats: [] };
+	const ownConditions = [
+		ownCase?.openCondition,
+		ownCase?.closeCondition,
+	].filter((condition): condition is Expression => condition !== undefined);
 	const { scopes, scopeOrder, effectOrder } = caseOperationAnswerScopes(
 		doc,
 		formUuid,
 		answers,
 		envelopeOperations.map(({ operation }) => operation),
-		overlap?.appended,
+		ownConditions,
+		appendedRoot,
 	);
 
 	/* The same staleness one level finer. A peer can add a FIELD an operation
@@ -3083,9 +3377,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 		const referenced = operationFormFieldRefs(
 			envelopeOperations.map(({ operation }) => operation),
 			"repeat" in scope ? scope.repeat : undefined,
-			[ownCase?.openCondition, ownCase?.closeCondition].filter(
-				(condition): condition is Expression => condition !== undefined,
-			),
+			ownConditions,
 		);
 		return scope.iterations.some((iteration) =>
 			[...referenced].some((fieldUuid) => !iteration.formFields.has(fieldUuid)),
@@ -3163,18 +3455,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(openingDatums && {
 				entryDatums: new Map(Object.entries(openingDatums)),
 			}),
-			...(args.opening && {
-				openingReads: {
-					currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
-					...(args.opening.submittedCaseIds?.length && {
-						submittedCaseIds: args.opening.submittedCaseIds,
-					}),
-					cases: restoreOpeningCases(args.opening.cases),
-					locations: args.opening.cases.locations ?? [],
-				},
-			}),
-			...(!args.opening &&
-				args.testOpening && { openingReads: args.testOpening.reads }),
+			...(openingReads && { openingReads }),
 			sessionUser: new Map(Object.entries(session.user)),
 			sessionUserAbsent: { readsBlank: PREVIEW_UNKNOWN_WORKER_KEYS },
 			userPropertySlugs: new Map(Object.entries(session.userPropertySlugs)),
@@ -3345,6 +3626,7 @@ export function submissionEnvelopeArgs(
 			submissionLocation: built.submissionLocation,
 		}),
 		ordinary: built.ordinaryAction,
+		...(built.selectionOpening && { selectionOpening: built.selectionOpening }),
 		...operations,
 		...submissionReceipt,
 		...captureIntent,
@@ -3588,12 +3870,16 @@ export function schemaHealingCaseStore(
 		// compile typed properties, or write. It therefore cannot raise the
 		// missing/stale-schema signals the wrapper remedies.
 		holdsDeviceCases: (a) => store.holdsDeviceCases(a),
+		readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 		readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 		readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
+		readPhysicalCaseLinks: (a) => store.readPhysicalCaseLinks(a),
 		readSearchResultInstance: (a) =>
 			heal(() => store.readSearchResultInstance(a)),
 		querySearchResults: (...args) =>
 			heal(() => store.querySearchResults(...args)),
+		readSubmittedCaseDatabaseJournal: (a) =>
+			store.readSubmittedCaseDatabaseJournal(a),
 		readSubmittedCaseDatabasePatch: (a) =>
 			store.readSubmittedCaseDatabasePatch(a),
 		queryGrouped: (a) => heal(() => store.queryGrouped(a)),

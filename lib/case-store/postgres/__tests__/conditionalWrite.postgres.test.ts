@@ -613,7 +613,7 @@ describe("conditional numeric writes", () => {
 								.selectFrom("cases")
 								.select("properties")
 								.execute();
-							expect(rows).toEqual([{ properties: { flow: 30 } }]);
+							expect(rows).toEqual([{ properties: { flow: "30" } }]);
 						},
 					),
 				),
@@ -787,7 +787,7 @@ describe("conditional numeric writes", () => {
 				appId: APP_ID,
 				caseType: INSPECTION.name,
 			});
-			expect(rows[0]?.properties).toEqual({ flow: 30 });
+			expect(rows[0]?.properties).toEqual({ flow: "30" });
 			const changed = await sql<{
 				values: Record<string, number>;
 			}>`SELECT "values" FROM lookup_rows WHERE project_id = ${PROJECT_ID} AND table_id = ${table.tableId} AND id = ${rowId}`.execute(
@@ -820,9 +820,9 @@ describe("conditional numeric writes", () => {
 	);
 
 	it.each([
-		["7.5", "30", 15],
-		["20.5", "10.25", 120],
-		["0", "30", 0],
+		["7.5", "30", "15"],
+		["20.5", "10.25", "120"],
+		["0", "30", "0"],
 	])(
 		"evaluates a true-guarded calculation (%s, %s)",
 		async (volume, duration, expected) => {
@@ -923,9 +923,9 @@ describe("conditional numeric writes", () => {
 				caseType: INSPECTION.name,
 			});
 			expect(rows).toHaveLength(1);
-			expect(rows[0]?.properties).toEqual(
-				answer ? { tags: ["urgent", "review"] } : {},
-			);
+			expect(rows[0]?.properties).toEqual({
+				tags: answer ? ["urgent", "review"] : [],
+			});
 		},
 	);
 
@@ -1010,7 +1010,7 @@ describe("conditional numeric writes", () => {
 });
 
 describe("numeric answer branches", () => {
-	it("omits a blank event value, clears its summary, and preserves zero and earlier events", async () => {
+	it("keeps a submitted blank event leaf and summary leaf, preserving zero and earlier events", async () => {
 		const store = makeStore();
 		const { caseId: summaryId } = await store.insert({
 			appId: APP_ID,
@@ -1022,9 +1022,9 @@ describe("numeric answer branches", () => {
 		});
 		const events: CaseRow[] = [];
 		const declarations = [
-			["yes", "7.5", "30", 15],
-			["no", "", "", undefined],
-			["no", "0", "", 0],
+			["yes", "7.5", "30", "15"],
+			["no", "", "", ""],
+			["no", "0", "", "0"],
 		] as const;
 		for (const [
 			index,
@@ -1078,7 +1078,7 @@ describe("numeric answer branches", () => {
 			const currentSummary = rows.find((row) => row.case_id === summaryId);
 			expect(currentSummary?.properties).toEqual({
 				note: "summary",
-				...(expected === undefined ? {} : { flow: expected }),
+				flow: expected,
 			});
 			for (const event of events) {
 				expect(rows.find((row) => row.case_id === event.case_id)).toEqual(
@@ -1090,9 +1090,7 @@ describe("numeric answer branches", () => {
 					row.case_id !== summaryId &&
 					!events.some((prior) => prior.case_id === row.case_id),
 			);
-			expect(event?.properties).toEqual(
-				expected === undefined ? {} : { flow: expected },
-			);
+			expect(event?.properties).toEqual({ flow: expected });
 			if (!event) throw new Error("Submitted inspection event is missing.");
 			events.push(event);
 		}

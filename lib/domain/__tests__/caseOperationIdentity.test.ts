@@ -3,7 +3,9 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	authoredCaseIdNamespaceName,
 	authoredCaseIdPrefix,
+	caseIdScopeWithOrigin,
 	deriveAuthoredCaseId,
+	sharedCaseIdOriginPrefix,
 } from "../caseOperationIdentity";
 
 const FORM = testUuid("66666666-6666-4666-8666-666666666666");
@@ -23,6 +25,40 @@ describe("authored case-operation identity", () => {
 		expect(authoredCaseIdPrefix(SCOPE)).toBe(
 			"nova-case-v1:9ac52723-445f-54a7-8c1b-7e90c985637b:",
 		);
+	});
+
+	it("preserves an existing Preview namespace when HQ has one keyed block", () => {
+		const origin = { caseType: "visit", prefix: authoredCaseIdPrefix(SCOPE) };
+		expect(sharedCaseIdOriginPrefix(origin, "visit")).toBeUndefined();
+		expect(
+			sharedCaseIdOriginPrefix({ ...origin, legacyScopes: [SCOPE] }, "visit"),
+		).toBe(origin.prefix);
+		expect(
+			sharedCaseIdOriginPrefix(
+				{ ...origin, legacyScopes: [SCOPE] },
+				"another-type",
+			),
+		).toBeUndefined();
+	});
+
+	it("preserves a published namespace when it gains a second block and separates a later split", () => {
+		const next = { ...SCOPE, operationUuid: testUuid("second-keyed-block") };
+		const earlier = authoredCaseIdPrefix(SCOPE);
+		const prefix = authoredCaseIdPrefix({ ...SCOPE, appId: "source-hq-app" });
+		const newPrefix = authoredCaseIdPrefix({ ...next, appId: "source-hq-app" });
+		const shared = caseIdScopeWithOrigin(next, {
+			caseType: SCOPE.caseType,
+			prefix,
+			legacyScopes: [SCOPE, next],
+			legacyAnchor: SCOPE,
+		});
+		const split = caseIdScopeWithOrigin(SCOPE, {
+			caseType: SCOPE.caseType,
+			prefix: newPrefix,
+			newNamespace: true,
+		});
+		expect(authoredCaseIdPrefix(shared)).toBe(earlier);
+		expect(authoredCaseIdPrefix(split)).not.toBe(earlier);
 	});
 
 	it("keeps raw whitespace and Unicode normalization forms exact", () => {

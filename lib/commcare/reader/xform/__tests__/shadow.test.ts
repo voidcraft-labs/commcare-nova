@@ -343,6 +343,16 @@ describe("a bind's requiredCondition", () => {
 		expect(refusals(codesAt(reading, "b"))).toEqual([]);
 	});
 
+	it("drops Vellum's unread validation message shadow", async () => {
+		const reading = await readForm(
+			required('vellum:jr__constraintMsg="#form/a"'),
+		);
+		expect(
+			unrecognizedAt(reading, "b").filter((name) => name.includes("vellum")),
+		).toEqual([]);
+		expect(refusals(codesAt(reading, "b"))).toEqual([]);
+	});
+
 	it("leaves a vellum: attribute of a bind the form builder writes no shadow of unrecognized", async () => {
 		const reading = await readForm(required('vellum:planted="x"'));
 		expect(unrecognizedAt(reading, "b")).toContain("xform:bind@vellum:planted");

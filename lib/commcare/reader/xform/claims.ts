@@ -1193,7 +1193,6 @@ export const X = {
 
 	// ── Logic slots and load-time values (11) ────────────────────────────
 	/** A constraint that is Nova's scalar check alone, held by the field's record of it. */
-	scalarCheck: one("take", Q("bind-constraint"), "xform:model/bind@constraint"),
 	unsupportedHiddenConstraint: one(
 		"refuse",
 		Q("validation-on-a-hidden-value"),

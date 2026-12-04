@@ -117,8 +117,26 @@ export interface SearchClaimSelection {
  */
 export type CaseRow = Omit<
 	Selectable<CasesTable>,
-	PrivateCaseColumn | "location_id"
-> & { readonly location_id?: string | null };
+	PrivateCaseColumn | "location_id" | "modified_by" | "legacy_time_tags"
+> & {
+	readonly location_id?: string | null;
+	readonly modified_by?: string | null;
+	/** The migration's exact old clock spellings, optional in saved receipts. */
+	readonly legacy_time_tags?: Readonly<Record<string, string>>;
+	/** Properties holding numeric JSON that the device renders as Java decimals. */
+	readonly decimalProperties?: readonly string[];
+	/** The device created this row and has yet to receive HQ's calendar-date restore. */
+	readonly deviceLocalOpenedOn?: true;
+	/** The last modification still uses the device transaction date. */
+	readonly deviceLocalModifiedOn?: true;
+	/** The device still holds a scalar leaf that HQ's fresh restore omits when empty. */
+	readonly deviceEmptyExternalId?: true;
+	readonly deviceEmptyLocationId?: true;
+	/** The authorized HQ row for a local ID whose submitted spelling changed on receipt. */
+	readonly deviceReceivedCaseId?: string;
+	/** This row's worker-visible values or connections still differ from HQ's restore. */
+	readonly deviceDiffersFromRestore?: true;
+};
 
 /** One direct case-index edge whose source and ancestor both belong to the
  * bound app and Project. The target type is persisted on the edge because
@@ -132,6 +150,13 @@ export interface SearchResultInstance extends DeviceCaseDatabase {
 export interface DeviceCaseDatabase {
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	/** Absent only in device snapshots saved before legacy clock provenance. */
+	readonly legacyTimeTagsKnown?: true;
+	/** Receipt rows carried from the opening without a device case action.
+	 * A later opening can retain them only while the worker can see them. */
+	readonly unchangedCaseIds?: readonly string[] | "all";
+	/** New HQ IDs the device has not seen. A subsequent sync loads them from HQ. */
+	readonly unsyncedReceivedCaseIds?: readonly string[];
 	/** Exact retained stored-schema types for every projected case type. Optional
 	 * only because durable submission receipts written before this slot exist. */
 	readonly propertyTypes?: Readonly<
@@ -154,7 +179,12 @@ export interface DeviceCaseDatabase {
  */
 export type CaseInsert = Omit<
 	Insertable<CasesTable>,
-	"app_id" | PrivateCaseColumn | "owner_id" | "properties"
+	| "app_id"
+	| PrivateCaseColumn
+	| "owner_id"
+	| "modified_by"
+	| "properties"
+	| "legacy_time_tags"
 > & {
 	properties: JsonObject | string;
 };
@@ -394,6 +424,8 @@ export interface SelectedParentCases {
  */
 export interface QueryArgs {
 	appId: string;
+	/** The server-verified submission journal of the current device run. */
+	deviceCasePatch?: DeviceCaseDatabase;
 	caseType: string;
 	/** Other record types this menu's datum allows the worker to select. */
 	additionalCaseTypes?: readonly string[];
@@ -583,6 +615,7 @@ export type CountArgs =
 			appId: string;
 			caseType: string;
 			additionalCaseTypes?: readonly string[];
+			deviceCasePatch?: DeviceCaseDatabase;
 			/** Same contract as `QueryArgs.reading`'s filter half. */
 			reading: CaseFilterReading;
 			ownerId?: never;
@@ -1173,6 +1206,12 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly restoreScope: RestoreScope;
 		readonly caseIds: readonly string[];
 	}): Promise<boolean>;
+	/** Which of the supplied IDs still belong to this worker's unparked restore. */
+	readHeldDeviceCaseIds(args: {
+		readonly appId: string;
+		readonly restoreScope: RestoreScope;
+		readonly caseIds: readonly string[];
+	}): Promise<ReadonlySet<string>>;
 	/** Read the complete bound worker restore without partitioning through the
 	 * active Blueprint catalog. The restore closure and tenant predicates live
 	 * in SQL. A worker's search claims are case rows the closure reaches as it
@@ -1190,6 +1229,21 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly appId: string;
 		readonly caseIds: readonly string[];
 	}): Promise<DeviceCaseDatabase>;
+
+	/** Physical rows and direct links used to detect a concurrent re-link,
+	 * including a row whose edge was absent at opening. */
+	readPhysicalCaseLinks(args: {
+		readonly appId: string;
+		readonly caseIds: readonly string[];
+	}): Promise<
+		readonly {
+			readonly case_id: string;
+			readonly ancestor_id: string | null;
+			readonly identifier: string | null;
+			readonly relationship: CaseIndexRow["relationship"] | null;
+			readonly target_case_type: string | null;
+		}[]
+	>;
 
 	/** A completed search's primary rows, in server order, with the direct
 	 * indices those rows held in the same authorized database snapshot. */
@@ -1210,6 +1264,15 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly entryKey: string;
 		readonly openingCarryScope: string;
 	}): Promise<DeviceCaseDatabase | undefined>;
+
+	/** Committed device patches from the first through the last acknowledged entry. */
+	readSubmittedCaseDatabaseJournal(args: {
+		readonly appId: string;
+		readonly first?: string;
+		readonly forLocalProjection?: true;
+		readonly last: string;
+		readonly openingCarryScope: string;
+	}): Promise<readonly DeviceCaseDatabase[]>;
 
 	/**
 	 * DomainExpression-driven SELECT with optional inline calculated-column
@@ -1241,6 +1304,7 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly caseType: string;
 		readonly restoreScope: RestoreScope;
 		readonly automaticMaximum?: number;
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 	}): Promise<DeviceCaseDatabase | undefined>;
 
 	/** An automatic device selection returns its complete set in datum order,
@@ -1364,6 +1428,7 @@ export interface CaseStore extends SchemaCaseStore {
 	 * every matching child / both directions.
 	 */
 	traverse(args: {
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 		appId: string;
 		caseId: string;
 		via: RelationPath;

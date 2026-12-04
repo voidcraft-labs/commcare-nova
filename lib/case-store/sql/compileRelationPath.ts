@@ -57,8 +57,18 @@ import {
 } from "kysely";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets";
+import type { CaseReading } from "@/lib/domain/expression/temporalType";
 import type { RelationPath, RelationStep } from "@/lib/domain/expression/types";
+import {
+	type DeviceCaseReadMetadata,
+	readsSubmittedDeviceCases,
+} from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
+import {
+	caseTypeAt,
+	type RestoredPropertyTypes,
+	restoredPropertyText,
+} from "./restoredCaseText";
 
 /**
  * Canonical depth-0 leaf alias. Deeper nestings get
@@ -94,6 +104,7 @@ export function leafAliasForDepth(depth: number): string {
  */
 export interface RelationPathLeafRow extends Selectable<Database["cases"]> {
 	anchor_case_id: string;
+	__nova_device_case_metadata: DeviceCaseReadMetadata | null;
 }
 
 /** Compile context. */
@@ -113,6 +124,7 @@ export interface RelationPathCompileContext {
 	 * caller-side `onRef`; the subquery itself is uncorrelated.
 	 */
 	anchorAlias: string;
+	reading?: CaseReading;
 	/** Relation-walk nesting depth — see file header for the alias-isolation rationale. */
 	relationPathDepth?: number;
 	/**
@@ -139,6 +151,7 @@ export interface RelationPathContextSource {
 	readonly appId: string;
 	readonly projectId: string;
 	readonly anchorAlias: string;
+	readonly reading?: CaseReading;
 	readonly relationPathDepth?: number;
 	readonly restrictToRestoreScope?: <QB>(qb: QB, casesAlias: string) => QB;
 }
@@ -166,6 +179,7 @@ export function relationPathContextFrom(
 		appId: source.appId,
 		projectId: source.projectId,
 		anchorAlias: overrides?.anchorAlias ?? source.anchorAlias,
+		reading: source.reading,
 		relationPathDepth:
 			overrides?.relationPathDepth ?? source.relationPathDepth ?? 0,
 		...(source.restrictToRestoreScope === undefined
@@ -300,7 +314,7 @@ function whereVisible<QB>(
 
 /** An uncorrelated population for the device list’s own case type. */
 export function restoredTypeRows(
-	ctx: RelationPathContextSource,
+	ctx: RelationPathContextSource & RestoredPropertyTypes,
 	caseType: string,
 	match?: RestoredColumnCountMatch,
 ) {
@@ -309,11 +323,19 @@ export function restoredTypeRows(
 		.selectFrom(`cases as ${alias}`)
 		.where(`${alias}.app_id`, "=", ctx.appId)
 		.where(`${alias}.project_id`, "=", ctx.projectId)
-		.where(`${alias}.case_type`, "=", caseType);
+		.where(caseTypeAt(alias, "casedb"), "=", caseType);
 	if (match === undefined) return whereVisible(ctx, rows, alias);
 	// Missing case properties expose the same empty text as an explicitly blank answer.
-	const property = (name: string) =>
-		sql<string>`coalesce(${sql.ref(`${alias}.properties`)} ->> ${name}, '')`;
+	const property = (name: string) => {
+		const column = (member: string) => sql.ref(`${alias}.${member}`);
+		const raw =
+			name === "case_name" || name === "external_id" || name === "location_id"
+				? column(name)
+				: name === "date_opened" || name === "last_modified"
+					? sql`to_char(timezone('UTC', ${column(name === "date_opened" ? "opened_on" : "modified_on")}), 'YYYY-MM-DD')`
+					: undefined;
+		return sql<string>`coalesce(${restoredPropertyText(alias, name, ctx, raw)}, '')`;
+	};
 	const comparand =
 		match.match.kind === "property"
 			? property(match.match.value)
@@ -377,7 +399,7 @@ function buildAncestorLeaf(args: {
 	const firstHopWithType =
 		firstStep.throughCaseType !== undefined
 			? firstHopWithProject.where(
-					"cs0.case_type",
+					caseTypeAt("cs0", ctx.reading),
 					"=",
 					firstStep.throughCaseType,
 				)
@@ -390,6 +412,7 @@ function buildAncestorLeaf(args: {
 			"cs0.app_id as app_id",
 			"cs0.case_type as case_type",
 			"cs0.owner_id as owner_id",
+			"cs0.modified_by as modified_by",
 			"cs0.status as status",
 			"cs0.opened_on as opened_on",
 			"cs0.modified_on as modified_on",
@@ -399,6 +422,8 @@ function buildAncestorLeaf(args: {
 			"cs0.location_id as location_id",
 			"cs0.parent_case_id as parent_case_id",
 			"cs0.properties as properties",
+			"cs0.legacy_time_tags as legacy_time_tags",
+			deviceMetadataProjection(ctx, "cs0"),
 		]);
 		return projected.as(leafAlias) as unknown as AliasedExpression<
 			RelationPathLeafRow,
@@ -432,7 +457,7 @@ function buildAncestorLeaf(args: {
 			cs,
 		);
 		if (step.throughCaseType !== undefined) {
-			qb = qb.where(`${cs}.case_type`, "=", step.throughCaseType);
+			qb = qb.where(caseTypeAt(cs, ctx.reading), "=", step.throughCaseType);
 		}
 		prevCasesAlias = cs;
 		leafCasesAlias = cs;
@@ -444,6 +469,7 @@ function buildAncestorLeaf(args: {
 		`${leafCasesAlias}.app_id as app_id`,
 		`${leafCasesAlias}.case_type as case_type`,
 		`${leafCasesAlias}.owner_id as owner_id`,
+		`${leafCasesAlias}.modified_by as modified_by`,
 		`${leafCasesAlias}.status as status`,
 		`${leafCasesAlias}.opened_on as opened_on`,
 		`${leafCasesAlias}.modified_on as modified_on`,
@@ -453,6 +479,8 @@ function buildAncestorLeaf(args: {
 		`${leafCasesAlias}.location_id as location_id`,
 		`${leafCasesAlias}.parent_case_id as parent_case_id`,
 		`${leafCasesAlias}.properties as properties`,
+		`${leafCasesAlias}.legacy_time_tags as legacy_time_tags`,
+		deviceMetadataProjection(ctx, leafCasesAlias),
 	]);
 	return projected.as(leafAlias) as unknown as AliasedExpression<
 		RelationPathLeafRow,
@@ -488,7 +516,7 @@ function buildSubcaseLeaf(args: {
 
 	const withType =
 		ofCaseType !== undefined
-			? withProject.where("cs0.case_type", "=", ofCaseType)
+			? withProject.where(caseTypeAt("cs0", ctx.reading), "=", ofCaseType)
 			: withProject;
 
 	const projected = withType.select([
@@ -497,6 +525,7 @@ function buildSubcaseLeaf(args: {
 		"cs0.app_id as app_id",
 		"cs0.case_type as case_type",
 		"cs0.owner_id as owner_id",
+		"cs0.modified_by as modified_by",
 		"cs0.status as status",
 		"cs0.opened_on as opened_on",
 		"cs0.modified_on as modified_on",
@@ -506,6 +535,8 @@ function buildSubcaseLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	return projected.as(leafAlias) as unknown as AliasedExpression<
@@ -543,7 +574,11 @@ function buildAnyRelationLeaf(args: {
 	);
 	const ancestorWithType =
 		ofCaseType !== undefined
-			? ancestorWithProject.where("cs0.case_type", "=", ofCaseType)
+			? ancestorWithProject.where(
+					caseTypeAt("cs0", ctx.reading),
+					"=",
+					ofCaseType,
+				)
 			: ancestorWithProject;
 	const ancestorBranch = ancestorWithType.select([
 		"ci0.case_id as anchor_case_id",
@@ -551,6 +586,7 @@ function buildAnyRelationLeaf(args: {
 		"cs0.app_id as app_id",
 		"cs0.case_type as case_type",
 		"cs0.owner_id as owner_id",
+		"cs0.modified_by as modified_by",
 		"cs0.status as status",
 		"cs0.opened_on as opened_on",
 		"cs0.modified_on as modified_on",
@@ -560,6 +596,8 @@ function buildAnyRelationLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	// Both branches must project the same column names in the same
@@ -577,7 +615,11 @@ function buildAnyRelationLeaf(args: {
 	);
 	const subcaseWithType =
 		ofCaseType !== undefined
-			? subcaseWithProject.where("cs0.case_type", "=", ofCaseType)
+			? subcaseWithProject.where(
+					caseTypeAt("cs0", ctx.reading),
+					"=",
+					ofCaseType,
+				)
 			: subcaseWithProject;
 	const subcaseBranch = subcaseWithType.select([
 		"ci0.ancestor_id as anchor_case_id",
@@ -585,6 +627,7 @@ function buildAnyRelationLeaf(args: {
 		"cs0.app_id as app_id",
 		"cs0.case_type as case_type",
 		"cs0.owner_id as owner_id",
+		"cs0.modified_by as modified_by",
 		"cs0.status as status",
 		"cs0.opened_on as opened_on",
 		"cs0.modified_on as modified_on",
@@ -594,11 +637,26 @@ function buildAnyRelationLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	return ancestorBranch
 		.unionAll(subcaseBranch)
 		.as(leafAlias) as unknown as AliasedExpression<RelationPathLeafRow, string>;
+}
+
+/** A related case has the same before-Sync dates as a directly selected
+ * case. On an ordinary server read the underlying table has no such column. */
+function deviceMetadataProjection(
+	ctx: RelationPathCompileContext,
+	alias: string,
+) {
+	return (
+		readsSubmittedDeviceCases(ctx.db)
+			? sql`${sql.ref(`${alias}.__nova_device_case_metadata`)}`
+			: sql`null::jsonb`
+	).as("__nova_device_case_metadata");
 }
 
 // Type-erased multi-hop loop helpers. The TS template-literal
@@ -610,7 +668,9 @@ function buildAnyRelationLeaf(args: {
 interface DynamicQuery {
 	where: (...args: ReadonlyArray<unknown>) => DynamicQuery;
 	innerJoin: (...args: ReadonlyArray<unknown>) => DynamicQuery;
-	select: (selections: ReadonlyArray<string>) => DynamicSelection;
+	select: (
+		selections: ReadonlyArray<string | AliasedExpression<unknown, string>>,
+	) => DynamicSelection;
 }
 
 interface DynamicSelection {

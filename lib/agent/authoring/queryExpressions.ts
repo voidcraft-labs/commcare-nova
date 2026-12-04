@@ -395,10 +395,16 @@ function compiler(bindings: QueryBindings) {
 				return { ...property, caseType: origin, via: path };
 			}
 			if (["field", "search", "user"].includes(name)) {
-				return bindings.reference(
+				const reference = bindings.reference(
 					name === "field" ? "form" : name,
 					string(args[0]).split("/"),
 				);
+				if (name !== "field" || args.length === 1) return reference;
+				if (reference.kind !== "field" || string(args[1]) !== "absolute")
+					throw new AuthoringInputError(
+						"Use 'absolute' as the second argument only for an absolute form path.",
+					);
+				return { ...reference, spelling: "absolute" };
 			}
 			if (name === "session") {
 				return { kind: "session-context", field: string(args[0]) };
@@ -649,6 +655,23 @@ function compiler(bindings: QueryBindings) {
 			arity(name, args);
 			return { kind: "value-list", items: args.map(value) };
 		}
+		if (name === "cond") {
+			arity(name, args);
+			return {
+				kind: "call",
+				fn: name,
+				args: args.map((argument, index) => {
+					if (index % 2 === 1 || index === args.length - 1)
+						return value(argument);
+					try {
+						return value(argument);
+					} catch (error) {
+						if (!(error instanceof AuthoringInputError)) throw error;
+						return predicate(argument);
+					}
+				}),
+			};
+		}
 		if (name === "if") {
 			arity(name, args);
 			return {
@@ -789,6 +812,29 @@ function compiler(bindings: QueryBindings) {
 		if (name === "chosen-case") {
 			arity(name, args);
 			return chosenCaseId(bindings.chosenCaseMenu(string(args[0])).module);
+		}
+		if (name === "new-case-id") {
+			arity(name, args);
+			return {
+				kind: "term",
+				term: {
+					kind: "session-datum",
+					datum:
+						args[0] === undefined
+							? { kind: "new-case" }
+							: {
+									kind: "new-child-case",
+									caseType: string(args[0]),
+									...(args[1] === undefined
+										? {}
+										: {
+												operation: uuidSchema.parse(
+													bindings.identity("operation", string(args[1])),
+												),
+											}),
+								},
+				},
+			};
 		}
 		if (name === "opening-record" || name === "opening-value") {
 			arity(name, args);

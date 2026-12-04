@@ -64,6 +64,80 @@ function literal(value: Expression | undefined): string | number | undefined {
 		: undefined;
 }
 
+/** Whether the repeat's row source can never supply a second row. */
+export function repeatHasAtMostOneRow(form: FormStructure, repeat: Uuid) {
+	const read = (slot: "repeat_count" | "ids_query") =>
+		form.expressionAt({ entity: "field", uuid: repeat, slot });
+	const mode = form.fields.get(repeat)?.repeatMode;
+	if (mode === "count_bound")
+		return countAtMostOne(read("repeat_count"), form, new Set());
+	if (mode !== "query_bound") return false;
+	const members = literal(read("ids_query"));
+	return typeof members === "string" && selectAnswerTokens(members).length <= 1;
+}
+
+/** An unbound repeat on the answer's path needs a one-row guarantee. */
+export function scalarRepeatPathFrom(
+	form: FormStructure,
+	answer: readonly Uuid[],
+	context: readonly Uuid[],
+): boolean {
+	let common = 0;
+	while (common < answer.length && answer[common] === context[common]) common++;
+	return answer
+		.slice(common)
+		.every((repeat) => repeatHasAtMostOneRow(form, repeat));
+}
+
+/** Count-bound rows are retained when a count falls. Every initialization and
+ * calculation that can supply the count must therefore stay at most one. */
+function countAtMostOne(
+	expression: Expression | undefined,
+	form: FormStructure,
+	reading: Set<Uuid>,
+): boolean {
+	if (expression?.kind === "if")
+		return (
+			countAtMostOne(expression.then, form, reading) &&
+			countAtMostOne(expression.else, form, reading)
+		);
+	if (expression?.kind === "switch")
+		return (
+			countAtMostOne(expression.fallback, form, reading) &&
+			expression.cases.every(({ then }) => countAtMostOne(then, form, reading))
+		);
+	if (expression?.kind !== "term") return false;
+	const { term } = expression;
+	if (term.kind === "literal") return term.value === 0 || term.value === 1;
+	if (
+		term.kind !== "field" ||
+		term.role !== undefined ||
+		term.filters !== undefined
+	)
+		return false;
+	const field = form.fields.get(term.uuid);
+	if (
+		field?.kind !== "hidden" ||
+		field.receivesOpeningAssignment ||
+		reading.has(term.uuid)
+	)
+		return false;
+	const source = field.hiddenValueSource;
+	if (source === undefined) return false;
+	const value = (slot: "calculate" | "default_value") =>
+		form.expressionAt({ entity: "field", uuid: term.uuid, slot });
+	reading.add(term.uuid);
+	try {
+		const initial = value("default_value");
+		return (
+			(initial === undefined || countAtMostOne(initial, form, reading)) &&
+			countAtMostOne(value(source), form, reading)
+		);
+	} finally {
+		reading.delete(term.uuid);
+	}
+}
+
 function caseId(value: Expression): boolean {
 	return (
 		value.kind === "term" &&
@@ -272,32 +346,8 @@ export function openingRepeatLimitation(
 			visited.add(parent);
 			const outer = form.fields.get(parent);
 			if (outer?.kind === "repeat") {
-				const count =
-					outer.repeatMode === "count_bound"
-						? literal(
-								form.expressionAt({
-									entity: "field",
-									uuid: parent,
-									slot: "repeat_count",
-								}),
-							)
-						: undefined;
-				const members =
-					outer.repeatMode === "query_bound"
-						? literal(
-								form.expressionAt({
-									entity: "field",
-									uuid: parent,
-									slot: "ids_query",
-								}),
-							)
-						: undefined;
-				const atMostOne =
-					count === 0 ||
-					count === 1 ||
-					(typeof members === "string" &&
-						selectAnswerTokens(members).length <= 1);
-				if (!atMostOne) return { kind: "nested", repeatUuid: parent };
+				if (!repeatHasAtMostOneRow(form, parent))
+					return { kind: "nested", repeatUuid: parent };
 			}
 			parent = outer?.parent;
 		}

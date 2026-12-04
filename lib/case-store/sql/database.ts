@@ -65,6 +65,12 @@ export type JsonObject = { [key: string]: JsonValue };
  * fields every case carries.
  */
 export interface CasesTable {
+	/** Exact old locally tagged clock strings by property name, for device reads. */
+	legacy_time_tags: ColumnType<
+		Record<string, string>,
+		string | undefined,
+		string
+	>;
 	/** Observed from this case's creation. An older case can still have
 	 * particular live and cleared indexes whose state is known. */
 	index_history_complete: ColumnType<boolean, boolean | undefined, boolean>;
@@ -115,6 +121,12 @@ export interface CasesTable {
 	 * scalar column (`RESERVED_SCALAR_COLUMN_BY_PROPERTY`).
 	 */
 	owner_id: string | null;
+	/** Last worker to submit a change. Historical rows may have no recorded modifier. */
+	modified_by: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
 
 	/**
 	 * CommCare's built-in open/closed lifecycle status (`@status` on the
@@ -299,6 +311,8 @@ export interface CaseIndicesTable {
  * `project_id` — reads reach tenancy by joining through `cases`.
  */
 export interface ParkedCaseValuesTable {
+	/** The original value was a Time before the storage tag cutover. */
+	legacy_time_tag: ColumnType<boolean, boolean | undefined, boolean>;
 	/** Defaulted server-side via `uuidv7()`; application code omits on INSERT. */
 	id: ColumnType<string, string | undefined, never>;
 	app_id: string;

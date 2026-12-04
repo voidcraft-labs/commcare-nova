@@ -186,6 +186,10 @@ export const inputFieldBaseSchema = fieldBaseSchema.extend({
 	 *  Absent: markdown. */
 	plainHelp: z.literal(true).optional(),
 	required: formLogicSchema.optional(),
+	/** An imported case name is checked by the saved question validation. */
+	caseNameUsesSavedValidation: z.literal(true).optional(),
+	/** HQ requires the hidden case-name value and keeps this question’s own Required rule. */
+	caseNameUsesSavedRequired: z.literal(true).optional(),
 	relevant: formLogicSchema.optional(),
 });
 

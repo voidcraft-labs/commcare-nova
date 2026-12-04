@@ -45,7 +45,7 @@ it("separate scenario attempts preserve each other's sessions, memberships, app 
 			await h
 				.pool()
 				.query(
-					"SELECT indexrelid FROM pg_index WHERE indrelid = 'cases'::regclass AND (NOT indisvalid OR indexprs IS NOT NULL)",
+					"SELECT indexrelid FROM pg_index WHERE indrelid = 'cases'::regclass AND (NOT indisvalid OR (indexprs IS NOT NULL AND indexrelid <> 'cases_project_app_restored_type_idx'::regclass))",
 				)
 		).rows,
 	).toEqual([]);

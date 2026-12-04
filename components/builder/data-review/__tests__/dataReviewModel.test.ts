@@ -173,12 +173,12 @@ describe("replacementDraftToValue", () => {
 		});
 	});
 
-	it("writes a time as the wire's wall clock plus the storage tag", () => {
+	it("writes the wall clock that HQ stores for a time answer", () => {
 		// `TimeData::uncast` writes three fractional digits and no zone; the
 		// `Z` is Nova's storage tag for the strict `format: "time"` schema.
 		expect(replacementDraftToValue("time", "09:30")).toEqual({
 			ok: true,
-			value: "09:30:00.000Z",
+			value: "09:30:00.000",
 		});
 	});
 
@@ -207,23 +207,23 @@ describe("replacementDraftToValue", () => {
 	it("reads clock times the way people write them — 12-hour first, bare 24-hour still accepted", () => {
 		expect(replacementDraftToValue("time", "2:30 PM")).toEqual({
 			ok: true,
-			value: "14:30:00.000Z",
+			value: "14:30:00.000",
 		});
 		expect(replacementDraftToValue("time", "9:05am")).toEqual({
 			ok: true,
-			value: "09:05:00.000Z",
+			value: "09:05:00.000",
 		});
 		expect(replacementDraftToValue("time", "12:00 AM")).toEqual({
 			ok: true,
-			value: "00:00:00.000Z",
+			value: "00:00:00.000",
 		});
 		expect(replacementDraftToValue("time", "12:15 pm")).toEqual({
 			ok: true,
-			value: "12:15:00.000Z",
+			value: "12:15:00.000",
 		});
 		expect(replacementDraftToValue("time", "14:30:05")).toEqual({
 			ok: true,
-			value: "14:30:05.000Z",
+			value: "14:30:05.000",
 		});
 		expect(replacementDraftToValue("datetime", "2026-07-20T2:05 pm")).toEqual({
 			ok: true,

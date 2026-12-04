@@ -369,6 +369,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"concat",
 		"coalesce",
 		"if",
+		"cond",
 		"starts-with",
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);
@@ -391,7 +392,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		link: [1, 2],
 		property: [2, 3],
 		via: [2, 2],
-		field: [1, 1],
+		field: [1, 2],
 		search: [1, 1],
 		user: [1, 1],
 		session: [1, 1],
@@ -441,6 +442,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		// A record or value the form opens with, by the name the form gives it.
 		"opening-record": [1, 1],
 		"opening-value": [1, 1],
+		"new-case-id": [0, 2],
 		// Several values a case value is compared with by `=` or `!=`, in a
 		// slot CommCare's server search alone reads.
 		list: [1, -1],

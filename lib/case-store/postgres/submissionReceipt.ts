@@ -1,4 +1,4 @@
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { lockFormSubmissionEntry } from "@/lib/db/formAttachmentLocks";
 import { CaptureSubmissionRejectedError } from "../errors";
 import type { Database } from "../sql/database";
@@ -140,19 +140,67 @@ export async function completeSubmissionReceipt(
 		readonly receipt: SubmissionReceipt;
 		readonly result: SubmissionEnvelopeResult;
 	},
-): Promise<void> {
+): Promise<SubmissionEnvelopeResult> {
+	const scope = args.receipt.openingCarryScope;
+	let result = args.result;
+	// The app's relationship write lock orders device receipts with their effects.
+	// Exact replays return the original order and accumulated local case state.
+	if (scope !== undefined) {
+		const latest = await trx
+			.selectFrom("form_submission_intents")
+			.select([
+				"device_journal_order",
+				sql<boolean>`(result->>'deviceJournalHasLocalCases' = 'true'
+					or result->>'deviceJournalHasCaseAliases' = 'true')`.as(
+					"has_local_cases",
+				),
+			])
+			.where("app_id", "=", args.appId)
+			.where("project_id", "=", args.projectId)
+			.where("created_by", "=", args.actorUserId)
+			.where(sql<string>`result->>'openingCarryScope'`, "=", scope)
+			.where("device_journal_order", "is not", null)
+			.orderBy("device_journal_order", "desc")
+			.limit(1)
+			.executeTakeFirst();
+		const patch = result.caseDatabasePatch;
+		const localCases =
+			latest?.has_local_cases ||
+			patch?.unsyncedReceivedCaseIds?.length ||
+			patch?.rows.some(
+				(row) =>
+					row.deviceReceivedCaseId !== undefined ||
+					row.deviceDiffersFromRestore,
+			);
+		result = {
+			...result,
+			deviceJournalOrder: String(
+				BigInt(latest?.device_journal_order ?? "0") + BigInt(1),
+			),
+			...(localCases && { deviceJournalHasLocalCases: true }),
+		};
+	}
+
 	const updated = await trx
 		.updateTable("form_submission_intents")
-		.set({ result: JSON.stringify(args.result) })
+		.set({
+			result: JSON.stringify(result),
+			device_journal_order:
+				result.deviceJournalOrder === undefined
+					? null
+					: sql<number>`${result.deviceJournalOrder}::bigint`,
+		})
 		.where("app_id", "=", args.appId)
 		.where("project_id", "=", args.projectId)
 		.where("created_by", "=", args.actorUserId)
 		.where("entry_key", "=", args.receipt.entryKey)
 		.where("result", "is", null)
+		.returning("device_journal_order")
 		.executeTakeFirst();
-	if (Number(updated.numUpdatedRows) !== 1) {
+	if (!updated) {
 		throw new Error(
 			"The atomic form submission intent could not record its result.",
 		);
 	}
+	return result;
 }

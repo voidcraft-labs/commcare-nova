@@ -13,11 +13,13 @@
  */
 
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { planCaseRetype } from "@/lib/domain/caseRetype";
 import {
+	caseCreateNameFields,
 	caseScalarTextGuardIsChecked,
 	caseScalarTextGuards,
 } from "@/lib/domain/caseScalarTextGuard";
+import { and } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
@@ -41,6 +43,7 @@ import {
 	type PlacementSubject,
 	placedBasic,
 	planPlacements,
+	readsTrimmedSibling,
 } from "../../placement";
 import { inventoryIndex } from "../../surface/inventory";
 import {
@@ -70,11 +73,13 @@ import {
 import { appPlace } from "../place";
 import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
+import { sameXPathText } from "../syntaxCompare";
 import { heldWorkerSlugs, holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
+import { absolutePath } from "../xform/generated";
 import {
 	ADVANCED_CLAIMS,
-	advancedCaseReading,
+	advancedCaseNameReads,
 	advancedKindBlockClaim,
 	claimParentIndicesAgainstSelections,
 	listFormRulesPlace,
@@ -116,10 +121,10 @@ import {
 } from "./preloads";
 import {
 	readSaveToCaseBlocks,
+	readSharedKeyedCaseScopes,
 	SAVE_TO_CASE_CLAIMS,
 	saveToCaseBlockPlace,
 	saveToCaseReading,
-	scalarFieldsOfRefusedBlocks,
 	settleSaveToCase,
 	writeSaveToCaseOperations,
 } from "./saveToCase";
@@ -149,6 +154,7 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
  *  operations and conditions, written into its draft; each advanced menu's
  *  parent selection from its forms' loads; and the app's case catalog. */
 export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
+	const sharedKeys = readSharedKeyedCaseScopes(ctx);
 	for (const module of app.modules)
 		for (const form of module.forms) {
 			writeBasicOperations(
@@ -159,7 +165,7 @@ export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
 				),
 			);
 			writeAdvancedOperations(ctx, form);
-			writeSaveToCaseOperations(ctx, form);
+			writeSaveToCaseOperations(ctx, form, sharedKeys);
 			holdWireScopeOrder(ctx, form);
 		}
 	writeAdvancedChains(ctx);
@@ -574,41 +580,163 @@ function readFields(xform: ReadXForm): DraftField[] {
 	return order;
 }
 
-/** The scalar check part of each question's constraint, written back only
- *  where Nova's emitter writes the same check there. */
-function settleScalarChecks(
-	ctx: ReadContext,
-	doc: BlueprintDoc,
-	form: DraftForm,
-): void {
-	const xform = form.xform;
-	if (xform === null || doc.forms[form.uuid] === undefined) return;
-	// The emitter's own question: a name or an external id a Save to Case
-	// block writes is checked by that block, never on its question.
-	const guards = caseScalarTextGuards(doc, form.uuid, {
-		placedBasic: placedBasic(doc, form.uuid),
-	});
-	// A block the reading refuses, or an advanced form's actions it refuses
-	// part of, whose check its question carries, is that finding: the
-	// document leaves the change and its check out together.
-	const advanced = advancedCaseReading(form);
-	const refused = new Set([
-		...scalarFieldsOfRefusedBlocks(form),
-		...(advanced?.refused === true ? advanced.createNames : []),
-		...(advanced?.refusedScalarFields ?? []),
-		...(basicCaseReading(form)?.refusedScalarFields ?? []),
-	]);
-	for (const field of readFields(xform)) {
-		if (field.scalarCheck === undefined || field.uuid === undefined) continue;
-		if (refused.has(field) && !guards.has(field.uuid)) continue;
-		if (
-			guards.get(field.uuid) !== field.scalarCheck ||
-			!caseScalarTextGuardIsChecked(field.kind)
-		)
-			ctx.accounting.circumstance("unrecognized", field.place, {
-				name: "xform:model/bind@constraint",
-			});
+/** Bind the whole saved constraint. A Save to Case name can still be
+ * unresolved in the provisional operations, so automatic ownership is
+ * determined only after those expressions and placements have settled. */
+export function registerScalarConstraints(ctx: ReadContext): void {
+	for (const menu of ctx.draft.modules)
+		for (const form of menu.forms) {
+			if (form.xform === null) continue;
+			for (const field of readFields(form.xform)) {
+				const held = field.scalarConstraint;
+				const uuid = field.uuid;
+				if (!held || uuid === undefined) continue;
+				ctx.pending.register(
+					{
+						ref: { entity: "field", uuid, slot: "validate" },
+						text: held.original,
+						mode: { target: "xform", constraint: true },
+						place: field.place,
+						key: "xform:model/bind@constraint",
+					},
+					{ element: held.element, attribute: "constraint" },
+				);
+			}
+		}
+}
+
+/** A sibling generated for the external ID says nothing about the case name.
+ * Use the actual question path of each saved case-name action. */
+function caseNameSources(doc: BlueprintDoc, form: DraftForm) {
+	const willReadSibling = readsTrimmedSibling(doc, form.uuid);
+	const proposals = [
+		...(basicCaseReading(form)?.operations ?? [])
+			.filter(({ inactive }) => !inactive)
+			.map(({ uuid, name, writes }) => ({
+				uuid,
+				values: [
+					name,
+					...writes
+						.filter(({ property }) => property === "case_name")
+						.map(({ value }) => value),
+				],
+			})),
+		...advancedCaseNameReads(form),
+	];
+	const sources = new Map<Uuid, boolean>();
+	for (const { uuid, values } of proposals) {
+		if (!willReadSibling(uuid)) continue;
+		for (const value of values) {
+			const field = value?.field.uuid;
+			if (field !== undefined)
+				sources.set(
+					field,
+					sources.get(field) !== false && value?.trimmed === true,
+				);
+		}
 	}
+	return sources;
+}
+
+/** Fold the exact automatic suffix back into the case write once its final
+ * bound operation is known. Otherwise the saved validation belongs to the
+ * question, including after an HQ edit moves the write somewhere else. */
+export function settleScalarConstraints(ctx: ReadContext): void {
+	const doc = ctx.doc;
+	if (!doc) return;
+	const changes = new Map<Uuid, Expression | undefined>();
+	const savedNameChecks = new Set<Uuid>();
+	const savedRequired = new Set<Uuid>();
+	for (const menu of ctx.draft.modules)
+		for (const form of menu.forms) {
+			if (form.xform === null || doc.forms[form.uuid] === undefined) continue;
+			const fields = readFields(form.xform);
+			const trimmed = new Set(
+				form.xform.generated.flatMap(({ purpose, owner }) =>
+					purpose === "trimmed" ? [owner] : [],
+				),
+			);
+			if (fields.length === 0) continue;
+			const nameSources = caseNameSources(doc, form);
+			const retargeted = new Set<string>();
+			const placement = { placedBasic: placedBasic(doc, form.uuid) };
+			const guards = caseScalarTextGuards(doc, form.uuid, placement);
+			const createNames = caseCreateNameFields(doc, form.uuid, placement);
+			for (const field of fields) {
+				const uuid = field.uuid;
+				const held = field.scalarConstraint;
+				if (uuid === undefined || !caseScalarTextGuardIsChecked(field.kind))
+					continue;
+				const guard = guards.get(uuid);
+				const built = doc.fields[uuid];
+				if (guard === "reject") {
+					const usesTrimmedName = nameSources.get(uuid);
+					const required = form.xform.binds.get(field.node)?.logic.required;
+					if (
+						usesTrimmedName === true &&
+						createNames.has(uuid) &&
+						(required === undefined || !sameXPathText(required, "true()"))
+					)
+						savedRequired.add(uuid);
+					if (usesTrimmedName === true && field.scalarCheck !== "reject") {
+						savedNameChecks.add(uuid);
+						continue;
+					}
+					const path = absolutePath(field.node, field.node.rootName);
+					if (usesTrimmedName === false && trimmed.has(path))
+						retargeted.add(path);
+				}
+				if (
+					!guard ||
+					!held ||
+					guard !== field.scalarCheck ||
+					built === undefined ||
+					!("validate" in built) ||
+					!built.validate
+				)
+					continue;
+				if (held.authored === undefined) changes.set(uuid, undefined);
+				else if (built.validate.kind === "and") {
+					const generated = guard === "reject" ? 2 : 1;
+					const [first, second, ...rest] = built.validate.clauses.slice(
+						0,
+						-generated,
+					);
+					if (first !== undefined)
+						changes.set(
+							uuid,
+							second === undefined ? first : and(first, second, ...rest),
+						);
+				}
+			}
+			if (retargeted.size > 0) form.retargetedCaseNames = [...retargeted];
+		}
+	if (
+		changes.size === 0 &&
+		savedNameChecks.size === 0 &&
+		savedRequired.size === 0
+	)
+		return;
+	ctx.doc = withCandidate(doc, (draft) => {
+		for (const uuid of savedRequired) {
+			const field = draft.fields[uuid];
+			if (field && caseScalarTextGuardIsChecked(field.kind)) {
+				Object.assign(field, { caseNameUsesSavedRequired: true });
+			}
+		}
+		for (const uuid of savedNameChecks) {
+			const field = draft.fields[uuid];
+			if (field && caseScalarTextGuardIsChecked(field.kind)) {
+				Object.assign(field, { caseNameUsesSavedValidation: true });
+			}
+		}
+		for (const [uuid, validate] of changes) {
+			const field = draft.fields[uuid];
+			if (!field || !("validate" in field)) continue;
+			if (validate === undefined) delete field.validate;
+			else field.validate = validate;
+		}
+	});
 }
 
 /** One basic form's actions planned again and compared with the stored ones. */
@@ -970,21 +1098,9 @@ function settleCaseChanges(
 			case "CAPTURE_CASE_WRITE_STANDARD_PROPERTY":
 				if (block !== undefined) refuseBlock(block.uuid, OUTSIDE_VOCABULARY);
 				break;
-			case "CASE_OPERATION_RETYPE_UNSAFE": {
-				if (block === undefined || block.action !== "update") break;
-				// The gate's own plan tells the two causes apart: a change of the
-				// type of a case a create keyed by an answer makes, whose next
-				// submission's create gives the case its earlier type again, and a
-				// type that holds a property the earlier type holds as another type.
-				const plan =
-					block.retype === undefined
-						? undefined
-						: planCaseRetype(doc, block.caseType, block.retype);
-				if (plan === undefined || plan.wirePortable)
-					atForm.add(ORDER_CLAIMS.typeChange);
-				else refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.retypeConverts);
+			case "CASE_OPERATION_RETYPE_UNSAFE":
+				if (block?.action === "update") atForm.add(ORDER_CLAIMS.typeChange);
 				break;
-			}
 		}
 	}
 	const placeOf = (uuid: Uuid) =>
@@ -1003,15 +1119,6 @@ function settleCaseChanges(
 		const place = placeOf(uuid);
 		if (!ctx.accounting.hasFindingAt(place)) {
 			ctx.accounting.finding(claim, place);
-			if (claim === SAVE_TO_CASE_CLAIMS.retypeConverts) {
-				const block = saveToCaseReading(form)?.proposals.find(
-					(one) => one.uuid === uuid,
-				)?.block;
-				if (block !== undefined)
-					form.xform?.cursor.within({ element: block.element }, claim, [
-						"mug:SaveToCase",
-					]);
-			}
 		}
 	}
 }
@@ -1083,7 +1190,6 @@ function* settleCaseManagementForms(
 			if (form.docType === "AdvancedForm")
 				settleAdvancedForm(ctx, ctx.doc ?? doc, form);
 			settleSaveToCase(ctx, form);
-			settleScalarChecks(ctx, ctx.doc ?? doc, form);
 			settlePreloads(ctx, form);
 			settleCaseChanges(ctx, ctx.doc ?? doc, form);
 		}

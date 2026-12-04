@@ -429,20 +429,7 @@ const cases: readonly (readonly [
 				visitCreate({ links: [sessionLink("parent", "visit")] }),
 			]),
 	],
-	[
-		"an update whose case type is not the type its case was created with",
-		"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-		DECLARED_TYPE,
-		() =>
-			app("followup", [
-				own,
-				visitCreate(),
-				update({
-					target: { kind: "op", opUuid: VISIT },
-					writes: [{ property: "outcome", value: answer, condition: onYes }],
-				}),
-			]),
-	],
+
 	...(
 		[
 			["a create of a type longer than 255 characters", LONG_TYPE, "create"],
@@ -564,6 +551,108 @@ describe("Save to Case blocks the gate refuses on their own", () => {
 			expect(outcome.findings.map((one) => one.code)).toEqual([entry]);
 			expect(outcome.findings[0]?.place).toMatchObject({ kind: "question" });
 		});
+
+	it("keeps the editor's type label on a conditional write to an earlier create", async () => {
+		const requested = update({
+			target: { kind: "op", opUuid: VISIT },
+			writes: [{ property: "outcome", value: answer, condition: onYes }],
+		});
+		const doc = app("followup", [own, visitCreate(), requested]);
+		expect(gateCodes(doc)).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const read = outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(one) => one.id === requested.id,
+		);
+		expect(read).toMatchObject({
+			caseType: "visit",
+			placement: { kind: "save-to-case", editorCaseType: requested.caseType },
+			writes: [{ property: "outcome", condition: expect.any(Object) }],
+		});
+	});
+
+	it("retains an empty editor label for a repeated update of a root create", async () => {
+		const requested = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: VISIT },
+			forEach: { repeat: KIDS },
+			placement: {
+				kind: "save-to-case",
+				repeat: KIDS,
+				path: ["again"],
+				editorCaseType: "",
+			},
+			writes: [{ property: "outcome", value: term(formField(KID)) }],
+		});
+		const doc = app("followup", [own, visitCreate(), requested]);
+		expect(gateCodes(doc)).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+		const found = outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(one) => one.id === requested.id,
+		);
+		expect(found).toMatchObject({
+			caseType: "visit",
+			placement: { kind: "save-to-case", editorCaseType: "", repeat: KIDS },
+			target: { kind: "op", opUuid: VISIT },
+		});
+	});
+
+	it("keeps conditional write, rename and close effects on the selected case with a saved editor label", async () => {
+		const requested = update({
+			placement: {
+				kind: "save-to-case",
+				path: ["again"],
+				editorCaseType: "visit",
+			},
+			condition: onYes,
+			rename: answer,
+			writes: [{ property: "outcome", value: answer }],
+			closeAfter: true,
+		});
+		const doc = app("followup", [{ ...own, writes: [] }, requested]);
+		expect(gateCodes(doc)).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(one) => one.id === requested.id,
+			),
+		).toMatchObject({
+			caseType: "patient",
+			placement: { kind: "save-to-case", editorCaseType: "visit" },
+			target: { kind: "session" },
+			condition: onYes,
+			rename: answer,
+			closeAfter: true,
+		});
+	});
+
+	it("keeps a saved direct index label after the earlier create changes type", async () => {
+		const link = {
+			identifier: "linked_visit",
+			relationship: "child" as const,
+			targetType: "visit",
+			target: { kind: "op" as const, opUuid: VISIT },
+		};
+		const requested = update({ links: [link] });
+		for (const caseType of ["visit", "patient"]) {
+			const doc = app("followup", [own, visitCreate({ caseType }), requested]);
+			expect(gateCodes(doc)).not.toContain(
+				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+			);
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw Error(JSON.stringify(outcome.findings));
+			expect(
+				outcome.draft.doc.forms[FORM].caseOperations?.find(
+					(one) => one.id === requested.id,
+				),
+			).toMatchObject({ links: [link] });
+		}
+	});
 
 	it("reads an unlink of a type no other change names into a document that declares it", async () => {
 		const doc = app("followup", [
@@ -1018,6 +1107,10 @@ it("round-trips two independently placed owner effects on a fresh case", async (
 	expect(outcome.draft.doc.forms[FORM].caseOperations).toEqual([
 		{
 			...change,
+			ownerAfterCreate: {
+				...change.ownerAfterCreate,
+				nativeUpdate: { guarded: true, position: 0 },
+			},
 			placement: { kind: "save-to-case", path: ["nova_operations", "mk"] },
 		},
 	]);
@@ -1234,23 +1327,32 @@ it("round trips a create that chooses one of two declared case types from an ans
 			.flatMap((form) => form.caseOperations ?? [])
 			.find((operation) => operation.action === "create"),
 	).toMatchObject({ typeChoice: { otherwise: "patient" } });
-	for (const [name, reason] of [
-		["missing_type", "undeclared-output"],
-		["commcare-user", "platform-owned-output"],
-	]) {
-		const refused = await readBack(doc, {
-			xml: (source) =>
-				source.replace("&apos;patient&apos;)", `&apos;${name}&apos;)`),
-		});
-		expect(refused.kind).toBe("account");
-		if (refused.kind !== "read")
-			expect(refused.findings).toContainEqual(
-				expect.objectContaining({
-					code: "questions/savetocase-case-type-given-as-an-xpath",
-					detail: expect.objectContaining({ name, reason }),
+	const unfamiliar = await readBack(doc, {
+		xml: (source) =>
+			source.replace("&apos;patient&apos;)", "&apos;missing_type&apos;)"),
+	});
+	if (unfamiliar.kind !== "read")
+		throw new Error(JSON.stringify(unfamiliar.findings));
+	expect(
+		unfamiliar.draft.doc.forms[FORM].caseOperations?.find(
+			(operation) => operation.action === "create",
+		),
+	).toMatchObject({ caseType: "", typeExpression: expect.anything() });
+	const workerRecord = await readBack(doc, {
+		xml: (source) =>
+			source.replace("&apos;patient&apos;)", "&apos;commcare-user&apos;)"),
+	});
+	expect(workerRecord.kind).toBe("account");
+	if (workerRecord.kind !== "read")
+		expect(workerRecord.findings).toContainEqual(
+			expect.objectContaining({
+				code: "questions/savetocase-case-type-given-as-an-xpath",
+				detail: expect.objectContaining({
+					name: "commcare-user",
+					reason: "platform-owned-output",
 				}),
-			);
-	}
+			}),
+		);
 	const outcome = await readBack(doc);
 	expect(outcome.defects).toEqual([]);
 	if (outcome.kind !== "read")

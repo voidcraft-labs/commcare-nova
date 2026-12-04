@@ -3334,11 +3334,33 @@ def _subcase_reader(test):
     return reader
 
 
-custom_index_name = _subcase_reader(lambda form, subcase: subcase.get("reference_id") not in (None, "", "parent"))
-custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a child case's
-``reference_id`` other than ``''``, ``null`` or ``parent``."""
+def _named_basic_index(subcase):
+    name = subcase.get("reference_id")
+    return isinstance(name, str) and name not in ("", "parent")
 
-extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
+
+def _portable_basic_index(subcase):
+    name = subcase["reference_id"]
+    return _index_is_xml_name(name) and all(_worker_name_acceptance(name))
+
+
+custom_index_name = _subcase_reader(
+    lambda form, subcase: _named_basic_index(subcase) and _portable_basic_index(subcase)
+)
+custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
+subcase's portable saved index name other than ``parent``."""
+
+invalid_basic_index_name = _subcase_reader(
+    lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
+)
+
+# The retired manifest entry also read dormant rows. Frozen controls
+# carrying that entry still exercise the exact old predicate.
+stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
+
+extension = _subcase_reader(
+    lambda form, subcase: subcase.get("relationship") == "extension" and _condition(subcase) != "never"
+)
 extension.__doc__ = """``forms-and-case-writes/subcases-relationship-extension``: ``relationship: extension``."""
 
 
@@ -3849,6 +3871,20 @@ def _open_relationship_from_unrestricted_text(at, form, loads, opens, action, in
 open_relationship_from_unrestricted_text = _advanced_reader(_open_relationship_from_unrestricted_text)
 
 
+def _limits_relationship_values(tree, paths):
+    if not tree or tree[0] != "binary":
+        return False
+    _, op, left, right = tree
+    if op == "and":
+        return _limits_relationship_values(left, paths) or _limits_relationship_values(right, paths)
+    if op == "or":
+        return _limits_relationship_values(left, paths) and _limits_relationship_values(right, paths)
+    return op == "=" and (
+        (left in paths and right in (["text", "child"], ["text", "extension"]))
+        or (right in paths and left in (["text", "child"], ["text", "extension"]))
+    )
+
+
 def _open_relationship_from_constrained_text(at, form, loads, opens, action, index):
     if _is_load(action, loads) or not loads or _auto_selected(loads[0]) or _from_fixture(loads[0]):
         return False
@@ -3862,7 +3898,6 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
         link.get("relationship") != "question"
         or link.get("reference_id") != "parent"
         or link.get("tag") != loads[0].get("case_tag")
-        or name.get("question_path") != path
         or not path.startswith("/data/")
         or path.count("/") != 2
         or action.get("repeat_context")
@@ -3878,16 +3913,21 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
     bind = xform.bind(path)
     node = xform.node(path)
     controls = xform.question_controls(path)
-    return (
-        bind is not None
-        and node is not None and not (node.text or "").strip()
-        and not bind.get("relevant")
-        and (bind.get("required") is None or expression_tree(bind.get("required")) == expression_tree("true()"))
-        and expression_tree(bind.get("constraint") or "") == expression_tree(". = 'child' or . = 'extension'")
-        and _vellum_type(bind.get("type") or "string") == "string"
-        and len(controls) == 1 and _local(controls[0]) == "input"
+    if bind is None or node is None or bind.get("relevant") or len(controls) != 1:
+        return False
+    if name.get("question_path") != path and expression_tree(bind.get("required") or "") != expression_tree("true()"):
+        return False
+    if _vellum_type(bind.get("type") or "string") != "string":
+        return False
+    control = controls[0]
+    if _local(control) == "select1":
+        items = control.xpath("./*[local-name()='item']/*[local-name()='value']")
+        return bool(items) and not control.xpath("./*[local-name()='itemset']") and all(
+            (item.text or "") in ("child", "extension") for item in items
+        )
+    return _local(control) == "input" and _limits_relationship_values(
+        expression_tree(bind.get("constraint") or ""), (expression_tree("."), expression_tree(path)),
     )
-
 
 open_relationship_from_constrained_text = _advanced_reader(_open_relationship_from_constrained_text)
 
@@ -12593,6 +12633,20 @@ def case_itemset_survey_readiness(use):
     if dict(form.declared_instances).get("casedb") != "jr://instance/casedb":
         return False
     children = [(_local(child), child.get("ref")) for child in _children(itemset)]
+    projections = dict(children)
+    authored_columns = children == [
+        ("label", "survey_phase"), ("value", "@case_id"), ("sort", "case_name"),
+    ]
+    restored_external_id = (
+        [tag for tag, _ in children] == ["label", "value", "sort"]
+        and projections["value"] == "@case_id"
+        and projections["label"] in ("external_id", "@external_id")
+        and projections["sort"] in ("external_id", "@external_id")
+    )
+    if authored_columns or restored_external_id:
+        return expression_tree(itemset.get("nodeset") or "") == expression_tree(
+            "instance('casedb')/casedb/case[survey_ready = 'yes']"
+        )
     return (children == [("label", "case_name"), ("value", "@case_id")]
             and expression_tree(itemset.get("nodeset") or "") in (
                 expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes']"),
@@ -12987,6 +13041,80 @@ def save_to_case_write_with_old_editor_type(use):
         return (block.get(f"{{{VELLUM}}}case_type") == previous.get(f"{{{VELLUM}}}case_type")
                 and _retype_property_types(form, previous) == ("string", "string"))
     return False
+
+
+def _case_type_results(expression):
+    """Finite literal type results extracted independently from Core's XPath grammar."""
+    match expression:
+        case ("str", name):
+            return {name}
+        case ("call", "if", (_, one, other)):
+            branches = (one, other)
+        case ("call", "cond", args) if len(args) >= 3 and len(args) % 2 == 1:
+            branches = (*args[1:-1:2], args[-1])
+        case ("call", "coalesce", args) if args:
+            branches = args
+        case ("call", "concat", args) if all(arg[0] == "str" for arg in args):
+            return {"".join(arg[1] for arg in args)}
+        case _:
+            return None
+    results = [_case_type_results(branch) for branch in branches]
+    return set().union(*results) if all(result is not None for result in results) else None
+
+
+def a_direct_write_to_an_earlier_create_keeps_its_saved_type_label(use):
+    """Resolve the saved ID and the finite types its preceding case changes can produce."""
+    from proof.checks.xpath_tree import tree
+
+    form, block = _form_element(use)
+    if form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or case.find(f"{{{CASE}}}create") is not None:
+        return False
+
+    def target_at(path):
+        site = f"{path}/case/@case_id"
+        bind = form.bind(site)
+        tree = expression_tree(bind.get("calculate") or "") if bind is not None else None
+        if tree is None or tree[0] != "path" or tree[3]:
+            return None
+        if tree[1] == "absolute":
+            return _resolved("/", tree[4])
+        if tree[1] in ("call:current", "relative"):
+            return _resolved(site, tree[4])
+        return None
+
+    target = target_at(form.paths[block])
+    if target is None:
+        return False
+    actual = None
+    created = False
+    for preceding in form.data_root.iter():
+        if preceding is block:
+            break
+        path = form.paths.get(preceding)
+        if path is None or preceding.get(f"{{{VELLUM}}}role") != "SaveToCase":
+            continue
+        case_path = f"{path}/case"
+        if f"{case_path}/@case_id" == target:
+            create = form.bind(f"{case_path}/create/case_type")
+            if create is not None:
+                actual = _case_type_results(tree(create.get("calculate") or ""))
+                created = True
+        if created and (f"{case_path}/@case_id" == target or target_at(path) == target):
+            update = form.bind(f"{case_path}/update/case_type")
+            if update is not None:
+                placement_guards = [form.bind(key) for key in (path, case_path)]
+                unconditional = not update.get("relevant") and not any(
+                    guard is not None and guard.get("relevant") for guard in placement_guards
+                )
+                changed = _case_type_results(tree(update.get("calculate") or ""))
+                if unconditional:
+                    actual = changed
+                else:
+                    actual = actual | changed if actual is not None and changed is not None else None
+    return created and actual is not None and block.get(f"{{{VELLUM}}}case_type") not in actual
 
 
 # Binds -------------------------------------------------------------------------------
@@ -15913,8 +16041,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-type-other-than-the-form-s-own-kind": form_type_of_another_kind,
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
-    "forms-and-case-writes/subcases-condition-never": subcase_never,
-    "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
+    "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
         not_name_question_repeat
@@ -16263,6 +16390,8 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "forms-and-case-writes/subcases-condition-never": subcase_never,
+    "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connected_case_type,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text

@@ -30,6 +30,7 @@ import {
 	workerListFor,
 } from "../workerModule";
 import type { readCases } from "./caseDataBindingHelpers";
+import { localDeviceCasePatch } from "./caseDatabasePatch";
 import { previewCaseStoreOrder } from "./caseListOrder";
 import { completedSearchRequest } from "./completedSearchRequest";
 import { PreviewDataRefusal } from "./dataRefusal";
@@ -348,7 +349,10 @@ export async function serverRecordsRead(
 									}),
 								},
 							}
-						: { restoreScope: world.restoreScope }),
+						: {
+								restoreScope: world.restoreScope,
+								deviceCasePatch: localDeviceCasePatch(world.deviceCases),
+							}),
 				};
 	return { search, searched, read, refusal };
 }

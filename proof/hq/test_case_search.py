@@ -399,6 +399,93 @@ def test_search_expansion_below_the_result_cap_depends_on_hqs_index(hq):
             _built_search(state, [("alias", needle), ("alias", "another")])
 
 
+def test_a_case_submission_assigns_an_unassigned_dependency_to_its_worker(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    with hq_check(Configuration()) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("unassigned dependency", b"unassigned dependency"):
+            def send(blocks):
+                submit_case_blocks([block.as_text() for block in blocks], state.domain, user_id="current-worker", device_id="proof")
+
+            send([
+                CaseBlock(case_id="parent", create=True, case_type="household", case_name="Parent", owner_id="former-worker"),
+                CaseBlock(case_id="child", create=True, case_type="patient", case_name="Child", owner_id="current-worker",
+                          index={"parent": ("household", "parent")}),
+            ])
+            parent = CommCareCase.objects.get_case("parent", state.domain)
+            parent.owner_id, parent.modified_by = "", "former-worker"
+            parent.save(update_fields=["owner_id", "modified_by"])
+            send([CaseBlock(case_id="parent", update={"notes": "Visited"}), CaseBlock(case_id="child", close=True)])
+            parent = CommCareCase.objects.get_case("parent", state.domain)
+            assert (parent.owner_id, parent.modified_by, parent.closed) == ("current-worker", "current-worker", False)
+            child = CommCareCase.objects.get_case("child", state.domain)
+            assert child.closed
+            child.owner_id, child.modified_by = "", "former-worker"
+            child.save(update_fields=["owner_id", "modified_by"])
+            send([CaseBlock(case_id="child", close=True)])
+            closed = CommCareCase.objects.get_case("child", state.domain)
+            assert (closed.closed, closed.owner_id, closed.modified_by) == (True, "current-worker", "current-worker")
+
+
+def test_hq_keeps_the_later_modified_time_across_an_older_update_and_close(hq):
+    from datetime import datetime, timezone
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.hq import redis as hq_redis
+
+    later = datetime(2026, 10, 2, 10, tzinfo=timezone.utc)
+    earlier = datetime(2026, 9, 30, 10, tzinfo=timezone.utc)
+
+    def utc_stamp(stored):
+        return stored.replace(tzinfo=timezone.utc) if stored.tzinfo is None else stored.astimezone(timezone.utc)
+
+    with hq_check(Configuration()) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("out-of-order case actions", b"case clocks"):
+            def send(block):
+                submit_case_blocks([block.as_text()], state.domain, user_id="worker", device_id="proof")
+
+            send(CaseBlock(case_id="case", date_modified=later, create=True, case_type="patient", case_name="Patient"))
+            send(CaseBlock(case_id="case", date_modified=earlier, update={"notes": "Earlier form"}))
+            updated = CommCareCase.objects.get_case("case", state.domain)
+            assert utc_stamp(updated.modified_on) == later and updated.case_json["notes"] == "Earlier form"
+            send(CaseBlock(case_id="case", date_modified=earlier, close=True))
+            closed = CommCareCase.objects.get_case("case", state.domain)
+            assert closed.closed and utc_stamp(closed.closed_on) == earlier and utc_stamp(closed.modified_on) == later
+
+
+def test_hq_restores_the_opening_timestamp_as_a_calendar_day(hq):
+    from datetime import datetime, timezone
+    from lxml.etree import Element
+
+    from casexml.apps.case.mock import CaseBlock
+    from casexml.apps.case.xml.generator import V2CaseXMLGenerator
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    opening_time = datetime(2026, 1, 2, 3, tzinfo=timezone.utc)
+    with hq_check(Configuration()) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("restore opening day", b"opening day"):
+            created = CaseBlock(case_id="case", date_modified=opening_time, create=True,
+                                case_type="patient", case_name="Patient")
+            submit_case_blocks([created.as_text()], state.domain, user_id="worker", device_id="proof")
+            case = CommCareCase.objects.get_case("case", state.domain)
+            case.opened_on = opening_time
+            case.modified_on = opening_time
+            case.save(update_fields=["opened_on", "modified_on"])
+            generator = V2CaseXMLGenerator(case)
+            restored = Element("update")
+            generator.add_custom_properties(restored)
+            assert restored.findtext("date_opened") == "2026-01-02"
+            assert generator.get_root_element().get("date_modified") == "2026-01-02T03:00:00.000000Z"
+
+
 def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
     """An update clears a previously indexed parent on the real case receiver.
     The blank reverse-index criterion and the blank ordinary property in a
@@ -422,12 +509,14 @@ def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
             CaseBlock(case_id="house", create=True, case_type="household", case_name="Upper", owner_id="worker",
                       update={"district": "Upper"}),
             CaseBlock(case_id="linked", create=True, case_type="patient", case_name="Linked", owner_id="worker",
-                      index={"parent": ("household", "house")}, update={"status": "waiting"}),
+                      index={"parent": ("household", "house")}, update={"status": "waiting", "meds": "rifampin"}),
             CaseBlock(case_id="cleared", create=True, case_type="patient", case_name="Cleared", owner_id="worker",
-                      index={"parent": ("household", "house")}, update={"status": "booked"}),
+                      index={"parent": ("household", "house")}, update={"status": "booked", "meds": "isoniazid"}),
             CaseBlock(case_id="never", create=True, case_type="patient", case_name="Never", owner_id="other"),
         ])
-        write("clear one real index", [CaseBlock(case_id="cleared", index={"parent": ("household", "")})])
+        write("clear one real index and the last medication", [
+            CaseBlock(case_id="cleared", index={"parent": ("household", "")}, update={"meds": ""}),
+        ])
 
         def matches(*pairs):
             return {hit["_id"] for hit in _built_search(state, pairs).run().raw_hits}
@@ -445,6 +534,8 @@ def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
         assert matches(("status", "")) == {"never"}
         assert matches(("status", "booked"), ("status", "")) == {"cleared", "never"}
         assert matches(("name", "Linked")) == {"linked"}
+        assert matches(("meds", "")) == {"cleared", "never"}
+        assert matches(("_xpath_query", "meds = unwrap-list('[\"\"]')")) == {"cleared"}
 
 
 def test_destination_day_and_native_range_read_the_index_at_a_dst_boundary(hq):
@@ -708,3 +799,26 @@ def test_mixed_search_keeps_only_its_requested_paths_and_searchable_child_types(
             assert hierarchy["extension-host"] == ("true", False)
             assert hierarchy["extension-seed"] == ("true", True)
             assert hierarchy["extension-leaf"] == ("true", False)
+
+def test_hq_restores_the_exact_submitted_decimal_and_a_present_empty_child(hq):
+    from lxml.etree import Element
+
+    from casexml.apps.case.mock import CaseBlock
+    from casexml.apps.case.xml.generator import V2CaseXMLGenerator
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    with hq_check(Configuration()) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("restore submitted properties", b"case leaves"):
+            create = CaseBlock(case_id="case", create=True, case_type="patient", case_name="Patient",
+                               update={"seen_at": "2026-04-17T18:00:00.000000Z"})
+            update = CaseBlock(case_id="case", update={"weight": "21", "seen_at": ""})
+            for block in (create, update):
+                submit_case_blocks([block.as_text()], state.domain, user_id="worker", device_id="proof")
+            case = CommCareCase.objects.get_case("case", state.domain)
+            assert case.case_json["weight"] == "21" and case.case_json["seen_at"] == ""
+            restored = Element("update")
+            V2CaseXMLGenerator(case).add_custom_properties(restored)
+            assert restored.findtext("weight") == "21"
+            assert restored.findtext("seen_at") == ""

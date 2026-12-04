@@ -39,6 +39,7 @@
  *
  * A first read may request `emitApplication` for a native witness. This returns the production
  * update JSON under the adopted HQ identities for a source with no media to upload.
+ * Optional mutations pass through the same admission and commit gate as the builder.
  *
  * Each difference carries the value `expected` holds at its path and the
  * value the reading gave there (`expected`, `found`, `null` for none), which
@@ -67,10 +68,12 @@ import {
 	type ReadBackDifference,
 	readBackDifferences,
 } from "@/lib/deployment/reading/readBack";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import {
 	type BlueprintDoc,
@@ -79,6 +82,7 @@ import {
 } from "@/lib/domain";
 import { remapAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
+import { withPublishedKeyOrigins } from "./expectedKeyOrigins";
 import {
 	type LaneDeclaration,
 	type LaneReadInput,
@@ -109,6 +113,7 @@ interface Request {
 	readonly emitApplication?: {
 		readonly appId: string;
 		readonly domain: string;
+		readonly mutations?: unknown;
 	};
 	readonly holds?: readonly Hold[];
 }
@@ -315,6 +320,23 @@ function firstPublishApplication(
 		throw new Error(
 			"An application-only witness needs a source with no media to upload.",
 		);
+	const lookupContext = reading.lookup
+		? {
+				kind: "available" as const,
+				projectId: reading.lookup.projectId,
+				projectRevision: reading.lookup.projectRevision,
+				definitions: reading.lookup.definitions,
+			}
+		: LOOKUP_CONTEXT_UNAVAILABLE;
+	const edited =
+		target.mutations === undefined
+			? undefined
+			: mutationCommitVerdict(reading.doc, target.mutations, lookupContext);
+	if (edited?.ok === false)
+		throw new Error(
+			`The proof's builder edit was refused: ${JSON.stringify(edited.findings)}`,
+		);
+	const doc = edited?.nextDoc ?? reading.doc;
 	const raw = JSON.parse(input.source.body ?? "null");
 	const parsed = parseHqAppSource(raw, { admit: "any" });
 	if (parsed.kind !== "source")
@@ -323,7 +345,7 @@ function firstPublishApplication(
 		);
 	return hqImportApplication({
 		prepared: {
-			doc: reading.doc,
+			doc,
 			assets: new Map(),
 			attachmentTarget: null,
 			lookupNaming:
@@ -340,10 +362,7 @@ function firstPublishApplication(
 		),
 		languageNames: "target",
 		seeds: "target",
-		keyedCaseIdPrefixes: keyedCaseIdPrefixesFor(
-			reading.doc,
-			reading.keyedCaseIds,
-		),
+		keyedCaseIdPrefixes: keyedCaseIdPrefixesFor(doc, reading.keyedCaseIds),
 	}).application;
 }
 
@@ -388,7 +407,7 @@ async function answer(request: Request): Promise<Answer> {
 					request.expected,
 					request.mode === "read-back" ? reading.sameFile : undefined,
 				);
-	const expected =
+	const canonical =
 		expectedDoc !== undefined && request.canon === true
 			? canonDocument(
 					expectedDoc,
@@ -398,6 +417,10 @@ async function answer(request: Request): Promise<Answer> {
 						: undefined,
 				)
 			: expectedDoc;
+	const expected =
+		canonical !== undefined && request.mode === "read-back"
+			? withPublishedKeyOrigins(canonical)
+			: canonical;
 	const differences =
 		expected === undefined
 			? undefined

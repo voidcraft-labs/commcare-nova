@@ -40,6 +40,7 @@ export type AppTestCaseStore = Pick<
 	| "queryGrouped"
 	| "queryAutomaticSelection"
 	| "readFlatCloseSelection"
+	| "readPhysicalCaseLinks"
 	| "readDeviceCaseDatabase"
 	| "readCaseDatabasePatch"
 	| "readSearchResultInstance"

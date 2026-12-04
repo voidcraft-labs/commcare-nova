@@ -2,7 +2,6 @@ import {
 	bareRead,
 	basicOwnExternalIdDayValue,
 	basicOwnNameCalendarDay,
-	basicOwnPropertyCalendarDay,
 	caseSlotFacts,
 } from "@/lib/domain/basicCaseSlots";
 import { formCaseEntryPlan } from "./formCaseEntryPlan";
@@ -45,6 +44,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { chainLoadOfTarget } from "@/lib/domain/advancedEntryDatums";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import type { Expression } from "@/lib/domain/expression/types";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
@@ -447,12 +447,10 @@ function buildPlan(
 				formKind === "basic" && operation.action === "own"
 					? caseSlotFacts(doc, formUuid)
 					: undefined;
-			const calendarDay = facts && basicOwnPropertyCalendarDay(facts, write);
+			const calendarDay = caseWriteCalendarDayRead(doc, write.value);
 			const day =
-				facts === undefined
-					? undefined
-					: (basicOwnExternalIdDayValue(facts, write)?.field ??
-						(calendarDay === undefined ? undefined : bareRead(calendarDay)));
+				(facts && basicOwnExternalIdDayValue(facts, write)?.field) ??
+				(calendarDay && bareRead(calendarDay));
 			put(
 				key,
 				write.value,
@@ -589,6 +587,13 @@ function buildPlan(
 		const repeat = op.forEach?.repeat;
 		const close = sharingClose.get(op.uuid);
 		const caseProperties = updateMap(op);
+		const identifier = op.links?.[0]?.identifier;
+		const held = op.placement;
+		const inactiveExtension =
+			op.condition?.kind === "match-none" &&
+			held?.kind === "basic" &&
+			(held.slot === "subcase" || held.slot === "subcase-row") &&
+			held.inactiveExtension === true;
 		return {
 			doc_type: "OpenSubCaseAction",
 			case_type: op.caseType,
@@ -601,19 +606,23 @@ function buildPlan(
 			// 'parent'`); the empty id keeps the bytes every Nova app holds. An
 			// app brought in that stores `parent` is stored anew at its first
 			// publish with the same index built (`case-settings-respelled`).
-			reference_id: "",
+			reference_id:
+				identifier === undefined || identifier === "parent" ? "" : identifier,
 			case_properties: caseProperties,
 			repeat_context: repeat === undefined ? "" : scopeOf(repeat).toXPath(),
 			// A several-case form's field-written child keeps its subcase with
 			// its own condition while its active create is a Save to Case
 			// block: HQ's build writes no subcase there.
-			relationship: "child",
+			relationship: inactiveExtension ? "extension" : "child",
 			// HQ's own key order, `close_condition` before `condition`.
 			close_condition:
 				close === undefined || subcase.inSource
 					? neverCondition()
 					: condition(close.condition, { own: false, repeat }),
-			condition: condition(op.condition, { own: false, repeat }),
+			condition:
+				op.condition?.kind === "match-none"
+					? neverCondition()
+					: condition(op.condition, { own: false, repeat }),
 		};
 	});
 

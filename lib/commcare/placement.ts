@@ -524,10 +524,39 @@ function authoredCasePlacement(
 		.map((segment) => segment.name);
 	const [first, ...rest] = names;
 	if (first === undefined) return undefined;
+	const held = f.operations.find((op) => op.uuid === operationUuid)?.placement;
 	return {
 		kind: "save-to-case",
 		...(located.repeat !== undefined && { repeat: located.repeat }),
 		path: [first, ...rest],
+		...(held?.kind === "save-to-case" && {
+			...(held.editorCaseType !== undefined && {
+				editorCaseType: held.editorCaseType,
+			}),
+			...(held.noImplicitUpdate !== undefined && {
+				noImplicitUpdate: held.noImplicitUpdate,
+			}),
+			...(held.rawRename && { rawRename: true as const }),
+			...(held.noRenameGuard && { noRenameGuard: true as const }),
+			...(held.noRetypeKeyGuard !== undefined && {
+				noRetypeKeyGuard: held.noRetypeKeyGuard,
+			}),
+			...(held.keepRetypeKeyGuard && { keepRetypeKeyGuard: true as const }),
+			...(held.fixedRetypeGuardType !== undefined && {
+				fixedRetypeGuardType: held.fixedRetypeGuardType,
+			}),
+			...(held.skippedRetypeGuardType !== undefined && {
+				skippedRetypeGuardType: held.skippedRetypeGuardType,
+			}),
+			...(held.renameIndex !== undefined && { renameIndex: held.renameIndex }),
+			...(held.retypeIndex !== undefined && { retypeIndex: held.retypeIndex }),
+			...(held.keyedCaseOrigin !== undefined && {
+				keyedCaseOrigin: held.keyedCaseOrigin,
+			}),
+			...(held.createScalars !== undefined && {
+				createScalars: held.createScalars,
+			}),
+		}),
 	};
 }
 
@@ -1028,8 +1057,11 @@ function corePlan(
 					(operation) =>
 						(operation.action === "create" &&
 							(operation.typeCalculation !== undefined ||
-								operation.typeChoice !== undefined)) ||
+								operation.typeChoice !== undefined ||
+								operation.typeExpression !== undefined)) ||
 						operation.closeAfter === true ||
+						operation.retype !== undefined ||
+						operation.retypeExpression !== undefined ||
 						operation.closeCondition !== undefined ||
 						operation.ownerCondition !== undefined ||
 						operation.ownerAfterCreate !== undefined,
@@ -1299,6 +1331,7 @@ export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
 		early.rename !== undefined ||
 		early.owner !== undefined ||
 		early.retype !== undefined ||
+		early.retypeExpression !== undefined ||
 		early.closeAfter ||
 		early.links?.length ||
 		early.writes?.length !== 1 ||

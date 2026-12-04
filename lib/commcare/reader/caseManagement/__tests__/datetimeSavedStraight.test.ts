@@ -8,15 +8,15 @@
  * `date` property: its export names the question itself, with no
  * `nova_datetime_` sibling, its reading declares the property `date` and
  * holds the write, and the document read back exports the same update. A
- * moment still goes through its sibling into a `datetime` property, a day
- * beside a moment of one property is a pair of writers no one type holds,
+ * moment still goes through its sibling into a `datetime` property. When
+ * both write the same property, the leaf holds their text,
  * and a day saved as the external ID of its own basic follow-up remains
  * calendar text. Direct writes to the worker's record remain held.
  *
  * Plausible failures: the export keeping the sibling for a day (Nova then
  * saves the moment's text to a date property), the reading typing the
  * property `datetime` (the write then comes back through the sibling), a
- * day and a moment read into one property the gate refuses, and a day as an
+ * calendar day and an instant becoming the same writer, and a day as an
  * external id or a worker property held as a write Nova exports as the
  * moment.
  */
@@ -162,7 +162,7 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
 	});
 
-	it("beside a moment saved to the same property is a pair of writers no one type holds", async () => {
+	it("keeps a day and a moment as different writes to the same case property", async () => {
 		const body = exportedBody(visits("datetime", 2));
 		const mixed = {
 			...body,
@@ -173,9 +173,18 @@ describe("a date-and-time question saved straight to a case", () => {
 			}),
 		};
 		const outcome = await read(mixed);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
 		expect(
-			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
-		).toEqual([`${F}/any-other-mixed-writer-pair`]);
+			effectiveCaseTypes(outcome.draft.doc)
+				.find(({ name }) => name === "patient")
+				?.properties.find(({ name }) => name === "seen_on"),
+		).toMatchObject({ data_type: "text" });
+		const output = exportedBody(outcome.draft.doc);
+		expect(update(output.modules, 0).seen_on?.question_path).toBe(
+			"/data/nova_datetime_seen",
+		);
+		expect(update(output.modules, 1).seen_on?.question_path).toBe("/data/seen");
 	});
 
 	it("preserves the same leaf when a whole number and a calendar day alternate", async () => {
@@ -230,9 +239,17 @@ describe("a date-and-time question saved straight to a case", () => {
 		const refused = await readHqApp(
 			await inputFor(casting, { saveOnlyEditedApplied: true }),
 		);
+		if (refused.kind !== "read")
+			throw new Error(JSON.stringify(refused.findings));
+		const followup =
+			refused.draft.doc.forms[
+				refused.draft.doc.formOrder[refused.draft.doc.moduleOrder[0]][1]
+			];
 		expect(
-			refused.kind === "account" && refused.findings.map(({ code }) => code),
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			followup.openingAssignments?.some(
+				({ property }) => property === "members",
+			),
+		).toBe(true);
 		const opening = produce(mixed, (draft) => {
 			const action = (draft.modules as Modules)[0].forms[3].actions
 				.case_preload;
@@ -241,9 +258,17 @@ describe("a date-and-time question saved straight to a case", () => {
 		const opened = await readHqApp(
 			await inputFor(opening, { saveOnlyEditedApplied: true }),
 		);
+		if (opened.kind !== "read")
+			throw new Error(JSON.stringify(opened.findings));
+		const withOpening =
+			opened.draft.doc.forms[
+				opened.draft.doc.formOrder[opened.draft.doc.moduleOrder[0]][3]
+			];
 		expect(
-			opened.kind === "account" && opened.findings.map(({ code }) => code),
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			withOpening.openingAssignments?.some(
+				({ property }) => property === "seen_at",
+			),
+		).toBe(true);
 		const linked = produce(mixed, (draft) => {
 			const memberVisit = (draft.modules as Modules)[1].forms[0].actions
 				.update_case.update;
@@ -256,10 +281,25 @@ describe("a date-and-time question saved straight to a case", () => {
 		const linkedWriter = await readHqApp(
 			await inputFor(linked, { saveOnlyEditedApplied: true }),
 		);
+		if (linkedWriter.kind !== "read")
+			throw new Error(JSON.stringify(linkedWriter.findings));
+		const linkedDoc = linkedWriter.draft.doc;
 		expect(
-			linkedWriter.kind === "account" &&
-				linkedWriter.findings.map(({ code }) => code),
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			effectiveCaseTypes(linkedDoc)
+				.find(({ name }) => name === "household")
+				?.properties.find(({ name }) => name === "members"),
+		).toMatchObject({ data_type: "text" });
+		const soleWriter = produce(doc, (draft) => {
+			const numeric = draft.forms[draft.formOrder[draft.moduleOrder[0]][1]];
+			const own = numeric.caseOperations?.find(
+				({ action }) => action === "own",
+			);
+			if (!own) throw new Error("Expected the numeric form's case update.");
+			own.writes = own.writes?.filter(({ property }) => property !== "members");
+		});
+		expect(update(exportedBody(soleWriter).modules, 3).members).toMatchObject({
+			question_path: "/data/seen_at",
+		});
 		const competing = produce(doc, (draft) => {
 			const member = draft.caseTypes?.find(({ name }) => name === "member");
 			if (!member) throw new Error("Expected the member case type.");
@@ -283,9 +323,9 @@ describe("a date-and-time question saved straight to a case", () => {
 			});
 		});
 		const timestamp = competing.formOrder[competing.moduleOrder[0]][3];
-		expect(planPlacements(competing, timestamp).inexpressible).not.toHaveLength(
-			0,
-		);
+		expect(planPlacements(competing, timestamp).inexpressible).toHaveLength(0);
+		// The parent relation was removed from the competing form. Its
+		// unresolved link cannot change the household's own update placement.
 	});
 
 	it("keeps a standalone date calculation in Save to Case and lets its question split", () => {
@@ -599,10 +639,22 @@ describe("a date-and-time answer copied through a single parent index", () => {
 
 	it("holds a parent day and an own-case moment for the same destination apart", async () => {
 		const result = await read(parentWrite("seen_at"));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const { doc } = result.draft;
 		expect(
-			result.kind === "account"
-				? result.findings.map((finding) => finding.code)
-				: [],
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			effectiveCaseTypes(doc)
+				.find(({ name }) => name === "household")
+				?.properties.find(({ name }) => name === "seen_at"),
+		).toMatchObject({ data_type: "text" });
+		const published = exportedBody(doc);
+		expect(update(published.modules, 3).seen_at?.question_path).toBe(
+			"/data/nova_datetime_seen_at",
+		);
+		expect(
+			(published.modules as Modules)[1].forms[0].actions.update_case.update[
+				"parent/seen_at"
+			]?.question_path,
+		).toBe("/data/status_note");
 	});
 });

@@ -97,6 +97,7 @@ from proof.checks.manifest_value_classes import (
     save_to_case_shared_whole_number_key,
     save_to_case_retype_property_types,
     save_to_case_write_with_old_editor_type,
+    a_direct_write_to_an_earlier_create_keeps_its_saved_type_label,
     worker_record_save_to_case_shape,
     worker_name_order_in_shared_owner_exclusion,
     worker_name_order_in_text_default,
@@ -560,6 +561,7 @@ DATE_TO_TEXT = "questions/a-savetocase-retype-that-keeps-a-date-as-text"
 RETYPE_CONVERTS = "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type"
 REQUIRED_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-a-required-date"
 OPTIONAL_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-an-optional-date"
+DIRECT_CREATE_EDITOR_LABEL = "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label"
 RETYPE_OLD_EDITOR_LABEL = "questions/a-root-update-with-a-case-type-label-from-before-retype"
 RETYPE_ENTRIES = {DATE_TO_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
 REGISTRATION_ENTRIES = {PARENT_FOLLOW_UP, CHILD_REGISTRATION, ADVANCED_REGISTRATION}
@@ -954,7 +956,7 @@ def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
     wanted = {
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
-        RETYPE_OLD_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
+        RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(),
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
@@ -998,6 +1000,11 @@ def _forms_variant_uses(found, held, entries):
                 and save_to_case_write_with_old_editor_type(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
             yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_OLD_EDITOR_LABEL],))
+        if (DIRECT_CREATE_EDITOR_LABEL in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and a_direct_write_to_an_earlier_create_keeps_its_saved_type_label(use)
+                and not save_to_case_write_with_old_editor_type(use)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[DIRECT_CREATE_EDITOR_LABEL],))
         if wanted.intersection(RETYPE_ENTRIES) and use.key == "vellum-markup:model/instance//*@vellum:role":
             types = save_to_case_retype_property_types(use)
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
@@ -1012,7 +1019,7 @@ def _forms_variant_uses(found, held, entries):
                     if optional and OPTIONAL_DATE_RETYPE in wanted:
                         yield Decided(block, manifest_usage.HELD, (by_id[OPTIONAL_DATE_RETYPE],))
                     elif not required and not optional and RETYPE_CONVERTS in wanted:
-                        yield Decided(block, manifest_usage.HELD_NEW, (by_id[RETYPE_CONVERTS],))
+                        yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_CONVERTS],))
         if (BASIC_WORKER_TEXT_OVERLAP in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and save_to_case_before_optional_own_update(use, worker=True)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)

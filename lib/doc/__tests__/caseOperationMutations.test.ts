@@ -32,9 +32,11 @@ import {
 	type TargetedCaseOperation,
 } from "@/lib/domain";
 import {
+	eq,
 	exists,
 	formField,
 	idOf,
+	ifExpr,
 	literal,
 	prop,
 	subcasePath,
@@ -254,6 +256,92 @@ describe("case-operation mutation planning", () => {
 			properties: [{ name: "payload", label: proseText("Payload") }],
 		});
 		expect(next.forms[formUuid].caseOperations).toHaveLength(2);
+	});
+
+	it("declares a shared write on both reachable types of an allocated case", () => {
+		const { doc, formUuid } = fixture();
+		const create = createOperation({
+			caseType: "",
+			typeExpression: ifExpr(
+				eq(term(formField(NAME)), term(literal("home"))),
+				term(literal("patient")),
+				term(literal("visit")),
+			),
+		});
+		const withCreate = apply(
+			doc,
+			addCaseOperationMutations(doc, formUuid, create),
+		);
+		const update = consumerOperation({
+			writes: [{ property: "route_note", value: term(literal("Entered")) }],
+		});
+		const mutations = addCaseOperationMutations(withCreate, formUuid, update);
+		expect(mutations).toEqual([
+			...["patient", "visit"].map((caseType) => ({
+				kind: "addCaseProperty",
+				caseType,
+				property: { name: "route_note", label: proseText("Route note") },
+			})),
+			expect.objectContaining({ kind: "updateForm" }),
+		]);
+		const saved = apply(withCreate, mutations);
+		expect(saved.forms[formUuid].caseOperations).toContainEqual(update);
+
+		const onlyVisit = {
+			...update,
+			writes: [{ property: "visit_region", value: term(literal("West")) }],
+		};
+		const edited = apply(
+			saved,
+			updateCaseOperationMutations(saved, formUuid, onlyVisit),
+		);
+		expect(
+			edited.caseTypes
+				?.filter(({ properties }) =>
+					properties.some(({ name }) => name === "visit_region"),
+				)
+				.map(({ name }) => name),
+		).toEqual(["patient", "visit"]);
+	});
+
+	it("scaffolds new writes on every type the selected record can keep", () => {
+		const { doc, formUuid } = fixture();
+		const retype: CaseOperation = {
+			uuid: CREATE,
+			id: "maybe_change_type",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			retype: "visit",
+			retypeCondition: eq(term(formField(NAME)), term(literal("home"))),
+		};
+		doc.forms[formUuid].caseOperations = withOwnCase(retype);
+		const update: CaseOperation = {
+			uuid: CONSUMER,
+			id: "review_selected_case",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			writes: [{ property: "route_note", value: term(literal("Entered")) }],
+		};
+		const saved = apply(doc, addCaseOperationMutations(doc, formUuid, update));
+		const updated = apply(
+			saved,
+			updateCaseOperationMutations(saved, formUuid, {
+				...update,
+				writes: [{ property: "visit_region", value: term(literal("West")) }],
+			}),
+		);
+		for (const type of ["patient", "visit"]) {
+			expect(
+				updated.caseTypes?.find(({ name }) => name === type)?.properties,
+			).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ name: "route_note" }),
+					expect.objectContaining({ name: "visit_region" }),
+				]),
+			);
+		}
 	});
 
 	it("leaves an operation where it sits when an update only changes content", () => {
@@ -841,7 +929,7 @@ describe("case-operation builder choice verdict", () => {
 		});
 	});
 
-	it("rejects a link target type that disagrees with its chosen case", () => {
+	it("keeps a declared link type independently of the chosen case ID", () => {
 		const { doc, formUuid } = fixture();
 		const create = createOperation();
 		const updater: CaseOperation = {
@@ -866,12 +954,19 @@ describe("case-operation builder choice verdict", () => {
 		});
 		const link = updater.links?.[0];
 		if (link === undefined) throw new Error("fixture link missing");
+		const changed = { ...updater, links: [{ ...link, targetType: "patient" }] };
+		expect(caseOperationEditVerdict(doc, formUuid, changed)).toEqual({
+			ok: true,
+		});
+		const persisted = apply(
+			doc,
+			updateCaseOperationMutations(doc, formUuid, changed),
+		);
 		expect(
-			caseOperationEditVerdict(doc, formUuid, {
-				...updater,
-				links: [{ ...link, targetType: "patient" }],
-			}),
-		).toMatchObject({ ok: false });
+			persisted.forms[formUuid].caseOperations?.find(
+				({ uuid }) => uuid === OTHER,
+			)?.links,
+		).toEqual([{ ...link, targetType: "patient" }]);
 	});
 
 	it("rejects keying a generated create after an earlier non-create effect", () => {

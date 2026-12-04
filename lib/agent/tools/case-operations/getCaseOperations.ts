@@ -70,7 +70,18 @@ export const getCaseOperationsTool = {
 					sharedForm: { formUuid: content, name: doc.forms[content].name },
 				}),
 				operations: projectedCaseOperations(doc, content).map(
-					({ placement: _held, ...operation }) => operation as CaseOperation,
+					({ placement: _held, ...operation }) => {
+						if (operation.action === "create" && operation.ownerAfterCreate) {
+							const { value, condition } = operation.ownerAfterCreate;
+							operation.ownerAfterCreate = { value, condition };
+						}
+						if (operation.links) {
+							operation.links = operation.links.map(
+								({ keepTargetId: _heldTargetId, ...link }) => link,
+							);
+						}
+						return operation as CaseOperation;
+					},
 				),
 				placements: placements.operations,
 				...(placements.ownClose !== undefined && {

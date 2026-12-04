@@ -41,6 +41,7 @@ import {
 	type DeviceLocation,
 	deviceLocationSchema,
 } from "@/lib/domain/locationCapture";
+import { restoreRetainedCaseClocks } from "./restoredCaseValue";
 import type { LookupTableSchemas } from "./sql/compileLookup";
 import type { DeviceCaseDatabase } from "./store";
 
@@ -106,6 +107,8 @@ export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
  */
 export interface OperationIterationBindings {
 	readonly formFields: ReadonlyMap<Uuid, string | readonly string[]>;
+	/** Core's zero-based position within each enclosing repeat. */
+	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Non-relevant fields are blank for expressions but absent from the submission. */
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
@@ -147,6 +150,8 @@ export interface EnvelopeCaseOperation {
 		readonly target?: string;
 		readonly links: ReadonlyMap<number, string>;
 	};
+	/** Admitted storage types for the selected or created case this block references. */
+	readonly directTargetTypes?: ReadonlySet<string>;
 	/**
 	 * For each write with a `via`, keyed by the write's array index, the case
 	 * type the catalog says its index chain reaches. The executor takes that
@@ -155,12 +160,25 @@ export interface EnvelopeCaseOperation {
 	 */
 	readonly linkedRecordTypes?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly viaCaseTypes?: ReadonlyMap<number, string>;
+	/** The own case has a physical update element even if none of its
+	 * declared writes survives submission relevance. */
+	readonly declaresOwnUpdate?: true;
+	/** Several-case group presence uses the generated trimmed value for these leaves. */
+	readonly sharedTrimmedProperties?: ReadonlySet<string>;
+	/** The several-case update emits the owner facet after its userid leaf. */
+	readonly sharedOwnerFollowsUserId?: boolean;
+	/** What HQ emits for the root of an advanced case load, apart from a relevant close. */
+	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
 	readonly basicOwnNameDay?: true;
-	/** A present Case Management text leaf or participating label saves its empty value. */
-	readonly emptyTextWrites?: ReadonlySet<number>;
+	/** The committed question checks the length of a trimmed case name and accepts whitespace. */
+	readonly allowBlankCreateName?: true;
+	/** The committed question can submit a blank rename through its trimmed sibling. */
+	readonly allowBlankRename?: true;
+	/** Individual indexed case-name writes that use their saved question validation. */
+	readonly allowBlankNameWrites?: ReadonlySet<number>;
 	/** A proven text-to-date overwrite on this submission's fresh case. */
 	readonly requiredDateRetypeProperty?: string;
 	/** The fresh case's optional Date write keeps a submitted empty leaf. */
@@ -193,6 +211,7 @@ export interface OwnCaseProgram {
 /** Immutable database reads of an authorized form entry. The write transaction
  * reauthorizes reached targets before changing any current row. */
 export interface OpeningReadSet {
+	readonly aliasLinks?: import("./aliasLinkWitness").AliasLinkWitnesses;
 	readonly currentOwnerIds: readonly string[];
 	/** Cases this actor's own unsynced submissions left on the device, which
 	 * the signed opening carries: the device holds them though the current
@@ -319,6 +338,8 @@ export interface ApplySubmissionArgs {
 	/** Server-derived only after verifying a bounded flat close's signed opening. */
 	readonly boundedFlatClose?: true;
 	readonly operations?: CaseOperationProgram;
+	/** Signed selection authority for a case-bearing form without a case block. */
+	readonly selectionOpening?: OpeningReadSet;
 	/**
 	 * Every submission claims this durable entry receipt before an ordinary or
 	 * advanced case effect runs, whether or not the form has attachment
@@ -429,6 +450,8 @@ export interface SubmissionEnvelopeResult {
 	/** Immutable receipt metadata. The Preview action exposes only whether
 	 *  this release belongs in the currently requested device journal. */
 	readonly openingCarryScope?: string;
+	readonly deviceJournalOrder?: string;
+	readonly deviceJournalHasLocalCases?: true;
 }
 
 function hasInvalidCreatedChildren(value: unknown): boolean {
@@ -516,6 +539,9 @@ export function parseSubmissionEnvelopeResult(
 				) ||
 				hasInvalidCaseDatabasePropertyTypes(
 					(parsed as { caseDatabasePatch?: unknown }).caseDatabasePatch,
+				) ||
+				hasInvalidUnchangedCaseIds(
+					(parsed as { caseDatabasePatch?: unknown }).caseDatabasePatch,
 				))) ||
 		("primaryCaseIds" in parsed &&
 			(parsed as { primaryCaseIds: unknown[] }).primaryCaseIds.some(
@@ -525,6 +551,9 @@ export function parseSubmissionEnvelopeResult(
 			(parsed as { primaryCaseId?: unknown }).primaryCaseId !== undefined &&
 			typeof (parsed as { primaryCaseId?: unknown }).primaryCaseId !==
 				"string") ||
+		("deviceJournalOrder" in parsed &&
+			(typeof parsed.deviceJournalOrder !== "string" ||
+				!/^[1-9][0-9]*$/.test(parsed.deviceJournalOrder))) ||
 		("blueprintDigest" in parsed &&
 			(typeof (parsed as { blueprintDigest?: unknown }).blueprintDigest !==
 				"string" ||
@@ -565,11 +594,16 @@ export function parseSubmissionEnvelopeResult(
 	if (result.caseDatabasePatch === undefined) {
 		return canonical;
 	}
+	const patch = result.caseDatabasePatch;
+	const projected =
+		patch.propertyTypes === undefined
+			? patch
+			: restoreRetainedCaseClocks(patch);
 	return {
 		...canonical,
 		caseDatabasePatch: {
-			...result.caseDatabasePatch,
-			rows: result.caseDatabasePatch.rows.map((row) => ({
+			...projected,
+			rows: projected.rows.map((row) => ({
 				...row,
 				opened_on: receiptTimestamp(row.opened_on),
 				modified_on: receiptTimestamp(row.modified_on),
@@ -587,6 +621,30 @@ function hasInvalidCaseDatabasePropertyTypes(patch: unknown): boolean {
 		typeof propertyTypes !== "object" ||
 		propertyTypes === null ||
 		Array.isArray(propertyTypes)
+	);
+}
+
+function hasInvalidUnchangedCaseIds(patch: unknown): boolean {
+	if (
+		typeof patch !== "object" ||
+		patch === null ||
+		!("unchangedCaseIds" in patch)
+	)
+		return false;
+	if (!("rows" in patch) || !Array.isArray(patch.rows)) return true;
+	const rows = patch.rows;
+	if (patch.unchangedCaseIds === "all") return rows.length === 0;
+	if (!Array.isArray(patch.unchangedCaseIds)) return true;
+	const held = new Set(
+		rows.map((row: unknown) => {
+			if (typeof row === "object" && row !== null && "case_id" in row)
+				return row.case_id;
+			return undefined;
+		}),
+	);
+	return (
+		new Set(patch.unchangedCaseIds).size !== patch.unchangedCaseIds.length ||
+		patch.unchangedCaseIds.some((id) => typeof id !== "string" || !held.has(id))
 	);
 }
 

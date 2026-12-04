@@ -7,6 +7,7 @@ import {
 	appTestNamespace,
 	withAppTestNamespace,
 } from "../appTestNamespace";
+import * as receiptOrder from "../migrations/20261210040000_device_receipt_order";
 import { setupPerTestDatabase } from "../sql/__tests__/perTestDatabase";
 import type { Database } from "../sql/database";
 
@@ -92,6 +93,55 @@ async function seed(testId: string) {
 }
 
 describe("isolated app-test submissions", () => {
+	it("continues an active App Test and preserves its old receipt through the journal migration", async () => {
+		const testId = await createNamespace();
+		await run(testId, async (_store, tx) => {
+			await tx
+				.insertInto("form_submission_intents")
+				.values({
+					app_id: appId,
+					project_id: projectId,
+					created_by: actorUserId,
+					entry_key: receipt.entryKey,
+					form_uuid: receipt.formUuid,
+					request_digest: receipt.requestDigest,
+					app_mutation_seq: blueprintSeq,
+					result: JSON.stringify({
+						primaryCaseIds: [],
+						createdChildren: [],
+						operations: [],
+					}),
+				})
+				.execute();
+		});
+		await fixture.db.transaction().execute(async (tx) => {
+			await receiptOrder.down(tx);
+			await receiptOrder.up(tx);
+		});
+		await run(testId, async (store, tx) => {
+			expect(
+				await tx
+					.selectFrom("form_submission_intents")
+					.select(["entry_key", "device_journal_order"])
+					.where("entry_key", "=", receipt.entryKey)
+					.executeTakeFirst(),
+			).toEqual({
+				entry_key: receipt.entryKey,
+				device_journal_order: null,
+			});
+			const first = await store.applySubmission({
+				appId,
+				ordinary: { kind: "none" },
+				submissionReceipt: {
+					...receipt,
+					entryKey: "continuing-entry",
+					openingCarryScope: "continuing-scope",
+				},
+			});
+			expect(first.deviceJournalOrder).toBe("1");
+		});
+	});
+
 	it("creates isolated lookup definitions and keeps their foreign keys inside the current namespace", async () => {
 		const testId = await createNamespace();
 		await run(testId, async (_store, tx) => {
@@ -360,6 +410,7 @@ describe("isolated app-test submissions", () => {
 			rows: [],
 			indices: [],
 			propertyTypes: {},
+			legacyTimeTagsKnown: true,
 		});
 		const live = await sql<{
 			count: string;

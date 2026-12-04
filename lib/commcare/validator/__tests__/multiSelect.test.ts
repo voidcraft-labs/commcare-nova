@@ -1,7 +1,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { possibleFinalSessionCaseTypes } from "@/lib/doc/caseOperationOrder";
@@ -616,6 +621,42 @@ describe("multi-select absolute validation", () => {
 				possibleFinalCaseTypes: "visit, patient",
 			},
 		});
+	});
+
+	it("keeps both the unchanged selection and a native type assignment inside a repeat", () => {
+		const repeat = testUuid("retained-case-type-repeat");
+		const operation: CaseOperation = {
+			uuid: SESSION_UPDATE,
+			id: "retype_selected",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "session" },
+			retype: "visit",
+			forEach: { repeat },
+			placement: {
+				kind: "save-to-case",
+				repeat,
+				path: ["retype_selected"],
+				noRetypeKeyGuard: true,
+			},
+		};
+		const doc = directCollectionLinkDoc();
+		addFixtureField(doc, SOURCE_FORM, {
+			kind: "repeat",
+			repeat_mode: "user_controlled",
+			uuid: repeat,
+			id: "rounds",
+			label: proseText("Rounds"),
+		});
+		addFixtureField(doc, repeat, {
+			kind: "case_change",
+			uuid: testUuid("retained-retype-position"),
+			id: operation.id,
+			operationUuid: operation.uuid,
+		});
+		expect(
+			[...possibleFinalSessionCaseTypes(doc, SOURCE_FORM, [operation])].sort(),
+		).toEqual(["patient", "visit"]);
 	});
 
 	it("allows the carry when an inherited unconditional operation restores every changed case", () => {

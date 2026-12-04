@@ -131,6 +131,33 @@ function caseChanges(doc: BlueprintDoc) {
 	);
 }
 
+/** A keyed source carries its original namespace even when it has only
+ * one create today. This allows a later HQ edit to share the same key. */
+function withSourceKeyOrigins(canonical: BlueprintDoc): BlueprintDoc {
+	return produce(canonical, (draft) => {
+		for (const [formUuid, form] of Object.entries(draft.forms)) {
+			for (const operation of form.caseOperations ?? []) {
+				if (
+					operation.action !== "create" ||
+					operation.target.kind !== "new" ||
+					operation.target.idFrom === undefined ||
+					operation.placement?.kind !== "save-to-case"
+				)
+					continue;
+				operation.placement.keyedCaseOrigin = {
+					caseType: operation.caseType,
+					prefix: authoredCaseIdPrefix({
+						appId: canonical.appId,
+						formUuid: formUuid as Uuid,
+						operationUuid: operation.uuid,
+						caseType: operation.caseType,
+					}),
+				};
+			}
+		}
+	});
+}
+
 /** Every text registered for the expression stage, by slot and member. */
 /** The texts registered for the expression stage to read into an operation's slots; a text of
  *  the emitter's own, registered for the uses its syntax makes alone, is read into none. */
@@ -230,7 +257,9 @@ describe("every Save to Case shape Nova's emitter writes", () => {
 			(current, choice) => choice.apply(current),
 			doc,
 		);
-		expect(caseChanges(outcome.draft.doc)).toEqual(caseChanges(want));
+		expect(caseChanges(outcome.draft.doc)).toEqual(
+			caseChanges(withSourceKeyOrigins(want)),
+		);
 	});
 
 	it("claims a block in a repeat under its own entry, and one writing a hyphenated property under that one's", async () => {
@@ -316,9 +345,44 @@ describe("every Save to Case shape Nova's emitter writes", () => {
 				(current, choice) => choice.apply(current),
 				doc,
 			);
-			expect(caseChanges(outcome.draft.doc)).toEqual(caseChanges(want));
+			expect(caseChanges(outcome.draft.doc)).toEqual(
+				caseChanges(withSourceKeyOrigins(want)),
+			);
 		},
 	);
+
+	it("reads a bare relative earlier case ID inside its own repeat row", async () => {
+		const doc = caseOperationFixture("repeat");
+		let changed = 0;
+		const body = exportedBody(doc, {
+			xml: (source) =>
+				source.replace(
+					/calculate="current\(\)\/((?:\.\.\/)+create_visit\/case\/@case_id)"/g,
+					(_, path) => {
+						changed++;
+						return `calculate="${path}"`;
+					},
+				),
+		});
+		expect(changed).toBeGreaterThan(0);
+		const outcome = readHqApp(
+			await inputFor(body, {
+				resolver: matchingResolver(
+					"app-1",
+					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				),
+				knownCaseTypes: knownCaseTypesOf(doc),
+			}),
+		);
+		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("The repeated write did not read.");
+		const want = READER_CANONICAL_CHOICES.reduce(
+			(current, choice) => choice.apply(current),
+			doc,
+		);
+		expect(caseChanges(outcome.draft.doc)).toEqual(caseChanges(want));
+	});
 
 	it("registers each value inside the emitter's trim, and reads an owner of the acting user as absent first", async () => {
 		const doc = saveToCaseShapesApp();

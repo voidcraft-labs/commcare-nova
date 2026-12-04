@@ -22,7 +22,6 @@ import "server-only";
  * Pure: it reads its arguments and nothing else.
  */
 
-import { isDeepStrictEqual } from "node:util";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
@@ -53,14 +52,24 @@ import {
 	targetWireIdentity,
 } from "@/lib/commcare/wireIdentity";
 import type { FormParseIssueCode } from "@/lib/commcare/xpath/formParseIssues";
-import type { Uuid } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import {
+	authoredCaseIdPrefix,
+	caseIdScopeWithOrigin,
+} from "@/lib/domain/caseOperationIdentity";
 import type { CheckErrorCode } from "@/lib/domain/expression/typeChecker";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import { isMediaKind } from "@/lib/domain/multimedia";
+import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { Finding } from "@/lib/publish/hqFindings";
+import { keyedCaseIdPrefixesFor } from "../adoption";
 import type { HqMediaPath } from "../hqMedia";
-import { normalizedHqAppSource } from "../hqSourceBaseline";
+import {
+	hqSourceBaselineText,
+	normalizedHqAppSource,
+	unrecordedPreloadNamespaces,
+} from "../hqSourceBaseline";
 import { readingAppStrings } from "../reading/appStrings";
 import { readerLookupContext } from "../reading/gather";
 import {
@@ -77,12 +86,45 @@ import {
 	readingMediaIndex,
 } from "../reading/projectData/media";
 import type { TargetIdentity } from "../targetIdentity";
+
 import {
 	alignedFromSource,
 	inStoredKeyOrder,
 	sourceFromBaseline,
 } from "./baselineSource";
 import type { ReferenceDocument } from "./reference";
+
+/** Recover the Preview namespace from the exact prefix this target received. */
+function keyedCaseOriginsForTarget(doc: BlueprintDoc, target: TargetIdentity) {
+	const overrides = keyedCaseIdPrefixesFor(doc, target.keyedCaseIds);
+	const origins = new Map<string, string>();
+	for (const form of Object.values(doc.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			if (
+				operation.action !== "create" ||
+				operation.placement?.kind !== "save-to-case"
+			)
+				continue;
+			const origin = operation.placement.keyedCaseOrigin;
+			if (origin?.caseType !== operation.caseType) continue;
+			const targetPrefix =
+				overrides.get(operation.uuid) ??
+				authoredCaseIdPrefix(
+					caseIdScopeWithOrigin(
+						{
+							appId: doc.appId,
+							formUuid: form.uuid,
+							operationUuid: operation.uuid,
+							caseType: operation.caseType,
+						},
+						origin,
+					),
+				);
+			origins.set(targetPrefix, origin.prefix);
+		}
+	}
+	return origins;
+}
 
 export interface HqChangeReadings {
 	/** The reading of the baseline's source. */
@@ -95,6 +137,8 @@ export interface HqChangeReadings {
 	/** Media references with no file the base reading leaves out where the app runs: the
 	 *  base's side of the register's `mediaClaims`. */
 	readonly baseMediaClaims: readonly HqMediaClaim[];
+	/** Forms whose former saved source did not keep starting-value order. */
+	readonly unrecordedPreloadForms?: readonly Uuid[];
 }
 
 /** Why there is no base: the Project's data changed under the base source (it reads a table,
@@ -341,7 +385,12 @@ export function* makeHqChangeReadingsSteps(
 			),
 			reserved,
 		);
-	const baseSource = sourceFromBaseline(input.baselineSource);
+	const current = data.suiteDetails
+		? normalizedHqAppSource(input.now.source.raw)
+		: undefined;
+	const baseline = input.baselineSource;
+	const baseSource = sourceFromBaseline(baseline);
+	const unrecorded = unrecordedPreloadNamespaces(baseline);
 	yield;
 	const publishedBindings = baselineSearchBindings(
 		reference.doc,
@@ -362,8 +411,37 @@ export function* makeHqChangeReadingsSteps(
 		publishedBindings,
 		target.installationProfiles,
 	);
+	const retainedOrigins = Object.values(reference.doc.forms).flatMap(
+		({ caseOperations }) =>
+			(caseOperations ?? []).flatMap(({ placement }) =>
+				placement?.kind === "save-to-case" &&
+				placement.keyedCaseOrigin !== undefined
+					? [placement.keyedCaseOrigin]
+					: [],
+			),
+	);
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
+		knownKeyedCaseOrigins: keyedCaseOriginsForTarget(reference.doc, target),
+		knownNewCaseNamespaces: new Set(
+			retainedOrigins.flatMap((origin) =>
+				origin.newNamespace ? [origin.prefix] : [],
+			),
+		),
+		knownKeyedCaseAnchors: new Map(
+			retainedOrigins.flatMap((origin) =>
+				origin.legacyAnchor
+					? [[origin.prefix, origin.legacyAnchor] as const]
+					: [],
+			),
+		),
+		knownSharedCaseKeys: new Map(
+			retainedOrigins.flatMap((origin) =>
+				origin.legacyScopes
+					? [[origin.prefix, origin.legacyScopes] as const]
+					: [],
+			),
+		),
 		appId,
 		target: input.target,
 		resolver,
@@ -388,14 +466,13 @@ export function* makeHqChangeReadingsSteps(
 		}),
 	} satisfies Omit<ReaderInput, "source" | "modules" | "media">;
 
-	const current =
-		data.suiteDetails && normalizedHqAppSource(input.now.source.raw);
 	const baseInput: ReaderInput = {
 		...shared,
 		suiteDetails:
 			current &&
 			"normalized" in current &&
-			isDeepStrictEqual(current.normalized, input.baselineSource)
+			hqSourceBaselineText(current.normalized) ===
+				hqSourceBaselineText(baseline)
 				? data.suiteDetails
 				: undefined,
 		source: baseSource,
@@ -412,8 +489,20 @@ export function* makeHqChangeReadingsSteps(
 	};
 	const nowSource = inStoredKeyOrder(input.now.source);
 	yield;
-	const nowInput: ReaderInput = {
+	const nextSourceInput: ReaderInput = {
 		...shared,
+		// A legacy preload must come back in its observed position. The old
+		// document may have represented it by a field default.
+		knownOpenings: unrecorded.size
+			? {
+					...shared.knownOpenings,
+					stages: new Map(
+						[...shared.knownOpenings.stages].filter(
+							([xmlns]) => !unrecorded.has(xmlns),
+						),
+					),
+				}
+			: shared.knownOpenings,
 		suiteDetails: data.suiteDetails,
 		resolver: publishedBindings.length
 			? resolverWith(
@@ -459,6 +548,52 @@ export function* makeHqChangeReadingsSteps(
 					? "base-needs-project-data"
 					: "base-unreadable",
 		};
+	// A single block can move to a different form or path while keeping its
+	// case ID prefix. Read the previous identities from the baseline as well
+	// as the persisted placement, since older documents did not hold origins.
+	const knownSharedCaseKeys = new Map<string, readonly KeyedCaseScope[]>(
+		shared.knownSharedCaseKeys,
+	);
+	const knownKeyedCaseMembership = new Map<
+		Uuid,
+		{ prefix: string; caseType: string }
+	>();
+	const currentKeyedPlacements = new Map(
+		Object.values(reference.doc.forms).flatMap(({ caseOperations }) =>
+			(caseOperations ?? []).flatMap(({ uuid, placement }) =>
+				placement?.kind === "save-to-case" &&
+				placement.keyedCaseOrigin !== undefined
+					? [[uuid, placement.keyedCaseOrigin] as const]
+					: [],
+			),
+		),
+	);
+	for (const { prefix, formUuid, operationUuid, caseType } of base.draft
+		.identities.keyedCreates) {
+		const origin = shared.knownKeyedCaseOrigins.get(prefix) ?? prefix;
+		knownKeyedCaseMembership.set(operationUuid, { prefix: origin, caseType });
+		const placed = currentKeyedPlacements.get(operationUuid);
+		if (
+			placed?.prefix === origin &&
+			(placed.legacyScopes !== undefined || placed.newNamespace)
+		)
+			continue;
+		knownSharedCaseKeys.set(origin, [
+			...(knownSharedCaseKeys.get(origin) ?? []),
+			{ formUuid, operationUuid, caseType },
+		]);
+	}
+	const knownKeyedCaseAnchors = new Map(shared.knownKeyedCaseAnchors);
+	for (const [prefix, scopes] of knownSharedCaseKeys) {
+		if (scopes.length === 1 && !shared.knownNewCaseNamespaces.has(prefix))
+			knownKeyedCaseAnchors.set(prefix, scopes[0]);
+	}
+	const nowInput: ReaderInput = {
+		...nextSourceInput,
+		knownSharedCaseKeys,
+		knownKeyedCaseMembership,
+		knownKeyedCaseAnchors,
+	};
 	const now = yield* readHqAppSteps(nowInput, options);
 	yield;
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);
@@ -482,9 +617,13 @@ export function* makeHqChangeReadingsSteps(
 						runsOn,
 					}).claims,
 				];
+	const unrecordedPreloadForms = base.draft.identities.forms
+		.filter(({ xmlns }) => unrecorded.has(xmlns))
+		.map(({ uuid }) => uuid);
 	return {
 		kind: "readings",
 		readings: {
+			...(unrecordedPreloadForms.length && { unrecordedPreloadForms }),
 			base,
 			now,
 			inputs: { base: baseInput, now: nowInput },

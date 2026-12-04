@@ -46,7 +46,10 @@ import {
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
 import { hasSeveralCaseMapLocations } from "./caseMap";
-import { caseWriteValueField } from "./caseWriteViews";
+import {
+	caseWriteCalendarDayRead,
+	caseWriteValueField,
+} from "./caseWriteViews";
 import { detailTileSharesRowAcrossTabs } from "./detailTabs";
 import { entrySelections, rootSelectionAlignment } from "./entryDatumSupplies";
 import { CASE_TYPE_PATTERN, type Expression } from "./expression/types";
@@ -665,8 +668,11 @@ export function loadClause(
 		(name !== undefined && !readsQuestion(f, name, undefined)) ||
 		writes.some(
 			(write) =>
-				!readsQuestion(f, write.value, undefined) &&
-				!(ownSelectedCase && readsOwnRootLabel(f, write)),
+				!readsQuestion(
+					f,
+					caseWriteCalendarDayRead(f.doc, write.value) ?? write.value,
+					undefined,
+				) && !(ownSelectedCase && readsOwnRootLabel(f, write)),
 		)
 	)
 		return "value-not-a-question";
@@ -694,7 +700,10 @@ export function loadClause(
 		return "via-on-indexed-load";
 	const owner = operation.action === "close" ? undefined : operation.owner;
 	if (!ownerExpressible(f, owner, undefined, false)) return "owner";
-	if (operation.action === "update" && operation.retype !== undefined)
+	if (
+		operation.action === "update" &&
+		(operation.retype !== undefined || operation.retypeExpression !== undefined)
+	)
 		return "retype";
 	if (operation.action !== "close" && (operation.links ?? []).length > 0)
 		return "link-target";
@@ -727,6 +736,11 @@ export function openActionClause(
 	view: OpenActionView,
 ): AdvancedIneligibility | undefined {
 	if (!opensCase(f, operation)) return "scope";
+	if (
+		operation.retype !== undefined ||
+		operation.retypeExpression !== undefined
+	)
+		return "retype";
 	if (operation.ownerAfterCreate !== undefined) return "write-condition";
 	const repeat =
 		operation.action === "create" ? operation.forEach?.repeat : undefined;
@@ -744,7 +758,9 @@ export function openActionClause(
 			: undefined;
 	const values: Expression[] = [
 		...(name === undefined ? [] : [name]),
-		...writes.map((write) => write.value),
+		...writes.map(
+			(write) => caseWriteCalendarDayRead(f.doc, write.value) ?? write.value,
+		),
 	];
 	if (values.some((value) => !readsQuestion(f, value, repeat)))
 		return "value-not-a-question";
@@ -1037,7 +1053,10 @@ function computeCarriedCreates(
 				if (datum.kind === "new-child-case") {
 					const child = candidates.find(
 						(candidate) =>
-							!candidate.own && candidate.caseType === datum.caseType,
+							!candidate.own &&
+							candidate.caseType === datum.caseType &&
+							(datum.operation === undefined ||
+								candidate.operationUuid === datum.operation),
 					);
 					if (child !== undefined) carry(child.operationUuid, link.uuid);
 				}

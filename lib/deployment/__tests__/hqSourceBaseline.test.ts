@@ -18,6 +18,7 @@ import {
 } from "@/lib/commcare/reader/__tests__/readerInput";
 import { schemaPropertyDefault } from "@/lib/commcare/surface/schemaDefaults";
 import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
+import { canonicalJsonText } from "@/lib/utils/canonicalJson";
 import { adoptedAppBaselineWrite, adoptedIdentityRows } from "../adoption";
 import { appRemoteChange } from "../appRemoteChange";
 import { sourceFromBaseline } from "../hqChanges/baselineSource";
@@ -25,6 +26,7 @@ import {
 	type AppChangePart,
 	diffHqAppSource,
 	normalizeHqAppSource,
+	ORDERED_PRELOAD_BASELINE_KEY,
 	removedHqFileLine,
 	removedHqFileReplaced,
 	removedHqFiles,
@@ -125,6 +127,71 @@ describe("normalizing a read", () => {
 		]);
 		expect(text).not.toContain("admin_password");
 		expect(text).not.toContain("orphan.xml");
+	});
+
+	it("stores HQ's starting-value order and finds an order-only form edit", () => {
+		const edit = (keys: readonly string[]) =>
+			edited((app) => {
+				const form = app.modules[0].forms[0];
+				form.actions = {
+					case_preload: {
+						preload: Object.fromEntries(
+							keys.map((key) => [`/data/${key}`, key]),
+						),
+					},
+				};
+			});
+		const prior = edit(["zeta", "alpha"]);
+		const after = edit(["alpha", "zeta"]);
+		const encoded = normalized(prior);
+		const decoded = sourceFromBaseline(JSON.parse(encoded.text));
+		const retained = (decoded.raw as Source).modules[0].forms[0].actions as {
+			case_preload: { preload: unknown };
+		};
+		expect(Object.keys(retained.case_preload.preload as object)).toEqual([
+			"/data/zeta",
+			"/data/alpha",
+		]);
+		expect(normalized(after).digest).not.toBe(encoded.digest);
+		expect(
+			diff(prior, after, retainedOwnership(NAVIGATION_BASE_OWNERSHIP)),
+		).toEqual([expect.objectContaining({ kind: "form", menu: 0, form: 0 })]);
+	});
+
+	it("requires review of starting-value order missing from an older baseline even for the same HQ save", () => {
+		const source = edited((app) => {
+			app.last_modified = "2026-04-05T01:02:03.123456Z";
+			app.modules[0].forms[0].actions = {
+				case_preload: {
+					preload: { "/data/zeta": "zeta", "/data/alpha": "alpha" },
+				},
+			};
+		});
+		const { normalized: observed } = normalized(source);
+		const before = JSON.parse(canonicalJsonText(observed));
+		delete before[ORDERED_PRELOAD_BASELINE_KEY];
+		const changed = normalized({
+			...source,
+			last_modified: "2026-04-05T02:11:00.000000Z",
+		}).normalized;
+		const compare = (current: unknown) =>
+			diffHqAppSource({
+				baseline: before,
+				current,
+				ownership: retainedOwnership(NAVIGATION_BASE_OWNERSHIP),
+				shell: false,
+				languageNames: "nova",
+			});
+		for (const current of [observed, changed]) {
+			expect(compare(current)).toEqual([
+				expect.objectContaining({
+					kind: "form",
+					menu: 0,
+					form: 0,
+					needsStartingValueOrderReview: true,
+				}),
+			]);
+		}
 	});
 
 	it("rewrites the four form-id reference paths to tokens and marks one that names no form", () => {

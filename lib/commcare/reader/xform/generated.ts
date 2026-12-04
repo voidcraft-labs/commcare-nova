@@ -31,6 +31,7 @@ import {
 	type GeneratedNodePurpose,
 	generatedBaseName,
 } from "../../xform/generatedNodes";
+import { isAllocatedName } from "../../xform/namespace";
 import {
 	JAVAROSA_NS,
 	type NamespaceScope,
@@ -280,17 +281,7 @@ function printingContext(): WireElementContext {
 	};
 }
 
-/** Whether a name is `base`, or `base` followed by `_` and a whole number from 1 with no
- *  leading zero, the suffix the allocator's `Namespace.peek` gives. */
-export function isAllocatedName(name: string, base: string): boolean {
-	if (name === base) return true;
-	if (!name.startsWith(`${base}_`)) return false;
-	const suffix = name.slice(base.length + 1);
-	if (suffix.length === 0 || suffix[0] === "0") return false;
-	for (const character of suffix)
-		if (character < "0" || character > "9") return false;
-	return true;
-}
+export { isAllocatedName } from "../../xform/namespace";
 
 /** A constraint count's ordinal: a whole number from 0 with no leading zero. */
 function isOrdinal(text: string): boolean {

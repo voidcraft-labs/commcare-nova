@@ -83,36 +83,150 @@ def _built_archive(state, app_id, record, directory):
     return arrange(built.files, directory)
 
 
-def _observe(state, core_runner, app, form, answer, *, guard=False):
+def _observe(
+    state, core_runner, app, form, answer, *,
+    guard=False, retype=False, inline_retype=False, writes_total=False, writes_status=False,
+    closes=False, links=False, expected_id=None, existing_id=False, links_answer=False, literal_retype=False,
+    padded_link=False, padded_target=False, keep_link_label=False, later_close=False, later_write=False, later_link=False, later_rename=False,
+):
+    from proof.hq.test_case_processing import _case, _submission
+
     table = load_answer_table()
     table["novaKinds"]["type-selection"] = [answer]
+    questions = {"/data/selection": "type-selection"}
+    if writes_total:
+        table["novaKinds"]["visit-total"] = ["21"]
+        questions["/data/total"] = "visit-total"
+    if writes_status:
+        table["novaKinds"]["visit-status"] = ["1"]
+        questions["/data/status_choice"] = "visit-status"
+    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+    seed_blocks = []
+    if existing_id:
+        score = "blue" if answer == "field" else "007"
+        existing = _case(expected_id, "<create><case_type>household</case_type><case_name>Previous visit</case_name>"
+                         f"<owner_id>test_uuid</owner_id></create><update><older_value>007</older_value><retained_score>{score}</retained_score></update>",
+                         date_modified="2014-08-04T21:09:07.000000Z")
+        restore.append(etree.fromstring(existing.encode()))
+        seed_blocks.append(existing)
+    if links_answer:
+        table["novaKinds"]["existing-link-answer"] = ["  case_one  " if padded_link else "case_one"]
+        questions["/data/existing_link"] = "existing-link-answer"
+        linked_case = restore.find(f"{{{CASE}}}case")
+        linked_case.find(f"{{{CASE}}}create/{{{CASE}}}case_type").text = "test_case" if answer == "house" else "outreach"
+        seed_blocks.append(etree.tostring(linked_case, encoding="unicode"))
+        if padded_target:
+            exact = etree.fromstring(etree.tostring(linked_case))
+            exact.set("case_id", "  case_one  ")
+            exact.find(f"{{{CASE}}}create/{{{CASE}}}case_name").text = "Case with spaces in its ID"
+            restore.append(exact)
+            seed_blocks.append(etree.tostring(exact, encoding="unicode"))
     trace = core_runner.session(
         app,
-        restore=TEMPLATE_RESTORE.read_bytes(),
+        restore=etree.tostring(restore),
         answer_table=table,
-        question_kinds={"/data/selection": "type-selection"},
+        question_kinds=questions,
     )
-    (run, step), = (
-        (run, step) for run in trace["runs"]
-        if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted"
-    )
-    case, *following = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
-    if guard:
+    candidates = [(run, step) for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+    submitted = [(run, step) for run, step in candidates if run["end"] == "submitted"]
+    if len(submitted) != 1:
+        from proof.editors.conftest import write_evidence
+
+        write_evidence(f"case-type-calculation-worker-failure-{answer.strip()}", trace)
+        pytest.fail(str([(run["end"], step.get("processing"), step.get("error")) for run, step in candidates]))
+    (run, step), = submitted
+    blocks = list(etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case"))
+    linked_parent = blocks.pop(0).get("case_id") if links else None
+    case, *following = blocks
+    if links:
+        linking = following[-1] if later_link else case
+        index, = linking.findall(f"{{{CASE}}}index/{{{CASE}}}linked_parent")
+        assert linking.get("case_id") == case.get("case_id")
+        assert linked_parent and index.text == linked_parent and index.get("case_type") == "household"
+        if later_link:
+            assert linking.find(f"{{{CASE}}}update") is None
+    if guard or retype:
         update, = following
         assert update.get("case_id") == case.get("case_id")
-        assert update.findtext(f"{{{CASE}}}update/{{{CASE}}}case_type") == case.findtext(
-            f"{{{CASE}}}create/{{{CASE}}}case_type"
-        )
+        written_type = update.findtext(f"{{{CASE}}}update/{{{CASE}}}case_type")
+        if retype:
+            assert case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type") == "visit"
+        else:
+            assert written_type == case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type")
     else:
-        assert not following
+        assert len(following) == int(later_close) + int(later_write) + int(later_link) + int(later_rename)
+        if later_close:
+            close = following[0]
+            assert close.get("case_id") == case.get("case_id")
+            assert close.find(f"{{{CASE}}}close") is not None
+            assert close.find(f"{{{CASE}}}update") is None
+        if later_write:
+            update = following[-1]
+            assert update.get("case_id") == case.get("case_id")
+            assert update.findtext(f"{{{CASE}}}update/{{{CASE}}}visit_total") == "42"
+        if later_rename:
+            rename = following[-1]
+            assert rename.get("case_id") == case.get("case_id")
+            assert rename.findtext(f"{{{CASE}}}update/{{{CASE}}}case_name") == "  Reviewed visit  "
+            assert rename.find(f"{{{CASE}}}update/{{{CASE}}}case_type") is None
+        if inline_retype:
+            assert case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type") == ("household" if literal_retype else f"initial_{answer}")
+        type_action = "update" if inline_retype else "create"
+        written_type = case.findtext(f"{{{CASE}}}{type_action}/{{{CASE}}}case_type")
     case_id = case.attrib["case_id"]
     device, = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{case_id}']")
     submission, generated = unmarked_submission(run)
-    result = operations.process_case_blocks(state, submission)
+    existing_cases = []
+    if seed_blocks:
+        seed = operations.process_case_blocks(state, _submission(*seed_blocks))
+        assert seed.refusal is None
+        existing_cases = [entry.case for entry in seed.touched.values()]
+    result = operations.process_case_blocks(state, submission, cases=existing_cases)
+    if padded_link:
+        index, = case.findall(f"{{{CASE}}}index/{{{CASE}}}chosen_record")
+        assert index.text == "  case_one  "
+        assert device.findtext("index/chosen_record") == "case_one"
+    if padded_link and not padded_target:
+        assert result.refusal is not None and result.refusal.__class__.__name__ == "InvalidCaseIndex"
+        assert "references non-existent case '  case_one  '" in str(result.refusal)
+        return {"wire": index.text, "device": "case_one", "server": str(result.refusal)}
     assert result.refusal is None
     server = result.touched[generated.get(case_id, case_id)].case
+    if expected_id is not None:
+        assert case_id == device.get("case_id") == server.case_id == expected_id
+    if existing_id:
+        assert server.case_json["older_value"] == "007"
+        assert device.findtext("older_value") == "007"
+        assert server.case_json["retained_score"] == device.findtext("retained_score") == score
+    if closes:
+        assert case.find(f"{{{CASE}}}close") is not None
+    if closes or later_close:
+        assert device.get("status") == "closed" and server.closed
+    if later_rename:
+        assert device.findtext("{*}case_name") == "Reviewed visit"
+        assert server.name == "  Reviewed visit  "
+    if later_write:
+        assert device.findtext("visit_total") == server.case_json["visit_total"] == "42"
+    if linked_parent is not None:
+        assert {(index.identifier, index.referenced_type, index.referenced_id) for index in server.indices} == {
+            ("linked_parent", "household", generated.get(linked_parent, linked_parent)),
+        }
+        parent = result.touched[generated.get(linked_parent, linked_parent)].case
+        assert parent.name == "Earlier household"
+        parent_type = "outreach" if keep_link_label and answer == "field" else "household"
+        assert parent.type == parent_type
+        [device_parent] = etree.fromstring(step["caseDb"].encode()).xpath(
+            "case[@case_id=$id]", id=linked_parent,
+        )
+        assert device_parent.get("case_type") == parent_type
+    if links_answer:
+        index, = case.findall(f"{{{CASE}}}index/{{{CASE}}}chosen_record")
+        assert index.text.strip() == "case_one"
+        assert {(link.identifier, link.referenced_type, link.referenced_id) for link in server.indices} == {
+            ("chosen_record", "test_case", "  case_one  " if padded_target else "case_one"),
+        }
     return (
-        case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type"),
+        written_type,
         device.get("case_type"),
         server.type,
         server.name,
@@ -296,3 +410,514 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
                 result = operations.process_case_blocks(state, payload)
                 assert result.refusal is None
                 assert result.touched[effect.get("case_id")].case.case_json.get("head", "") == expected
+
+
+def test_hq_keeps_a_calculated_retype_and_preserves_the_previous_case_value(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        xform = etree.fromstring(_source(form.xmlns, "'visit'", guard=True).encode())
+        create, = xform.xpath("//*[local-name()='make_case']/*[local-name()='case']")
+        initial = etree.SubElement(create, f"{{{CASE}}}update")
+        etree.SubElement(initial, f"{{{CASE}}}legacy_value")
+        model, = xform.xpath("//*[local-name()='model']")
+        etree.SubElement(model, f"{{{XFORMS}}}bind",
+                         nodeset="/data/make_case/case/update/legacy_value", calculate="'007'")
+        change, = xform.xpath("//*[local-name()='scalar_guard']")
+        change.set(f"{{{VELLUM}}}case_type", "visit")
+        bind, = model.xpath("*[@nodeset='/data/scalar_guard/case/update/case_type']")
+        bind.set("calculate", "/data/selection")
+        _patched(state, app_id, form.unique_id, etree.tostring(xform, encoding="unicode"), "calculated retype")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors
+        opened = etree.fromstring(saved.stored_source.encode())
+        assert opened.xpath(
+            "//*[local-name()='scalar_guard']/@*[local-name()='case_type']"
+        ) == ["visit"]
+        assert opened.xpath(
+            "//*[local-name()='bind' and @nodeset='/data/scalar_guard/case/update/case_type']/@calculate"
+        ) == ["/data/selection"]
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            observed = []
+            for answer in ("outreach-followup", "late_arrival"):
+                table = load_answer_table()
+                table["novaKinds"]["retype-answer"] = [answer]
+                trace = core_runner.session(
+                    admission["app"], restore=TEMPLATE_RESTORE.read_bytes(),
+                    answer_table=table, question_kinds={"/data/selection": "retype-answer"},
+                )
+                (run, step), = (
+                    (run, step) for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted"
+                )
+                create, retype = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
+                case_id = create.get("case_id")
+                assert case_id and retype.get("case_id") == case_id
+                assert create.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type") == "visit"
+                assert retype.findtext(f"{{{CASE}}}update/{{{CASE}}}case_type") == answer
+                (device,) = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{case_id}']")
+                submission, generated = unmarked_submission(run)
+                result = operations.process_case_blocks(state, submission)
+                assert result.refusal is None
+                server = result.touched[generated.get(case_id, case_id)].case
+                assert device.get("case_type") == server.type == answer
+                assert device.findtext("legacy_value") == server.case_json["legacy_value"] == "007"
+                observed.append({"answer": answer, "type": server.type, "legacyValue": server.case_json["legacy_value"]})
+            write_evidence("calculated-retype-keeps-the-case", observed)
+
+
+def test_hq_applies_both_case_type_calculations_in_a_single_save_to_case_block(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = etree.fromstring(_source(form.xmlns, "concat('new_', /data/selection)").encode())
+        case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
+        update = etree.SubElement(case, f"{{{CASE}}}update")
+        etree.SubElement(update, f"{{{CASE}}}case_type")
+        etree.SubElement(update, f"{{{CASE}}}old_code")
+        model, = source.xpath("//*[local-name()='model']")
+        type_path = "/data/make_case/case/update/case_type"
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=type_path, calculate="/data/selection")
+        etree.SubElement(model, f"{{{XFORMS}}}bind",
+                         nodeset="/data/make_case/case/update/old_code", calculate="'007'")
+        _patched(state, app_id, form.unique_id, etree.tostring(source, encoding="unicode"), "one block with two types")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        persisted = etree.fromstring(saved.stored_source.encode())
+        assert persisted.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=type_path) == ["/data/selection"]
+        observations = []
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            for answer in ("outreach", "facility"):
+                intermediate, device, stored, _, _, _, properties = _observe(
+                    state, core_runner, admission["app"], form, answer,
+                )
+                assert (intermediate, device, stored) == (f"new_{answer}", answer, answer)
+                assert properties["old_code"] == "007"
+                observations.append({"createType": intermediate, "deviceType": device, "serverType": stored})
+        write_evidence("two-type-calculations-in-one-case-block", observations)
+
+
+def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_path):
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        _saved_form(state, app_id, editor_driver, form, "/data/selection", expected_metadata="")
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            observed = []
+            for value in ("x" * 255, "x" * 256, "  visit  ", "east region", "équipe", "   ", ""):
+                table = load_answer_table()
+                table["novaKinds"]["worker-type-boundary"] = [value]
+                trace = core_runner.session(
+                    admission["app"],
+                    restore=TEMPLATE_RESTORE.read_bytes(),
+                    answer_table=table,
+                    question_kinds={"/data/selection": "worker-type-boundary"},
+                )
+                (run, step), = (
+                    (run, step) for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns
+                )
+                effect = {"input": value, "end": run["end"], "deviceRefusal": run.get("refusal")}
+                if run["end"] == "submitted":
+                    submission, generated = unmarked_submission(run)
+                    block, = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
+                    original_id = block.get("case_id")
+                    (device,) = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{original_id}']")
+                    result = operations.process_case_blocks(state, submission)
+                    effect.update({
+                        "emitted": block.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type"),
+                        "deviceType": device.get("case_type"),
+                        "receivedType": result.touched[generated.get(original_id, original_id)].case.type
+                            if not result.refusal else None,
+                        "hqRefusal": type(result.refusal).__name__ if result.refusal else None,
+                    })
+                observed.append(effect)
+            write_evidence("computed-case-type-boundaries", observed)
+            assert observed[0]["receivedType"] == observed[0]["deviceType"] == "x" * 255
+            assert observed[1]["end"] != "submitted"
+            for sample, emitted, on_device in zip(
+                observed[2:],
+                ("  visit  ", "east region", "équipe", "   ", ""),
+                ("visit", "east region", "équipe", "", ""),
+                strict=True,
+            ):
+                assert (sample["end"], sample["emitted"], sample["receivedType"], sample["deviceType"]) == (
+                    "submitted", emitted, emitted, on_device,
+                )
+
+
+@pytest.mark.parametrize("mode", [
+    "create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked",
+    "typed-authored-id", "typed-choice-write", "fixed-after-calculated", "outside-catalog-constant", "grouped-constant",
+    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values", "typed-linked-saved-label", "typed-later-close", "typed-later-write", "typed-close-then-write", "typed-later-index", "open-later-rename",
+])
+def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
+    hq, core_runner, editor_driver, tmp_path, mode,
+):
+    from corehq import privileges
+
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+
+    with hq_check(CONFIGURATION) as (state, record):
+        author = Authoring(state, {}, "save-to-case-open-case-type", editor_driver, state.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Outreach visits")
+        _pages.new_survey_module(author, app_id, name="Visits")
+        literal_retype = mode == "literal-retype-keeps-values"
+        fixed_retype = mode == "fixed-after-calculated" or literal_retype
+        later_owner = mode == "typed-owner-condition"
+        links_answer = mode == "typed-answer-link"
+        typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked", "typed-authored-id", "typed-choice-write"} or fixed_retype or later_owner or links_answer
+        closes = mode == "typed-closed"
+        later_close = mode in ("typed-later-close", "typed-close-then-write")
+        later_write = mode in ("typed-later-write", "typed-close-then-write")
+        keep_link_label = mode == "typed-linked-saved-label"
+        later_link = mode == "typed-later-index"
+        later_rename = mode == "open-later-rename"
+        links = mode == "typed-linked" or keep_link_label or later_link
+        typed_branches = typed_branches or keep_link_label or later_close or later_write or later_link
+        authored_id = mode == "typed-authored-id" or literal_retype
+        writes_status = mode == "typed-choice-write"
+        named_types = {"house": "household", "field": "outreach"}
+        two_types = closes or later_close or later_write or links or authored_id or writes_status or later_owner or links_answer
+        if not two_types or literal_retype:
+            named_types["other"] = "facility"
+        if typed_branches:
+            from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+            from proof.matrix import ops
+
+            def registration_source(name):
+                registration = XFormBuilder(name)
+                registration.new_question("case_name", "Case name", "string")
+                registration.new_question("total", "Visit total", "int")
+                if literal_retype:
+                    registration.new_question("score", "Retained score", "int" if name == "facility" else "string")
+                if writes_status:
+                    registration.new_question("status_choice", "Visit status", "select1", choices={"active": "Active", "ended": "Ended"})
+                return registration.tostring(xml_declaration=True).decode("utf-8")
+
+            for menu, name in enumerate(named_types.values(), start=1):
+                _pages.new_case_module(author, app_id, name=name.title(), case_type=name)
+                _pages.delete_form(author, app_id, menu, 1)
+                ops.upload_form_source(author, app_id, menu, 0, registration_source, f"{name}-registration")
+                _pages.save_case_actions(
+                    author, app_id, menu, 0, name_path="/data/case_name", updates={
+                        "visit_total": "/data/total", **({"status_choice": "/data/status_choice"} if writes_status else {}),
+                        **({"retained_score": "/data/score"} if literal_retype else {}),
+                    },
+                )
+
+        def identities():
+            return [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+                    for module in operations.held_app(state, app_id).modules]
+
+        original = identities()
+        form_id, xmlns = original[0][1][0]
+        form = operations.held_app(state, app_id).get_form(form_id)
+        retype = mode in {"retype", "conditional"}
+        inline_retype = mode == "same-block" or fixed_retype
+        conditional = mode == "conditional"
+        initial_type = "'visit'" if retype else "concat('initial_', /data/selection)" if inline_retype else "/data/selection"
+        if typed_branches and not fixed_retype:
+            initial_type = (
+                "if(/data/selection = 'house', 'household', 'outreach')" if two_types else
+                "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
+            )
+        constant = {"outside-catalog-constant": ("concat('east', ' region')", "east region"),
+                    "grouped-constant": ("('household')", "household")}.get(mode)
+        if constant:
+            initial_type = constant[0]
+        if literal_retype:
+            initial_type = "'household'"
+        source = etree.fromstring(_source(
+            xmlns, initial_type, guard=retype,
+        ).encode())
+        case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
+        update = etree.SubElement(case, f"{{{CASE}}}update")
+        etree.SubElement(update, f"{{{CASE}}}source_category")
+        model, = source.xpath("//*[local-name()='model']")
+        explicit_id = "visit-assigned-code"
+        id_calculation = "concat('visit-', 'assigned-code')"
+        if authored_id:
+            action, = model.xpath("*[@ref='/data/make_case/case/@case_id']")
+            action.set("value", id_calculation)
+        etree.SubElement(model, f"{{{XFORMS}}}bind",
+                         nodeset="/data/make_case/case/update/source_category",
+                         calculate="concat('Category: ', /data/selection)")
+        if retype:
+            block, = source.xpath("//*[local-name()='scalar_guard']")
+            block.set(f"{{{VELLUM}}}case_type", "visit")
+            bind, = model.xpath("*[@nodeset='/data/scalar_guard/case/update/case_type']")
+            bind.set("calculate", "/data/selection")
+            if conditional:
+                bind.set("relevant", "/data/selection != 'same'")
+                change_update = block.find(f"{{{CASE}}}case/{{{CASE}}}update")
+                etree.SubElement(change_update, f"{{{CASE}}}retype_note")
+                etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/scalar_guard/case/update/retype_note", calculate="'Still saved'")
+        if inline_retype:
+            update.insert(0, etree.Element(f"{{{CASE}}}case_type"))
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/case_type",
+                             calculate="'facility'" if fixed_retype else "/data/selection")
+        if typed_branches:
+            root, = source.xpath("//*[local-name()='instance']/*[local-name()='data']")
+            data_namespace = etree.QName(root).namespace
+            root.insert(1, etree.Element(f"{{{data_namespace}}}total"))
+            model.insert(2, etree.Element(f"{{{XFORMS}}}bind", nodeset="/data/total", type="xsd:int"))
+            body, = source.xpath("//*[local-name()='body']")
+            total_question = etree.SubElement(body, f"{{{XFORMS}}}input", ref="/data/total")
+            etree.SubElement(total_question, f"{{{XFORMS}}}label").text = "Visit total"
+            etree.SubElement(update, f"{{{CASE}}}visit_total")
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/visit_total", calculate="/data/total")
+            if writes_status:
+                root.insert(2, etree.Element(f"{{{data_namespace}}}status_choice"))
+                status = etree.SubElement(body, f"{{{XFORMS}}}select1", ref="/data/status_choice")
+                etree.SubElement(status, f"{{{XFORMS}}}label").text = "Visit status"
+                for value in ("active", "ended"):
+                    item = etree.SubElement(status, f"{{{XFORMS}}}item")
+                    etree.SubElement(item, f"{{{XFORMS}}}label").text = value.capitalize()
+                    etree.SubElement(item, f"{{{XFORMS}}}value").text = value
+                etree.SubElement(update, f"{{{CASE}}}status_choice")
+                etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/status_choice", calculate="/data/status_choice")
+        if links:
+            root = case.getparent().getparent()
+            parent = etree.Element(f"{{{etree.QName(root).namespace}}}parent_case")
+            parent.set(f"{{{VELLUM}}}role", "SaveToCase")
+            parent.set(f"{{{VELLUM}}}case_type", "" if keep_link_label else "household")
+            case.getparent().addprevious(parent)
+            earlier = etree.SubElement(parent, f"{{{CASE}}}case", nsmap={None: CASE},
+                                       case_id="", date_modified="", user_id="")
+            create = etree.SubElement(earlier, f"{{{CASE}}}create")
+            for leaf in ("case_type", "case_name", "owner_id"):
+                etree.SubElement(create, f"{{{CASE}}}{leaf}")
+            for slot, value in (("@date_modified", "/data/meta/timeEnd"), ("@user_id", "/data/meta/userID"),
+                                ("create/case_type", initial_type if keep_link_label else "'household'"),
+                                ("create/case_name", "'Earlier household'"),
+                                ("create/owner_id", "/data/meta/userID")):
+                bind = etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/parent_case/case/{slot}", calculate=value)
+                if slot == "@date_modified":
+                    bind.set("type", "xsd:dateTime")
+            etree.SubElement(model, f"{{{XFORMS}}}setvalue", event="xforms-ready", ref="/data/parent_case/case/@case_id", value="uuid()")
+            linking = case
+            link_block = "make_case"
+            if later_link:
+                link_block = "link_created"
+                block = etree.SubElement(root, f"{{{etree.QName(root).namespace}}}{link_block}")
+                block.set(f"{{{VELLUM}}}role", "SaveToCase")
+                block.set(f"{{{VELLUM}}}case_type", "household")
+                linking = etree.SubElement(block, f"{{{CASE}}}case", nsmap={None: CASE},
+                                            case_id="", date_modified="", user_id="")
+                for attribute, value in (
+                    ("case_id", "current()/../../../make_case/case/@case_id"),
+                    ("date_modified", "/data/meta/timeEnd"),
+                    ("user_id", "/data/meta/userID"),
+                ):
+                    bind = etree.SubElement(model, f"{{{XFORMS}}}bind",
+                                             nodeset=f"/data/{link_block}/case/@{attribute}", calculate=value)
+                    if attribute == "date_modified":
+                        bind.set("type", "xsd:dateTime")
+            index = etree.SubElement(linking, f"{{{CASE}}}index")
+            etree.SubElement(index, f"{{{CASE}}}linked_parent", case_type="household", relationship="child")
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/{link_block}/case/index/linked_parent",
+                             calculate="current()/../../../../parent_case/case/@case_id")
+        if closes:
+            etree.SubElement(case, f"{{{CASE}}}close")
+        for action, enabled in (("close", later_close), ("write", later_write), ("rename", later_rename)):
+            if not enabled:
+                continue
+            root = case.getparent().getparent()
+            block_name = f"{action}_created"
+            block = etree.SubElement(root, f"{{{etree.QName(root).namespace}}}{block_name}")
+            block.set(f"{{{VELLUM}}}role", "SaveToCase")
+            saved_type = {"close": "", "write": "household", "rename": "visit"}[action]
+            block.set(f"{{{VELLUM}}}case_type", saved_type)
+            changed = etree.SubElement(block, f"{{{CASE}}}case", nsmap={None: CASE},
+                                        case_id="", date_modified="", user_id="")
+            if action == "close":
+                etree.SubElement(changed, f"{{{CASE}}}close")
+            else:
+                writes = etree.SubElement(changed, f"{{{CASE}}}update")
+                field, value = ("visit_total", "/data/total * 2") if action == "write" else ("case_name", "'  Reviewed visit  '")
+                etree.SubElement(writes, f"{{{CASE}}}{field}")
+                etree.SubElement(model, f"{{{XFORMS}}}bind",
+                                 nodeset=f"/data/{block_name}/case/update/{field}", calculate=value)
+            for attribute, value in (
+                ("case_id", "current()/../../../make_case/case/@case_id"),
+                ("date_modified", "/data/meta/timeEnd"),
+                ("user_id", "/data/meta/userID"),
+            ):
+                bind = etree.SubElement(model, f"{{{XFORMS}}}bind",
+                                        nodeset=f"/data/{block_name}/case/@{attribute}", calculate=value)
+                if attribute == "date_modified":
+                    bind.set("type", "xsd:dateTime")
+        if later_owner:
+            update.insert(0, etree.Element(f"{{{CASE}}}owner_id"))
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/owner_id",
+                             relevant="/data/selection = 'field'", calculate="'outreach-peer'")
+        if links_answer:
+            root = case.getparent().getparent()
+            root.insert(1, etree.Element(f"{{{etree.QName(root).namespace}}}existing_link"))
+            body, = source.xpath("//*[local-name()='body']")
+            field = etree.SubElement(body, f"{{{XFORMS}}}input", ref="/data/existing_link")
+            etree.SubElement(field, f"{{{XFORMS}}}label").text = "Case to link"
+            index = etree.SubElement(case, f"{{{CASE}}}index")
+            etree.SubElement(index, f"{{{CASE}}}chosen_record", case_type="test_case", relationship="child")
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/index/chosen_record",
+                             calculate="/data/existing_link")
+        _patched(state, app_id, form_id, etree.tostring(source, encoding="unicode"), "open type from answer")
+
+        def reopen():
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            source = etree.fromstring(saved.stored_source.encode())
+            block_name = "scalar_guard" if retype else "make_case"
+            (block,) = source.xpath("//*[local-name()=$name]", name=block_name)
+            assert block.get(f"{{{VELLUM}}}case_type") == ("visit" if retype else "household" if literal_retype else "")
+            path = f"/data/{block_name}/case/{'update' if retype or inline_retype else 'create'}/case_type"
+            expected_type = "'facility'" if fixed_retype else "/data/selection" if retype or inline_retype else initial_type
+            assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=path) == [expected_type]
+            if conditional:
+                assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@relevant", path=path) == ["/data/selection != 'same'"]
+            if links:
+                assert source.xpath("//*[local-name()='parent_case']/*[local-name()='case']/*[local-name()='create']")
+                assert source.xpath("//*[local-name()='linked_parent']/@relationship") == ["child"]
+            if authored_id:
+                assert source.xpath("//*[local-name()='setvalue' and @ref='/data/make_case/case/@case_id']/@value") == [id_calculation]
+            if later_close:
+                [closed] = source.xpath("//*[local-name()='close_created']")
+                assert closed.get(f"{{{VELLUM}}}case_type") == ""
+                assert closed.find(f"{{{CASE}}}case/{{{CASE}}}close") is not None
+                assert closed.find(f"{{{CASE}}}case/{{{CASE}}}update") is None
+            if later_write:
+                [changed] = source.xpath("//*[local-name()='write_created']")
+                assert changed.get(f"{{{VELLUM}}}case_type") == "household"
+                calculation = "/data/write_created/case/update/visit_total"
+                assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=calculation) == ["/data/total * 2"]
+            if later_link:
+                [linking] = source.xpath("//*[local-name()='link_created']")
+                assert linking.find(f"{{{CASE}}}case/{{{CASE}}}update") is None
+            return saved.stored_source
+
+        def worker(stage):
+            rows = []
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                answers = ("outreach-followup", "late_arrival", "  east region  ") + (("same",) if conditional else ())
+                for answer in named_types if typed_branches else answers:
+                    emitted, device, stored, name, owner_id, closed, properties = _observe(
+                        state, core_runner, admission["app"], form, answer,
+                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches, writes_status=writes_status,
+                        closes=closes, links=links, later_close=later_close, later_write=later_write, later_link=later_link,
+                        expected_id=explicit_id if authored_id else None,
+                        existing_id=(authored_id and answer == "field") or literal_retype,
+                        links_answer=links_answer, literal_retype=literal_retype, keep_link_label=keep_link_label,
+                        later_rename=later_rename,
+                    )
+                    if fixed_retype:
+                        assert (emitted, device, stored) == ("facility",) * 3
+                        assert properties["visit_total"] == "21"
+                    elif constant:
+                        assert (emitted, device, stored) == (constant[1],) * 3
+                    elif typed_branches:
+                        assert (emitted, device, stored) == (named_types[answer],) * 3
+                        assert properties["visit_total"] == ("42" if later_write else "21")
+                        if writes_status:
+                            assert properties["status_choice"] == "active"
+                    elif conditional and answer == "same":
+                        assert (emitted, device, stored) == (None, "visit", "visit")
+                    else:
+                        assert (emitted, device, stored) == (answer, answer.strip(), answer)
+                    if conditional:
+                        assert properties["retype_note"] == "Still saved"
+                    assert name == ("  Reviewed visit  " if later_rename else "Case from calculation")
+                    assert owner_id and closed == (closes or later_close)
+                    if later_owner:
+                        assert owner_id == ("outreach-peer" if answer == "field" else "test_uuid")
+                    assert properties["source_category"] == f"Category: {answer}"
+                    rows.append({"answer": answer, "deviceType": device, "storedType": stored,
+                                 "savedCategory": properties["source_category"]})
+                if links_answer:
+                    rows.append(_observe(state, core_runner, admission["app"], form, "field", writes_total=True,
+                                         links_answer=True, padded_link=True))
+                    emitted, device, stored, _, _, _, _ = _observe(
+                        state, core_runner, admission["app"], form, "field", writes_total=True,
+                        links_answer=True, padded_link=True, padded_target=True,
+                    )
+                    assert (emitted, device, stored) == ("outreach",) * 3
+                    rows.append({"answer": "padded id exists", "deviceTarget": "case_one", "serverTarget": "  case_one  "})
+            journey = "open-case-type" if mode == "create" else f"open-case-{mode}"
+            write_evidence(f"{journey}-{stage}-effects", rows)
+
+        before = reopen()
+        if links:
+            write_evidence("linked-calculated-type-form-source", before)
+        worker("hq-source")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("open-case-type-api-reader"):
+                api_user = operations.seed_api_user(state, "open-case-type@example.invalid", edit_locations=True)
+
+        def read(stage, **extra):
+            with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+                captured = retain.app_reads(author, app_id, api_user)
+                project, media = retain.project_data_reads(author, app_id, api_user)
+            inputs = retain.reading_input(captured, project, media, registry.base("hq-case-management"), claims="full")
+            if stage == "source":
+                journey = "open-case-type" if mode == "create" else f"open-case-{mode}"
+                write_evidence(f"{journey}-reader-source", inputs)
+            [read] = retain.run_bundle([{
+                "id": f"open-case-type-{stage}", "mode": "first-read", "input": inputs,
+                "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
+            }])
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, read
+
+        doc, _ = read("source")
+        [field] = [key for key, question in doc["fields"].items() if question["id"] == "selection"]
+        edit = "Which type should this visit create?"
+        _, edited = read("native-edit", emitApplication={
+            "appId": app_id,
+            "domain": state.domain,
+            "mutations": [{
+                "kind": "updateField", "uuid": field, "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
+            }],
+        })
+        application = edited["application"]
+        with author.step("publish-open-case-type"):
+            sent = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert sent.status == 200 and sent.response["success"], sent
+        assert edit in reopen()
+        assert identities() == original
+        worker("nova-reopened")
+
+        published, _ = read("published")
+        later = "Which type should this outreach visit create?"
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id, edit={
+            "way": "builder-model", "path": "/data/selection", "label": later,
+        })
+        assert saved.loaded and saved.saved and not saved.page_errors
+        _, review = read("later-HQ-edit", expected=published, reviewChanges=True)
+        assert review["review"]["kind"] == "changes", review["review"]
+        assert review["review"]["target"]["fields"][field]["label"] == {
+            "parts": [{"kind": "text", "text": later}],
+        }

@@ -60,6 +60,12 @@ import { decrypt } from "@/lib/commcare/encryption";
 import { wireBuildProfiles } from "@/lib/commcare/installationProfiles";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
 import { derivedFormXmlns, derivedUniqueId } from "@/lib/commcare/wireIdentity";
+import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
+import {
+	findDataElement,
+	findModelElement,
+	parseXForm,
+} from "@/lib/commcare/xform/domSplice";
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
@@ -74,6 +80,7 @@ import {
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 } from "@/lib/domain";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import {
 	eq,
 	gt,
@@ -103,7 +110,11 @@ import {
 } from "@/lib/publish/hqChangesCopy";
 import { PLAN_FEATURE_IDS } from "@/lib/publish/planFeatures";
 import { downloadAssetBytes } from "@/lib/storage/media";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import {
+	canonicalJsonDigest,
+	canonicalJsonText,
+	canonicalTextDigest,
+} from "@/lib/utils/canonicalJson";
 import { TargetPeer } from "@/proof/corpus/targetPeer";
 import {
 	migrateTranslationFolds,
@@ -114,7 +125,10 @@ import { bringInHqChanges } from "../hqChanges/bringIn";
 import { reviewHqChanges } from "../hqChanges/review";
 import type { HqChangesReview } from "../hqChanges/types";
 import type { HqMediaRecord } from "../hqMedia";
-import { normalizeHqAppSource } from "../hqSourceBaseline";
+import {
+	normalizeHqAppSource,
+	ORDERED_PRELOAD_BASELINE_KEY,
+} from "../hqSourceBaseline";
 import { readPreviewDeploymentAnswer } from "../previewSpace";
 import {
 	adoptFixtureApp,
@@ -4117,6 +4131,138 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		});
 	}
 
+	it("recovers an older deployment's starting-value order before publishing to the same HQ app", async () => {
+		const doc = buildDoc({
+			appName: "Earlier starting values",
+			caseTypes: [
+				{
+					name: "person",
+					properties: [
+						{
+							name: "starting_note",
+							label: "Starting note",
+							data_type: "text",
+						},
+						{ name: "first_note", label: "First note", data_type: "text" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									uuid: testUuid("start note"),
+									kind: "text",
+									id: "starting_record",
+									label: "Starting record",
+								}),
+								f({
+									uuid: testUuid("first note"),
+									kind: "text",
+									id: "first_record",
+									label: "First record",
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const visit = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+		visit.heldBasicOpening = true;
+		visit.openingAssignments = [
+			{
+				uuid: testUuid("start value"),
+				field: testUuid("start note"),
+				source: { kind: "own" },
+				property: "starting_note",
+			},
+			{
+				uuid: testUuid("first value"),
+				field: testUuid("first note"),
+				source: { kind: "own" },
+				property: "first_note",
+			},
+		];
+		const served = emission(doc, 2);
+		const appId = await broughtIn(doc, served);
+		function twoStartingValues(body: Record<string, unknown>) {
+			type Preload = { preload: Record<string, string> };
+			const [menu] = body.modules as {
+				forms: { actions: { case_preload: Preload } }[];
+			}[];
+			return menu.forms[0].actions.case_preload;
+		}
+		const prior = retainedBodyJson(served.source);
+		const expected = ["/data/first_record", "/data/starting_record"];
+		expect(Object.keys(twoStartingValues(prior).preload)).toEqual(
+			[...expected].reverse(),
+		);
+		const native = changedAnswer(served.source, (body) => {
+			const load = twoStartingValues(body);
+			load.preload = Object.fromEntries(
+				expected.map((path) => [path, load.preload[path]]),
+			);
+			return body;
+		});
+		const source = normalizeHqAppSource(retainedBodyJson(native));
+		if ("malformed" in source) throw new Error(source.malformed);
+		const legacy = { ...(source.normalized as Record<string, unknown>) };
+		delete legacy[ORDERED_PRELOAD_BASELINE_KEY];
+		const legacyText = canonicalJsonText(legacy);
+		await h
+			.db()
+			.updateTable("app_deployment_baselines")
+			.set({
+				source_gzip: gzipSync(legacyText),
+				source_bytes: Buffer.byteLength(legacyText),
+				source_digest: canonicalTextDigest(legacyText),
+			})
+			.where(
+				"deployment_id",
+				"in",
+				h
+					.db()
+					.selectFrom("app_deployments")
+					.select("id")
+					.where("app_id", "=", appId),
+			)
+			.execute();
+		const blocked = await publishOver(appId, native, false, native, 2);
+		const change = blocked.outcome.refusal?.remoteChanges?.[0];
+		expect(change).toMatchObject({
+			kind: "app",
+			requiresReview: true,
+			parts: expect.arrayContaining([
+				expect.stringContaining("Starting values"),
+			]),
+		});
+		expect(blocked.imported).toEqual([]);
+
+		const { listed, outcome } = await reviewAndBringIn(appId, doc, {
+			...served,
+			source: native,
+		});
+		expect(listed.hqChanges.length).toBeGreaterThan(0);
+		expect(outcome.kind).toBe("brought-in");
+
+		const published = await publishOver(appId, native, true, native, 2);
+		expect(published.outcome.landed).toBe(true);
+		expect(published.imported).toHaveLength(1);
+		expect(
+			Object.keys(twoStartingValues(published.imported[0]).preload),
+		).toEqual(expected);
+	}, 30_000);
+
 	function movedFormIds(
 		doc: BlueprintDoc,
 		first: string | undefined,
@@ -6996,10 +7142,11 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				});
 			});
 		const listed = await review(edited);
-		expect(listed).toMatchObject({ kind: "nothing", reason: "reads-the-same" });
-		if (listed.kind !== "nothing" || listed.reviewDigest === null)
+		expect(listed.kind).toBe("changes");
+		if (listed.kind !== "changes" || listed.reviewDigest === null)
 			throw new Error("The review gave no digest to send.");
 		expect(listed.hqChanges).toEqual([
+			"The form “Register” in the menu “Patients”: what it saves to cases",
 			expect.stringMatching(
 				/^In CommCare HQ, “Register” now files the cases it makes from an answer under a new case id\. /,
 			),
@@ -7027,7 +7174,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		expect(again.kind).toBe("changed");
 		expect(await heldPrefixes()).toEqual([EMITTED_KEYED_PREFIX]);
 
-		expect((await bringIn(edited)).kind).toBe("recorded");
+		expect((await bringIn(edited)).kind).toBe("brought-in");
 		expect(await heldPrefixes()).toEqual([EDITED]);
 		expect(await review(edited, false)).toMatchObject({
 			kind: "nothing",
@@ -7044,6 +7191,144 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			.join("\n");
 		expect(forms).toContain(EDITED);
 		expect(forms).not.toContain(EMITTED_KEYED_PREFIX);
+	});
+
+	it("retains the Preview key when HQ renames its keyed case block", async () => {
+		const source = keyedCreateApp();
+		const appId = await broughtIn(source, servedKeyedApp(2));
+		const keyedPlacement = (doc: BlueprintDoc) => {
+			for (const form of Object.values(doc.forms)) {
+				for (const operation of form.caseOperations ?? []) {
+					if (
+						operation.action === "create" &&
+						operation.target.kind === "new" &&
+						operation.target.idFrom !== undefined &&
+						operation.placement?.kind === "save-to-case"
+					)
+						return { form, operation, placement: operation.placement };
+				}
+			}
+			throw new Error("A retained keyed create is required.");
+		};
+		const before = keyedPlacement(await headDocOf(appId));
+		const tag = before.placement.path.at(-1);
+		if (tag === undefined) throw new Error("The keyed block has no name.");
+		const renamed = "renamed_sample";
+		let changedBlock = false;
+		const renamedForm = servedHqApp(source, 3, (xml) => {
+			const saved = xml
+				.replaceAll(`nova_keyed_${tag}`, `nova_keyed_${renamed}`)
+				.replaceAll(`nova_guard_${tag}_text`, `nova_guard_${renamed}_text`)
+				.replaceAll(`<${tag}>`, `<${renamed}>`)
+				.replaceAll(`<${tag} `, `<${renamed} `)
+				.replaceAll(`<${tag}/>`, `<${renamed}/>`)
+				.replaceAll(`</${tag}>`, `</${renamed}>`)
+				.replaceAll(`/${tag}/case`, `/${renamed}/case`);
+			changedBlock ||= saved !== xml;
+			return saved;
+		});
+		expect(changedBlock).toBe(true);
+		const edited = {
+			...renamedForm,
+			source: changedAnswer(renamedForm.source, (body) => {
+				const [menu] = body.modules as {
+					forms: {
+						unique_id: string;
+						case_references_data: { save: unknown };
+					}[];
+				}[];
+				const [form] = menu.forms;
+				const attachments = body._attachments as Record<string, string>;
+				const renamedXml = parseXForm(attachments[`${form.unique_id}.xml`]);
+				const data = findDataElement(renamedXml, "the HQ rename fixture");
+				const model = findModelElement(renamedXml, "the HQ rename fixture");
+				form.case_references_data.save = caseSaveReferencesOf(model, data);
+				return body;
+			}),
+		};
+
+		const { outcome } = await reviewAndBringIn(appId, source, edited);
+		expect(outcome.kind).toBe("brought-in");
+		const after = keyedPlacement(await headDocOf(appId));
+		expect(after.placement.path.at(-1)).toBe(renamed);
+		expect(after.operation.uuid).not.toBe(before.operation.uuid);
+		expect(after.placement.keyedCaseOrigin).toMatchObject({
+			prefix: EMITTED_KEYED_PREFIX,
+			legacyAnchor: {
+				caseType: before.operation.caseType,
+				formUuid: before.form.uuid,
+				operationUuid: before.operation.uuid,
+			},
+		});
+		expect(
+			(await readTargetIdentity(scope(appId), KEY_TARGET)).keyedCaseIds,
+		).toEqual([
+			expect.objectContaining({
+				prefix: EMITTED_KEYED_PREFIX,
+				operationUuid: after.operation.uuid,
+			}),
+		]);
+	});
+
+	it("keeps the old Preview case ID out of a different key space joined in HQ", async () => {
+		const source = keyedCreateApp();
+		const sourceForm = Object.values(source.forms)[0];
+		const operations = sourceForm.caseOperations ?? [];
+		const first = operations.find(({ action }) => action === "create");
+		if (first?.action !== "create") throw new Error("Expected a keyed create.");
+		const other = {
+			...first,
+			uuid: testUuid("joined-sample"),
+			id: "other_sample",
+		};
+		source.forms[sourceForm.uuid] = {
+			...sourceForm,
+			caseOperations: [...operations, other],
+		};
+		const otherPrefix = authoredCaseIdPrefix({
+			appId: source.appId,
+			formUuid: sourceForm.uuid,
+			operationUuid: other.uuid,
+			caseType: other.caseType,
+		});
+		const appId = await broughtIn(source, servedHqApp(source, 2));
+		const origins = (doc: BlueprintDoc) =>
+			Object.values(doc.forms).flatMap(({ caseOperations }) =>
+				(caseOperations ?? []).flatMap((operation) =>
+					operation.placement?.kind === "save-to-case" &&
+					operation.placement.keyedCaseOrigin
+						? [{ operation, origin: operation.placement.keyedCaseOrigin }]
+						: [],
+				),
+			);
+		const initial = origins(await headDocOf(appId));
+		expect(initial.map(({ origin }) => origin.prefix)).toEqual([
+			EMITTED_KEYED_PREFIX,
+			otherPrefix,
+		]);
+		const destination = initial[1].operation.uuid;
+		const moved = (version: number) =>
+			servedHqApp(source, version, (xml) =>
+				xml
+					.replaceAll(EMITTED_KEYED_PREFIX, otherPrefix)
+					.replaceAll(
+						"Sample code",
+						version === 3 ? "Checked code" : "Reviewed code",
+					),
+			);
+		for (const version of [3, 4]) {
+			const { outcome } = await reviewAndBringIn(appId, source, moved(version));
+			expect(outcome.kind).toBe("brought-in");
+			const joined = origins(await headDocOf(appId));
+			expect(joined).toHaveLength(2);
+			for (const { origin } of joined) {
+				expect(origin.prefix).toBe(otherPrefix);
+				expect(origin.legacyAnchor?.operationUuid).toBe(destination);
+				expect(
+					origin.legacyScopes?.map(({ operationUuid }) => operationUuid),
+				).toEqual([destination]);
+			}
+		}
 	});
 
 	/* A person typed `case_name` for the patients' name column in CommCare HQ's

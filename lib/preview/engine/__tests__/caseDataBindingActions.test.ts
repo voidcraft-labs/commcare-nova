@@ -424,8 +424,13 @@ function actionStore(overrides: Partial<CaseStore> = {}): CaseStore {
 		querySearchResults: vi.fn(),
 		readSearchResultInstance: vi.fn(),
 		holdsDeviceCases: vi.fn(async () => true),
+		readHeldDeviceCaseIds: vi.fn(
+			async ({ caseIds }: { caseIds: readonly string[] }) => new Set(caseIds),
+		),
 		readDeviceCaseDatabase: vi.fn(async () => ({ rows: [], indices: [] })),
 		readCaseDatabasePatch: vi.fn(async () => ({ rows: [], indices: [] })),
+		readPhysicalCaseLinks: vi.fn(async () => []),
+		readSubmittedCaseDatabaseJournal: vi.fn(async () => []),
 		readSubmittedCaseDatabasePatch: vi.fn(async () => undefined),
 		queryGrouped: vi.fn(),
 		queryAutomaticSelection: vi.fn(),

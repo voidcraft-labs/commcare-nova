@@ -405,7 +405,7 @@ def vellum_spec(options: DesignerOptions, *, load_delay, seeded=True, edit=None)
 
 # The ways a run's edit is made (``driver/steps/vellum/edit.js``): through the advanced data source UI,
 # or through Vellum's question model where the driver cannot work the question as a person does.
-EDIT_WAYS = ("builder-model", "add-questions", "itemset-query")
+EDIT_WAYS = ("builder-model", "add-questions", "itemset-query", "itemset-property")
 
 
 class VellumEditRefused(AssertionError):
