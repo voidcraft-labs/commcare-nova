@@ -643,6 +643,7 @@ export async function readHqSourceFlag(
 	symbol:
 		| "HIERARCHICAL_LOCATION_FIXTURE"
 		| "MOBILE_UCR"
+		| "CUSTOM_PROPERTIES"
 		| "SAVE_ONLY_EDITED_FORM_FIELDS",
 	options: { readonly cancel?: AbortSignal } = {},
 ): Promise<HqSourceProjectFlag> {
@@ -683,6 +684,7 @@ export function createHqSourceFlagReader(
 			  >
 			| "HIERARCHICAL_LOCATION_FIXTURE"
 			| "MOBILE_UCR"
+			| "CUSTOM_PROPERTIES"
 			| "SAVE_ONLY_EDITED_FORM_FIELDS",
 	): Promise<HqSourceProjectFlag> => {
 		membership ??= list(undefined);

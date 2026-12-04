@@ -606,6 +606,7 @@ export async function readCases(
 		 *  pages it by groups, Android draws an ordinary list in sort order,
 		 *  paged and counted by cases. */
 		tileGrouping: "grouped" | "flat";
+		unindexedSearchResults?: true;
 		androidMatches?: {
 			readonly recordKey?: import("@/lib/case-store/store").AndroidCalloutRecordKey;
 			readonly values: ReadonlyMap<string, string>;
@@ -758,6 +759,7 @@ export async function readCases(
 			indexGroupKey: grouping.key,
 			indexTest: grouping.test,
 			indexPredicates: grouping.predicates,
+			unindexedSearchResults: args.unindexedSearchResults,
 		};
 		const capture = retainSearchResult?.keepInstance
 			? retainSearchResult.keepDetail

@@ -9,6 +9,7 @@ import { bindCaseListActionTargets } from "./menus/registration";
 import "server-only";
 
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
+import { hasEffectiveSearch } from "../derivedProfile";
 import { inventoryIndex } from "../surface/inventory";
 import {
 	currentWorkMeter,
@@ -140,6 +141,22 @@ const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 		(ctx) => settleMenusSteps(ctx, ctx.draft),
 	],
 	[(ctx) => settleSearchButtonConditions(ctx, ctx.draft)],
+	[
+		(ctx) => {
+			const mode =
+				ctx.input.source.profile.custom_properties?.[
+					"cc-index-case-search-results"
+				];
+			if (
+				(mode !== "yes" || ctx.input.sourceSearchIndexingAvailable === false) &&
+				hasEffectiveSearch(provisionalDocument(ctx))
+			) {
+				ctx.writeDraft(() => {
+					ctx.draft.appSettings.searchResultMode = "unindexed";
+				});
+			}
+		},
+	],
 	[settleScalarConstraints],
 	[finishText],
 	[finishForms],

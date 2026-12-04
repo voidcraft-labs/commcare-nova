@@ -371,8 +371,10 @@ values with text, with each other, or with several values joined together.
 **Choose by
 position** picks the first, second, or a later connection from the matches
 above it, in the order HQ sends them to the worker. A filter below that choice
-checks the chosen connection. If a case still has two matches, Web Apps stops
-the list. Preview shows which part of the grouping needs attention.
+checks the chosen connection. If a case still supplies two values for the
+group key, Web Apps stops the list. Preview shows which part of the grouping
+needs attention. In an unindexed Search brought in from HQ, Web Apps reads
+the connection kind of a child link as blank. Preview preserves that reading.
 
 **Rows in the heading** draws fields that start within those rows once per
 group, from its first case. A field that extends below the heading still

@@ -109,6 +109,17 @@ function remoteRequests(doc: ReturnType<typeof appWithSearch>) {
 }
 
 describe("derived CommCare profile", () => {
+	it("preserves unindexed Search results on the exported app and its profile", () => {
+		const doc = appWithSearch("explicit");
+		doc.appSettings.searchResultMode = "unindexed";
+		expect(remoteRequests(doc)).toHaveLength(1);
+		expect(derivedProfileProperties(doc)).toEqual({});
+		expect(expandDoc(doc).profile?.custom_properties).toBeUndefined();
+		expect(
+			profileProperties(doc).map((property) => property.key),
+		).not.toContain("cc-index-case-search-results");
+	});
+
 	it.each(["explicit", "input"] as const)(
 		"derives Search indexing for %s Search",
 		(search) => {
