@@ -3616,6 +3616,8 @@ export class FormEngine {
 		const relevant = this.effectivelyVisiblePaths();
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();
+		const instancePositions = new Map<string, number[]>();
+		const hasSkippedRows = new Set<string>();
 		const scopeFor = (repeatUuid: string): SubmissionAnswerEntry[][] => {
 			const existing = repeatScopes.get(repeatUuid);
 			if (existing !== undefined) return existing;
@@ -3692,6 +3694,9 @@ export class FormEngine {
 				if (!node.children || !relevant.has(path)) continue;
 				const instanceCount = this.instance.getRepeatCount(path);
 				const repeatState = this.store.getState()[path];
+				const positions = instancePositions.get(node.field.uuid) ?? [];
+				instancePositions.set(node.field.uuid, positions);
+				let sibling = 0;
 				for (let i = 0; i < instanceCount; i++) {
 					// A row that is not relevant has no iteration: its case
 					// blocks are left out of the submission with it.
@@ -3699,6 +3704,8 @@ export class FormEngine {
 						continue;
 					const enclosing = [...inherited, ...level];
 					const iteration = iterations.length;
+					if (i !== sibling++) hasSkippedRows.add(node.field.uuid);
+					positions.push(i);
 					const own = collectLevel(
 						node.children,
 						`${path}[${i}]`,
@@ -3722,6 +3729,9 @@ export class FormEngine {
 			repeats: [...repeatScopes.entries()].map(([repeat, iterations]) => ({
 				repeat,
 				iterations,
+				...(hasSkippedRows.has(repeat) && {
+					instancePositions: instancePositions.get(repeat),
+				}),
 				...(parentIterations.has(repeat) && {
 					parentIterations: parentIterations.get(repeat),
 				}),

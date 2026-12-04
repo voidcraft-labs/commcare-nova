@@ -2159,6 +2159,12 @@ function caseOperationAnswerScopes(
 		siblings.push(repeat);
 		children.set(parentRepeat, siblings);
 		const count = scope.iterations.length;
+		const instancePositions = scope.instancePositions;
+		if (
+			instancePositions !== undefined &&
+			(!Array.isArray(instancePositions) || instancePositions.length !== count)
+		)
+			throw invalid();
 		const parents =
 			parentRepeat === undefined ? undefined : supplied.get(parentRepeat);
 		if (
@@ -2187,6 +2193,16 @@ function caseOperationAnswerScopes(
 					throw invalid();
 			}
 			const siblings = byParent.get(parent) ?? [];
+			if (instancePositions !== undefined) {
+				const position = instancePositions[iteration];
+				const previous = siblings.at(-1);
+				if (
+					!Number.isSafeInteger(position) ||
+					position < 0 ||
+					(previous !== undefined && position <= instancePositions[previous])
+				)
+					throw invalid();
+			}
 			siblings.push(iteration);
 			byParent.set(parent, siblings);
 		}
@@ -2283,7 +2299,10 @@ function caseOperationAnswerScopes(
 		for (const [parent, siblings] of rows.get(repeat) ?? []) {
 			for (const [offset, iteration] of siblings.entries()) {
 				const row = new Map(enclosing?.[parent]);
-				row.set(repeat, offset);
+				row.set(
+					repeat,
+					supplied.get(repeat)?.instancePositions?.[iteration] ?? offset,
+				);
 				offsets[iteration] = row;
 			}
 		}
@@ -3343,9 +3362,18 @@ export function buildCaseOperationProgramFromDoc(args: {
 			"repeat" in scope ? scope.repeat : undefined,
 			ownConditions,
 		);
-		return scope.iterations.some((iteration) =>
-			[...referenced].some((fieldUuid) => !iteration.formFields.has(fieldUuid)),
+		const errors = scope.iterations.map((iteration) =>
+			[...referenced].filter((fieldUuid) => !iteration.formFields.has(fieldUuid)),
 		);
+		if (errors.some((fields) => fields.length > 0)) {
+			console.error("SIGNED_SCOPE_DIAGNOSTIC", JSON.stringify({
+				repeat: "repeat" in scope ? scope.repeat : "(root)",
+				missing: errors.map((fields) => fields.map((id) => [id, doc.fields[id]?.id])),
+				available: scope.iterations.map((iteration) => [...iteration.formFields.keys()].map((id) => [id, doc.fields[id]?.id])),
+				operations: envelopeOperations.map(({ operation }) => operation),
+			}));
+		}
+		return errors.some((fields) => fields.length > 0);
 	});
 	if (missingFieldScopes.length > 0) {
 		throw new CaptureSubmissionRejectedError(

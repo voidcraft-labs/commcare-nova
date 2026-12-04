@@ -355,6 +355,7 @@ const typeFormulaCases: {
 	selected?: true;
 	rounds?: number;
 	repeatNote?: string;
+	firstRowIrrelevant?: true;
 	repeatNoteProperty?: "source_note" | "visit_note";
 }[] = [
 	{
@@ -625,6 +626,18 @@ const typeFormulaCases: {
 		rounds: 2,
 		repeatNote: "Round 2 completed",
 	},
+	{
+		fixture: "selected-repeat-absolute-position-retype",
+		answer: "  Reviewed visit  ",
+		storedType: "case",
+		savedName: "  Reviewed visit  ",
+		selected: true,
+		explicitId: "selected-before-type-change",
+		existingType: "case",
+		rounds: 2,
+		firstRowIrrelevant: true,
+		repeatNote: "Round 2 completed",
+	},
 	...[
 		"selected-repeat-absolute-position-retype",
 		"selected-repeat-enclosing-position-retype",
@@ -694,6 +707,7 @@ it.each(typeFormulaCases)(
 		selected,
 		rounds,
 		repeatNote,
+		firstRowIrrelevant,
 		repeatNoteProperty = "source_note",
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
@@ -869,9 +883,24 @@ it.each(typeFormulaCases)(
 			);
 			if (!ready)
 				throw new Error("Preview did not prepare the form submission.");
+			const answers = ready.mutation.operationAnswers;
+			// The engine's relevant repeat projection omits the hidden first row
+			// while keeping positions in the original form instance.
+			const operationAnswers =
+				firstRowIrrelevant && answers
+					? {
+							...answers,
+							repeats: answers.repeats.map((scope) => ({
+								...scope,
+								iterations: scope.iterations.slice(1),
+								instancePositions: [1],
+							})),
+						}
+					: answers;
 			const result = await submitFormAction(
 				{
 					...ready.mutation,
+					operationAnswers,
 					formOpening: { run: request.run, module, evidence },
 				},
 				app,
