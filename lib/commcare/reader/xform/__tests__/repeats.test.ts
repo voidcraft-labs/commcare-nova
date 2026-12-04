@@ -760,16 +760,19 @@ describe("a group holding a repeat beside another control", () => {
 		);
 	});
 
-	it("leaves a group whose one control is the repeat its wrapper, whatever its label", async () => {
-		const reading = await readForm(source(""));
-		const fields = readFields(reading.xform ?? ({} as never));
-		expect(fields.map((field) => [field.id, field.kind])).toEqual([
-			["member", "repeat"],
-			["name", "text"],
-			["notes", "hidden"],
-		]);
-		expect(formFindings(reading).map((finding) => finding.code)).not.toContain(
-			BARE,
-		);
-	});
+	it.each(["", ' ref="/data/member"'])(
+		"keeps a collapsed repeat when its wrapper has attributes %s",
+		async (groupRef) => {
+			const reading = await readForm(source("", groupRef));
+			const fields = readFields(reading.xform ?? ({} as never));
+			expect(fields.map((field) => [field.id, field.kind])).toEqual([
+				["member", "repeat"],
+				["name", "text"],
+				["notes", "hidden"],
+			]);
+			expect(
+				formFindings(reading).map((finding) => finding.code),
+			).not.toContain(BARE);
+		},
+	);
 });
