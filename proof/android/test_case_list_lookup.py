@@ -644,6 +644,7 @@ def test_hq_legacy_project_can_republish_a_literal_lookup_argument(hq, editor_dr
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import registry, retain
+    from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
 
     database = casedata.CaseDatabase(
