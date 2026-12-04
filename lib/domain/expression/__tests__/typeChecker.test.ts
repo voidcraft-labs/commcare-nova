@@ -2190,6 +2190,37 @@ describe("conditionVerdict — matches-pattern admission", () => {
 });
 
 describe("conditionVerdict — is-blank operand-shape rules", () => {
+	it("checks for a missing node only on a node reference", () => {
+		expect(
+			conditionVerdict(
+				{
+					...isBlank(prop("patient", "case_name")),
+					spelling: "present-and-not-empty",
+				},
+				ctx,
+			).ok,
+		).toBe(true);
+		const calculated = concat(
+			term(literal("Value ")),
+			term(prop("patient", "case_name")),
+		);
+		expect(conditionVerdict(isBlank(calculated), ctx).ok).toBe(true);
+		expect(
+			conditionVerdict(
+				{
+					...isBlank(calculated),
+					spelling: "present-and-not-empty",
+				},
+				ctx,
+			),
+		).toMatchObject({
+			ok: false,
+			errors: [
+				expect.objectContaining({ code: "expected-value", path: ["left"] }),
+			],
+		});
+	});
+
 	it("accepts is-blank on a property reference", () => {
 		// Mirrors `is-null`'s acceptance — same operand-shape rule,
 		// different wire-emission semantic. The type checker does not

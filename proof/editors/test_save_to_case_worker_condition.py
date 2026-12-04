@@ -666,3 +666,66 @@ def test_native_close_condition_on_an_existing_worker_record(hq, core_runner, ed
                 after = operations.process_case_blocks(state, payload, cases=[known.touched[WORKER_CASE].case])
                 assert after.refusal is None, after.refusal
                 assert after.touched[WORKER_CASE].case.closed is closes
+
+
+
+def test_worker_profile_sync_reclaims_an_owner_written_by_a_form(hq, core_runner, editor_driver, tmp_path):
+    from corehq.apps.callcenter.sync_usercase import _get_sync_usercase_helper
+    from corehq.apps.users.models import CommCareUser
+
+    destination = "other-worker"
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, record):
+        with state.operation("managed-worker", b"managed-worker"):
+            worker = CommCareUser.wrap(operations.seed_mobile_worker(state, "managed-worker", WORKER))
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _form_source(form.xmlns).replace(
+            f'relevant="{CONDITION}"',
+            """relevant="/data/decision != 'keep'" """,
+        ).replace(
+            "<visits/>", "<visits/><owner_id/>",
+        ).replace(
+            "<itext>", f"""<bind nodeset="{PATH}/update/owner_id" calculate="'{destination}'"
+            relevant="/data/decision = 'transfer'"/><itext>""",
+        )
+        _patched(state, app_id, form.unique_id, source, "try to transfer the worker's record")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved, saved
+        assert all(report["level"] == "parse-warning" and "JRM namespace" in report["message"]
+                   for report in saved.form_errors), saved.form_errors
+        [bind] = etree.fromstring(saved.stored_source.encode()).xpath(
+            "//*[local-name()='bind'][@nodeset=$path]", path=f"{PATH}/update/owner_id",
+        )
+        assert bind.get("relevant") == "/data/decision = 'transfer'"
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+
+        for decision in ("save", "transfer"):
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            restore.append(etree.fromstring(_initial().encode()))
+            known = operations.process_case_blocks(state, _submission(_initial()))
+            assert known.refusal is None
+            table = load_answer_table()
+            table["novaKinds"]["worker-owner-decision"] = [decision]
+            with admitted(core_runner, arrange(built.files, tmp_path / decision)) as admission:
+                assert admission["admitted"], admission["problems"]
+                trace = core_runner.session(
+                    admission["app"], restore=etree.tostring(restore), answer_table=table,
+                    question_kinds={"/data/decision": "worker-owner-decision"},
+                )
+            run, = (run for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted")
+            step = form_step(run)
+            device, = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{WORKER_CASE}']")
+            submission, _ = unmarked_submission(run)
+            applied = operations.process_case_blocks(state, submission, cases=[known.touched[WORKER_CASE].case])
+            assert applied.refusal is None
+            submitted = applied.touched[WORKER_CASE].case
+            assert device.findtext("visits") == submitted.case_json["visits"] == "updated"
+
+            expected = destination if decision == "transfer" else WORKER
+            assert device.get("owner_id") == submitted.owner_id == expected
+            sync = _get_sync_usercase_helper(worker, state.domain, "commcare-user", worker.get_id, submitted)
+            owners = [etree.fromstring(block.as_text().encode()).findtext(f"{{{CASE}}}update/{{{CASE}}}owner_id")
+                      for block in sync.case_blocks]
+            assert [owner for owner in owners if owner is not None] == ([WORKER] if decision == "transfer" else [])

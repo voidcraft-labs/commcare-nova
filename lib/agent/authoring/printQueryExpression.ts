@@ -552,7 +552,7 @@ export function queryPrinter(context: QueryPrintContext) {
 				);
 			case "is-blank":
 				return value.spelling === "string-equals-empty"
-					? `${call("string", expression(value.left))} = ''`
+					? call("string-is-blank", expression(value.left))
 					: call(
 							value.spelling === "present-and-not-empty"
 								? "node-is-blank"

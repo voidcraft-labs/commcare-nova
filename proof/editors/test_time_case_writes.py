@@ -279,3 +279,89 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
         write_evidence(f"mixed-clock-case-writes-{request.node.callspec.id}-effects", {
             "values": before, "sameApplication": True, "reviewedLabel": later_label,
         })
+
+
+def test_one_hidden_writer_keeps_each_of_its_native_case_value_shapes(hq, core_runner, editor_driver, tmp_path):
+    """A single changing calculation can have several native result types."""
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.hq.seams import build_seams
+    from proof.matrix.bases.hq_case_management import _source
+
+    config = Configuration()
+    base = registry.base("hq-case-management")
+    cases = [
+        ("number", "-0.125"),
+        ("day", "2025-04-06"),
+        ("text", "007"),
+    ]
+    with hq_check(config) as (unit, record):
+        author = Authoring(unit, {}, "hidden-arrival-writer", operation=unit.operation, driver=editor_driver)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Arrival records")
+        _pages.new_case_module(author, app_id, name="People", case_type="person")
+        ops.upload_form_source(author, app_id, 0, 0, _source(("name", "Name", "string")), "name")
+        registration = ops.builder_save(author, app_id, 0, 0)
+        assert registration.loaded and registration.saved and not registration.form_errors, registration
+        _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/name")
+        ops.upload_form_source(author, app_id, 0, 1, _source(("value_kind", "Arrival method", "string")), "arrival-value-kind")
+
+        def hidden(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance'][1]/*")
+            namespace = etree.QName(data).namespace
+            xf = etree.QName(model).namespace
+            etree.SubElement(data, f"{{{namespace}}}arrival")
+            etree.SubElement(model, f"{{{xf}}}bind", {
+                "nodeset": "/data/arrival",
+                "calculate": "if(/data/value_kind = 'number', -0.125, if(/data/value_kind = 'day', date('2025-04-06'), '007'))",
+            })
+
+        ops.set_form_source(author, app_id, 0, 1, hidden, what="one mixed hidden writer")
+        visit = ops.builder_save(author, app_id, 0, 1)
+        assert visit.loaded and visit.saved and not visit.form_errors, visit
+        _pages.save_case_actions(author, app_id, 0, 1, updates={PROPERTY: "/data/arrival"})
+        form = operations.held_app(unit, app_id).get_module(0).get_form(1)
+
+        def observe(stage):
+            with build_seams():
+                app = operations.held_app(unit, app_id)
+                assert not (errors := app.validate_app()), [
+                    (entry.get("type"), str(entry.get("message"))) for entry in errors
+                ]
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            outcomes = {}
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installation:
+                assert installation["admitted"], installation["problems"]
+                for answer, expected in cases:
+                    table = load_answer_table()
+                    table["novaKinds"]["arrival-source"] = [answer]
+                    trace = core_runner.session(
+                        installation["app"],
+                        restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]),
+                        answer_table=table,
+                        question_kinds={"/data/value_kind": "arrival-source"},
+                    )
+                    [walk] = [
+                        run for run in trace["runs"]
+                        if (step := form_step(run)) and step.get("xmlns") == form.xmlns
+                    ]
+                    assert walk["end"] == "submitted", walk
+                    instance, _ = unmarked_submission(walk)
+                    root = etree.fromstring(instance)
+                    assert root.findtext(f".//{CASE}case[@case_id='{PERSON}']/{CASE}update/{CASE}{PROPERTY}") == expected
+                    seed = operations.process_case_blocks(unit, _submission(_case(PERSON, _create("person", "Person"))))
+                    assert seed.refusal is None, seed.refusal
+                    saved = operations.process_case_blocks(unit, instance, cases=[seed.touched[PERSON].case])
+                    assert saved.refusal is None, saved.refusal
+                    assert saved.touched[PERSON].case.case_json[PROPERTY] == expected
+                    outcomes[answer] = expected
+            write_evidence(f"one-hidden-arrival-writer-{stage}", outcomes)
+
+        observe("hq-source")
+        review = republish_linked_form(
+            author, base, app_id, 0, 1, "/data/value_kind", "one-mixed-hidden-writer",
+            capture_source=lambda source: write_evidence("one-hidden-arrival-writer-source", source),
+        )
+        observe("published")
+        review()

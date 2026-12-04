@@ -18,8 +18,12 @@
  * an export path.
  */
 import { isTag } from "domhandler";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { expandDoc } from "../../../expander";
 import { caseSaveReferences } from "../../../xform/caseSaveReferences";
 import { parseXml } from "../../../xmlParse";
 import {
@@ -166,70 +170,103 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 		]);
 	});
 
-	it("keeps a selected-case owner guard beside an ordinary property update", async () => {
-		const { outcome } = await blocksAndFindings(
-			"targeted-migration-case-writes",
-			(body) => {
-				const attachments = body._attachments as Record<string, string>;
-				const scope =
-					"/data/nova_selected_cases/item/nova_operations/nova_condition_update_selected_cases/nova_update_selected_cases/case";
-				for (const [key, xml] of Object.entries(attachments)) {
-					const bounded = xml.replace(
-						"/data/rounds/departed = &apos;yes&apos;",
-						"count(/data/rounds/departed[. = &apos;yes&apos;]) &gt; 0",
-					);
-					if (!bounded.includes(scope)) {
-						attachments[key] = bounded;
-						continue;
-					}
-					const row =
-						'<bind nodeset="' +
-						scope +
-						'/update/owner_id" calculate="&apos;another-owner&apos;" relevant="string(&apos;another-owner&apos;) != &apos;&apos; and current()/../../../../../../@id = &apos;chosen-1&apos;"/>';
-					attachments[key] = bounded
-						.replace("<village/>", "<village/><owner_id/>")
-						.replace(
-							`<bind type="xsd:dateTime" nodeset="${scope}/@date_modified"`,
-							row +
-								`<bind type="xsd:dateTime" nodeset="${scope}/@date_modified"`,
+	it.each(["current()/", ""] as const)(
+		"keeps a selected-case owner guard beside an ordinary property update (root %j)",
+		async (referenceRoot) => {
+			const { outcome } = await blocksAndFindings(
+				"targeted-migration-case-writes",
+				(body) => {
+					const attachments = body._attachments as Record<string, string>;
+					const scope =
+						"/data/nova_selected_cases/item/nova_operations/nova_condition_update_selected_cases/nova_update_selected_cases/case";
+					for (const [key, xml] of Object.entries(attachments)) {
+						const bounded = xml.replace(
+							"/data/rounds/departed = &apos;yes&apos;",
+							"count(/data/rounds/departed[. = &apos;yes&apos;]) &gt; 0",
 						);
-					expect(attachments[key]).toContain("<village/><owner_id/>");
-					expect(attachments[key]).toContain(row);
-					const app = body as {
-						modules: {
-							forms: {
-								unique_id: string;
-								case_references_data: { save: unknown };
+						if (!bounded.includes(scope)) {
+							attachments[key] = bounded;
+							continue;
+						}
+						const row = `<bind nodeset="${scope}/update/owner_id" calculate="&apos;another-owner&apos;" relevant="string(&apos;another-owner&apos;) != &apos;&apos; and ${referenceRoot}../../../../../../@id = &apos;chosen-1&apos;"/>`;
+						attachments[key] = bounded
+							.replace("<village/>", "<village/><owner_id/>")
+							.replace(
+								`<bind type="xsd:dateTime" nodeset="${scope}/@date_modified"`,
+								row +
+									`<bind type="xsd:dateTime" nodeset="${scope}/@date_modified"`,
+							);
+						expect(attachments[key]).toContain("<village/><owner_id/>");
+						expect(attachments[key]).toContain(row);
+						const app = body as {
+							modules: {
+								forms: {
+									unique_id: string;
+									case_references_data: { save: unknown };
+								}[];
 							}[];
-						}[];
-					};
-					const form = app.modules[2].forms[0];
-					expect(`${form.unique_id}.xml`).toBe(key);
-					const root = parseXml(attachments[key]).children.find(isTag);
-					if (!root) throw new Error("Expected a parsed form.");
-					form.case_references_data.save = caseSaveReferences(root);
-				}
-			},
-		);
-		expect(outcome.defects).toEqual([]);
-		if (outcome.kind !== "read")
-			throw new Error(JSON.stringify(outcome.findings));
-		const form = Object.values(outcome.draft.doc.forms).find(
-			({ name }) => name === "Batch update",
-		);
-		expect(form?.caseOperations).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({
-					action: "update",
-					owner: expect.any(Object),
-					ownerCondition: expect.any(Object),
-					condition: expect.any(Object),
-					target: { kind: "session" },
-					writes: [expect.objectContaining({ property: "village" })],
-				}),
-			]),
-		);
-	});
+						};
+						const form = app.modules[2].forms[0];
+						expect(`${form.unique_id}.xml`).toBe(key);
+						const root = parseXml(attachments[key]).children.find(isTag);
+						if (!root) throw new Error("Expected a parsed form.");
+						form.case_references_data.save = caseSaveReferences(root);
+					}
+				},
+			);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const form = Object.values(outcome.draft.doc.forms).find(
+				({ name }) => name === "Batch update",
+			);
+			expect(form?.caseOperations).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						action: "update",
+						owner: expect.any(Object),
+						ownerCondition: expect.any(Object),
+						condition: expect.any(Object),
+						target: { kind: "session" },
+						writes: [expect.objectContaining({ property: "village" })],
+					}),
+				]),
+			);
+			if (form === undefined)
+				throw new Error("The imported batch form was lost.");
+			const doc = produce(outcome.draft.doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			});
+			const update = form.caseOperations?.find(
+				(operation) =>
+					operation.action === "update" && operation.owner !== undefined,
+			);
+			if (update === undefined) throw new Error("The imported owner was lost.");
+			const edited = mutationCommitVerdict(
+				doc,
+				[
+					{
+						kind: "updateForm",
+						uuid: form.uuid,
+						patch: {},
+						caseOperationPatch: {
+							operation: "update",
+							targetAction: "update",
+							uuid: update.uuid,
+							patch: { owner: null, ownerCondition: null },
+						},
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+			const emitted = expandDoc(edited.nextDoc);
+			const xml =
+				emitted._attachments[`${emitted.modules[2].forms[0].unique_id}.xml`];
+			expect(xml).toContain("/update/village");
+			expect(xml).not.toContain("<owner_id");
+		},
+	);
 
 	it("keeps the retained Discharge form's conditional close beside its own change", async () => {
 		const { outcome } = await blocksAndFindings(

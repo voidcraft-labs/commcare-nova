@@ -1199,6 +1199,13 @@ live row runs in submission order. A Basic Case Management worker update can
 follow those authored updates. A present blank value in that last update
 overwrites an earlier value in Core, HQ case processing, and signed Preview.
 
+The worker profile in HQ owns the identity and owner of its worker record.
+Pinned Vellum, Core and HQ accept a conditional update to that owner.
+On profile sync, HQ generates a case change that restores ownership to the
+worker.
+`proof/editors/test_save_to_case_worker_condition.py` covers both the transfer
+and the ordinary update beside it.
+
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation
 this depends on the branch that ran, including when the form saves the calculation
@@ -3956,9 +3963,9 @@ file, and each selected case stores the file's published address, which Preview
 does not create. The operations that run per selected case (the own arm, a
 session-targeted update or close, a create linked to the loaded case) run once
 for each selected case, in array order, while form-level operations run once.
-A case change can use `selected-case-row-id()` in its conditions to decide
-which rows receive a name, owner or other write. The XForm reads the ID at the
-bind’s position in the generated iteration. Signed Preview reads the same ID
+A case change can use `selected-case-row-id()` in a write value or in its
+conditions. The XForm reads the same ID from each bind's position, including
+the group that checks for work and the individual property that stores it. Signed Preview reads the same ID
 from the authorized selection for that iteration. An imported Save to Case
 block keeps its owner row order, value and guard, including a missing text
 guard where HQ and Core handle the source value directly.
@@ -4235,7 +4242,7 @@ choice-source nodesets are outside this source contract.
 
 An image-map row owns its saved language map, including absent entries, explicit blanks, and former language codes. Package selection and displayed strings use different rules. HQ first prunes media against the full app's ordinary carriers, then selects the named profile's languages from that eligible set. For an image-map carrier, `ModuleMediaMixin.all_media` reads the requested code followed by the app's language order. A present blank can stop a file from qualifying for the media package. A missing named locale string can still fall back to the first nonblank value in the installed language order.
 
-HQ's generated image keys attach to a row in a physical list, case detail, or standalone Search screen. The reader joins each source key to the column and row identities. The publisher derives the key from the current output of that view. A saved image override changes the locale string, while the ordinary carriers still decide which bytes install. The local archive and signed Preview use the same modeled package rule. The suite oracle still rejects a missing file introduced by Nova. An imported unavailable address is held only at its exact image locale and value, so it cannot excuse a missing dependency in another slot.
+HQ's generated image keys attach to a row in a physical list, case detail, or standalone Search screen. The reader joins each source key to the column and row identities. The publisher derives the key from the current output of that view. A saved image override changes the locale string, while the ordinary carriers still decide which bytes install. The uploaded target logo is also a carrier in the full app and every named installation. An image from Nova’s bundled catalog keeps its identity if HQ reuses the published file on another menu, in a case view, on a lookup button, or in a form. Where the same image uses several addresses, it is the address that must install. Nova joins matching Results and Details rows only where their addresses are carried by the same installations. It can retain the address named by a generated override even when its only ordinary carrier uses a former language code. The local archive and signed Preview use the same modeled package rule. The suite oracle still rejects a missing file introduced by Nova. An imported unavailable address is held only at its exact image locale and value, so it cannot excuse a missing dependency in another slot.
 
 ## Inline choice initialization
 

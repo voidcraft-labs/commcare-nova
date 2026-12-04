@@ -2,7 +2,12 @@ import type { BlueprintDoc } from "./blueprint";
 import type { IconRef } from "./builtinIcons";
 import type { Field } from "./fields";
 import type { EffectiveAppLocalization, LanguageTag } from "./localization";
-import { MEDIA_ROLES, type Media, mediaInLanguage } from "./multimedia";
+import {
+	MEDIA_ROLES,
+	type Media,
+	type MediaRole,
+	mediaInLanguage,
+} from "./multimedia";
 import {
 	type NavigationMedia,
 	navigationAudioAddress,
@@ -37,7 +42,7 @@ function rebaseBundle(
 	if (!canonical) return;
 	const previous = media.mediaByLanguage;
 	const next: NonNullable<Media["mediaByLanguage"]> = recordFromEntries([]);
-	for (const role of MEDIA_ROLES) {
+	const copyRole = <Role extends MediaRole>(role: Role) => {
 		if (canonical[role]) media[role] = canonical[role];
 		for (const [tag, shown] of effective) {
 			const prior = ownRecordValue(previous, tag)?.[role];
@@ -53,7 +58,8 @@ function rebaseBundle(
 				next[tag][role] = inherited ? null : shown?.[role];
 			}
 		}
-	}
+	};
+	MEDIA_ROLES.forEach(copyRole);
 	if (Object.keys(next).length) media.mediaByLanguage = next;
 	else delete media.mediaByLanguage;
 	if (media.mediaByLanguage && actualNewDefault !== newDefault)

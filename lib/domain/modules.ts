@@ -34,11 +34,7 @@
 
 import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
-import {
-	formIconRefSchema,
-	iconRefSchema,
-	moduleIconRefSchema,
-} from "./builtinIcons";
+import { iconRefSchema } from "./builtinIcons";
 import { caseFormContextSchema } from "./caseFormContext";
 import {
 	caseImageFileSlotSchema,
@@ -4284,7 +4280,7 @@ export const caseListDeviceLookupSchema = z
 	.strictObject({
 		action: deviceLookupName,
 		label: deviceLookupName,
-		icon: mediaAssetIdSchema.optional(),
+		icon: iconRefSchema.optional(),
 		// A present, empty heading still draws the result column on Android.
 		resultHeading: z.string().trim().optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
@@ -5498,11 +5494,10 @@ export const caseListMenuItemSchema = z.strictObject({
 	/** The entry's label. Absent is the module's name, with its translations. */
 	label: z.string().min(1).optional(),
 	/** The entry's image in the menu. */
-	icon: moduleIconRefSchema.optional(),
+	icon: iconRefSchema.optional(),
 	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(moduleIconRefSchema).optional(),
-	mediaByFormerCode:
-		formerNavigationMediaSchema(moduleIconRefSchema).optional(),
+	mediaByLanguage: navigationMediaSchema(iconRefSchema).optional(),
+	mediaByFormerCode: formerNavigationMediaSchema(iconRefSchema).optional(),
 	/** The entry's spoken label, played in audio-prompt mode. */
 	audioLabel: mediaAssetIdSchema.optional(),
 });
@@ -5552,10 +5547,10 @@ const alwaysOfferedRegistrationSchema = z.strictObject({
 	/** The Register action's label. Absent is the form's name. */
 	label: z.string().min(1).optional(),
 	/** The action's image. Web Apps shows the label alone. */
-	icon: formIconRefSchema.optional(),
+	icon: iconRefSchema.optional(),
 	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(formIconRefSchema).optional(),
-	mediaByFormerCode: formerNavigationMediaSchema(formIconRefSchema).optional(),
+	mediaByLanguage: navigationMediaSchema(iconRefSchema).optional(),
+	mediaByFormerCode: formerNavigationMediaSchema(iconRefSchema).optional(),
 	/** The action's spoken label, played in audio-prompt mode. */
 	audioLabel: mediaAssetIdSchema.optional(),
 	/** Back to the list, or on to this menu with the new case chosen. Applies
@@ -5684,11 +5679,10 @@ export const moduleSchema = z.strictObject({
 		})
 		.optional(),
 	/** Image shown on the module's home-screen tile. */
-	icon: moduleIconRefSchema.optional(),
+	icon: iconRefSchema.optional(),
 	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(moduleIconRefSchema).optional(),
-	mediaByFormerCode:
-		formerNavigationMediaSchema(moduleIconRefSchema).optional(),
+	mediaByLanguage: navigationMediaSchema(iconRefSchema).optional(),
+	mediaByFormerCode: formerNavigationMediaSchema(iconRefSchema).optional(),
 	/**
 	 * Audio version of the module's home-screen label, played by
 	 * audio-prompt mode — an accessibility affordance for

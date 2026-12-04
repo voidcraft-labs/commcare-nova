@@ -509,10 +509,6 @@ export function readMediaMap(
 		readonly mediaKind: MediaKind;
 		/** Keep distinct saved paths, including ones under former language codes. */
 		readonly storedImagePaths?: ReadonlySet<string>;
-		readonly imageMappingPackage?: (path: string) => {
-			readonly full: boolean;
-			readonly languages: readonly string[];
-		};
 	},
 ):
 	| { readonly kind: "asset"; readonly assetId: string }
@@ -547,7 +543,6 @@ export function readMediaMap(
 	const reference = (path: string) => ({
 		path,
 		shownLanguages: languagesByPath.get(path),
-		imageMappingPackage: at.imageMappingPackage?.(path),
 		mediaKind: at.mediaKind,
 		place: at.place,
 		...(pointer !== undefined && { pointer }),

@@ -62,7 +62,8 @@ const optionMediaAttachmentSchema = fieldAddressSchema
 		media: mediaBundleInput(
 			"The image/audio/video to attach to this option. Supply any subset " +
 				"of `image`, `audio`, `video` as asset ids (discover them with " +
-				"list_media_assets). Pass an empty object `{}` to clear the option's " +
+				"list_media_assets). You can also keep the existing value returned for `image`. " +
+				"Pass an empty object `{}` to clear the option's " +
 				"media; in another language it goes back to the shared files.",
 		),
 	})

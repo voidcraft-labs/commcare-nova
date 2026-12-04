@@ -923,21 +923,6 @@ function compiler(bindings: QueryBindings) {
 				};
 			const kind = comparisons[node.operator];
 			if (kind) {
-				if (
-					(kind === "eq" || kind === "neq") &&
-					node.left.kind === "call" &&
-					node.left.name === "string" &&
-					node.right.kind === "literal" &&
-					node.right.value === ""
-				) {
-					arity("string", node.left.args);
-					const blank = {
-						kind: "is-blank",
-						left: value(node.left.args[0]),
-						spelling: "string-equals-empty",
-					};
-					return kind === "eq" ? blank : { kind: "not", clause: blank };
-				}
 				const left = value(node.left);
 				const right = value(node.right);
 				return {
@@ -986,12 +971,17 @@ function compiler(bindings: QueryBindings) {
 				values: args.slice(1).map((node) => choiceFor(literal(node), left)),
 			};
 		}
-		if (name === "is-blank" || name === "node-is-blank") {
+		if (
+			name === "is-blank" ||
+			name === "node-is-blank" ||
+			name === "string-is-blank"
+		) {
 			arity(name, args);
 			return {
 				kind: "is-blank",
 				left: value(args[0]),
 				...(name === "node-is-blank" && { spelling: "present-and-not-empty" }),
+				...(name === "string-is-blank" && { spelling: "string-equals-empty" }),
 			};
 		}
 		if (name === "matches-pattern") {

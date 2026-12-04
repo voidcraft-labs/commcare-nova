@@ -591,11 +591,6 @@ export interface MediaRecipients {
 	readonly inheritedItextRecipients?: readonly ItextRecipient[];
 	/** For a JSON-backed localized slot, the HQ languages which show this path. */
 	readonly shownLanguages?: readonly string[];
-	/** The native media suite reads enum images before app-string fallback. */
-	readonly imageMappingPackage?: {
-		readonly full: boolean;
-		readonly languages: readonly string[];
-	};
 }
 
 export interface ReadMediaReference extends MediaRecipients {

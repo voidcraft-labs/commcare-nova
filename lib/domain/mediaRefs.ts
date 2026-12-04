@@ -687,7 +687,7 @@ export function remapAssetRefs(
 			remapNavigation(mod);
 			remapNavigation(mod.caseListMenuItem);
 			const lookup = mod.caseListConfig?.deviceLookup;
-			if (lookup?.icon !== undefined) lookup.icon = remapUploaded(lookup.icon);
+			if (lookup?.icon !== undefined) lookup.icon = remapIcon(lookup.icon);
 			if (mod.caseListRegistrationForm?.kind === "always")
 				remapNavigation(mod.caseListRegistrationForm);
 			for (const column of mod.caseListConfig?.columns ?? []) {
@@ -747,7 +747,7 @@ function remapMediaBundle(
 	]) {
 		for (const role of MEDIA_BUNDLE_KEYS) {
 			const assetId = values[role];
-			if (assetId) values[role] = remap(assetId);
+			if (assetId && !isBuiltinIconRef(assetId)) values[role] = remap(assetId);
 		}
 	}
 }

@@ -54,18 +54,17 @@ import {
 	fieldKinds,
 	fieldPatchSchemaByKind,
 	fieldSchema,
-	formIconRefSchema,
 	formLinkObjectSchema,
 	formLinkSchema,
 	formOtherwiseSchema,
 	formSchema,
+	iconRefSchema,
 	languageTagSchema,
 	languageWireCodeSchema,
 	localizedValueSchema,
 	locationPropertySchema,
 	mediaAssetIdSchema,
 	mediaSchema,
-	moduleIconRefSchema,
 	moduleSchema,
 	ordinaryCaseSearchConfigSchema,
 	organizationLevelSchema,
@@ -2011,11 +2010,11 @@ function createMutationSchema({
 			useDefaultFile: navigationDefaultFileEditSchema.optional(),
 			language: languageTagSchema.optional(),
 			caseListItem: z.literal(true).optional(),
-			languageEntry: navigationLanguageEntrySchema(moduleIconRefSchema)
+			languageEntry: navigationLanguageEntrySchema(iconRefSchema)
 				.nullable()
 				.optional(),
 			uuid: uuidSchema,
-			icon: moduleIconRefSchema.nullable().optional(),
+			icon: iconRefSchema.nullable().optional(),
 			audioLabel: mediaAssetIdSchema.nullable().optional(),
 		}),
 		z.object({
@@ -2023,11 +2022,11 @@ function createMutationSchema({
 			useDefaultFile: navigationDefaultFileEditSchema.optional(),
 			language: languageTagSchema.optional(),
 			registrationOf: uuidSchema.optional(),
-			languageEntry: navigationLanguageEntrySchema(formIconRefSchema)
+			languageEntry: navigationLanguageEntrySchema(iconRefSchema)
 				.nullable()
 				.optional(),
 			uuid: uuidSchema,
-			icon: formIconRefSchema.nullable().optional(),
+			icon: iconRefSchema.nullable().optional(),
 			audioLabel: mediaAssetIdSchema.nullable().optional(),
 		}),
 		// ─── Held placements ─────────────────────────────────────────────

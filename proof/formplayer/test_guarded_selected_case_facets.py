@@ -26,7 +26,7 @@ BLOCK = "/data/nova_selected_cases/item/nova_operations/nova_condition_update_se
 VALUE = "/data/batch_village"
 
 
-def _shared_update_source(selected_id, destination, facets):
+def _shared_update_source(selected_id, destination, facets, relative):
     captured = Path(__file__).resolve().parents[1] / "hq-reads/targeted-migration-case-writes/app-source.json"
     body = json.loads(captured.read_text())["body"]
     if isinstance(body, str):
@@ -39,9 +39,17 @@ def _shared_update_source(selected_id, destination, facets):
     holder.set(f"{{{VELLUM}}}case_type", "sample")
     update = holder.find(f"{CASE}/{CASE_NS}update")
     [model] = root.xpath("//*[local-name()='model']")
+    if not facets:
+        [group] = model.xpath("./*[local-name()='bind' and @nodeset=$path]", path=BLOCK.rsplit("/", 1)[0])
+        [village] = model.xpath("./*[local-name()='bind' and @nodeset=$path]", path=f"{BLOCK}/case/update/village")
+        value = "current()/../../../../../../@id"
+        group.set("relevant", "string(current()/../../@id) != ''")
+        village.set("calculate", value)
+        village.set("relevant", f"string({value}) != ''")
     for property_id, calculation in facets:
         etree.SubElement(update, f"{CASE_NS}{property_id}")
-        guard = f"current()/../../../../../../@id = '{selected_id}'"
+        prefix = "" if relative else "current()/"
+        guard = f"{prefix}../../../../../../@id = '{selected_id}'"
         bind = etree.Element(f"{{{MODEL}}}bind", {
             "nodeset": f"{BLOCK}/case/update/{property_id}",
             "calculate": calculation.format(destination=destination),
@@ -82,13 +90,19 @@ def _build_app(unit, driver, source):
     return author, app_id, etree.fromstring(outcome.stored_source.encode())
 
 
-@pytest.mark.parametrize("facets", [
-    (("owner_id", "'{destination}'"),),
-    (("case_name", "'Updated sample'"),),
-    (("owner_id", "'{destination}'"), ("case_name", "'Updated sample'")),
-], ids=["owner", "name", "owner-and-name"])
+OWNER = ("owner_id", "'{destination}'")
+NAME = ("case_name", "'Updated sample'")
+
+
+@pytest.mark.parametrize(("facets", "relative"), [
+    ((OWNER,), False),
+    ((NAME,), False),
+    ((OWNER, NAME), False),
+    ((OWNER, NAME), True),
+    ((), False),
+], ids=["owner", "name", "owner-and-name", "relative-owner-and-name", "own-selected-id"])
 def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
-    hq, editor_driver, formplayer_runner, formplayer_documents, evidence, facets,
+    hq, editor_driver, formplayer_runner, formplayer_documents, evidence, facets, relative,
 ):
     from corehq.apps.users.models import CommCareUser
     from corehq.apps.users.util import format_username
@@ -105,7 +119,7 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
                 unit.domain, format_username("another-owner", unit.domain), "proof-only-owner",
                 created_by=None, created_via=None,
             )
-        source = _shared_update_source(chosen[0], owner._id, facets)
+        source = _shared_update_source(chosen[0], owner._id, facets, relative)
         author, app_id, saved = _build_app(unit, editor_driver, source)
         for property_id, _ in facets:
             [guard] = saved.xpath(
@@ -134,17 +148,20 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
                     updates = {block.get("case_id"): block.find(f"{CASE_NS}update")
                                for block in submitted.iter(CASE)}
                     assert set(updates) == set(selected), updates
-                    assert all(update.findtext(f"{CASE_NS}village") == "Recalled" for update in updates.values())
+                    for case_id, update in updates.items():
+                        assert update.findtext(f"{CASE_NS}village") == ("Recalled" if facets else case_id)
                     for property_id, _ in facets:
                         assert updates[chosen[0]].findtext(f"{CASE_NS}{property_id}") is not None
                         assert updates[chosen[1]].find(f"{CASE_NS}{property_id}") is None
                     results = {}
                     for case_id in offered:
                         after = CommCareCase.objects.get_case(case_id, served.domain)
-                        assert after.owner_id == (owner._id if case_id == chosen[0] and ("owner_id", "'{destination}'") in facets
+                        assert after.owner_id == (owner._id if case_id == chosen[0] and OWNER in facets
                                                   else before[case_id].owner_id)
-                        assert after.name == ("Updated sample" if case_id == chosen[0] and ("case_name", "'Updated sample'") in facets
+                        assert after.name == ("Updated sample" if case_id == chosen[0] and NAME in facets
                                              else before[case_id].name)
+                        if case_id in chosen:
+                            assert after.case_json["village"] == ("Recalled" if facets else case_id)
                         records = CaseTransaction.objects.get_transactions(case_id)
                         assert any(item.form_id == instance_id for item in records) == (case_id in chosen)
                         results[case_id] = {"owner": after.owner_id, "name": after.name, "case": after.case_json}

@@ -389,6 +389,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"acting-user": [0, 0],
 		"selected-case-row-id": [0, 0],
 		"node-is-blank": [1, 1],
+		"string-is-blank": [1, 1],
 		unowned: [0, 0],
 		children: [0, 2],
 		related: [0, 2],

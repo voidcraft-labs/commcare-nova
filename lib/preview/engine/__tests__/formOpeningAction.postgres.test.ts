@@ -6651,7 +6651,7 @@ it("runs HQ-authored row-local owner and name changes in signed Preview", async 
 		expect(result.kind, JSON.stringify(result)).toBe("followup");
 		const { rows } = await pool.query(
 			`SELECT case_id,case_name,owner_id,properties->>'village' AS village
-			FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+			FROM cases WHERE app_id=$1 AND project_id=$2 AND case_type='sample' ORDER BY case_id`,
 			[app, project],
 		);
 		expect(rows).toEqual([

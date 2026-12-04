@@ -61,6 +61,7 @@ import {
 	type FormSyntax,
 	formSyntaxKey,
 	literalInstanceId,
+	visitSyntax,
 } from "../../xpath/formSyntax";
 import { formUserProperty } from "../../xpath/referenceBindings";
 import { sameJson } from "../jsonCursor";
@@ -112,6 +113,7 @@ export interface OperationPlaceReads {
 	readonly operationIds: ReadonlyMap<string, Uuid>;
 	readonly fields: ReadonlyMap<string, Uuid>;
 	readonly selectedCaseRowId?: string;
+	readonly relativeSelectedCaseRowId?: string;
 }
 
 export interface FoldEnv {
@@ -1215,12 +1217,29 @@ const selectedCaseRowId: Fold = {
 			env.place?.selectedCaseRowId === undefined
 		)
 			return undefined;
-		return env.place.selectedCaseRowId === formSyntaxKey(core(node))
-			? api.remember(
-					{ kind: "term", term: { kind: "selected-case-row-id" } },
-					node,
+		const key = formSyntaxKey(core(node));
+		const inPredicate = () => {
+			if (env.root === undefined) return true;
+			let found = false;
+			visitSyntax(env.root, (part) => {
+				if (
+					part.kind === "filter" &&
+					part.where.from <= node.from &&
+					node.to <= part.where.to
 				)
-			: undefined;
+					found = true;
+			});
+			return found;
+		};
+		if (
+			key !== env.place.selectedCaseRowId &&
+			(key !== env.place.relativeSelectedCaseRowId || inPredicate())
+		)
+			return undefined;
+		return api.remember(
+			{ kind: "term", term: { kind: "selected-case-row-id" } },
+			node,
+		);
 	},
 };
 

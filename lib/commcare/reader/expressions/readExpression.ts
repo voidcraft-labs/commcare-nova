@@ -903,6 +903,19 @@ function operationPlaceReads(
 				bindings.selectedCaseRowId === undefined
 					? undefined
 					: keyOfCurrentBinding(bindings.selectedCaseRowId, keys),
+			relativeSelectedCaseRowId: (() => {
+				const id = bindings.selectedCaseRowId;
+				if (id?.k !== "path" || id.root.k !== "current") return undefined;
+				const wire = { ...id, root: { k: "context" } } as const;
+				const text = serializeWire(wire, {
+					target: "xform",
+					constraint: false,
+				}).text;
+				const parsed = readFormSyntax(text);
+				return parsed.ok && parsed.node
+					? formSyntaxKey(core(parsed.node))
+					: undefined;
+			})(),
 		};
 		placeReads.set(bindings, reads);
 	}
@@ -1802,8 +1815,20 @@ export function compareOptionsFor(
 	const sources = instanceSourcesOf(doc, pending, env);
 	const units = env.itextUnits.get(form);
 	const structure = formStructure(doc, form);
+	const selectedCaseRow =
+		pending.ref.entity === "form" &&
+		pending.ref.slot.startsWith("case_operation_")
+			? operationPlaceReads(doc, form, pending.ref, env)
+			: undefined;
 	return {
 		ruleSet,
+		...(selectedCaseRow?.selectedCaseRowId &&
+			selectedCaseRow.relativeSelectedCaseRowId && {
+				selectedRowPaths: {
+					current: selectedCaseRow.selectedCaseRowId,
+					relative: selectedCaseRow.relativeSelectedCaseRowId,
+				},
+			}),
 		...(pending.ref.slot === "case_operation_write_value" && {
 			preserveCond: true,
 		}),

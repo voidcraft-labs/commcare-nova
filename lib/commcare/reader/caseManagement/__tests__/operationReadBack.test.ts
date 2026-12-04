@@ -283,6 +283,39 @@ const OWN_ARMS: Record<string, () => BlueprintDoc> = {
 			},
 			{ several: true },
 		),
+	"a several-case form's, saving each selected ID": () =>
+		ownArm(
+			"followup",
+			{
+				writes: [
+					{ property: "note", value: term({ kind: "selected-case-row-id" }) },
+				],
+			},
+			{ several: true },
+		),
+	"a several-case form's, with generated conditional name and owner checks":
+		() =>
+			produce(
+				ownArm(
+					"followup",
+					{ writes: [{ property: "note", value: answer("note") }] },
+					{ several: true },
+				),
+				(draft) => {
+					const row = term({ kind: "selected-case-row-id" });
+					draft.forms[id("form")].caseOperations?.unshift({
+						uuid: id("move-row"),
+						id: "move_row",
+						action: "update",
+						target: { kind: "session" },
+						caseType: "patient",
+						rename: answer("name"),
+						renameCondition: eq(row, literal("rename-me")),
+						owner: answer("flag"),
+						ownerCondition: eq(row, literal("transfer-me")),
+					});
+				},
+			),
 	"a several-case form's, renaming": () =>
 		ownArm(
 			"followup",

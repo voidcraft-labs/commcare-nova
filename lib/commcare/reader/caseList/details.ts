@@ -37,6 +37,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { moduleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
+import { iconRefSchema } from "@/lib/domain/builtinIcons";
 import { caseListOrderPlan } from "@/lib/domain/caseListOrder";
 import {
 	caseMappingComparison,
@@ -58,7 +59,6 @@ import {
 	type DeviceLookupExtra,
 	savedFieldSortId,
 } from "@/lib/domain/modules";
-import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { recordFromEntries } from "@/lib/domain/records";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
@@ -110,6 +110,7 @@ import {
 	sameJson,
 } from "../jsonCursor";
 import { recordMediaPlacementCandidate } from "../mediaPlacementCandidates";
+import { sourceInstallationSignatureOf } from "../menus/navMedia";
 import { pendingPlaceholder } from "../pendingExpressions";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sourceFactories } from "../sourceFactories";
@@ -1083,7 +1084,11 @@ export interface JoinedDetails {
 
 /** Two proposals of one Nova column: kind, field or expression tree, header in every language,
  *  and the kind's own slots. */
-function sameProposal(a: ColumnProposal, b: ColumnProposal): boolean {
+function sameProposal(
+	a: ColumnProposal,
+	b: ColumnProposal,
+	imagePathKey: (path: string) => string,
+): boolean {
 	const slots = (proposal: ColumnProposal) =>
 		recordFromEntries(
 			Object.entries(proposal.column).filter(
@@ -1099,7 +1104,16 @@ function sameProposal(a: ColumnProposal, b: ColumnProposal): boolean {
 			const entries = proposal.json.peek("enum");
 			return Array.isArray(entries)
 				? entries.map((entry) =>
-						isJsonObject(entry) ? entry.value : undefined,
+						isJsonObject(entry) && isJsonObject(entry.value)
+							? recordFromEntries(
+									Object.entries(entry.value).map(([code, value]) => [
+										code,
+										typeof value === "string" && value
+											? imagePathKey(value)
+											: value,
+									]),
+								)
+							: undefined,
 					)
 				: [];
 		};
@@ -1292,6 +1306,7 @@ export function joinDetailColumns(
 	short: readonly (ColumnProposal | undefined)[],
 	long: readonly (ColumnProposal | undefined)[],
 	named: ReadonlySet<number> = new Set(),
+	imagePathKey: (path: string) => string = (path) => path,
 ): JoinedDetails {
 	const columns: JoinedColumn[] = [];
 	const joinedLong = new Map<number, number>();
@@ -1312,7 +1327,7 @@ export function joinDetailColumns(
 						sameHiddenField(proposal, candidate) &&
 						(sortNamed || sameHeader(proposal, candidate)),
 				)
-			: first((candidate) => sameProposal(proposal, candidate));
+			: first((candidate) => sameProposal(proposal, candidate, imagePathKey));
 		const index = columns.length;
 		if (partner === -1) {
 			columns.push({
@@ -1998,7 +2013,7 @@ function readDetailKeys(
 					},
 				);
 				if (ref.kind === "asset") {
-					const assetId = mediaAssetIdSchema.safeParse(ref.assetId);
+					const assetId = iconRefSchema.safeParse(ref.assetId);
 					if (assetId.success) {
 						lookup.icon = assetId.data;
 						recordMediaPlacementCandidate(ctx, {
@@ -2587,6 +2602,7 @@ export function readCaseDetails(
 			short.peek("columns"),
 			short.peek("sort_elements"),
 		),
+		(path) => sourceInstallationSignatureOf(ctx, path),
 	);
 	const sort = readSortElements(ctx, module, short, joined, shortCursors, {
 		offersSearch: shared.offersSearch,
