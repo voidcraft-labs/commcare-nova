@@ -265,18 +265,22 @@ function ConfiguredFormEntry({
 		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
 	const selectingMenu =
 		recordSelection?.sourceModule ?? firstMenuSupplier ?? screen.moduleUuid;
-	const parentChoices = useMemo(() => {
-		const chosen: Record<string, string[]> = {};
+	const { parentChoices, parentArguments } = useMemo(() => {
+		const raw: Record<string, string[]> = {};
+		const supplied: Record<string, NonNullable<typeof recordSelection> & { endpoint: Uuid }> = {};
 		const seen = new Set([selectingMenu]);
 		let parent = doc.modules[selectingMenu]?.parentCaseModuleUuid;
 		while (parent && !seen.has(parent)) {
 			seen.add(parent);
 			const selected = selections[parent];
-			if (selected?.cases.length)
-				chosen[parent] = selected.cases.map((row) => row.caseId);
+			if (selected?.recordSelection?.endpoint) {
+				supplied[parent] = { ...selected.recordSelection, endpoint: selected.recordSelection.endpoint };
+			} else if (selected?.cases.length) {
+				raw[parent] = selected.cases.map((row) => row.caseId);
+			}
 			parent = doc.modules[parent]?.parentCaseModuleUuid;
 		}
-		return chosen;
+		return { parentChoices: raw, parentArguments: supplied };
 	}, [doc, selectingMenu, selections]);
 	const androidLookup = useMemo(
 		() =>
@@ -308,6 +312,7 @@ function ConfiguredFormEntry({
 			bound,
 			autoSettled,
 			parentChoices,
+			parentArguments,
 			firstMenuSupplier,
 			recordSelection,
 			linkedChoices,
@@ -323,6 +328,7 @@ function ConfiguredFormEntry({
 			bound,
 			autoSettled,
 			parentChoices,
+			parentArguments,
 			firstMenuSupplier,
 			recordSelection,
 			linkedChoices,
@@ -372,6 +378,9 @@ function ConfiguredFormEntry({
 											: { bound: bound?.map((choice) => choice.caseId) }),
 										firstMenuSupplier,
 										parentChoices,
+										...(Object.keys(parentArguments).length > 0 && {
+											parentArguments,
+										}),
 										...(androidLookup.length && { androidLookup }),
 										carried: linkedChoices?.map((row) => ({
 											selection: row.selectionUuid,

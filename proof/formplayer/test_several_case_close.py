@@ -455,6 +455,139 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
                     evidence("supplied-collection-linked-effects", {"first": first_tx, "last": last_tx, "hq": effects})
 
 
+
+@pytest.mark.parametrize("linked_child", [True, False], ids=["linked-child", "independent-child"])
+def test_direct_arguments_supply_each_parent_and_child_collection(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence, linked_child,
+):
+    """Choose separate parent and child collections without entering either list."""
+    from dataclasses import replace
+
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    parents = tuple(replace(seed, case_id=f"arg-parent-{i}", case_type="parent_sample", name=f"Parent {i}")
+                    for i in range(3))
+    child = replace(seed, case_id="arg-child", name="Child",
+                    indices=(("parent", "parent_sample", parents[0 if linked_child else 2].case_id, "child"),))
+    control = replace(seed, case_id="arg-child-control", name="Child control")
+    database = replace(database, cases=(*parents, child, control))
+    ordered = [parents[i].case_id for i in (1, 0, 1)]
+
+    with apps.published(document, core_runner, "maximum") as published:
+        unit, app_id = published.unit, published.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/case_type", "parent_sample")
+        ops.set_json(author, app_id, "/modules/0/case_details/short/max_select_value", 2)
+        ops.set_json(author, app_id, "/modules/1/case_details/short/multi_select", True)
+        ops.set_json(author, app_id, "/modules/1/case_details/short/max_select_value", 1)
+        app = operations.held_app(unit, app_id)
+        parent_module = app.get_module(0)
+        parent_close = next(form for form in parent_module.forms if form.name["en"] == EVERY_TIME)
+        ops.set_json(author, app_id, "/modules/1/parent_select", {
+            "active": True, "relationship": "parent", "module_id": parent_module.unique_id,
+            "doc_type": "ParentSelect",
+        })
+        child_form = app.get_module(1).get_form(0)
+        source = parent_close.source.replace(parent_close.xmlns, child_form.xmlns)
+        ops.upload_form_source(author, app_id, 1, 0, lambda _name: source, "use the separate collection in the child form")
+
+        def expose_parent_values(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance'][1]/*")
+            xf = f"{{{etree.QName(model).namespace}}}"
+            data_ns = f"{{{etree.QName(data).namespace}}}"
+            etree.SubElement(data, f"{data_ns}supplied_parents")
+            etree.SubElement(model, f"{xf}instance", id="parent_selected_cases",
+                             src="jr://instance/selected-entities/parent_selected_cases")
+            etree.SubElement(model, f"{xf}bind", nodeset="/data/supplied_parents",
+                             calculate="join(' ', instance('parent_selected_cases')/results/value)",
+                             type="xsd:string")
+
+        ops.set_form_source(author, app_id, 1, 0, expose_parent_values, what="record the parent instance the form received")
+        _pages.save_form_attributes(author, app_id, 1, 0, [("session_endpoint_id", "argument_child")],
+                                    "give the child form a link with two case arguments")
+        label = "linked" if linked_child else "independent"
+        with apps.served(published, formplayer_runner, database=database, label=f"direct-parent-{label}") as served:
+            with served.run(f"direct-parent-{label}"):
+                web = apps.web(formplayer_runner, served)
+                opened = web.navigate([], route="get_endpoint", endpoint_id="argument_child",
+                                      endpoint_args={"parent_selected_cases": ",".join(ordered),
+                                                     "selected_cases": child.case_id})
+                evidence("direct-parent-opened", opened)
+                assert screen_kind(opened) == "form" and opened["title"] == "Close sample", opened
+                result = web.submit(opened["session_id"], {})
+                assert result["status"] == "success", result
+                [submission] = served.hq.submissions
+                payload = etree.fromstring(submission.instance)
+                [parent_text] = payload.xpath("./*[local-name()='supplied_parents']/text()")
+                assert parent_text.split() == ordered
+                observed = _submitted(submission.instance)
+                assert observed["selected"] == [child.case_id]
+                assert observed["blocks"] == [(child.case_id, True)]
+                effects = _held(served.domain, [child.case_id, control.case_id, *(row.case_id for row in parents)])
+                assert effects[child.case_id]["closed"]
+                assert all(not state["closed"] for key, state in effects.items() if key != child.case_id)
+                evidence("direct-parent-results", {"parents": ordered, "child": observed, "hq": effects})
+
+
+
+@pytest.mark.reader("webapps")
+def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_id(
+    hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence,
+):
+    """Follow the real HQ link and inspect the client's actual Formplayer request."""
+    from dataclasses import replace
+    from urllib.parse import urlencode
+
+    from django.urls import reverse
+
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    different = replace(seed, case_id="arg visit", name="The space-spelled case")
+    landed = replace(seed, case_id="arg+visit", name="The plus-spelled case")
+    database = replace(database, cases=(different, landed))
+    with apps.published(document, core_runner, "maximum") as published:
+        unit, app_id = published.unit, published.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        module = operations.held_app(unit, app_id).get_module(0)
+        index = next(i for i, form in enumerate(module.forms) if form.name["en"] == EVERY_TIME)
+        _pages.save_form_attributes(author, app_id, 0, index, [("session_endpoint_id", "argument_spelling")],
+                                    "give the close form a public link")
+        with apps.served(published, formplayer_runner, database=database, label="public-argument-spelling") as served:
+            session = Session(served, editor_driver)
+            link = reverse("session_endpoint", args=[served.domain, served.app_id, "argument_spelling"])
+            link += "?" + urlencode({"selected_cases": f"{different.case_id},{landed.case_id}"})
+            with served.run("public-argument-spelling"):
+                run = session._run([
+                    {"goto": link}, steps.SETTLE, *steps.arrive(any_screen=True), steps.SCREEN,
+                    *steps.submit_form(),
+                ], served.acting, deadline=50)
+                assert not run.page_errors and not run.dialogs, run.page_errors
+                [request] = [exchange.request_json() for exchange in run.answered("get_endpoint")]
+                assert request["endpoint_args"] == {"selected_cases": f"{landed.case_id},{landed.case_id}"}
+                [receipt] = session.hq.submissions
+                observed = _submitted(receipt.instance)
+                assert observed["selected"] == [landed.case_id, landed.case_id]
+                effects = _held(served.domain, [different.case_id, landed.case_id])
+                assert effects[landed.case_id]["closed"] and not effects[different.case_id]["closed"]
+                evidence("public-case-argument-encoding", {"request": request["endpoint_args"], "hq": effects})
+
+
 @pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only", "large-basic-update", "large-positioned-update"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     hq, formplayer_runner, formplayer_documents, evidence, request, kind,

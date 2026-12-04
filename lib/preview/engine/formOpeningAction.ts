@@ -130,6 +130,12 @@ const requestSchema = z.strictObject({
 	firstMenuSupplier: uuidSchema.optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
+	parentArguments: z
+		.record(
+			uuidSchema,
+			sealedPreviewSelectionSchema.extend({ endpoint: uuidSchema }),
+		)
+		.optional(),
 	androidLookup: z.array(lookupChoiceSchema).optional(),
 	previous: signedOpeningSchema.optional(),
 	restore: z.literal(true).optional(),
@@ -144,6 +150,65 @@ const requestSchema = z.strictObject({
 
 function validSelectionIds(ids: readonly string[], maximum: number): boolean {
 	return ids.length <= maximum && new Set(ids).size === ids.length;
+}
+
+/** A supplied argument belongs to an exact native route. Module and case
+ * list links may continue into the forms the route lists. */
+function endpointSuppliesOpeningSelection(
+	doc: BlueprintDoc,
+	endpointUuid: Uuid,
+	source: Uuid,
+	module: Uuid,
+	form: Uuid,
+	carriesAfterSubmission: boolean,
+): boolean {
+	const endpoint = entryPointInventory(doc).find(
+		(row) => row.entryPoint.uuid === endpointUuid,
+	);
+	if (!endpoint) return false;
+	const requirements = entryPointRequirements(doc, endpoint.target);
+	if (!requirements.available) return false;
+	return requirements.requiredSelections.some(
+		(row) =>
+			row.cardinality === "multiple" &&
+			row.moduleUuid === source &&
+			(carriesAfterSubmission ||
+				(endpoint.target.moduleUuid === module &&
+					(endpoint.target.kind !== "form" ||
+						endpoint.target.formUuid === form)) ||
+				row.destinationConsumers?.includes(module) ||
+				row.firstMenuConsumers?.includes(module)),
+	);
+}
+
+function openingSelectionAudience(
+	audience: FormOpeningAudience,
+	module: Uuid,
+	endpoint?: Uuid,
+) {
+	return {
+		app: audience.app,
+		project: audience.project,
+		actor: audience.actor,
+		session: audience.session,
+		worker: audience.worker,
+		run: uuidSchema.parse(audience.run),
+		module,
+		endpoint,
+		blueprintDigest: audience.blueprintDigest,
+	};
+}
+
+function parentOpeningMenus(doc: BlueprintDoc, menu: Uuid): Uuid[] {
+	const chain: Uuid[] = [];
+	const seen = new Set<Uuid>([menu]);
+	let parent = doc.modules[menu]?.parentCaseModuleUuid;
+	while (parent && !seen.has(parent)) {
+		seen.add(parent);
+		chain.unshift(parent);
+		parent = doc.modules[parent]?.parentCaseModuleUuid;
+	}
+	return chain;
 }
 
 function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
@@ -304,25 +369,15 @@ async function readOpening(
 					);
 				});
 			const endpointUuid = args.recordSelection.endpoint;
-			const endpoint =
-				endpointUuid &&
-				entryPointInventory(doc).find(
-					(item) => item.entryPoint.uuid === endpointUuid,
-				);
-			const endpointRequirements =
-				endpoint && entryPointRequirements(doc, endpoint.target);
 			const endpointProvidesSelection =
-				endpointRequirements?.available &&
-				endpointRequirements.requiredSelections.some(
-					(requirement) =>
-						requirement.cardinality === "multiple" &&
-						requirement.moduleUuid === selectionSource &&
-						(linked ||
-							(endpoint?.target.kind === "form" &&
-								endpoint.target.moduleUuid === args.module &&
-								endpoint.target.formUuid === args.form) ||
-							requirement.destinationConsumers?.includes(args.module) ||
-							requirement.firstMenuConsumers?.includes(args.module)),
+				endpointUuid &&
+				endpointSuppliesOpeningSelection(
+					doc,
+					endpointUuid,
+					selectionSource,
+					args.module,
+					args.form,
+					linked !== undefined,
 				);
 			const source = menuWithInheritedCaseSettings(doc, selectionSource);
 			const selection = source?.caseListConfig?.selection;
@@ -369,17 +424,7 @@ async function readOpening(
 			const sealed = await db.transaction().execute((tx) =>
 				readSealedPreviewSelection(
 					tx,
-					{
-						app: audience.app,
-						project: audience.project,
-						actor: audience.actor,
-						session: audience.session,
-						worker: audience.worker,
-						run: uuidSchema.parse(args.run),
-						module: selectionSource,
-						endpoint: endpointUuid,
-						blueprintDigest: args.blueprintDigest,
-					},
+					openingSelectionAudience(audience, selectionSource, endpointUuid),
 					id,
 					revision,
 					endpointUuid
@@ -420,6 +465,55 @@ async function readOpening(
 			}
 		}
 
+		const selectingMenu =
+			previous?.recordSelection?.sourceModule ??
+			previous?.firstMenuSupplier ??
+			selectionSource;
+		const chain = parentOpeningMenus(doc, selectingMenu);
+		const suppliedParents = new Map<
+			Uuid,
+			readonly { caseId: string; caseType: string }[]
+		>();
+		if (args.parentArguments) {
+			if (previous || !platformRules.severalCaseSelection) return reopen;
+			const db = await getCaseStoreDatabase();
+			const admitted = await db.transaction().execute(async (tx) => {
+				for (const menu of chain) {
+					const ref = args.parentArguments?.[menu];
+					if (!ref) continue;
+					if (
+						args.parentChoices?.[menu] ||
+						ref.linkedFrom ||
+						(ref.sourceModule !== undefined && ref.sourceModule !== menu) ||
+						!endpointSuppliesOpeningSelection(
+							doc,
+							ref.endpoint,
+							menu,
+							args.module,
+							args.form,
+							args.recordSelection?.endpoint === ref.endpoint &&
+								args.recordSelection.linkedFrom !== undefined,
+						)
+					)
+						return false;
+					const selected = await readSealedPreviewSelection(
+						tx,
+						openingSelectionAudience(audience, menu, ref.endpoint),
+						ref.id,
+						ref.revision,
+						CASE_SELECTION_MAXIMUM,
+					);
+					if (!selected) return false;
+					suppliedParents.set(menu, selected.records);
+				}
+				return (
+					suppliedParents.size ===
+					Object.keys(args.parentArguments ?? {}).length
+				);
+			});
+			if (!admitted) return unavailable;
+		}
+
 		if (
 			args.firstMenuSupplier &&
 			(args.previous ||
@@ -432,6 +526,7 @@ async function readOpening(
 		if (
 			!args.recordSelection &&
 			!previous?.recordSelection &&
+			suppliedParents.size === 0 &&
 			(profile || args.boundedFlatClose || previous?.boundedFlatClose)
 		) {
 			if (
@@ -803,33 +898,36 @@ async function readOpening(
 			args.bound ??
 			prior.primaryCaseIds;
 		const parentChoices: Readonly<Record<string, readonly string[]>> =
-			args.parentChoices ?? prior.parentChoices ?? {};
-		const chain: Uuid[] = [];
-		const selectingMenu =
-			args.recordSelection?.sourceModule ??
-			prior.recordSelection?.sourceModule ??
-			args.firstMenuSupplier ??
-			prior.firstMenuSupplier ??
-			args.module;
-		const seen = new Set<Uuid>([selectingMenu]);
-		let parent = doc.modules[selectingMenu]?.parentCaseModuleUuid;
-		while (parent && !seen.has(parent)) {
-			seen.add(parent);
-			chain.unshift(parent);
-			parent = doc.modules[parent]?.parentCaseModuleUuid;
-		}
+			previous?.parentChoices ?? {
+				...args.parentChoices,
+				...Object.fromEntries(
+					[...suppliedParents].map(([menu, records]) => [
+						menu,
+						records.map(({ caseId }) => caseId),
+					]),
+				),
+			};
 		const advancedEntry = menuEmittedAdvanced(doc, args.module);
 		for (const menu of chain) {
 			const ids = parentChoices[menu];
 			if (!ids?.length) continue;
-			const type = doc.modules[menu].caseType;
+			const supplier = menuWithInheritedCaseSettings(doc, menu);
+			const type = supplier?.caseType;
 			const ancestor = doc.modules[menu].parentCaseModuleUuid;
 			const under = ancestor
 				? parentCaseConstraint(doc, menu, menuSelections[ancestor])
 				: undefined;
+			const supplied = suppliedParents.get(menu);
 			if (
 				!type ||
-				(!args.previous && !(await available(menu, ids, under, advancedEntry)))
+				(!previous &&
+					(supplied
+						? supplied.some(
+								({ caseId, caseType }) =>
+									rows.get(caseId)?.case_type !== caseType ||
+									!menuOffersRecordType(supplier, caseType),
+							)
+						: !(await available(menu, ids, under, advancedEntry))))
 			)
 				return reopen;
 			menuSelections[menu] = {
