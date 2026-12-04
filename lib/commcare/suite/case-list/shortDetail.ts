@@ -123,6 +123,7 @@ import {
 	type ModuleExpressionContexts,
 	moduleExpressionContexts,
 } from "../../expressionContext";
+import { caseListStepDatumId } from "../../formLinkProjection";
 import { projectColumnToDetail } from "../../hqJson/caseList";
 import { listIconEndpointId } from "../../listIconAction";
 import { commCareLocalization } from "../../localization";
@@ -135,6 +136,7 @@ import {
 	type NavigationAudioReference,
 } from "../../multimedia/navMenuMedia";
 import type { ColumnFieldWordOf } from "../../wireIdentity";
+import type { WireTermBindings } from "../../xpath/wire/fromExpression";
 import {
 	buildCalculatedSortField,
 	buildCarrierField,
@@ -587,6 +589,7 @@ export function buildShortDetail(args: {
 				args.lookupNaming,
 				config.deviceLookup,
 				args.assets,
+				caseListStepDatumId(doc, mod.uuid),
 			),
 			config,
 			config.columns.filter(
@@ -690,6 +693,7 @@ function buildDetailShell(
 	lookupNaming?: LookupWireNaming,
 	deviceLookup?: CaseListDeviceLookup,
 	assets?: AssetManifest,
+	lookupDatumId?: WireTermBindings["datumId"],
 ): Element {
 	const titleEl = el("title", {}, [
 		el("text", {}, [el("locale", { id: "cchq.case" })]),
@@ -724,6 +728,7 @@ function buildDetailShell(
 						expressions,
 						"suite",
 						lookupNaming,
+						lookupDatumId,
 					).map((row) => lookupArgumentElement(row, lookupWire)),
 					...deviceLookup.responses.map((key) => el("response", { key })),
 					...(deviceLookup.resultHeading === undefined
@@ -737,6 +742,7 @@ function buildDetailShell(
 										expressions,
 										"suite",
 										lookupNaming,
+										lookupDatumId,
 									),
 								),
 							]),
