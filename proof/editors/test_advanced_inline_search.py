@@ -150,7 +150,7 @@ def test_advanced_inline_flag_keeps_the_restored_selection_and_case_update(
 
 @pytest.mark.parametrize(
     ("prompt", "automatic"),
-    [("plain", True), ("date", True), ("plain", False)],
+    [("plain", True), ("date", True), ("plain", False), ("removed", False), ("removed", True)],
 )
 def test_advanced_inline_settings_keep_the_android_case_entry(hq, editor_driver, prompt, automatic):
     from dataclasses import replace
@@ -184,6 +184,10 @@ def test_advanced_inline_settings_keep_the_android_case_entry(hq, editor_driver,
         search = app.get_module(1).search_config
         if prompt == "date":
             search.properties[0].input_ = "date"
+        if prompt == "removed":
+            search.properties = []
+            search.default_properties = []
+            search.default_search = True
         search.auto_launch = automatic
         app.save()
         module = operations.held_app(unit, app_id).get_module(1)
@@ -193,19 +197,31 @@ def test_advanced_inline_settings_keep_the_android_case_entry(hq, editor_driver,
                 later_review = republish_linked_form(
                     author, BASE, app_id, 1, 0, "/data/notes", f"advanced-inline-android-{prompt}-{automatic}",
                 )
+            before_save = operations.held_app(unit, app_id).get_module(1).search_config
+            if prompt == "removed":
+                # The JS workflow selector canonicalizes the launch mode when the Case List is saved.
+                # The inline preference itself still survives the save and runs no query.
+                assert before_save.inline_search
+                if phase == "source":
+                    assert before_save.auto_launch == automatic and before_save.default_search
+                else:
+                    assert not before_save.auto_launch and not before_save.default_search
             saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
             search = operations.held_app(unit, app_id).get_module(1).search_config
-            assert search.auto_launch == automatic and search.inline_search
+            assert search.auto_launch == (automatic if prompt != "removed" else False) and search.inline_search
             if prompt == "date":
                 assert search.properties[0].input_ == "date"
+            if prompt == "removed":
+                assert not search.properties and not search.default_properties
+                assert not search.default_search
             with serve(unit, None, app_id, database=database, label=phase) as served:
                 built = observe.release_archive(served)
                 path = ["m1", "m1-f0", "@case:home", "@case:member"]
                 blobs, sent = Blobs(), []
-                observation = nav(served, blobs, label=f"advanced-inline-android-{phase}", archive=built, paths=[path], sent=sent)
+                observation = nav(served, blobs, label=f"advanced-inline-android-{prompt}-{automatic}-{phase}", archive=built, paths=[path], sent=sent)
                 walked = blobs.get_json(observation["answer"])["navs"]["path:" + "/".join(path)]
-                write_evidence(f"advanced-inline-android-worker-{phase}", walked)
+                write_evidence(f"advanced-inline-android-worker-{prompt}-{automatic}-{phase}", walked)
                 assert "raised" not in walked, walked
                 cases = [step["list"]["order"] for step in walked["steps"] if step.get("list")]
                 assert cases[:2] == [["home"], ["member"]], walked
