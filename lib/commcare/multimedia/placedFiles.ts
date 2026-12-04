@@ -8,6 +8,7 @@ import {
 	isHoldableWirePath,
 	jrFileRef,
 	type ResolvedMediaAsset,
+	wirePathFor,
 	wirePathKey,
 } from "./assetWirePath";
 
@@ -54,8 +55,12 @@ export function withPlacedMediaFiles(
 		entries.set(asset, fallback);
 		filenames.set(wirePathKey(wirePath), fallback);
 	}
-	for (const [key, sites] of [...byPath].sort(([a], [b]) =>
-		a < b ? -1 : a > b ? 1 : 0,
+	for (const [key, sites] of [...byPath].sort(([, [left]], [, [right]]) =>
+		left.sourcePath < right.sourcePath
+			? -1
+			: left.sourcePath > right.sourcePath
+				? 1
+				: 0,
 	)) {
 		if (manifest.has(key)) continue;
 		const [first] = sites;
@@ -71,7 +76,8 @@ export function withPlacedMediaFiles(
 		let wirePath = path;
 		if (
 			!isHoldableWirePath(path) ||
-			DERIVED_PATH.test(path) ||
+			(DERIVED_PATH.test(path) &&
+				path !== wirePathFor(file.contentHash, file.extension)) ||
 			occupied(path)
 		) {
 			const identity = v5(sourcePath, MEDIA_PATH_NAMESPACE);
