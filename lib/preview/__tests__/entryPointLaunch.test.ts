@@ -95,7 +95,7 @@ it("keeps the exact ordered case argument even above the ordinary list limit", (
 	expect(
 		result.launch.formTarget?.cases?.map((choice) => choice.caseId),
 	).toEqual(caseIds);
-	expect(result.claimCaseIds).toEqual(["b", "a"]);
+	expect(result.claimCaseIds).toEqual([]);
 });
 
 it.each([
@@ -487,11 +487,18 @@ describe("entry point Preview per platform", () => {
 		).toBe(true);
 	});
 
-	it("claims the chosen cases on Web Apps and nothing on Android", () => {
-		const web = launch(args());
-		expect(web.kind === "ready" && web.claimCaseIds).toEqual(["b"]);
-		const android = launch(androidArgs());
-		expect(android.kind === "ready" && android.claimCaseIds).toEqual([]);
+	it("claims only case arguments absent from the worker’s restore on Web Apps", () => {
+		for (const rules of [WEB_APPS_RULES, ANDROID_RULES]) {
+			const input = { ...args(), rules };
+			const alreadyHeld = launch(input);
+			expect(alreadyHeld).toMatchObject({ kind: "ready", claimCaseIds: [] });
+			input.database.rows = [row("a")];
+			input.notHeld.rows = [row("b")];
+			expect(launch(input)).toMatchObject({
+				kind: "ready",
+				claimCaseIds: rules === WEB_APPS_RULES ? ["b"] : [],
+			});
+		}
 	});
 
 	it("opens a case the phone lacks with its saved values on Web Apps and blank on Android", () => {

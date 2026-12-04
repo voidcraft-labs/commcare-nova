@@ -454,6 +454,7 @@ export async function launchEntryPointAction(input: {
 				appId: args.appId,
 				caseIds: result.claimCaseIds.filter((caseId) => !staged.has(caseId)),
 				endpointArguments: postedArguments,
+				entryPointRestoreScope: context.restoreScope,
 				...(postedArguments.length > 0 && {
 					expectedAppMutationSeq: args.expectedSeq,
 				}),

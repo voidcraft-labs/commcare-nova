@@ -339,7 +339,7 @@ export function prepareEntryPointLaunch(args: {
 		}
 	}
 	const target = item.target;
-	/* Web Apps' claim frame posts a claim for every chosen case before it
+	/* Web Apps' claim frame posts a claim for each chosen case missing from its restore before it
 	 * navigates, except in a menu whose forms read the search; Android keeps
 	 * only the last command and never reaches the claim. */
 	const claimCaseIds =
@@ -349,9 +349,9 @@ export function prepareEntryPointLaunch(args: {
 					...new Set(
 						required.flatMap(
 							(requirement) =>
-								menuSelections[requirement.moduleUuid]?.cases.map(
-									(choice) => choice.caseId,
-								) ?? [],
+								menuSelections[requirement.moduleUuid]?.cases
+									.map((choice) => choice.caseId)
+									.filter((caseId) => !rows.has(caseId)) ?? [],
 						),
 					),
 				]

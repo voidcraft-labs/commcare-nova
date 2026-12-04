@@ -4449,6 +4449,18 @@ export class PostgresCaseStore implements CaseStore {
 						if (record.heldOnDevice === false) requested.add(record.caseId);
 					}
 			}
+			const restore = this.buildRestoreScopeFor(
+				args.appId,
+				args.entryPointRestoreScope,
+				trx,
+			);
+			if (restore && requested.size > 0) {
+				const held = await restore.liveRows
+					.select("live.case_id")
+					.where(sql<boolean>`live.case_id = ANY(${[...requested]}::text[])`)
+					.execute();
+				for (const row of held) requested.delete(row.case_id);
+			}
 			const caseIds = [...requested].sort();
 			// The claim row's schema lock, before any row lock. A missing row
 			// refuses here with `SchemaNotSyncedError`, which a healing store
