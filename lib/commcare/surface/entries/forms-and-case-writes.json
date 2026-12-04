@@ -5069,14 +5069,14 @@
 		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
 		"valueClass": "basic-subcase-index-unicode-writer",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Android reads and submits the exact name. Formplayer saves the primary instance as ASCII and cannot open the form.",
+		"dispositionCell": "**HELD**: Android reads and submits the exact name. Formplayer saves the primary instance as ASCII. A root block fails on opening. An empty repeat can submit, and adding a row with this connection name fails.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "UNAVAILABLE (it cannot open a form that writes this connection name) / RUNS",
+			"cell": "UNAVAILABLE (it cannot save a form session containing this connection name) / RUNS",
 			"webApps": {
 				"reading": "unavailable",
-				"note": "it cannot open a form that writes this connection name"
+				"note": "it cannot save a form session containing this connection name"
 			},
 			"android": { "reading": "runs" }
 		},

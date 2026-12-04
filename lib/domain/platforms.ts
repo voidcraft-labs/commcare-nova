@@ -393,13 +393,13 @@ export const PLATFORM_FEATURES: Readonly<
 		channel: "structure",
 		webApps: {
 			reading: "unavailable",
-			note: "it cannot open a form that writes this connection name",
+			note: "it cannot save a form session containing this connection name",
 			remedy: "Use a connection name with ASCII characters.",
 		},
 		android: { reading: "runs" },
 		refusal: {
 			what: "writes a connection name with non-ASCII characters",
-			why: "Web Apps cannot open a form that writes this connection name.",
+			why: "Web Apps cannot save a form session containing this connection name. A root block fails on opening. A repeated block fails when a row is added.",
 			alternative: "use a connection name with ASCII characters",
 		},
 	},

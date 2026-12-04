@@ -692,3 +692,133 @@ def test_installed_android_reads_basic_registration_connection_names(
             )
             observe_android("nova-published")
             later_review()
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize(
+    "name", [pytest.param("close", id="ascii-action-name"), pytest.param("probeé", id="unicode-name")],
+)
+def test_basic_repeat_connections_to_a_selected_parent_follow_worker_row_materialization(
+    hq, formplayer_runner, editor_driver, evidence, name,
+):
+    """A repeat template can stay empty, even when its runtime row has a non-ASCII XML name."""
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.form_processor.models import CommCareCase
+    from lxml import etree
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer.test_receiving_answers import _questions
+    from proof.formplayer.walk import questions as form_nodes
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages, hq_case_management as basic
+
+    def source(title):
+        form = XFormBuilder(title)
+        form.new_question("notes", "Visit notes", "string")
+        rows = form.new_group("members", "Household members", "repeatGroup")
+        rows.new_question("member_name", "Member name", "string")
+        return form.tostring(xml_declaration=True).decode()
+
+    def add_child(actions):
+        action = basic._child("/data/members/member_name", reference_id=name)
+        action["repeat_context"] = "/data/members"
+        actions["subcases"] = [action]
+
+    config = replace(basic.BASE.configuration, privileges=basic.BASE.configuration.privileges | {"CLOUDCARE"})
+    chosen = "selected-household"
+    unrelated = "unrelated-household"
+    database = _worker_database(
+        _worker_case(chosen, "household", "Selected household"),
+        _worker_case(unrelated, "household", "Unrelated household"),
+    )
+    with hq_check(config) as (state, _):
+        author = Authoring(state, {}, basic.BASE.id, editor_driver, state.operation)
+        app_id = basic.BASE.build(author)
+        _pages.new_form(author, app_id, 0, case_action="update")
+        form_index = len(operations.held_app(state, app_id).modules[0].forms) - 1
+        ops.upload_form_source(author, app_id, 0, form_index, source, "selected-parent-repeat")
+        ops.builder_save(author, app_id, 0, form_index)
+        _pages.save_case_management(
+            author, app_id, 0, form_index, change=add_child,
+            what="member of the selected household from each repeat",
+        )
+        app = operations.held_app(state, app_id)
+        app.cloudcare_enabled = True
+        shell = app.modules[0].forms[form_index]
+        shell.name = {"en": "Household roster"}
+        form_id = shell.unique_id
+        app.save()
+
+        def expect_saved_action():
+            result = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form_id)
+            assert result.save and result.save.status == 200 and not result.refused, result
+            shell = operations.held_app(state, app_id).get_form(form_id)
+            [action] = shell.actions.subcases
+            assert shell.requires == "case"
+            assert (action.reference_id, action.repeat_context) == (name, "/data/members")
+
+        def observe(phase):
+            with serve(
+                state, None, app_id, runner=formplayer_runner, database=database, platforms={"web-apps"},
+            ) as release:
+                for row_count in (0, 2):
+                    with release.run(f"{phase}-{row_count}-rows"):
+                        starting_submissions = len(release.hq.submissions)
+                        web = apps.web(formplayer_runner, release)
+                        menu = _open_command(web, web.navigate(), "Households")
+                        result = _open_command(web, menu, "Household roster")
+                        assert screen_kind(result) == "entities", result
+                        form = web.navigate([*map(str, result["selections"]), chosen])
+                        assert screen_kind(form) == "form", form
+                        session = form["session_id"]
+                        for _ in range(row_count):
+                            [add] = [
+                                item for item in form_nodes(form["tree"])
+                                if item.get("repeatable") == "true" and item.get("exists") == "false"
+                            ]
+                            form = web.form_request("new-repeat", session, ix=add["ix"])
+                            if form.get("status") == "error":
+                                break
+
+                        if row_count and not name.isascii():
+                            assert form.get("status") == "error", form
+                            assert form.get("exception") and len(release.hq.submissions) == starting_submissions, form
+                            evidence(f"basic-repeat-connection-{phase}-row-refusal", {"name": name, "error": form["exception"]})
+                            continue
+
+                        questions = list(_questions(form["tree"]))
+                        member_questions = [question for question in questions if question["caption"] == "Member name"]
+                        assert len(member_questions) == row_count
+                        entered = {
+                            question["ix"]: f"New member {index}"
+                            for index, question in enumerate(member_questions, 1)
+                        }
+                        reply = web.submit(session, entered)
+                        assert reply["status"] == "success", reply
+                        [submitted] = release.hq.submissions[starting_submissions:]
+                        root = etree.fromstring(submitted.instance)
+                        indices = root.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
+                        assert len(indices) == row_count, submitted.instance
+                        for index in indices:
+                            child_id = index.getparent().getparent().get("case_id")
+                            case = CommCareCase.objects.get_case(child_id, state.domain)
+                            [saved] = [edge for edge in case.indices if edge.identifier == name]
+                            assert index.text == saved.referenced_id == chosen
+                            assert case.type == "member" and not case.closed
+                        other = CommCareCase.objects.get_case(unrelated, state.domain)
+                        assert other.name == "Unrelated household" and not other.closed
+                        evidence(f"basic-repeat-connection-{phase}-{row_count}-rows", {
+                            "name": name, "children": len(indices), "selected": chosen,
+                        })
+
+        expect_saved_action()
+        observe("hq")
+        if name.isascii():
+            later_review = republish_linked_form(
+                author, basic.BASE, app_id, 0, form_index, "/data/notes", "basic-repeat-connection",
+                capture_source=lambda source: evidence("basic-repeat-connection-reader-source", source),
+            )
+            expect_saved_action()
+            observe("nova-published")
+            later_review()

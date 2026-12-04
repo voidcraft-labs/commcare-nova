@@ -911,8 +911,10 @@ entry still requires an unused ID when it first submits.
 A Basic child case created from a selected case keeps its exact connection
 name on the saved Case Management action and the submitted index element.
 Both Web Apps and Android accept dotted names such as `parent.probe`.
-Formplayer writes the primary instance as ASCII and cannot open a form
-that emits a non-ASCII connection name. The pinned Android floor accepts
+Formplayer writes the primary instance as ASCII. A root connection with a
+non-ASCII name fails when the form opens. A repeat with that connection can
+open and submit with no rows. Adding the first row fails when Formplayer
+persists the session. The pinned Android floor accepts
 names such as `probeé` and `Ωprobe`. Later Android character tables may
 accept additional names, so Android-only support requires the name to work
 at the app's supported floor.
