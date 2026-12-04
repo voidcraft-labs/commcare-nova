@@ -21,7 +21,7 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
-import { columnPropertyBindings, columnPropertyScope } from "./columnRelation";
+import { columnPropertyScope } from "./columnRelation";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression, RelationStep } from "./expression/types";
 import { formOfField } from "./fieldForm";
@@ -39,8 +39,9 @@ import {
 import { entityTargetKey, indexedReferencingSlots } from "./referenceIndex";
 import type { Uuid } from "./uuid";
 
-/** One unqualified write can run under several shared form entries. A
- * rename has to describe the same submitted key for all their destinations. */
+/** HQ follows this literal path on the worker's restored case. The app's
+ * relationship catalog describes links its forms create and can never list
+ * every target already present in a project. */
 export function linkedWritePropertyScope(
 	doc: BlueprintDoc,
 	form: Uuid,
@@ -48,24 +49,20 @@ export function linkedWritePropertyScope(
 	write: CaseOperationWrite,
 	caseTypes: readonly CaseType[],
 ) {
-	const column = { via: write.via, field: write.property };
-	const types = new Set<string>();
-	let open = false;
+	const types = new Set(
+		caseTypes
+			.filter((type) =>
+				type.properties.some((property) => property.name === write.property),
+			)
+			.map((type) => type.name),
+	);
 	for (const entry of Object.values(doc.forms)) {
 		if (entry.uuid !== form && entry.shadowOf?.form !== form) continue;
 		const origin = entryOperationCaseType(doc, entry.uuid, operation);
-		if (origin === undefined) {
-			open = true;
-			continue;
-		}
-		const scope = columnPropertyScope(column, origin, caseTypes);
-		open ||= scope.open;
-		for (const type of scope.open
-			? columnPropertyBindings(column, origin, caseTypes)
-			: scope.types)
+		for (const type of columnPropertyScope(write, origin, caseTypes).types)
 			types.add(type);
 	}
-	return { types: [...types], open };
+	return { types: [...types], open: true };
 }
 
 /** Link prefixes the basic Case Management editor keeps. */

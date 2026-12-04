@@ -5588,12 +5588,9 @@ async function lockLinkedRecord(
 	// that HQ has already coalesced into another row.
 	const aliasEdges = signed.edges.flatMap((edge) => {
 		const received = rows.get(edge.case_id)?.receivedCaseId;
-		if (
-			!received ||
-			!opening.aliasLinks ||
-			!Object.hasOwn(opening.aliasLinks, received)
-		)
-			return [];
+		if (!received) return [];
+		if (!opening.aliasLinks || !Object.hasOwn(opening.aliasLinks, received))
+			return reject("missing-connection");
 		const held = opening.aliasLinks[received];
 		return [
 			{

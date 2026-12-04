@@ -60,7 +60,7 @@ export class CasePropertyRenamePlanError extends Error {
 	constructor(readonly issue: CasePropertyRenamePlanIssue) {
 		super(
 			issue.reason === "shared-write-changes-meaning"
-				? `A linked write in ${issue.dependent} could still save ${issue.from}. The reachable case types need the same property name.`
+				? `A linked write in ${issue.dependent} saves ${issue.from} on whichever case the link reaches. Review that write before renaming the property.`
 				: issue.dependent
 					? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
 					: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,

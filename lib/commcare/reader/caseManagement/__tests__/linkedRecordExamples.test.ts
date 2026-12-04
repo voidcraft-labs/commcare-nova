@@ -1,9 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { planCasePropertyRenames } from "@/lib/doc/casePropertyRenames";
-import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
-import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	buildReferenceIndex,
 	referencingSlotsOf,
@@ -109,7 +107,7 @@ it.each(linkedExamples)(
 	},
 );
 
-it("renames one saved property consistently across the types its parent link can reach", async () => {
+it("keeps the saved property key when a literal parent link can reach beyond the app’s declared relationships", async () => {
 	const [id, menu, form, identifier, property] = linkedExamples[0];
 	const doc = structuredClone(await readLinkedExample(id, "linked-rename"));
 	const moduleUuid = doc.moduleOrder[menu];
@@ -124,7 +122,7 @@ it("renames one saved property consistently across the types its parent link can
 		targetType,
 		relationship: "child",
 	}));
-	for (const name of types)
+	for (const name of [...types, "other-record"])
 		doc.caseTypes.push({
 			name,
 			properties: [
@@ -132,7 +130,7 @@ it("renames one saved property consistently across the types its parent link can
 			],
 		});
 	doc.refIndex = buildReferenceIndex(doc);
-	for (const type of types)
+	for (const type of [...types, "other-record"])
 		expect(
 			referencingSlotsOf(doc, casePropertyTargetKey(type, property)).get(
 				formUuid,
@@ -152,22 +150,27 @@ it("renames one saved property consistently across the types its parent link can
 		ok: false,
 		issue: { reason: "shared-write-changes-meaning" },
 	});
-	const result = mutationCommitVerdict(
-		doc,
-		[{ kind: "renameCaseProperties", renames }],
-		LOOKUP_CONTEXT_UNAVAILABLE,
-	);
-	if (!result.ok) throw new Error(JSON.stringify(result.findings));
-	const saved = result.nextDoc.forms[formUuid].caseOperations
-		?.flatMap((op) => op.writes ?? [])
-		.find((w) => w.fromLinkedRecord);
-	expect(saved).toMatchObject({ property: "visiting", via: [{ identifier }] });
-	const output = exportedBody(result.nextDoc).modules as {
+	for (const batch of [
+		renames,
+		[...renames, { caseType: "other-record", from: property, to: "visiting" }],
+	])
+		expect(
+			planCasePropertyRenames(doc, {
+				kind: "renameCaseProperties",
+				renames: batch,
+			}),
+		).toMatchObject({
+			ok: false,
+			issue: { reason: "shared-write-changes-meaning" },
+		});
+	const output = exportedBody(doc).modules as {
 		forms: { actions: { update_case: { update: Record<string, unknown> } } }[];
 	}[];
-	const writes = output[menu].forms[form].actions.update_case.update;
-	expect(writes[`${identifier}/visiting`]).toMatchObject({
+	expect(
+		output[menu].forms[form].actions.update_case.update[
+			`${identifier}/${property}`
+		],
+	).toMatchObject({
 		question_path: "/data/members",
 	});
-	expect(writes).not.toHaveProperty(`${identifier}/${property}`);
 });

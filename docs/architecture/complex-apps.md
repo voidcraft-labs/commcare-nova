@@ -516,7 +516,11 @@ record. The executor checks that the reached record and the route still
 exist in the worker’s authorized data with the restored types. Unfixed
 links can reach different case types. Each write uses the reached row’s
 schema. A locally spelled identifier already coalesced by a prior
-submission also carries the server’s link witness for that alias.
+submission also carries the server’s link witness for that alias. A worker
+with a missing or stale alias witness can reopen the form to refresh it.
+A property rename cannot silently change the key a literal link writes.
+The dependency index includes known case types with that key because
+the link can reach cases created elsewhere in the project.
 
 **App-wide case-property rename is one explicit semantic command.**
 `renameCaseProperties` is the only mutation allowed in its batch, its relation

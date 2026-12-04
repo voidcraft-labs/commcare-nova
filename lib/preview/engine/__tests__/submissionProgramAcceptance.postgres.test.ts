@@ -1820,7 +1820,7 @@ describe("engine → builder → executor acceptance", () => {
 					declaredType?: string;
 					propertyType?: "time" | "text" | "int";
 					edited?: boolean;
-					lexical?: boolean;
+					lexical?: true | "missing-witness";
 				} = {},
 			) => {
 				const sourceField = Object.values(doc.fields).find(
@@ -1928,9 +1928,12 @@ describe("engine → builder → executor acceptance", () => {
 							})),
 						}
 					: restore;
-				const aliasLinks = options.lexical
-					? await readAliasLinkWitnesses(store, APP_ID, snapshot)
-					: undefined;
+				const aliasLinks =
+					options.lexical === "missing-witness"
+						? {}
+						: options.lexical
+							? await readAliasLinkWitnesses(store, APP_ID, snapshot)
+							: undefined;
 				const choices = formCaseSelections(doc, form).map((selection) => ({
 					selection: selection.uuid,
 					caseId: selection.caseType === "member" ? member : household,
@@ -2122,6 +2125,13 @@ describe("engine → builder → executor acceptance", () => {
 				.execute();
 			await connect("district-b", "district");
 			if (!advanced) {
+				await expect(
+					submit("received-linked-alias-absent-at-open", undefined, {
+						lexical: "missing-witness",
+					}),
+				).rejects.toMatchObject({
+					rejection: { reason: "missing-connection" },
+				});
 				const held = await submit("received-linked-alias", undefined, {
 					lexical: true,
 				});
