@@ -60,11 +60,13 @@ import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
 import { staleSourceTranslation } from "@/lib/doc/sourceLanguage";
 import type { Mutation } from "@/lib/doc/types";
-import type {
-	BlueprintDoc,
-	CaseProperty,
-	PersistableDoc,
-	Uuid,
+import {
+	type BlueprintDoc,
+	type CaseProperty,
+	effectiveCaseSearchConfig,
+	type PersistableDoc,
+	searchOpensOnList,
+	type Uuid,
 } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
@@ -1774,25 +1776,44 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 	// A historical source sorted its starting-value maps. For those forms
 	// the deployed Nova revision is the baseline for what Nova held, while
 	// the current HQ read supplies the order to review and adopt.
-	let claimedBase = readings.unrecordedPreloadForms?.length
-		? UNFROZEN.produce(B, (draft) => {
-				for (const uuid of readings.unrecordedPreloadForms ?? []) {
-					const form = draft.forms[uuid];
-					const previous = ref.forms[uuid];
-					if (!form || !previous) continue;
-					delete form.openingAssignments;
-					delete form.heldOpeningOrder;
-					delete form.heldBasicOpening;
-					Object.assign(form, {
-						...(previous.openingAssignments && {
-							openingAssignments: previous.openingAssignments,
-						}),
-						...(previous.heldOpeningOrder && { heldOpeningOrder: true }),
-						...(previous.heldBasicOpening && { heldBasicOpening: true }),
-					});
-				}
-			})
-		: B;
+	// A baseline from the earlier reader can have an inline flag on a
+	// list-first menu that the reference document never held. Bring it
+	// through the same diff and conflict checks as a new HQ setting.
+	const unheldSearches = B.moduleOrder.filter((uuid) => {
+		const menu = ref.modules[uuid];
+		const previous = menu && effectiveCaseSearchConfig(menu);
+		return (
+			effectiveCaseSearchConfig(B.modules[uuid])?.inactiveFormsReadSearch ===
+				true &&
+			searchOpensOnList(previous?.workflow) &&
+			previous?.inactiveFormsReadSearch !== true
+		);
+	});
+	let claimedBase =
+		readings.unrecordedPreloadForms?.length || unheldSearches.length
+			? UNFROZEN.produce(B, (draft) => {
+					for (const uuid of readings.unrecordedPreloadForms ?? []) {
+						const form = draft.forms[uuid];
+						const previous = ref.forms[uuid];
+						if (!form || !previous) continue;
+						delete form.openingAssignments;
+						delete form.heldOpeningOrder;
+						delete form.heldBasicOpening;
+						Object.assign(form, {
+							...(previous.openingAssignments && {
+								openingAssignments: previous.openingAssignments,
+							}),
+							...(previous.heldOpeningOrder && { heldOpeningOrder: true }),
+							...(previous.heldBasicOpening && { heldBasicOpening: true }),
+						});
+					}
+					for (const uuid of unheldSearches) {
+						const search = draft.modules[uuid]?.caseSearchConfig;
+						if (search && "inactiveFormsReadSearch" in search)
+							delete search.inactiveFormsReadSearch;
+					}
+				})
+			: B;
 	if (omitted.size) {
 		const { installationProfiles, ...settings } = claimedBase.appSettings;
 		const retained = Object.entries(installationProfiles ?? {}).filter(
