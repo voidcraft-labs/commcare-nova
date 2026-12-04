@@ -884,11 +884,13 @@ active Basic action both create with that ID, the Basic block follows the
 authored block in the submission. Its later writes take precedence. Each
 entry still requires an unused ID when it first submits.
 
-An older inactive action can carry raw extension metadata. Nova republishes
-that metadata in the same action slot. HQ's current Basic Case Management
-save resets it to a child relationship and changes the export columns it
-generates for the inactive slot. The separately authored active Save to Case
-extension keeps its relationship through both editors.
+Some older apps store an extension relationship on a Basic subcase action.
+Nova reports this state at the action because saving it in HQ's current Case
+Management editor resets the relationship to child, changes the index export
+paths from host to parent, and removes the relationship export column.
+An inactive Basic child can still supply its entry's case ID. The separately
+authored active Save to Case extension keeps its relationship through both
+editors.
 
 A question can keep a case validation after an HQ builder moves the write to
 another question. For example, a former case-name question may become an

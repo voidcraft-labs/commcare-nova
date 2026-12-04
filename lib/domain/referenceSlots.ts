@@ -2483,7 +2483,6 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.editorCaseType": "wire-token",
 	"caseOperations[].placement.noImplicitUpdate": "config",
 	"caseOperations[].placement.rawRename": "config",
-	"caseOperations[].placement.inactiveExtension": "config",
 	"caseOperations[].placement.noRenameGuard": "config",
 	"caseOperations[].placement.renameIndex": "config",
 	"caseOperations[].placement.noRetypeKeyGuard": "config",
