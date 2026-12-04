@@ -962,16 +962,24 @@ async function readOpening(
 				))
 			)
 				return reopen;
-			if (
-				choice.androidLookup &&
-				(choice.androidLookup.moduleUuid !== next.moduleUuid ||
-					(choice.androidLookup.command !== undefined &&
-						(choice.androidLookup.command.kind !== "form" ||
-							choice.androidLookup.command.module !== args.module ||
-							choice.androidLookup.command.form !== args.form)) ||
-					!(await observeLookup(choice.androidLookup, next.chosenCaseIds)))
-			)
-				return unavailable;
+			if (choice.androidLookup) {
+				const command = choice.androidLookup.command;
+				const ownsChoice =
+					command === undefined ||
+					(command.kind === "form" &&
+						command.module === args.module &&
+						command.form === args.form) ||
+					(command.kind === "search" &&
+						command.module === next.moduleUuid &&
+						command.forForm?.module === args.module &&
+						command.forForm?.form === args.form);
+				if (
+					choice.androidLookup.moduleUuid !== next.moduleUuid ||
+					!ownsChoice ||
+					!(await observeLookup(choice.androidLookup, next.chosenCaseIds))
+				)
+					return unavailable;
+			}
 			choices = [
 				...choices,
 				{ selection: choice.selection, caseId: choice.caseId },
