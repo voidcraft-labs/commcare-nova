@@ -1919,13 +1919,6 @@ describe("engine → builder → executor acceptance", () => {
 							],
 						},
 					];
-				if (declaredRoute !== undefined) {
-					await store.applySchemaChange({
-						appId: APP_ID,
-						caseType: declaredRoute,
-						caseTypeSchemas: buildCaseTypeMap(scopedDoc),
-					});
-				}
 
 				const entry = testUuid(id + label);
 				const restore = await store.readDeviceCaseDatabase({
@@ -2042,21 +2035,37 @@ describe("engine → builder → executor acceptance", () => {
 					identity: IDENTITY,
 					opening: await verifyFormOpening(secret, audience, signed),
 				});
-				return store.applySubmission(
-					submissionEnvelopeArgs(mutation, APP_ID, {
-						...built,
-						submissionReceipt: {
-							...buildSubmissionReceiptIdentity({
-								appId: APP_ID,
-								identity: IDENTITY,
-								mutation,
-								projection,
-							}),
-							expectedAppMutationSeq: 0,
-							blueprintDigest: audience.blueprintDigest,
-						},
-					}),
-				);
+				if (declaredRoute !== undefined) {
+					await store.applySchemaChange({
+						appId: APP_ID,
+						caseType: declaredRoute,
+						caseTypeSchemas: buildCaseTypeMap(scopedDoc),
+					});
+				}
+				try {
+					return await store.applySubmission(
+						submissionEnvelopeArgs(mutation, APP_ID, {
+							...built,
+							submissionReceipt: {
+								...buildSubmissionReceiptIdentity({
+									appId: APP_ID,
+									identity: IDENTITY,
+									mutation,
+									projection,
+								}),
+								expectedAppMutationSeq: 0,
+								blueprintDigest: audience.blueprintDigest,
+							},
+						}),
+					);
+				} finally {
+					if (declaredRoute !== undefined)
+						await db
+							.deleteFrom("case_type_schemas")
+							.where("app_id", "=", APP_ID)
+							.where("case_type", "=", declaredRoute)
+							.execute();
+				}
 			};
 			await expect(submit("missing")).rejects.toBeInstanceOf(
 				SubmissionRejectedError,
