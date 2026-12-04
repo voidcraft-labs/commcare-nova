@@ -2371,6 +2371,21 @@ interface with the authored payload. The external app receives neither
 credential. The server stores credential digests and authenticates the reply by
 possession of the return credential.
 
+Android evaluates the lookup arguments as it opens the case list. Its current
+command determines the entry and menu declarations and can belong to another
+menu that asked to choose a parent. A completed query or a selected-case
+collection can add an instance through the session frame. Preview uses the
+same suite declarations, then loads the selected worker's fixture data through
+its signed session. A missing instance faults when an evaluated expression
+reads it. An earlier argument replaced by another argument of the same name
+and a branch Android never evaluates require no data read.
+
+A match key runs in its own case row context. Core binds a path through the
+same instance to the row's unbound positions. A predicate on a step supplies
+its own position or filter. With two cases in an inline query, an unfiltered
+count of that instance can send two before case selection and return one
+when calculating each row’s match key.
+
 The browser reads the reply for the app, Project, signed-in session, Preview run
 and invocation frame that opened it. The form checks the invoking question and
 repeat row before applying returned answers. A returned file can be staged only
