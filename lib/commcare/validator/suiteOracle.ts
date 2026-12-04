@@ -2044,6 +2044,7 @@ export interface SuiteMediaContext {
 	readonly manifest: ReadonlySet<string>;
 	/** Exact saved navigation audio paths whose source had no file to bundle. */
 	readonly retainedUnavailableAudio?: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly retainedUnavailableImages?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
@@ -2110,6 +2111,10 @@ function checkMediaResolution(
 				manifest.has(wirePath) ||
 				(form === "audio" &&
 					mediaContext.retainedUnavailableAudio
+						?.get(localeId)
+						?.has(stringValue)) ||
+				(form === "image" &&
+					mediaContext.retainedUnavailableImages
 						?.get(localeId)
 						?.has(stringValue))
 			)

@@ -40,6 +40,7 @@ import {
 	navigationIconAddress,
 	navigationMediaOverride,
 	ordinaryNavigationAudioAddress,
+	ordinaryNavigationIconAddress,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import {
@@ -79,6 +80,7 @@ export interface CommCareLocalization {
 		carrier: NavigationMedia,
 	): {
 		icon: ReturnType<typeof storedNavigationFile>;
+		iconAddress?: string;
 		audioLabel: ReturnType<typeof storedNavigationFile>;
 		audioAddress?: string;
 	};
@@ -92,6 +94,7 @@ export interface CommCareLocalization {
 		carrier: NavigationMedia,
 	): {
 		readonly icon?: IconRef | "blank" | null;
+		readonly iconAddress?: string;
 		readonly audioLabel?: MediaAssetId | "blank" | null;
 		readonly audioAddress?: string;
 	};
@@ -254,6 +257,7 @@ export function commCareLocalization(
 			const tag = tagFor(code);
 			return {
 				icon: storedNavigationFile(carrier, "icon", tag),
+				iconAddress: ordinaryNavigationIconAddress(carrier, tag),
 				audioLabel: storedNavigationFile(carrier, "audioLabel", tag),
 				audioAddress: ordinaryNavigationAudioAddress(carrier, tag),
 			};
@@ -283,6 +287,7 @@ export function commCareLocalization(
 			);
 			return {
 				icon: storedNavigationFile(carrier, "icon", icon),
+				iconAddress: ordinaryNavigationIconAddress(carrier, icon),
 				audioLabel: storedNavigationFile(carrier, "audioLabel", audio),
 				audioAddress: ordinaryNavigationAudioAddress(carrier, audio),
 			};

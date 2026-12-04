@@ -1234,7 +1234,7 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
-	it.each(["http", "https"])(
+	it.each(["http", "https", "HTTPS", "HtTp"])(
 		"keeps a %s icon address independently of its ordinary file",
 		async (scheme) => {
 			const address = `${scheme}://media.example.invalid/menu.png`;
@@ -1321,6 +1321,84 @@ describe("an override of a generated media key in `translations`", () => {
 			expect(tables.es.get(key)).toBe(address);
 			expect(tables.en.get(key)).toMatch(/^jr:\/\/file\//);
 		}
+	});
+
+	it.each([false, true])(
+		"checks the native packaging read of a translated icon carried only by an image map (blank source: %s)",
+		async (blankSource) => {
+			const result = await readWithMedia(caseListApp(), (json) => {
+				const module = json.modules[1];
+				module.media_image = { en: MENU_ICON, es: MENU_ICON };
+				const details = module.case_details as Record<
+					string,
+					Record<string, unknown>
+				>;
+				details.short.columns = [
+					{
+						model: "case",
+						field: "name",
+						format: "enum-image",
+						header: { en: "Visit icon", es: "Visit icon" },
+						enum: [
+							{
+								key: "new",
+								value: { ...(blankSource && { en: "" }), es: OTHER_ICON },
+							},
+						],
+					},
+				];
+				json.translations = { en: { "modules.m1.icon": OTHER_ICON } };
+				json.build_profiles = { english: { name: "English", langs: ["en"] } };
+			});
+			if (blankSource) {
+				expect(findings(result)).toContain(
+					"application-and-settings/translations-generated-navigation-file-not-packaged",
+				);
+			} else {
+				expect(findings(result)).toEqual([]);
+				if (result.kind !== "read")
+					throw new Error("The case image did not read.");
+				const doc = result.draft.doc;
+				const menu = doc.modules[doc.moduleOrder[1]];
+				expect(menu.mediaByLanguage?.eng?.iconOverride).toBe(
+					testMediaAssetId("other-icon"),
+				);
+				expect(menu.caseListConfig?.columns[0]).toMatchObject({
+					kind: "image-map",
+					mapping: [{ value: "new", assetId: testMediaAssetId("other-icon") }],
+				});
+			}
+		},
+	);
+
+	it("keeps an HTTP icon when the ordinary icon activates the locale but has no file", async () => {
+		const missing = "jr://file/commcare/image/original-unmapped.png";
+		const address = "http://media.example.invalid/Clinic icon.png";
+		const original = await readWithMedia(app(), (json) => {
+			json.langs = ["en"];
+			json.modules[0].media_image = { en: missing };
+			json.translations = { en: { "modules.m0.icon": address } };
+		});
+		expect(findings(original)).toEqual([]);
+		if (original.kind !== "read") throw new Error("The menu did not read.");
+		expect(original.draft.facts.pendingMedia).not.toContainEqual(
+			expect.objectContaining({ path: missing }),
+		);
+		const doc = original.draft.doc;
+		const assets = manifestFor(doc);
+		const emitted = expandDoc(doc, { assets });
+		const key = "modules.m0.icon";
+		expect(emitted.modules[0].media_image.en).toBe(missing);
+		expect(emitted.translations?.en?.[key]).toBe(address);
+		const { tables } = compileCczParts(emitted, doc.appName, doc, {
+			assets,
+			runtimeTarget: {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			},
+		});
+		expect(tables.en.get(key)).toBe(address);
 	});
 
 	it("can clear only a saved audio address and restore the ordinary recording", async () => {

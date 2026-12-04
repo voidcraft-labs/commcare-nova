@@ -10,6 +10,7 @@ import {
 	navigationIconAddress,
 	navigationMediaOverride,
 	ordinaryNavigationAudioAddress,
+	ordinaryNavigationIconAddress,
 	storedNavigationFile,
 } from "./navigationMedia";
 import { ownRecordValue, recordFromEntries } from "./records";
@@ -125,6 +126,10 @@ export function rebaseNavigationMedia(
 			);
 			const iconAddressOverride = navigationIconAddress(carrier, from(tag));
 			const audioAddressOverride = navigationAudioAddress(carrier, from(tag));
+			const ordinaryIconAddress = ordinaryNavigationIconAddress(
+				carrier,
+				from(tag),
+			);
 			const ordinaryAudioAddress = ordinaryNavigationAudioAddress(
 				carrier,
 				from(tag),
@@ -136,6 +141,7 @@ export function rebaseNavigationMedia(
 				!audioLabelOverride &&
 				iconAddressOverride === undefined &&
 				audioAddressOverride === undefined &&
+				ordinaryIconAddress === undefined &&
 				ordinaryAudioAddress === undefined
 			)
 				continue;
@@ -148,6 +154,7 @@ export function rebaseNavigationMedia(
 				...(iconAddressOverride !== undefined && { iconAddressOverride }),
 				...(audioLabelOverride && { audioLabelOverride }),
 				...(audioAddressOverride !== undefined && { audioAddressOverride }),
+				...(ordinaryIconAddress !== undefined && { ordinaryIconAddress }),
 				...(ordinaryAudioAddress !== undefined && { ordinaryAudioAddress }),
 				...(icon !== shared.icon && { icon: icon ?? null }),
 				...(audioLabel !== shared.audioLabel && {

@@ -133,10 +133,15 @@ def test_generated_navigation_icon_needs_a_file_in_the_web_apps_release(
 
 
 
-@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize(
+    "scheme,ordinary_missing,spaces",
+    [("http", False, False), ("https", False, False), ("http", True, True)],
+)
 def test_generated_navigation_icon_uses_web_apps_resource_resolution(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, scheme,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, scheme, ordinary_missing, spaces,
 ):
+    from urllib.parse import unquote
+
     from proof.hq import operations
 
     editor_driver.start()
@@ -153,8 +158,12 @@ def test_generated_navigation_icon_uses_web_apps_resource_resolution(
             ordinary = stored["modules"][0]["media_image"]["en"]
             assert ordinary.endswith(f"/{icon_name}")
             media = stored["multimedia_map"][ordinary]
-            address = f"{scheme}://{origin.removeprefix('http://')}/hq/multimedia/file/{media['media_type']}/{media['multimedia_id']}/{icon_name}"
+            name = "Clinic icon.png" if spaces else icon_name
+            address = f"{scheme}://{origin.removeprefix('http://')}/hq/multimedia/file/{media['media_type']}/{media['multimedia_id']}/{name}"
             app = operations.held_app(project.unit, project.app_id)
+            if ordinary_missing:
+                app.get_module(0).media_image["en"] = apps.UNMAPPED_GENERATED_ICON
+                app.get_module(0).get_form(0).media_image["en"] = ordinary
             app.set_translations("en", {**app.translations.get("en", {}), key: address})
             app.save()
             stored.clear()
@@ -168,4 +177,7 @@ def test_generated_navigation_icon_uses_web_apps_resource_resolution(
     assert not run.page_errors, run.page_errors
     (menu,) = run.screens
     (visit,) = [item for item in menu["commands"] if item["text"] == "Visits"]
-    assert visit["image"] == (address if scheme == "http" else None), visit
+    if scheme == "http":
+        assert unquote(visit["image"]) == address, visit
+    else:
+        assert visit["image"] is None, visit

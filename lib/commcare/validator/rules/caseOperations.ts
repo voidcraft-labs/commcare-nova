@@ -768,16 +768,21 @@ function validateOperation(
 		operation.target.kind === "op" &&
 		priorCreates.has(operation.target.opUuid);
 	const workerRecord = addressesWorkerRecord(ctx.form, operation);
+	const directWorker =
+		operation.action === "update" && operation.target.kind === "worker-record";
+	const directOpeningChoice = directSelectionId && directlyChosen;
 	if (
 		editorCaseType !== undefined &&
 		(!(
 			directlyCreated ||
 			directlySelected ||
-			(directSelectionId && directlyChosen)
+			directOpeningChoice ||
+			directWorker
 		) ||
-			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
+			(RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) &&
+				!(editorCaseType === USERCASE_CASE_TYPE && directOpeningChoice)) ||
 			(RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
-				!(directSelectionId && directlyChosen && workerRecord)))
+				!(workerRecord && (directOpeningChoice || directWorker))))
 	)
 		errors.push(
 			opError(
