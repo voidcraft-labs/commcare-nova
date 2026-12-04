@@ -764,6 +764,7 @@ def test_basic_repeat_connections_to_a_selected_parent_follow_worker_row_materia
             ) as release:
                 for row_count in (0, 2):
                     with release.run(f"{phase}-{row_count}-rows"):
+                        starting_submissions = len(release.hq.submissions)
                         web = apps.web(formplayer_runner, release)
                         menu = _open_command(web, web.navigate(), "Households")
                         result = _open_command(web, menu, "Household roster")
@@ -782,7 +783,7 @@ def test_basic_repeat_connections_to_a_selected_parent_follow_worker_row_materia
 
                         if row_count and not name.isascii():
                             assert form.get("status") == "error", form
-                            assert form.get("exception") and not release.hq.submissions, form
+                            assert form.get("exception") and len(release.hq.submissions) == starting_submissions, form
                             evidence(f"basic-repeat-connection-{phase}-row-refusal", {"name": name, "error": form["exception"]})
                             continue
 
@@ -795,7 +796,7 @@ def test_basic_repeat_connections_to_a_selected_parent_follow_worker_row_materia
                         }
                         reply = web.submit(session, entered)
                         assert reply["status"] == "success", reply
-                        [submitted] = release.hq.submissions
+                        [submitted] = release.hq.submissions[starting_submissions:]
                         root = etree.fromstring(submitted.instance)
                         indices = root.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
                         assert len(indices) == row_count, submitted.instance
