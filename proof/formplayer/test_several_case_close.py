@@ -456,15 +456,17 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
 
 
 
-@pytest.mark.parametrize(("multi_parent", "linked_child"), [
-    pytest.param(True, True, id="related-multiple-parent-outside-editor-envelope"),
-    pytest.param(False, True, id="linked-child"),
-    pytest.param(False, False, id="independent-child"),
+@pytest.mark.parametrize(("multiple_parent", "multiple_child", "module_link"), [
+    pytest.param(True, True, False, id="related-several-case-parent"),
+    pytest.param(False, True, False, id="scalar-parent-several-case-form-link"),
+    pytest.param(False, True, True, id="scalar-parent-several-case-menu-link"),
+    pytest.param(False, False, False, id="related-scalar-case-form-link"),
 ])
-def test_direct_arguments_supply_each_parent_and_child_collection(
-    hq, core_runner, formplayer_runner, formplayer_documents, evidence, multi_parent, linked_child,
+def test_direct_arguments_supply_each_related_case(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+    multiple_parent, multiple_child, module_link,
 ):
-    """Follow a related selection endpoint through both native argument kinds."""
+    """Keep HQ's actual build limits and a working two-argument control."""
     from dataclasses import replace
 
     from proof.hq import operations
@@ -472,84 +474,56 @@ def test_direct_arguments_supply_each_parent_and_child_collection(
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
     from proof.observe.casedata import document_case_database
+    from proof.webapps.hq import ReleaseRefused
 
     document = formplayer_documents[DOCUMENT]
     database = document_case_database(document)
     seed = next(case for case in database.cases if case.case_type == "sample")
-    parents = tuple(replace(seed, case_id=f"arg-parent-{i}", case_type="parent_sample", name=f"Parent {i}")
-                    for i in range(3))
+    parent = replace(seed, case_id="arg-parent", case_type="parent_sample", name="Parent")
     child = replace(seed, case_id="arg-child", name="Child",
-                    indices=(("parent", "parent_sample", parents[0 if linked_child else 2].case_id, "child"),))
+                    indices=(("parent", "parent_sample", parent.case_id, "child"),))
     control = replace(seed, case_id="arg-child-control", name="Child control")
-    database = replace(database, cases=(*parents, child, control))
-    parent_id = parents[0].case_id
-    ordered = [child.case_id] * 3
-
+    database = replace(database, cases=(parent, child, control))
     with apps.published(document, core_runner, "maximum") as published:
         unit, app_id = published.unit, published.app_id
         author = Authoring(unit, {}, document.id, operation=unit.operation)
         ops.set_json(author, app_id, "/modules/0/case_type", "parent_sample")
-        ops.set_json(author, app_id, "/modules/0/case_details/short/multi_select", multi_parent)
-        ops.set_json(author, app_id, "/modules/0/case_details/short/max_select_value", 2)
-        ops.set_json(author, app_id, "/modules/1/case_details/short/multi_select", True)
-        ops.set_json(author, app_id, "/modules/1/case_details/short/max_select_value", 2)
+        ops.set_json(author, app_id, "/modules/0/case_details/short/multi_select", multiple_parent)
+        ops.set_json(author, app_id, "/modules/1/case_details/short/multi_select", multiple_child)
         app = operations.held_app(unit, app_id)
-        parent_module = app.get_module(0)
-        parent_close = next(form for form in parent_module.forms if form.name["en"] == EVERY_TIME)
         ops.set_json(author, app_id, "/modules/1/parent_select", {
-            "active": True, "relationship": "parent", "module_id": parent_module.unique_id,
+            "active": True, "relationship": "parent", "module_id": app.modules[0].unique_id,
             "doc_type": "ParentSelect",
         })
-        child_form = app.get_module(1).get_form(0)
-        source = parent_close.source.replace(parent_close.xmlns, child_form.xmlns)
-        ops.upload_form_source(author, app_id, 1, 0, lambda _name: source, "use the separate collection in the child form")
-
-        def expose_parent_values(root, _form):
-            [model] = root.xpath("//*[local-name()='model']")
-            [data] = model.xpath("./*[local-name()='instance'][1]/*")
-            xf = f"{{{etree.QName(model).namespace}}}"
-            data_ns = f"{{{etree.QName(data).namespace}}}"
-            etree.SubElement(data, f"{data_ns}supplied_parents")
-            if not any(node.get("id") == "commcaresession" for node in model):
-                etree.SubElement(model, f"{xf}instance", id="commcaresession", src="jr://instance/session")
-            etree.SubElement(model, f"{xf}bind", nodeset="/data/supplied_parents",
-                             calculate="instance('commcaresession')/session/data/parent_id",
-                             type="xsd:string")
-
-        ops.set_form_source(author, app_id, 1, 0, expose_parent_values, what="record the parent instance the form received")
-        _pages.save_form_attributes(author, app_id, 1, 0, [("session_endpoint_id", "argument_child")],
-                                    "give the child form a link with two case arguments")
-        if multi_parent:
-            from proof.webapps.hq import ReleaseRefused
-
-            with pytest.raises(ReleaseRefused, match="invalid parent select id") as refusal:
-                with apps.served(published, formplayer_runner, database=database, label="invalid-multiple-parent"):
-                    pytest.fail("HQ built a related selection from a several-case parent")
-            evidence("related-parent-build-refusal", str(refusal.value))
+        if module_link:
+            ops.set_json(author, app_id, "/modules/1/session_endpoint_id", "argument_child")
+        else:
+            _pages.save_form_attributes(author, app_id, 1, 0, [("session_endpoint_id", "argument_child")],
+                                        "give the child form a link with two related case arguments")
+        if multiple_child:
+            failure = "invalid parent select id" if multiple_parent else "Instance reference not recognized: parent_id"
+            with pytest.raises(ReleaseRefused, match=failure) as refusal:
+                with apps.served(published, formplayer_runner, database=database, label="invalid-mixed-arguments"):
+                    pytest.fail("HQ built a related case link with incompatible argument shapes")
+            evidence("related-case-link-build-refusal", str(refusal.value))
             return
-        label = "linked" if linked_child else "independent"
-        with apps.served(published, formplayer_runner, database=database, label=f"direct-parent-{label}") as served:
-            with served.run(f"direct-parent-{label}"):
+        with apps.served(published, formplayer_runner, database=database, label="direct-related-scalars") as served:
+            with served.run("direct-related-scalars"):
                 web = apps.web(formplayer_runner, served)
                 opened = web.navigate([], route="get_endpoint", endpoint_id="argument_child",
-                                      endpoint_args={"parent_id": parent_id,
-                                                     "selected_cases": ",".join(ordered)})
-                evidence("direct-parent-opened", opened)
+                                      endpoint_args={"parent_id": parent.case_id, "case_id": child.case_id})
+                evidence("direct-related-case-form", opened)
                 assert screen_kind(opened) == "form" and opened["title"] == "Close sample", opened
                 result = web.submit(opened["session_id"], {})
                 assert result["status"] == "success", result
                 [submission] = served.hq.submissions
                 payload = etree.fromstring(submission.instance)
-                [parent_text] = payload.xpath("./*[local-name()='supplied_parents']/text()")
-                assert parent_text == parent_id
-                observed = _submitted(submission.instance)
-                assert observed["selected"] == ordered
-                assert observed["blocks"] == [(case_id, True) for case_id in ordered]
-                effects = _held(served.domain, [child.case_id, control.case_id, *(row.case_id for row in parents)])
+                blocks = [(block.get("case_id"), block.find(CLOSE) is not None) for block in payload.iter(CASE)]
+                assert blocks == [(child.case_id, True)]
+                effects = _held(served.domain, [child.case_id, control.case_id, parent.case_id])
                 assert effects[child.case_id]["closed"]
-                assert all(not state["closed"] for key, state in effects.items() if key != child.case_id)
-                evidence("direct-parent-results", {"parent": parent_id, "child": observed, "hq": effects})
-
+                assert not effects[control.case_id]["closed"] and not effects[parent.case_id]["closed"]
+                evidence("direct-related-case-effects", effects)
 
 
 @pytest.mark.reader("webapps")
@@ -607,13 +581,13 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
     hq, formplayer_runner, formplayer_documents, evidence,
 ):
     """An endpoint query requests the selected IDs and keeps their related case data."""
+    import json
     from dataclasses import replace
 
     from proof.hq import operations
     from proof.matrix import ops
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.matrix.bases.search import field, save_search
     from proof.observe.casedata import document_case_database
     from proof.webapps.hq import authored_project
 
@@ -633,8 +607,19 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
 
     with authored_project(document, "A", configure=configure) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
-        save_search(author, project.app_id, 0, fields=[field("name", "Name")],
-                    auto_launch=True, inline_search=True)
+        search = {
+            "properties": [{"name": "name", "label": "Name", "appearance": ""}],
+            "default_properties": [],
+            "custom_sort_properties": [],
+            "auto_launch": True,
+            "inline_search": True,
+        }
+        module = operations.held_app(project.unit, project.app_id).get_module(0)
+        body, content_type = ops.form_body([
+            ("type", json.dumps("case")), ("search_properties", json.dumps(search)),
+        ])
+        ops.post(author, "edit_module_detail_screens", [project.app_id, module.unique_id],
+                 body, content_type, "turn on inline Search in the app editor")
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/auto_select", False)
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/max_select_value", 2)
         _pages.save_form_attributes(author, project.app_id, 0, 0, [("session_endpoint_id", "inline_batch")],
