@@ -188,6 +188,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"advanced-index-name-requires-android": [
 		"forms-and-case-writes/advanced-open-connection-unicode-name",
+		"forms-and-case-writes/subcases-reference-id-unicode-writer",
 	],
 	"answer-name-requires-android": [
 		"questions/submitted-answer-name-only-android-stores",
@@ -430,6 +431,8 @@ export const PLATFORM_FEATURE_ENTRIES = {
 
 /** HELD entries that differ by platform and that no author choice reaches, with why. */
 export const AMBIENT_PLATFORM_ENTRIES = {
+	"application-and-settings/translations-generated-navigation-icon-address":
+		"Only an HQ import can supply a generated web address. Android resolves it when it draws the menu or prepares its options.",
 	"questions/any-other-per-row-token-the-first-token-web-apps-per-row-pattern":
 		"Nova writes the normalized number of items or repeats per row. The spelling of an equivalent number is determined at export.",
 	"questions/a-multi-token-string-holding-tokens-no-runtime-reads-on-that":

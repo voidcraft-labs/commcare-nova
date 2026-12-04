@@ -107,11 +107,12 @@ Android grid tile to play a web recording. Web Apps shows the audio control
 and uses the address it can resolve. To use the ordinary recording again,
 choose **Use shared spoken label** in the language’s appearance settings.
 
-A navigation icon brought in from CommCare HQ can also use a web address.
-Android requests HTTP and HTTPS images when it can reach the address. Web Apps
-passes direct HTTP addresses to the browser. An HTTPS address needs an entry
-in the release’s media map to show in Web Apps. Choose **Use shared icon** to
-return to the ordinary image for that language.
+A navigation icon brought in from CommCare HQ can use a web address. Web Apps
+passes direct HTTP addresses to the browser. Other addresses need an entry
+in the released media map. Android can stop when it draws a menu row with a
+web icon or prepares a case list’s Register action with one. Preview shows
+which screen is affected in the selected language. Choose **Use shared icon**
+to return to the ordinary image for that language.
 
 A case list image can use a different file for each language. Select the
 language in the Builder, then open the image field in the case list and
@@ -126,8 +127,6 @@ In **App setup → Languages → Installation profiles**, give your team’s pro
 In Preview, open the worker language menu and choose the installation profile. You can switch between its languages just as your team can. **All app languages** uses the full app and its usual starting language.
 
 For an app that runs on Android, open **Publish → Mobile app file**, choose a published project space, then choose the installation profile or **All app languages**. A profile with a practice worker needs that project's data. Publish to the project space first. If Nova asks to check the worker, open the exact version in **Releases → Deploy → Download to Android → Offline Installation** in CommCare HQ. The first **Application Profile** is always the ordinary installation in every interface language. Choose the named profile below the first entry and download its **CommCare_vN.ccz**. Return to Nova to finish the check.
-
-If a screen shows a navigation icon that uses a web address, CommCare for Android can stop when the worker opens that screen. Preview shows the affected screen and language. You can choose a language that uses a packaged image or switch to the shared icon.
 
 CommCare HQ shows only the profile names in its download menu. If two look the same or a name is blank, give each a different name on the Releases page under **Application Profiles**. Leave each row's languages and worker in place. Save, bring the changes into Nova, publish and make a new version. When a profile needs a new ID to keep its files separate, follow Nova's repair before making the version. A Web Apps-only release runs in the browser.
 

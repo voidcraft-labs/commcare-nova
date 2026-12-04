@@ -164,6 +164,7 @@ import {
 import {
 	accountNavigationMediaOverride,
 	shownBlockMedia,
+	withReadNavigationMediaFiles,
 } from "./menus/navMedia";
 import {
 	parentFollowUpsReturnToTheList,
@@ -2513,8 +2514,9 @@ export function* assembleDocumentSteps(
 	}
 
 	// 2. The declaration, over the document as it stands, in every reading.
-	const working = withSearchValidationCaptions(
-		ctx.doc ?? provisionalDocument(ctx),
+	const working = withReadNavigationMediaFiles(
+		ctx,
+		withSearchValidationCaptions(ctx.doc ?? provisionalDocument(ctx)),
 	);
 	primeSearchHeadingWording(ctx, working);
 	const declaration = judgeDeclaration(

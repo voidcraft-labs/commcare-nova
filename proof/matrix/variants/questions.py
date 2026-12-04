@@ -3186,6 +3186,15 @@ def save_to_case_other_type(authoring, app_id):
     )
 
 
+
+def save_to_case_keep_native_rename(authoring, app_id):
+    """The editor keeps the name calculation with its spaces on a selected case."""
+    _followup(
+        authoring, app_id, "save-to-case-keep-native-rename",
+        _block("rename", "case", "<update><case_name/></update>", MENU_CASE,
+               [("update/case_name", 'calculate="concat(&apos;  &apos;, &apos;Reopened  &apos;)"')]),
+    )
+
 def save_to_case_close_other_type(authoring, app_id):
     """A close keeps the editor label separately from the type of the selected case."""
     _followup(

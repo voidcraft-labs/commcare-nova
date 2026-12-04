@@ -31,6 +31,7 @@ import {
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import { contentRunsOn } from "@/lib/domain/platformUses";
+import { previewNavigationMedia } from "@/lib/preview/engine/navigationMedia";
 import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
 import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
@@ -829,14 +830,25 @@ describe("an override of a generated media key in `translations`", () => {
 		);
 	});
 
-	it("refuses a same-asset alias HQ does not package as an exact path", async () => {
+	it("keeps the missing result of an unpackaged alias of an installed icon", async () => {
 		const outcome = await readWithMedia(app(), (json) => {
 			json.modules[0].media_image = { en: MENU_ICON };
 			overriding(json, { "modules.m0.icon": MENU_ICON_ALIAS });
 		});
-		expect(findings(outcome)).toEqual([
-			"application-and-settings/translations-generated-navigation-file-not-packaged",
-		]);
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The alias did not read.");
+		const doc = outcome.draft.doc;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const media = previewNavigationMedia(doc, "eng");
+		expect(menu.mediaByLanguage?.eng?.iconAddressOverride).toBe(
+			MENU_ICON_ALIAS,
+		);
+		expect(media.projected(menu).icon).toBeUndefined();
+		expect(media.iconAddressAt(menu)).toBeUndefined();
+		const assets = manifestFor(doc);
+		const emitted = expandDoc(doc, { assets });
+		expect(emitted.translations?.en["modules.m0.icon"]).toBe(MENU_ICON_ALIAS);
+		expect(emitted.modules[0].media_image.en).not.toBe(MENU_ICON_ALIAS);
 	});
 
 	it("counts the ordinary file in a full installation and checks each named profile", async () => {
@@ -854,9 +866,18 @@ describe("an override of a generated media key in `translations`", () => {
 					};
 			});
 		expect(findings(await read(false))).toEqual([]);
-		expect(findings(await read(true))).toEqual([
-			"application-and-settings/translations-generated-navigation-file-not-packaged",
-		]);
+		const limited = await read(true);
+		expect(findings(limited)).toEqual([]);
+		if (limited.kind !== "read") throw new Error("The named app did not read.");
+		const doc = limited.draft.doc;
+		const module = doc.modules[doc.moduleOrder[0]];
+		const [profile] = Object.values(doc.appSettings.installationProfiles ?? {});
+		expect(previewNavigationMedia(doc, "spa").projected(module).icon).toBe(
+			testMediaAssetId("other-icon"),
+		);
+		expect(
+			previewNavigationMedia(doc, "spa", profile.uuid).projected(module).icon,
+		).toBeUndefined();
 	});
 
 	it.each([
@@ -894,9 +915,17 @@ describe("an override of a generated media key in `translations`", () => {
 				edit(json);
 				json.build_profiles = { field: { name: "Field", langs: ["en"] } };
 			});
-			expect(findings(named)).toEqual([
-				"application-and-settings/translations-generated-navigation-file-not-packaged",
-			]);
+			expect(findings(named)).toEqual([]);
+			if (named.kind !== "read") throw new Error("The named app did not read.");
+			const namedDoc = named.draft.doc;
+			const [profile] = Object.values(
+				namedDoc.appSettings.installationProfiles ?? {},
+			);
+			expect(
+				previewNavigationMedia(namedDoc, "eng", profile.uuid).projected(
+					namedDoc.modules[namedDoc.moduleOrder[0]],
+				)[role],
+			).toBeUndefined();
 		},
 	);
 
@@ -988,20 +1017,14 @@ describe("an override of a generated media key in `translations`", () => {
 	});
 
 	it.each([
-		[["en", "es"], undefined],
-		[["es"], undefined],
-		[
-			["en"],
-			"translations-generated-menu-audio-outside-installation-languages",
-		],
-		[
-			["en", "fr"],
-			"translations-generated-menu-audio-outside-installation-languages",
-		],
-		[["en", "fr", "es"], undefined],
+		[["en", "es"], true],
+		[["es"], true],
+		[["en"], false],
+		[["en", "fr"], false],
+		[["en", "fr", "es"], true],
 	] as const)(
 		"keeps the Spanish form carrier for an English menu recording in %j",
-		async (languages, entry) => {
+		async (languages, carriesRecording) => {
 			const outcome = await readWithMedia(app(), (json) => {
 				json.langs = ["en", "es", "fr"];
 				const menu = json.modules[0];
@@ -1020,10 +1043,7 @@ describe("an override of a generated media key in `translations`", () => {
 				});
 				overriding(json, { "modules.m0.audio": FORM_AUDIO });
 			});
-			expect(findings(outcome)).toEqual(
-				entry ? [`application-and-settings/${entry}`] : [],
-			);
-			if (entry) return;
+			expect(findings(outcome)).toEqual([]);
 			if (outcome.kind !== "read") throw new Error("The menu did not read.");
 			const doc = outcome.draft.doc;
 			const module = doc.modules[doc.moduleOrder[0]];
@@ -1043,15 +1063,37 @@ describe("an override of a generated media key in `translations`", () => {
 				es: FORM_AUDIO,
 			});
 			expect(emitted.translations?.en["modules.m0.audio"]).toBe(FORM_AUDIO);
+			const [profile] = Object.values(
+				doc.appSettings.installationProfiles ?? {},
+			);
+			const { installedMedia, tables } = compileCczParts(
+				emitted,
+				doc.appName,
+				doc,
+				{
+					assets,
+					installationProfileUuid: profile.uuid,
+					runtimeTarget: {
+						server: "production",
+						domain: "media-proof",
+						appId: doc.appId,
+					},
+				},
+			);
+			expect(installedMedia.has(id)).toBe(carriesRecording);
+			if (languages.some((language) => language === "en")) {
+				expect(tables.en.get("modules.m0.audio")).toBe(FORM_AUDIO);
+				expect(
+					previewNavigationMedia(doc, "eng", profile.uuid).audioAt(module)
+						.audioLabel,
+				).toBe(carriesRecording ? id : undefined);
+			}
 		},
 	);
 
-	it.each([
-		[undefined, "translations-generated-menu-icon-only-in-media-map"],
-		["es", undefined],
-	])(
+	it.each([[undefined], ["es"]])(
 		"distinguishes a mapped icon from another language's carrier (%s)",
-		async (carrier, entry) => {
+		async (carrier) => {
 			const outcome = await readWithMedia(app(), (json) => {
 				const menu = json.modules[0];
 				menu.media_image = { en: MENU_ICON };
@@ -1067,10 +1109,8 @@ describe("an override of a generated media key in `translations`", () => {
 					};
 				overriding(json, { "modules.m0.icon": OTHER_ICON });
 			});
-			expect(findings(outcome)).toEqual(
-				entry ? [`application-and-settings/${entry}`] : [],
-			);
-			if (!entry) {
+			expect(findings(outcome)).toEqual([]);
+			if (carrier) {
 				if (outcome.kind !== "read") throw new Error("The menu did not read.");
 				const doc = outcome.draft.doc;
 				const menuUuid = doc.moduleOrder[0];
@@ -1107,30 +1147,44 @@ describe("an override of a generated media key in `translations`", () => {
 						},
 					};
 				});
-				expect(
-					runValidation(unavailable, LOOKUP_CONTEXT_UNAVAILABLE),
-				).toContainEqual(
-					expect.objectContaining({
-						code: "MENU_MEDIA_LANGUAGE",
-						location: expect.objectContaining({ moduleUuid: menuUuid }),
-					}),
+				expect(runValidation(unavailable, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
+					[],
 				);
+				const { installedMedia, tables } = compileCczParts(
+					emitted,
+					doc.appName,
+					unavailable,
+					{
+						assets,
+						installationProfileUuid: testUuid("english-only"),
+						runtimeTarget: {
+							server: "production",
+							domain: "media-proof",
+							appId: doc.appId,
+						},
+					},
+				);
+				expect(installedMedia.has(otherIcon)).toBe(false);
+				expect(tables.en.get("modules.m0.icon")).toBe(OTHER_ICON);
+			} else {
+				if (outcome.kind !== "read") throw new Error("The menu did not read.");
+				const doc = outcome.draft.doc;
+				expect(
+					doc.modules[doc.moduleOrder[0]].mediaByLanguage?.eng
+						?.iconAddressOverride,
+				).toBe(OTHER_ICON);
 			}
 		},
 	);
 
 	it.each([
-		[
-			["en"],
-			"es",
-			"translations-generated-menu-icon-outside-installation-languages",
-		],
-		[["en", "es"], "es", undefined],
-		[["es"], "es", undefined],
-		[["en"], "en", undefined],
+		[["en"], "es", false],
+		[["en", "es"], "es", true],
+		[["es"], "es", true],
+		[["en"], "en", true],
 	] as const)(
 		"accounts for an icon in a named %j installation with its carrier in %s",
-		async (languages, carrier, finding) => {
+		async (languages, carrier, carriesIcon) => {
 			const outcome = await readWithMedia(app(), (json) => {
 				const menu = json.modules[0];
 				menu.media_image = { en: MENU_ICON };
@@ -1148,39 +1202,84 @@ describe("an override of a generated media key in `translations`", () => {
 				});
 				overriding(json, { "modules.m0.icon": OTHER_ICON });
 			});
-			expect(findings(outcome)).toEqual(
-				finding === undefined ? [] : [`application-and-settings/${finding}`],
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("The named app did not read.");
+			const doc = outcome.draft.doc;
+			const assets = manifestFor(doc);
+			const [profile] = Object.values(
+				doc.appSettings.installationProfiles ?? {},
+			);
+			const { installedMedia } = compileCczParts(
+				expandDoc(doc, { assets }),
+				doc.appName,
+				doc,
+				{
+					assets,
+					installationProfileUuid: profile.uuid,
+					runtimeTarget: {
+						server: "production",
+						domain: "media-proof",
+						appId: doc.appId,
+					},
+				},
+			);
+			expect(installedMedia.has(testMediaAssetId("other-icon"))).toBe(
+				carriesIcon,
 			);
 		},
 	);
 
-	it("refuses an override whose file HQ leaves out of the installation", async () => {
+	it("keeps a generated override whose file HQ leaves out of the installation", async () => {
 		const outcome = await readWithMedia(app(), (json) => {
 			json.modules[0].media_image = { en: MENU_ICON };
 			overriding(json, { "modules.m0.icon": OTHER_ICON });
 		});
-		expect(findings(outcome)).toEqual([
-			"application-and-settings/translations-generated-navigation-file-not-packaged",
-		]);
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The menu did not read.");
+		const doc = outcome.draft.doc;
+		const assets = manifestFor(doc);
+		const { tables } = compileCczParts(
+			expandDoc(doc, { assets }),
+			doc.appName,
+			doc,
+			{
+				assets,
+				runtimeTarget: {
+					server: "production",
+					domain: "media-proof",
+					appId: doc.appId,
+				},
+			},
+		);
+		expect(tables.en.get("modules.m0.icon")).toBe(OTHER_ICON);
+		expect(tables.default.get("modules.m0.icon")).toBe(OTHER_ICON);
 	});
 
 	it.each([
-		[
-			"jr://file/commcare/image/unmapped.png",
-			"translations-generated-menu-icon-without-mapping",
-		],
+		["jr://file/commcare/image/unmapped.png", undefined],
 		[
 			"not-an-installation-file",
 			"translations-generated-navigation-file-not-packaged",
 		],
 	])(
-		"refuses an unpackaged generated literal even without a resolved asset (%s)",
+		"distinguishes an unmapped local icon from an unrecognized icon literal (%s)",
 		async (path, entry) => {
 			const outcome = await readWithMedia(app(), (json) => {
 				json.modules[0].media_image = { en: MENU_ICON };
 				overriding(json, { "modules.m0.icon": path });
 			});
-			expect(findings(outcome)).toEqual([`application-and-settings/${entry}`]);
+			expect(findings(outcome)).toEqual(
+				entry ? [`application-and-settings/${entry}`] : [],
+			);
+			if (!entry) {
+				if (outcome.kind !== "read") throw new Error("The menu did not read.");
+				const doc = outcome.draft.doc;
+				expect(
+					doc.modules[doc.moduleOrder[0]].mediaByLanguage?.eng
+						?.iconAddressOverride,
+				).toBe(path);
+			}
 			expect(outcome.claims.handOffs.map((ref) => ref.subject)).not.toContain(
 				path,
 			);
@@ -1441,9 +1540,14 @@ describe("an override of a generated media key in `translations`", () => {
 				json.build_profiles = { english: { name: "English", langs: ["en"] } };
 			});
 			if (blankSource) {
-				expect(findings(result)).toContain(
-					"application-and-settings/translations-generated-navigation-file-not-packaged",
-				);
+				expect(findings(result)).toEqual([]);
+				if (result.kind !== "read")
+					throw new Error("The case image did not read.");
+				const doc = result.draft.doc;
+				expect(
+					doc.modules[doc.moduleOrder[1]].mediaByLanguage?.eng
+						?.iconAddressOverride,
+				).toBe(OTHER_ICON);
 			} else {
 				expect(findings(result)).toEqual([]);
 				if (result.kind !== "read")
@@ -1961,7 +2065,7 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(tables.es.get(key)).toBe(audioPath);
 	});
 
-	it("hands an ordinary referenced path with a missing asset to the media plan", async () => {
+	it("keeps the generated address while the media plan accounts for its missing ordinary form file", async () => {
 		const path = "jr://file/commcare/image/unmapped.png";
 		const outcome = await readWithMedia(app(), (json) => {
 			const menu = json.modules[0];
@@ -1974,12 +2078,17 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(outcome.draft.facts.pendingMedia).toContainEqual(
 			expect.objectContaining({
 				path,
-				pointer: "/translations/en/modules.m0.icon",
+				pointer: "/modules/0/forms/0/media_image",
+				resolution: "no-entry",
 			}),
 		);
+		const doc = outcome.draft.doc;
+		expect(
+			doc.modules[doc.moduleOrder[0]].mediaByLanguage?.eng?.iconAddressOverride,
+		).toBe(path);
 	});
 
-	it("refuses to keep a resolved override whose ordinary carrier was lost", async () => {
+	it("keeps a resolved override activated by its unmapped ordinary menu icon", async () => {
 		const outcome = await readWithMedia(app(), (json) => {
 			const menu = json.modules[0];
 			menu.media_image = {
@@ -1990,8 +2099,16 @@ describe("an override of a generated media key in `translations`", () => {
 			};
 			overriding(json, { "modules.m0.icon": OTHER_ICON });
 		});
-		expect(findings(outcome)).toContain(
-			"application-and-settings/translations-generated-navigation-file-not-packaged",
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The menu did not read.");
+		const doc = outcome.draft.doc;
+		const module = doc.modules[doc.moduleOrder[0]];
+		expect(module.mediaByLanguage?.eng).toMatchObject({
+			ordinaryIconAddress: "jr://file/commcare/image/no-ordinary-file.png",
+			iconOverride: testMediaAssetId("other-icon"),
+		});
+		expect(previewNavigationMedia(doc, "eng").projected(module).icon).toBe(
+			testMediaAssetId("other-icon"),
 		);
 	});
 

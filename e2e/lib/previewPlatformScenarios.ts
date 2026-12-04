@@ -27,7 +27,8 @@ export type PreviewPlatformFixture =
 	| "media"
 	| "search"
 	| "label-texts"
-	| "home";
+	| "home"
+	| "menu-icons";
 
 export interface PreviewPlatformScenario {
 	readonly platform: Platform;
@@ -36,6 +37,12 @@ export interface PreviewPlatformScenario {
 }
 
 export const PREVIEW_PLATFORM_SCENARIOS = {
+	"android-menu-icons": {
+		platform: "android",
+		fixture: "menu-icons",
+		describe:
+			"stops when the visible menu binds a web icon in the worker’s language",
+	},
 	"datetime-picker-android": {
 		platform: "android",
 		fixture: "datetime-picker",

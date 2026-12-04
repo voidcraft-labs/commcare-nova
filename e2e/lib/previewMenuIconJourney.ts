@@ -1,11 +1,10 @@
 import { resolve } from "node:path";
-import { componentPeer } from "../../lib/componentPeer";
-import { closePageWithUnload } from "../../lib/errorGuard";
-import { expect, test } from "../../lib/fixtures";
+import type { Page } from "@playwright/test";
+import { componentPeer } from "./componentPeer";
+import { closePageWithUnload } from "./errorGuard";
+import { expect } from "./fixtures";
 
-test("Android Preview stops only when the current screen draws a web icon", async ({
-	page,
-}) => {
+export async function verifyAndroidMenuIcons(page: Page) {
 	const peer = await componentPeer("e2e/lib/preview-menu-icons-client.tsx", []);
 	try {
 		await page.route("**/api/media/**", (route) =>
@@ -13,6 +12,10 @@ test("Android Preview stops only when the current screen draws a web icon", asyn
 				path: resolve("proof/hq-apps/hq-kept-settings/media/0.png"),
 				contentType: "image/png",
 			}),
+		);
+		const httpIcon = "http://menu-icons.example.test/visit.png";
+		await page.route(httpIcon, (route) =>
+			route.fulfill({ status: 404, body: "Image was removed" }),
 		);
 		await page.goto(peer.origin);
 		const stop = page.getByRole("heading", {
@@ -27,11 +30,34 @@ test("Android Preview stops only when the current screen draws a web icon", asyn
 		const visit = page.getByRole("button", { name: "Check an earlier visit" });
 		await visit.scrollIntoViewIfNeeded();
 		await expect(stop).toBeVisible();
+		await page.getByRole("button", { name: "Change selected case" }).click();
+		await expect(stop).toHaveCount(0);
+		await page.getByRole("button", { name: "Start visit" }).click();
+		await expect(
+			page.getByRole("heading", { name: "Safe visit" }),
+		).toBeVisible();
+		await page.getByRole("button", { name: "Home", exact: true }).click();
+		await page.getByRole("button", { name: "Change selected case" }).click();
+		await expect(
+			page.getByRole("button", { name: "Start visit" }),
+		).toBeVisible();
+		await page.getByRole("button", { name: "Load icon with options" }).click();
+		await expect(stop).toBeVisible();
 
 		await page.getByRole("button", { name: "Web Apps" }).click();
 		await expect(stop).toHaveCount(0);
 		await visit.scrollIntoViewIfNeeded();
 		await expect(visit.locator("[data-menu-fallback]")).toHaveCount(1);
+		const [missing] = await Promise.all([
+			page.waitForResponse(httpIcon),
+			page.getByRole("button", { name: "Use an HTTP icon" }).click(),
+		]);
+		expect(missing.status()).toBe(404);
+		await expect(visit.locator("span")).toHaveCSS(
+			"background-image",
+			`url("${httpIcon}")`,
+		);
+		await expect(visit.locator("[data-menu-fallback]")).toHaveCount(0);
 		await page.getByRole("button", { name: "English" }).click();
 		await page.getByRole("button", { name: "Android" }).click();
 		await visit.scrollIntoViewIfNeeded();
@@ -44,4 +70,4 @@ test("Android Preview stops only when the current screen draws a web icon", asyn
 			await peer.close();
 		}
 	}
-});
+}
