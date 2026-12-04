@@ -237,7 +237,11 @@ test("reads retained choice, text, date and decimal values using the restored ty
 		property: string,
 		match: RestoredColumnCountMatch["match"],
 	) =>
-		restoredTypeRows(ctx, "visit", { property, comparison: "eq", match })
+		restoredTypeRows(ctx, "visit", "restored_type_case", {
+			property,
+			comparison: "eq",
+			match,
+		})
 			.select("restored_type_case.case_id")
 			.orderBy("restored_type_case.case_id")
 			.execute();

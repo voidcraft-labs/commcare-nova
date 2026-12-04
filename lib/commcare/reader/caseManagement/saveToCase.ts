@@ -3443,12 +3443,8 @@ export function readSaveToCaseBlocks(
 			role.container === "guard"
 		);
 	});
-	// A block's name is its operation's id, which no two changes of a form
-	// share (the gate's `CASE_OPERATION_DUPLICATE_ID`): no document prints two
-	// blocks of one name, so a later block of an earlier one's name, in another
-	// group (two in one group are siblings of one name, above), is outside the
-	// shape Nova writes, one finding at it, and the earlier is read.
-	const names = new Set<string>();
+	// Blocks keep their scoped data paths as their source identities. The
+	// operation's editor id is allocated separately after reading all paths.
 	for (const block of xform.saveToCaseBlocks) {
 		// A block the data tree refused (two siblings of one name in it or at it)
 		// is that one finding, at the form; the form stage claimed the block, its
@@ -3469,16 +3465,6 @@ export function readSaveToCaseBlocks(
 		);
 		const place = placeOf(block);
 		if (role?.kind === "case-region" && role.container === "guard") continue;
-		const name = block.path[block.path.length - 1] as string;
-		if (names.has(name)) {
-			reading.failed.push({
-				block,
-				place,
-				claim: SAVE_TO_CASE_CLAIMS.outsideShape,
-			});
-			continue;
-		}
-		names.add(name);
 		if (!scopeOk(xform, block)) {
 			reading.failed.push({
 				block,
@@ -3679,43 +3665,25 @@ export function readSaveToCaseBlocks(
 		proposed.splice(proposed.indexOf(proposal), 1);
 	}
 
-	// Guards: each belongs to an operation proposed in its scope; the guard of
-	// a block that is a finding is covered by that finding, at its place.
-	const ids = new Set(
-		proposed.flatMap(({ read }) => {
-			const kept = keptName(xform, read.block, guards);
-			return [
-				read.block.path[read.block.path.length - 1] as string,
-				...(kept === undefined ? [] : [kept]),
-			];
-		}),
-	);
-	const failedBlocks = [...reading.failed];
-	const blockName = (block: ReadSaveToCaseBlock) =>
-		block.path[block.path.length - 1] as string;
-	// A guard follows its operation's block: where a proposed block and a
-	// refused one share a name, the guard is the nearest such block's before it.
-	const nearestOwner = (guard: ReadSaveToCaseBlock, name: string) => {
-		const order = xform.saveToCaseBlocks;
-		for (let at = order.indexOf(guard) - 1; at >= 0; at--) {
-			const block = order[at] as ReadSaveToCaseBlock;
-			if (!guards.includes(block) && guardOf(name, new Set([blockName(block)])))
-				return block;
+	// Guards follow their block in its data scope, including Nova's keyed
+	// repeat and conditional wrappers. Matching only by the final node name
+	// can attach a finding to an unrelated block in another group.
+	const guardOwners = new Map<ReadSaveToCaseBlock, ReadSaveToCaseBlock>();
+	for (const block of xform.saveToCaseBlocks) {
+		if (guards.includes(block)) continue;
+		for (const kind of GUARD_KINDS) {
+			const guard = guardBeside(xform, block, guards, kind);
+			if (guard !== undefined) guardOwners.set(guard, block);
 		}
-		return undefined;
-	};
+	}
+	const acceptedBlocks = new Set(proposed.map(({ read }) => read.block));
+	const failedBlocks = [...reading.failed];
 	for (const guard of guards) {
-		const name = guard.path[guard.path.length - 1] as string;
-		const nearest = nearestOwner(guard, name);
-		const owner = failedBlocks.find(
-			(one) =>
-				guardOf(name, new Set([blockName(one.block)])) &&
-				(nearest === undefined ||
-					!ids.has(blockName(one.block)) ||
-					one.block === nearest),
-		);
-		// A guard of a block the form stage refused whole (a case block that no Save to Case
-		// role marks) belongs to that block, and stands under its refusal.
+		const name = guard.path.at(-1) as string;
+		const block = guardOwners.get(guard);
+		const owner = failedBlocks.find((one) => one.block === block);
+		// A sibling refused whole by the form stage need not be in the
+		// proposal list. Its guard belongs to the same finding.
 		const refusedOwner =
 			owner === undefined ? refusedGuardOwner(xform, guard, name) : undefined;
 		if (owner !== undefined) reading.failed.push({ ...owner, block: guard });
@@ -3729,7 +3697,11 @@ export function readSaveToCaseBlocks(
 					: { detail: refusedOwner.detail }),
 				...(refusedOwner.at === undefined ? {} : { at: refusedOwner.at }),
 			});
-		else if (!scopeOk(xform, guard) || !guardOf(name, ids))
+		else if (
+			!scopeOk(xform, guard) ||
+			block === undefined ||
+			!acceptedBlocks.has(block)
+		)
 			reading.failed.push({
 				block: guard,
 				place: placeOf(guard),
@@ -3891,12 +3863,14 @@ export function readSaveToCaseBlocks(
 	// Free among the form's ids: its root questions' and the operations its
 	// actions already gave.
 	const knownIds = ctx.input.knownPositionedCaseOperationIds?.get(form.uuid);
+	const basic = basicCaseReading(form);
 	const operationIds = new Set(
 		[
-			...(basicCaseReading(form)?.operations ?? []),
+			...(basic?.operations ?? []),
 			...(advancedCaseReading(form)?.operations ?? []),
 		].map((operation) => operation.id),
 	);
+	if (basic?.bareOwnId !== undefined) operationIds.add(basic.bareOwnId);
 	const takenIds = new Set([
 		...questionIds,
 		...operationIds,

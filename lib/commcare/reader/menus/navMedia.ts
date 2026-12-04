@@ -408,19 +408,24 @@ function ordinarySourcePaths(ctx: ReadContext) {
 	for (const ref of [...ctx.facts.mediaReferences, ...ctx.facts.pendingMedia]) {
 		// HQ's ModuleMediaMixin includes the active short list's lookup
 		// icon without consulting the installation's language.
-		if (ref.slot === "case_list_lookup_icon")
+		if (ref.slot === "case_list_lookup_icon") {
+			full.add(ref.path);
 			for (const visible of paths.values()) visible.add(ref.path);
-		if (ref.slot === "image_map_mapping")
-			for (const code of ref.shownLanguages ?? [])
+		}
+		if (ref.imageMappingPackage) {
+			if (ref.imageMappingPackage.full) full.add(ref.path);
+			for (const code of ref.imageMappingPackage.languages)
 				paths.get(code)?.add(ref.path);
-		if (ref.slot === "field_media_bundle" || ref.slot === "option_media")
+		}
+		if (ref.slot === "field_media_bundle" || ref.slot === "option_media") {
 			for (const recipient of ref.itextRecipients ?? []) {
 				const code = codeForTag.get(recipient.language);
-				if (code !== undefined) paths.get(code)?.add(ref.path);
+				if (code !== undefined) {
+					full.add(ref.path);
+					paths.get(code)?.add(ref.path);
+				}
 			}
-	}
-	for (const path of paths.values()) {
-		for (const file of path) full.add(file);
+		}
 	}
 	const packaged = { full, byLanguage: paths };
 	ordinaryPathsByLanguage.set(ctx, packaged);
@@ -859,8 +864,8 @@ function readMap(
 	translations?: Map<string, string | null>;
 	overrides?: Map<string, ReadNavigationMediaOverride>;
 	former?: ReadonlyMap<string, string>;
-	ordinaryAudioAddresses?: ReadonlyMap<string, string>;
-	formerAudioAddresses?: ReadonlyMap<string, string>;
+	ordinaryAddresses?: ReadonlyMap<string, string>;
+	formerAddresses?: ReadonlyMap<string, string>;
 } {
 	if (!node.used(key)) return {};
 	const languages = applicationReading(ctx)?.languages;
@@ -883,6 +888,7 @@ function readMap(
 	const locale = navigationLocale(node, place);
 	const resolved = new Map<string, string>();
 	const missing = new Set<string>();
+	const unresolved: PendingMedia[] = [];
 	const formerCarriers = new Map<string, string>();
 	const translatedPaths = pathsNamedByNavigationOverrides(ctx);
 	for (const [code, path] of Object.entries(stored)) {
@@ -911,10 +917,8 @@ function readMap(
 				slot,
 			});
 		} else {
-			if (!missing.size)
-				ctx.accounting.handOffAt({ json: node, key }, "media-reference", path);
 			missing.add(path);
-			ctx.facts.pendingMedia.push({
+			unresolved.push({
 				path,
 				mediaKind,
 				place,
@@ -940,11 +944,27 @@ function readMap(
 	const retainsAddress = [...(overrides?.values() ?? [])].some(
 		(override) => "address" in override,
 	);
-	const keepsOrdinaryAudioAddresses =
-		mediaKind === "audio" &&
+	const keepsUnmappedIcon =
+		mediaKind === "image" &&
+		retainsAddress &&
+		unresolved.every(
+			({ path, resolution }) =>
+				resolution === "no-entry" &&
+				!ctx.input.source.multimediaMap?.some((mapped) => mapped.path === path),
+		);
+	const keepsOrdinaryAddresses =
 		missing.size > 0 &&
+		(mediaKind === "audio" || keepsUnmappedIcon) &&
 		[...missing].every(isUnmappedNavigationRecording);
-	if (missing.size && !keepsOrdinaryAudioAddresses) {
+	if (unresolved.length > 0 && !(keepsUnmappedIcon && keepsOrdinaryAddresses)) {
+		ctx.accounting.handOffAt(
+			{ json: node, key },
+			"media-reference",
+			unresolved[0].path,
+		);
+		ctx.facts.pendingMedia.push(...unresolved);
+	}
+	if (missing.size && !keepsOrdinaryAddresses) {
 		/* The files go to the media plan; the map itself is read here, by the
 		 * paths it shows, as the map of one file or of a file a language. */
 		const paths = new Set(Object.values(shown).filter(Boolean));
@@ -953,15 +973,15 @@ function readMap(
 	}
 	const asset =
 		resolved.get(physical[languages.source] ?? "") ??
-		(all || retainsAddress || keepsOrdinaryAudioAddresses
+		(all || retainsAddress || keepsOrdinaryAddresses
 			? resolved.values().next().value
 			: undefined);
 	const translations = new Map<string, string | null>();
-	const ordinaryAudioAddresses = new Map<string, string>();
+	const ordinaryAddresses = new Map<string, string>();
 	const printed = recordFromEntries<string>([]);
 	for (const code of codes) {
 		const tag = languages.tagOf.get(code);
-		if (!tag || (!asset && !keepsOrdinaryAudioAddresses)) continue;
+		if (!tag || (!asset && !keepsOrdinaryAddresses)) continue;
 		const original = stored[code];
 		const path = physical[code] ?? "";
 		const own = resolved.get(path);
@@ -973,13 +993,13 @@ function readMap(
 			printed[code] = path;
 			if (own !== asset) translations.set(tag, own);
 		} else if (missing.has(path)) {
-			// Keep the address that activates the audio locale without inventing an asset.
-			ordinaryAudioAddresses.set(tag, path);
+			// Keep the address that activates the navigation locale without inventing an asset.
+			ordinaryAddresses.set(tag, path);
 			printed[code] = path;
 		}
 	}
 	const former = new Map<string, string>();
-	const formerAudioAddresses = new Map<string, string>();
+	const formerAddresses = new Map<string, string>();
 	const least = Object.keys(stored).sort(compareCodePoints)[0];
 	if (!all && least !== undefined && !codes.includes(least)) {
 		const current = recordFromEntries(
@@ -995,11 +1015,11 @@ function readMap(
 				former.set(least, file);
 				printed[least] = typeof raw === "string" ? raw : "";
 			} else if (
-				keepsOrdinaryAudioAddresses &&
+				keepsOrdinaryAddresses &&
 				typeof raw === "string" &&
 				missing.has(raw)
 			) {
-				formerAudioAddresses.set(least, raw);
+				formerAddresses.set(least, raw);
 				printed[least] = raw;
 			}
 		}
@@ -1017,9 +1037,7 @@ function readMap(
 		new Set(
 			Object.values(shown)
 				.filter(Boolean)
-				.map((path) =>
-					keepsOrdinaryAudioAddresses ? path : resolved.get(path),
-				)
+				.map((path) => (keepsOrdinaryAddresses ? path : resolved.get(path)))
 				.filter(Boolean),
 		).size > 1
 			? differs
@@ -1029,8 +1047,8 @@ function readMap(
 			translations,
 			overrides,
 			former,
-			ordinaryAudioAddresses,
-			formerAudioAddresses,
+			ordinaryAddresses,
+			formerAddresses,
 		}),
 	).value;
 }
@@ -1056,6 +1074,7 @@ export function readNavMedia(
 			audioLabel?: string | null;
 			iconOverride?: string;
 			iconAddressOverride?: string;
+			ordinaryIconAddress?: string;
 			audioLabelOverride?: string;
 			audioAddressOverride?: string;
 			ordinaryAudioAddress?: string;
@@ -1063,7 +1082,12 @@ export function readNavMedia(
 	>;
 	readonly mediaByFormerCode?: Record<
 		string,
-		{ icon?: string; audioLabel?: string; ordinaryAudioAddress?: string }
+		{
+			icon?: string;
+			audioLabel?: string;
+			ordinaryIconAddress?: string;
+			ordinaryAudioAddress?: string;
+		}
 	>;
 } {
 	if (!isMediaClass(node.cls))
@@ -1107,6 +1131,7 @@ export function readNavMedia(
 		audioLabel?: string | null;
 		iconOverride?: string;
 		iconAddressOverride?: string;
+		ordinaryIconAddress?: string;
 		iconPackagedByLogo?: true;
 		audioLabelOverride?: string;
 		audioAddressOverride?: string;
@@ -1118,8 +1143,9 @@ export function readNavMedia(
 	for (const [tag, file] of audioLabel.translations ?? []) {
 		byLanguage[tag] = { ...byLanguage[tag], audioLabel: file };
 	}
-	for (const [tag, ordinaryAudioAddress] of audioLabel.ordinaryAudioAddresses ??
-		[])
+	for (const [tag, ordinaryIconAddress] of icon.ordinaryAddresses ?? [])
+		byLanguage[tag] = { ...byLanguage[tag], ordinaryIconAddress };
+	for (const [tag, ordinaryAudioAddress] of audioLabel.ordinaryAddresses ?? [])
 		byLanguage[tag] = { ...byLanguage[tag], ordinaryAudioAddress };
 	for (const [tag, file] of icon.overrides ?? [])
 		byLanguage[tag] = {
@@ -1141,6 +1167,7 @@ export function readNavMedia(
 	const former = recordFromEntries<{
 		icon?: string;
 		audioLabel?: string;
+		ordinaryIconAddress?: string;
 		ordinaryAudioAddress?: string;
 	}>([]);
 	for (const [code, file] of icon.former ?? []) {
@@ -1149,8 +1176,9 @@ export function readNavMedia(
 	for (const [code, file] of audioLabel.former ?? []) {
 		former[code] = { ...former[code], audioLabel: file };
 	}
-	for (const [code, ordinaryAudioAddress] of audioLabel.formerAudioAddresses ??
-		[]) {
+	for (const [code, ordinaryIconAddress] of icon.formerAddresses ?? [])
+		former[code] = { ...former[code], ordinaryIconAddress };
+	for (const [code, ordinaryAudioAddress] of audioLabel.formerAddresses ?? []) {
 		former[code] = { ...former[code], ordinaryAudioAddress };
 	}
 	return {

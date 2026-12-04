@@ -937,26 +937,29 @@ function imageMapDisplayXpath(
 	column: Extract<Column, { kind: "image-map" }>,
 	field: WireExpr,
 	ctx: CaseListEmitContext,
+	localeAt: (index: number) => WireExpr | undefined,
 ): WireExpr {
 	// Fold right so the first entry is the outermost `if`, matching the
 	// runtime's first-match-wins walk: the empty-string base is the final
 	// else (no value matched => no image).
 	const assets = ctx.assets;
-	return column.mapping.reduceRight<WireExpr>((elseArm, entry) => {
+	return column.mapping.reduceRight<WireExpr>((elseArm, entry, index) => {
 		if (entry.assetId !== undefined && assets === undefined) {
 			throw new Error(
 				"imageMapDisplayXpath: an image map with entries was written as images with no media manifest. `imageMapShowsImages` holds a map with entries to its image column only where the export carries one.",
 			);
 		}
-		const path = w.str(
-			entry.assetId === undefined
-				? hqLocaleFileValue("")
-				: requireAssetRef(
-						entry.assetId,
-						assets ?? new Map(),
-						"imageMapDisplayXpath",
-					),
-		);
+		const path =
+			localeAt(index) ??
+			w.str(
+				entry.assetId === undefined
+					? hqLocaleFileValue("")
+					: requireAssetRef(
+							entry.assetId,
+							assets ?? new Map(),
+							"imageMapDisplayXpath",
+						),
+			);
 		return w.call("if", [
 			suiteMappingCondition(column.uuid, entry, field, ctx),
 			path,
@@ -1413,17 +1416,37 @@ function propertyDisplayProjection(
 				),
 			);
 		}
-		case "image-map":
-			// Written as images (`imageMapShowsImages`) → the per-value
-			// image-path chain, rendered via `<template form="image">`.
-			// Otherwise the raw property value as a plain column;
-			// `templateFormFor` reads the same predicate so the two never
-			// disagree.
-			return plain(
-				imageMapShowsImages(column, ctx.assets !== undefined)
-					? imageMapDisplayXpath(column, field, ctx)
-					: plainDisplayXpath(field),
+		case "image-map": {
+			if (!imageMapShowsImages(column, ctx.assets !== undefined))
+				return plain(plainDisplayXpath(field));
+			const keys = suiteMappingKeys(column.uuid, column.mapping, ctx);
+			const stem = detailColumnLocaleBase(
+				ctx.target,
+				ctx.detailKind,
+				ctx.moduleIndex,
+				columnFieldText(column),
+				position,
+				heldWord(column, ctx),
 			);
+			const variables: Element[] = [];
+			const strings: Record<string, string> = {};
+			const xpath = imageMapDisplayXpath(column, field, ctx, (index) => {
+				const entry = column.mapping[index];
+				if (entry.filesByCode === undefined) return undefined;
+				const name = keyAsVariable(keys[index]);
+				const id = `${stem}.enum.${name}`;
+				ctx.imageMappingLocales?.set(id, entry);
+				variables.push(el("variable", { name }, [el("locale", { id })]));
+				strings[id] = "";
+				return w.imageMappingVariable(keys[index]);
+			});
+			return {
+				xpath,
+				variables: variables.reverse(),
+				strings,
+				translationUnits: {},
+			};
+		}
 		case "link":
 			return plain(linkColumnDisplayXpath(field, column.linkText));
 		case "interval": {

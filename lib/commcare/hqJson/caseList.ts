@@ -483,6 +483,14 @@ function projectColumnBody(
 			// 'image'`). A map with no entries names no path, so it is the
 			// image column with a manifest and without one.
 			if (!imageMapShowsImages(column, ctx.mediaOn)) return base;
+			const imagePath = (asset: (typeof column.mapping)[number]["assetId"]) =>
+				asset === undefined
+					? ""
+					: requireAssetRef(
+							asset,
+							ctx.assets ?? new Map(),
+							"projectColumnToDetail image-map",
+						);
 			const keys = mappingKeys(column.mapping);
 			// Only the case list runs an icon's action, so the case detail
 			// keeps the image (`menus-and-case-lists/16pp-…`).
@@ -506,16 +514,18 @@ function projectColumnBody(
 							caseMappingTextUnit(column.uuid, entry, "image-description"),
 						),
 					}),
-					value: repeatForLanguages(
-						localization.languages,
-						entry.assetId === undefined
-							? ""
-							: requireAssetRef(
-									entry.assetId,
-									ctx.assets ?? new Map(),
-									"projectColumnToDetail image-map",
+					value:
+						entry.filesByCode === undefined
+							? repeatForLanguages(
+									localization.languages,
+									imagePath(entry.assetId),
+								)
+							: Object.fromEntries(
+									Object.entries(entry.filesByCode).map(([code, asset]) => [
+										code,
+										imagePath(asset === "blank" ? undefined : asset),
+									]),
 								),
-					),
 				})),
 			};
 		}

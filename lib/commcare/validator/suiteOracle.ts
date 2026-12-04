@@ -2044,6 +2044,7 @@ export interface SuiteMediaContext {
 	readonly manifest: ReadonlySet<string>;
 	/** Exact saved navigation audio paths whose source had no file to bundle. */
 	readonly retainedUnavailableAudio?: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly retainedUnavailableImages?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
@@ -2111,6 +2112,10 @@ function checkMediaResolution(
 				(form === "audio" &&
 					mediaContext.retainedUnavailableAudio
 						?.get(localeId)
+						?.has(stringValue)) ||
+				(form === "image" &&
+					mediaContext.retainedUnavailableImages
+						?.get(localeId)
 						?.has(stringValue))
 			)
 				continue;
@@ -2138,6 +2143,22 @@ function checkMediaResolution(
 				getAttributeValue(el, "form") === "clickable-icon"),
 		model.suite.children,
 	)) {
+		for (const id of collectLocaleRefs(template)) {
+			const value = appStringValues.get(id);
+			if (
+				!value?.startsWith(JR_FILE_PREFIX) ||
+				manifest.has(value.slice(JR_FILE_PREFIX.length))
+			)
+				continue;
+			errors.push(
+				validationError(
+					"SUITE_DANGLING_MEDIA_REF",
+					"app",
+					`An image-map locale "${id}" points to "${value}", which has no bundled file.`,
+					loc,
+				),
+			);
+		}
 		for (const fn of collectXPathFunctions(template)) {
 			for (const wirePath of extractJrFileLiterals(fn)) {
 				if (manifest.has(wirePath)) continue;
