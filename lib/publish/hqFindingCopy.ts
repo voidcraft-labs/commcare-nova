@@ -232,6 +232,8 @@ export const FINDING_COPY: Readonly<
 	},
 	"case-types": {},
 	"child-cases": {
+		"not-yet":
+			"Nova can't bring in this saved connection name for a child case yet.",
 		never:
 			"This form opens a case of its menu's own type, and this project space leaves out the link between the two.",
 	},
