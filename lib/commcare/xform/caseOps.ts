@@ -2012,17 +2012,22 @@ export function buildCaseOperations(
 					{
 						xpath: {
 							nodeset: caseIdPath.toWire(),
-							calculate: emitTarget(
-								target,
-								caseIdPath,
-								repeat,
-								fields,
-								priorCreates,
-								basicCreateIds,
-								targetExpression,
-								operationSnapshotTypes?.target ?? caseType,
-								selectedCaseRef(caseIdPath),
-							),
+							calculate:
+								operation.placement?.kind === "save-to-case" &&
+								operation.placement.directSelectionId &&
+								target.kind === "expression"
+									? targetExpression(target.expr, caseIdPath)
+									: emitTarget(
+											target,
+											caseIdPath,
+											repeat,
+											fields,
+											priorCreates,
+											basicCreateIds,
+											targetExpression,
+											operationSnapshotTypes?.target ?? caseType,
+											selectedCaseRef(caseIdPath),
+										),
 						},
 					},
 					context,

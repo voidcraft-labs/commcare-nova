@@ -5309,6 +5309,13 @@ export const moduleSchema = z.strictObject({
 	/** Which set of answers this menu keeps when a worker runs more than one search. */
 	searchResultsName: searchResultsNameSchema.optional(),
 	caseSearchConfig: caseSearchConfigSchema.optional(),
+	/** HQ can keep its launch preferences after the final Search row is removed. */
+	heldInactiveSearchInline: z
+		.strictObject({
+			opensSearchFirst: z.boolean(),
+			showsDefaultResults: z.boolean(),
+		})
+		.optional(),
 	/** Image shown on the module's home-screen tile. */
 	icon: moduleIconRefSchema.optional(),
 	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
