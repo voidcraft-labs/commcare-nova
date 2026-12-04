@@ -132,7 +132,7 @@
 		],
 		"valueClass": "advanced-module",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: derived, never chosen: a module is emitted as advanced where a create one of its forms makes is carried by an after-submit link into a form of the new case's type and a basic form would give that case no session value, or where its kind is held (`Module.heldKind`, which the publish that first sends it advanced records, so a module that no longer needs it stays advanced), and no kind blocker holds (`lib/domain/advancedModule.ts::advancedKindBlockers`: several cases chosen, forms reading the search, a parent selection linked under two index names); no `parent_select`",
+		"dispositionCell": "**HELD**: derived, never chosen: a module is emitted as advanced where a create one of its forms makes is carried by an after-submit link into a form of the new case's type and a basic form would give that case no session value, or where its kind is held (`Module.heldKind`, which the publish that first sends it advanced records, so a module that no longer needs it stays advanced), and no kind blocker holds (`lib/domain/advancedModule.ts::advancedKindBlockers`: several cases chosen, a Basic opening search that would be lost on promotion, a parent selection linked under two index names); no `parent_select`",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -154,7 +154,7 @@
 		"id": "menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
-		"item": "`AdvancedModule` whose forms read the search or whose implicit parent chain has no supported selection",
+		"item": "`AdvancedModule` whose case selection or implicit parent chain cannot be written as saved",
 		"surfaceKeys": [
 			"parser:MenuParser/command",
 			"parser:MenuParser/command@id",
@@ -209,21 +209,23 @@
 		"id": "menus-and-case-lists/advanced-inline-search-without-entry-query",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
-		"item": "Opening a root Advanced form with inline Search that offers a prompt, including when Search starts automatically",
+		"item": "A root Advanced menu with inline Search configured, including excluded prompts and default Search",
 		"surfaceKeys": ["schema:AdvancedModule"],
 		"valueClass": "root-advanced-inline-search-does-not-start",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ saves the inline Search but its Advanced form entry cannot open it.",
-		"subject": "advanced-menus",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ saves the Search settings, then builds the opening entry as ordinary Advanced case selections. The entry omits the Search query even when Search starts automatically. A post-entry case sync cannot choose a record from Search results."
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the Advanced menu and Search settings keep their saved values. The entry selects from the restore and checks the last chosen case for sync.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (inline Search setting requires a Web Apps app in Nova)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "The retained inline Search setting is held on the supported Web Apps route."
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
+		},
 		"emission": {
-			"cell": "HQ emits Advanced case selections without the Search query.",
+			"cell": "An Advanced case selection and its case claim, with no opening Search query.",
 			"markers": []
 		},
 		"gates": []

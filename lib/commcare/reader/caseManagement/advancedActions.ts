@@ -171,7 +171,7 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${M}/auto-select-case-on-an-advanced-module`,
 		"schema:AdvancedModule.auto_select_case",
 	),
-	advancedInlineSearchNoQuery: refuse(
+	advancedInlineSearchNoQuery: take(
 		`${M}/advanced-inline-search-without-entry-query`,
 		"schema:AdvancedModule",
 	),
@@ -4485,24 +4485,19 @@ export function claimParentIndicesAgainstSelections(
 /** A root Advanced entry never adds its configured inline Query. A sync
  * after choosing a case is separate, and a child menu can get the Query
  * from its parent's entry. */
-export function advancedKindBlockClaim(module: DraftModule) {
+function rootAdvancedInlineSearch(module: DraftModule): boolean {
 	const search = module.json.peek("search_config");
 	const parent = module.json.peek("parent_select");
-	if (
+	return (
 		module.docType === "AdvancedModule" &&
 		!module.json.peek("root_module_id") &&
 		(!isJsonObject(parent) || parent.active !== true) &&
 		isJsonObject(search) &&
 		search.inline_search === true &&
 		search.auto_launch === true &&
-		Array.isArray(search.properties) &&
-		search.properties.some(
-			(prompt) =>
-				isJsonObject(prompt) &&
-				prompt.is_group !== true &&
-				prompt.hidden !== true &&
-				prompt.exclude !== true,
-		) &&
+		((Array.isArray(search.properties) && search.properties.length > 0) ||
+			(Array.isArray(search.default_properties) &&
+				search.default_properties.length > 0)) &&
 		module.forms.some((form) => {
 			const actions = form.json.peek("actions");
 			return (
@@ -4516,12 +4511,10 @@ export function advancedKindBlockClaim(module: DraftModule) {
 				)
 			);
 		})
-	)
-		return ADVANCED_CLAIMS.advancedInlineSearchNoQuery;
-	return ADVANCED_CLAIMS.kindBlocked;
+	);
 }
 
-/** A menu read with a held kind that Nova would write basic: one finding at the menu. */
+/** Record the retained menu and diagnose changes of its emitted kind. */
 export function settleAdvancedMenu(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -4532,16 +4525,17 @@ export function settleAdvancedMenu(
 		doc.modules[module.uuid] === undefined
 	)
 		return;
-	if (advancedKindBlockers(doc, module.uuid).length === 0) return;
-	const claim = advancedKindBlockClaim(module);
-	if (claim === ADVANCED_CLAIMS.advancedInlineSearchNoQuery) {
+	if (advancedKindBlockers(doc, module.uuid).length > 0) {
+		ctx.accounting.finding(ADVANCED_CLAIMS.kindBlocked, module.place);
+		return;
+	}
+	if (rootAdvancedInlineSearch(module))
 		ctx.accounting.claimEntryClass(
 			{ json: module.json, class: true },
-			claim.entry,
+			ADVANCED_CLAIMS.advancedInlineSearchNoQuery.entry,
 			"schema:AdvancedModule",
 			module.place,
 		);
-	} else ctx.accounting.finding(claim, module.place);
 }
 
 function readExplicitAutoSource(

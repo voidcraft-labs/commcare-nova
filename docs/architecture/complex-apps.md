@@ -1944,6 +1944,14 @@ binds the completed query for the current worker and history entry. A search
 answer that is unavailable on Android remains subject to the platforms the app
 declares.
 
+HQ keeps the inline Search setting on an Advanced menu. An Advanced form's
+manual choices still open on the restored case lists, including when the
+saved Search starts automatically, has excluded prompts, or has defaults.
+Its case claim checks the last selected case before opening the form. The
+entry supplies no Search answers or results for those choices. A Basic
+entry can still use an Advanced menu as its Search source when it selects
+through that menu.
+
 #### A search with no title
 
 `searchScreenTitle: { kind: "none" }` is a search with no title; absent means
