@@ -363,7 +363,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     "custom-property", "retype-to-editor-label", "automatic-different-type",
     "automatic-custom-property", "automatic-retype-to-editor-label", "manual-retype-to-third-type",
     "automatic-native-update-and-link", "automatic-retype-and-native-link", "manual-retype-and-native-link",
-    "automatic-native-update-close-and-link",
+    "automatic-native-update-close-and-link", "automatic-native-irrelevant-update-and-link",
     "automatic-native-link-shadowed-by-parent", "automatic-native-link-shadowed-by-parent-worker",
 ])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
@@ -385,10 +385,11 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
     close = scenario == "automatic-different-type"
     retype = "retype" in scenario
     native_close = scenario == "automatic-native-update-close-and-link"
+    absent = scenario == "automatic-native-irrelevant-update-and-link"
     shadowed = scenario.startswith("automatic-native-link-shadowed-by-parent")
     links_worker = scenario.endswith("-worker")
     inherited_case = WORKER_CASE if links_worker else HOUSEHOLD
-    native_update = scenario == "automatic-native-update-and-link" or native_close or shadowed
+    native_update = scenario == "automatic-native-update-and-link" or native_close or absent or shadowed
     menu = 2 if shadowed else 1
     note = "review_note" if shadowed else "notes"
     native = native_update or scenario.endswith("-retype-and-native-link")
@@ -420,8 +421,11 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             ops.builder_save(authoring, app_id, *position)
         if native:
             def hidden_area(text):
-                return text.replace(f"<{note} />", f"<native_area /><{note} />", 1).replace(
-                    "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" /><itext>', 1,
+                extra = '<bind nodeset="/data/native_note" relevant="false()" />' if absent else ""
+                data = "<native_note />" if absent else ""
+                return text.replace(f"<{note} />", f"<native_area />{data}<{note} />", 1).replace(
+                    "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" />'
+                    + extra + "<itext>", 1,
                 )
             _edit(authoring, app_id, "constant-area", hidden_area, menu=menu)
         if automatic or native:
@@ -439,8 +443,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                     form.actions.load_update_cases.append(LoadUpdateAction(
                         case_tag=tag, case_type="household",
                         auto_select=AutoSelectCase(mode="raw", value_key=repr(OTHER)),
-                        case_properties={"native_area": ConditionalCaseUpdate(question_path="/data/native_area")}
-                        if native_update else {},
+                        case_properties={
+                            "native_area": ConditionalCaseUpdate(question_path="/data/native_area"),
+                            **({"native_note": ConditionalCaseUpdate(question_path="/data/native_note")} if absent else {}),
+                        } if native_update else {},
                         close_condition=FormActionCondition(type="always" if native_close else "never"),
                     ))
                 if native:
@@ -462,6 +468,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
         original = operations.held_app(unit, app_id).get_module(menu).get_form(0)
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         seeded_cases = [*_seed(), *([worker_record()] if links_worker else [])]
+        if absent:
+            seeded_cases[1] = _case(
+                OTHER, _create("district", "Unrelated district") + "<update><native_note>Prior note</native_note></update>",
+            )
         for record in seeded_cases:
             restore.append(etree.fromstring(record.encode()))
         for phase in ("source", "published"):
@@ -517,6 +527,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 if native_update:
                     assert selected.case_json["native_area"] == "Cedar district"
                     assert selected.closed is native_close
+                    if absent:
+                        assert selected.case_json["native_note"] == "Prior note"
+                        submitted = etree.fromstring(body if isinstance(body, bytes) else body.encode())
+                        assert not submitted.xpath(".//*[local-name()='update']/*[local-name()='native_note']")
                 else:
                     # The author placed the retype before the native index.
                     submitted = etree.fromstring(body if isinstance(body, bytes) else body.encode())
@@ -553,4 +567,110 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 "submission": body.decode() if isinstance(body, bytes) else body,
                 "household": selected.case_json, "householdType": selected.type,
             })
+        later_review()
+
+
+def test_advanced_repeat_indexes_to_an_open_id_before_its_root_create(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from corehq.apps.app_manager.models import (
+        AdvancedOpenCaseAction, CaseIndex, ConditionalCaseUpdate, FormActionCondition,
+    )
+
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.matrix.bases import _pages
+    from proof.matrix.variants.questions import _edit
+
+    def with_members(text):
+        return (
+            text.replace("<notes />", '<members jr:template=""><member_name /></members><notes />', 1)
+            .replace("<itext>", '<bind nodeset="/data/members/member_name" type="xsd:string" /><itext>', 1)
+            .replace(
+                "</translation>",
+                '<text id="members-label"><value>New members</value></text>'
+                '<text id="member-name-label"><value>New member name</value></text></translation>',
+                1,
+            )
+            .replace(
+                "</h:body>",
+                '<group ref="/data/members"><label ref="jr:itext(\'members-label\')" />'
+                '<repeat nodeset="/data/members"><input ref="/data/members/member_name">'
+                '<label ref="jr:itext(\'member-name-label\')" /></input></repeat></group></h:body>',
+                1,
+            )
+        )
+
+    with hq_check(BASE.configuration) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        _edit(author, app_id, "one member name per row", with_members, menu=1)
+
+        def open_household_and_members(app):
+            form = app.get_module(1).get_form(0)
+            form.actions.open_cases = [
+                AdvancedOpenCaseAction(
+                    case_tag="open_new_household", case_type="household",
+                    open_condition=FormActionCondition(type="always"),
+                    name_update=ConditionalCaseUpdate(question_path="/data/notes"),
+                ),
+                AdvancedOpenCaseAction(
+                    case_tag="open_new_member", case_type="member",
+                    repeat_context="/data/members",
+                    open_condition=FormActionCondition(type="always"),
+                    name_update=ConditionalCaseUpdate(question_path="/data/members/member_name"),
+                    case_indices=[CaseIndex(tag="open_new_household", reference_id="parent", relationship="child")],
+                ),
+            ]
+
+        _pages.change_app_model(author, app_id, "Open one household and its repeated members", open_household_and_members)
+        visit = operations.held_app(unit, app_id).get_module(1).get_form(0)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, visit.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for record in _seed():
+            restore.append(etree.fromstring(record.encode()))
+        seeded = operations.process_case_blocks(unit, _submission(*_seed()))
+        assert seeded.refusal is None
+
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    author, BASE, app_id, 1, 0, "/data/notes", "advanced-repeated-members-before-household",
+                    capture_source=lambda saved: write_evidence("advanced-repeated-members-before-household-source", saved),
+                )
+            ops.builder_save(author, app_id, 1, 0)
+            build = compare.build(unit, app_id, unit.record)
+            assert not build.errors, build.errors
+            with admitted(core_runner, arrange(build.files, tmp_path / phase)) as opened:
+                assert opened["admitted"], opened["problems"]
+                answers = load_answer_table()
+                answers["repeats"]["add"] = 2
+                answers["novaKinds"]["new-household-name"] = ["Maple household"]
+                answers["novaKinds"]["new-member-name"] = ["Maple member"]
+                walked = core_runner.session(
+                    opened["app"], restore=etree.tostring(restore), answer_table=answers,
+                    question_kinds={"/data/notes": "new-household-name", "/data/members/member_name": "new-member-name"},
+                )
+            matching = [run for run in walked["runs"] if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
+            write_evidence(f"advanced-repeated-members-before-household-walk-{phase}", {"walk": matching})
+            [run] = [run for run in matching if run["end"] == "submitted"]
+            body, _ = unmarked_submission(run)
+            submitted = etree.fromstring(body if isinstance(body, bytes) else body.encode())
+            blocks = [block for block in submitted.iter(f"{CASE}case") if block.find(f"{CASE}create") is not None]
+            assert [block.findtext(f"{CASE}create/{CASE}case_type") for block in blocks] == [
+                "member", "member", "household",
+            ]
+            household_id = blocks[-1].get("case_id")
+            member_ids = [block.get("case_id") for block in blocks[:2]]
+            assert household_id and all(member_ids) and len(set([household_id, *member_ids])) == 3
+            assert [block.findtext(f"{CASE}index/{CASE}parent") for block in blocks[:2]] == [household_id] * 2
+            applied = operations.process_case_blocks(unit, body, cases=[item.case for item in seeded.touched.values()])
+            assert applied.refusal is None
+            assert applied.touched[household_id].case.name == "Maple household"
+            for member_id in member_ids:
+                member = applied.touched[member_id].case
+                assert member.name == "Maple member"
+                [link] = member.indices
+                assert (link.identifier, link.referenced_type, link.referenced_id) == ("parent", "household", household_id)
         later_review()

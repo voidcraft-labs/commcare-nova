@@ -1797,13 +1797,20 @@ function compileArchive(
 					}
 					continue;
 				}
+				const iconAddress =
+					dir === "default"
+						? localization.navigationMedia(language, menuFile.carrier)
+								.iconAddress
+						: localization.menuMediaOverride(language, menuFile.carrier)
+								.iconAddress;
 				const icon =
 					dir === "default"
 						? localization.navigationMedia(language, menuFile.carrier).icon
 						: (localization.menuMediaOverride(language, menuFile.carrier)
 								.icon ??
 							localization.ordinaryMenuMedia(language, menuFile.carrier).icon);
-				if (icon && icon !== "blank")
+				if (iconAddress !== undefined) table.set(localeId, iconAddress);
+				else if (icon && icon !== "blank")
 					table.set(
 						localeId,
 						requireAssetRef(icon, assets, "local menu translation"),

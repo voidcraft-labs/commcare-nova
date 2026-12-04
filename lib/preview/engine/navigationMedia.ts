@@ -32,6 +32,11 @@ export function previewNavigationMedia(
 					.audioLabel,
 			};
 		},
+		iconAddressAt(carrier: NavigationMedia | undefined) {
+			return carrier && language
+				? navigationFilesInLanguage(carrier, language, app, order).iconAddress
+				: undefined;
+		},
 		audioAt(carrier: NavigationMedia | undefined) {
 			if (!carrier || !language) return { audioLabel: carrier?.audioLabel };
 			return workerNavigationAudio(carrier, app, language, order);
