@@ -12,7 +12,7 @@
  * written back.
  */
 
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, CaseOperation, Form, Uuid } from "@/lib/domain";
 import {
 	caseCreateNameFields,
 	caseScalarTextGuardIsChecked,
@@ -173,6 +173,23 @@ export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
 	readCaseCatalog(ctx, app);
 }
 
+/** The pre-bind draft still has a placeholder for the session term.
+ * The Save to Case reader sets directSelectionId and the actual worker
+ * type only after recognizing the exact selected datum. */
+function draftTargetsWorkerRecord(
+	form: Pick<Form, "caseSelections">,
+	operation: CaseOperation,
+	menuCaseType: string | undefined,
+): boolean {
+	return (
+		addressesWorkerRecord(form, operation, menuCaseType) ||
+		(operation.action === "update" &&
+			operation.caseType === "commcare-user" &&
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.directSelectionId === true)
+	);
+}
+
 /**
  * One finding at the form for each write of the worker's record to a name another write of it
  * spells in other letters only (`region` beside `Region`): CommCare keeps the two apart, but a
@@ -189,7 +206,9 @@ function refuseWritesOfFoldedWorkerNames(ctx: ReadContext): void {
 	for (const module of ctx.draft.modules)
 		for (const form of module.forms)
 			for (const operation of form.form.caseOperations ?? [])
-				if (addressesWorkerRecord(form.form, operation, module.module.caseType))
+				if (
+					draftTargetsWorkerRecord(form.form, operation, module.module.caseType)
+				)
 					for (const write of operation.writes ?? [])
 						if (
 							holdsWorkerRecordWrite(write.property) &&
@@ -222,7 +241,9 @@ export function workerRecordWriteSlugs(ctx: ReadContext): string[] {
 	for (const module of ctx.draft.modules)
 		for (const form of module.forms)
 			for (const operation of form.form.caseOperations ?? [])
-				if (addressesWorkerRecord(form.form, operation, module.module.caseType))
+				if (
+					draftTargetsWorkerRecord(form.form, operation, module.module.caseType)
+				)
 					for (const write of operation.writes ?? [])
 						if (holdsWorkerRecordWrite(write.property))
 							slugs.push(write.property);
