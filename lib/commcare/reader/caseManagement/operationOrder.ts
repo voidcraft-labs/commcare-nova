@@ -23,7 +23,7 @@ import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { planFormCaseWire } from "../../casePlacementPlan";
 import {
 	appPlacements,
-	basicWorkerTextOverlap,
+	basicWorkerWriteOrder,
 	planBasicSubcases,
 } from "../../placement";
 import { rethrowWorkStop } from "../../workMeter";
@@ -197,6 +197,22 @@ function sameOrder(
 	return a.length === b.length && a.every((one, i) => one === b[i]);
 }
 
+/** The Basic worker action always follows the authored writes it overlaps. */
+export function orderBasicWorkerWrites<T extends { readonly uuid: Uuid }>(
+	operations: readonly T[],
+	order: { readonly managed: Uuid; readonly authored: readonly Uuid[] },
+): readonly T[] {
+	const managedAt = operations.findIndex(({ uuid }) => uuid === order.managed);
+	const lastAuthored = operations.findLastIndex(({ uuid }) =>
+		order.authored.includes(uuid),
+	);
+	if (managedAt < 0 || managedAt >= lastAuthored) return operations;
+	const revised = [...operations];
+	const [managed] = revised.splice(managedAt, 1);
+	revised.splice(lastAuthored, 0, managed);
+	return revised;
+}
+
 /** One form's operations in the reading's order, with the ids it renames. */
 interface FormAsRead {
 	readonly order: readonly Uuid[];
@@ -279,7 +295,7 @@ export function caseManagementOperationsAsRead(
 			});
 			if (
 				worker !== undefined &&
-				basicWorkerTextOverlap(doc, formUuid)?.managed !== worker.uuid
+				!basicWorkerWriteOrder(doc, formUuid)?.authored.length
 			)
 				managed.push(worker);
 		} else {
@@ -385,9 +401,16 @@ export function caseManagementOperationsAsRead(
 				index,
 			]),
 		);
-		const order = inWireScopeOrder(
+		const ordered = inWireScopeOrder(
 			[...(own === undefined ? [] : [own]), ...managed, ...rest],
 			scopeRank,
+		);
+		const workerOrder =
+			plan.kind === "basic" ? basicWorkerWriteOrder(doc, formUuid) : undefined;
+		const order = (
+			workerOrder === undefined
+				? ordered
+				: orderBasicWorkerWrites(ordered, workerOrder)
 		).map((one) => one.uuid);
 		const reordered = order.some((uuid, i) => operations[i]?.uuid !== uuid);
 		const renamed = [...ids].some(([uuid, id]) => byUuid.get(uuid)?.id !== id);

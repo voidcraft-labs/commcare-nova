@@ -600,35 +600,44 @@ describe("Save to Case blocks the gate refuses on their own", () => {
 		});
 	});
 
-	it("keeps conditional write, rename and close effects on the selected case with a saved editor label", async () => {
-		const requested = update({
-			placement: {
-				kind: "save-to-case",
-				path: ["again"],
-				editorCaseType: "visit",
-			},
-			condition: onYes,
-			rename: answer,
-			writes: [{ property: "outcome", value: answer }],
-			closeAfter: true,
-		});
-		const doc = app("followup", [{ ...own, writes: [] }, requested]);
-		expect(gateCodes(doc)).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
-		const outcome = await readBack(doc);
-		if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
-		expect(
-			outcome.draft.doc.forms[FORM].caseOperations?.find(
-				(one) => one.id === requested.id,
-			),
-		).toMatchObject({
-			caseType: "patient",
-			placement: { kind: "save-to-case", editorCaseType: "visit" },
-			target: { kind: "session" },
-			condition: onYes,
-			rename: answer,
-			closeAfter: true,
-		});
-	});
+	it.each([
+		{ editorCaseType: "visit", closes: true },
+		{ editorCaseType: "commcare-user", closes: false },
+	])(
+		"keeps a selected case change with the saved $editorCaseType editor label",
+		async ({ editorCaseType, closes }) => {
+			const requested = update({
+				placement: {
+					kind: "save-to-case",
+					path: ["again"],
+					editorCaseType,
+				},
+				condition: onYes,
+				rename: answer,
+				writes: [{ property: "outcome", value: answer }],
+				...(closes && { closeAfter: true }),
+			});
+			const doc = app("followup", [{ ...own, writes: [] }, requested]);
+			expect(gateCodes(doc)).not.toContain(
+				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+			);
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw Error(JSON.stringify(outcome.findings));
+			expect(
+				outcome.draft.doc.forms[FORM].caseOperations?.find(
+					(one) => one.id === requested.id,
+				),
+			).toMatchObject({
+				caseType: "patient",
+				placement: { kind: "save-to-case", editorCaseType },
+				target: { kind: "session" },
+				condition: onYes,
+				rename: answer,
+				...(closes && { closeAfter: true }),
+			});
+		},
+	);
 
 	it("keeps a saved direct index label after the earlier create changes type", async () => {
 		const link = {
@@ -1107,6 +1116,10 @@ it("round-trips two independently placed owner effects on a fresh case", async (
 	expect(outcome.draft.doc.forms[FORM].caseOperations).toEqual([
 		{
 			...change,
+			ownerAfterCreate: {
+				...change.ownerAfterCreate,
+				nativeUpdate: { guarded: true, position: 0 },
+			},
 			placement: { kind: "save-to-case", path: ["nova_operations", "mk"] },
 		},
 	]);
