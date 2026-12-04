@@ -1306,7 +1306,9 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 						previewCaseListRegistrationEntry: undefined,
 						previewMenuCaseSelections: launch.menuSelections,
 						previewSessionId:
-							launch.receiptRunTransition?.from ?? newPreviewSessionId(),
+							launch.receiptRunTransition?.from ??
+							launch.run ??
+							newPreviewSessionId(),
 						previewSelectedCase: undefined,
 						previewParentCaseRequest: undefined,
 						previewSearchStates: {},

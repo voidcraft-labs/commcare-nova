@@ -145,6 +145,7 @@ const RUNTIME_READ_WRITE_TABLES = [
 	"android_preview_callout_uploads",
 	"preview_case_selections",
 	"preview_case_selection_items",
+	"preview_endpoint_case_occurrences",
 	"preview_form_activity",
 	"preview_web_restores",
 	"app_test_sessions",

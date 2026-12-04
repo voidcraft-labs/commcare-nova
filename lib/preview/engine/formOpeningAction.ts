@@ -9,6 +9,7 @@ import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
+import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
@@ -18,6 +19,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
+	entryPointInventory,
 	formLinkEntries,
 	menuOffersRecordType,
 	resolveFormLinkTarget,
@@ -31,6 +33,7 @@ import {
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { calloutCommandSchema } from "@/lib/domain/calloutCommand";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
+import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import {
 	entrySelectionSettings,
@@ -300,6 +303,27 @@ async function readOpening(
 						target.formUuid === args.form
 					);
 				});
+			const endpointUuid = args.recordSelection.endpoint;
+			const endpoint =
+				endpointUuid &&
+				entryPointInventory(doc).find(
+					(item) => item.entryPoint.uuid === endpointUuid,
+				);
+			const endpointRequirements =
+				endpoint && entryPointRequirements(doc, endpoint.target);
+			const endpointProvidesSelection =
+				endpointRequirements?.available &&
+				endpointRequirements.requiredSelections.some(
+					(requirement) =>
+						requirement.cardinality === "multiple" &&
+						requirement.moduleUuid === selectionSource &&
+						(linked ||
+							(endpoint?.target.kind === "form" &&
+								endpoint.target.moduleUuid === args.module &&
+								endpoint.target.formUuid === args.form) ||
+							requirement.destinationConsumers?.includes(args.module) ||
+							requirement.firstMenuConsumers?.includes(args.module)),
+				);
 			const source = menuWithInheritedCaseSettings(doc, selectionSource);
 			const selection = source?.caseListConfig?.selection;
 			const shared =
@@ -319,6 +343,7 @@ async function readOpening(
 				caseSelectionCanFlowBetweenModules(source, destination);
 			if (
 				!selection ||
+				(endpointUuid !== undefined && !endpointProvidesSelection) ||
 				(linked
 					? !followsLink
 					: selectionSource !== args.module && !shared && !inherits) ||
@@ -352,11 +377,14 @@ async function readOpening(
 						worker: audience.worker,
 						run: uuidSchema.parse(args.run),
 						module: selectionSource,
+						endpoint: endpointUuid,
 						blueprintDigest: args.blueprintDigest,
 					},
 					id,
 					revision,
-					Math.min(selection.maximum, caseSelectionMaximum(destination)),
+					endpointUuid
+						? CASE_SELECTION_MAXIMUM
+						: Math.min(selection.maximum, caseSelectionMaximum(destination)),
 					linked &&
 						linkedModule &&
 						linkedOwner &&
@@ -841,6 +869,7 @@ async function readOpening(
 			const walks = bound.length === 0 && entryWalksChoices(doc, args.form);
 			if (
 				sealedRecords &&
+				!args.recordSelection?.endpoint &&
 				canonicalJsonDigest(sealedParents) !==
 					canonicalJsonDigest(under ?? null)
 			)

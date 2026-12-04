@@ -2766,6 +2766,7 @@ function ReadyFormScreen({
 							? {
 									id: saved.id,
 									revision: saved.revision,
+									endpoint: saved.endpoint,
 									sourceModule: saved.sourceModule ?? submitted.moduleUuid,
 									linkedFrom: {
 										entry: submitted.entryKey,

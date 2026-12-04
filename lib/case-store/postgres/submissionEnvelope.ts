@@ -1574,7 +1574,11 @@ function validatedSelectedCaseIds(
 		appTestNamespace || (args.boundedFlatClose && ordinary.kind === "followup")
 			? CASE_SELECTION_MAXIMUM
 			: selectedRecordBudget;
-	const maximum = Math.min(authoredMaximum, selectedRecordBudget);
+	const suppliedByEndpoint =
+		args.recordSelection?.audience.endpoint !== undefined;
+	const maximum = suppliedByEndpoint
+		? selectedRecordBudget
+		: Math.min(authoredMaximum, selectedRecordBudget);
 	if (
 		!Number.isInteger(authoredMaximum) ||
 		authoredMaximum < 1 ||
@@ -1602,7 +1606,7 @@ function validatedSelectedCaseIds(
 				caseId,
 			});
 		}
-		if (seen.has(caseId)) {
+		if (!suppliedByEndpoint && seen.has(caseId)) {
 			rejectSelection({ kind: "selection", reason: "duplicate", caseId });
 		}
 		seen.add(caseId);

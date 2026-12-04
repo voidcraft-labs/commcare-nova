@@ -3,29 +3,171 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CaseNotFoundError } from "@/lib/case-store";
+import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import {
+	beginEndpointCaseArguments,
+	type EndpointArgumentAudience,
+	modifyEndpointCaseArguments,
+	type PreviewSelectionDraft,
+	readEndpointCaseArguments,
+	sealEndpointCaseArguments,
+} from "@/lib/case-store/postgres/previewCaseSelections";
 import {
 	AppAccessError,
 	resolveAuthorizedAppSnapshot,
 } from "@/lib/db/appAccess";
-import { listIconSelectionModule } from "@/lib/doc/entryPointProjection";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import {
+	entryPointRequirements,
+	listIconSelectionModule,
+} from "@/lib/doc/entryPointProjection";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import {
+	type BlueprintDoc,
+	entryPointInventory,
+	menuRecordTypes,
 	type SuppliedCaseCreation,
 	suppliedCaseCreationSchema,
+	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
+import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./engine/caseDataBindingTelemetry";
+import type { SealedPreviewSelection } from "./engine/formOpeningSnapshot";
 import { previewLookupData } from "./engine/lookupEvaluation";
 import { signReceiptRunTransition } from "./engine/signedFormOpening";
 import { readPreviewLookup } from "./engine/workerLookupScope";
 import { prepareEntryPointLaunch } from "./entryPointLaunch";
 import type {
 	EntryPointLaunchResult,
+	EntryPointLaunchSelection,
 	EntryPointSelection,
 	ListIconSource,
 } from "./entryPointLaunchTypes";
+
+const endpointArgumentEdit = z.strictObject({
+	appId: z.string().min(1),
+	entryPointUuid: uuidSchema,
+	moduleUuid: uuidSchema,
+	run: uuidSchema,
+	personaUuid: uuidSchema.optional(),
+	expectedSeq: z.number().int().nonnegative(),
+	device: z.unknown().optional(),
+	edit: z.discriminatedUnion("kind", [
+		z.strictObject({ kind: z.literal("begin") }),
+		z.strictObject({
+			kind: z.literal("append"),
+			id: uuidSchema,
+			editRevision: uuidSchema,
+			caseIds: z.array(z.string().min(1).max(255)).min(1).max(100),
+		}),
+		z.strictObject({
+			kind: z.literal("remove"),
+			id: uuidSchema,
+			editRevision: uuidSchema,
+			ordinal: z.string().regex(/^[1-9][0-9]{0,17}$/),
+		}),
+	]),
+});
+
+class EndpointCaseArgumentsChanged extends Error {}
+
+const entryCaseArgumentsChanged = {
+	kind: "refused",
+	message: "These case arguments changed. Open the link again to choose cases.",
+} as const;
+
+function caseArgumentAudience(
+	context: Extract<AuthorizedPreviewContext, { kind: "ready" }>,
+	doc: BlueprintDoc,
+	args: { appId: string; moduleUuid: Uuid; run: Uuid; entryPointUuid: Uuid },
+): EndpointArgumentAudience | undefined {
+	if (!context.sessionId) return;
+	return {
+		app: args.appId,
+		project: context.scope.projectId,
+		actor: context.identity.actorUserId,
+		worker: context.identity.ownerId,
+		session: context.sessionId,
+		run: args.run,
+		module: args.moduleUuid,
+		endpoint: args.entryPointUuid,
+		blueprintDigest: canonicalJsonDigest(toPersistableDoc(doc)),
+	};
+}
+
+export async function updateEndpointCaseArgumentsAction(
+	input: z.input<typeof endpointArgumentEdit>,
+) {
+	const parsed = endpointArgumentEdit.safeParse(input);
+	if (!parsed.success) return entryCaseArgumentsChanged;
+	const args = parsed.data;
+	try {
+		const context = await resolveAuthorizedPreviewContext({
+			appId: args.appId,
+			personaUuid: args.personaUuid,
+			required: "view",
+			loadBlueprint: true,
+			device: args.device,
+		});
+		if (
+			context.kind !== "ready" ||
+			!context.blueprint ||
+			!context.sessionId ||
+			context.baseSeq !== args.expectedSeq ||
+			!previewPlatformRules(context.device.platform).severalCaseSelection
+		)
+			return entryCaseArgumentsChanged;
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		const endpoint = entryPointInventory(doc).find(
+			(item) => item.entryPoint.uuid === args.entryPointUuid,
+		);
+		if (!endpoint) return entryCaseArgumentsChanged;
+		const requirements = entryPointRequirements(doc, endpoint.target);
+		const menu = menuWithInheritedCaseSettings(doc, args.moduleUuid);
+		if (
+			!requirements.available ||
+			!menu?.caseType ||
+			!requirements.requiredSelections.some(
+				(row) =>
+					row.moduleUuid === args.moduleUuid && row.cardinality === "multiple",
+			)
+		)
+			return entryCaseArgumentsChanged;
+		const audience = caseArgumentAudience(context, doc, args);
+		if (!audience) return entryCaseArgumentsChanged;
+		const db = await getCaseStoreDatabase();
+		const edit = args.edit;
+		const saved =
+			edit.kind === "begin"
+				? await beginEndpointCaseArguments(db, audience, CASE_SELECTION_MAXIMUM)
+				: await modifyEndpointCaseArguments(
+						db,
+						audience,
+						edit,
+						edit,
+						menuRecordTypes(menu.caseType, menu.caseListConfig),
+					);
+		return saved
+			? {
+					kind: "argument-selection" as const,
+					selection: { appendedAt: undefined, ...saved },
+				}
+			: entryCaseArgumentsChanged;
+	} catch (error) {
+		if (!(error instanceof AppAccessError))
+			reportUnexpectedActionError("updateEndpointCaseArguments", error, {
+				appId: args.appId,
+			});
+		return entryCaseArgumentsChanged;
+	}
+}
 
 const requestSchema = z.strictObject({
 	appId: z.string().min(1),
@@ -35,14 +177,24 @@ const requestSchema = z.strictObject({
 		.strictObject({ moduleUuid: uuidSchema, columnUuid: uuidSchema })
 		.optional(),
 	listIconRun: z.uuid().optional(),
+	argumentRun: uuidSchema.optional(),
 	expectedSeq: z.number().int().nonnegative(),
 	creations: z.array(suppliedCaseCreationSchema).optional(),
 	selections: z
 		.array(
-			z.strictObject({
-				moduleUuid: uuidSchema,
-				caseIds: z.array(z.string().min(1)).max(1000),
-			}),
+			z.union([
+				z.strictObject({
+					moduleUuid: uuidSchema,
+					caseIds: z.array(z.string().min(1)).max(1000),
+				}),
+				z.strictObject({
+					moduleUuid: uuidSchema,
+					argumentDraft: z.strictObject({
+						id: uuidSchema,
+						editRevision: uuidSchema,
+					}),
+				}),
+			]),
 		)
 		.max(100),
 	/** The device Preview runs on; the context parses and checks it. */
@@ -55,8 +207,9 @@ export async function launchEntryPointAction(input: {
 	personaUuid?: string;
 	listIcon?: ListIconSource;
 	listIconRun?: string;
+	argumentRun?: Uuid;
 	expectedSeq: number;
-	selections: readonly EntryPointSelection[];
+	selections: readonly EntryPointLaunchSelection[];
 	creations?: readonly SuppliedCaseCreation[];
 	/** The device Preview runs on (`previewDevice.ts`), plain JSON. */
 	device?: PreviewDevice;
@@ -104,6 +257,7 @@ export async function launchEntryPointAction(input: {
 				column.entryPointUuid !== args.entryPointUuid ||
 				args.creations?.length ||
 				args.selections.length !== 1 ||
+				!("caseIds" in selected) ||
 				selected.caseIds.length !== 1 ||
 				listIconSelectionModule(doc, icon.moduleUuid, column) !==
 					selected.moduleUuid
@@ -113,6 +267,46 @@ export async function launchEntryPointAction(input: {
 					message:
 						"This icon's action changed. You can return to the list and try again.",
 				};
+		}
+		const selections: EntryPointSelection[] = [];
+		const pending: {
+			audience: EndpointArgumentAudience;
+			draft: PreviewSelectionDraft;
+		}[] = [];
+		let postedArguments: NonNullable<
+			import("@/lib/case-store/store").ClaimCasesArgs["endpointArguments"]
+		> = [];
+		for (const selection of args.selections) {
+			if ("caseIds" in selection) {
+				selections.push(selection);
+				continue;
+			}
+			if (!args.argumentRun || icon || !rules.severalCaseSelection)
+				return entryCaseArgumentsChanged;
+			const audience = caseArgumentAudience(context, doc, {
+				...args,
+				moduleUuid: selection.moduleUuid,
+				run: args.argumentRun,
+			});
+			if (!audience) return entryCaseArgumentsChanged;
+			const db = await getCaseStoreDatabase();
+			const rows = await db.transaction().execute((tx) =>
+				readEndpointCaseArguments(
+					tx,
+					audience,
+					{
+						id: selection.argumentDraft.id,
+						revision: selection.argumentDraft.editRevision,
+					},
+					"draft",
+				),
+			);
+			if (!rows) return entryCaseArgumentsChanged;
+			selections.push({
+				moduleUuid: selection.moduleUuid,
+				caseIds: rows.map((row) => row.case_id),
+			});
+			pending.push({ audience, draft: selection.argumentDraft });
 		}
 		const tableIds = extractLookupReferenceTargets(doc).tableIds;
 		const [database, lookup] = await Promise.all([
@@ -131,14 +325,14 @@ export async function launchEntryPointAction(input: {
 		const outside = [
 			...new Set(
 				[
-					...args.selections.flatMap((selection) => selection.caseIds),
+					...selections.flatMap((selection) => selection.caseIds),
 					...(args.creations ?? []).map((row) => row.caseId),
 				].filter((caseId) => !held.has(caseId)),
 			),
 		];
 		const notHeld = await readNotHeldCases(context, args.appId, outside);
 		if (icon) {
-			const caseId = args.selections[0].caseIds[0];
+			const caseId = selections[0].caseIds[0];
 			const selected =
 				database.rows.find((row) => row.case_id === caseId) ??
 				notHeld.rows.find((row) => row.case_id === caseId);
@@ -149,8 +343,9 @@ export async function launchEntryPointAction(input: {
 						"This record has closed or left the list. You can refresh the list and try again.",
 				};
 		}
-		const result = prepareEntryPointLaunch({
+		let result = prepareEntryPointLaunch({
 			...args,
+			selections,
 			doc,
 			database,
 			notHeld: {
@@ -177,6 +372,66 @@ export async function launchEntryPointAction(input: {
 				message:
 					"The app changed while the entry point was loading. Try again.",
 			};
+		if (result.kind === "ready" && pending.length && args.argumentRun) {
+			const db = await getCaseStoreDatabase();
+			const prepared = result.launch;
+			const saved = await db.transaction().execute(async (tx) => {
+				const refs = new Map<Uuid, SealedPreviewSelection>();
+				for (const { audience, draft } of pending) {
+					const sealed = await sealEndpointCaseArguments(tx, audience, draft);
+					if (!sealed) throw new EndpointCaseArgumentsChanged();
+					refs.set(audience.module, {
+						...sealed,
+						endpoint: audience.endpoint,
+						sourceModule: audience.module,
+					});
+				}
+				return refs;
+			});
+			postedArguments = pending.flatMap(({ audience }) => {
+				const ref = saved.get(audience.module);
+				return ref ? [{ audience, id: ref.id, revision: ref.revision }] : [];
+			});
+			const withSavedArguments = (choices: typeof prepared.menuSelections) =>
+				Object.fromEntries(
+					Object.entries(choices).map(([id, selection]) => {
+						const ref = saved.get(selection.firstMenuSupplier ?? (id as Uuid));
+						return [
+							id,
+							ref
+								? {
+										...selection,
+										recordSelection: ref,
+										recordSelectionCount: selection.cases.length,
+									}
+								: selection,
+						];
+					}),
+				);
+			const menuSelections = withSavedArguments(prepared.menuSelections);
+			const formTarget =
+				prepared.location.kind === "form" &&
+				prepared.formTarget &&
+				prepared.location.moduleUuid
+					? {
+							...prepared.formTarget,
+							recordSelection:
+								menuSelections[prepared.location.moduleUuid]?.recordSelection,
+						}
+					: prepared.formTarget;
+			result = {
+				...result,
+				launch: {
+					...prepared,
+					menuSelections,
+					run: args.argumentRun,
+					formTarget,
+					firstMenuSelections:
+						prepared.firstMenuSelections &&
+						withSavedArguments(prepared.firstMenuSelections),
+				},
+			};
+		}
 		/* Web Apps' claim frame posts the launch's claims before it navigates
 		 * (`endpoints.py::EndpointsHelper._add_claim_frame`): claim rows for
 		 * the worker, written after the last authorization check so a launch
@@ -186,11 +441,24 @@ export async function launchEntryPointAction(input: {
 			result.kind === "ready" &&
 			rules.entryPointClaims === "posted" &&
 			result.claimCaseIds.length > 0
-		)
+		) {
+			const stagedModules = new Set(
+				pending.map(({ audience }) => audience.module),
+			);
+			const staged = new Set(
+				selections
+					.filter(({ moduleUuid }) => stagedModules.has(moduleUuid))
+					.flatMap(({ caseIds }) => caseIds),
+			);
 			await context.store.claimCases({
 				appId: args.appId,
-				caseIds: result.claimCaseIds,
+				caseIds: result.claimCaseIds.filter((caseId) => !staged.has(caseId)),
+				endpointArguments: postedArguments,
+				...(postedArguments.length > 0 && {
+					expectedAppMutationSeq: args.expectedSeq,
+				}),
 			});
+		}
 		if (
 			result.kind === "ready" &&
 			icon &&
@@ -222,6 +490,8 @@ export async function launchEntryPointAction(input: {
 		}
 		return result;
 	} catch (error) {
+		if (error instanceof EndpointCaseArgumentsChanged)
+			return entryCaseArgumentsChanged;
 		if (error instanceof AppAccessError)
 			return {
 				kind: "refused",

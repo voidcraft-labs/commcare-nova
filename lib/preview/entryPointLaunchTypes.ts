@@ -11,6 +11,31 @@ export interface EntryPointSelection {
 	readonly moduleUuid: Uuid;
 	readonly caseIds: readonly string[];
 }
+export type EndpointArgumentEdit =
+	| { readonly kind: "begin" }
+	| {
+			readonly kind: "append";
+			readonly id: Uuid;
+			readonly editRevision: Uuid;
+			readonly caseIds: readonly string[];
+	  }
+	| {
+			readonly kind: "remove";
+			readonly id: Uuid;
+			readonly editRevision: Uuid;
+			readonly ordinal: string;
+	  };
+
+export type EntryPointLaunchSelection =
+	| EntryPointSelection
+	| {
+			readonly moduleUuid: Uuid;
+			readonly argumentDraft: {
+				readonly id: Uuid;
+				readonly editRevision: Uuid;
+			};
+	  };
+
 export interface ListIconSource {
 	readonly moduleUuid: Uuid;
 	readonly columnUuid: Uuid;
@@ -37,6 +62,8 @@ export interface EntryPointPreviewLaunch {
 	readonly receiptRunTransition?: ReceiptRunTransition;
 	readonly entryPointUuid: Uuid;
 	readonly expectedSeq: number;
+	/** Run that owns the supplied case arguments before the first screen opens. */
+	readonly run?: Uuid;
 	readonly location: Location;
 	readonly personaUuid?: string;
 	readonly menuSelections: Readonly<Record<string, PreviewMenuCaseSelection>>;

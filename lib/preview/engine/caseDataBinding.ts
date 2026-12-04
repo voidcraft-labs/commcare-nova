@@ -3544,6 +3544,7 @@ export async function submitFormAction(
 						audience: {
 							...receiptAudience,
 							run: uuidSchema.parse(binding.run),
+							endpoint: recordSelection.endpoint,
 							module:
 								recordSelection.sourceModule ??
 								opening?.firstMenuSupplier ??
