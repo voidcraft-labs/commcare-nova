@@ -1745,7 +1745,7 @@ describe("an override of a generated media key in `translations`", () => {
 				throw new Error("The case image is missing from the manifest.");
 			assets.set(id, { ...file, wirePath: path.slice("jr://file/".length) });
 			const emitted = expandDoc(doc, { assets });
-			const { tables, installedMedia } = compileCczParts(
+			const { files, tables, installedMedia } = compileCczParts(
 				emitted,
 				doc.appName,
 				doc,
@@ -1758,7 +1758,14 @@ describe("an override of a generated media key in `translations`", () => {
 					},
 				},
 			);
-			expect(tables.en.get(key)).toBe(path);
+			if (carrier === "generated") {
+				expect(tables.en.get(key)).toBe(path);
+			} else {
+				expect(
+					emitted.modules[1].case_details.short.columns[0].enum,
+				).toMatchObject([{ value: { en: path, es: path } }]);
+				expect(files["suite.xml"]).toContain(path);
+			}
 			expect(installedMedia.get(id)?.wirePath).toBe(
 				path.slice("jr://file/".length),
 			);
