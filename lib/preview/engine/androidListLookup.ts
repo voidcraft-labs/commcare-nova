@@ -179,6 +179,7 @@ export async function androidListLookupExtraValues(args: {
 		session: args.session,
 		sessionData: args.sessionData,
 		caseDatabase: args.caseDatabase,
+		caseTypes: args.doc.caseTypes ?? undefined,
 		organization: args.doc,
 		searchResults: args.searchResults,
 		searchResultsInstance: args.searchResultsInstance,
