@@ -93,6 +93,7 @@ import {
 } from "@/lib/domain";
 import { remapAssetRefs } from "@/lib/domain/mediaRefs";
 import { asMediaAssetId, type MediaAssetId } from "@/lib/domain/multimedia";
+import { withPublishedKeyOrigins } from "./expectedKeyOrigins";
 import {
 	type LaneDeclaration,
 	type LaneReadInput,
@@ -477,7 +478,7 @@ async function answer(request: Request): Promise<Answer> {
 					request.expected,
 					request.mode === "read-back" ? reading.sameFile : undefined,
 				);
-	const expected =
+	const canonical =
 		expectedDoc !== undefined && request.canon === true
 			? canonDocument(
 					expectedDoc,
@@ -487,6 +488,10 @@ async function answer(request: Request): Promise<Answer> {
 						: undefined,
 				)
 			: expectedDoc;
+	const expected =
+		canonical !== undefined && request.mode === "read-back"
+			? withPublishedKeyOrigins(canonical)
+			: canonical;
 	const differences =
 		expected === undefined
 			? undefined

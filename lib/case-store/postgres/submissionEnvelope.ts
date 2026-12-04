@@ -3368,6 +3368,21 @@ async function resolveOperationProgram(
 			}
 		};
 		const target = resolveTargetId();
+		if (childlessClose) {
+			resolvedInstances.push({
+				...target,
+				instance,
+				index,
+				executed: false,
+				childlessBlock: true,
+				writes: [],
+				links: [],
+				viaWrites: [],
+				closes: false,
+			});
+			continue;
+		}
+
 		if (
 			target.snapshotCaseType === USERCASE_CASE_TYPE &&
 			(operation.action !== "update" ||
@@ -3383,21 +3398,6 @@ async function resolveOperationProgram(
 				slot: "target",
 				reason: "managed-worker-record",
 			});
-		}
-
-		if (childlessClose) {
-			resolvedInstances.push({
-				...target,
-				instance,
-				index,
-				executed: false,
-				childlessBlock: true,
-				writes: [],
-				links: [],
-				viaWrites: [],
-				closes: false,
-			});
-			continue;
 		}
 		if (
 			openingRows &&

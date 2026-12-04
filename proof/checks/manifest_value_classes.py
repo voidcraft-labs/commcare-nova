@@ -2619,7 +2619,8 @@ def _generated_navigation_address(use, locale_role, media_role, accepts):
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
         return None
     document = at.app.doc
-    languages = set(document.get("langs") or [])
+    ordered_languages = document.get("langs") or []
+    languages = set(ordered_languages)
     navigation = {}
     for menu_index, menu in enumerate(document.get("modules") or []):
         if not isinstance(menu, dict):
@@ -2643,7 +2644,10 @@ def _generated_navigation_address(use, locale_role, media_role, accepts):
             if value in (document.get("multimedia_map") or {}):
                 continue
             ordinary = carrier.get(media_role)
-            if isinstance(ordinary, dict) and any(ordinary.values()) and value != ordinary.get(code):
+            shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")
+            active = ordered_languages[:1] if shared else ordered_languages
+            effective = active[0] if shared and active else code
+            if isinstance(ordinary, dict) and any(ordinary.get(lang) for lang in active) and value != ordinary.get(effective):
                 return True
     return False
 
@@ -2659,7 +2663,7 @@ def generated_navigation_icon_address(use, manifest):
     """Android takes network image addresses; Web Apps takes direct HTTP."""
     return _generated_navigation_address(
         use, "icon", "media_image",
-        lambda value: bool(re.fullmatch(r"https?://[^\s/\x00]+[^\s\x00]*", value)),
+        lambda value: bool(re.fullmatch(r"https?://[^\s/\x00]+[^\r\n\x00]*", value, flags=re.IGNORECASE)),
     )
 
 
@@ -3406,6 +3410,10 @@ subcase's portable saved index name other than ``parent``."""
 invalid_basic_index_name = _subcase_reader(
     lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
 )
+
+# The retired manifest entry also read dormant rows. Frozen controls
+# carrying that entry still exercise the exact old predicate.
+stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
 
 extension = _subcase_reader(
     lambda form, subcase: subcase.get("relationship") == "extension" and _condition(subcase) != "never"
@@ -13247,7 +13255,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# The case types Vellum's SaveToCase refuses to create or link (commcare-user), or to name at all.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -13261,8 +13269,8 @@ def _quoted(text):
 
 def reserved_save_to_case_type(use, manifest):
     """``questions/savetocase-create-close-or-link-of-commcare-user-or-type-user``: a SaveToCase node whose case type
-    is ``user-owner-mapping-case``, or ``commcare-user`` where it creates, closes or links that case (its case holds
-    a ``create``, ``close`` or ``index``), which Vellum marks as an error (``saveToCase.js``'s ``case_type``
+    is ``user-owner-mapping-case``, or ``commcare-user`` where it creates or links that case (its case holds
+    a ``create`` or ``index``), which Vellum marks as an error (``saveToCase.js``'s ``case_type``
     validation). The case type is the one Vellum reads: a create's quoted ``case_type`` calculate where one is
     written, else ``vellum:case_type``; a create whose ``case_type`` is an expression is no case type it checks."""
     form, element = _form_element(use)
@@ -13283,8 +13291,35 @@ def reserved_save_to_case_type(use, manifest):
         return True
     if case_type != USER_CASE_TYPE or case is None:
         return False
-    return any(case.find(f".//{{{CASE}}}{action}") is not None for action in ("create", "close", "index"))
+    return any(case.find(f".//{{{CASE}}}{action}") is not None for action in ("create", "index"))
 
+
+
+def save_to_case_closes_worker_record(use, manifest):
+    """The authored block addresses the actual worker's record and can close it."""
+    form, block = _form_element(use)
+    if form is None:
+        return None
+    if block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
+        return False
+    if block.find(f"{{{CASE}}}case/{{{CASE}}}close") is None:
+        return False
+    bind = form.bind(f"{form.paths[block]}/case/@case_id")
+    target = expression_tree(bind.get("calculate") or "") if bind is not None else None
+    if target is None:
+        return None
+    worker = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+              "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+    if target == expression_tree(worker):
+        return True
+    source = form.app_form[1] if form.app_form is not None else {}
+    for load in (source.get("actions") or {}).get("load_update_cases") or []:
+        if not isinstance(load, dict) or (load.get("auto_select") or {}).get("mode") != "usercase":
+            continue
+        tag = load.get("case_tag")
+        if isinstance(tag, str) and target == expression_tree(f"instance('commcaresession')/session/data/case_id_{tag}"):
+            return True
+    return False
 
 def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     update = case.find(f"{{{CASE}}}update")
@@ -16690,6 +16725,7 @@ VALUE_CLASSES = {
     "questions/relevance-bound-on-the-savetocase-node-itself": relevance_on_save_to_case,
     "questions/constraint-on-savetocase-case-leaves": constraint_in_save_to_case,
     "questions/create-case-id-live-calculate-outside-a-repeat": live_create_id,
+    "questions/close-the-worker-record-in-save-to-case": save_to_case_closes_worker_record,
     "questions/savetocase-create-close-or-link-of-commcare-user-or-type-user": reserved_save_to_case_type,
     "questions/bind-calculate-on-a-visible-question": calculate_on_shown_question,
     "questions/bind-on-an-attribute-path-not-owned-by-a-plugin-savetocase-model": attribute_bind_no_plugin_owns,
