@@ -22,10 +22,10 @@ const entry: PublishedEntryPoint = {
 
 it("transports a single external case ID intact and refuses a collection for a single selection", () => {
 	const args = entryPointArguments(entry, [
-		{ moduleUuid: MODULE, caseIds: ["hq +/中文?&="] },
+		{ moduleUuid: MODULE, caseIds: ["hq +/中文,?&="] },
 	]);
 	const decoded = new URLSearchParams(args.toString());
-	expect([...decoded]).toEqual([["case_id", "hq +/中文?&="]]);
+	expect([...decoded]).toEqual([["case_id", "hq +/中文,?&="]]);
 	expect(() =>
 		entryPointArguments(entry, [{ moduleUuid: MODULE, caseIds: ["a", "b"] }]),
 	).toThrow("Choose one case");
@@ -34,6 +34,25 @@ it("transports a single external case ID intact and refuses a collection for a s
 			{ moduleUuid: testUuid("other"), caseIds: ["a"] },
 		]),
 	).toThrow("Choose one case");
+});
+
+it("uses exact ordered case arguments without imposing the list's selection limit", () => {
+	const [single] = entry.requiredSelections;
+	const released = {
+		...entry,
+		requiredSelections: [
+			{ ...single, cardinality: "multiple" as const, maximum: 2 },
+		],
+	};
+	const caseIds = ["case-z", "case-a", "case-z", "case-b"];
+	expect([
+		...entryPointArguments(released, [{ moduleUuid: MODULE, caseIds }]),
+	]).toEqual([["case_id", "case-z,case-a,case-z,case-b"]]);
+	expect(() =>
+		entryPointArguments(released, [
+			{ moduleUuid: MODULE, caseIds: ["two,ids"] },
+		]),
+	).toThrow("no commas");
 });
 
 it("needs no arguments for an entry point without selections and refuses unsolicited case IDs", () => {

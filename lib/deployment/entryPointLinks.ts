@@ -57,17 +57,20 @@ export function entryPointArguments(
 		if (
 			!ids ||
 			ids.length === 0 ||
-			ids.length > required.maximum ||
 			(required.cardinality === "one" && ids.length !== 1)
 		)
 			refuse(
-				`Choose ${required.cardinality === "one" ? "one case" : `between one and ${required.maximum} cases`} for each required selection.`,
+				`Choose ${required.cardinality === "one" ? "one case" : "at least one case"} for each required selection.`,
 			);
+		if (ids.some((id) => id.trim().length === 0))
+			refuse("Choose nonempty case IDs.");
 		if (
-			ids.some((id) => id.trim().length === 0 || id.includes(",")) ||
-			new Set(ids).size !== ids.length
+			required.cardinality === "multiple" &&
+			ids.some((id) => id.includes(","))
 		)
-			refuse("Case IDs must be nonempty, distinct, and contain no commas.");
+			refuse(
+				"Choose case IDs with no commas for a link that takes several cases.",
+			);
 		args.set(required.argumentId, ids.join(","));
 	}
 	const requiredCreations = entry.requiredCreations ?? [];
