@@ -45,9 +45,16 @@ def test_retained_root_advanced_automatic_search_has_no_opening_query(hq):
         assert advanced_entry.xpath("./session/datum[contains(@nodeset, 'casedb')]"), evidence
 
 
-@pytest.mark.parametrize("variant_id", ["advanced-menu-whose-forms-read-the-search", "advanced-inline-search-with-an-excluded-prompt"])
+@pytest.mark.parametrize(
+    ("variant_id", "basic_parent_search"),
+    [
+        ("advanced-menu-whose-forms-read-the-search", False),
+        ("advanced-inline-search-with-an-excluded-prompt", False),
+        ("advanced-menu-whose-forms-read-the-search", True),
+    ],
+)
 def test_advanced_inline_flag_keeps_the_restored_selection_and_case_update(
-    hq, editor_driver, formplayer_runner, variant_id,
+    hq, editor_driver, formplayer_runner, variant_id, basic_parent_search,
 ):
     from dataclasses import replace
 
@@ -81,6 +88,11 @@ def test_advanced_inline_flag_keeps_the_restored_selection_and_case_update(
             ops.builder_save(author, app_id, *position)
         ops.set_json(author, app_id, "/cloudcare_enabled", True)
         ops.set_json(author, app_id, variant.change["pointer"], variant.change["value"])
+        if basic_parent_search:
+            # Both menus use the default instance name. The Advanced form's
+            # household choice is not a Basic parent_select setting.
+            ops.set_json(author, app_id, "/modules/0/search_config", variant.change["value"])
+            variant_id += "-with-basic-search"
         menu, form_index = 1, 0
         module_id = operations.held_app(unit, app_id).get_module(menu).unique_id
         for phase in ("source", "published"):
@@ -136,7 +148,11 @@ def test_advanced_inline_flag_keeps_the_restored_selection_and_case_update(
         later_review()
 
 
-def test_advanced_inline_settings_keep_the_android_case_entry(hq, editor_driver):
+@pytest.mark.parametrize(
+    ("prompt", "automatic"),
+    [("plain", True), ("date", True), ("plain", False)],
+)
+def test_advanced_inline_settings_keep_the_android_case_entry(hq, editor_driver, prompt, automatic):
     from dataclasses import replace
 
     from proof.android import observe
@@ -164,15 +180,25 @@ def test_advanced_inline_settings_keep_the_android_case_entry(hq, editor_driver)
         for position in BASE.vellum:
             ops.builder_save(author, app_id, *position)
         registry.named_change("advanced_inline_search_with_automatic_start")(author, app_id)
+        app = operations.held_app(unit, app_id)
+        search = app.get_module(1).search_config
+        if prompt == "date":
+            search.properties[0].input_ = "date"
+        search.auto_launch = automatic
+        app.save()
         module = operations.held_app(unit, app_id).get_module(1)
         assert not module.get_app().cloudcare_enabled
         for phase in ("source", "published"):
             if phase == "published":
                 later_review = republish_linked_form(
-                    author, BASE, app_id, 1, 0, "/data/notes", "advanced-inline-android",
+                    author, BASE, app_id, 1, 0, "/data/notes", f"advanced-inline-android-{prompt}-{automatic}",
                 )
             saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            search = operations.held_app(unit, app_id).get_module(1).search_config
+            assert search.auto_launch == automatic and search.inline_search
+            if prompt == "date":
+                assert search.properties[0].input_ == "date"
             with serve(unit, None, app_id, database=database, label=phase) as served:
                 built = observe.release_archive(served)
                 path = ["m1", "m1-f0", "@case:home", "@case:member"]
@@ -189,4 +215,97 @@ def test_advanced_inline_settings_keep_the_android_case_entry(hq, editor_driver)
                         "//*[local-name()='case'][@case_id]"
                     )
                 } >= {"home", "member"}, walked
+        later_review()
+
+
+def test_advanced_inline_registration_claims_its_selected_household(
+    hq, editor_driver, formplayer_runner,
+):
+    from dataclasses import replace
+
+    from corehq.apps.app_manager.models import AdvancedOpenCaseAction, CaseIndex, ConditionalCaseUpdate, FormActionCondition
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer import apps
+    from proof.formplayer.hq import serve
+    from proof.formplayer.test_advanced_index_unicode import _open_command
+    from proof.formplayer.walk import questions, screen_kind
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_advanced import BASE
+    from proof.observe import casedata
+
+    configuration = replace(BASE.configuration, flags={*BASE.configuration.flags, "CASE_SEARCH_ADVANCED"},
+                            privileges={*BASE.configuration.privileges, "CLOUDCARE"}, case_search_enabled=True)
+    stamp = "2025-12-01T08:00:00.000Z"
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        casedata.CaseRecord("home", "household", "The selected home", casedata.USER_ID, stamp, stamp, None, ()),
+    ))
+    with hq_check(configuration) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        for position in BASE.vellum:
+            ops.builder_save(author, app_id, *position)
+        ops.set_json(author, app_id, "/cloudcare_enabled", True)
+        registry.named_change("advanced_inline_search_with_automatic_start")(author, app_id)
+
+        def register_in_household(app):
+            actions = app.get_module(1).get_form(0).actions
+            household = actions.load_update_cases[0]
+            actions.load_update_cases = [household]
+            actions.open_cases = [AdvancedOpenCaseAction(
+                case_type="member", case_tag="open_member2",
+                name_update=ConditionalCaseUpdate(question_path="/data/notes", update_mode="always"),
+                case_indices=[CaseIndex(tag=household.case_tag, reference_id="parent", relationship="child")],
+                open_condition=FormActionCondition(type="always"),
+            )]
+
+        _pages.change_app_model(author, app_id, "register-member-in-chosen-home", register_in_household)
+        form_id = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(author, BASE, app_id, 1, 0, "/data/notes", "advanced-inline-registration")
+            saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            built = compare.build(unit, app_id, unit.record)
+            form = built.app.get_module(1).get_form(0)
+            assert not built.errors, built.errors
+            suite = etree.fromstring(built.files["suite.xml"])
+            [entry] = suite.xpath("./entry[form=$xmlns]", xmlns=form.xmlns)
+            assert not entry.xpath("./session/query")
+            [selected] = entry.xpath("./session/datum[@detail-select]/@id")
+            assert entry.xpath("./post/data[@key='case_id']/@ref")[0].endswith(f"/{selected}")
+            with serve(unit, None, app_id, runner=formplayer_runner, database=database, label=phase) as served:
+                with served.run(f"advanced-inline-registration-{phase}"):
+                    web = apps.web(formplayer_runner, served)
+                    screen = web.navigate(["1"])
+                    if screen_kind(screen) == "commands":
+                        screen = web.navigate([*screen["selections"], "0"])
+                    assert screen_kind(screen) == "entities", screen
+                    assert [row["id"] for row in screen["entities"]] == ["home"]
+                    selected = web.navigate([*screen["selections"], "home"])
+                    opened = _open_command(web, selected, form.default_name()) if screen_kind(selected) == "commands" else selected
+                    assert screen_kind(opened) == "form", opened
+                    name = next(q for q in questions(opened["tree"]) if q.get("binding") == "/data/notes")
+                    date = next(q for q in questions(opened["tree"]) if q.get("binding") == "/data/visited_on")
+                    text = f"New member {phase}"
+                    start = len(served.hq.submissions)
+                    result = web.submit(opened["session_id"], {name["ix"]: text, date["ix"]: "2026-01-30"})
+                    assert result["status"] == "success", result
+                    [submitted] = served.hq.submissions[start:]
+                    [created] = etree.fromstring(submitted.instance).xpath(
+                        "//*[local-name()='case'][*[local-name()='create']]/@case_id",
+                    )
+                    registered = CommCareCase.objects.get_case(created, unit.domain)
+                    assert registered.type == "member" and registered.name == text
+                    assert any(link.identifier == "parent" and link.referenced_id == "home"
+                               for link in registered.indices)
+                    assert not served.hq.searches and not served.hq.claims and not served.hq.failures()
+                    write_evidence(f"advanced-inline-registration-{phase}", {
+                        "entry": etree.tostring(entry, encoding="unicode"), "opened": opened,
+                        "createdCase": registered.case_id,
+                    })
         later_review()

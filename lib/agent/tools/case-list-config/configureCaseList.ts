@@ -331,11 +331,13 @@ function searchWorkflowMutations(
 		input.searchWorkflow === undefined
 			? existing?.workflow
 			: storedSearchWorkflow(input.searchWorkflow);
-	const formsReadSearch =
+	const keepsInline =
 		input.formsReadSearch === undefined
-			? existing?.formsReadSearch === true
+			? existing?.formsReadSearch === true ||
+				existing?.inactiveFormsReadSearch === true
 			: input.formsReadSearch === true;
-	if (searchOpensOnList(workflow) && formsReadSearch) {
+	const formsReadSearch = keepsInline && !searchOpensOnList(workflow);
+	if (searchOpensOnList(workflow) && input.formsReadSearch === true) {
 		return {
 			error: searchOpensOnList(input.searchWorkflow)
 				? `Module "${mod.name}" can't open on its case list while its forms read the search, because the search runs as a form opens only after the worker searched. Set formsReadSearch to null in the same call, or choose searchFirst or skipToResults.`
@@ -353,12 +355,15 @@ function searchWorkflowMutations(
 	const {
 		workflow: _workflow,
 		formsReadSearch: _formsReadSearch,
+		inactiveFormsReadSearch: _inactiveFormsReadSearch,
 		...rest
 	} = existing ?? {};
 	const candidate: CaseSearchConfig = {
 		...rest,
 		...(workflow !== undefined && { workflow }),
 		...(formsReadSearch && { formsReadSearch: true as const }),
+		...(keepsInline &&
+			!formsReadSearch && { inactiveFormsReadSearch: true as const }),
 	};
 	return {
 		mutations: updateModuleMutations(mod, {
