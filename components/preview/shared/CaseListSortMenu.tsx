@@ -43,7 +43,9 @@ export function CaseListSortMenu({
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" preferredMinWidth="14rem">
 				{options.map((option) => {
-					const name = option.name.trim() === "" ? nameOf(option) : option.name;
+					const id = option.id ?? option.column.uuid;
+					const name = option.name === "" ? nameOf(option) : option.name;
+					const accessibleName = name.trim() === "" ? nameOf(option) : name;
 					const marks = [
 						...(option.priority === undefined
 							? []
@@ -58,10 +60,10 @@ export function CaseListSortMenu({
 					];
 					return (
 						<DropdownMenuItem
-							key={option.column.uuid}
+							key={id}
 							data-case-list-sort-option={option.column.uuid}
-							aria-label={[name, ...marks].join(", ")}
-							onClick={() => onPick(option.column.uuid)}
+							aria-label={[accessibleName, ...marks].join(", ")}
+							onClick={() => onPick(id)}
 						>
 							<span className="flex w-full min-w-0 items-center justify-between gap-3">
 								<span className="min-w-0 break-words [overflow-wrap:anywhere]">

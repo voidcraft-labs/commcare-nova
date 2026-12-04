@@ -85,6 +85,7 @@ import {
 	recordFromEntries,
 } from "@/lib/domain/records";
 import {
+	calculatedSortForLabel,
 	hasGeneratedWording,
 	snapshotTranslationUnits,
 	storedTranslationValue,
@@ -551,15 +552,18 @@ function narrowed(
 					const original = snapshotTranslationUnits(D).get(mutation.unitId);
 					if (original && hasGeneratedWording(original)) break;
 				}
-				// A generated output CommCare HQ's app no longer writes because the place that shows
-				// it is gone there (a menu item turned off): its wording stays Nova's, dormant, as it
-				// would had the change been made in Nova.
-				if (
-					after === null &&
-					held &&
-					snapshotTranslationUnits(T).get(mutation.unitId)?.generated?.dormant
-				)
-					break;
+				// Disabling a worker label keeps its wording on the surviving owner.
+				if (after === null && held) {
+					const incoming = snapshotTranslationUnits(T).get(mutation.unitId);
+					const saved = snapshotTranslationUnits(D).get(mutation.unitId);
+					const sort = saved && calculatedSortForLabel(T, saved);
+					if (
+						incoming?.generated?.dormant ||
+						incoming?.dormant ||
+						(sort !== undefined && sort.label === undefined)
+					)
+						break;
+				}
 				// A generated output's wording CommCare HQ changed over a base it left alone, where
 				// Nova words that base otherwise (a fold an earlier reader made of the form's name):
 				// the words are current against the base Nova holds, which workers read them beside.

@@ -598,6 +598,8 @@ export const caseOperationWriteSchema = z.strictObject({
 	via: caseWriteViaSchema.optional(),
 	/** Saves only when the answer differs from the case's current value. */
 	onlyIfChanged: z.literal(true).optional(),
+	/** The saved row checks that the source field exists in this submission. */
+	requiresPresentAnswer: z.literal(true).optional(),
 	/** A native Save to Case leaf that bypasses Nova's generated column guard. */
 	nativeScalar: z.enum(["raw", "trimmed"]).optional(),
 });
@@ -608,6 +610,7 @@ export type CaseOperationWrite = {
 	fromLinkedRecord?: true;
 	via?: CaseWriteVia;
 	onlyIfChanged?: true;
+	requiresPresentAnswer?: true;
 	nativeScalar?: "raw" | "trimmed";
 };
 
@@ -1292,7 +1295,10 @@ export function advancedIndexHoldsSelectedId(
 	placement: CaseOperation["placement"],
 	target: CaseTarget | null,
 ): boolean {
-	return placement?.kind === "advanced" && isSelectedEntryCaseTarget(target);
+	return (
+		placement?.kind === "advanced" &&
+		(target?.kind === "session" || isSelectedEntryCaseTarget(target))
+	);
 }
 
 /** A guarded or repeated change binds its worker target to the opened case database. */

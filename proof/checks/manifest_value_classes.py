@@ -3697,6 +3697,14 @@ def _aligned_entry_ids(app, module, form, loads, opens):
     for datum in form.get("arbitrary_datums") or []:
         if isinstance(datum, dict) and datum.get("datum_id"):
             datums.append({"id": datum.get("datum_id"), "type": None, "action": False})
+    return [datum["id"] for datum in _align_entry_datums(datums, parents)] + [
+        f"case_id_new_{action.get('case_type')}_{position}"
+        for position, action in enumerate(opens) if not action.get("repeat_context")
+    ]
+
+
+def _align_entry_datums(datums, parents):
+    """Join one entry to its parent without changing the parent's datums."""
     by_id = {datum["id"]: datum for datum in datums}
     joined = []
     remaining = list(datums)
@@ -3705,18 +3713,12 @@ def _aligned_entry_ids(app, module, form, loads, opens):
             renamed = by_id[parent_id]
             renamed["id"] = f"{renamed['id']}_{renamed['type']}"
         if not selects:
-            joined.append(parent_id)
+            joined.append({"id": parent_id, "type": parent_type, "selects": False})
             continue
         if remaining and remaining[0]["action"] and remaining[0]["type"] == parent_type:
             remaining[0]["id"] = parent_id
-            joined.append(remaining.pop(0)["id"])
-    ids = joined + [datum["id"] for datum in remaining]
-    ids += [
-        f"case_id_new_{action.get('case_type')}_{i}"
-        for i, action in enumerate(opens)
-        if not action.get("repeat_context")
-    ]
-    return ids
+            joined.append(remaining.pop(0))
+    return joined + remaining
 
 
 def opening_values_sharing_a_session_name(use, manifest):
@@ -4053,11 +4055,21 @@ path inside it (HQ's own check, ``AdvancedFormValidator.check_actions``, compare
 passes it beside ``/data/rep``; the class reads paths by their steps)."""
 
 
-def _root_selection_datums(app, root):
+def _root_selection_datums(app, root, visited=frozenset()):
     """The datums of the first form of a child menu's root, as HQ aligns the child's datums to them
     (``suite_xml/sections/entries.py::EntriesHelper._get_first_forms_datums``): each ``(id, case type, whether
     it asks for a selection)``, or None where the root holds a shape this does not follow (a mirror menu, a
     parent selection or a several-case list before the form, a lookup-table load, CommCare Supply's product)."""
+    if id(root) in visited:
+        return None
+    parent = app.root(root)
+    inherited = _root_selection_datums(app, parent, visited | {id(root)}) if parent is not None else []
+    if inherited is None:
+        return None
+
+    def align(own):
+        return [(datum["id"], datum["type"], datum["selects"]) for datum in _align_entry_datums(own, inherited)]
+
     forms = _forms(root)
     if not forms:
         return []
@@ -4071,7 +4083,12 @@ def _root_selection_datums(app, root):
             if _from_fixture(load) or load.get("show_product_stock"):
                 return None
             auto = _auto_selected(load) and (load["auto_select"].get("mode") or None)
-            datums.append((f"case_id_{load.get('case_tag')}", None if auto else load.get("case_type"), not auto))
+            datums.append({"id": f"case_id_{load.get('case_tag')}", "type": None if auto else load.get("case_type"),
+                           "selects": not auto, "action": True})
+        datums.extend({"id": datum["datum_id"], "type": None, "selects": False, "action": False}
+                      for datum in form.get("arbitrary_datums") or []
+                      if isinstance(datum, dict) and datum.get("datum_id"))
+        datums = align(datums)
         for position, action in enumerate(opens):
             if not action.get("repeat_context"):
                 datums.append((f"case_id_new_{action.get('case_type')}_{position}", action.get("case_type"), False))
@@ -4093,8 +4110,10 @@ def _root_selection_datums(app, root):
         if _active(subcase) and not subcase.get("repeat_context"):
             number = position + 1 if opens_case else position
             datums.append((f"case_id_new_{subcase.get('case_type')}_{number}", subcase.get("case_type"), False))
+    if inherited:
+        return align([{"id": datum, "type": case_type, "selects": selects, "action": True}
+                      for datum, case_type, selects in datums])
     return datums
-
 
 def _aligned_load_datums(app, module, loads):
     """Each load's datum id in a form of ``module`` once HQ aligns it to its root's first form
@@ -4137,17 +4156,21 @@ def _load_with_renamed_datum(at, form, loads, opens, action, index):
     module = at.app.module_of(form)
     if module is None:
         return None
-    aligned = _aligned_load_datums(at.app, module, loads)
+    if at.app.root(module) is None:
+        return False
+    aligned = _aligned_entry_ids(at.app, module, form, loads, opens)
     if aligned is None:
         return None
-    return any(aligned[id(load)] != f"case_id_{load.get('case_tag')}" for load in named)
+    supplied = set(aligned)
+    return any(f"case_id_{load.get('case_tag')}" not in supplied for load in named)
 
 
 load_with_renamed_datum = _advanced_reader(_load_with_renamed_datum)
 load_with_renamed_datum.__doc__ = """
 ``forms-and-case-writes/an-advanced-open-action-s-index-to-a-load-whose-datum-hq-renames``:
 an open action's index to a load whose datum HQ renames in a child menu (``entries.py::add_parent_datums``),
-while the index reads ``case_id_<tag>`` (``xform.py::_create_casexml_advanced``), which the entry then never sets."""
+while the index reads ``case_id_<tag>`` (``xform.py::_create_casexml_advanced``). This class requires the
+original name to be absent from the entire entry. A root's inherited automatic datum can still supply it."""
 
 
 def _auto_select_blank_mode_or_case_type(at, form, loads, opens, action, index):
