@@ -103,7 +103,6 @@ export function TileGroupingSection({
 	const choices = tileGroupHeaderRowChoices(cells);
 	const groupingKeyId = useId();
 	const reopenNotice = groupingReopenNotice(grouping, platforms);
-	const predicateOccurrences = new Map<string, number>();
 	const connection =
 		grouping?.identifier === "*" ? "matching" : grouping?.identifier;
 
@@ -172,10 +171,6 @@ export function TileGroupingSection({
 						</Select>
 					</Field>
 					{grouping.predicates?.map((predicate, index) => {
-						const signature = JSON.stringify(predicate);
-						const occurrence = (predicateOccurrences.get(signature) ?? 0) + 1;
-						predicateOccurrences.set(signature, occurrence);
-						const key = `${signature}:${occurrence}`;
 						const predicates = grouping.predicates ?? [];
 						const replace = (next: CaseTileConnectionPredicate | undefined) => {
 							const updated = predicates.toSpliced(
@@ -191,13 +186,15 @@ export function TileGroupingSection({
 						return predicate.kind === "position" ||
 							predicate.kind === "each-position" ? (
 							<TileConnectionPosition
-								key={key}
+								// biome-ignore lint/suspicious/noArrayIndexKey: Filters are edited at the same ordered position.
+								key={index}
 								selection={predicate}
 								onChange={replace}
 							/>
 						) : (
 							<TileConnectionTest
-								key={key}
+								// biome-ignore lint/suspicious/noArrayIndexKey: Typing changes the filter without moving it.
+								key={index}
 								value={predicate}
 								onChange={replace}
 							/>
