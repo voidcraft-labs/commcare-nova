@@ -21858,6 +21858,24 @@
 		}
 	},
 	{
+		"id": "hq-case-management/save-to-case-close-worker-record",
+		"base": "hq-case-management",
+		"entry": "questions/close-the-worker-record-in-save-to-case",
+		"standing": "never",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 1,
+			"menuName": "Households",
+			"formName": "Followup Form",
+			"path": "nova_operations/worker"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_close_worker_record"
+		}
+	},
+	{
 		"id": "hq-case-management/save-to-case-worker-twice",
 		"base": "hq-case-management",
 		"entry": "questions/savetocase-update-case-id-xpath",

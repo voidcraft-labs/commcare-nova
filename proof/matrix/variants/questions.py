@@ -3545,22 +3545,22 @@ def basic_subcase_without_primary_case(authoring, app_id):
         ops.set_json(authoring, app_id, f"/modules/0/forms/0/actions/{action}/condition/type", "never")
 
 
-def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, value="'yes'"):
-    """Add a root Save to Case worker update beside the basic managed block."""
-    block = _block(
-        "worker",
-        "commcare-user",
-        f"<update><{property_name}/></update>",
-        WORKER_CASE,
-        [(f"update/{property_name}", f'calculate="{value}"')],
-    )
+def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, value="'yes'", more=()):
+    """Add authored worker updates beside the Basic Case Management block."""
+    blocks = [
+        _block(
+            name, "commcare-user", f"<update><{property_name}/></update>", WORKER_CASE,
+            [(f"update/{property_name}", attributes)],
+        )
+        for name, attributes in [("worker", f'calculate="{value}"'), *more]
+    ]
     _edit(
         authoring,
         app_id,
         "save-to-case-worker-twice",
         lambda text: _with_blocks(
             text,
-            [block],
+            blocks,
             data_before="<members />",
             binds_before="<itext>",
             group_after="<h:body>",
@@ -3569,6 +3569,22 @@ def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, 
         form=1,
     )
 
+
+def save_to_case_close_worker_record(authoring, app_id):
+    """An explicit close on the entered worker's existing record."""
+    block = _block(
+        "worker", "commcare-user", "<close/>", WORKER_CASE,
+        [("close", 'relevant="/data/members &gt; 0"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-close-worker-record",
+        lambda text: _with_blocks(
+            text, [block], data_before="<members />", binds_before="<itext>",
+            group_after="<h:body>",
+            instances=('<instance src="jr://instance/casedb" id="casedb" />', SESSION_INSTANCE),
+        ),
+        form=1,
+    )
 
 def save_to_case_worker_overlapping(authoring, app_id):
     save_to_case_worker_twice(authoring, app_id, "last_visit_note")

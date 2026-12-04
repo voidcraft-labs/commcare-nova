@@ -174,7 +174,7 @@ describe("CASE_WRITE_VIA_INVALID", () => {
 			const [finding] = findings(doc, "CASE_WRITE_VIA_INVALID");
 			expect(finding?.details?.reason).toBe("target");
 			expect(finding?.message).toBe(
-				"A change can save through a parent or host from this form's own case or its first manually chosen case. You can add a change for the connected case directly.",
+				"A change can save through a link from the form’s own case, an independently chosen case, or a case the form opens automatically. You can add a change for the connected case directly.",
 			);
 		}
 	});
@@ -386,18 +386,15 @@ describe("the worker's record as a target", () => {
 		);
 	});
 
-	it("refuses a second update of the worker's record", () => {
+	it("allows several direct updates of the worker’s record", () => {
 		const { doc } = fixture("followup", {
-			operations: () => [own(), workerUpdate("me"), workerUpdate("me_again")],
+			operations: () => [
+				own(),
+				workerUpdate("me", { condition: read("flag") }),
+				workerUpdate("me_again"),
+			],
 		});
-		const [finding] = findings(doc, "CASE_OPERATION_TARGET_INVALID");
-		expect(finding?.details).toMatchObject({
-			reason: "worker-record-twice",
-			operationUuid: OP("me_again"),
-		});
-		expect(finding?.message).toBe(
-			"This form already saves to the worker's record in “me”. You can add these saves there.",
-		);
+		expect(findings(doc, "CASE_OPERATION_TARGET_INVALID")).toEqual([]);
 	});
 
 	it("refuses changing the worker owner while allowing a root condition", () => {

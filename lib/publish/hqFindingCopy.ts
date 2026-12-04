@@ -209,9 +209,7 @@ export const FINDING_COPY: Readonly<
 		never:
 			"The form offered from a case list here returns through the first menu with a case the form doesn't give, or one another form reads as a different kind of case, which Nova doesn't bring in.",
 	},
-	"case-list-setup": {
-		"not-yet": "This case list is set up in a way Nova can't hold yet.",
-	},
+	"case-list-setup": {},
 	"case-list-sorting": {
 		never:
 			"This orders the case list by a value whose kind Nova can't tell, which Nova doesn't bring in.",
@@ -231,6 +229,7 @@ export const FINDING_COPY: Readonly<
 	},
 	"case-types": {},
 	"child-cases": {
+		"not-yet": "A child case connection here uses a name Nova can’t keep yet.",
 		never:
 			"This form opens a case of its menu's own type, and this project space leaves out the link between the two.",
 	},
@@ -388,7 +387,6 @@ export const FINDING_COPY: Readonly<
 
 /** What is set up, ending in its verb: "Case sharing is", "A question's choices are". */
 export const FIX_IN_HQ_STEMS: Readonly<Partial<Record<Subject, string>>> = {
-	"advanced-menus": "This menu’s Advanced form entry is",
 	"advanced-forms": "The cases this advanced form loads or opens are",
 	"after-submit": "Where this form goes after it is sent is",
 	"android-app-dependencies": "The Android apps this app depends on are",
@@ -747,6 +745,8 @@ function manifestSentence(
 			);
 		return fixInHqSentence(subject, cause);
 	}
+	if (code === "questions/close-the-worker-record-in-save-to-case")
+		return "This form can close a worker’s own record. Nova brings in updates to worker records. You can review the close in CommCare HQ.";
 	const sentence =
 		(standing === "not-yet" ? NOT_YET_ENTRY_SENTENCES[code] : undefined) ??
 		FINDING_COPY[subject][standing];
