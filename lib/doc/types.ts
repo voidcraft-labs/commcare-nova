@@ -1852,6 +1852,7 @@ function createMutationSchema({
 				comparator: calculatedSortSchema.shape.comparator.nullable(),
 				blanks: calculatedSortSchema.shape.blanks.nullable(),
 				label: calculatedSortSchema.shape.label.nullable(),
+				savedLabelTexts: calculatedSortSchema.shape.savedLabelTexts.nullable(),
 			}),
 		}),
 		z.strictObject({
@@ -1863,6 +1864,11 @@ function createMutationSchema({
 			kind: z.literal("setCaseListMeta"),
 			uuid: uuidSchema,
 			patch: z.strictObject({
+				savedNamedTileSortRows: z
+					.array(uuidSchema)
+					.min(2)
+					.nullable()
+					.optional(),
 				filter: mutationConditionSchema.nullable().optional(),
 				listCondition: mutationConditionSchema.nullable().optional(),
 				searchCondition: mutationConditionSchema.nullable().optional(),

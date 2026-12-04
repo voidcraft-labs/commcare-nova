@@ -2737,6 +2737,9 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.calculatedSorts[].blanks": "config",
 	"caseListConfig.calculatedSorts[].comparator": "config",
 	"caseListConfig.calculatedSorts[].label": "display-text",
+	"caseListConfig.calculatedSorts[].savedLabelTexts.source": "display-text",
+	"caseListConfig.calculatedSorts[].savedLabelTexts.texts": "display-text",
+	"caseListConfig.savedNamedTileSortRows[]": "identity",
 	// A Details tab: its identity, its title (a translation unit of its own),
 	// and the column uuids it starts at and orders by, which are identity
 	// like the two display sequences. Its condition, row source and child
