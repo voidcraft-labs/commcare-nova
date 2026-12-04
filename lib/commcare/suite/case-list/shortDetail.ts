@@ -77,7 +77,7 @@ import { suiteMappingCondition } from "./columns";
 // (present) and the same fixture's `detail[@id='m0_search_short']`
 // (no `<action>` child).
 
-import type { Element } from "domhandler";
+import { type Element, isTag } from "domhandler";
 import {
 	el,
 	type WireElementContext,
@@ -107,6 +107,8 @@ import {
 	effectiveCaseTypes,
 	type Module,
 	moduleShowsFormsInMenuAbove,
+	NAMED_TILE_SLOTS,
+	type NamedTileSlot,
 	type TranslationUnitId,
 	type Uuid,
 	workerCalculatedListSorts,
@@ -163,7 +165,10 @@ import {
 } from "./deviceLookup";
 import { buildNamedTileFields } from "./namedTile";
 import { withDetailLoadBehavior } from "./optimizations";
-import { moduleCaseListOrderPlan } from "./orderPlanOptions";
+import {
+	moduleCaseListOrderPlan,
+	shortListPropertyText,
+} from "./orderPlanOptions";
 import { planSortNodes } from "./sortKeys";
 import { buildTileGroupElement } from "./tileGroup";
 import type {
@@ -400,6 +405,22 @@ export function buildShortDetail(args: {
 	}
 
 	const config = mod.caseListConfig;
+	const alternateColumns = new Map(
+		config.columns.flatMap((column) =>
+			column.kind !== "calculated" &&
+			config.tile?.alternatePropertyColumns?.includes(column.uuid)
+				? [
+						[
+							column.uuid,
+							shortListPropertyText(mod, column, column.field),
+						] as const,
+					]
+				: [],
+		),
+	);
+	const columnFieldWord: ColumnFieldWordOf = (column, screen) =>
+		args.columnFieldWord?.(column, screen) ??
+		(screen === "short" ? alternateColumns.get(column) : undefined);
 	const caseTypes = effectiveCaseTypes(doc);
 	const caseProperties =
 		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [];
@@ -408,6 +429,7 @@ export function buildShortDetail(args: {
 		doc,
 		args.assets !== undefined,
 		args.lookupNaming,
+		args.columnFieldWord,
 	);
 
 	const ctx: CaseListEmitContext = {
@@ -434,7 +456,7 @@ export function buildShortDetail(args: {
 		...(config.tile !== undefined && { tileLayout: config.tile }),
 		...(args.assets && { assets: args.assets }),
 		...(args.lookupNaming && { lookupNaming: args.lookupNaming }),
-		...(args.columnFieldWord && { columnFieldWord: args.columnFieldWord }),
+		columnFieldWord,
 	};
 
 	const sortNodes = planSortNodes(
@@ -610,6 +632,35 @@ export function buildShortDetail(args: {
 		wordingUnits,
 		instances: instances.declarations(),
 	};
+}
+
+/** Results and Sort by use the physical fields of a built named tile.
+ * The same displayed XPath can move a sort to an earlier slot. */
+export function namedTileOrderFields(
+	args: Parameters<typeof buildShortDetail>[0],
+): readonly {
+	readonly slot?: NamedTileSlot;
+	readonly rank?: number;
+	readonly hasHeading: boolean;
+}[] {
+	const { element } = buildShortDetail(args);
+	const firstChild = (node: Element | undefined, tag: string) =>
+		node?.children.find(
+			(child): child is Element => isTag(child) && child.name === tag,
+		);
+	return element.children
+		.filter((child): child is Element => isTag(child) && child.name === "field")
+		.map((field, index) => {
+			const rank = firstChild(field, "sort")?.attribs.order;
+			const heading = firstChild(firstChild(field, "header"), "text");
+			return {
+				...(NAMED_TILE_SLOTS[index] !== undefined && {
+					slot: NAMED_TILE_SLOTS[index],
+				}),
+				...(rank !== undefined && { rank: Number(rank) }),
+				hasHeading: firstChild(heading, "locale") !== undefined,
+			};
+		});
 }
 
 /**
