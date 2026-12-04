@@ -17,9 +17,12 @@ import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { adoptionExportBoundary } from "@/lib/deployment/reading/adoptionBoundary";
 import { proseText } from "@/lib/domain";
 import { mediaManifest } from "../../__tests__/mediaWireFixtures";
+import { expandDoc } from "../../expander";
 import type { AssetManifest } from "../../multimedia/assetWirePath";
+import { hqFileReferences } from "../../multimedia/hqFileReferences";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import { matchingResolver } from "../identity";
 import { externalIdentityMap } from "../identityMap";
@@ -146,6 +149,60 @@ describe("one file under two paths", () => {
 					.sort(),
 			).toEqual([alias, exported(mediaManifest(), ICON)].sort());
 		}
+	});
+
+	it("keeps exact paths when another language carries a generated menu image", async () => {
+		const alias = "jr://file/commcare/image/french.png";
+		const draft = clean(
+			await read((body, { icon }) => {
+				const first = modules(body)[0];
+				const [form] = first.forms as Record<string, unknown>[];
+				form.media_image = { fr: alias };
+				body.langs = ["en", "fr"];
+				body.build_profiles = {
+					english: { name: "English", langs: ["en"], doc_type: "BuildProfile" },
+					both: {
+						name: "English and French",
+						langs: ["en", "fr"],
+						doc_type: "BuildProfile",
+					},
+				};
+				body.translations = { en: { "modules.m0.icon": alias } };
+				return { [alias]: icon };
+			}),
+		);
+		const paths = draft.doc.appSettings.retainedMediaPlacements?.map(
+			({ sourcePath }) => sourcePath,
+		);
+		expect(new Set(paths)).toEqual(
+			new Set([alias, exported(mediaManifest(), ICON)]),
+		);
+		const manifest = mediaManifest();
+		const files = draft.facts.mediaReferences.flatMap(({ assetId, path }) => {
+			const asset = manifest.get(assetId as never);
+			return asset
+				? [
+						{
+							hqPath: path,
+							assetId: assetId as typeof ICON,
+							contentHash: asset.contentHash,
+							extension: asset.extension,
+						},
+					]
+				: [];
+		});
+		const adopted = adoptionExportBoundary(draft.doc, [], files, {
+			origin: "https://commcarehq.example",
+			domain: "proof",
+		});
+		const published = expandDoc(adopted.doc, adopted);
+		expect([...hqFileReferences(published)]).toEqual(
+			expect.arrayContaining(
+				[alias, exported(manifest, ICON)].map((path) =>
+					path.slice(JR_FILE.length),
+				),
+			),
+		);
 	});
 
 	it("reads the second form's label picture at another path as the same asset", async () => {

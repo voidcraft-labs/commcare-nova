@@ -1395,7 +1395,7 @@ function compileArchive(
 			const formNav = navigationNode(
 				`forms.m${sourceIndex}f${fIdx}`,
 				`forms.m${sourceIndex}f${fIdx}`,
-				form,
+				authoredDoc.forms[formUuid] ?? form,
 				"compileCcz form command",
 				badge && { value: badge, instances: commandInstances },
 			);
@@ -1544,7 +1544,7 @@ function compileArchive(
 			const caseListNav = navigationNode(
 				`case_lists.m${mIdx}`,
 				`case_lists.m${mIdx}`,
-				mod.caseListMenuItem,
+				authoredDoc.modules[moduleUuid]?.caseListMenuItem ?? mod.caseListMenuItem,
 				"compileCcz case-list command",
 			);
 			// The command's label is the entry's own label, else the module
@@ -1620,7 +1620,7 @@ function compileArchive(
 		const moduleNav = navigationNode(
 			`modules.m${textLocaleModuleIndex}`,
 			`modules.m${mIdx}`,
-			mod,
+			authoredDoc.modules[moduleUuid] ?? mod,
 			"compileCcz module menu",
 			badge && { value: badge, instances: moduleInstances },
 		);
