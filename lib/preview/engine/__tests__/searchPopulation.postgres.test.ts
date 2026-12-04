@@ -208,6 +208,37 @@ const list = (name: string) => ({
 });
 
 describe("a search's population", () => {
+	it.each([undefined, "primary-only"] as const)(
+		"requests additional record types before applying the Search selection scope %s",
+		async (resultRecordTypes) => {
+			const people = list("People");
+			people.caseListConfig.additionalCaseTypes = [VISIT.name];
+			const doc = assertAdmittedPreviewDoc(
+				buildDoc({
+					appId: APP_ID,
+					caseTypes: [PATIENT, VISIT],
+					modules: [{ ...people, caseSearchConfig: { resultRecordTypes } }],
+				}),
+			);
+			const { read } = await serverRecordsRead(
+				runningWorld({ ...doc, caseTypes: [PATIENT, VISIT] }),
+				{ moduleUuid: doc.moduleOrder[0], answers: [] },
+				(reason) => new Error(reason),
+			);
+			if (!read) throw new Error("No Search results read");
+			const store = storeAs(WORKER);
+			const rows = await readCases(store, {
+				...read,
+				page: { offset: 0, limit: 10 },
+			});
+			if (rows.kind !== "rows") throw new Error(rows.kind);
+			expect(rows.searchMatchCount).toBe(3);
+			expect(rows.rows.map((row) => row.case_id).sort()).toEqual(
+				resultRecordTypes ? [MINE, THEIRS] : [MINE, THEIRS, THEIR_VISIT],
+			);
+		},
+	);
+
 	it("keeps an Android browse inside the restore until the worker submits the default-results Search action", async () => {
 		const moduleUuid = testUuid("search-population-list-first");
 		const list = caseListConfig([{ field: "case_name", header: "Name" }]);

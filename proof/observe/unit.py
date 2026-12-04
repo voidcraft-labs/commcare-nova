@@ -955,7 +955,7 @@ class _Unit:
         review it holds to them.
 
         Returns ``{"source", "application", "currentVersion", "projectSpaces":
-        {"all", "flagged", "caseListActions"}, "projectData"?: {"lookupTables", "fixtureRows":
+        {"all", "flagged", "caseListActions", "advancedCaseSearch"}, "projectData"?: {"lookupTables", "fixtureRows":
         {<tag>: ...}, "locationTypes", "locations"}, "media"?: [{"path",
         "mediaType", "multimediaId", "status", "sha256", "length"}]}``, each
         answer a blob of it as ``HqAnswer.retained`` writes it, a file's bytes
@@ -1017,6 +1017,11 @@ class _Unit:
                     "caseListActions": kept(
                         operations.project_spaces_read(
                             unit, credential, feature_flag=toggles.FOLLOWUP_FORMS_AS_CASE_LIST_FORM.slug
+                        )
+                    ),
+                    "advancedCaseSearch": kept(
+                        operations.project_spaces_read(
+                            unit, credential, feature_flag=toggles.CASE_SEARCH_ADVANCED.slug
                         )
                     ),
                 }

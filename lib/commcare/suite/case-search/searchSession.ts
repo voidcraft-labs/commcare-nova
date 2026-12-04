@@ -175,7 +175,9 @@ export function buildSearchSession(
 		? projectSearchResults(storageInstance)
 		: composeDatumNodeset(
 				storageInstance,
-				menuRecordTypes(caseType, caseListConfig),
+				args.caseSearchConfig.resultRecordTypes === "primary-only"
+					? [caseType]
+					: menuRecordTypes(caseType, caseListConfig),
 			);
 	const selection = caseListConfig.selection;
 	const multiple = selection?.kind === "multiple";
