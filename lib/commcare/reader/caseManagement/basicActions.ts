@@ -1128,7 +1128,15 @@ export function questionValue(
 /** A typed Hidden Value whose calculation returns a native date or no
  * answer. Core keeps the clock in the Hidden Value and truncates the date
  * only when the untyped case leaf copies it. */
-function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
+function hiddenClockCalculation(
+	form: DraftForm,
+	field: DraftField,
+	known = new Map<DraftField, boolean>(),
+): boolean {
+	const cached = known.get(field);
+	if (cached !== undefined) return cached;
+	// A definition seen again before it settles is not a date-valued source.
+	known.set(field, false);
 	const xform = form.xform;
 	const bind = xform?.binds.get(field.node);
 	if (
@@ -1154,9 +1162,17 @@ function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
 		const node =
 			path === undefined ? undefined : xform.nodes.get(path.join("/"));
 		const answer = node === undefined ? undefined : fieldOfNode(xform, node);
-		return answer?.kind === "date" || answer?.kind === "datetime";
+		return (
+			answer?.kind === "date" ||
+			answer?.kind === "datetime" ||
+			(answer !== undefined &&
+				boundDateTime(form, answer) &&
+				hiddenClockCalculation(form, answer, known))
+		);
 	};
-	return nativeDateOrBlank(parsed.node, isDateAnswer);
+	const holdsDate = nativeDateOrBlank(parsed.node, isDateAnswer);
+	known.set(field, holdsDate);
+	return holdsDate;
 }
 
 function nativeDateOrBlank(
@@ -1737,8 +1753,7 @@ function readUpdate(
 	const read =
 		typeof path === "string" && path !== ""
 			? questionValue(r.ctx, r.form, path, property, {
-					hiddenClock:
-						dayWrites?.hiddenClock === true && onlyIfChanged === undefined,
+					hiddenClock: dayWrites?.hiddenClock === true,
 					externalId:
 						dayWrites?.externalId === true &&
 						(updateMode === "always" || updateMode === "edit"),
@@ -2272,10 +2287,11 @@ function readUpdateMap(
 			});
 		const read = readUpdate(r, cursor, property, edit, pathClaim, keyClaim, {
 			hiddenClock:
-				slot === "own" &&
-				r.type === "followup" &&
-				via === undefined &&
-				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
+				slot === "usercase" ||
+				(slot === "own" &&
+					r.type === "followup" &&
+					via === undefined &&
+					!RESERVED_CASE_OPERATION_TYPES.has(r.caseType)),
 			parent: linkedDay,
 			categoryOrState: ordinaryOwnFollowup && categoryOrState,
 			externalId: ordinaryOwnFollowup && property === "external_id",
@@ -2284,11 +2300,7 @@ function readUpdateMap(
 		});
 		if (!read.ok || read.value === undefined) continue;
 		// The catalog types a supported parent write at its reached case.
-		// A worker record saves datetime answers as text with their clock.
-		if (
-			read.value.day === true &&
-			(slot === "usercase" || (via !== undefined && !linkedDay))
-		) {
+		if (read.value.day === true && via !== undefined && !linkedDay) {
 			finding(
 				r.ctx,
 				BASIC_CLAIMS.datetimeStraight,
@@ -3350,7 +3362,12 @@ export function writeBasicOperations(
 				externalIdCalendarDayField = write.value.field.uuid;
 			writes.push({
 				property: write.property,
-				value,
+				value:
+					proposal.action === "update" &&
+					proposal.target === "worker-record" &&
+					write.value.day === true
+						? dateCoerce(value)
+						: value,
 				...(write.via !== undefined && { via: write.via }),
 				...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 				...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
