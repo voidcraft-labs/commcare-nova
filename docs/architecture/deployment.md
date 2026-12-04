@@ -474,3 +474,15 @@ recovery revision to HQ is a separate action that requires checking the
 current HQ version.
 
 Older baselines sorted starting-value assignment keys. Publishing pauses for an HQ review when that baseline contains more than one assignment in an action. Review compares the former Nova revision with the current HQ reading, which carries the assignments in their stored order. Applying the review records that order with the deployment's source baseline and keeps edits elsewhere in the app.
+
+### Preview case selections
+
+The migration job installs additive tables for saved list choices and direct-link
+arguments before the application starts serving. Existing case data needs no
+backfill. Nova binds each selection to a specific signed Preview run. Its rows
+expire and are reclaimed independently of case rows and durable submission
+receipts.
+
+When recovering to a previous application revision, leave the additive tables
+in place. Builders can reopen the list or link to start a new run. Confirm a
+previous submission by its receipt before trying it as a new form entry.
