@@ -149,12 +149,16 @@ interface LookupIdentityCollector {
 
 function identityCollector(
 	data: PreviewLookupData | undefined,
+	requireRows = true,
 ): LookupIdentityCollector {
 	const collector: LookupIdentityCollector = {
 		covered: true,
 		check: (tableId, columnId) => {
 			const table = data?.tablesById.get(tableId);
-			if (table === undefined || !data?.rowsByTable.has(tableId)) {
+			if (
+				table === undefined ||
+				(requireRows && !data?.rowsByTable.has(tableId))
+			) {
 				collector.covered = false;
 				return;
 			}
@@ -204,6 +208,18 @@ export function expressionLookupsCovered(
 	data: PreviewLookupData | undefined,
 ): boolean {
 	const collector = identityCollector(data);
+	mapExpressionAst(expression, coverageHooks(collector));
+	return collector.covered;
+}
+
+/** Companion expressions compile with table definitions even when the
+ * worker's command or restore supplies no fixture rows. Core reports a
+ * missing instance only if the expression actually reads it. */
+export function companionLookupDefinitionsCovered(
+	expression: Expression,
+	data: PreviewLookupData | undefined,
+): boolean {
+	const collector = identityCollector(data, false);
 	mapExpressionAst(expression, coverageHooks(collector));
 	return collector.covered;
 }

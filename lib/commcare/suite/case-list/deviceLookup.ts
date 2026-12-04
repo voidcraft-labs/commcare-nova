@@ -19,6 +19,7 @@ import { w } from "../../xpath/wire/builders";
 import { sessionContextPath, toWire } from "../../xpath/wire/fromExpression";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
+import { inlineSearchInstance } from "../case-search/types";
 
 export const lookupEvaluateExtrasControl = {
 	key: "force_xpath_parsing",
@@ -184,13 +185,15 @@ export function deviceLookupExtraFormulaWire(
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
 ): WireExpr {
+	const types = expressions({
+		slot: "device_lookup_extra_value",
+		member: { extraUuid },
+	});
 	return toWire(formula, {
 		target,
-		types: expressions({
-			slot: "device_lookup_extra_value",
-			member: { extraUuid },
-		}),
+		types,
 		bindings: {
+			searchResultInstance: inlineSearchInstance(types.searchResultsName),
 			lookup: {
 				naming: naming ?? identityLookupWireNaming(),
 				instanceScope: "suite",
@@ -206,10 +209,12 @@ export function deviceLookupResultFormulaWire(
 	target: "hq-json" | "suite",
 	naming?: LookupWireNaming,
 ): WireExpr {
+	const types = expressions({ slot: "device_lookup_result_key" });
 	return toWire(formula, {
 		target,
-		types: expressions({ slot: "device_lookup_result_key" }),
+		types,
 		bindings: {
+			searchResultInstance: inlineSearchInstance(types.searchResultsName),
 			lookup: {
 				naming: naming ?? identityLookupWireNaming(),
 				instanceScope: "suite",

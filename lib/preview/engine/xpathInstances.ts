@@ -20,10 +20,12 @@ import {
 import { inlineSearchInstance } from "@/lib/commcare/suite/case-search/types";
 import { GROUPS_INSTANCE } from "@/lib/commcare/workerGroupsWire";
 import {
+	caseDbInstance,
 	LOCATION_ROWS,
 	locationsInstance,
 	SEARCH_INPUT_ROWS,
 	SELECTED_ENTITY_ROWS,
+	sessionInstance,
 } from "@/lib/commcare/xpath/wire/instances";
 import { formExpressionSlotValues } from "@/lib/doc/fieldWalk";
 import {
@@ -1187,8 +1189,8 @@ export function secondaryXPathInstances(args: {
 	/** The organization the `locations` fixture's levels and fields come
 	 * from; with the device snapshot's places it builds `locations`. */
 	readonly organization?: OrganizationCollections;
-	/** Also serve each table under its suite fixture id (`item-list:<tag>`),
-	 * as a form link's source entry declares it. */
+	/** The current entry and menu declarations for Android companion evaluation.
+	 * The selected cases and completed queries come from the session frame. */
 	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly includeFixtureAliases?: boolean;
 }): ReadonlyMap<string, XPathInstance> {
@@ -1196,20 +1198,30 @@ export function secondaryXPathInstances(args: {
 	const groups = args.caseDatabase?.workerGroups;
 	const ownResults = inlineSearchInstance(args.searchResultsName);
 	const ownInputs = `search-input:${ownResults}`;
+	const declared = ({ id, src }: { id: string; src: string }) =>
+		args.suiteScope === undefined || args.suiteScope.get(id) === src;
 	return new Map<string, XPathInstance>([
-		[
-			"commcaresession",
-			commcareSessionXPathInstance(
-				args.session,
-				args.sessionData,
-				args.caseListLookupCounts,
-			),
-		],
-		[
-			"casedb",
-			caseDatabaseXPathInstance(args.caseDatabase, args.caseTypes ?? []),
-		],
-		...(groups
+		...(declared(sessionInstance())
+			? [
+					[
+						"commcaresession",
+						commcareSessionXPathInstance(
+							args.session,
+							args.sessionData,
+							args.caseListLookupCounts,
+						),
+					] as const,
+				]
+			: []),
+		...(declared(caseDbInstance())
+			? [
+					[
+						"casedb",
+						caseDatabaseXPathInstance(args.caseDatabase, args.caseTypes ?? []),
+					] as const,
+				]
+			: []),
+		...(groups && declared(GROUPS_INSTANCE)
 			? [[GROUPS_INSTANCE.id, workerGroupsXPathInstance(groups)] as const]
 			: []),
 		...lookupXPathInstances(args.lookupData, {
@@ -1260,7 +1272,9 @@ export function secondaryXPathInstances(args: {
 				]);
 			return instances;
 		}),
-		...(locations === undefined || args.organization === undefined
+		...(locations === undefined ||
+		args.organization === undefined ||
+		!declared(locationsInstance())
 			? []
 			: [
 					[
