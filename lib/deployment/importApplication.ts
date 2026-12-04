@@ -106,7 +106,21 @@ export interface HqImportApplicationInput {
 function derivedProfileTargetState(
 	input: HqImportApplicationInput,
 ): DerivedProfileTargetState {
-	if (!hasEffectiveSearch(input.prepared.doc)) return "not-needed";
+	const doc = input.prepared.doc;
+	if (!hasEffectiveSearch(doc)) return "not-needed";
+	const mode = doc.appSettings.searchResultMode;
+	const adopted = input.seeds === "target";
+	const targetRequestsIndexing =
+		input.update?.source.profile.custom_properties?.[
+			"cc-index-case-search-results"
+		] === "yes";
+	if (mode === "unindexed")
+		return adopted && !targetRequestsIndexing ? "unverified" : "not-needed";
+	// The original app keeps a request its project currently suppresses.
+	// A new destination receives the effective unindexed mode.
+	if (mode === "indexing-unavailable")
+		return adopted ? "available" : "not-needed";
+	if (adopted && targetRequestsIndexing) return "available";
 	const advisory = input.compatibility.advisories.find(
 		(item) => item.id === "large-search-performance",
 	);
@@ -177,7 +191,14 @@ export function* hqImportApplicationSteps(
 		generated,
 		update.source,
 		derivedProfileTargetState(input),
-		{ languageNames: input.languageNames, seeds: input.seeds },
+		{
+			languageNames: input.languageNames,
+			seeds: input.seeds,
+			trackSearchResultMode:
+				(input.seeds === "target" ||
+					prepared.doc.appSettings.searchResultMode !== undefined) &&
+				hasEffectiveSearch(prepared.doc),
+		},
 	);
 	/* Publish writes no logo. The key goes out only where the target holds a
 	 * path-only entry, which HQ's linked-app pull cannot read, and then
