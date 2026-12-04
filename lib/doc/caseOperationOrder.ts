@@ -1388,6 +1388,59 @@ export function analyzeCaseOperationTargetOrder(
 			});
 		}
 	}
+	const selectionTypesByRoute: ReadonlyMap<Uuid, string>[] = [];
+	if (
+		targetedOperations(physical).some((op) =>
+			directOpeningSelection(doc, formUuid, op),
+		)
+	) {
+		const routes = [
+			formUuid,
+			...Object.values(doc.forms)
+				.filter((form) => form.shadowOf?.form === formUuid)
+				.map((form) => form.uuid),
+		];
+		for (const route of routes)
+			selectionTypesByRoute.push(
+				new Map(
+					formCaseSelections(doc, route).flatMap((selection) =>
+						selection.source.kind === "choose"
+							? [[selection.uuid, selection.caseType]]
+							: [],
+					),
+				),
+			);
+	}
+	const openingSelections = formCaseSelections(doc, formUuid);
+	const differentManualOpeningTypes = (
+		left: KnownTarget,
+		right: KnownTarget,
+	) => {
+		const leftIndex = chainLoadOfTarget(doc, formUuid, left);
+		const rightIndex = chainLoadOfTarget(doc, formUuid, right);
+		if (
+			leftIndex === undefined ||
+			rightIndex === undefined ||
+			leftIndex === rightIndex ||
+			!selectionTypesByRoute.length
+		)
+			return false;
+		const a = openingSelections[leftIndex]?.uuid;
+		const b = openingSelections[rightIndex]?.uuid;
+		return (
+			a !== undefined &&
+			b !== undefined &&
+			selectionTypesByRoute.every((types) => {
+				const leftType = types.get(a);
+				const rightType = types.get(b);
+				return (
+					leftType !== undefined &&
+					rightType !== undefined &&
+					leftType !== rightType
+				);
+			})
+		);
+	};
 	const directSelections = new Set<Uuid>();
 	for (const operation of targetedOperations(physical)) {
 		const selection = directOpeningSelection(doc, formUuid, operation);
@@ -1484,6 +1537,7 @@ export function analyzeCaseOperationTargetOrder(
 					(change) =>
 						change.caseType !== expectedType &&
 						!sameCaseOperationTargetIdentity(change.target, target) &&
+						!differentManualOpeningTypes(change.target, target) &&
 						!caseOperationTargetsProvablyDistinct(
 							change.target,
 							target,

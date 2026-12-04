@@ -1878,13 +1878,18 @@ def test_android_lookup_uses_the_current_menu_declarations(hq, editor_driver):
             verify("lookup-menu-nova-republished", "4")
 
 
-def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq, editor_driver):
+@pytest.mark.parametrize("inline", [True, False], ids=["inline", "standalone"])
+def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq, editor_driver, inline):
     """The Android companion sees the actual query results before a row is selected."""
+    from corehq import privileges
     from corehq.apps.app_manager.models import DefaultCaseSearchProperty
 
     from proof.editors import pages
-    from proof.hq import operations
-    from proof.matrix import registry
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
 
     base = registry.base("hq-case-lists")
     config = replace(
@@ -1898,7 +1903,8 @@ def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq
         replace(_case("case-juniper", "Juniper"), owner_id="another-worker"),
     )
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), cases)
-    result_count = "count(instance('results:inline')/results/case)"
+    storage = "results:inline" if inline else "results"
+    result_count = f"count(instance('{storage}')/results/case)"
     key = f"concat(@case_id, ':', {result_count})"
     with hq_check(config) as (state, _):
         app_id, menu_id = _lookup_case_list(
@@ -1907,7 +1913,7 @@ def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq
         )
         app = operations.held_app(state, app_id)
         menu = app.get_module(0)
-        menu.search_config.inline_search = True
+        menu.search_config.inline_search = inline
         menu.search_config.auto_launch = True
         menu.search_config.default_search = True
         menu.search_config.default_properties = [DefaultCaseSearchProperty(
@@ -1918,32 +1924,86 @@ def test_inline_search_frame_supplies_android_lookup_arguments_and_match_keys(hq
             saved = pages.fresh_section_save(editor_driver, state, page, app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
 
-        with formplayer.serve(state, None, app_id, database=database, label="companion-inline-query") as served:
-            archive = observe.release_archive(served)
-            with ZipFile(BytesIO(archive)) as built:
-                suite = etree.fromstring(built.read("suite.xml"))
-            [entry] = suite.xpath("./entry[session/query/@storage-instance='results:inline']")
-            [command] = entry.xpath("./command/@id")
-            [detail] = entry.xpath("./session/datum/@detail-select")
-            assert suite.xpath("./detail[@id=$detail]/lookup/extra/@value", detail=detail) == [result_count]
-            assert suite.xpath("./detail[@id=$detail]/lookup/field/template/text/xpath/@function", detail=detail) == [key]
-            candidates = ["case-juniper:2", "case-juniper:1", "case-juniper:0", "case-juniper:2.0", ":2", "case-juniper"]
-            blobs = Blobs()
-            record = observe.app(
-                served, blobs, archive=archive, label="companion-inline-query", commands=[command],
-                search_answers={"results:inline": {}},
-                case_lookup_returns_by_detail={detail: [{"identifyKeys": [candidate]} for candidate in candidates]},
-            )
-            installed = blobs.get_json(record["answer"])
-        write_evidence("companion-inline-query", installed)
-        assert installed["install"] == "Installed", installed
-        walk = installed["walks"][command]
-        assert "raised" not in walk, walk
-        replies = [reply for step in walk["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
-        assert replies[0]["sent"] == {"visits": "2"}, replies
-        assert sorted(replies[0]["before"]) == ["Cedar", "Juniper"], replies
-        matched = {candidate: reply["after"] for candidate, reply in zip(candidates, replies) if reply["after"]}
-        write_evidence("companion-inline-match-keys", matched)
-        # Core anchors an unfiltered absolute path on its current row when
-        # the path and the evaluating row belong to the same instance.
-        assert matched == {"case-juniper:1": ["Juniper"]}, matched
+        def verify(stage, extra_expression, outgoing):
+            with formplayer.serve(state, None, app_id, database=database, label=stage) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as built:
+                    suite = etree.fromstring(built.read("suite.xml"))
+                [entry] = suite.xpath(
+                    "./entry[session/query/@storage-instance=$storage]" if inline else
+                    "./remote-request[session/query/@storage-instance=$storage]", storage=storage,
+                )
+                [command] = entry.xpath("./command/@id")
+                [detail] = entry.xpath("./session/datum/@detail-select")
+                assert suite.xpath("./detail[@id=$detail]/lookup/extra/@value", detail=detail) == [extra_expression]
+                assert suite.xpath("./detail[@id=$detail]/lookup/field/template/text/xpath/@function", detail=detail) == [key]
+                candidates = ["case-juniper:2", "case-juniper:1", "case-juniper:0", "case-juniper:2.0", ":2", "case-juniper"]
+                blobs = Blobs()
+                record = observe.app(
+                    served, blobs, archive=archive, label=stage, commands=[command],
+                    search_answers={storage: {}},
+                    case_lookup_returns_by_detail={detail: [{"identifyKeys": [candidate]} for candidate in candidates]},
+                )
+                installed = blobs.get_json(record["answer"])
+            write_evidence(stage, installed)
+            assert installed["install"] == "Installed", installed
+            walk = installed["walks"][command]
+            assert "raised" not in walk, walk
+            replies = [reply for step in walk["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
+            assert replies[0]["sent"] == {"visits": outgoing}, replies
+            assert sorted(replies[0]["before"]) == ["Cedar", "Juniper"], replies
+            matched = {candidate: reply["after"] for candidate, reply in zip(candidates, replies) if reply["after"]}
+            write_evidence(f"{stage}-match-keys", matched)
+            # Core anchors an unfiltered absolute path on its current row when
+            # the path and the evaluating row belong to the same instance.
+            assert matched == {"case-juniper:1": ["Juniper"]}, matched
+
+
+        verify(f"companion-{storage.replace(':', '-')}-query-source", result_count, "2")
+        if inline:
+            # Keep the installed inline selector as a runtime control. Native
+            # Android cannot open an inline case missing from the restore.
+            return
+
+        author = Authoring(state, {}, base.id, operation=state.operation, driver=editor_driver)
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("companion-query-api"):
+                credential = operations.seed_api_user(state, "companion-query@example.invalid", mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+            options = {
+                "mode": "first-read", "input": retain.reading_input(answers, tables, media, base, claims="full"),
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }
+            [read] = retain.run_bundle([{"id": "companion-standalone-query-source", **options}])
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            [module] = doc["moduleOrder"]
+            lookup = doc["modules"][module]["caseListConfig"]["deviceLookup"]
+            [extra] = lookup["extras"]
+            right = {"kind": "term", "term": {"kind": "literal", "value": 1}}
+            [changed] = retain.run_bundle([{
+                "id": "companion-standalone-query-nova-edit", **options,
+                "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                    "kind": "setCaseListMeta", "uuid": module, "patch": {"deviceLookup": {
+                        **lookup, "extras": [{**extra, "formula": {
+                            "kind": "arith", "op": "+", "left": extra["formula"], "right": right,
+                        }}],
+                    }},
+                }]},
+            }])
+            assert changed["kind"] == "read", changed.get("findings")
+            original = [(form.unique_id, form.xmlns) for form in
+                        operations.held_app(state, app_id).get_module_by_unique_id(menu_id).forms]
+            application = changed["application"]
+            with author.step("companion-query-in-place-publish"):
+                uploaded = operations.apply_upload(
+                    state, nova_shaped_upload(application, application["name"], app_id=app_id),
+                )
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+            for page in (pages.CASE_SEARCH, pages.CASE_LIST):
+                saved = pages.fresh_section_save(editor_driver, state, page, app_id, menu_id)
+                assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            assert original == [(form.unique_id, form.xmlns) for form in
+                                operations.held_app(state, app_id).get_module_by_unique_id(menu_id).forms]
+        verify("companion-standalone-query-republished", f"{result_count} + 1", "3")

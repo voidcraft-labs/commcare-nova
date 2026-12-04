@@ -356,8 +356,9 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         later_review()
 
 
+@pytest.mark.parametrize("retype", [False, True], ids=["custom-property", "retype-to-editor-label"])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, retype,
 ):
     from dataclasses import replace
 
@@ -365,9 +366,11 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
     from proof.matrix.variants.questions import _block, _edit, _with_blocks
 
     case_id = "instance('commcaresession')/session/data/case_id_load_household0"
+    key = "case_type" if retype else "recorded_area"
+    value = "member" if retype else "Cedar district"
     block = _block(
-        "record_area", "member", "<update><recorded_area/></update>", case_id,
-        [("update/recorded_area", "calculate=\"'Cedar district'\"")],
+        "record_area", "member", f"<update><{key}/></update>", case_id,
+        [(f"update/{key}", f'calculate="{value!r}"')],
     )
     configuration = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(configuration) as (unit, _):
@@ -386,7 +389,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             if phase == "published":
                 later_review = republish_linked_form(
                     authoring, BASE, app_id, 1, 0, "/data/notes", "advanced-selection-editor-type",
-                    capture_source=lambda source: write_evidence("advanced-direct-selection-source", source),
+                    capture_source=None if retype else lambda source: write_evidence("advanced-direct-selection-source", source),
                 )
             reopened = ops.builder_save(authoring, app_id, 1, 0)
             parsed = etree.fromstring(reopened.stored_source.encode())
@@ -422,10 +425,16 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 unit, body, cases=[entry.case for entry in seeded.touched.values()],
             )
             assert applied.refusal is None
-            assert applied.touched[HOUSEHOLD].case.case_json["recorded_area"] == "Cedar district"
+            selected = applied.touched[HOUSEHOLD].case
+            if retype:
+                assert selected.type == "member"
+                assert selected.name == "Selected household"
+            else:
+                assert selected.type == "household"
+                assert selected.case_json["recorded_area"] == "Cedar district"
             assert "recorded_area" not in applied.touched[MEMBER].case.case_json
             write_evidence(f"advanced-selection-editor-type-{phase}", {
                 "submission": body.decode() if isinstance(body, bytes) else body,
-                "household": applied.touched[HOUSEHOLD].case.case_json,
+                "household": selected.case_json, "householdType": selected.type,
             })
         later_review()

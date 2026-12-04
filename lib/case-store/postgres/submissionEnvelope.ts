@@ -3259,9 +3259,6 @@ async function resolveOperationProgram(
 				}
 				case "expression": {
 					const evaluated = evaluatedText(bag?.target);
-					const expectedSnapshotType =
-						instance.envelope.expressionSnapshotTypes.target ??
-						operation.caseType;
 					const row = evaluated === "" ? undefined : knownRows.get(evaluated);
 					if (childlessClose) {
 						if (!row || evaluated.length > MAX_AUTHORED_CASE_ID_LENGTH)
@@ -3281,6 +3278,18 @@ async function resolveOperationProgram(
 						};
 					}
 					const selected = knownDeviceRow(evaluated);
+					// A native direct Advanced ID is already authenticated by the
+					// opening. Its declared selection type can differ on an
+					// automatic load or when a shared entry substitutes a choice.
+					const directSelection =
+						openingRows !== undefined &&
+						operation.placement?.kind === "save-to-case" &&
+						operation.placement.directSelectionId === true &&
+						openingRows.has(evaluated);
+					const expectedSnapshotType =
+						(directSelection ? selected?.caseType : undefined) ??
+						instance.envelope.expressionSnapshotTypes.target ??
+						operation.caseType;
 					const verdict = validateCaseOperationTargetDescriptor(
 						{ caseId: evaluated },
 						selected === undefined
@@ -3386,7 +3395,10 @@ async function resolveOperationProgram(
 		if (
 			restoredType !== undefined &&
 			restoredType !== operation.caseType &&
-			instance.envelope.directTargetTypes?.has(restoredType)
+			(instance.envelope.directTargetTypes?.has(restoredType) ||
+				(operation.placement?.kind === "save-to-case" &&
+					operation.placement.directSelectionId === true &&
+					openingRows?.has(target.caseId)))
 		) {
 			operation = { ...operation, caseType: restoredType };
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };

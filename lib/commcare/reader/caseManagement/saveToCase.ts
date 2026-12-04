@@ -153,6 +153,7 @@ import { qualifiedAttribute, type XmlNode } from "../xmlCursor";
 import {
 	advancedCaseReading,
 	nameAdvancedOperationsPast,
+	sourceAdvancedLoadIds,
 } from "./advancedActions";
 import {
 	basicCaseReading,
@@ -2045,11 +2046,17 @@ function readBlock(
 			site("case/@case_id", "calculate"),
 		);
 		if (target.kind === "session") {
-			const selection = advancedCaseReading(form)?.chosen.find(({ tag }) =>
-				sameXPathText(idText, serializeForm(sessionDataRef(`case_id_${tag}`)), {
-					ruleSet: "form",
-				}),
-			);
+			const advanced = advancedCaseReading(form);
+			const ids = advanced && sourceAdvancedLoadIds(ctx, form);
+			const selection = advanced?.chosen.find(({ tag }) => {
+				const datum = ids?.get(tag);
+				return (
+					datum !== undefined &&
+					sameXPathText(idText, serializeForm(sessionDataRef(datum)), {
+						ruleSet: "form",
+					})
+				);
+			});
 			if (selection)
 				target = {
 					kind: "expression",
@@ -2228,6 +2235,8 @@ function readBlock(
 					literal !== caseType ||
 					creates ||
 					target.kind === "op" ||
+					(target.kind === "expression" &&
+						target.selectionCaseType !== undefined) ||
 					targetsSelectedCase(target) ||
 					rows.length > 1 ||
 					retypeCondition !== undefined

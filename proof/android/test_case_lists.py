@@ -1231,3 +1231,69 @@ def test_android_reads_the_generated_label_of_a_search_field_hidden_in_web_apps(
     display = _texts(query["controls"])
     android_walk_evidence({"display": display, "query": query})
     assert "village" in query["prompts"] and wording in display and "Village" not in display, query
+
+
+def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver):
+    """The Android Sort by entry uses the override on the calculation, not the saved sort display."""
+    from corehq.apps.app_manager import id_strings
+    from corehq.apps.app_manager.util import create_temp_sort_column, get_sort_and_sort_only_columns
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer.hq import serve
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.case_lists import BASE
+    from proof.observe import casedata
+
+    stamp = "2025-12-01T08:00:00.000Z"
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (), (
+            casedata.CaseRecord("case-ash", "patient", "Ash", casedata.USER_ID, stamp, stamp, None,
+                                (("dob", "2010-01-01"), ("visits", "7"))),
+            casedata.CaseRecord("case-birch", "patient", "Birch", casedata.USER_ID, stamp, stamp, None,
+                                (("dob", "2011-01-01"), ("visits", "2"))),
+        ),
+    )
+    configuration = replace(BASE.configuration, flags={*BASE.configuration.flags, "SORT_CALCULATION_IN_CASE_LIST"})
+    with hq_check(configuration) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", [{
+            "field": "", "sort_calculation": "visits + 1", "type": "int",
+            "direction": "ascending", "blanks": "last", "display": {"en": "Visit score"},
+            "doc_type": "SortElement",
+        }])
+        menu = operations.held_app(unit, app_id).get_module(0)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        menu = operations.held_app(unit, app_id).get_module(0)
+        short = menu.case_details.short
+        only, _joined = get_sort_and_sort_only_columns(list(short.get_columns()), short.sort_elements)
+        [_field, rule, order] = only[0]
+        assert rule.sort_calculation == "visits + 1" and not rule.field
+        key = id_strings.detail_column_header_locale(menu, "case_short", create_temp_sort_column(rule, order))
+        translated = "Visit priority"
+        with author.step("sort-only-translation"):
+            ops.upload_commcare_translation(unit, app_id, key, translated)
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(author, BASE, app_id, 0, 1, "/data/visit_note",
+                                                     "generated-calculated-sort-wording")
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            held = operations.held_app(unit, app_id)
+            assert held.translations["en"][key] == translated
+            assert held.get_module(0).case_details.short.sort_elements[0].display["en"] == "Visit score"
+            with serve(unit, None, app_id, database=database, label=phase) as served:
+                result = _list(served, observe.release_archive(served), phase, "m0-f1", [])
+                write_evidence(f"generated-calculated-sort-wording-{phase}", {"key": key, "list": result})
+                assert result["order"] == ["case-birch", "case-ash"]
+                options = result[f"{LIST}.getSortOptionsList"]
+                assert sum(translated in option for option in options) == 1, options
+                assert all("Visit score" not in option for option in options), options
+        later_review()
