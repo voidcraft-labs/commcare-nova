@@ -366,12 +366,13 @@ export function entrySessionData(
 		const ref = row.refs[0];
 		if (ref?.kind === "worker-record" || ref?.kind === "tile-group-parents") {
 			const value =
-				ref.kind === "tile-group-parents" && datumSelectsSeveral(datums, datum)
+				ref.kind === "tile-group-parents"
 					? groupedParentIds(
 							doc,
 							ref.module,
 							chosenCases(ref.module),
 							args.caseDatabase,
+							datumSelectsSeveral(datums, datum),
 						)
 					: evaluateDatumFunction(
 							serializeWire(datum.function, { target: "preview" }).text,
@@ -554,12 +555,13 @@ export function caseListStepSession(
 		const ref = row.refs[0];
 		if (ref?.kind === "worker-record" || ref?.kind === "tile-group-parents")
 			data[datum.id] =
-				ref.kind === "tile-group-parents" && datumSelectsSeveral(datums, datum)
+				ref.kind === "tile-group-parents"
 					? groupedParentIds(
 							doc,
 							ref.module,
 							chosenCases(ref.module),
 							args.caseDatabase,
+							datumSelectsSeveral(datums, datum),
 						)
 					: evaluateDatumFunction(
 							serializeWire(datum.function, { target: "preview" }).text,
@@ -701,19 +703,22 @@ function datumSelectsSeveral(
 }
 
 /**
- * A several-case grouped tile's companion: the distinct group keys for
- * the chosen cases, in casedb order, joined by spaces. Core reads the case
- * IDs from the selected-entities instance before extracting those keys.
+ * A grouped tile's companion reads the same ordered connection filters for
+ * one chosen case or several. Core reads the selected case IDs and joins
+ * their distinct keys in case database order.
  */
 function groupedParentIds(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	cases: readonly PreviewCaseChoice[],
 	caseDatabase: CaseDatabaseSnapshot | null,
+	several: boolean,
 ): string {
 	const grouping = doc.modules[moduleUuid]?.caseListConfig?.tile?.grouping;
 	if (grouping === undefined) return "";
-	const chosen = new Set(cases.map((choice) => choice.caseId));
+	const chosen = new Set(
+		(several ? cases : cases.slice(0, 1)).map((choice) => choice.caseId),
+	);
 	const predicates = tileConnectionPredicates(
 		grouping.predicates,
 		grouping.test,
@@ -737,8 +742,14 @@ function groupedParentIds(
 		targets.set(index.case_id, connections);
 	}
 	const distinct = new Set<string>();
+	// Core supplies a blank node when a named connection is missing. A
+	// wildcard simply receives the connections present on the case.
+	const missing = grouping.identifier === "*"
+		? []
+		: [{ "connected-case": "", "case-type": "", relationship: "" }];
 	for (const row of caseDatabase?.rows ?? []) {
-		const connections = targets.get(row.case_id) ?? [];
+		if (!chosen.has(row.case_id)) continue;
+		const connections = targets.get(row.case_id) ?? missing;
 		for (const values of selectTileConnections(
 			connections,
 			predicates,
