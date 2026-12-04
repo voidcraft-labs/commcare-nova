@@ -630,6 +630,8 @@ export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
 	readonly indexGroupKey?: "case-type" | "relationship";
 	readonly indexTest?: CaseTileConnectionTest;
 	readonly indexPredicates?: readonly CaseTileConnectionPredicate[];
+	/** HQ's unindexed Search XML omits the child connection's relationship attribute. */
+	readonly unindexedSearchResults?: true;
 	/** Groups to skip. */
 	readonly groupOffset: number;
 	/** Groups to return. Every returned group is whole. */
@@ -1300,7 +1302,11 @@ export interface CaseStore extends SchemaCaseStore {
 		args: QueryArgs,
 		grouping?: Pick<
 			GroupedQueryArgs,
-			"indexIdentifier" | "indexGroupKey" | "indexTest" | "indexPredicates"
+			| "indexIdentifier"
+			| "indexGroupKey"
+			| "indexTest"
+			| "indexPredicates"
+			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;
@@ -1484,6 +1490,12 @@ export interface CaseStore extends SchemaCaseStore {
 	 * `CaseNotFoundError` when the bound Project cannot see the row.
 	 */
 	update(args: CaseUpdateArgs): Promise<void>;
+	/** Sync the case identified by the bound worker's profile, including ownership. */
+	updateWorkerProfile?(args: {
+		appId: string;
+		caseId: string;
+		patch: Pick<CaseUpdate, "case_name" | "location_id" | "properties">;
+	}): Promise<void>;
 
 	/**
 	 * Close a case row. Atomically stamps `closed_on = now()` and the

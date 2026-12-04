@@ -346,6 +346,8 @@ function planCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
 				kept ??
 				(!excluded(op.uuid) &&
 				eligible &&
+				op.owner === undefined &&
+				op.rename === undefined &&
 				!appendedNameTaken(f, USERCASE_BLOCK_NAME, undefined)
 					? {
 							placement: { kind: "basic", slot: "usercase" } as const,
@@ -542,6 +544,7 @@ function authoredCasePlacement(
 			}),
 			...(held.rawRename && { rawRename: true as const }),
 			...(held.noRenameGuard && { noRenameGuard: true as const }),
+			...(held.updateOwner !== undefined && { updateOwner: held.updateOwner }),
 			...(held.noRetypeKeyGuard !== undefined && {
 				noRetypeKeyGuard: held.noRetypeKeyGuard,
 			}),

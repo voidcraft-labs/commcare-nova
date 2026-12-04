@@ -3,6 +3,7 @@ import { gunzipSync } from "node:zlib";
 import type { Transaction } from "kysely";
 import { HQ_APP_SOURCE_MAX_BYTES } from "@/lib/commcare/hq/bounds";
 import { parseHqJsonText } from "@/lib/commcare/hq/jsonText";
+import { offersSearch } from "@/lib/commcare/reader/menus/modules";
 import { type AppDatabase, getAppDb } from "@/lib/db/pg";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { searchResultsNameSchema } from "@/lib/domain/modules";
@@ -144,6 +145,17 @@ export async function searchResultsSourceFacts(tx: Transaction<AppDatabase>) {
 		evidence.push({
 			...target,
 			menus: retainedSearchResultsNames(source.raw, identities),
+			resultMode:
+				Array.isArray(source.raw.modules) &&
+				source.raw.modules.some(
+					(module) => object(module) && offersSearch(module),
+				)
+					? source.profile.custom_properties?.[
+							"cc-index-case-search-results"
+						] === "yes"
+						? ("indexed" as const)
+						: ("unindexed" as const)
+					: null,
 		});
 	}
 	return { targets: evidence };

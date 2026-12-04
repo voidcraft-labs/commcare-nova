@@ -401,7 +401,7 @@ it("preserves a closed worker row and refuses duplicate semantic identities", as
 		},
 	});
 	const before = await rows(app.appId);
-	expect((await ensure(app)).stored.visits).toBe("retained");
+	expect((await ensure(app)).stored?.visits).toBe("retained");
 	await expect(
 		store.applySubmission(await workerSubmissionArgs(app)),
 	).rejects.toBeInstanceOf(CaseNotFoundError);
@@ -495,10 +495,21 @@ it("refuses a matching worker record owned by another worker", async () => {
 		},
 	});
 	const before = await rows(app.appId);
-	await expect(ensure(app)).rejects.toThrow("different owner");
+	expect(await ensure(app)).toMatchObject({ created: false, changed: 0, stored: undefined });
 	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
 	await expect(
 		store.applySubmission(await workerSubmissionArgs(app)),
 	).rejects.toBeInstanceOf(CaseNotFoundError);
 	expect(await rows(app.appId)).toEqual(before);
+	const synced = await syncUsercaseRow(store, {
+		appId: app.appId,
+		worker: WORKER,
+		authored: {},
+		doc: app.doc,
+		projectSpace: null,
+	});
+	expect(synced.created).toBe(false);
+	expect(await rows(app.appId)).toMatchObject([
+		{ case_id: "wrong-owner-usercase", owner_id: ACTOR, properties: { hq_user_id: ACTOR } },
+	]);
 });

@@ -4585,14 +4585,14 @@
 		"id": "application-and-settings/profile-custom-properties-cc-index-case-search-results-equal-to",
 		"area": "application-and-settings",
 		"section": "Settings and profile",
-		"item": "`profile.custom_properties['cc-index-case-search-results']` equal to Nova's derivation",
+		"item": "`profile.custom_properties['cc-index-case-search-results']` for the app's Search",
 		"surfaceKeys": [
 			"schema:Application.profile",
 			"profile-property:cc-index-case-search-results"
 		],
 		"valueClass": "custom-property-index-case-search-results",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: derived by Nova from its search configuration (`lib/commcare/derivedProfile.ts`)",
+		"dispositionCell": "**HELD**: keeps the result mode of a Search brought in from CommCare HQ. For a new Nova app, the search configuration derives indexing (`lib/commcare/derivedProfile.ts`).",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
