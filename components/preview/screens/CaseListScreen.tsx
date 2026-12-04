@@ -291,6 +291,7 @@ import {
 	useCaseCount,
 	useCaseData,
 	useCases,
+	useDeviceJournal,
 } from "@/lib/preview/hooks/useCaseDataBinding";
 import { useCaseListOrderPlan } from "@/lib/preview/hooks/useCaseListOrderPlan";
 import { useClaimSearchedCases } from "@/lib/preview/hooks/useClaimSearchedCases";
@@ -634,6 +635,7 @@ export function CaseListScreen({
 	 * another session held (another worker, platform or Preview run) is not
 	 * among them. */
 	const previewSessionId = usePreviewSessionId();
+	const selectionJournal = useDeviceJournal();
 	const heldMenu = usePreviewHeldMenu(previewSessionId);
 	const heldChoices = useMemo(
 		() =>
@@ -1928,8 +1930,8 @@ export function CaseListScreen({
 	 * identity and its projected limit in the attempt identity: neither the old
 	 * query nor an old closure may authorize navigation for the new document. */
 	const selectionConfiguration = useMemo(
-		() => ({ config, maximum: selectionMaximum }),
-		[config, selectionMaximum],
+		() => ({ config, maximum: selectionMaximum, selectionJournal }),
+		[config, selectionMaximum, selectionJournal],
 	);
 	const selectionConfigurationRef = useRef(selectionConfiguration);
 	const storedManualSelection = useRef<
@@ -3832,22 +3834,17 @@ export function CaseListScreen({
 		const alreadySelected = selectedChoices.some(
 			(selected) => selected.caseId === choice.caseId,
 		);
-		if (!alreadySelected && selectedChoices.length >= selectionMaximum) {
-			announce(
-				selectionMaximum === 1 ? "selectionLimitOne" : "selectionLimitMany",
-				{ count: selectionMaximum },
-			);
-			return;
-		}
 		const next = togglePreviewCaseChoice(selectedChoices, choice);
 		void saveManualSelection(
 			{ kind: "choose", caseId: choice.caseId, checked: !alreadySelected },
 			next,
 			() =>
-				announce(alreadySelected ? "caseRemoved" : "caseSelected", {
-					name: row.case_name,
-					count: next.length,
-				}),
+				next.length > selectionMaximum
+					? announceSelectionBlocker(next.length, selectionMaximum)
+					: announce(alreadySelected ? "caseRemoved" : "caseSelected", {
+							name: row.case_name,
+							count: next.length,
+						}),
 		);
 	};
 	const chooseVisibleCases = () => {
@@ -3857,32 +3854,25 @@ export function CaseListScreen({
 				? filteredRows
 				: tileCards.map((card) => card.rows[0]);
 		const visibleChoices = selectableRows.map(choiceOf);
-		const result = addVisiblePreviewCaseChoices(
+		const choices = addVisiblePreviewCaseChoices(
 			selectedChoices,
 			visibleChoices,
-			selectionMaximum,
 		);
 		const announceVisible = () => {
-			if (result.skipped > 0)
-				announce("selectionSkipped", {
-					count: result.choices.length,
-					skipped: result.skipped,
-					maximum: selectionMaximum,
-				});
+			if (choices.length > selectionMaximum)
+				announceSelectionBlocker(choices.length, selectionMaximum);
 			else
 				announce(
-					result.choices.length === 1
-						? "selectedCountOne"
-						: "selectedCountMany",
-					{ count: result.choices.length },
+					choices.length === 1 ? "selectedCountOne" : "selectedCountMany",
+					{ count: choices.length },
 				);
 		};
-		const added = result.choices.slice(selectedChoices.length);
+		const added = choices.slice(selectedChoices.length);
 		if (added.length === 0) announceVisible();
 		else
 			void saveManualSelection(
 				{ kind: "choose-page", caseIds: added.map((choice) => choice.caseId) },
-				result.choices,
+				choices,
 				announceVisible,
 			);
 	};
@@ -3983,6 +3973,13 @@ export function CaseListScreen({
 			chosenCaseIds: stepSession.chosenCaseIds,
 			sortChoice,
 			viewerTimeZone: viewerTimeZone(),
+			...(selectionJournal && {
+				deviceJournal: {
+					run: selectionJournal.run,
+					generation: selectionJournal.generation,
+					last: selectionJournal.last,
+				},
+			}),
 		};
 		const opened = await openPreviewSelectionAction(request);
 		if (opened.kind !== "selection" || !choiceStands(step)) return;

@@ -255,6 +255,19 @@ async function appTestCompletedSearch(
  * (Back to a form, a linked form, another search) carries none and takes its
  * own.
  */
+/** The older fast path is optional. Larger authored lists use App Test's
+ * ordinary disposable snapshot and its own population budget. */
+function appTestFlatSelection(
+	doc: AppTestContext["doc"],
+	module: Uuid,
+	form: Uuid | undefined,
+) {
+	const profile = authoredBoundedFlatSelection(doc, module, form);
+	return profile && profile.selection.maximum === profile.previewMaximum
+		? profile
+		: undefined;
+}
+
 async function readAppTestFlatClose(
 	context: AppTestContext,
 	scope: AppTestScope,
@@ -290,7 +303,7 @@ async function appTestFormContext(
 	state: AppTestSessionState,
 	screen: FormScreen,
 ) {
-	const flatClose = authoredBoundedFlatSelection(
+	const flatClose = appTestFlatSelection(
 		context.doc,
 		screen.moduleUuid,
 		screen.formUuid,
@@ -1643,9 +1656,9 @@ async function advanceAppTestOnScreen(
 						);
 					checked.add(id);
 				}
-				if (checked.size > selection.maximum)
+				if (checked.size > APP_TEST_RECORD_LIMIT)
 					throw new AppTestActionError(
-						"This list cannot hold that many checked records.",
+						"This app test cannot keep that many checked records.",
 					);
 			} else {
 				for (const id of action.caseIds) checked.delete(id);
@@ -1675,7 +1688,7 @@ async function advanceAppTestOnScreen(
 			if (caseIds.length === 0)
 				throw new AppTestActionError("Check at least one record to continue.");
 			if (!staged && screen.kind === "records" && !screen.formEntry) {
-				const flatClose = authoredBoundedFlatSelection(
+				const flatClose = appTestFlatSelection(
 					context.doc,
 					screen.moduleUuid,
 					context.doc.formOrder[screen.moduleUuid]?.[0],

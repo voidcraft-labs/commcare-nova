@@ -19,17 +19,18 @@ describe("ordered Preview case selection", () => {
 		]);
 	});
 
-	it("selects visible cases in row order without crossing the maximum", () => {
+	it("checks all visible cases in row order while keeping earlier checks", () => {
 		expect(
 			addVisiblePreviewCaseChoices(
 				[{ caseId: "old" }],
 				[{ caseId: "old" }, { caseId: "c" }, { caseId: "b" }, { caseId: "a" }],
-				3,
 			),
-		).toEqual({
-			choices: [{ caseId: "old" }, { caseId: "c" }, { caseId: "b" }],
-			skipped: 1,
-		});
+		).toEqual([
+			{ caseId: "old" },
+			{ caseId: "c" },
+			{ caseId: "b" },
+			{ caseId: "a" },
+		]);
 	});
 
 	it("reconciles authoritative rows in selection order", () => {

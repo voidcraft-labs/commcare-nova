@@ -819,7 +819,7 @@ export function automaticLinkedCaseCollection(args: {
 		const row = rowById.get(caseId);
 		if (
 			row === undefined ||
-			!menuOffersRecordType(sourceModule, row.case_type)
+			!menuOffersRecordType(targetModule, row.case_type)
 		) {
 			throw new Error(
 				"A selected case was missing from the carried post-submit device snapshot.",
