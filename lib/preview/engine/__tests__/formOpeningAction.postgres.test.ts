@@ -29,6 +29,7 @@ import {
 	NEW_APP_SETTINGS,
 	simpleSearchInputDef,
 } from "@/lib/domain";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import {
 	eq,
 	literal,
@@ -36,14 +37,14 @@ import {
 	neq,
 	prop,
 	tableLookup,
+	term,
 } from "@/lib/domain/expression";
-import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { formOfField } from "@/lib/domain/fieldForm";
-import { uuidSchema } from "@/lib/domain/uuid";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { uuidSchema } from "@/lib/domain/uuid";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
@@ -2016,6 +2017,10 @@ async function openPracticeForm(
 	) => void | Promise<void>,
 	withOpeningValues = false,
 	device = webAppsDevice(),
+	seedBeforeOpening?: (
+		pool: ReturnType<typeof h.pool>,
+		app: string,
+	) => Promise<unknown>,
 ) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed opening secret");
 	await h.seedProjectMember(member.id, project, "owner");
@@ -2049,6 +2054,7 @@ async function openPracticeForm(
 			($1,$2,'protected-other-worker','person','Unavailable','open','another-worker','{"first_note":"outside this restore"}')`,
 		[app, project, member.id],
 	);
+	await seedBeforeOpening?.(pool, app);
 	const context = await resolveAuthorizedPreviewContext({
 		appId: app,
 		required: "edit",
@@ -2221,6 +2227,161 @@ it("binds an Android Search companion receipt to its Advanced opening and choice
 		projection: { complete: true, caseListLookupCounts: [1] },
 	});
 });
+
+it.each(["automatic", "shared"] as const)(
+	"signed %s Advanced routes close the actual opening record of another type",
+	async (route) => {
+		const shared = testUuid("shared-direct-selection");
+		const alternate = "visitor";
+		const actual = "visitor-opened";
+		const { app, pool, request, device, doc } = await openPracticeForm(
+			3,
+			(blueprint) => {
+				const [menu, another] = blueprint.moduleOrder;
+				const visit = blueprint.forms[blueprint.formOrder[menu][0]];
+				const choices = visit.caseSelections;
+				const first = choices?.find((row) => row.tag === "first");
+				const earlier = visit.caseOperations?.find(
+					(action) =>
+						action.action === "update" && action.id === "update_first",
+				);
+				if (
+					!choices ||
+					!first ||
+					earlier?.action !== "update" ||
+					earlier.target.kind !== "expression"
+				)
+					throw new Error(
+						"The Advanced visit needs two choices and two writes.",
+					);
+				const target = earlier.target;
+				visit.caseOperations = visit.caseOperations?.map((action) =>
+					action === earlier
+						? {
+								action: "close",
+								id: "close_first",
+								uuid: earlier.uuid,
+								caseType: earlier.caseType,
+								target,
+								placement: {
+									kind: "save-to-case",
+									path: ["nova_operations", "close_first"],
+									directSelectionId: true,
+								},
+							}
+						: action,
+				);
+				blueprint.caseTypes?.push({ name: alternate, properties: [] });
+				const incoming = Object.values(blueprint.forms).find(
+					(form) => form.name === "Open the assigned pair",
+				)?.formLinks?.[0];
+				if (incoming?.datums)
+					incoming.datums = incoming.datums.filter(
+						({ name }) =>
+							name.kind !== "form-selection" || name.selection !== first.uuid,
+					);
+				if (route === "automatic") {
+					first.source = { kind: "expression", value: term(literal(actual)) };
+				} else {
+					blueprint.modules[another].caseType = alternate;
+					blueprint.modules[another].caseListConfig = caseListConfig([
+						{ field: "case_name", header: "Visitor" },
+					]);
+					blueprint.forms[shared] = {
+						uuid: shared,
+						name: "Shared visits",
+						id: "shared_visits",
+						type: visit.type,
+						shadowOf: {
+							form: visit.uuid,
+							selections: choices.map((choice) => ({
+								kind: "replace",
+								selection: choice.uuid,
+								caseType: choice === first ? alternate : choice.caseType,
+								source:
+									choice === first
+										? { kind: "choose", module: another }
+										: choice.source,
+							})),
+						},
+					};
+					blueprint.formOrder[menu].push(shared);
+					blueprint.fieldOrder[shared] = [];
+				}
+			},
+			false,
+			androidDevice(),
+			(pool, app) =>
+				pool.query(
+					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+				 VALUES ($1,$2,$3,$4,'Visitor reached through the entry','open',$5,'{}'),
+				 ($1,$2,'visitor-absent',$4,'Visitor outside the entry','open',$5,'{}')`,
+					[app, project, actual, alternate, member.id],
+				),
+		);
+		const launch = {
+			...request,
+			entry: testUuid("named-direct-selection-entry"),
+			form: route === "shared" ? shared : request.form,
+		};
+		let opened = await readFormOpeningAction(launch, device);
+		for (const id of route === "shared"
+			? [actual, "training-2"]
+			: ["training-2"]) {
+			if (opened.kind !== "opening" || !opened.next)
+				throw new Error(JSON.stringify(opened));
+			opened = await readFormOpeningAction(
+				{
+					...launch,
+					previous: opened.evidence,
+					choice: { selection: opened.next.selectionUuid, caseId: id },
+				},
+				device,
+			);
+		}
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const note = Object.values(doc.fields).find((field) => field.id === "note");
+		if (!note) throw new Error("The visit needs a note.");
+		const submitted = await submitFormAction(
+			{
+				kind: "followup",
+				caseIds: ["training-2"],
+				entryKey: launch.entry,
+				formUuid: launch.form,
+				attachmentRefs: [],
+				formOpening: {
+					run: launch.run,
+					module: launch.module,
+					evidence: opened.evidence,
+				},
+				operationAnswers: {
+					root: [{ fieldUuid: note.uuid, value: "Visit completed" }],
+					repeats: [],
+				},
+			},
+			app,
+			launch.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			launch.run,
+		);
+		expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
+		const { rows } = await pool.query(
+			`SELECT case_id, status, properties->>'second_note' AS note FROM cases
+			 WHERE app_id=$1 AND project_id=$2 AND case_id IN ('training-2', $3, 'visitor-absent') ORDER BY case_id`,
+			[app, project, actual],
+		);
+		expect(rows).toEqual([
+			{ case_id: "training-2", status: "open", note: "Visit completed" },
+			{ case_id: "visitor-absent", status: "open", note: null },
+			{ case_id: actual, status: "closed", note: null },
+		]);
+	},
+);
 
 it("rejects an over-limit bound selection before reading the signed worker restore", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed selection secret");

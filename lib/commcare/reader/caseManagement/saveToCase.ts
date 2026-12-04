@@ -153,6 +153,7 @@ import { qualifiedAttribute, type XmlNode } from "../xmlCursor";
 import {
 	advancedCaseReading,
 	nameAdvancedOperationsPast,
+	sourceAdvancedLoadIds,
 } from "./advancedActions";
 import {
 	basicCaseReading,
@@ -826,6 +827,14 @@ type ProposedTarget =
 			readonly text: string;
 			readonly site: ClaimSite;
 	  };
+
+function targetsWorkerRecord(target: ProposedTarget): boolean {
+	return (
+		target.kind === "worker-record" ||
+		(target.kind === "expression" &&
+			target.selectionCaseType === "commcare-user")
+	);
+}
 
 interface ProposedRow {
 	readonly property: string;
@@ -1742,6 +1751,23 @@ function readBlock(
 	earlierCreates: ReadonlyMap<string, true>,
 ): BlockRead {
 	const root = xform.parsed.dataRoot.name;
+	const advanced = advancedCaseReading(form);
+	const selectionForId = (text: string) => {
+		if (!advanced) return undefined;
+		const ids = sourceAdvancedLoadIds(ctx, form);
+		const selections = advanced.worker
+			? [...advanced.chosen, advanced.worker]
+			: advanced.chosen;
+		return selections.find(({ tag }) => {
+			const datum = ids.get(tag);
+			return (
+				datum !== undefined &&
+				sameXPathText(text, serializeForm(sessionDataRef(datum)), {
+					ruleSet: "form",
+				})
+			);
+		});
+	};
 	const fail = (
 		claim: Claim<"refuse">,
 		detail?: FindingDetail,
@@ -2045,11 +2071,7 @@ function readBlock(
 			site("case/@case_id", "calculate"),
 		);
 		if (target.kind === "session") {
-			const selection = advancedCaseReading(form)?.chosen.find(({ tag }) =>
-				sameXPathText(idText, serializeForm(sessionDataRef(`case_id_${tag}`)), {
-					ruleSet: "form",
-				}),
-			);
+			const selection = selectionForId(idText);
 			if (selection)
 				target = {
 					kind: "expression",
@@ -2059,11 +2081,11 @@ function readBlock(
 				};
 		}
 		// The worker's record is read only where an update of `commcare-user` names it.
-		if ((target.kind === "worker-record") !== (caseType === "commcare-user"))
+		if (targetsWorkerRecord(target) !== (caseType === "commcare-user"))
 			return { ok: false };
 		// One top-level repeat can update the same worker's record in row order.
 		if (
-			target.kind === "worker-record" &&
+			targetsWorkerRecord(target) &&
 			block.repeat !== null &&
 			enclosingRepeat(xform, block.repeat) !== null
 		)
@@ -2204,7 +2226,7 @@ function readBlock(
 			const bind = bindAt(key);
 			const text = bind?.attribs.calculate;
 			if (bind === undefined || text === undefined) return { ok: false };
-			if (property === "case_type" && target.kind === "worker-record")
+			if (property === "case_type" && targetsWorkerRecord(target))
 				return fail(SAVE_TO_CASE_CLAIMS.workerKey, { name: property });
 			if (property === "case_type") {
 				retypeIndex = index;
@@ -2228,6 +2250,8 @@ function readBlock(
 					literal !== caseType ||
 					creates ||
 					target.kind === "op" ||
+					(target.kind === "expression" &&
+						target.selectionCaseType !== undefined) ||
 					targetsSelectedCase(target) ||
 					rows.length > 1 ||
 					retypeCondition !== undefined
@@ -2235,7 +2259,7 @@ function readBlock(
 					retype = literal;
 				continue;
 			}
-			const keyClaim = refusedRowKey(property, target.kind === "worker-record");
+			const keyClaim = refusedRowKey(property, targetsWorkerRecord(target));
 			if (keyClaim === "outside") return { ok: false };
 			if (keyClaim !== undefined)
 				return fail(keyClaim, { name: property }, row);
@@ -2325,7 +2349,7 @@ function readBlock(
 				if (bind.attribs.relevant !== undefined) {
 					if (sharedShape) ownerLed = true;
 					else {
-						if (target.kind === "worker-record")
+						if (targetsWorkerRecord(target))
 							return {
 								ok: false,
 								claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
@@ -2558,7 +2582,8 @@ function readBlock(
 					return { ok: false };
 				if (
 					read.kind === "session" &&
-					!isSessionDatumPath(linkNode) &&
+					(!isSessionDatumPath(linkNode) ||
+						selectionForId(text) !== undefined) &&
 					!isSelectedCaseRowId(xform, block, linkValuePath)
 				) {
 					linkTarget = {
