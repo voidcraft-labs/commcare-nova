@@ -164,6 +164,38 @@ it("binds updates to the supplied selected-case identity, and writes no preload"
 	).toEqual([]);
 });
 
+it("keeps a question-presence guard on a Save to Case create", () => {
+	const doc = caseOperationFixture("sequence");
+	const form = Object.values(doc.forms)[0];
+	const operation = form.caseOperations?.find(
+		({ action }) => action === "create",
+	);
+	const key = Object.values(doc.fields).find(({ id }) => id === "key");
+	if (!operation || !key)
+		throw new Error("The form needs a create and its optional answer.");
+	operation.writes = [
+		{
+			property: "source_id",
+			value: { kind: "term", term: { kind: "field", uuid: key.uuid } },
+			requiresPresentAnswer: true,
+		},
+	];
+	const hq = expandDoc(doc);
+	const zip = new AdmZip(
+		compileCcz(hq, doc.appName, doc, { runtimeTarget: TEST_RUNTIME_TARGET }),
+	);
+	const output = read(zip.readAsText("modules-0/forms-0.xml"));
+	const [write] = output.modelNodes.filter(
+		(node) =>
+			node.name === "bind" &&
+			node.attribs.nodeset?.endsWith("/case/update/source_id"),
+	);
+	expect(write?.attribs).toMatchObject({
+		calculate: "/data/key",
+		relevant: "count(/data/key) > 0",
+	});
+});
+
 // HQ's build writes a row saved only when the answer changed with the
 // comparison `XFormCaseBlock.add_case_updates` adds under
 // `SAVE_ONLY_EDITED_FORM_FIELDS`, and a key through an index into a block of

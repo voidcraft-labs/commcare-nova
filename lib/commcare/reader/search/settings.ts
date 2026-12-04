@@ -1858,7 +1858,8 @@ function searchDifference(
 				((emitted?.whole === true &&
 					sameXPathValue(before.test, "true()", true)) ||
 					(emitted?.rule !== undefined &&
-						sameXPathValue(emitted.rule, before.test, true)));
+						sameXPathValue(emitted.rule, before.test, true)) ||
+					addsOnlyMissingGuardClauses(before.test, after.test, guard.test));
 			if (alreadyGuarded || addedGuard) {
 				if (addedGuard) addedGuards?.add(prompt.pointer);
 				projected = {
@@ -1892,18 +1893,9 @@ function searchDifference(
 	return undefined;
 }
 
-/**
- * For each of `prompts`, where the stored test of its first validation is Nova's runtime guard, or
- * ends with it as its last top-level conjuncts, the field's own rule before it: the guard is the
- * one the projection joins to the field's check (`searchPrompts.ts::buildValidation`), printed by
- * the production projection of `mod` with the fields holding no check of their own, compared
- * conjunct by conjunct as parsed trees. `rule` is the conjunction before
- * the guard, present whenever the guard isn't the whole test. The clause
- * order stays the same even when the saved grouping straddles that boundary.
- * A field's check prints into its own property alone, so the
- * menu is printed once for every field asked, with all of their checks taken off. The guard reads
- * the menu's rows, so it is asked once they are placed.
- */
+/** Recover the authored clauses and any non-default placement of the
+ * transport checks. All fields are printed once without their validations
+ * to ask the production writer which guard each input needs. */
 export function runtimeGuardEndings(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -1911,21 +1903,11 @@ export function runtimeGuardEndings(
 	prompts: readonly PromptReading[],
 ): ReadonlyMap<
 	PromptReading,
-	| {
-			readonly rule?: string;
-			readonly whole: boolean;
-			readonly message: SearchRuntimeValidationMessage;
-	  }
-	| undefined
+	GuardedValidation & { message: SearchRuntimeValidationMessage }
 > {
 	const endings = new Map<
 		PromptReading,
-		| {
-				readonly rule?: string;
-				readonly whole: boolean;
-				readonly message: SearchRuntimeValidationMessage;
-		  }
-		| undefined
+		GuardedValidation & { message: SearchRuntimeValidationMessage }
 	>();
 	const guards = projectedRuntimeGuards(ctx, doc, mod, prompts);
 	for (const prompt of prompts) {
@@ -1938,6 +1920,12 @@ export function runtimeGuardEndings(
 		if (ending) endings.set(prompt, { ...ending, message: guard.message });
 	}
 	return endings;
+}
+
+interface GuardedValidation {
+	readonly rule?: string;
+	readonly whole: boolean;
+	readonly guardPositions?: number[];
 }
 
 interface RuntimeGuardAssertion {
@@ -2004,41 +1992,80 @@ function projectedRuntimeGuards(
 	return guards;
 }
 
-/** Where `stored` ends with `guard` as its last top-level conjuncts, the rule before it (see
- *  `runtimeGuardEndings`); undefined where it does not. */
+/** Match each transport clause against a distinct top-level condition. */
 function guardEnding(
 	stored: string,
 	guard: string,
-): { readonly rule?: string; readonly whole: boolean } | undefined {
-	const storedSyntax = readFormSyntax(stored);
-	const guardSyntax = readFormSyntax(guard);
-	if (
-		!storedSyntax.ok ||
-		!guardSyntax.ok ||
-		storedSyntax.node === undefined ||
-		guardSyntax.node === undefined
-	)
+): GuardedValidation | undefined {
+	const saved = readFormSyntax(stored);
+	const generated = readFormSyntax(guard);
+	if (!saved.ok || !saved.node || !generated.ok || !generated.node)
 		return undefined;
-	const storedClauses = clauses(storedSyntax.node, "and");
-	const guardClauses = clauses(guardSyntax.node, "and");
-	const offset = storedClauses.length - guardClauses.length;
-	const ends =
+	const held = clauses(saved.node, "and");
+	const runtime = clauses(generated.node, "and");
+	const offset = held.length - runtime.length;
+	const suffix =
 		offset >= 0 &&
-		guardClauses.every((clause, at) => {
-			const one = storedClauses[offset + at];
-			return one !== undefined && sameSyntax(one, clause);
-		});
-	if (!ends) return undefined;
-	if (offset === 0) return { whole: true };
-	const rule = leadingClauses(storedSyntax.node, guardClauses.length);
-	const text =
-		rule !== undefined
-			? stored.slice(rule.from, rule.to)
-			: storedClauses
-					.slice(0, offset)
-					.map(({ from, to }) => `(${stored.slice(from, to)})`)
-					.join(" and ");
-	return { whole: false, rule: text };
+		runtime.every((clause, index) => sameSyntax(clause, held[offset + index]));
+	const matching = new Set<number>();
+	const positions = runtime.map((clause, index) => {
+		if (suffix) return offset + index;
+		const at = held.findIndex(
+			(held, i) => !matching.has(i) && sameSyntax(held, clause),
+		);
+		if (at !== -1) matching.add(at);
+		return at;
+	});
+	if (positions.includes(-1)) return undefined;
+	const own = held.filter((_, index) =>
+		suffix ? index < offset : !matching.has(index),
+	);
+	const leading = suffix
+		? leadingClauses(saved.node, runtime.length)
+		: undefined;
+	return {
+		whole: own.length === 0,
+		...(own.length > 0 && {
+			rule:
+				leading === undefined
+					? own
+							.map(({ from, to }) => `(${stored.slice(from, to)})`)
+							.join(" and ")
+					: stored.slice(leading.from, leading.to),
+		}),
+		...(!suffix && { guardPositions: positions }),
+	};
+}
+
+/** Only missing transport clauses may follow the source's own assertion. */
+function addsOnlyMissingGuardClauses(
+	before: string,
+	after: string,
+	guard: string,
+): boolean {
+	const saved = readFormSyntax(before);
+	const emitted = readFormSyntax(after);
+	const generated = readFormSyntax(guard);
+	if (
+		!saved.ok ||
+		!saved.node ||
+		!emitted.ok ||
+		!emitted.node ||
+		!generated.ok ||
+		!generated.node
+	)
+		return false;
+	const old = clauses(saved.node, "and");
+	const next = clauses(emitted.node, "and");
+	const missing = clauses(generated.node, "and").filter(
+		(guard) => !old.some((held) => sameSyntax(held, guard)),
+	);
+	const expected = [...old, ...missing];
+	return (
+		missing.length > 0 &&
+		next.length === expected.length &&
+		expected.every((clause, index) => sameSyntax(clause, next[index]))
+	);
 }
 
 /** The node of `node`'s `and` chain that holds every conjunct but the last `count`, where one

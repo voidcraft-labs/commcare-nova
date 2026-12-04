@@ -1949,6 +1949,8 @@ function settleUntoldChecks(
 				if (!input || input.kind === "hidden") return;
 				if (ending.whole && !usesNativeMessage) delete input.validation;
 				else if (input.validation) {
+					if (ending.guardPositions !== undefined)
+						input.validation.guardPositions = ending.guardPositions;
 					if (usesNativeMessage) delete input.validation.message;
 					else {
 						input.validation.message = fieldMessages[source];

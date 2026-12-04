@@ -1810,12 +1810,10 @@ export function buildCaseOperations(
 				// (`xform.py::XFormCaseBlock.add_case_updates`, `count(path) > 0`),
 				// so the write means the same in either place.
 				if (
-					!create &&
 					link !== undefined &&
 					!link.link &&
-					(own ||
-						target.kind === "worker-record" ||
-						write.requiresPresentAnswer)
+					(write.requiresPresentAnswer ||
+						(!create && (own || target.kind === "worker-record")))
 				) {
 					const answer = emitExpression(answerValue, writePath, {
 						entity: "form",
