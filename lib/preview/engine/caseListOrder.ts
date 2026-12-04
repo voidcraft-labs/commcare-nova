@@ -76,30 +76,18 @@ export function previewWorkerCaseListOrderPlan(
 		target,
 	});
 	const orders = new Set(physical.map(({ rank }) => rank));
-	const byRank = new Map([
-		...plan.fields.flatMap(({ rule, column }) =>
-			rule ? [[rule.order, column.uuid] as const] : [],
-		),
-		...plan.carriers.map(({ rule, column }) => [rule.order, column] as const),
-		...plan.calculations.map(({ order, sort }) => [order, sort.uuid] as const),
-	]);
 	return {
 		...plan,
-		workerSortFields: physical.flatMap(({ slot, rank, hasHeading }) => {
-			const ruleColumn = rank === undefined ? undefined : byRank.get(rank);
-			const column = slot === undefined ? ruleColumn : slots[slot];
-			return column === undefined
-				? []
-				: [
-						{
-							id: slot === undefined ? column : `tile:${slot}:${column}`,
-							column,
-							ruleColumn,
-							rank,
-							hasHeading,
-						},
-					];
-		}),
+		workerSortFields: physical.map(
+			({ slot, column, ruleColumn, rank, hasHeading, hasSort }) => ({
+				id: slot === undefined ? column : `tile:${slot}:${column}`,
+				column,
+				ruleColumn,
+				rank,
+				hasHeading,
+				hasSort,
+			}),
+		),
 		fields: plan.fields.map((field) =>
 			field.rule === undefined || orders.has(field.rule.order)
 				? field

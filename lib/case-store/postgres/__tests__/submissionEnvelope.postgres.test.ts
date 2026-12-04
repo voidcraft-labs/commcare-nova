@@ -4986,7 +4986,7 @@ describe("retype", () => {
 			});
 			expect(
 				rows.find((row) => row.case_name === "Copy 18")?.properties,
-			).toEqual({ notes: original, copy: 42, age: 42 });
+			).toEqual({ notes: original, copy: "42", age: 42 });
 			expect(
 				rows.find((row) => row.case_name === "Copy 20")?.properties,
 			).toEqual({ notes: original, copy: original, age: original });
@@ -4995,7 +4995,7 @@ describe("retype", () => {
 			).toEqual({ notes: original, copy: original, age: original });
 			expect(
 				rows.find((row) => row.case_name === "Copy 21")?.properties,
-			).toEqual({ notes: 21, copy: 21, age: 21 });
+			).toEqual({ notes: 21, copy: "21", age: 21 });
 			expect(
 				rows.find((row) => row.case_id === SESSION_CASE_ID)?.properties,
 			).toEqual({ notes: original });
@@ -5008,6 +5008,80 @@ describe("retype", () => {
 			).rejects.toBeInstanceOf(CasePropertiesValidationError);
 		},
 	);
+	it("copies a lexical case leaf into a date but validates a new date answer", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, {
+			notes: "unknown",
+			seen_on: "2026-04-17",
+		});
+		const source = term(prop("patient", "notes"));
+		const fresh = term(formField(MEDS_FIELD));
+		const checked = ifExpr(
+			eq(term(formField(FLAG_FIELD)), literal("copy")),
+			source,
+			fresh,
+		);
+		const create = (mode: string, answer: string) =>
+			submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: {
+					...rootProgram(
+						[
+							envOp(
+								operation({
+									uuid: OP_B,
+									action: "create",
+									caseType: "patient",
+									target: { kind: "new" },
+									name: term(literal(mode)),
+									writes: [{ property: "seen_on", value: checked }],
+								}),
+							),
+						],
+						{
+							formFields: [
+								[FLAG_FIELD, mode],
+								[MEDS_FIELD, answer],
+							],
+						},
+					),
+					formFieldTypes: new Map([
+						[FLAG_FIELD, "text"],
+						[MEDS_FIELD, "date"],
+					]),
+					formFieldHeld: new Map([
+						[FLAG_FIELD, "string"],
+						[MEDS_FIELD, "date"],
+					]),
+				},
+			});
+		await create("copy", "2026-08-05");
+		await create("answer", "2026-08-05");
+		const rows = await store.query({
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+		});
+		expect(
+			rows.find(({ case_name }) => case_name === "copy")?.properties,
+		).toEqual({ seen_on: "unknown" });
+		expect(
+			rows.find(({ case_name }) => case_name === "answer")?.properties,
+		).toEqual({ seen_on: "2026-08-05" });
+		expect((await patientRow(store, SESSION_CASE_ID))?.properties).toEqual({
+			notes: "unknown",
+			seen_on: "2026-04-17",
+		});
+		await expect(
+			store.update({
+				appId: APP_ID,
+				caseId: SESSION_CASE_ID,
+				patch: { properties: { seen_on: "unknown" } },
+			}),
+		).rejects.toBeInstanceOf(CasePropertiesValidationError);
+	});
+
 	it("retypes the case and keeps its original date string in the text property", async () => {
 		const store = makeStore();
 		const properties = { notes: "kept", age: 30, seen_on: "2026-04-17" };
@@ -5258,7 +5332,13 @@ describe("retype", () => {
 			expect(changed.caseDatabasePatch?.rows).toMatchObject([
 				{ case_id: SESSION_CASE_ID, case_type: "patient", properties },
 			]);
-			expect(await store.query({ reading: SEARCH_READING, appId: APP_ID, caseType: "patient_v2" })).toEqual([]);
+			expect(
+				await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "patient_v2",
+				}),
+			).toEqual([]);
 			const read = () =>
 				store.query({
 					reading: SEARCH_READING,

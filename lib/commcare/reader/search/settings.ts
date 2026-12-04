@@ -1858,7 +1858,8 @@ function searchDifference(
 				((emitted?.whole === true &&
 					sameXPathValue(before.test, "true()", true)) ||
 					(emitted?.rule !== undefined &&
-						sameXPathValue(emitted.rule, before.test, true)));
+						sameXPathValue(emitted.rule, before.test, true)) ||
+					addsOnlyMissingGuardClauses(before.test, after.test, guard.test));
 			if (alreadyGuarded || addedGuard) {
 				if (addedGuard) addedGuards?.add(prompt.pointer);
 				projected = {
@@ -2039,6 +2040,37 @@ function guardEnding(
 					.map(({ from, to }) => `(${stored.slice(from, to)})`)
 					.join(" and ");
 	return { whole: false, rule: text };
+}
+
+/** Only missing transport clauses may follow the source's own assertion. */
+function addsOnlyMissingGuardClauses(
+	before: string,
+	after: string,
+	guard: string,
+): boolean {
+	const saved = readFormSyntax(before);
+	const emitted = readFormSyntax(after);
+	const generated = readFormSyntax(guard);
+	if (
+		!saved.ok ||
+		!saved.node ||
+		!emitted.ok ||
+		!emitted.node ||
+		!generated.ok ||
+		!generated.node
+	)
+		return false;
+	const old = clauses(saved.node, "and");
+	const next = clauses(emitted.node, "and");
+	const missing = clauses(generated.node, "and").filter(
+		(guard) => !old.some((held) => sameSyntax(held, guard)),
+	);
+	const expected = [...old, ...missing];
+	return (
+		missing.length > 0 &&
+		next.length === expected.length &&
+		expected.every((clause, index) => sameSyntax(clause, next[index]))
+	);
 }
 
 /** The node of `node`'s `and` chain that holds every conjunct but the last `count`, where one

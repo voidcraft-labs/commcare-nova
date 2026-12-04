@@ -2992,6 +2992,17 @@ source's persistent detail, and an inline detail replaces case confirmation.
 The one-line fallback emits a dedicated centered detail. An unrelated menu's
 tile always renders the case already selected for this entry.
 
+A named short tile joins two different values. The sort element first joins
+by the raw short-column field or its position. The last occurrence of a key
+sets its rank, and position keys override joined properties in the order HQ
+first encountered those keys. The named tile then compares the displayed
+XPath, assigns a single sort to the first matching slot, and appends the
+unplaced fields that carry sort nodes. HQ compares populated ranks as text
+at this second step. Image-map display identity uses the conditions and
+the symbolic enum variables from HQ. The resolved image paths can differ.
+The plan retains both the physical slot and the field whose sort it carries.
+A worker choice without a sort node uses the slot's displayed value. Preview
+uses the same plan for database order, Sort by labels, and quick-filter ties.
 
 A menu with `put_in_root` keeps its ordinary remote search and the independently gated form-entry claim. Both short detail actions are withheld as in HQ’s `details.py`. Effective inline search on the same menu is a build refusal. The search’s `search_on_clear` flag round-trips only without HQ’s short-list auto-select. Publishing requires advanced case search for this flag.
 
