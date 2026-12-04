@@ -1775,6 +1775,16 @@ is the one spelling of those two slots on both wire paths:
 | skip to results | no | true | true | false |
 | skip to results | yes | true | true | true |
 
+HQ can also save `inline_search: true` when `auto_launch: false`. In this
+list-first workflow the flag stays dormant. Nova holds it as
+`inactiveFormsReadSearch` and prints it back to HQ without enabling an inline
+query in the suite. Choosing Search first or Results first moves the stored
+choice into `formsReadSearch` and runs the usual platform and workflow checks.
+When an earlier adoption read the menu but left out this setting, preflight
+reports that the next publish would remove it. Review compares the current
+source with what the deployed Nova revision held, so the builder can take the
+setting even if the HQ app has stayed at the same save.
+
 List first is admitted only where the app does not declare Web Apps
 (`lib/domain/platforms.ts`, `list-first`): CommCare HQ no longer offers it for
 a menu that searches there, and turns such a menu to search first when its case
@@ -1803,13 +1813,17 @@ Search screen behind; a menu whose author chose search first with no visible
 field keeps it
 (`lib/doc/caseSearchConfigPatchMutations.ts::workflowAfterInputChangeMutations`).
 
-Forms reading the search is HQ's inline shape, and it is unavailable on
-Android (`forms-read-search`): a worker there can open only a case the phone
-already holds. It is offered for a case-first module or a bare case list,
-because a registration form on the menu needs a fresh case id that breaks the
-shared datum, never beside list first (`FORMS_READ_SEARCH_WITH_LIST_FIRST`),
-and it refuses a Search-button display condition (there is no button to gate)
-and **Previous screen** as an after-submit destination
+For a Basic entry that selects cases from this menu, forms reading the
+search uses HQ's inline query. This runs in Web Apps. On Android, opening a
+case from outside the device restore fails even when the list shows the match.
+A form that opens without selecting a case can stay in the menu. An Advanced
+form uses its authored case selections and starts from the cases on the
+device, including a form that selects a parent before it opens a new case.
+Where HQ generates an inline claim for an Advanced form, it names the last
+case the worker selected. The saved flag can still supply the query to a
+Basic entry that uses the same menu. For a live inline Search route, a Search
+button condition has no button to control, and Previous screen is unavailable
+as an after-submit destination
 (`lib/commcare/validator/rules/case-search/formsReadSearch.ts`). The
 wire shape is HQ's inline search, byte for byte
 (`lib/commcare/suite/case-search/searchWireShape.ts`): `inline_search` with
