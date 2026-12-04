@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Activity, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -40,6 +40,20 @@ session.getState().setPreviewPlatform("android");
 function Menu() {
 	const [language, setLanguage] = useState<LanguageTag>("eng");
 	const [screen, setScreen] = useState("home");
+	const [showEarlierVisit, setShowEarlierVisit] = useState(true);
+	const [loadWithScreen, setLoadWithScreen] = useState(false);
+	const [http, setHttp] = useState(false);
+	const activeCarrier = http
+		? {
+				...carrier,
+				mediaByLanguage: {
+					...carrier.mediaByLanguage,
+					spa: {
+						iconAddressOverride: "http://menu-icons.example.test/visit.png",
+					},
+				},
+			}
+		: carrier;
 	const media = previewNavigationMedia(doc, language);
 	return (
 		<>
@@ -65,33 +79,50 @@ function Menu() {
 				<button type="button" onClick={() => setScreen("home")}>
 					Home
 				</button>
+				<button
+					type="button"
+					onClick={() => setShowEarlierVisit((shown) => !shown)}
+				>
+					Change selected case
+				</button>
+				<button
+					type="button"
+					onClick={() => setLoadWithScreen((eager) => !eager)}
+				>
+					Load icon with options
+				</button>
+				<button type="button" onClick={() => setHttp(true)}>
+					Use an HTTP icon
+				</button>
 			</nav>
-			<PreviewNetworkIconScope
-				enabled
-				screenKey={screen}
-				worker={null}
-				language={language}
-			>
-				{screen === "visit" ? (
-					<h1>Safe visit</h1>
-				) : (
+			<Activity mode={screen === "home" ? "visible" : "hidden"}>
+				<PreviewNetworkIconScope
+					enabled
+					screenKey="home"
+					worker={null}
+					language={language}
+				>
 					<section aria-label="Menu" style={{ height: 220, overflow: "auto" }}>
 						<button type="button" onClick={() => setScreen("visit")}>
 							Start visit
 						</button>
 						<div style={{ height: 700 }} aria-hidden="true" />
-						<button type="button">
-							<PreviewNavigationIcon
-								assetId={media.projected(carrier).icon}
-								address={media.iconAddressAt(carrier)}
-								className="inline-block size-7"
-								fallback={<span data-menu-fallback />}
-							/>
-							Check an earlier visit
-						</button>
+						{showEarlierVisit && (
+							<button type="button">
+								<PreviewNavigationIcon
+									assetId={media.projected(activeCarrier).icon}
+									address={media.iconAddressAt(activeCarrier)}
+									className="inline-block size-7"
+									fallback={<span data-menu-fallback />}
+									loadWithScreen={loadWithScreen}
+								/>
+								Check an earlier visit
+							</button>
+						)}
 					</section>
-				)}
-			</PreviewNetworkIconScope>
+				</PreviewNetworkIconScope>
+			</Activity>
+			{screen === "visit" && <h1>Safe visit</h1>}
 		</>
 	);
 }

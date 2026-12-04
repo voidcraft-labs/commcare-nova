@@ -484,7 +484,6 @@ export function validateCaseOperations(
 						: operation.action === "own" ||
 								isKeyedRootCreate(operation) ||
 								operation.condition !== undefined ||
-								isWorkerRecordUpdate(operation) ||
 								operationSavesOnlyChanged(operation) ||
 								operation.writes?.some((write) => write.via !== undefined)
 							? {

@@ -74,6 +74,8 @@ const outside = (reason: string): PlatformCell => ({
 export const PLATFORM_CELLS: Readonly<
 	Record<`${string}@${Platform}`, PlatformCell>
 > = {
+	"application-and-settings/translations-generated-navigation-icon-address@android":
+		browser("android-menu-icons"),
 	// A visit on each worker exercises the settings that change an entry or its saved answer.
 	"questions/select1-compact-compact-n@web-apps": browser(
 		"visit-display-web-apps",
