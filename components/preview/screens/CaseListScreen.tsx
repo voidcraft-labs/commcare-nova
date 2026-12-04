@@ -141,6 +141,7 @@ import {
 } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
@@ -207,6 +208,7 @@ import {
 	type ColumnDisplayContext,
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
+import { readAndroidCalloutInstanceScope } from "@/lib/preview/engine/androidCalloutInstanceAction";
 import {
 	ANDROID_COMPANION_VERSION,
 	androidCompanionListFrame,
@@ -433,6 +435,7 @@ interface PreviewChoiceStep {
 interface CaseListScreenProps {
 	readonly caseListMapConfirmed?: boolean | null;
 	entryStep?: {
+		readonly command: Extract<CalloutCommand, { kind: "form" }>;
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
 		readonly sessionData: Readonly<Record<string, string>>;
 		readonly confirms: boolean;
@@ -1580,10 +1583,26 @@ export function CaseListScreen({
 		lookupWaitsForCases && deviceCaseLoad.status === "error";
 	const lookupTablesFailed =
 		lookupWaitsForTables && lookupStatus.kind === "error";
+	const directForm = seededFormUuid ?? retainedFormUuid;
+	const command: CalloutCommand | undefined =
+		moduleUuid === undefined
+			? undefined
+			: step === "results" && !formsReadSearch
+				? { kind: "search", module: moduleUuid }
+				: (entryStep?.command ??
+					(directForm !== undefined
+						? { kind: "form", module: moduleUuid, form: directForm }
+						: {
+								kind: openedFromCaseListMenuItem ? "list" : "menu",
+								module: moduleUuid,
+							}));
+
 	const requestLookup = async () => {
 		if (
 			!lookup ||
 			!moduleUuid ||
+			!command ||
+			!appId ||
 			!lookupFrame ||
 			!lookupRun ||
 			!identity ||
@@ -1593,24 +1612,42 @@ export function CaseListScreen({
 			return;
 		await handoff.start(
 			moduleUuid,
-			async (signal) => ({
-				protocol: ANDROID_COMPANION_VERSION,
-				kind: "case-list",
-				action: lookup.action,
-				extras: await androidListLookupExtraValues({
-					lookup,
-					doc: menuSource.doc,
-					moduleUuid,
-					session: searchSession,
-					sessionData: stepSession.data,
-					caseDatabase: navigationDeviceCases.snapshot,
-					lookupData: searchEnvironment.lookup,
-					legacyPlainText,
-					evaluate: (xpath) =>
-						engine.evaluateSearchScreenXPath(moduleUuid, xpath, signal),
-				}),
-				responseKeys: lookup.responses,
-			}),
+			async (signal) => {
+				const suiteScope = lookupArgumentFormulas.some(
+					(formula) => !expressionLookupsCovered(formula, undefined),
+				)
+					? new Map(
+							await readAndroidCalloutInstanceScope({
+								app: appId,
+								persona: previewPersonaUuid,
+								device,
+								command,
+								list: moduleUuid,
+								profile: language.profileUuid,
+							}),
+						)
+					: undefined;
+				signal.throwIfAborted();
+				return {
+					protocol: ANDROID_COMPANION_VERSION,
+					kind: "case-list",
+					action: lookup.action,
+					extras: await androidListLookupExtraValues({
+						lookup,
+						doc: menuSource.doc,
+						moduleUuid,
+						session: searchSession,
+						sessionData: stepSession.data,
+						caseDatabase: navigationDeviceCases.snapshot,
+						lookupData: searchEnvironment.lookup,
+						suiteScope,
+						legacyPlainText,
+						evaluate: (xpath) =>
+							engine.evaluateSearchScreenXPath(moduleUuid, xpath, signal),
+					}),
+					responseKeys: lookup.responses,
+				};
+			},
 			async (result, signal, receipt) => {
 				if (result.kind === "unavailable") {
 					if (result.reason === "cancelled") return;
@@ -2058,6 +2095,8 @@ export function CaseListScreen({
 		...(lookupMatchesHere && {
 			androidLookupReceipt: lookupMatchesHere.receipt,
 			androidLookupDisplay: activeLookup ? "matches" : "all",
+			androidLookupCommand: command,
+			androidLookupProfile: language.profileUuid,
 			previewRun: previewSessionId,
 		}),
 		/* No results query runs where the list does not exist yet: on the

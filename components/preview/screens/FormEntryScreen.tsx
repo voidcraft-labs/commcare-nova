@@ -588,6 +588,11 @@ function ConfiguredFormEntry({
 					current
 					entryStep={{
 						...next,
+						command: {
+							kind: "form",
+							module: screen.moduleUuid,
+							form: screen.formUuid,
+						},
 						sessionData: projection.sessionData,
 						onChoose: (row, automatic) => {
 							void choose(row, automatic);
