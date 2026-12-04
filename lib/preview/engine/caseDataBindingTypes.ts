@@ -500,6 +500,8 @@ export interface SubmissionOperationAnswers {
 		readonly iterations: ReadonlyArray<ReadonlyArray<SubmissionAnswerEntry>>;
 		/** For each nested row, the zero-based live row of its enclosing repeat. */
 		readonly parentIterations?: readonly number[];
+		/** Physical row within its parent when irrelevant earlier rows were omitted. */
+		readonly instancePositions?: readonly number[];
 	}>;
 }
 
