@@ -114,6 +114,70 @@ def test_vellum_and_native_workers_keep_one_conditional_worker_record_update(hq,
                 _observe(state, core_runner, admission["app"], form, decision, worker_present)
 
 
+def _new_worker_survey(state, driver, base):
+    from proof.matrix.bases import _pages
+
+    author = Authoring(state, {}, base.id, driver, state.operation)
+    app_id = _pages.new_app(author)
+    _pages.new_survey_module(author, app_id, name="Worker visits")
+    return author, app_id
+
+
+@pytest.mark.parametrize("guarded", [False, True], ids=["at-form-root", "inside-visible-group"])
+def test_positioned_worker_record_round_trips(hq, core_runner, editor_driver, tmp_path, guarded):
+    from dataclasses import replace
+
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+
+    config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
+    base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
+    journey = f"positioned-worker-{guarded}"
+    with hq_check(config) as (state, record):
+        author, app_id = _new_worker_survey(state, editor_driver, base)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _form_source(form.xmlns)
+        if guarded:
+            source = source.replace('<nova_operations><nova_condition_worker>', '<review>')
+            source = source.replace('</nova_condition_worker></nova_operations>', '</review>')
+            source = source.replace(WRAPPER, "/data/review")
+            source = source.replace(
+                '<group ref="/data/nova_operations"><group ref="/data/review"/></group>',
+                '<group ref="/data/review"><label>Visit review</label></group>',
+            )
+        else:
+            source = source.replace('<nova_operations><nova_condition_worker>', '')
+            source = source.replace('</nova_condition_worker></nova_operations>', '')
+            source = source.replace(f'<bind nodeset="{WRAPPER}" relevant="{CONDITION}"/>', '')
+            source = source.replace(PATH, "/data/worker/case")
+            source = source.replace(f'<group ref="/data/nova_operations"><group ref="{WRAPPER}"/></group>', '')
+        _patched(state, app_id, form.unique_id, source, "position a worker record update")
+
+        def observe(stage):
+            saved = ops.builder_save(author, app_id, 0, 0)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            tree = etree.fromstring(saved.stored_source.encode())
+            [bound] = tree.xpath("//*[local-name()='bind'][@calculate=$target]", target=TARGET)
+            location = "/data/review/worker/case" if guarded else "/data/worker/case"
+            assert bound.get("nodeset") == f"{location}/@case_id", saved.stored_source
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                _observe(state, core_runner, admission["app"], form, "save", True)
+                if guarded:
+                    _observe(state, core_runner, admission["app"], form, "keep", True)
+                    _observe(state, core_runner, admission["app"], form, "keep", False)
+
+        observe("source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/decision", journey,
+            capture_source=lambda source: write_evidence(f"{journey}-reader-source", source),
+        )
+        observe("published-and-reopened")
+        later_review()
+
+
 REPEATED_WORKER_PATH = "/data/members/nova_operations/worker/case"
 MEMBER_NAME = "current()/../../../../../member_name"
 
@@ -267,14 +331,19 @@ def test_nested_repeat_worker_updates_run_in_submitted_order(
     hq, core_runner, editor_driver, tmp_path, managed,
 ):
     import json
+    from dataclasses import replace
 
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, FormActionCondition, UpdateCaseAction
     from proof.editors import pages
     from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.editors.test_remaining_save_to_case import _survey_run
 
-    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, record):
-        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+    config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
+    base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
+    journey = f"nested-worker-blocks-{managed}"
+    with hq_check(config) as (state, record):
+        author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).modules[0].forms[0]
         source = _repeated_worker_form_source(form.xmlns, counted=True, last_answer="present", guarded=False)
         source = source.replace("/data/members", "/data/households/members")
@@ -303,7 +372,6 @@ def test_nested_repeat_worker_updates_run_in_submitted_order(
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
         if managed:
-            author = Authoring(state, {}, CASE_MANAGEMENT.id, editor_driver, state.operation)
             action = UpdateCaseAction(
                 condition=FormActionCondition(type="always"),
                 update={"visits": ConditionalCaseUpdate(question_path="/data/final_note")},
@@ -314,37 +382,48 @@ def test_nested_repeat_worker_updates_run_in_submitted_order(
             ops.set_json(author, app_id, "/modules/0/forms/0/actions/usercase_update", action.to_json())
             saved_properties = pages.fresh_section_save(editor_driver, state, pages.USER_PROPERTIES, app_id, form.unique_id)
             assert saved_properties.save.status == 200 and not saved_properties.refused, saved_properties
-        form = operations.held_app(state, app_id).get_form(form.unique_id)
-        built = compare.build(state, app_id, record)
-        assert not built.errors, json.dumps(built.errors)
-        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-        restore.append(etree.fromstring(_initial().encode()))
-        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
-            assert admission["admitted"], admission["problems"]
-            for count, final_note in ((0, "Final"), (2, "Final"), (2, "")):
-                answers = {"/data/count": str(count)}
-                if managed:
-                    answers["/data/final_note"] = final_note
-                run = _survey_run(core_runner, admission["app"], form, answers, restore=etree.tostring(restore))
-                assert run["end"] == "submitted", form_step(run).get("processing", run)
-                submission, _ = unmarked_submission(run)
-                blocks = list(etree.fromstring(submission).iter(f"{{{CASE}}}case"))
-                expected = [f"{outer}-{inner}" for outer in range(2) for inner in range(count)]
-                if managed:
-                    expected.append(final_note)
-                assert [block.get("case_id") for block in blocks] == [WORKER_CASE] * len(expected)
-                assert [block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") for block in blocks] == expected
-                device = etree.fromstring(form_step(run)["caseDb"].encode())
-                assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == (expected[-1] if expected else "before")
-                seeded = operations.process_case_blocks(state, _submission(_initial()))
-                assert seeded.refusal is None
-                applied = operations.process_case_blocks(state, submission, cases=[seeded.touched[WORKER_CASE].case])
-                assert applied.refusal is None
-                if expected:
-                    assert applied.touched[WORKER_CASE].case.case_json["visits"] == expected[-1]
-                else:
-                    assert not applied.touched
-                write_evidence(f"nested-worker-blocks-{managed}-{count}-{bool(final_note)}", {"values": expected})
+        form_id = form.unique_id
+
+        def observe(stage):
+            form = operations.held_app(state, app_id).get_form(form_id)
+            built = compare.build(state, app_id, record)
+            assert not built.errors, json.dumps(built.errors)
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            restore.append(etree.fromstring(_initial().encode()))
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for count, final_note in ((0, "Final"), (2, "Final"), (2, "")):
+                    answers = {"/data/count": str(count)}
+                    if managed:
+                        answers["/data/final_note"] = final_note
+                    run = _survey_run(core_runner, admission["app"], form, answers, restore=etree.tostring(restore))
+                    assert run["end"] == "submitted", form_step(run).get("processing", run)
+                    submission, _ = unmarked_submission(run)
+                    blocks = list(etree.fromstring(submission).iter(f"{{{CASE}}}case"))
+                    expected = [f"{outer}-{inner}" for outer in range(2) for inner in range(count)]
+                    if managed:
+                        expected.append(final_note)
+                    assert [block.get("case_id") for block in blocks] == [WORKER_CASE] * len(expected)
+                    assert [block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") for block in blocks] == expected
+                    device = etree.fromstring(form_step(run)["caseDb"].encode())
+                    assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == (expected[-1] if expected else "before")
+                    seeded = operations.process_case_blocks(state, _submission(_initial()))
+                    assert seeded.refusal is None
+                    applied = operations.process_case_blocks(state, submission, cases=[seeded.touched[WORKER_CASE].case])
+                    assert applied.refusal is None
+                    if expected:
+                        assert applied.touched[WORKER_CASE].case.case_json["visits"] == expected[-1]
+                    else:
+                        assert not applied.touched
+                    write_evidence(f"{journey}-{stage}-{count}-{bool(final_note)}", {"values": expected})
+
+        observe("source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/count", journey,
+            capture_source=lambda source: write_evidence(f"{journey}-reader-source", source),
+        )
+        observe("published-and-reopened")
+        later_review()
 
 
 @pytest.mark.parametrize("authored", ["fixed", "computed", "two-with-conditional"])

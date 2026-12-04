@@ -6363,3 +6363,165 @@ it.each([
 		}
 	},
 );
+
+it.each([
+	{ count: 0, managed: false, final: "", expected: "Before" },
+	{ count: 2, managed: false, final: "", expected: "1-1" },
+	{ count: 0, managed: true, final: "Final", expected: "Final" },
+	{ count: 2, managed: true, final: "", expected: "" },
+])(
+	"matches HQ’s nested worker writes in signed Preview ($count rows, Basic $managed)",
+	async ({ count, managed, final, expected }) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic nested worker visit");
+		const fixture = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/nested-worker-${managed ? "basic" : "authored"}-source.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(fixture);
+		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+		const app = "signed-nested-worker-write-order";
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		const field = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === "count",
+		);
+		if (!field) throw Error("The visit’s count question is missing.");
+		const label = {
+			parts: [
+				{ kind: "text" as const, text: "How many members were visited?" },
+			],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: field,
+					targetKind: "int",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			 VALUES ($1,$2,'signed-worker','commcare-user','Test worker','open',$3,
+			 jsonb_build_object('hq_user_id',$3::text,'visits','Before','kept','Keep this')),
+			 ($1,$2,'other-worker','commcare-user','Other worker','open','other',
+			 '{"hq_user_id":"other","visits":"Other worker stays"}')`,
+			[app, project, member.id],
+		);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw Error(JSON.stringify(context));
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		expect(doc.fields[field]).toMatchObject({ label });
+		const request = {
+			app,
+			module,
+			form,
+			run: testUuid("nested-worker-proof-run"),
+			entry: testUuid("nested-worker-proof-entry"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw Error(JSON.stringify(opening));
+		const restored = restoreOpeningCases(
+			opening.projection.cases,
+			doc.caseTypes,
+		);
+		expect(restored.rows.map(({ case_id }) => case_id)).toEqual([
+			"signed-worker",
+		]);
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, restored, undefined, {
+				appId: app,
+				boundCases: [],
+				openedEntryKey: request.entry,
+				menuSelections: {},
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			expect(await engine.setValueAtAsync("/data/count", String(count))).toBe(
+				true,
+			);
+			if (managed)
+				expect(await engine.setValueAtAsync("/data/final_note", final)).toBe(
+					true,
+				);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [] },
+				request.entry,
+			);
+			if (!ready) throw Error("Preview did not prepare the nested updates.");
+			const saved = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opening.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(saved.kind, JSON.stringify(saved)).toBe("survey");
+			const { rows } = await pool.query(
+				`SELECT case_id, case_type, properties FROM cases
+				 WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+				[app, project],
+			);
+			expect(rows).toEqual([
+				{
+					case_id: "other-worker",
+					case_type: "commcare-user",
+					properties: { hq_user_id: "other", visits: "Other worker stays" },
+				},
+				{
+					case_id: "signed-worker",
+					case_type: "commcare-user",
+					properties: {
+						hq_user_id: member.id,
+						visits: expected,
+						kept: "Keep this",
+					},
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
