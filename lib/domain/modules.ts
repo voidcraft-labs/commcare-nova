@@ -3655,6 +3655,13 @@ export const calculatedSortSchema = z
 			.optional(),
 	})
 	.superRefine((rule, ctx) => {
+		if (rule.label !== undefined && rule.inactiveLabel !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["inactiveLabel"],
+				message: "A named calculation has only one saved name.",
+			});
+		}
 		if (
 			rule.label !== undefined &&
 			(rule.label.trim() === "" ||

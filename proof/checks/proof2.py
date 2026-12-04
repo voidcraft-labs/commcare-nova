@@ -336,7 +336,17 @@ def document_sites(document, records):
     for name in sorted(document.exports):
         observed = observations.republish_view(records, name)
         found.append(search_group_wording.source_sites(document, records, name))
-        found.append(calculated_sort_wording.source_sites(document, records, name))
+        calculated = calculated_sort_wording.source_sites(document, records, name)
+        found.append(calculated)
+        if observed.a is not None and observed.a.build is not None and observed.b_aligned is not None:
+            initial, aligned = observed.a.build, observed.b_aligned
+            found.append(calculated_sort_wording.build_sites(initial.files, aligned.files, calculated))
+            found.extend(
+                calculated_sort_wording.build_sites(
+                    files, aligned.profile_files.get(profile), calculated, profile=profile,
+                )
+                for profile, files in initial.profile_files.items()
+            )
         if observed.a is not None and observed.a.build is not None:
             found.append(build_sites(observed.a.build.files, observed.a.doc))
             if changes.has_search_order_suffix(document):

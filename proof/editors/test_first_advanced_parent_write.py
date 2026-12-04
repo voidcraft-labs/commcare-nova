@@ -360,6 +360,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     "custom-property", "retype-to-editor-label", "automatic-different-type",
     "automatic-custom-property", "automatic-retype-to-editor-label", "manual-retype-to-third-type",
     "automatic-native-update-and-link", "automatic-retype-and-native-link", "automatic-native-update-close-and-link",
+    "automatic-native-link-shadowed-by-parent",
 ])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
     hq, core_runner, editor_driver, tmp_path, scenario,
@@ -379,7 +380,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
     close = scenario == "automatic-different-type"
     retype = "retype" in scenario
     native_close = scenario == "automatic-native-update-close-and-link"
-    native_update = scenario == "automatic-native-update-and-link" or native_close
+    shadowed = scenario == "automatic-native-link-shadowed-by-parent"
+    native_update = scenario == "automatic-native-update-and-link" or native_close or shadowed
+    menu = 2 if shadowed else 1
+    note = "review_note" if shadowed else "notes"
     native = native_update or scenario == "automatic-retype-and-native-link"
     tag = "load_external_household" if automatic else "load_household0"
     datum = f"case_id_{tag}"
@@ -403,13 +407,21 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             ops.builder_save(authoring, app_id, *position)
         if native:
             def hidden_area(text):
-                return text.replace("<notes />", "<native_area /><notes />", 1).replace(
+                return text.replace(f"<{note} />", f"<native_area /><{note} />", 1).replace(
                     "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" /><itext>', 1,
                 )
-            _edit(authoring, app_id, "constant-area", hidden_area, menu=1)
+            _edit(authoring, app_id, "constant-area", hidden_area, menu=menu)
         if automatic:
             def add_automatic_case(app):
-                form = app.get_module(1).get_form(0)
+                route = app.get_module(menu)
+                if shadowed:
+                    parent = app.get_module(1)
+                    route.root_module_id = parent.unique_id
+                    parent.get_form(0).actions.load_update_cases.append(LoadUpdateAction(
+                        case_tag=tag, case_type="household",
+                        auto_select=AutoSelectCase(mode="raw", value_key=repr(HOUSEHOLD)),
+                    ))
+                form = route.get_form(0)
                 form.actions.load_update_cases.append(LoadUpdateAction(
                     case_tag=tag, case_type="household",
                     auto_select=AutoSelectCase(mode="raw", value_key=repr(OTHER)),
@@ -426,14 +438,14 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                     ))
 
             _pages.change_app_model(authoring, app_id, "use a saved case ID", add_automatic_case)
-            form_id = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
+            form_id = operations.held_app(unit, app_id).get_module(menu).get_form(0).unique_id
             saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
         if not native_update:
             _edit(authoring, app_id, "record-area-on-selected-household", lambda text: _with_blocks(
                 text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
             ), menu=1)
-        original = operations.held_app(unit, app_id).get_module(1).get_form(0)
+        original = operations.held_app(unit, app_id).get_module(menu).get_form(0)
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         for record in _seed():
             restore.append(etree.fromstring(record.encode()))
@@ -444,10 +456,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                     write_evidence(name, source)
 
                 later_review = republish_linked_form(
-                    authoring, BASE, app_id, 1, 0, "/data/notes", f"advanced-selection-{scenario}",
+                    authoring, BASE, app_id, menu, 0, f"/data/{note}", f"advanced-selection-{scenario}",
                     capture_source=capture,
                 )
-            reopened = ops.builder_save(authoring, app_id, 1, 0)
+            reopened = ops.builder_save(authoring, app_id, menu, 0)
             parsed = etree.fromstring(reopened.stored_source.encode())
             if not native_update:
                 editor_type = parsed.xpath(
@@ -468,6 +480,8 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                        if entry.findtext("form") == original.xmlns]
             datums = [datum.get("id") for datum in entry.findall("session/datum")]
             assert datum in datums, datums
+            if shadowed:
+                assert f"{datum}_None" in datums, datums
             summary = [{"end": run["end"], "processing": form_step(run).get("processing"),
                         "caseIds": [case.get("case_id") for case in etree.fromstring(
                             form_step(run)["submission"].encode(),
@@ -498,7 +512,12 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 [observation] = [entry.case for case_id, entry in applied.touched.items()
                                  if case_id != MEMBER and entry.case.type == "member"]
                 [link] = observation.indices
-                assert (link.identifier, link.referenced_id, link.referenced_type) == ("observed", OTHER, "household")
+                link_target = HOUSEHOLD if shadowed else OTHER
+                assert (link.identifier, link.referenced_id, link.referenced_type) == (
+                    "observed", link_target, "household",
+                )
+                if shadowed:
+                    assert HOUSEHOLD not in applied.touched
                 assert observation.name == "Cedar district"
             elif close:
                 assert selected.type == "district"
