@@ -118,13 +118,18 @@ export const setCaseSearchAdvancedTool = {
 						: undefined
 					: (input.requestOrder ?? undefined);
 			const workflow = storedSearchWorkflow(input.searchWorkflow);
-			const formsReadSearch = input.formsReadSearch === true;
+			const previous = pickAdvancedCluster(existing);
+			const savedInline =
+				input.formsReadSearch === "keep"
+					? previous.formsReadSearch === true ||
+						previous.inactiveFormsReadSearch === true
+					: input.formsReadSearch === true;
+			const formsReadSearch = savedInline && !searchOpensOnList(workflow);
 			const searchOnClear =
 				input.searchOnClear === undefined
 					? isOrdinaryCaseSearchConfig(existing) &&
 						existing.searchOnClear === true
 					: input.searchOnClear === true;
-			const previous = pickAdvancedCluster(existing);
 			const relatedRecords =
 				input.relatedRecords === undefined
 					? previous.relatedRecords
@@ -181,6 +186,8 @@ export const setCaseSearchAdvancedTool = {
 							...(excludedOwnerIds !== undefined && { excludedOwnerIds }),
 							...(workflow !== undefined && { workflow }),
 							...(formsReadSearch && { formsReadSearch: true as const }),
+							...(savedInline &&
+								!formsReadSearch && { inactiveFormsReadSearch: true as const }),
 							...(searchOnClear && { searchOnClear: true as const }),
 							...(relatedRecords && { relatedRecords }),
 							...(relatedRecordIdProperty && { relatedRecordIdProperty }),
@@ -231,7 +238,10 @@ export const setCaseSearchAdvancedTool = {
 			// Every slot the call stated with a value; `searchWorkflow` is
 			// always stated.
 			const advancedSlotsSet = ADVANCED_SLOT_NAMES.filter(
-				(slot) => input[slot] !== null && input[slot] !== undefined,
+				(slot) =>
+					input[slot] !== null &&
+					input[slot] !== undefined &&
+					input[slot] !== "keep",
 			);
 
 			return {

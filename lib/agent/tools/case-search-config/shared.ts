@@ -331,9 +331,11 @@ export const setCaseSearchAdvancedBodySchema = z.strictObject({
 		.describe(
 			"Set true to search again when a worker clears Search on a desktop Web Apps screen. Smaller screens and Android keep manual search. Null turns it off. Omit to keep the current setting.",
 		),
-	formsReadSearch: formsReadSearchInputSchema.describe(
-		FORMS_READ_SEARCH_DESCRIPTION,
-	),
+	formsReadSearch: z
+		.union([formsReadSearchInputSchema, z.literal("keep")])
+		.describe(
+			`${FORMS_READ_SEARCH_DESCRIPTION} Use keep to retain the saved choice. A menu opening on the case list keeps it for a later switch to Search first or Results first.`,
+		),
 });
 
 // ── Input schemas — display cluster ─────────────────────────────────

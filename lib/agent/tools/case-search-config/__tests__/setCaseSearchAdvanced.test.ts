@@ -410,6 +410,40 @@ describe("setCaseSearchAdvanced", () => {
 		});
 	});
 
+	it("keeps the saved list-first inline choice across advanced edits unless cleared", async () => {
+		const doc = makeCaseSearchDoc();
+		doc.appSettings.runsOnlyOn = "android";
+		doc.modules[MOD_A].caseSearchConfig = {
+			workflow: "listFirst",
+			inactiveFormsReadSearch: true,
+		};
+		const h = makeCaseSearchFixture(doc);
+		const settings = {
+			moduleUuid: MOD_A,
+			excludedOwnerIds: null,
+			searchWorkflow: "listFirstWithDefaultResults",
+		} as const;
+		const kept = await h.runTool(setCaseSearchAdvancedTool, {
+			...settings,
+			formsReadSearch: "keep",
+		});
+		expect(kept.result).toMatchObject({ ok: true });
+		expect(
+			ordinary(h.currentDoc().modules[MOD_A].caseSearchConfig),
+		).toMatchObject({
+			workflow: settings.searchWorkflow,
+			inactiveFormsReadSearch: true,
+		});
+		const cleared = await h.runTool(setCaseSearchAdvancedTool, {
+			...settings,
+			formsReadSearch: null,
+		});
+		expect(cleared.result).toMatchObject({ ok: true });
+		expect(ordinary(h.currentDoc().modules[MOD_A].caseSearchConfig)).toEqual({
+			workflow: settings.searchWorkflow,
+		});
+	});
+
 	it("refuses a menu that opens on its case list while its forms read the search", async () => {
 		const base = makeCaseSearchDoc();
 		const h = makeCaseSearchFixture({
