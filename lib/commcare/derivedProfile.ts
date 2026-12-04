@@ -40,6 +40,12 @@ export function hasEffectiveSearch(doc: BlueprintDoc): boolean {
 	});
 }
 
+export function usesIndexedSearchResults(doc: BlueprintDoc): boolean {
+	return (
+		doc.appSettings.searchResultMode !== "unindexed" && hasEffectiveSearch(doc)
+	);
+}
+
 /**
  * Project the profile optimization justified by the current document.
  *
@@ -51,7 +57,7 @@ export function hasEffectiveSearch(doc: BlueprintDoc): boolean {
 export function derivedProfileProperties(
 	doc: BlueprintDoc,
 ): Readonly<Record<string, string>> {
-	return hasEffectiveSearch(doc)
+	return usesIndexedSearchResults(doc)
 		? ({
 				"cc-index-case-search-results": "yes",
 			} satisfies NovaDerivedProfileProperties)

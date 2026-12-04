@@ -22,7 +22,7 @@
  */
 
 import type { HqApplication } from "@/lib/commcare";
-import { hasEffectiveSearch } from "@/lib/commcare/derivedProfile";
+import { usesIndexedSearchResults } from "@/lib/commcare/derivedProfile";
 import {
 	expandAppShell,
 	expandDocSteps,
@@ -106,7 +106,7 @@ export interface HqImportApplicationInput {
 function derivedProfileTargetState(
 	input: HqImportApplicationInput,
 ): DerivedProfileTargetState {
-	if (!hasEffectiveSearch(input.prepared.doc)) return "not-needed";
+	if (!usesIndexedSearchResults(input.prepared.doc)) return "not-needed";
 	const advisory = input.compatibility.advisories.find(
 		(item) => item.id === "large-search-performance",
 	);
