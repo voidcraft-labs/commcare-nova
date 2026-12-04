@@ -304,6 +304,68 @@ it("uses the first physical named slot for a sort that shares a displayed value"
 	).toEqual([{ column: first.id, reversed: true }]);
 });
 
+it("chooses positional precedence from the order authored after import", () => {
+	const columns = NAMED_TILE_SLOTS.map((slot): Column => {
+		if (slot === "topLeftText" || slot === "topRightText") {
+			const first = slot === "topLeftText";
+			return calculatedColumn(
+				first ? NAME : SCORE,
+				slot,
+				term(prop("patient", "external_id")),
+				{
+					sort: columnSort(first ? "asc" : "desc", first ? 0 : 1),
+				},
+			);
+		}
+		return plainColumn(testUuid(slot), "case_name", slot);
+	});
+	const list = config(columns);
+	list.tile = {
+		namedSlots: Object.fromEntries(
+			NAMED_TILE_SLOTS.map((slot, i) => [slot, columns[i].uuid]),
+		) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+	};
+	list.savedNamedTileSortRows = [...Array<typeof NAME>(9).fill(NAME), SCORE];
+	const doc = buildDoc({
+		appName: "Clinic",
+		modules: [
+			{
+				uuid: MODULE,
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: list,
+				forms: [],
+			},
+		],
+	});
+	const sorted = (config: CaseListConfig) =>
+		previewWorkerCaseListOrderPlan(doc.modules[MODULE], doc, config);
+	const original = sorted(list);
+	expect(original.savedRows).toEqual([...Array<number>(9).fill(9), 10]);
+	expect(
+		original.fields.find(({ column }) => column.uuid === NAME)?.rule,
+	).toMatchObject({
+		order: 10,
+		direction: "desc",
+		element: { position: 3 },
+	});
+	const reversed = produce(list, (draft) => {
+		for (const column of draft.columns) {
+			if (column.sort)
+				column.sort.priority = column.sort.priority === 0 ? 1 : 0;
+		}
+	});
+	const edited = sorted(reversed);
+	expect(edited.savedRows).toBeUndefined();
+	expect(
+		edited.fields.find(({ column }) => column.uuid === NAME)?.rule,
+	).toMatchObject({
+		order: 2,
+		direction: "asc",
+		element: { position: 1 },
+	});
+});
+
 describe("how the list orders by one field alone", () => {
 	const list = starterLike();
 

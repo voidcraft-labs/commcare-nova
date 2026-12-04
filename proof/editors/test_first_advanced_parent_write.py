@@ -15,7 +15,7 @@ from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
 from proof.matrix import ops, registry
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases.hq_advanced import BASE
+from proof.matrix.bases.hq_advanced import BASE, HOUSEHOLD_LOAD, MEMBER_LOAD
 from proof.matrix.bases.hq_case_management import BASE as BASIC
 from proof.observe.build import arrange
 from proof.observe.sessions import admitted, unmarked_submission
@@ -86,7 +86,10 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
         assert OTHER not in applied.touched
 
 
-def republish_linked_form(authoring, base, app_id, menu, form, question, journey, *, capture_source=None):
+def republish_linked_form(
+    authoring, base, app_id, menu, form, question, journey,
+    *, capture_source=None, extra_mutations=None,
+):
     from corehq import privileges
     from proof.editors import vellum
     from proof.hq import redis as hq_redis
@@ -130,7 +133,7 @@ def republish_linked_form(authoring, base, app_id, menu, form, question, journey
         "appId": app_id, "domain": unit.domain, "mutations": [{
             "kind": "updateField", "uuid": field_id, "targetKind": source["fields"][field_id]["kind"],
             "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
-        }],
+        }, *(extra_mutations(source) if extra_mutations else ())],
     })
     application = edited["application"]
     with authoring.step("linked-write-first-publish"):
@@ -359,8 +362,9 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
 @pytest.mark.parametrize("scenario", [
     "custom-property", "retype-to-editor-label", "automatic-different-type",
     "automatic-custom-property", "automatic-retype-to-editor-label", "manual-retype-to-third-type",
-    "automatic-native-update-and-link", "automatic-retype-and-native-link", "automatic-native-update-close-and-link",
-    "automatic-native-link-shadowed-by-parent",
+    "automatic-native-update-and-link", "automatic-retype-and-native-link", "manual-retype-and-native-link",
+    "automatic-native-update-close-and-link",
+    "automatic-native-link-shadowed-by-parent", "automatic-native-link-shadowed-by-parent-worker",
 ])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
     hq, core_runner, editor_driver, tmp_path, scenario,
@@ -373,6 +377,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
 
     from proof.editors import pages
     from proof.editors.conftest import write_evidence
+    from proof.editors.test_save_to_case_worker_condition import WORKER_CASE
     from proof.matrix.bases import _pages
     from proof.matrix.variants.questions import _block, _edit, _with_blocks
 
@@ -380,16 +385,21 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
     close = scenario == "automatic-different-type"
     retype = "retype" in scenario
     native_close = scenario == "automatic-native-update-close-and-link"
-    shadowed = scenario == "automatic-native-link-shadowed-by-parent"
+    shadowed = scenario.startswith("automatic-native-link-shadowed-by-parent")
+    links_worker = scenario.endswith("-worker")
+    inherited_case = WORKER_CASE if links_worker else HOUSEHOLD
     native_update = scenario == "automatic-native-update-and-link" or native_close or shadowed
     menu = 2 if shadowed else 1
     note = "review_note" if shadowed else "notes"
-    native = native_update or scenario == "automatic-retype-and-native-link"
-    tag = "load_external_household" if automatic else "load_household0"
+    native = native_update or scenario.endswith("-retype-and-native-link")
+    manual_native_link = scenario == "manual-retype-and-native-link"
+    tag = "load_external_household" if automatic else MEMBER_LOAD if manual_native_link else HOUSEHOLD_LOAD
+    selected_id = OTHER if automatic else MEMBER if manual_native_link else HOUSEHOLD
+    linked_type = "member" if manual_native_link else "household"
     datum = f"case_id_{tag}"
     case_id = f"instance('commcaresession')/session/data/{datum}"
     case_type = "household" if automatic else "member"
-    destination = "district" if scenario == "manual-retype-to-third-type" else case_type
+    destination = "district" if scenario in {"manual-retype-to-third-type", "manual-retype-and-native-link"} else case_type
     if close:
         block = _block("record_area", case_type, "<close/>", case_id)
     else:
@@ -399,7 +409,10 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             "record_area", case_type, f"<update><{key}/></update>", case_id,
             [(f"update/{key}", f'calculate="{value!r}"')],
         )
-    configuration = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    configuration = replace(
+        BASE.configuration,
+        privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"} | ({"USERCASE"} if links_worker else set()),
+    )
     with hq_check(configuration) as (unit, _):
         authoring = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
         app_id = BASE.build(authoring)
@@ -411,24 +424,25 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                     "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" /><itext>', 1,
                 )
             _edit(authoring, app_id, "constant-area", hidden_area, menu=menu)
-        if automatic:
-            def add_automatic_case(app):
+        if automatic or native:
+            def configure_advanced_case_management(app):
                 route = app.get_module(menu)
                 if shadowed:
                     parent = app.get_module(1)
                     route.root_module_id = parent.unique_id
                     parent.get_form(0).actions.load_update_cases.append(LoadUpdateAction(
                         case_tag=tag, case_type="household",
-                        auto_select=AutoSelectCase(mode="raw", value_key=repr(HOUSEHOLD)),
+                        auto_select=AutoSelectCase(mode="raw", value_key=repr(inherited_case)),
                     ))
                 form = route.get_form(0)
-                form.actions.load_update_cases.append(LoadUpdateAction(
-                    case_tag=tag, case_type="household",
-                    auto_select=AutoSelectCase(mode="raw", value_key=repr(OTHER)),
-                    case_properties={"native_area": ConditionalCaseUpdate(question_path="/data/native_area")}
-                    if native_update else {},
-                    close_condition=FormActionCondition(type="always" if native_close else "never"),
-                ))
+                if automatic:
+                    form.actions.load_update_cases.append(LoadUpdateAction(
+                        case_tag=tag, case_type="household",
+                        auto_select=AutoSelectCase(mode="raw", value_key=repr(OTHER)),
+                        case_properties={"native_area": ConditionalCaseUpdate(question_path="/data/native_area")}
+                        if native_update else {},
+                        close_condition=FormActionCondition(type="always" if native_close else "never"),
+                    ))
                 if native:
                     form.actions.open_cases.append(AdvancedOpenCaseAction(
                         case_tag="open_observation", case_type="member",
@@ -437,7 +451,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                         case_indices=[CaseIndex(tag=tag, reference_id="observed", relationship="child")],
                     ))
 
-            _pages.change_app_model(authoring, app_id, "use a saved case ID", add_automatic_case)
+            _pages.change_app_model(authoring, app_id, "configure Advanced case changes", configure_advanced_case_management)
             form_id = operations.held_app(unit, app_id).get_module(menu).get_form(0).unique_id
             saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
@@ -447,7 +461,8 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             ), menu=1)
         original = operations.held_app(unit, app_id).get_module(menu).get_form(0)
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-        for record in _seed():
+        seeded_cases = [*_seed(), *([worker_record()] if links_worker else [])]
+        for record in seeded_cases:
             restore.append(etree.fromstring(record.encode()))
         for phase in ("source", "published"):
             if phase == "published":
@@ -490,34 +505,37 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             write_evidence(f"advanced-selection-{scenario}-walk-{phase}", {"datums": datums, "walk": matched})
             assert matched and all(run["end"] == "submitted" for run in matched), summary
             body, _ = unmarked_submission(matched[0])
-            seeded = operations.process_case_blocks(unit, _submission(*_seed()))
+            seeded = operations.process_case_blocks(unit, _submission(*seeded_cases))
             assert seeded.refusal is None
             applied = operations.process_case_blocks(
                 unit, body, cases=[entry.case for entry in seeded.touched.values()],
             )
             assert applied.refusal is None
-            selected = applied.touched[OTHER if automatic else HOUSEHOLD].case
+            selected = applied.touched[selected_id].case
             if native:
-                assert selected.type == ("district" if native_update else "household")
+                assert selected.type == ("district" if native_update else destination)
                 if native_update:
                     assert selected.case_json["native_area"] == "Cedar district"
                     assert selected.closed is native_close
                 else:
                     # The author placed the retype before the native index.
                     submitted = etree.fromstring(body if isinstance(body, bytes) else body.encode())
-                    changed = submitted.xpath(".//*[local-name()='case'][@case_id=$id][*[local-name()='update']/*[local-name()='case_type']]", id=OTHER)
+                    changed = submitted.xpath(
+                        ".//*[local-name()='case'][@case_id=$id][*[local-name()='update']/*[local-name()='case_type']]",
+                        id=selected_id,
+                    )
                     linked = submitted.xpath(".//*[local-name()='case'][*[local-name()='index']/*[local-name()='observed']]")
                     assert len(changed) == len(linked) == 1
                     assert list(submitted.iter()).index(changed[0]) < list(submitted.iter()).index(linked[0])
                 [observation] = [entry.case for case_id, entry in applied.touched.items()
                                  if case_id != MEMBER and entry.case.type == "member"]
                 [link] = observation.indices
-                link_target = HOUSEHOLD if shadowed else OTHER
+                link_target = inherited_case if shadowed else selected_id
                 assert (link.identifier, link.referenced_id, link.referenced_type) == (
-                    "observed", link_target, "household",
+                    "observed", link_target, linked_type,
                 )
                 if shadowed:
-                    assert HOUSEHOLD not in applied.touched
+                    assert inherited_case not in applied.touched
                 assert observation.name == "Cedar district"
             elif close:
                 assert selected.type == "district"
