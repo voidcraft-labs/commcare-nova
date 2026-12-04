@@ -9,7 +9,10 @@ import "server-only";
 
 import { sql } from "kysely";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
-import { readHqSourceFlag } from "@/lib/commcare/client";
+import {
+	createHqSourceFlagReader,
+	readHqSourceFlag,
+} from "@/lib/commcare/client";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { HQ_LOOKUP_INLINE_READ_MAX_ROWS } from "@/lib/commcare/hq/bounds";
@@ -31,6 +34,7 @@ import { projectRoleFor } from "@/lib/db/projectMembership";
 import {
 	hqSourceBaselineText,
 	normalizedHqAppSource,
+	sourceRequestsSearchIndexing,
 } from "@/lib/deployment/hqSourceBaseline";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { recordFromEntries } from "@/lib/domain/records";
@@ -495,6 +499,7 @@ export async function readReadingProjectData(input: {
 	/** `always` reads places whatever the source's text says. */
 	readonly places: "when-source-reads" | "always";
 	/** The caller's way to stop early, joined to each read's own deadline. */
+	readonly readFlag?: ReturnType<typeof createHqSourceFlagReader>;
 	readonly cancel?: AbortSignal;
 }): Promise<
 	| { readonly kind: "read"; readonly data: ReadingProjectData }
@@ -566,6 +571,28 @@ export async function readReadingProjectData(input: {
 	const factories = await factoryReads.read();
 	if (factories.kind === "failed") return factories;
 	const sourceProjectFactories = factories.facts;
+	let sourceSearchIndexingAvailable: boolean | undefined;
+	if (
+		[input.source, input.alsoSource].some((source) =>
+			sourceRequestsSearchIndexing(source?.raw),
+		)
+	) {
+		const readFlag =
+			input.readFlag ?? createHqSourceFlagReader(creds, domain, { cancel });
+		const flag = await readFlag("CUSTOM_PROPERTIES");
+		if (flag.kind === "failed") return flag;
+		if (flag.kind === "not-a-member") {
+			return {
+				kind: "failed",
+				failure: {
+					kind: "not-a-member",
+					request: "project-spaces",
+					status: 403,
+				},
+			};
+		}
+		sourceSearchIndexingAvailable = flag.kind === "applied";
+	}
 
 	const tags = lookups.tables.map((read) => read.table.tag);
 	const projectTables = await project.tables(tags);
@@ -605,6 +632,7 @@ export async function readReadingProjectData(input: {
 		kind: "read",
 		data: {
 			sourceProjectFactories,
+			sourceSearchIndexingAvailable,
 			suiteDetails,
 			...assembleReadingProjectData({
 				origin: { server: input.server, domain },

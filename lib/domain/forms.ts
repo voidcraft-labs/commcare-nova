@@ -1308,12 +1308,15 @@ export function advancedIndexHoldsSelectedId(
 	);
 }
 
-/** A guarded or repeated change binds its worker target to the opened case database. */
+/** A guarded, repeated, owner or name update binds its worker target to the opened case database. */
 export function workerUpdateUsesOpeningCase(operation: CaseOperation): boolean {
 	return (
 		operation.action === "update" &&
 		operation.target.kind === "worker-record" &&
-		(operation.condition !== undefined || operation.forEach !== undefined)
+		(operation.condition !== undefined ||
+			operation.forEach !== undefined ||
+			operation.owner !== undefined ||
+			operation.rename !== undefined)
 	);
 }
 

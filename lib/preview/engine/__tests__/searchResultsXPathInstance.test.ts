@@ -51,9 +51,9 @@ const rows = [
 	result(),
 	result({
 		case_id: "p-2",
-		case_name: "Grace",
-		external_id: "EXT-2",
-		properties: { district: "south", weight: "007" },
+		case_name: "  Grace ",
+		external_id: "  EXT-2 ",
+		properties: { district: "  south ", weight: "007" },
 		indices: [
 			{
 				identifier: "parent",
@@ -218,6 +218,7 @@ describe("searchResultsXPathInstance", () => {
 		expect(read("p-1", "weight")).toBe("3.0");
 		expect(read("p-2", "weight")).toBe("007");
 		expect(read("p-1", "district")).toBe("north");
+		expect(read("p-2", "district")).toBe("south");
 	});
 
 	it("sorts indices by identifier and marks only an extension's relationship", () => {

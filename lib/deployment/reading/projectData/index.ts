@@ -129,6 +129,7 @@ export interface ReadingProjectData {
 	readonly sourceIndices?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly suiteDetails?: import("@/lib/commcare/reader/types").ReaderInput["suiteDetails"];
 	readonly sourceProjectFactories?: import("@/lib/commcare/reader/types").ReaderInput["sourceProjectFactories"];
+	readonly sourceSearchIndexingAvailable?: boolean;
 	/** The reader's catalog over the bindings. */
 	readonly lookups: ReaderLookupCatalog;
 	/** CommCare HQ's levels and their codes, both empty where no place was read. */

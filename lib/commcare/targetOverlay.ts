@@ -291,7 +291,8 @@ export function projectApplicationForTarget(
 	application: HqApplication,
 	current: HqAppSource,
 	targetState: DerivedProfileTargetState,
-	options: TranslationsOverlayOptions & ProfileOverlayOptions,
+	options: TranslationsOverlayOptions &
+		ProfileOverlayOptions & { readonly trackSearchResultMode?: boolean },
 ): {
 	readonly application: HqApplication;
 	readonly ownership: TargetOwnership;
@@ -340,7 +341,7 @@ export function projectApplicationForTarget(
 			profileProperties: [...OWNED_PROFILE_PROPERTY_KEYS],
 			profileFeatures: ["dependencies"],
 			profileCustomProperties:
-				targetState === "available"
+				targetState === "available" || options.trackSearchResultMode
 					? [...NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS]
 					: [],
 			autoGpsCapture: Object.hasOwn(application, "auto_gps_capture"),

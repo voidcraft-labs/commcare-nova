@@ -143,6 +143,7 @@ import {
 	removedHqFileLine,
 	removedHqFileReplaced,
 	removedHqFiles,
+	sourceRequestsSearchIndexing,
 	unapprovedHqFiles,
 } from "../hqSourceBaseline";
 import { legacyMenuLayoutLines } from "../legacyMenuLayouts";
@@ -1264,6 +1265,7 @@ async function computeWith(
 		sourceCapturesLocation(source.raw) !==
 			(head.doc.appSettings.captureLocation === true);
 	const languageNames = live.ownership === "adopted" ? "target" : "nova";
+	const readFlag = createHqSourceFlagReader(creds, target.domain, { cancel });
 
 	/* 5. The reference document, whose files the publish sends. */
 	const referenceInput = {
@@ -1283,6 +1285,21 @@ async function computeWith(
 	});
 	if (reference === null)
 		return answer({ kind: "stop", finding: atApp("changed-while-reading") });
+	let searchIndexingChanged = false;
+	if (
+		live.ownership === "adopted" &&
+		sourceRequestsSearchIndexing(source.raw)
+	) {
+		const flag = await readFlag("CUSTOM_PROPERTIES");
+		if (flag.kind === "not-a-member")
+			return answer({ kind: "stop", finding: atApp("not-a-member") });
+		if (flag.kind === "failed") return answer(failedRead(flag.failure));
+		const mode = (reference.kind === "ok" ? reference.doc : head.doc)
+			.appSettings.searchResultMode;
+		searchIndexingChanged =
+			mode !== "unindexed" &&
+			(mode !== "indexing-unavailable") !== (flag.kind === "applied");
+	}
 	const targetIdentity = await readTargetIdentity(scope, target);
 	const layoutReplacements = legacyMenuLayoutLines({
 		doc: head.doc,
@@ -1318,6 +1335,7 @@ async function computeWith(
 		);
 		if (
 			!profilesNeedReview &&
+			!searchIndexingChanged &&
 			!unownedAndroidSelection &&
 			!legacyLocationDiffers &&
 			baseline.firstPublishReview !== "required" &&
@@ -1452,6 +1470,7 @@ async function computeWith(
 		!unownedAndroidSelection &&
 		!legacyLocationDiffers &&
 		!profilesNeedReview &&
+		!searchIndexingChanged &&
 		parts.length === 0
 	) {
 		matchingReview = reviewMatchingSource(basis);
@@ -1491,7 +1510,6 @@ async function computeWith(
 		logUnavailable(scope, operation, "base-too-large");
 		return answer(unavailable("base-too-large", since));
 	}
-	const readFlag = createHqSourceFlagReader(creds, target.domain, { cancel });
 	let caseListActionsApplied: boolean | undefined;
 	if (
 		sourceUsesCaseListActionSetting(source.raw) ||
@@ -1541,6 +1559,7 @@ async function computeWith(
 				origin: { server: target.server, domain: target.domain },
 			}),
 			places,
+			readFlag,
 			...(cancel !== undefined && { cancel }),
 		});
 	const projectData = await readData("when-source-reads");

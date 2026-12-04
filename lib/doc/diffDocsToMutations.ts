@@ -608,6 +608,8 @@ function appSettingsPatch(
 		patch.formMenuLayout = next.formMenuLayout ?? null;
 	if (!deepEqual(prev.retainedMediaPlacements, next.retainedMediaPlacements))
 		patch.retainedMediaPlacements = next.retainedMediaPlacements ?? null;
+	if (prev.searchResultMode !== next.searchResultMode)
+		patch.searchResultMode = next.searchResultMode ?? null;
 	if (!deepEqual(prev.requiredAndroidApps, next.requiredAndroidApps)) {
 		patch.requiredAndroidApps = next.requiredAndroidApps ?? [];
 	}
