@@ -2054,6 +2054,28 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-navigation-local-address-without-file",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A navigation locale names a local path whose file is absent from the release",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-local-address-without-file",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserves the exact local address while the worker sees the native missing-image or silent-audio result.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved local address under the navigation item's current generated locale key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-file-not-packaged",
 		"area": "application-and-settings",
 		"section": "Application",
@@ -2075,17 +2097,23 @@
 		"item": "A generated menu icon whose only ordinary form image is in another language excluded by a named single-language installation",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-icon-outside-installation-languages",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the named Android installation keeps the translated icon address and omits its file.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved icon and its ordinary carrier survive. Android selects the translated address in the named installation and shows the menu's fallback when the package omits the file.",
 		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "The release with both languages includes the file. The named single-language Android installation keeps the generated locale address but leaves out the ordinary form image in the excluded language. Android selects the address without an installed file."
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		},
+		"emission": {
+			"cell": "The saved path under the navigation item's current generated locale key",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -2095,17 +2123,23 @@
 		"item": "A generated menu icon points to an unmapped local file without an ordinary carrier for the language",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-icon-without-mapping",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the generated locale replaces the menu's icon with an address for which neither reader can find a file.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved path continues to override the ordinary custom icon. Workers see the fallback when the release has no image at that address.",
 		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ emits the overriding icon URL in app strings. Without a multimedia map entry, Android cannot install a file at that address, and Web Apps cannot resolve the address. Neither reader falls back to the ordinary custom icon."
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		},
+		"emission": {
+			"cell": "The saved path under the navigation item's current generated locale key",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -2115,17 +2149,23 @@
 		"item": "A translated menu recording whose ordinary form carriers are outside a named installation",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-audio-outside-installation-languages",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: HQ’s named installation keeps the translated menu’s recording address but leaves the file out.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The translated recording and the original form carrier survive. Android's named installation retains the address and plays no recording when it excludes the file.",
 		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "The release with both languages includes the file. HQ keeps the address in the installation that shows the translated menu and omits the recording carried only by the excluded language."
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		},
+		"emission": {
+			"cell": "The saved path under the navigation item's current generated locale key",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -2135,21 +2175,21 @@
 		"item": "A generated menu audio locale names a mapped recording with no ordinary carrier",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-audio-only-in-media-map",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: HQ keeps the translated file path in the menu locale but omits the recording from its media package when no ordinary field, form or menu requests it",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved path continues to select an unavailable recording when the full release has no ordinary carrier for it.",
 		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ keeps the translated file path in the menu locale but omits the recording from its media package when no ordinary field, form or menu requests it"
-			}
-		],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "The saved path under the navigation item's current generated locale key",
 			"markers": []
 		},
 		"gates": []
@@ -2161,17 +2201,23 @@
 		"item": "A generated menu icon points to a mapped local image that no part of the app carries",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-icon-only-in-media-map",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: a saved multimedia map entry alone does not put this image in the release.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved path continues to override the ordinary icon when the full release prunes the unused multimedia map entry.",
 		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ emits the generated override in app strings and removes the unused image map entry from the release. Android selects the override without an installed file, and Web Apps offers no image for that menu. A mapped image carried by another language can still be included in a full release."
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		},
+		"emission": {
+			"cell": "The saved path under the navigation item's current generated locale key",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
