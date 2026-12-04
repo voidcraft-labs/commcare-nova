@@ -803,6 +803,66 @@ describe("createFromReview", () => {
 		).toBe(1);
 	});
 
+	it("adopts separate HQ installation paths into one Project asset and records both paths", async () => {
+		const defaultPath = "commcare/image/menuicon.png";
+		const alternatePath = "commcare/image/formicon.png";
+		const source = changedAnswer(
+			iconSource(["menuicon", "formicon"]),
+			(body) => {
+				const [menu] = body.modules as Record<string, unknown>[];
+				const [form] = menu.forms as Record<string, unknown>[];
+				const map = body.multimedia_map as Record<
+					string,
+					Record<string, unknown>
+				>;
+				form.media_image = { fr: `jr://file/${alternatePath}` };
+				map[`jr://file/${alternatePath}`].multimedia_id = "menuicon";
+				body.langs = ["en", "fr"];
+				body.build_langs = ["en", "fr"];
+				body.translations = {
+					en: { "modules.m0.icon": `jr://file/${alternatePath}` },
+				};
+				return body;
+			},
+		);
+		const answer = await withHttpPeer(async (peer) => {
+			serveFixtureApp(peer, { source, times: 2 });
+			servePng(peer, "menuicon", 2);
+			const review = await read();
+			expect(
+				review.review.runsOn.find((choice) => choice.preselected)
+					?.removesFiles ?? [],
+			).toEqual([]);
+			return create(createInputFor(KEY, review));
+		});
+		const receipt = receiptOf(answer);
+		const doc = hydratePersistedBlueprint(receipt.blueprint);
+		const assetIds = new Set([...walkAssetRefs(doc)].map((ref) => ref.assetId));
+		expect(assetIds.size).toBe(1);
+		expect(
+			new Set(
+				doc.appSettings.retainedMediaPlacements?.map((file) => file.sourcePath),
+			),
+		).toEqual(
+			new Set([`jr://file/${defaultPath}`, `jr://file/${alternatePath}`]),
+		);
+		const baseline = await h
+			.db()
+			.selectFrom("app_deployment_baselines")
+			.innerJoin(
+				"app_deployments",
+				"app_deployments.id",
+				"app_deployment_baselines.deployment_id",
+			)
+			.select("media_files")
+			.where("app_deployments.app_id", "=", receipt.appId)
+			.executeTakeFirstOrThrow();
+		expect(baseline.media_files).toEqual({
+			[defaultPath]: "menuicon",
+			[alternatePath]: "menuicon",
+		});
+	});
+
 	it("names the file the Project already holds where it holds the same bytes", async () => {
 		const validated = await validateSniffedMediaBytes(PNG);
 		if (!validated.ok) throw new Error("the fixture image is refused");

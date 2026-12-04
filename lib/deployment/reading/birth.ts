@@ -31,7 +31,7 @@ import {
 	adoptedAppBaselineWrite,
 	adoptionPlanFeatureConfirmations,
 } from "../adoption";
-import { hqMediaRecordFromSource } from "../hqMedia";
+import { hqMediaRecordFromObservedFiles } from "../hqMedia";
 import {
 	type AdoptedDeploymentWrite,
 	recordAdoptedDeploymentInTransaction,
@@ -88,8 +88,9 @@ export function adoptedDeploymentWrite(input: {
 		target,
 		identity: exportIdentityOf(doc, gathered.targetIdentity).identity,
 		novaRevision: 1,
-		mediaFiles: hqMediaRecordFromSource(
-			[...(prepared.assets?.values() ?? [])].map((asset) => asset.wirePath),
+		mediaFiles: hqMediaRecordFromObservedFiles(
+			[...prepared.assets.values()],
+			gathered.mediaFiles,
 			fetched.source.multimediaMap ?? [],
 		),
 		observedAt: fetched.readAt,

@@ -1,5 +1,6 @@
 import { findAll, textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
+import { cleanTrans } from "../reader/hqText";
 import type { HqApplication } from "../types";
 
 /** The saved carriers HQ's bulk uploader can match. A generated App Strings
@@ -31,8 +32,8 @@ export function hqFileReferences(app: HqApplication): ReadonlySet<string> {
 				)
 					continue;
 				for (const row of column.enum ?? []) {
-					if (typeof row.value === "object" && row.value !== null)
-						for (const image of Object.values(row.value)) add(image);
+					const image = cleanTrans(row.value, app.langs);
+					if (image.ok) add(image.text);
 				}
 			}
 		}
