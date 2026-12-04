@@ -1272,6 +1272,20 @@ export function ownCaseOperationHasEffects(
 	);
 }
 
+/** A physical case selection addresses a restored record by its entry ID. */
+export function isSelectedEntryCaseTarget(
+	target: CaseTarget | null | undefined,
+): boolean {
+	if (
+		target?.kind !== "expression" ||
+		target.expr.kind !== "term" ||
+		target.expr.term.kind !== "session-datum"
+	)
+		return false;
+	const { kind } = target.expr.term.datum;
+	return kind === "form-selection" || kind === "selected-case";
+}
+
 /** A guarded or repeated change binds its worker target to the opened case database. */
 export function workerUpdateUsesOpeningCase(operation: CaseOperation): boolean {
 	return (

@@ -358,14 +358,17 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
 
 @pytest.mark.parametrize("scenario", [
     "custom-property", "retype-to-editor-label", "automatic-different-type",
-    "automatic-custom-property", "automatic-retype-to-editor-label",
+    "automatic-custom-property", "automatic-retype-to-editor-label", "manual-retype-to-third-type",
+    "automatic-native-update-and-link",
 ])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
     hq, core_runner, editor_driver, tmp_path, scenario,
 ):
     from dataclasses import replace
 
-    from corehq.apps.app_manager.models import AutoSelectCase, LoadUpdateAction
+    from corehq.apps.app_manager.models import (
+        AdvancedOpenCaseAction, AutoSelectCase, CaseIndex, ConditionalCaseUpdate, FormActionCondition, LoadUpdateAction,
+    )
 
     from proof.editors import pages
     from proof.editors.conftest import write_evidence
@@ -374,16 +377,18 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
 
     automatic = scenario.startswith("automatic-")
     close = scenario == "automatic-different-type"
-    retype = scenario.endswith("retype-to-editor-label")
+    retype = "retype" in scenario
+    native = scenario == "automatic-native-update-and-link"
     tag = "load_external_household" if automatic else "load_household0"
     datum = f"case_id_{tag}"
     case_id = f"instance('commcaresession')/session/data/{datum}"
     case_type = "household" if automatic else "member"
+    destination = "district" if scenario == "manual-retype-to-third-type" else case_type
     if close:
         block = _block("record_area", case_type, "<close/>", case_id)
     else:
         key = "case_type" if retype else "recorded_area"
-        value = case_type if retype else "Cedar district"
+        value = destination if retype else "Cedar district"
         block = _block(
             "record_area", case_type, f"<update><{key}/></update>", case_id,
             [(f"update/{key}", f'calculate="{value!r}"')],
@@ -400,15 +405,31 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 form.actions.load_update_cases.append(LoadUpdateAction(
                     case_tag=tag, case_type="household",
                     auto_select=AutoSelectCase(mode="raw", value_key=repr(OTHER)),
+                    case_properties={"native_area": ConditionalCaseUpdate(question_path="/data/native_area")}
+                    if native else {},
                 ))
+                if native:
+                    form.actions.open_cases.append(AdvancedOpenCaseAction(
+                        case_tag="open_observation", case_type="observation",
+                        open_condition=FormActionCondition(type="always"),
+                        name_update=ConditionalCaseUpdate(question_path="/data/native_area"),
+                        case_indices=[CaseIndex(tag=tag, reference_id="observed", relationship="child")],
+                    ))
 
             _pages.change_app_model(authoring, app_id, "use a saved case ID", add_automatic_case)
             form_id = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
             saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
-        _edit(authoring, app_id, "record-area-on-selected-household", lambda text: _with_blocks(
-            text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
-        ), menu=1)
+        if native:
+            def hidden_area(text):
+                return text.replace("<notes />", "<native_area /><notes />", 1).replace(
+                    "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" /><itext>', 1,
+                )
+            _edit(authoring, app_id, "constant-area", hidden_area, menu=1)
+        else:
+            _edit(authoring, app_id, "record-area-on-selected-household", lambda text: _with_blocks(
+                text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
+            ), menu=1)
         original = operations.held_app(unit, app_id).get_module(1).get_form(0)
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         for record in _seed():
@@ -425,13 +446,14 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 )
             reopened = ops.builder_save(authoring, app_id, 1, 0)
             parsed = etree.fromstring(reopened.stored_source.encode())
-            editor_type = parsed.xpath(
-                "//*[local-name()='record_area']/@v:case_type",
-                namespaces={"v": "http://commcarehq.org/xforms/vellum"},
-            )
-            assert editor_type == [case_type], reopened.stored_source
-            target = "/data/nova_operations/record_area/case/@case_id"
-            assert parsed.xpath("//*[local-name()='bind'][@nodeset=$target]/@calculate", target=target) == [case_id], reopened.stored_source
+            if not native:
+                editor_type = parsed.xpath(
+                    "//*[local-name()='record_area']/@v:case_type",
+                    namespaces={"v": "http://commcarehq.org/xforms/vellum"},
+                )
+                assert editor_type == [case_type], reopened.stored_source
+                target = "/data/nova_operations/record_area/case/@case_id"
+                assert parsed.xpath("//*[local-name()='bind'][@nodeset=$target]/@calculate", target=target) == [case_id], reopened.stored_source
             built = compare.build(unit, app_id, unit.record)
             assert not built.errors, built.errors
             with admitted(core_runner, arrange(built.files, tmp_path / phase)) as opened:
@@ -458,13 +480,20 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             )
             assert applied.refusal is None
             selected = applied.touched[OTHER if automatic else HOUSEHOLD].case
-            if close:
+            if native:
+                assert selected.type == "district"
+                assert selected.case_json["native_area"] == "Cedar district"
+                [observation] = [entry.case for entry in applied.touched.values() if entry.case.type == "observation"]
+                [link] = observation.indices
+                assert (link.identifier, link.referenced_id, link.referenced_type) == ("observed", OTHER, "household")
+                assert observation.name == "Cedar district"
+            elif close:
                 assert selected.type == "district"
                 assert selected.closed
                 assert not applied.touched[HOUSEHOLD].case.closed
                 assert not applied.touched[MEMBER].case.closed
             elif retype:
-                assert selected.type == case_type
+                assert selected.type == destination
                 assert selected.name == ("Unrelated district" if automatic else "Selected household")
             else:
                 assert selected.type == ("district" if automatic else "household")

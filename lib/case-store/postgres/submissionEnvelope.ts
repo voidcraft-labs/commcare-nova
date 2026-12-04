@@ -72,6 +72,7 @@ import {
 	isFacetWriteThroughIndex,
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
+	isSelectedEntryCaseTarget,
 	normalizeCaseScalarTextValue,
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
@@ -3127,6 +3128,12 @@ async function resolveOperationProgram(
 		else if (operation.retype !== undefined) deviceCaseType = undefined;
 		if (operation !== openedInstance.envelope.operation)
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
+		const usesOpeningTarget =
+			instance.envelope.own ||
+			(operation.placement?.kind === "save-to-case" &&
+				operation.placement.directSelectionId === true) ||
+			(operation.placement?.kind === "advanced" &&
+				isSelectedEntryCaseTarget(operation.target));
 		if (createsWithFormula || operation.retypeExpression !== undefined) {
 			const caseType = operation.retype ?? operation.caseType;
 			const schema = program.caseTypeSchemas.get(caseType);
@@ -3282,10 +3289,7 @@ async function resolveOperationProgram(
 					// opening. Its declared selection type can differ on an
 					// automatic load or when a shared entry substitutes a choice.
 					const directSelection =
-						openingRows !== undefined &&
-						operation.placement?.kind === "save-to-case" &&
-						operation.placement.directSelectionId === true &&
-						openingRows.has(evaluated);
+						usesOpeningTarget && openingRows?.has(evaluated) === true;
 					const expectedSnapshotType =
 						(directSelection ? selected?.caseType : undefined) ??
 						instance.envelope.expressionSnapshotTypes.target ??
@@ -3396,9 +3400,7 @@ async function resolveOperationProgram(
 			restoredType !== undefined &&
 			restoredType !== operation.caseType &&
 			(instance.envelope.directTargetTypes?.has(restoredType) ||
-				(operation.placement?.kind === "save-to-case" &&
-					operation.placement.directSelectionId === true &&
-					openingRows?.has(target.caseId)))
+				(usesOpeningTarget && openingRows?.has(target.caseId)))
 		) {
 			const authoredCaseType = instance.authoredCaseType ?? operation.caseType;
 			operation = { ...operation, caseType: restoredType };
@@ -3430,9 +3432,15 @@ async function resolveOperationProgram(
 				ownerFromRelationship =
 					answer === "extension" ? UNOWNED_OWNER_ID : host.actingUserId;
 			}
+			const value = evaluatedText(bag?.links.get(linkIndex));
+			const selectedLink =
+				operation.placement?.kind === "advanced" &&
+				isSelectedEntryCaseTarget(link.target) &&
+				openingRows?.has(value) === true;
 			const directId =
-				link.keepTargetId && link.target?.kind === "expression"
-					? evaluatedText(bag?.links.get(linkIndex))
+				link.target?.kind === "expression" &&
+				(link.keepTargetId || selectedLink)
+					? value
 					: undefined;
 			if (link.target === null || directId === "") {
 				links.push({
