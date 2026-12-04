@@ -1002,9 +1002,18 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
                     assert not run.page_errors and not run.dialogs, run.screens
                     [request] = [item for item in release.hq.searches if item.fixture]
                     [shown] = run.screens
-                    hits = set(etree.fromstring(request.fixture).xpath("//*[local-name()='case']/@case_id"))
+                    fixture = etree.fromstring(request.fixture)
+                    hits = set(fixture.xpath("//*[local-name()='case']/@case_id"))
                     choices = {row["id"] for row in shown["list"]["rows"]}
-                    evidence(stage, {"parameters": request.params, "hits": sorted(hits), "choices": sorted(choices)})
+                    with zipfile.ZipFile(io.BytesIO(release.archive())) as archive:
+                        suite = etree.fromstring(archive.read("suite.xml"))
+                    nodesets = suite.xpath("//query[data[@key='case_type' and contains(@ref,'clinic')]]/..//*[@nodeset]/@nodeset")
+                    evidence(stage, {
+                        "parameters": request.params, "hits": sorted(hits), "choices": sorted(choices),
+                        "datum_nodesets": nodesets,
+                        "fixture": request.fixture.decode(),
+                        "flags": [(item.via, item.verdict) for item in unit.record.flags if item.symbol == "CASE_SEARCH_ADVANCED"],
+                    })
                     assert set(request.values("case_type")) == {"clinic", "patient"}
                     assert hits == {"mixed-clinic", "mixed-patient"}
                     assert choices == ({"row-mixed-clinic", "row-mixed-patient"} if advanced else {"row-mixed-patient"})

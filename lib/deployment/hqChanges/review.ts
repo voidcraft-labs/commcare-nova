@@ -265,6 +265,7 @@ export function reviewMatchingSource(
 	};
 	if (
 		baseline.firstPublishReview === "required" ||
+		sourceUsesAdditionalCaseTypeSetting(basis.source.raw) ||
 		fileReviewMoved(removed, baseline) ||
 		(basis.source.multimediaMap?.length &&
 			basis.head.seq !== baseline.novaRevision &&

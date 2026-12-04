@@ -59,10 +59,8 @@ import {
 } from "@/lib/domain/caseOperationIdentity";
 import type { CheckErrorCode } from "@/lib/domain/expression/typeChecker";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
-import {
-	effectiveCaseSearchConfig,
-	firstAdditionalRecordTypeLostOnEditorSave,
-} from "@/lib/domain/modules";
+import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
+import { sourceSettingsWouldDropAdditionalCaseTypes } from "@/lib/commcare/hq/additionalCaseTypeSetting";
 import { isMediaKind } from "@/lib/domain/multimedia";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
@@ -471,18 +469,11 @@ export function* makeHqChangeReadingsSteps(
 		}),
 	} satisfies Omit<ReaderInput, "source" | "modules" | "media">;
 
-	const referenceMenus = Object.values(reference.doc.modules);
-	const referenceMenuTypes = new Set(
-		referenceMenus.map((menu) => menu.caseType),
-	);
-	const baseNeedsOriginalSettings = referenceMenus.some(
-		(menu) =>
-			effectiveCaseSearchConfig(menu)?.resultRecordTypes === "primary-only" ||
-			firstAdditionalRecordTypeLostOnEditorSave(
-				menu.caseListConfig?.additionalCaseTypes ?? [],
-				referenceMenuTypes,
-			) !== undefined,
-	);
+	const baseNeedsOriginalSettings =
+		sourceSettingsWouldDropAdditionalCaseTypes(baseSource.raw) ||
+		Object.values(reference.doc.modules).some(
+			(menu) => effectiveCaseSearchConfig(menu)?.resultRecordTypes === "primary-only",
+		);
 	const baseInput: ReaderInput = {
 		...shared,
 		...(baseNeedsOriginalSettings && { advancedCaseSearchApplied: false }),
