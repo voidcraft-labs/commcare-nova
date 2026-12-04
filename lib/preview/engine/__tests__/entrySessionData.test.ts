@@ -16,8 +16,12 @@ import {
 	withUserSequences,
 } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
+import {
+	followupNestedDoc,
+	nestSecondModule,
+} from "@/lib/commcare/__tests__/nestedMenuWireFixture";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
-import { datumRefKey, USERCASE_CASE_TYPE } from "@/lib/domain";
+import { datumRefKey, tileCell, USERCASE_CASE_TYPE } from "@/lib/domain";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
@@ -425,6 +429,129 @@ describe("entrySessionData", () => {
 	it("values no datum of a form no module holds", () => {
 		const doc = households();
 		expect(session(doc, testUuid("missing-form")).values.size).toBe(0);
+	});
+
+	it("passes the group key from the first connection that survives the ordered filters", () => {
+		const doc = tileFixture("grouped-one", "parent");
+		const moduleUuid = doc.moduleOrder[0];
+		const grouping = doc.modules[moduleUuid].caseListConfig?.tile?.grouping;
+		if (!grouping) throw Error("Expected a grouped tile");
+		grouping.identifier = "*";
+		grouping.predicates = [
+			{
+				kind: "choose",
+				when: {
+					kind: "match-text",
+					operation: "=",
+					value: { kind: "connection", field: "relationship" },
+					pattern: {
+						kind: "concat",
+						parts: [
+							{ kind: "text", value: "ch" },
+							{ kind: "text", value: "ild" },
+						],
+					},
+				},
+				yes: { kind: "constant", matches: true },
+				no: { kind: "constant", matches: false },
+			},
+			{ kind: "position", position: 1 },
+		];
+		const formUuid = doc.formOrder[moduleUuid][0];
+		const snapshot: CaseDatabaseSnapshot = {
+			rows: [
+				row("v1", "visit"),
+				row("v2", "visit"),
+				row("household", "household"),
+			],
+			indices: [
+				{
+					case_id: "v1",
+					ancestor_id: "unmatched",
+					identifier: "a",
+					relationship: "extension",
+					depth: 1,
+					target_case_type: "household",
+				},
+				{
+					case_id: "v1",
+					ancestor_id: "household",
+					identifier: "b",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "household",
+				},
+				{
+					case_id: "v2",
+					ancestor_id: "unchosen",
+					identifier: "a",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "household",
+				},
+			] as CaseDatabaseSnapshot["indices"],
+		};
+		const entry = session(doc, formUuid, {
+			boundCases: [{ caseId: "v1" }],
+			caseDatabase: snapshot,
+		});
+		expect(entry.data.case_id_parent_ids).toBe("household");
+
+		// Core's named path can contribute a blank key when several cases are
+		// selected and one has no such connection. The worker receives both
+		// distinct values in case database order, separated by a space.
+		grouping.identifier = "b";
+		grouping.predicates = undefined;
+		const config = doc.modules[moduleUuid].caseListConfig;
+		if (!config) throw Error("Expected a case list");
+		config.selection = { kind: "multiple", maximum: 3 };
+		const several = session(doc, formUuid, {
+			boundCases: [{ caseId: "v2" }, { caseId: "v1" }],
+			caseDatabase: snapshot,
+		});
+		expect(several.data.selected_cases_parent_ids).toBe("household ");
+	});
+
+	it("reads the inherited group companion from the aligned form selection", () => {
+		const doc = followupNestedDoc({ sameCaseType: true });
+		const { root, childForm } = nestSecondModule(doc);
+		const rootList = doc.modules[root].caseListConfig;
+		if (!rootList || !childForm)
+			throw Error("Expected a root list and a child form");
+		rootList.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+		rootList.columns[0].tile = tileCell(0, 0, 12, 1);
+		const caseDatabase: CaseDatabaseSnapshot = {
+			rows: [row("fish01", "gold-fish"), row("fish-stale", "gold-fish")],
+			indices: [
+				{
+					case_id: "fish01",
+					ancestor_id: " h1 ",
+					identifier: "parent",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "gold-fish",
+				},
+				{
+					case_id: "fish-stale",
+					ancestor_id: "stale",
+					identifier: "parent",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "gold-fish",
+				},
+			] as CaseDatabaseSnapshot["indices"],
+		};
+		const opened = session(doc, childForm, {
+			boundCases: [{ caseId: "fish01" }],
+			menuSelections: {
+				[root]: { caseType: "gold-fish", cases: [{ caseId: "fish-stale" }] },
+			},
+			caseDatabase,
+		});
+		expect(opened.data).toMatchObject({
+			case_id: "fish01",
+			case_id_parent_ids: "h1",
+		});
 	});
 });
 
