@@ -4,6 +4,7 @@ import {
 	CASE_SELECTION_MAXIMUM,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
+import { columnFieldWordOf, hqColumnFieldText } from "../../suite/wire";
 import { bindCalculationText } from "./calculationText";
 import { mappingIdentityAt } from "./mappingIdentity";
 /**
@@ -2672,6 +2673,21 @@ export function readCaseDetails(
 		uuids[index] = minted ?? (`${module.uuid}-column-${index}` as Uuid);
 	}
 
+	const alternatePropertyColumns = tile.slots
+		? joined.columns.flatMap((column, index) => {
+				if (column.short === undefined) return [];
+				const raw = shortCursors[column.short]?.peek("field");
+				if (
+					typeof raw !== "string" ||
+					shortCursors[column.short]?.peek("useXpathExpression") === true
+				)
+					return [];
+				const word = columnFieldWordOf(raw);
+				return word && hqColumnFieldText(word.property) !== word.word
+					? [uuids[index]]
+					: [];
+			})
+		: [];
 	const config: CaseListConfig = {
 		columns: [],
 		...(sort.calculations.length > 0 && {
@@ -2699,6 +2715,9 @@ export function readCaseDetails(
 		...(tile.config !== undefined && {
 			tile: {
 				...tile.config,
+				...(alternatePropertyColumns.length > 0 && {
+					alternatePropertyColumns,
+				}),
 				...(tile.slots && {
 					namedSlots: recordFromEntries(
 						[...tile.slots].map(
@@ -3456,16 +3475,25 @@ function identitiesByListOrder(
 /** Named Results assignments follow the short fields. Details cells follow
  * the long fields, which a join can attach to a different short field. */
 function remappedCaseTileRefs(
-	config: Pick<CaseListConfig, "tile" | "detailTile">,
+	config: Pick<
+		CaseListConfig,
+		"tile" | "detailTile" | "savedNamedTileSortRows"
+	>,
 	short: (uuid: Uuid) => Uuid,
 	long: (uuid: Uuid) => Uuid,
-): Pick<CaseListConfig, "tile" | "detailTile"> {
+): Pick<CaseListConfig, "tile" | "detailTile" | "savedNamedTileSortRows"> {
 	const tile = config.tile;
 	const detailTile = config.detailTile;
 	return {
+		...(config.savedNamedTileSortRows && {
+			savedNamedTileSortRows: config.savedNamedTileSortRows.map(short),
+		}),
 		...(tile?.namedSlots !== undefined && {
 			tile: {
 				...tile,
+				...(tile.alternatePropertyColumns && {
+					alternatePropertyColumns: tile.alternatePropertyColumns.map(short),
+				}),
 				namedSlots: recordFromEntries(
 					Object.entries(tile.namedSlots).map(([slot, uuid]) => [
 						slot,

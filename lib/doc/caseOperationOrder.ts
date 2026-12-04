@@ -1343,6 +1343,10 @@ export function analyzeCaseOperationTargetOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
+	placements?: ReadonlyMap<
+		Uuid | "own-close",
+		{ readonly placement: NonNullable<CaseOperation["placement"]> }
+	>,
 ): {
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
@@ -1607,7 +1611,10 @@ export function analyzeCaseOperationTargetOrder(
 				link.target.kind === "new" ||
 				link.target.kind === "op" ||
 				link.keepTargetId ||
-				advancedIndexHoldsSelectedId(operation.placement, link.target)
+				advancedIndexHoldsSelectedId(
+					placements?.get(operation.uuid)?.placement ?? operation.placement,
+					link.target,
+				)
 			)
 				continue;
 			const known = assertType(

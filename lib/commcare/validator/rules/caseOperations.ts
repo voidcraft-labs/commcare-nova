@@ -576,6 +576,7 @@ export function validateCaseOperations(
 		doc,
 		formUuid,
 		operations,
+		planPlacements(doc, formUuid).placements,
 	);
 	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
@@ -765,6 +766,7 @@ function validateOperation(
 		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "op" &&
 		priorCreates.has(operation.target.opUuid);
+	const workerRecord = addressesWorkerRecord(ctx.form, operation);
 	if (
 		editorCaseType !== undefined &&
 		(!(
@@ -773,7 +775,8 @@ function validateOperation(
 			(directSelectionId && directlyChosen)
 		) ||
 			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
-			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
+			(RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
+				!(directSelectionId && directlyChosen && workerRecord)))
 	)
 		errors.push(
 			opError(
@@ -788,7 +791,6 @@ function validateOperation(
 		validateOwnOperation(ctx, operation, errors);
 		return;
 	}
-	const workerRecord = addressesWorkerRecord(ctx.form, operation);
 	if (operation.action === "create" && operation.typeExpression !== undefined) {
 		if (
 			operation.caseType !== "" ||

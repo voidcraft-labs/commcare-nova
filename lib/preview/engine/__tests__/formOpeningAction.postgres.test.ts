@@ -1702,10 +1702,15 @@ it("keeps the opening value in the companion result slot during signed Preview",
 it.each([
 	["advanced-direct-selection-source.json", "manual"],
 	["advanced-direct-automatic-native-update-and-link-source.json", "automatic"],
-	[
-		"advanced-direct-automatic-native-update-and-link-source.json",
-		"numeric destination",
-	],
+	...(
+		["int", "date", "datetime", "time", "geopoint", "multi_select"] as const
+	).map(
+		(type) =>
+			[
+				"advanced-direct-automatic-native-update-and-link-source.json",
+				type,
+			] as const,
+	),
 	[
 		"advanced-direct-automatic-native-link-shadowed-by-parent-source.json",
 		"root shadow",
@@ -1716,6 +1721,8 @@ it.each([
 	async (file, variant) => {
 		const automatic = variant !== "manual";
 		const shadowed = variant === "root shadow";
+		const typedDestination =
+			variant !== "manual" && variant !== "automatic" && !shadowed;
 		const note = shadowed ? "review_note" : "notes";
 		vi.stubEnv(
 			"BETTER_AUTH_SECRET",
@@ -1748,7 +1755,7 @@ it.each([
 					targetKind: "text",
 					patch: { label },
 				},
-				...(variant === "numeric destination"
+				...(typedDestination
 					? [
 							{
 								kind: "declareCaseType" as const,
@@ -1759,7 +1766,7 @@ it.each([
 								caseType: "district",
 								property: {
 									name: "native_area",
-									data_type: "int" as const,
+									data_type: variant,
 									label,
 								},
 							},
