@@ -1856,7 +1856,27 @@ HQ answers by instant for every spelling its parser reads
 
 #### Search request types and selectable records
 
-A case list's additional types are selectable. HQ's Settings editor offers the case types of menus in the app. If none of the saved additional types has a menu, an unchanged Settings save omits the input and keeps the saved types. If the save includes a selected available type, HQ replaces the stored list with that selection. Nova reports the types that would be lost in that case. A request-only type contributes to the server's primary population and the results instance a form reads. The server orders all requested types and applies its result limit before the device selects the visible rows. A result carries its actual case type through details, selection and submission.
+A case list offers its primary and additional record types. Standalone Search
+requests the saved types even when the project space disables advanced case
+search. With the setting off, the built standalone selection offers only the
+main type. The form's inline Search uses its existing entry datum, which can
+offer the other types, and endpoint Search follows the endpoint's rules.
+Search on Clear can stay saved while the project setting is off. Preview
+uses the capability the original app actually runs with. A request-only type
+still contributes to the server's primary population and the results instance
+a form reads. The server orders all requested types and applies its result
+limit before the device selects the visible rows. A result carries its actual
+case type through details, selection and submission.
+
+When advanced case search is on, HQ's Settings editor offers the case types
+of menus in the app. If none of the saved additional types has an available
+option, an unchanged save keeps the stored list. If the save includes a
+selected available type, HQ replaces the stored list with the submitted
+selection. Nova reports the types that would be lost and checks the target
+before publishing. Changing the project setting can change the app's worker
+behavior while its saved source stays byte-for-byte identical. HQ Review
+compares the prior admitted behavior to the current authenticated project
+setting before treating the app as unchanged.
 
 Search includes an explicitly referenced related record before expanding the hierarchy or the paths required by the requested types' searchable details. Supporting cases retain their status and stay apart from selectable matches, including when reached through a supporting record. Claim admission repeats the current search under the worker's scope and checks prior selections in the same transaction.
 

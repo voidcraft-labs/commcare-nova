@@ -428,6 +428,15 @@ list.
 
 An HQ source with a conditional case-list form button or a form working on the selected parent requires the source project’s authenticated case-list button setting. The read asks for it only when the source uses it, through the unfiltered membership and filtered project lists. Both initial adoption and a later review of HQ changes carry the answer with the source. A failed read cannot stand in for the setting being off.
 
+An app whose Search selection or Settings save depends on advanced case search
+also needs the authenticated source-project answer. The reader uses it for
+standalone Search and Search on Clear and carries it through the fixed-point
+read. HQ Review checks this dependency even when the app JSON and version
+are unchanged. Its baseline preserves the prior behavior. Its current
+reading uses the current answer. Publish checks that the destination setting
+will keep the accepted choices and that a subsequent HQ Settings save keeps
+the saved additional case types.
+
 Project-space compatibility is derived from what the app actually uses. A
 missing or unverified required capability blocks before Nova writes any remote
 resource, because the imported app would not run as authored. The Search
