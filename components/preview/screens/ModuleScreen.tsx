@@ -12,7 +12,6 @@ import {
 	useLocalizedValues,
 	useTranslationUnitEditor,
 } from "@/components/builder/localization/BuilderLocalizationProvider";
-import { ProjectMediaImage } from "@/components/builder/media/ProjectMediaResource";
 import {
 	choosePreviewMenuTile,
 	previewModuleAsksParentCase,
@@ -101,7 +100,11 @@ import {
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import { showToast } from "@/lib/ui/toastStore";
 import { PreviewMenuChoice, PreviewMenuChoices } from "./MenuLayout";
-import { PreviewCaseListRow, PreviewFormRow } from "./MenuScreenRows";
+import {
+	PreviewCaseListRow,
+	PreviewFormRow,
+	PreviewNavigationIcon,
+} from "./MenuScreenRows";
 
 /** No entry's place, while the screen shows a refusal in place of its list. */
 const NO_ENTRY_VISIBILITY: ReadonlyMap<string, NavigationItemVisibility> =
@@ -539,20 +542,21 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 					}
 					className="nova-focusable w-full flex items-center gap-3 p-3 rounded-lg bg-pv-surface border border-pv-input-border hover:border-pv-input-focus transition-all duration-200 cursor-pointer text-left group"
 				>
-					{child.icon ? (
-						<ProjectMediaImage
-							assetId={child.icon}
-							alt=""
-							className="size-7 rounded-lg object-cover shrink-0"
-						/>
-					) : (
-						<Icon
-							icon={tablerGridDots}
-							width="18"
-							height="18"
-							className="text-nova-text-muted group-hover:text-pv-accent-bright shrink-0"
-						/>
-					)}
+					<PreviewNavigationIcon
+						assetId={child.icon}
+						address={menuSource.iconAddressAt(
+							menuSource.doc.modules[child.uuid],
+						)}
+						className="size-7 rounded-lg object-cover shrink-0"
+						fallback={
+							<Icon
+								icon={tablerGridDots}
+								width="18"
+								height="18"
+								className="text-nova-text-muted group-hover:text-pv-accent-bright shrink-0"
+							/>
+						}
+					/>
 					<div className="text-sm font-medium text-nova-text">{childName}</div>
 					{badges?.get(key) && <Badge variant="muted">{badges.get(key)}</Badge>}
 				</motion.button>
@@ -638,6 +642,9 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 										audioLabel: navigationAudio.audioLabel,
 									}}
 									audioAddress={navigationAudio.audioAddress}
+									iconAddress={menuSource.iconAddressAt(
+										menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,
+									)}
 									index={fIdx}
 									label={
 										(localizedValues.get(
@@ -763,6 +770,9 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 								badge={badges?.get(key)}
 								key={key}
 								form={form}
+								iconAddress={menuSource.iconAddressAt(
+									menuSource.doc.forms[form.uuid],
+								)}
 								audioAddress={
 									menuSource.audioAt(menuSource.doc.forms[form.uuid])
 										.audioAddress

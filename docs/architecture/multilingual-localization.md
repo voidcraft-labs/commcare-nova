@@ -252,6 +252,13 @@ uses the source language’s effective wording for a customized output.
 An inherited control continues to use its ordinary translated text.
 
 HQ’s generated locale keys contain changing positions. The reader resolves each exact key against the document’s current generator, and the emitter projects a saved override back through that generator after applying ordinary translations. A key with no output or a blank value stays inert. An active Search screen has a generated description even when its ordinary description is empty. A Search field hidden in Web Apps can still have a label on Android. Their overrides keep the same output identities as the description or field moves. For navigation files, compare a repeated value with the language’s own map entry because an installation may exclude the full app’s fallback language. A generated icon or playable audio override names an exact packaged path.
+A network icon address stays on the navigation item’s generated locale.
+The ordinary image activates the icon slot and keeps its existing package
+entry. Android resolves HTTP and HTTPS through its network reference factory.
+Web Apps passes a direct HTTP address to the browser and consults the release
+media map for other values. Preview applies the same platform rules. Switching
+the item back to its shared icon removes the locale override.
+
 An audio address saved as generated locale text replaces the ordinary recording
 in that language. It stays on the owning navigation item as text. Android list
 menus play local files, and a grid long press hands an HTTP or HTTPS address to

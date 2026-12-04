@@ -407,7 +407,7 @@ import { showToast } from "@/lib/ui/toastStore";
 import { CaseMap } from "../shared/CaseMap";
 import { useWorkerMessage, WorkerText } from "../shared/WorkerText";
 import { PreviewMenuChoice, PreviewMenuChoices } from "./MenuLayout";
-import { PreviewFormChoiceIcon } from "./MenuScreenRows";
+import { PreviewFormChoiceIcon, PreviewNavigationIcon } from "./MenuScreenRows";
 
 /** Canvas width where search sits beside the results instead of above
  *  them: the same responsive truth the running app follows. */
@@ -4668,6 +4668,9 @@ export function CaseListScreen({
 								>
 									<PreviewFormChoiceIcon
 										form={menuSource.forms[form.uuid] ?? form}
+										iconAddress={menuSource.iconAddressAt(
+											menuSource.doc.forms[form.uuid],
+										)}
 									/>
 									<span
 										data-form-menu-choice-label
@@ -4787,6 +4790,9 @@ export function CaseListScreen({
 							>
 								<PreviewFormChoiceIcon
 									form={menuSource.forms[form.uuid] ?? form}
+									iconAddress={menuSource.iconAddressAt(
+										menuSource.doc.forms[form.uuid],
+									)}
 								/>
 								<span className="min-w-0 flex-1 whitespace-normal break-words text-sm font-medium text-nova-text [overflow-wrap:anywhere]">
 									{localizedFormName}
@@ -4984,15 +4990,16 @@ export function CaseListScreen({
 						onClick={alwaysRegisterAction.onClick}
 						className="mb-4 max-w-full"
 					>
-						{alwaysRegisterAction.icon !== undefined ? (
-							<ProjectMediaImage
-								assetId={alwaysRegisterAction.icon}
-								alt=""
-								className="size-6 shrink-0 rounded-md object-cover"
-							/>
-						) : (
-							<Icon icon={tablerPlus} width="16" height="16" />
-						)}
+						<PreviewNavigationIcon
+							assetId={alwaysRegisterAction.icon}
+							address={menuSource.iconAddressAt(
+								mod?.caseListRegistrationForm?.kind === "always"
+									? mod.caseListRegistrationForm
+									: undefined,
+							)}
+							className="size-6 shrink-0 rounded-md object-cover"
+							fallback={<Icon icon={tablerPlus} width="16" height="16" />}
+						/>
 						{alwaysRegisterAction.label}
 					</Button>
 				)}

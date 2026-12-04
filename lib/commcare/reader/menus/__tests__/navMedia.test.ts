@@ -1169,10 +1169,6 @@ describe("an override of a generated media key in `translations`", () => {
 			"not-an-installation-file",
 			"translations-generated-navigation-file-not-packaged",
 		],
-		[
-			"http://example.invalid/menu-icon.png",
-			"translations-generated-navigation-file-not-packaged",
-		],
 	])(
 		"refuses an unpackaged generated literal even without a resolved asset (%s)",
 		async (path, entry) => {
@@ -1235,6 +1231,143 @@ describe("an override of a generated media key in `translations`", () => {
 			expect(outcome.claims.handOffs.map((ref) => ref.subject)).not.toContain(
 				path,
 			);
+		},
+	);
+
+	it.each(["http", "https"])(
+		"keeps a %s icon address independently of its ordinary file",
+		async (scheme) => {
+			const address = `${scheme}://media.example.invalid/menu.png`;
+			const original = await readWithMedia(app(), (json) => {
+				json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+				json.translations = { en: { "modules.m0.icon": address } };
+			});
+			expect(findings(original)).toEqual([]);
+			if (original.kind !== "read") throw new Error("The menu did not read.");
+			const doc = original.draft.doc;
+			const uuid = doc.moduleOrder[0];
+			const menu = doc.modules[uuid];
+			const languages = effectiveAppLocalization(doc.localization);
+			expect(navigationFilesInLanguage(menu, "eng", languages)).toMatchObject({
+				iconAddress: address,
+			});
+			expect(navigationFilesInLanguage(menu, "spa", languages).icon).toBe(
+				menu.icon,
+			);
+			const assets = manifestFor(doc);
+			const emitted = expandDoc(doc, { assets });
+			const key = "modules.m0.icon";
+			expect(emitted.translations?.en?.[key]).toBe(address);
+			const ordinary = emitted.modules[0].media_image.en;
+			expect(ordinary).toMatch(/^jr:\/\/file\//);
+			const { tables } = compileCczParts(emitted, doc.appName, doc, {
+				assets,
+				runtimeTarget: {
+					server: "production",
+					domain: "media-proof",
+					appId: doc.appId,
+				},
+			});
+			expect(tables.default.get(key)).toBe(address);
+			expect(tables.en.get(key)).toBe(address);
+			expect(tables.es.get(key)).toBe(ordinary);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[{ kind: "setModuleMedia", uuid, icon: null, language: "eng" }],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			expect(verdict.nextDoc.modules[uuid].icon).toBe(menu.icon);
+			expect(
+				verdict.nextDoc.modules[uuid].mediaByLanguage?.eng?.iconAddressOverride,
+			).toBeUndefined();
+		},
+	);
+
+	it("keeps network icon keys on form commands, case list entries and registration actions", async () => {
+		const address = "http://media.example.invalid/linked.png";
+		const original = await readWithMedia(caseListApp(), (json) => {
+			const { item, register } = listBlocks(json);
+			const form = json.modules[1].forms[0] as Record<string, unknown>;
+			for (const carrier of [item, register, form])
+				carrier.media_image = { en: MENU_ICON, es: MENU_ICON };
+			json.translations = {
+				es: {
+					"forms.m1f0.icon": address,
+					"case_lists.m1.icon": address,
+					"case_list_form.m1.icon": address,
+				},
+			};
+		});
+		expect(findings(original)).toEqual([]);
+		if (original.kind !== "read") throw new Error("The app did not read.");
+		const doc = original.draft.doc;
+		const assets = manifestFor(doc);
+		const emitted = expandDoc(doc, { assets });
+		const { tables } = compileCczParts(emitted, doc.appName, doc, {
+			assets,
+			runtimeTarget: {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			},
+		});
+		for (const key of [
+			"forms.m1f0.icon",
+			"case_lists.m1.icon",
+			"case_list_form.m1.icon",
+		]) {
+			expect(emitted.translations?.es?.[key]).toBe(address);
+			expect(tables.es.get(key)).toBe(address);
+			expect(tables.en.get(key)).toMatch(/^jr:\/\/file\//);
+		}
+	});
+
+	it.each([false, true])(
+		"checks the native packaging read of a translated icon carried only by an image map (blank source: %s)",
+		async (blankSource) => {
+			const result = await readWithMedia(caseListApp(), (json) => {
+				const module = json.modules[1];
+				module.media_image = { en: MENU_ICON, es: MENU_ICON };
+				const details = module.case_details as Record<
+					string,
+					Record<string, unknown>
+				>;
+				details.short.columns = [
+					{
+						model: "case",
+						field: "name",
+						format: "enum-image",
+						header: { en: "Visit icon", es: "Visit icon" },
+						enum: [
+							{
+								key: "new",
+								value: { ...(blankSource && { en: "" }), es: OTHER_ICON },
+							},
+						],
+					},
+				];
+				json.translations = { en: { "modules.m1.icon": OTHER_ICON } };
+				json.build_profiles = { english: { name: "English", langs: ["en"] } };
+			});
+			if (blankSource) {
+				expect(findings(result)).toContain(
+					"application-and-settings/translations-generated-navigation-file-not-packaged",
+				);
+			} else {
+				expect(findings(result)).toEqual([]);
+				if (result.kind !== "read")
+					throw new Error("The case image did not read.");
+				const doc = result.draft.doc;
+				const menu = doc.modules[doc.moduleOrder[1]];
+				expect(menu.mediaByLanguage?.eng?.iconOverride).toBe(
+					testMediaAssetId("other-icon"),
+				);
+				expect(menu.caseListConfig?.columns[0]).toMatchObject({
+					kind: "image-map",
+					mapping: [{ value: "new", assetId: testMediaAssetId("other-icon") }],
+				});
+			}
 		},
 	);
 

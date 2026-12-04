@@ -1071,17 +1071,17 @@ function navigationMediaOverrides(
 	const add = (prefix: string, carrier: NavigationMedia | undefined) => {
 		if (!carrier?.mediaByLanguage) return;
 		for (const language of localization.languages) {
-			const { icon, audioLabel, audioAddress } = localization.menuMediaOverride(
-				language,
-				carrier,
-			);
+			const { icon, iconAddress, audioLabel, audioAddress } =
+				localization.menuMediaOverride(language, carrier);
 			if (
+				iconAddress === undefined &&
 				audioAddress === undefined &&
 				(!assets || (icon === undefined && audioLabel === undefined))
 			)
 				continue;
 			const values = byLanguage.get(language) ?? {};
-			if (icon !== undefined && assets)
+			if (iconAddress !== undefined) values[`${prefix}.icon`] = iconAddress;
+			else if (icon !== undefined && assets)
 				values[`${prefix}.icon`] = requireAssetRef(
 					icon,
 					assets,
