@@ -369,14 +369,14 @@ type RetainedIconSlotProps = Omit<UploadedAssetSlotProps, "kind" | "value"> & {
 
 interface ModuleIconSlotProps extends SingleAssetSlotBase {
 	kind: "image";
-	value: ModuleIconRef | undefined;
+	value: IconRef | undefined;
 	onChange: (next: ModuleIconRef | undefined) => void;
 	iconLibrary: "module";
 }
 
 interface FormIconSlotProps extends SingleAssetSlotBase {
 	kind: "image";
-	value: FormIconRef | undefined;
+	value: IconRef | undefined;
 	onChange: (next: FormIconRef | undefined) => void;
 	iconLibrary: "form";
 }

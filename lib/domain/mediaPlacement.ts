@@ -68,6 +68,8 @@ export const retainedMediaPlacementSchema = z.strictObject({
 	site: mediaSiteSchema,
 	asset: mediaAssetIdSchema,
 	sourcePath: z.string().min(1),
+	/** The source installation can supply this file from a target-uploaded logo. */
+	requiresTargetLogo: z.literal(true).optional(),
 });
 export type RetainedMediaPlacement = z.infer<
 	typeof retainedMediaPlacementSchema
@@ -290,7 +292,8 @@ export function retainedMediaAvailability(
 		placements: readonly RetainedMediaPlacement[],
 		languages: ReadonlySet<string> | undefined,
 	) {
-		return placements.some(({ asset, site }) => {
+		return placements.some(({ asset, site, requiresTargetLogo }) => {
+			if (requiresTargetLogo) return true;
 			if (site.kind === "logo" || site.kind === "lookup") return true;
 			if ("layer" in site && site.layer === "override") {
 				if (site.role !== "icon") return false;

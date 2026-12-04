@@ -20,7 +20,7 @@ import {
 import {
 	type BlueprintDoc,
 	caseListRegistrationReturnOf,
-	type FormIconRef,
+	type IconRef,
 	type MediaAssetId,
 	moduleShowsFormsInMenuAbove,
 	moduleUuidOfForm,
@@ -51,7 +51,7 @@ export interface PreviewRegisterAction {
 	readonly labelUnitId: TranslationUnitId;
 	readonly label: string;
 	/** The `always` arm's media where the platform draws it; else undefined. */
-	readonly icon: FormIconRef | undefined;
+	readonly icon: IconRef | undefined;
 	readonly audioLabel: MediaAssetId | undefined;
 }
 

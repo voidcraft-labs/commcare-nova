@@ -4,12 +4,12 @@ import {
 	caseSelectionCanFlowBetweenModules,
 	conditionModulesOf,
 	type Form,
+	type IconRef,
 	type MediaAssetId,
 	type MenuScreen,
 	type MenuScreenEntry,
 	type MenuScreenSource,
 	type Module,
-	type ModuleIconRef,
 	type ModuleScreenLanding,
 	makeTranslationUnitId,
 	menuFormUuidsOf,
@@ -1277,7 +1277,7 @@ export interface PreviewCaseListMenuEntry {
 	readonly labelUnitId: TranslationUnitId;
 	/** The label's source text, shown when no translation applies. */
 	readonly label: string;
-	readonly icon: ModuleIconRef | undefined;
+	readonly icon: IconRef | undefined;
 	readonly audioLabel: MediaAssetId | undefined;
 }
 

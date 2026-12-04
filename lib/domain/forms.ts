@@ -1,7 +1,7 @@
 // lib/domain/forms.ts
 
 import { z } from "zod";
-import { formIconRefSchema } from "./builtinIcons";
+import { iconRefSchema } from "./builtinIcons";
 import { authoredCasePropertyNameSchema } from "./casePropertyName";
 import { formEntryPointSchema } from "./entryPoints";
 import {
@@ -1259,10 +1259,10 @@ export const formSchema = z.strictObject({
 	 * Image shown on the form's menu tile — the per-form
 	 * affordance within a module's menu.
 	 */
-	icon: formIconRefSchema.optional(),
+	icon: iconRefSchema.optional(),
 	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(formIconRefSchema).optional(),
-	mediaByFormerCode: formerNavigationMediaSchema(formIconRefSchema).optional(),
+	mediaByLanguage: navigationMediaSchema(iconRefSchema).optional(),
+	mediaByFormerCode: formerNavigationMediaSchema(iconRefSchema).optional(),
 	/** Audio version of the form's menu label, for audio-prompt playback. */
 	audioLabel: mediaAssetIdSchema.optional(),
 });

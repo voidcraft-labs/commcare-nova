@@ -74,7 +74,7 @@ import {
 	buildProfileLanguageLabel,
 	publishedLanguageCodes,
 } from "@/lib/commcare/targetBuildProfiles";
-import { missingNavigationLogoCarriers } from "@/lib/commcare/targetLogoRefs";
+import { missingTargetLogoCarriers } from "@/lib/commcare/targetLogoRefs";
 import {
 	COMMCARE_VERSION_FLOOR,
 	compareToVersionFloor,
@@ -2446,7 +2446,7 @@ export async function runDeploymentPreflight(
 		});
 	}
 
-	const missingLogoCarriers = missingNavigationLogoCarriers(
+	const missingLogoCarriers = missingTargetLogoCarriers(
 		boundary.prepared.doc,
 		boundary.prepared.assets,
 		targetApp?.source ?? null,
@@ -2458,10 +2458,10 @@ export async function runDeploymentPreflight(
 	);
 	if (missingLogoCarriers.length > 0) {
 		const detail =
-			"This app uses a translated menu image that an uploaded logo delivers. You can bring in the latest CommCare HQ changes or choose another menu image.";
+			"This app uses a translated image that an uploaded logo delivers. You can bring in the latest CommCare HQ changes or choose another image.";
 		checks.push({
 			id: "app-readiness",
-			title: "Translated menu images",
+			title: "Translated images",
 			status: "blocked",
 			detail,
 			items: missingLogoCarriers,

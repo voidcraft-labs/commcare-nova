@@ -69,12 +69,11 @@ import type {
 	CaseListConfig,
 	CaseListRegistrationReturn,
 	CaseSearchConfig,
-	FormIconRef,
 	FormType,
+	IconRef,
 	MediaAssetId,
 	MenuScreen,
 	Module,
-	ModuleIconRef,
 	SearchWorkflow,
 	Uuid,
 } from "@/lib/domain";
@@ -142,7 +141,7 @@ export interface GetModuleFormSummary {
 	name: string;
 	type: FormType;
 	fieldCount: number;
-	icon: FormIconRef | null;
+	icon: IconRef | null;
 	audio_label: MediaAssetId | null;
 	files_by_language?: LanguageFiles[];
 	/**
@@ -185,7 +184,7 @@ export type GetModuleResult =
 			searchResultsName: string | null;
 			child_module_uuids: Uuid[];
 			case_type: string | null;
-			icon: ModuleIconRef | null;
+			icon: IconRef | null;
 			audio_label: MediaAssetId | null;
 			files_by_language?: LanguageFiles[];
 			display_condition: Expression | null;
@@ -226,7 +225,7 @@ export type GetModuleResult =
 			 *  module's name. */
 			caseListMenuItem: {
 				label: string | null;
-				icon: ModuleIconRef | null;
+				icon: IconRef | null;
 				audio_label: MediaAssetId | null;
 				files_by_language?: LanguageFiles[];
 			} | null;
@@ -256,7 +255,7 @@ export type CaseListRegistrationRead =
 			label: string | null;
 			afterSubmit: CaseListRegistrationReturn;
 			followsFormAfterSubmit: boolean;
-			icon: FormIconRef | null;
+			icon: IconRef | null;
 			audio_label: MediaAssetId | null;
 			files_by_language?: LanguageFiles[];
 	  };

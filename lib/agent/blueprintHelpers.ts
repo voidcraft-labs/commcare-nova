@@ -63,12 +63,11 @@ import type {
 	FieldKind,
 	FieldPatchFor,
 	Form,
-	FormIconRef,
 	FormType,
+	IconRef,
 	Media,
 	MediaAssetId,
 	Module,
-	ModuleIconRef,
 	PostSubmitDestination,
 	SearchInputDef,
 	Uuid,
@@ -254,7 +253,7 @@ export function setFieldMediaMutations(
  * Both slots are set in one call — pass `null` on either to clear it. */
 export function setModuleMediaMutations(
 	moduleUuid: Uuid,
-	icon: ModuleIconRef | null,
+	icon: IconRef | null,
 	audioLabel: MediaAssetId | null,
 ): Mutation[] {
 	return [{ kind: "setModuleMedia", uuid: moduleUuid, icon, audioLabel }];
@@ -266,7 +265,7 @@ export function setModuleMediaMutations(
  * mutation so a clear survives the SSE wire as an explicit `null`. */
 export function setFormMediaMutations(
 	formUuid: Uuid,
-	icon: FormIconRef | null,
+	icon: IconRef | null,
 	audioLabel: MediaAssetId | null,
 ): Mutation[] {
 	return [{ kind: "setFormMedia", uuid: formUuid, icon, audioLabel }];

@@ -16,6 +16,7 @@
  */
 
 import { type BlueprintDoc, effectiveAppLocalization } from "@/lib/domain";
+import { caseMappingRowUuid } from "@/lib/domain/caseMappingRows";
 import {
 	activeRetainedMediaPlacements,
 	mediaSiteKey,
@@ -53,7 +54,7 @@ export function uploadedLogoPaths(
 	return paths;
 }
 
-export function missingNavigationLogoCarriers(
+export function missingTargetLogoCarriers(
 	doc: BlueprintDoc,
 	assets: AssetManifest,
 	source: Pick<HqAppSource, "logoRefs" | "multimediaMap"> | null,
@@ -67,11 +68,19 @@ export function missingNavigationLogoCarriers(
 		),
 	);
 	const logoPaths = uploadedLogoPaths(source?.logoRefs ?? {});
+	const verifiedLogo = (path: string | undefined) =>
+		path !== undefined &&
+		logoPaths.has(path) &&
+		paths.has(path) &&
+		!unverified?.has(path);
 	const languages = effectiveAppLocalization(doc.localization);
 	const placements = activeRetainedMediaPlacements(doc);
 	const ordinary = [...placements.values()].filter(
-		({ site }) =>
-			site.kind !== "logo" && !("layer" in site && site.layer === "override"),
+		({ site, requiresTargetLogo }) =>
+			!requiresTargetLogo &&
+			site.kind !== "logo" &&
+			!(site.kind === "case-image" && site.view !== undefined) &&
+			!("layer" in site && site.layer === "override"),
 	);
 	const isOrdinaryFileInstalled = retainedMediaAvailability(
 		doc,
@@ -88,8 +97,54 @@ export function missingNavigationLogoCarriers(
 			new Set(profile.languages.map((tag) => languages.wireCodes[tag])),
 		),
 	}));
+	const retainedOrdinaryInEveryInstallation = (
+		assetId: string,
+		sourcePath: string,
+		language: string,
+	) =>
+		isOrdinaryFileInstalled(assetId, sourcePath) &&
+		profileAvailability.every(
+			({ languages, carries }) =>
+				!languages.has(language) || carries(assetId, sourcePath),
+		);
+	const caseImagesByRow = new Map<string, string[]>();
+	for (const {
+		asset,
+		sourcePath,
+		site,
+		requiresTargetLogo,
+	} of placements.values()) {
+		if (!requiresTargetLogo || site.kind !== "case-image") continue;
+		const language = languages.languageOrder.find(
+			(tag) => languages.wireCodes[tag] === site.language,
+		);
+		if (
+			language === undefined ||
+			retainedOrdinaryInEveryInstallation(asset, sourcePath, language)
+		)
+			continue;
+		if (verifiedLogo(placedMediaRef(asset, sourcePath, assets))) continue;
+		const paths = caseImagesByRow.get(site.row) ?? [];
+		paths.push(asset);
+		caseImagesByRow.set(site.row, paths);
+	}
 	return [...walkAssetRefs(doc)].flatMap((reference) => {
 		const { location, assetId } = reference;
+		if (location.kind === "image_map_mapping") {
+			const column = doc.modules[
+				location.moduleUuid
+			]?.caseListConfig?.columns.find(
+				(one) => one.uuid === location.columnUuid,
+			);
+			if (column?.kind !== "image-map") return [];
+			const row = column.mapping[location.rowIndex];
+			return row &&
+				caseImagesByRow
+					.get(caseMappingRowUuid(column.uuid, row))
+					?.includes(assetId)
+				? [describeCarrier(reference)]
+				: [];
+		}
 		const { language } = location;
 		if (!location.iconPackagedByLogo || !language) return [];
 		const base =
@@ -116,10 +171,10 @@ export function missingNavigationLogoCarriers(
 			);
 		if (
 			retained
-				? isOrdinaryFileInstalled(assetId, retained.sourcePath) &&
-					profileAvailability.every(
-						({ languages, carries }) =>
-							!languages.has(language) || carries(assetId, retained.sourcePath),
+				? retainedOrdinaryInEveryInstallation(
+						assetId,
+						retained.sourcePath,
+						language,
 					)
 				: navigationAssetPackaged(doc, languages, "icon", language, assetId)
 		)
@@ -128,12 +183,7 @@ export function missingNavigationLogoCarriers(
 		const path = retained
 			? placedMediaRef(assetId, retained.sourcePath, assets)
 			: asset && jrFileRef(asset.wirePath);
-		return !path ||
-			!logoPaths.has(path) ||
-			!paths.has(path) ||
-			unverified?.has(path)
-			? [describeCarrier(reference)]
-			: [];
+		return verifiedLogo(path) ? [] : [describeCarrier(reference)];
 	});
 }
 
