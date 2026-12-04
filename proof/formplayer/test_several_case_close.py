@@ -427,8 +427,11 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
                 ("post_form_workflow", "form"),
                 ("form_links_xpath_expressions", "true()"),
                 ("form_links_form_ids", f"{module.unique_id}.{target.unique_id}"),
+                ("datums_json", "[]"),
                 ("post_form_workflow_fallback", "default"),
             ], "give the first form an automatic link and a direct entry")
+            saved = operations.held_app(unit, app_id).get_module(0).get_form(source_index)
+            assert len(saved.form_links) == 1 and saved.form_links[0].form_id == target.unique_id
             with apps.served(published, formplayer_runner, database=database, label="linked-direct-selection") as served:
                 with served.run("linked-direct-selection"):
                     web = apps.web(formplayer_runner, served)
