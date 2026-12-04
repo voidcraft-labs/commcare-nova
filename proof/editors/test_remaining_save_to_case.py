@@ -1743,27 +1743,29 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
         check("reopened", title)
 
 
-@pytest.mark.parametrize(("conditional_retype", "selected_type"), [
-    pytest.param(False, "case", id="two-notes"),
-    pytest.param(True, "case", id="optional-retype"),
-    pytest.param(True, "household", id="optional-retype-secondary-case-type"),
+@pytest.mark.parametrize(("conditional_retype", "selected_type", "renamed_type_menu"), [
+    pytest.param(False, "case", False, id="two-notes"),
+    pytest.param(True, "case", False, id="optional-retype"),
+    pytest.param(True, "household", False, id="optional-retype-secondary-case-type"),
+    pytest.param(True, "household", True, id="optional-retype-renamed-type-menu"),
 ])
 def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
-    hq, core_runner, editor_driver, tmp_path, conditional_retype, selected_type,
+    hq, core_runner, editor_driver, tmp_path, conditional_retype, selected_type, renamed_type_menu,
 ):
     from dataclasses import replace
+    from urllib.parse import parse_qsl
 
     from corehq import privileges
     from corehq.apps.app_manager.xform_builder import XFormBuilder
 
-    from proof.editors import vellum
+    from proof.editors import pages, vellum
     from proof.editors.conftest import write_evidence
     from proof.hq import redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import retain
     from proof.matrix.bases import _pages
-    from proof.matrix.bases.new_app import BASE as CASE_LIST
+    from proof.matrix.bases.new_app import BASE as CASE_LIST, registration_source
     from proof.matrix.variants.questions import MENU_CASE, _block
 
     witness = (
@@ -1772,14 +1774,36 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
     )
     if selected_type != "case":
         witness += f"-{selected_type}"
-    configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
+    if renamed_type_menu:
+        witness += "-renamed-menu"
+    configuration = replace(
+        CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"},
+        flags={"CASE_SEARCH_ADVANCED"} if selected_type != "case" else set(),
+    )
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
         if selected_type != "case":
+            _pages.new_case_module(author, app_id, name="Households", case_type=selected_type)
+            for position in (0, 1):
+                ops.upload_form_source(author, app_id, 1, position, registration_source, f"secondary-{position}")
+            _pages.save_case_actions(author, app_id, 1, 0, name_path="/data/full_name")
             _pages.save_module_attributes(author, app_id, 0, [
                 ("additional_case_types", selected_type),
             ], "second case type")
+            if renamed_type_menu:
+                _pages.save_module_attributes(author, app_id, 1, [
+                    ("case_type", "historic_household"),
+                ], "rename the secondary type menu")
+            menu_id = operations.held_app(state, app_id).get_module(0).unique_id
+            saved = pages.fresh_section_save(editor_driver, state, pages.MODULE_SETTINGS, app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            sent = [value for key, value in parse_qsl(saved.save.body.decode())
+                    if key == "additional_case_types"]
+            held = operations.held_app(state, app_id).get_module(0).search_config.additional_case_types
+            assert held == [selected_type], (held, sent)
+            assert sent == ([] if renamed_type_menu else [selected_type]), sent
+            write_evidence(f"{witness}-settings-save", {"sent": sent, "held": held})
 
         def authored_form(name):
             source = XFormBuilder(name)
@@ -1893,7 +1917,12 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             "id": witness, "mode": "first-read", "input": source,
             "holds": [{"key": "app", "pointer": "", "value": None}],
         }])
-        assert reading["kind"] == "read", reading
+        if renamed_type_menu:
+            write_evidence(f"{witness}-reader-verdict", reading.get("findings", []))
+            assert any(row["code"] == "case-search/additional-record-type-without-menu"
+                       for row in reading.get("findings", [])), reading.get("findings")
+            return
+        assert reading["kind"] == "read", reading.get("findings")
         fields = reading["held"][0]["found"]["fields"]
         arrival = next(uuid for uuid, question in fields.items() if question["id"] == "arrival")
         renamed = "Arrival and check-in"
