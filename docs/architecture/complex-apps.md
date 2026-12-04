@@ -4191,6 +4191,11 @@ transaction verifies the same ordered occurrences. Case-list destinations omit t
 selection only when the regenerated frame actually reaches the list. Flattened
 modules, case list registration forms, registry smart links, and unbound query
 arguments are excluded. Formless modules retain their actual module-menu step.
+HQ chooses the claim request's argument shape from the destination menu.
+When a several-case destination takes a single parent case, HQ's claim
+request refers to a selected-entities instance the parent never supplies.
+The native build fails before release. Two scalar arguments for a parent and
+child use the ordinary case datums.
 HQ's `EndpointsHelper` and `WorkflowHelper.get_frame_children`, plus
 `session_endpoint_remote_request.xml` and its multi-select fixture, define the
 wire contract. Search, claim, and known-case hydration URLs all use the selected

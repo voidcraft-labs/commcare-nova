@@ -455,6 +455,77 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
                     evidence("supplied-collection-linked-effects", {"first": first_tx, "last": last_tx, "hq": effects})
 
 
+
+@pytest.mark.parametrize(("multiple_parent", "multiple_child", "module_link"), [
+    pytest.param(True, True, False, id="related-several-case-parent"),
+    pytest.param(False, True, False, id="scalar-parent-several-case-form-link"),
+    pytest.param(False, True, True, id="scalar-parent-several-case-menu-link"),
+    pytest.param(False, False, False, id="related-scalar-case-form-link"),
+])
+def test_direct_arguments_supply_each_related_case(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+    multiple_parent, multiple_child, module_link,
+):
+    """Keep HQ's actual build limits and a working two-argument control."""
+    from dataclasses import replace
+
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+    from proof.webapps.hq import ReleaseRefused
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    parent = replace(seed, case_id="arg-parent", case_type="parent_sample", name="Parent")
+    child = replace(seed, case_id="arg-child", name="Child",
+                    indices=(("parent", "parent_sample", parent.case_id, "child"),))
+    control = replace(seed, case_id="arg-child-control", name="Child control")
+    database = replace(database, cases=(parent, child, control))
+    with apps.published(document, core_runner, "maximum") as published:
+        unit, app_id = published.unit, published.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/case_type", "parent_sample")
+        ops.set_json(author, app_id, "/modules/0/case_details/short/multi_select", multiple_parent)
+        ops.set_json(author, app_id, "/modules/1/case_details/short/multi_select", multiple_child)
+        app = operations.held_app(unit, app_id)
+        ops.set_json(author, app_id, "/modules/1/parent_select", {
+            "active": True, "relationship": "parent", "module_id": app.modules[0].unique_id,
+            "doc_type": "ParentSelect",
+        })
+        if module_link:
+            ops.set_json(author, app_id, "/modules/1/session_endpoint_id", "argument_child")
+        else:
+            _pages.save_form_attributes(author, app_id, 1, 0, [("session_endpoint_id", "argument_child")],
+                                        "give the child form a link with two related case arguments")
+        if multiple_child:
+            failure = "invalid parent select id" if multiple_parent else "Instance reference not recognized: parent_id"
+            with pytest.raises(ReleaseRefused, match=failure) as refusal:
+                with apps.served(published, formplayer_runner, database=database, label="invalid-mixed-arguments"):
+                    pytest.fail("HQ built a related case link with incompatible argument shapes")
+            evidence("related-case-link-build-refusal", str(refusal.value))
+            return
+        with apps.served(published, formplayer_runner, database=database, label="direct-related-scalars") as served:
+            with served.run("direct-related-scalars"):
+                web = apps.web(formplayer_runner, served)
+                opened = web.navigate([], route="get_endpoint", endpoint_id="argument_child",
+                                      endpoint_args={"parent_id": parent.case_id, "case_id": child.case_id})
+                evidence("direct-related-case-form", opened)
+                assert screen_kind(opened) == "form" and opened["title"] == "Close sample", opened
+                result = web.submit(opened["session_id"], {})
+                assert result["status"] == "success", result
+                [submission] = served.hq.submissions
+                payload = etree.fromstring(submission.instance)
+                blocks = [(block.get("case_id"), block.find(CLOSE) is not None) for block in payload.iter(CASE)]
+                assert blocks == [(child.case_id, True)]
+                effects = _held(served.domain, [child.case_id, control.case_id, parent.case_id])
+                assert effects[child.case_id]["closed"]
+                assert not effects[control.case_id]["closed"] and not effects[parent.case_id]["closed"]
+                evidence("direct-related-case-effects", effects)
+
+
 @pytest.mark.reader("webapps")
 def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_id(
     hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence,
