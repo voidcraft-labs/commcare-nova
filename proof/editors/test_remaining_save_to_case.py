@@ -1743,9 +1743,13 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
         check("reopened", title)
 
 
-@pytest.mark.parametrize("conditional_retype", [False, True], ids=["two-notes", "optional-retype"])
+@pytest.mark.parametrize(("conditional_retype", "selected_type"), [
+    pytest.param(False, "case", id="two-notes"),
+    pytest.param(True, "case", id="optional-retype"),
+    pytest.param(True, "household", id="optional-retype-secondary-case-type"),
+])
 def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
-    hq, core_runner, editor_driver, tmp_path, conditional_retype,
+    hq, core_runner, editor_driver, tmp_path, conditional_retype, selected_type,
 ):
     from dataclasses import replace
 
@@ -1758,6 +1762,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import retain
+    from proof.matrix.bases import _pages
     from proof.matrix.bases.new_app import BASE as CASE_LIST
     from proof.matrix.variants.questions import MENU_CASE, _block
 
@@ -1765,10 +1770,16 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
         "scoped-optional-retype-and-later-note"
         if conditional_retype else "same-case-block-name-in-two-groups"
     )
+    if selected_type != "case":
+        witness += f"-{selected_type}"
     configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
+        if selected_type != "case":
+            _pages.save_module_attributes(author, app_id, 0, [
+                ("additional_case_types", selected_type),
+            ], "second case type")
 
         def authored_form(name):
             source = XFormBuilder(name)
@@ -1814,7 +1825,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
         form = operations.held_app(state, app_id).get_module(0).get_form(1)
         form_id, xmlns = form.unique_id, form.xmlns
         selected = "scoped-notes"
-        initial = _case(selected, _create("case", "Earlier name").replace("u-1", "test_uuid"))
+        initial = _case(selected, _create(selected_type, "Earlier name").replace("u-1", "test_uuid"))
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(initial.encode()))
         expected = {"arrival_note": "Checked in", "departure_note": "On the way home"}
@@ -1835,7 +1846,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 if decision == "no":
                     del answers["/data/arrival/note"]
                     del observed["arrival_note"]
-            expected_type = "visit" if decision == "yes" else "case"
+            expected_type = "visit" if decision == "yes" else selected_type
             current = operations.held_app(state, app_id).get_form(form_id)
             assert current.xmlns == xmlns
             built = compare.build(state, app_id, record)
