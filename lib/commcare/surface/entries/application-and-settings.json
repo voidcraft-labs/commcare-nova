@@ -1990,6 +1990,7 @@
 		"section": "Application",
 		"item": "A navigation audio locale override holds legacy text or a web address in place of a local recording",
 		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-audio-without-local-reference",
 		"disposition": "HELD",
 		"dispositionCell": "**HELD**: preserves the saved audio address on its navigation item and language. Android list menus require an installed recording, while a grid long press can play a network recording. A Web Apps list shows the audio control and resolves the address using its released media map or direct HTTP.",
 		"slotChanges": [],

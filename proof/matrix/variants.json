@@ -44,28 +44,32 @@
 		"id": "hq-advanced/advanced-menu-whose-forms-read-the-search",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advanced-inline-search-without-entry-query",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "menu",
-			"menu": 1,
-			"name": "Member visits"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config",
 			"value": {
-				"search_button_label": { "en": "Search All Cases" },
+				"search_button_label": {
+					"en": "Search All Cases"
+				},
 				"properties": [
 					{
 						"name": "case_name",
-						"label": { "en": "Name" },
+						"label": {
+							"en": "Name"
+						},
 						"hint": {},
 						"hidden": false,
 						"allow_blank_value": false,
 						"exclude": false,
-						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"required": {
+							"test": null,
+							"text": {},
+							"doc_type": "Assertion"
+						},
 						"validations": [],
-						"itemset": { "doc_type": "Itemset" },
+						"itemset": {
+							"doc_type": "Itemset"
+						},
 						"is_group": false,
 						"doc_type": "CaseSearchProperty"
 					}
@@ -83,7 +87,29 @@
 				"inline_search": true,
 				"doc_type": "CaseSearch"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/heldKind",
+				"value": "advanced"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseSearchConfig/formsReadSearch",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/advanced-menu-with-a-narrowed-case-list-item",
@@ -2832,13 +2858,7 @@
 	{
 		"id": "hq-advanced/advanced-inline-search-with-an-excluded-prompt",
 		"base": "hq-advanced",
-		"entry": "menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one",
-		"standing": "not-yet",
-		"place": {
-			"kind": "menu",
-			"menu": 1,
-			"name": "Member visits"
-		},
+		"entry": "menus-and-case-lists/advanced-inline-search-without-entry-query",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config",
@@ -2882,18 +2902,70 @@
 				"inline_search": true,
 				"doc_type": "CaseSearch"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/heldKind",
+				"value": "advanced"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseSearchConfig/formsReadSearch",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/advanced-inline-search-with-automatic-start",
 		"base": "hq-advanced",
 		"entry": "menus-and-case-lists/advanced-inline-search-without-entry-query",
-		"standing": "fix-in-hq",
-		"place": { "kind": "menu", "menu": 1, "name": "Member visits" },
 		"change": {
 			"op": "named",
 			"name": "advanced_inline_search_with_automatic_start"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/heldKind",
+				"value": "advanced"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseSearchConfig/formsReadSearch",
+				"value": true
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseSearchConfig/workflow",
+				"value": "skipToResults"
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/visitor-opened-with-a-hyphenated-index",
@@ -27471,7 +27543,7 @@
 		"holds": [
 			{
 				"key": ["module", { "$menu": 0 }],
-				"pointer": "/mediaByLanguage/eng/silentAudioOverride",
+				"pointer": "/mediaByLanguage/eng/ordinaryAudioAddress",
 				"value": "not-an-installation-file"
 			}
 		]

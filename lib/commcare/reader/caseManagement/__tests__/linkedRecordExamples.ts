@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { Element } from "domhandler";
 import { appendChild, findOne } from "domutils";
+import { expect } from "vitest";
 import { serializeXml } from "@/lib/commcare/serializeXml";
 import { parseXml } from "@/lib/commcare/xmlParse";
-import { expect } from "vitest";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { inputFor } from "../../__tests__/novaExport";
@@ -117,6 +117,7 @@ export async function readLinkedExample(
 	appId: string,
 	linkedKey?: string,
 	trimmedNameSource?: string,
+	searchVariant?: string,
 ) {
 	const variants: {
 		id: string;
@@ -129,6 +130,13 @@ export async function readLinkedExample(
 		readFileSync(`proof/hq-apps/${variant.base}/app-source.json`, "utf8"),
 	);
 	const body = JSON.parse(source.body);
+	if (searchVariant !== undefined) {
+		const search = variants.find((row) => row.id === searchVariant);
+		if (search?.change.pointer !== "/modules/1/search_config")
+			throw new Error(searchVariant);
+		body.cloudcare_enabled = true;
+		body.modules[1].search_config = search.change.value;
+	}
 	const parts = variant.change.pointer
 		.slice(1)
 		.split("/")
