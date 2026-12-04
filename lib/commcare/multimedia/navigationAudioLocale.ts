@@ -20,6 +20,7 @@ export function navigationAudioLocale(
 	language: string,
 	profileLanguages?: readonly string[],
 	forDefault = false,
+	selected?: (wireCode: string, layer: "ordinary" | "override") => void,
 ): NavigationAudioReference | undefined {
 	const installed = profileLanguages ?? app.languageOrder;
 	const physical = (tag: string) => {
@@ -28,8 +29,10 @@ export function navigationAudioLocale(
 			? storedNavigationFile(carrier, "audioLabel", tag)
 			: { address };
 	};
-	const ordinary = (tag: string) =>
-		physical(effectiveNavigationMediaLanguage(carrier, "audioLabel", tag, app));
+	const ordinaryTag = (tag: string) =>
+		effectiveNavigationMediaLanguage(carrier, "audioLabel", tag, app);
+	const ordinary = (tag: string) => physical(ordinaryTag(tag));
+	const codeOf = (tag: string) => app.wireCodes[tag] ?? tag;
 	const exists = (
 		value: ReturnType<typeof physical>,
 	): value is NavigationAudioReference => value !== "blank" && value != null;
@@ -42,7 +45,13 @@ export function navigationAudioLocale(
 			: navigationMediaOverride(carrier, "audioLabel", tag);
 	};
 	if (!forDefault) {
-		const value = translated(language) ?? ordinary(language);
+		const override = translated(language);
+		const value = override ?? ordinary(language);
+		if (exists(value) && typeof value === "string") {
+			if (override === undefined)
+				selected?.(codeOf(ordinaryTag(language)), "ordinary");
+			else selected?.(codeOf(language), "override");
+		}
 		return exists(value) ? value : undefined;
 	}
 
@@ -66,9 +75,15 @@ export function navigationAudioLocale(
 	let blank: NavigationAudioReference | undefined;
 	for (const tag of installed) {
 		const strict = ordinary(tag);
-		const value = translated(tag) ?? (exists(strict) ? strict : loose);
+		const override = translated(tag);
+		const value = override ?? (exists(strict) ? strict : loose);
 		if (!exists(value)) continue;
-		if (typeof value === "string") return value;
+		if (typeof value === "string") {
+			if (override !== undefined) selected?.(codeOf(tag), "override");
+			else if (exists(strict)) selected?.(codeOf(ordinaryTag(tag)), "ordinary");
+			else if (earliest !== undefined) selected?.(earliest, "ordinary");
+			return value;
+		}
 		const address = defaultTableText(value.address);
 		if (address !== "") return { address };
 		blank = { address };
@@ -83,8 +98,16 @@ export function workerNavigationAudio(
 	app: EffectiveAppLocalization,
 	language: string,
 	profileLanguages?: readonly string[],
+	selected?: (wireCode: string, layer: "ordinary" | "override") => void,
 ): { audioLabel?: NavigationMedia["audioLabel"]; audioAddress?: string } {
-	const named = navigationAudioLocale(carrier, app, language, profileLanguages);
+	const named = navigationAudioLocale(
+		carrier,
+		app,
+		language,
+		profileLanguages,
+		false,
+		selected,
+	);
 	const workerValue = (value: typeof named) =>
 		typeof value === "string" || value === undefined
 			? value
@@ -94,7 +117,14 @@ export function workerNavigationAudio(
 		typeof direct === "string" || direct?.address !== undefined
 			? direct
 			: workerValue(
-					navigationAudioLocale(carrier, app, language, profileLanguages, true),
+					navigationAudioLocale(
+						carrier,
+						app,
+						language,
+						profileLanguages,
+						true,
+						selected,
+					),
 				);
 	return typeof value === "string"
 		? { audioLabel: value }

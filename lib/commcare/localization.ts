@@ -25,10 +25,18 @@ import {
 	type WireStringSource,
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
+import {
+	activeRetainedMediaPlacements,
+	formMediaSiteOwners,
+	mediaSiteKey,
+	type NavigationMediaSite,
+	navigationMediaSiteOwners,
+} from "@/lib/domain/mediaPlacement";
 import type { CalculatedSort, SearchInputGroup } from "@/lib/domain/modules";
 import {
 	type Media,
 	type MediaAssetId,
+	type MediaRole,
 	type MediaValues,
 	storedFormMedia,
 } from "@/lib/domain/multimedia";
@@ -65,9 +73,22 @@ export interface CommCareLocalization {
 		code: string,
 		carrier: NavigationMedia<T>,
 	): Pick<NavigationMedia<T>, "icon" | "audioLabel"> & {
+		iconSourcePath?: string;
+		audioSourcePath?: string;
 		iconAddress?: string;
 		audioAddress?: string;
 	};
+	formMediaSourcePath(
+		code: string,
+		bundle: Media | undefined,
+		role: MediaRole,
+	): string | undefined;
+	navigationSourcePath(
+		code: string,
+		carrier: NavigationMedia,
+		role: NavigationMediaSite["role"],
+		layer: NavigationMediaSite["layer"],
+	): string | undefined;
 	menuMediaOverride(
 		code: string,
 		carrier: NavigationMedia,
@@ -88,6 +109,7 @@ export interface CommCareLocalization {
 		code: string,
 		carrier: NavigationMedia,
 		forDefault: boolean,
+		selected?: (wireCode: string, layer: "ordinary" | "override") => void,
 	): NavigationAudioReference | undefined;
 	ordinaryMenuMedia(
 		code: string,
@@ -172,6 +194,22 @@ export function commCareLocalization(
 		return tag;
 	};
 
+	const retainedFiles = activeRetainedMediaPlacements(doc);
+	const navigationOwners = navigationMediaSiteOwners(doc);
+	const formMediaOwners = formMediaSiteOwners(doc);
+	const navigationSourcePath: CommCareLocalization["navigationSourcePath"] = (
+		code,
+		carrier,
+		role,
+		layer,
+	) => {
+		const owner = navigationOwners.get(carrier);
+		if (!owner) return undefined;
+		return retainedFiles.get(
+			mediaSiteKey({ ...owner, role, language: code, layer }),
+		)?.sourcePath;
+	};
+
 	const units = snapshotTranslationUnits(doc);
 	const searchGroupByUnit = new Map(
 		Object.values(doc.modules).flatMap((module) =>
@@ -237,13 +275,34 @@ export function commCareLocalization(
 		languages: plan.languages,
 		defaultLanguage: plan.defaultLanguage,
 		navigationMedia(code, carrier) {
-			return navigationFilesInLanguage(
+			const physical: { iconSourcePath?: string; audioSourcePath?: string } =
+				{};
+			const files = navigationFilesInLanguage(
 				carrier,
 				tagFor(code),
 				effective,
 				profileUuid === undefined ? undefined : order,
+				({ role, wireCode, layer }) => {
+					const slot = role === "icon" ? "iconSourcePath" : "audioSourcePath";
+					physical[slot] = navigationSourcePath(
+						wireCode,
+						carrier,
+						role === "icon" ? "icon" : "audio",
+						layer,
+					);
+				},
+			);
+			return { ...files, ...physical };
+		},
+		formMediaSourcePath(code, bundle, role) {
+			const owner = bundle && formMediaOwners.get(bundle);
+			return (
+				owner &&
+				retainedFiles.get(mediaSiteKey({ ...owner, language: code, role }))
+					?.sourcePath
 			);
 		},
+		navigationSourcePath,
 		menuMediaOverride(code, carrier) {
 			const tag = tagFor(code);
 			return {
@@ -262,13 +321,14 @@ export function commCareLocalization(
 				audioAddress: ordinaryNavigationAudioAddress(carrier, tag),
 			};
 		},
-		menuAudioLocale(code, carrier, forDefault) {
+		menuAudioLocale(code, carrier, forDefault, selected) {
 			return navigationAudioLocale(
 				carrier,
 				effective,
 				tagFor(code),
 				profileUuid === undefined ? undefined : order,
 				forDefault,
+				selected,
 			);
 		},
 		ordinaryMenuMedia(code, carrier) {

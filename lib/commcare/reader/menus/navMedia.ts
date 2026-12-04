@@ -11,6 +11,7 @@ import {
 	type MediaKind,
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
+import type { RetainedMediaPlacement } from "@/lib/domain/mediaPlacement";
 import { type MediaAssetId, mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import {
 	isNavigationIconAddress,
@@ -43,6 +44,7 @@ import {
 import type { ReadContext } from "../context";
 import { compareCodePoints } from "../hqText";
 import { isJsonObject, type JsonCursor, pointerToken } from "../jsonCursor";
+import { mediaPlacementCandidates } from "../mediaPlacementCandidates";
 import type { PendingMedia, ReaderMediaResolution } from "../types";
 
 const M = "menus-and-case-lists";
@@ -377,6 +379,85 @@ type AcceptedOverride = {
 
 const acceptedOverrides = new WeakMap<HeldTranslationKey, AcceptedOverride>();
 
+type NavigationFileOccurrence = {
+	readonly asset: MediaAssetId;
+	readonly sourcePath: string;
+	readonly place: HqPlace;
+	readonly carrierClass: string;
+	readonly role: "icon" | "audio";
+	readonly language: string;
+	readonly layer: "ordinary" | "override";
+};
+
+const separateNavFilePaths = new WeakMap<ReadContext, ReadonlySet<string>>();
+
+export function keepsSeparateNavigationPath(
+	ctx: ReadContext,
+	path: string,
+): boolean {
+	return separateNavFilePaths.get(ctx)?.has(path) === true;
+}
+
+const ordinaryNavigationFiles = new WeakMap<
+	ReadContext,
+	NavigationFileOccurrence[]
+>();
+
+function navigationPlacement(
+	ctx: ReadContext,
+	ref: NavigationFileOccurrence,
+): RetainedMediaPlacement | undefined {
+	if (!("menu" in ref.place)) return undefined;
+	const place = ref.place;
+	const menu = ctx.draft.modules.find((one) => one.index === place.menu);
+	if (menu === undefined) return undefined;
+	const kind =
+		place.kind === "form"
+			? "form"
+			: ref.carrierClass === "CaseList"
+				? "case-list"
+				: ref.carrierClass === "CaseListForm"
+					? "register"
+					: "module";
+	const owner =
+		place.kind === "form"
+			? menu.forms.find((form) => form.index === place.form)?.uuid
+			: menu.uuid;
+	if (owner === undefined) return undefined;
+	return {
+		asset: ref.asset,
+		sourcePath: ref.sourcePath,
+		site: {
+			kind,
+			owner,
+			role: ref.role,
+			language: ref.language,
+			layer: ref.layer,
+		},
+	};
+}
+
+function separateInstallationPaths(
+	ctx: ReadContext,
+	asset: MediaAssetId,
+	path: string,
+): boolean {
+	const inventory = ordinarySourcePaths(ctx);
+	const packaged = (address: string) =>
+		inventory.full.has(address)
+			? [...inventory.byLanguage]
+					.filter(([, paths]) => paths.has(address))
+					.map(([lang]) => lang)
+			: [];
+	const original = JSON.stringify(packaged(path));
+	return ctx.facts.mediaReferences.some(
+		(ref) =>
+			ref.assetId === asset &&
+			ref.path !== path &&
+			JSON.stringify(packaged(ref.path)) !== original,
+	);
+}
+
 const ordinaryPathsByLanguage = new WeakMap<
 	ReadContext,
 	{
@@ -709,6 +790,8 @@ export function withReadNavigationMediaFiles(
 		override: AcceptedOverride;
 		assetId: MediaAssetId;
 	}[] = [];
+	const preservePaths = new Set<MediaAssetId>();
+	const generatedFiles: NavigationFileOccurrence[] = [];
 	const app = effectiveAppLocalization(doc.localization);
 	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
 		const override = acceptedOverrides.get(held);
@@ -730,12 +813,48 @@ export function withReadNavigationMediaFiles(
 				!ordinaryAssetInInstallation(doc, app, override.role, assetId))
 		)
 			continue;
+		if (separateInstallationPaths(ctx, assetId, override.path)) {
+			preservePaths.add(assetId);
+			delete override.repeatsStrictAsset;
+		}
 		if (!override.repeatsStrictAsset)
 			ctx.facts.mediaReferences.push({ ...occurrence, assetId });
+		const code = app.wireCodes[override.language];
+		if (code !== undefined) {
+			generatedFiles.push({
+				asset: assetId,
+				sourcePath: override.path,
+				place: override.place,
+				carrierClass: override.carrierClass,
+				role: override.role === "icon" ? "icon" : "audio",
+				language: code,
+				layer: "override",
+			});
+		}
 		files.push({ override, assetId });
 	}
 	if (!files.length) return doc;
 	return withCandidate(doc, (draft) => {
+		const placements = [
+			...(ordinaryNavigationFiles.get(ctx) ?? []),
+			...generatedFiles,
+		].flatMap((ref) => {
+			if (!preservePaths.has(ref.asset)) return [];
+			const placement = navigationPlacement(ctx, ref);
+			return placement ? [placement] : [];
+		});
+		placements.push(
+			...mediaPlacementCandidates(ctx).filter((file) =>
+				preservePaths.has(file.asset),
+			),
+		);
+		if (placements.length > 0) {
+			draft.appSettings.retainedMediaPlacements = placements;
+			separateNavFilePaths.set(
+				ctx,
+				new Set(placements.map(({ sourcePath }) => sourcePath)),
+			);
+		}
 		for (const { override, assetId } of files) {
 			const carrier: NavigationMedia | undefined = adoptedNavigationCarrier(
 				ctx,
@@ -1142,6 +1261,21 @@ function readMap(
 			printed[code] = path;
 		}
 	}
+	const placements = ordinaryNavigationFiles.get(ctx) ?? [];
+	for (const [code, path] of Object.entries(printed)) {
+		const file = resolved.get(path);
+		if (file === undefined) continue;
+		placements.push({
+			asset: mediaAssetIdSchema.parse(file),
+			sourcePath: path,
+			place,
+			carrierClass: node.cls,
+			role: mediaKind === "image" ? "icon" : "audio",
+			language: code,
+			layer: "ordinary",
+		});
+	}
+	ordinaryNavigationFiles.set(ctx, placements);
 	recordRespelling(ctx, node, key, printed, same);
 	return node.take(
 		key,
