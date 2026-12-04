@@ -48,6 +48,7 @@ import {
 } from "@/lib/domain/casePropertyName";
 import {
 	actingUser,
+	dateCoerce,
 	formField,
 	matchAll,
 	term,
@@ -1401,14 +1402,9 @@ function readProperties(
 			out.refused = true;
 			continue;
 		}
-		// A date-and-time question's day is saved straight only to a `date`
-		// property of the action's own case, which the catalog types: the
-		// worker's record is no catalogued type, and Nova saves a date and time
-		// there as its moment.
-		if (
-			(via !== undefined || claims.worker !== undefined) &&
-			read.value.day === true
-		) {
+		// A linked update names the answer directly, so the untyped case leaf
+		// keeps its calendar day regardless of the linked record's type.
+		if (claims.worker !== undefined && read.value.day === true) {
 			r.ctx.accounting.finding(BASIC_CLAIMS.datetimeStraight, r.form.place, {
 				name: key,
 			});
@@ -3556,7 +3552,8 @@ export function writeAdvancedOperations(
 			if (value !== undefined)
 				writes.push({
 					property: write.property,
-					value,
+					value:
+						write.via && write.value.day === true ? dateCoerce(value) : value,
 					...(write.via !== undefined && { via: write.via }),
 					...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 					...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),

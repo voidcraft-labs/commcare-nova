@@ -31,7 +31,9 @@ import {
 } from "@/lib/domain";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import {
+	dateCoerce,
 	eq,
+	formField,
 	literal,
 	matchAll,
 	matchNone,
@@ -4216,112 +4218,137 @@ it("holds a later linked choice until the worker picks the earlier record from t
 	expect(completed.projection.primaryCaseIds).toEqual(["training-2"]);
 });
 
-it("writes through the signed link of an independently chosen earlier case", async () => {
-	const { app, pool, request, device, doc } = await openPracticeForm(
-		4,
-		(blueprint) => {
-			const form = Object.values(blueprint.forms).find(
-				(form) => form.name === "Visit two people",
-			);
-			const write = form?.caseOperations?.find(
-				(operation) => operation.id === "update_first",
-			)?.writes?.[0];
-			if (!write)
-				throw new Error("The form needs a write on its earlier case.");
-			write.via = [{ identifier: "host" }];
-			write.fromLinkedRecord = true;
-			expect(
-				evaluateCommit({
-					nextDoc: blueprint,
-					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
-				}),
-			).toEqual({ ok: true });
-		},
-	);
-	await pool.query(
-		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
-		VALUES ('training-1', 'training-3', 'person', 'host', 'extension', 1)`,
-	);
-	const initial = await readFormOpeningAction(request, device);
-	if (initial.kind !== "opening" || !initial.next)
-		throw new Error(`Could not restore the linked case: ${initial.kind}`);
-	expect(initial.projection.cases.indices).toContainEqual(
-		expect.objectContaining({
-			case_id: "training-1",
-			ancestor_id: "training-3",
-			identifier: "host",
-			depth: 1,
-		}),
-	);
-	const second = await readFormOpeningAction(
-		{
-			...request,
-			previous: initial.evidence,
-			choice: { selection: initial.next.selectionUuid, caseId: "training-1" },
-		},
-		device,
-	);
-	if (second.kind !== "opening" || !second.next)
-		throw new Error(`Could not choose the earlier case: ${second.kind}`);
-	const opened = await readFormOpeningAction(
-		{
-			...request,
-			previous: second.evidence,
-			choice: { selection: second.next.selectionUuid, caseId: "training-2" },
-		},
-		device,
-	);
-	if (opened.kind !== "opening" || opened.next)
-		throw new Error(`Could not choose the form's own case: ${opened.kind}`);
-	expect(opened.projection.primaryCaseIds).toEqual(["training-2"]);
-	await pool.query(`UPDATE case_indices SET ancestor_id='training-4'
-		WHERE case_id='training-1' AND identifier='host' AND depth=1`);
-	const fieldUuid = doc.fieldOrder[request.form].find(
-		(uuid) => doc.fields[uuid].id === "note",
-	);
-	if (!fieldUuid) throw new Error("The form needs its visit note.");
-	const note = "The selected record's clinic was reviewed";
-	const result = await submitFormAction(
-		{
-			kind: "followup",
-			caseIds: ["training-2"],
-			formUuid: request.form,
-			entryKey: request.entry,
-			attachmentRefs: [],
-			formOpening: {
-				module: request.module,
-				run: request.run,
-				evidence: opened.evidence,
+it.each(["text", "calendar day"] as const)(
+	"writes %s through the signed link of an independently chosen earlier case",
+	async (kind) => {
+		const calendarDay = kind === "calendar day";
+		const clock = testUuid("visit-time");
+		const { app, pool, request, device, doc } = await openPracticeForm(
+			4,
+			(blueprint) => {
+				const form = Object.values(blueprint.forms).find(
+					(form) => form.name === "Visit two people",
+				);
+				const write = form?.caseOperations?.find(
+					(operation) => operation.id === "update_first",
+				)?.writes?.[0];
+				if (!form || !write)
+					throw new Error("The form needs a write on its earlier case.");
+				if (calendarDay) {
+					blueprint.appSettings.runsOnlyOn = "android";
+					blueprint.fields[clock] = {
+						uuid: clock,
+						id: "visit_time",
+						kind: "datetime",
+						label: { parts: [{ kind: "text", text: "When was the visit?" }] },
+					};
+					blueprint.fieldOrder[form.uuid].push(clock);
+					write.value = dateCoerce(term(formField(clock)));
+				}
+				write.via = [{ identifier: "host" }];
+				write.fromLinkedRecord = true;
+				expect(
+					evaluateCommit({
+						nextDoc: blueprint,
+						lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+					}),
+				).toEqual({ ok: true });
 			},
-			operationAnswers: { root: [{ fieldUuid, value: note }], repeats: [] },
-		},
-		app,
-		request.blueprintDigest,
-		undefined,
-		undefined,
-		undefined,
-		device,
-		undefined,
-		request.run,
-	);
-	expect(result.kind, JSON.stringify(result)).toBe("followup");
-	const { rows } = await pool.query<{
-		case_id: string;
-		earlier: boolean;
-		own: boolean;
-	}>(
-		`SELECT case_id, properties->>'first_note' IS NOT DISTINCT FROM $3 AS earlier,
-			properties->>'second_note' IS NOT DISTINCT FROM $3 AS own
+			false,
+			calendarDay ? androidDevice() : webAppsDevice(),
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		VALUES ('training-1', 'training-3', 'person', 'host', 'extension', 1)`,
+		);
+		const initial = await readFormOpeningAction(request, device);
+		if (initial.kind !== "opening" || !initial.next)
+			throw new Error(`Could not restore the linked case: ${initial.kind}`);
+		expect(initial.projection.cases.indices).toContainEqual(
+			expect.objectContaining({
+				case_id: "training-1",
+				ancestor_id: "training-3",
+				identifier: "host",
+				depth: 1,
+			}),
+		);
+		const second = await readFormOpeningAction(
+			{
+				...request,
+				previous: initial.evidence,
+				choice: { selection: initial.next.selectionUuid, caseId: "training-1" },
+			},
+			device,
+		);
+		if (second.kind !== "opening" || !second.next)
+			throw new Error(`Could not choose the earlier case: ${second.kind}`);
+		const opened = await readFormOpeningAction(
+			{
+				...request,
+				previous: second.evidence,
+				choice: { selection: second.next.selectionUuid, caseId: "training-2" },
+			},
+			device,
+		);
+		if (opened.kind !== "opening" || opened.next)
+			throw new Error(`Could not choose the form's own case: ${opened.kind}`);
+		expect(opened.projection.primaryCaseIds).toEqual(["training-2"]);
+		await pool.query(`UPDATE case_indices SET ancestor_id='training-4'
+		WHERE case_id='training-1' AND identifier='host' AND depth=1`);
+		const fieldUuid = doc.fieldOrder[request.form].find(
+			(uuid) => doc.fields[uuid].id === "note",
+		);
+		if (!fieldUuid) throw new Error("The form needs its visit note.");
+		const note = "The selected record's clinic was reviewed";
+		const instant = "2025-04-05T23:24:47.125Z";
+		const result = await submitFormAction(
+			{
+				kind: "followup",
+				caseIds: ["training-2"],
+				formUuid: request.form,
+				entryKey: request.entry,
+				attachmentRefs: [],
+				formOpening: {
+					module: request.module,
+					run: request.run,
+					evidence: opened.evidence,
+				},
+				operationAnswers: {
+					root: [
+						{ fieldUuid, value: note },
+						...(calendarDay ? [{ fieldUuid: clock, value: instant }] : []),
+					],
+					repeats: [],
+				},
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			request.run,
+		);
+		expect(result.kind, JSON.stringify(result)).toBe("followup");
+		const { rows } = await pool.query<{
+			case_id: string;
+			earlier: boolean;
+			own: boolean;
+		}>(
+			`SELECT case_id, properties->>'first_note' IS NOT DISTINCT FROM $3 AS earlier,
+			properties->>'second_note' IS NOT DISTINCT FROM $4 AS own
 		FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id LIKE 'training-%' ORDER BY case_id`,
-		[app, project, note],
-	);
-	expect(rows).toEqual([
-		{ case_id: "training-1", earlier: false, own: false },
-		{ case_id: "training-2", earlier: false, own: true },
-		{ case_id: "training-3", earlier: true, own: false },
-		{ case_id: "training-4", earlier: false, own: false },
-	]);
-});
+			[app, project, calendarDay ? "2025-04-05" : note, note],
+		);
+		expect(rows).toEqual([
+			{ case_id: "training-1", earlier: false, own: false },
+			{ case_id: "training-2", earlier: false, own: true },
+			{ case_id: "training-3", earlier: true, own: false },
+			{ case_id: "training-4", earlier: false, own: false },
+		]);
+	},
+);
 
 it("rechecks a restored linked record against the list's excluded owners at its own step", async () => {
 	const { pool, request, app, device, next } = await openPracticeForm(3);
