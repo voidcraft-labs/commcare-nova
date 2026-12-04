@@ -1778,6 +1778,12 @@ export function projectCaseListForHq(
 		projectSearchId,
 		searchRewrites,
 	);
+	if (!caseSearchConfig && mod.heldInactiveSearchInline) {
+		searchConfig.inline_search = true;
+		searchConfig.auto_launch = mod.heldInactiveSearchInline.opensSearchFirst;
+		searchConfig.default_search =
+			mod.heldInactiveSearchInline.showsDefaultResults;
+	}
 
 	return { caseDetails: pair, searchConfig };
 }

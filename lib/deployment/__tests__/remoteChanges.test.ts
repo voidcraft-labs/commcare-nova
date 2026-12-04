@@ -672,6 +672,32 @@ describe("a removed-file change", () => {
 			expect(lines).toContain(line);
 		expect(lines.join(" ")).not.toMatch(/jr:\/\/|file1”/);
 	});
+	it("binds a Search preference disclosure to the affected menus", () => {
+		const input = { ...remoteAppInput(1), baseline: null, canBringIn: true };
+		const legacy = appRemoteChange(input);
+		const observed = appRemoteChange({ ...input, listFirstSearchRemoval: [0] });
+		const another = appRemoteChange({ ...input, listFirstSearchRemoval: [1] });
+		expect(observed?.parts).toContainEqual(
+			expect.stringContaining("forms that use Search results"),
+		);
+		expect(observed?.observedDigest).not.toBe(legacy?.observedDigest);
+		expect(observed?.observedDigest).not.toBe(another?.observedDigest);
+		const complete = hqDiscardDigest(
+			input.authority,
+			input.current.digest,
+			[],
+			"complete",
+		);
+		const withSearch = hqDiscardDigest(
+			input.authority,
+			input.current.digest,
+			[],
+			"complete",
+			[],
+			[0],
+		);
+		expect(withSearch).not.toBe(complete);
+	});
 	it.each([
 		{ files: 19, location: false, media: 0, hidden: false, overflow: false },
 		{ files: 18, location: true, media: 1, hidden: false, overflow: true },

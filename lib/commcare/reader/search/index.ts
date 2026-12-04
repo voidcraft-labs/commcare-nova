@@ -5,6 +5,7 @@
  * each `_xpath_query` conjunct placed (`rows.ts`), and the whole menu's
  * search written back by the production projection (`settings.ts`).
  */
+
 import { type Draft, produce } from "immer";
 import {
 	type BlueprintDoc,
@@ -29,6 +30,7 @@ import {
 } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
+import { inactiveInlineSearchSettings } from "../../hq/listFirstSearch";
 import {
 	isProjectSearchId,
 	isProjectSearchParameter,
@@ -115,7 +117,12 @@ import {
 	spelledAsShown,
 	withoutNormalizeSpace,
 } from "./settings";
-import { offersSearch, readSearchWorkflow, searchPlace } from "./workflow";
+import {
+	offersSearch,
+	readSearchWorkflow,
+	searchPlace,
+	WORKFLOW_CLAIMS,
+} from "./workflow";
 
 export { classifySearchRows } from "./rows";
 
@@ -1051,6 +1058,21 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 			searchPlace(module),
 		);
 		const offers = offersSearch(cursor);
+		const inactiveInline = inactiveInlineSearchSettings(
+			module.json.peek("search_config"),
+		);
+		const keptInlineKeys = inactiveInline
+			? ["inline_search", "auto_launch", "default_search"]
+			: [];
+		if (inactiveInline) {
+			const claims = WORKFLOW_CLAIMS.noSearchRows;
+			cursor.take("inline_search", claims.inlineSearch, Boolean).value;
+			cursor.take("auto_launch", claims.autoLaunch, Boolean).value;
+			cursor.take("default_search", claims.defaultSearch, Boolean).value;
+			ctx.writeDraft(() => {
+				module.module.heldInactiveSearchInline = inactiveInline;
+			});
+		}
 		// A menu with no case type lists no cases: a search it does not offer is its shell's,
 		// claimed as inactive, and one it offers is left unclaimed, which the accounting names.
 		if (module.module.caseType === undefined) {
@@ -1064,7 +1086,10 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 				deriveInactiveSearch(
 					module,
 					cursor,
-					name.claimed ? new Set(["instance_name"]) : new Set(),
+					new Set([
+						...(name.claimed ? ["instance_name"] : []),
+						...keptInlineKeys,
+					]),
 				);
 				recordInactiveSearchRespellings(ctx, cursor);
 			}
@@ -1073,7 +1098,11 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 		const config: Partial<OrdinaryCaseSearchConfig> = {};
 		if (!offers) {
 			const settings = readSearchSettings(ctx, module, cursor, false, config);
-			deriveInactiveSearch(module, cursor, settings.claimed);
+			deriveInactiveSearch(
+				module,
+				cursor,
+				new Set([...settings.claimed, ...keptInlineKeys]),
+			);
 			recordInactiveSearchRespellings(ctx, cursor);
 			if (
 				settings.owners !== undefined &&

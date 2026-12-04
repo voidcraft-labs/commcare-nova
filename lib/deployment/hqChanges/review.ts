@@ -51,7 +51,10 @@ import {
 	type HqFailure,
 	hqReadCircumstance,
 } from "@/lib/commcare/hq/failure";
-import { unheldListFirstSearchPositions } from "@/lib/commcare/hq/listFirstSearch";
+import {
+	LIST_FIRST_SEARCH_LOSS,
+	unheldListFirstSearchPositions,
+} from "@/lib/commcare/hq/listFirstSearch";
 import {
 	locationComparisonSource,
 	sourceCapturesLocation,
@@ -2267,7 +2270,21 @@ export async function checkHqChanges(
 		data,
 		targetIdentity: recorded,
 	};
+	const listFirstSearchRemoval = unheldListFirstSearchPositions(
+		fetched.head.doc,
+		exportIdentityOf(fetched.head.doc, fetched.targetIdentity).identity,
+		fetched.source,
+		{
+			doc: fetched.reference.doc,
+			identity: exportIdentityOf(fetched.reference.doc, fetched.targetIdentity)
+				.identity,
+		},
+	);
+	const searchLossLines = listFirstSearchRemoval.length
+		? [LIST_FIRST_SEARCH_LOSS]
+		: [];
 	const reviewLines = [
+		...searchLossLines,
 		...fetched.layoutReplacements,
 		...(legacy
 			? [
@@ -2332,7 +2349,11 @@ export async function checkHqChanges(
 				reason: plan.kind === "nothing" ? "reads-the-same" : "already-here",
 				since: fetched.since,
 				hqChanges: whereHqKeeps,
-				publishChanges: [...fetched.layoutReplacements, ...publishChanges],
+				publishChanges: [
+					...searchLossLines,
+					...fetched.layoutReplacements,
+					...publishChanges,
+				],
 				readingId: fetched.readingId,
 				reviewDigest: built.reviewDigest,
 			},
@@ -2351,6 +2372,7 @@ export async function checkHqChanges(
 			...((cannotDiscard || installations?.length) && { requiresReview: true }),
 			...(changedFiles.length > 0 && {
 				fileReviewLines:
+					searchLossLines.length +
 					fetched.layoutReplacements.length +
 					changedFiles.length +
 					Number(legacy),
@@ -2390,6 +2412,7 @@ export async function checkHqChanges(
 				discardedFiles,
 				cannotDiscard ? "unavailable" : "complete",
 				fetched.layoutReplacements,
+				listFirstSearchRemoval,
 			),
 			renamedInNova: plan.kind === "changes" ? plan.renamedInNova : [],
 			tables: built.tables,

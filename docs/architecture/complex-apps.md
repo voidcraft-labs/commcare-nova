@@ -1783,7 +1783,14 @@ choice into `formsReadSearch` and runs the usual platform and workflow checks.
 When an earlier adoption read the menu but left out this setting, preflight
 reports that the next publish would remove it. Review compares the current
 source with what the deployed Nova revision held, so the builder can take the
-setting even if the HQ app has stayed at the same save.
+setting even if the HQ app has stayed at the same save. The deployed reference
+distinguishes that recovery from a subsequent edit made in Nova. A confirmation
+to overwrite HQ binds the positions of the menus that would lose this setting.
+
+When the final Search field and filter are gone, HQ's Case List editor can
+keep the inline preference and reset the launch mode. Nova keeps the saved
+flags in `heldInactiveSearchInline` and applies them to the HQ shell on publish.
+The worker has no Search action while those rows are absent.
 
 List first is admitted only where the app does not declare Web Apps
 (`lib/domain/platforms.ts`, `list-first`): CommCare HQ no longer offers it for
