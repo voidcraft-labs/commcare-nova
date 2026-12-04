@@ -2832,6 +2832,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].addressReceiver.source":
 		"search-input-connection",
 	"caseListConfig.searchInputs[].addressReceiver.topic": "wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.selector": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.parts[]": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.fields": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.component": "wire-token",
@@ -2843,6 +2844,10 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 		"discriminator",
 	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.source":
 		"search-input-connection",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.otherSources[]":
+		"search-input-connection",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.eventName":
+		"wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.namespace":
 		"wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.name":

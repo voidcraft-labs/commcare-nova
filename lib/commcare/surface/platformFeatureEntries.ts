@@ -458,6 +458,8 @@ export const AMBIENT_PLATFORM_ENTRIES = {
 		"The list-first workflow supplies the platform difference. The saved inline flag has no runtime effect until the workflow changes.",
 	"case-search/address-receiver-on-an-unmatched-topic-without-a-component":
 		"Only an HQ import can supply the saved topic. Nova authors receivers by picker identity.",
+	"case-search/address-receiver-dormant-subscription":
+		"An HQ import can keep a subscription with no publisher, without changing manual input on either platform.",
 	"case-search/address-receiver-with-an-unused-suffix":
 		"Only an HQ import can supply the extra segment. Nova keeps the picker and the component.",
 	"expressions-and-data/guarded-fingerprint-query-without-a-supplier":
