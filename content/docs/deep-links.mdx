@@ -75,7 +75,9 @@ IDs for a shared HQ link.
 After publishing the app and making and releasing a version on CommCare HQ,
 open **App setup → Publishing**. Under the project space, choose the deep link
 and supply any required **case IDs from that CommCare HQ project space**. For
-several cases, use one ID per line in selection order.
+several cases, use one ID per line in selection order. A case ID for a public
+link must have no spaces because the HQ redirect turns spaces into plus signs.
+A link that takes several cases also uses commas to separate the IDs.
 
 Any committed app edits, including label changes, need to be published before
 Nova can create a new checked link. This keeps the case selections and destination

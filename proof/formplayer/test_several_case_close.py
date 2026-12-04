@@ -455,6 +455,57 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
                     evidence("supplied-collection-linked-effects", {"first": first_tx, "last": last_tx, "hq": effects})
 
 
+@pytest.mark.reader("webapps")
+def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_id(
+    hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence,
+):
+    """Follow the real HQ link and inspect the client's actual Formplayer request."""
+    from dataclasses import replace
+    from urllib.parse import urlencode
+
+    from django.urls import reverse
+
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    different = replace(seed, case_id="arg visit", name="The space-spelled case")
+    landed = replace(seed, case_id="arg+visit", name="The plus-spelled case")
+    database = replace(database, cases=(different, landed))
+    with apps.published(document, core_runner, "maximum") as published:
+        unit, app_id = published.unit, published.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        module = operations.held_app(unit, app_id).get_module(0)
+        index = next(i for i, form in enumerate(module.forms) if form.name["en"] == EVERY_TIME)
+        _pages.save_form_attributes(author, app_id, 0, index, [("session_endpoint_id", "argument_spelling")],
+                                    "give the close form a public link")
+        with apps.served(published, formplayer_runner, database=database, label="public-argument-spelling") as served:
+            session = Session(served, editor_driver)
+            link = reverse("session_endpoint", args=[served.domain, served.app_id, "argument_spelling"])
+            link += "?" + urlencode({"selected_cases": f"{different.case_id},{landed.case_id}"})
+            with served.run("public-argument-spelling"):
+                run = session._run([
+                    {"goto": link}, steps.SETTLE, *steps.arrive(any_screen=True), steps.SCREEN,
+                    *steps.submit_form(),
+                ], served.acting, deadline=50)
+                assert not run.page_errors and not run.dialogs, run.page_errors
+                [request] = [exchange.request_json() for exchange in run.answered("get_endpoint")]
+                assert request["endpoint_args"] == {"selected_cases": f"{landed.case_id},{landed.case_id}"}
+                [receipt] = session.hq.submissions
+                observed = _submitted(receipt.instance)
+                assert observed["selected"] == [landed.case_id, landed.case_id]
+                effects = _held(served.domain, [different.case_id, landed.case_id])
+                assert effects[landed.case_id]["closed"] and not effects[different.case_id]["closed"]
+                evidence("public-case-argument-encoding", {"request": request["endpoint_args"], "hq": effects})
+
+
+
 @pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only", "large-basic-update", "large-positioned-update"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     hq, formplayer_runner, formplayer_documents, evidence, request, kind,

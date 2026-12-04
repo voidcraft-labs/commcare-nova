@@ -22,10 +22,10 @@ const entry: PublishedEntryPoint = {
 
 it("transports a single external case ID intact and refuses a collection for a single selection", () => {
 	const args = entryPointArguments(entry, [
-		{ moduleUuid: MODULE, caseIds: ["hq +/中文,?&="] },
+		{ moduleUuid: MODULE, caseIds: ["hq+/中文,?&="] },
 	]);
 	const decoded = new URLSearchParams(args.toString());
-	expect([...decoded]).toEqual([["case_id", "hq +/中文,?&="]]);
+	expect([...decoded]).toEqual([["case_id", "hq+/中文,?&="]]);
 	expect(() =>
 		entryPointArguments(entry, [{ moduleUuid: MODULE, caseIds: ["a", "b"] }]),
 	).toThrow("Choose one case");
@@ -55,6 +55,28 @@ it("uses exact ordered case arguments without imposing the list's selection limi
 	).toThrow("no commas");
 });
 
+it("reports a case ID that the public Web Apps redirect would change", () => {
+	expect(() =>
+		entryPointArguments(entry, [
+			{ moduleUuid: MODULE, caseIds: ["visit one"] },
+		]),
+	).toThrow("changes spaces to plus signs");
+	const operationUuid = testUuid("space-in-new-case-id");
+	const released = {
+		...entry,
+		requiredCreations: [
+			{ operationUuid, caseType: "household", argumentId: "new_case" },
+		],
+	};
+	expect(() =>
+		entryPointArguments(
+			released,
+			[{ moduleUuid: MODULE, caseIds: ["visit+one"] }],
+			[{ operationUuid, caseId: "new case" }],
+		),
+	).toThrow("changes spaces to plus signs");
+});
+
 it("needs no arguments for an entry point without selections and refuses unsolicited case IDs", () => {
 	const noSelections = { ...entry, requiredSelections: [] };
 	expect(entryPointArguments(noSelections, []).toString()).toBe("");
@@ -75,10 +97,10 @@ it("binds a supplied new ID by creation identity in the released frame's argumen
 	const selection = [{ moduleUuid: MODULE, caseIds: ["patient-10"] }];
 	expect([
 		...entryPointArguments(released, selection, [
-			{ operationUuid, caseId: "Community +/東" },
+			{ operationUuid, caseId: "Community+/東" },
 		]),
 	]).toEqual([
-		["new_household", "Community +/東"],
+		["new_household", "Community+/東"],
 		["case_id", "patient-10"],
 	]);
 	expect(() => entryPointArguments(released, selection)).toThrow();

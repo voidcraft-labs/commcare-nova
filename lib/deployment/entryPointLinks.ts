@@ -86,6 +86,12 @@ export function entryPointArguments(
 		if (!input) refuse("Provide every new case ID before creating the link.");
 		args.set(required.argumentId, input.caseId);
 	}
+	// HQ's public redirect uses quote_plus, and the Web Apps client
+	// decodes percent escapes without turning a plus back into a space.
+	if ([...args.values()].some((value) => value.includes(" ")))
+		refuse(
+			"CommCare HQ changes spaces to plus signs in public links. Use case IDs without spaces for this link.",
+		);
 	if (!entry.argumentOrder) return args;
 	const ordered = new URLSearchParams();
 	for (const key of entry.argumentOrder) {
