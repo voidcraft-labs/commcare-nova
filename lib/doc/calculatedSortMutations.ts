@@ -8,6 +8,7 @@ export function calculatedSortMutations(
 	moduleUuid: Uuid,
 	before: readonly CalculatedSort[],
 	after: readonly CalculatedSort[],
+	replaceSavedLabelTexts = false,
 ): Mutation[] {
 	const kept = new Set(after.map((rule) => rule.uuid));
 	const previous = new Map(before.map((rule) => [rule.uuid, rule]));
@@ -36,9 +37,10 @@ export function calculatedSortMutations(
 				}),
 				...(old.blanks !== rule.blanks && { blanks: rule.blanks ?? null }),
 				...(old.label !== rule.label && { label: rule.label ?? null }),
-				...(!deepEqual(old.savedLabelTexts, rule.savedLabelTexts) && {
-					savedLabelTexts: rule.savedLabelTexts ?? null,
-				}),
+				...(replaceSavedLabelTexts &&
+					!deepEqual(old.savedLabelTexts, rule.savedLabelTexts) && {
+						savedLabelTexts: rule.savedLabelTexts ?? null,
+					}),
 			};
 		if (Object.keys(patch).length)
 			changes.push({

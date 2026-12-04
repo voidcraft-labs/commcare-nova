@@ -3368,6 +3368,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(usesSavedNameRules(rename) && {
 				allowBlankRename: true as const,
 			}),
+			...(placement !== undefined && { physicalPlacement: placement }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
