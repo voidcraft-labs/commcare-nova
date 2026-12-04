@@ -38,6 +38,7 @@ import {
 	searchOpensOnList,
 	type Uuid,
 } from "@/lib/domain";
+import { menuEntriesAreAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { parentSelectModuleUuid } from "../../../formLinkProjection";
 import { type ValidationError, validationError } from "../../errors";
 
@@ -103,7 +104,11 @@ export function formsReadSearchUniqueInstance(
 			),
 		);
 	}
-	const selectsFrom = parentSelectModuleUuid(doc, moduleUuid);
+	// A case selection in an Advanced form can use the parent list. HQ's
+	// parent_select is a setting only a Basic menu writes.
+	const selectsFrom = menuEntriesAreAdvanced(doc, moduleUuid)
+		? undefined
+		: parentSelectModuleUuid(doc, moduleUuid);
 	const selectsFromModule =
 		selectsFrom === undefined ? undefined : doc.modules[selectsFrom];
 	if (
