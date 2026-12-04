@@ -3271,8 +3271,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 					propertyDay === undefined ? undefined : bareRead(propertyDay);
 				if (field !== undefined) return !absentRootFields.has(field);
 			}
+			const savesToWorker =
+				operation.action === "update" &&
+				operation.target.kind === "worker-record";
 			const answer = caseWriteValueField(
-				write.requiresPresentAnswer
+				write.requiresPresentAnswer || savesToWorker
 					? (caseWriteCalendarDayRead(doc, write.value) ?? write.value)
 					: write.value,
 			);
