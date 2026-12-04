@@ -161,3 +161,10 @@ export {
 	authorizeSavedFormReceiptRun,
 	readFormOpeningAction,
 } from "./form-opening-boundary";
+
+export const readAndroidCalloutInstanceScope: typeof import("@/lib/preview/engine/androidCalloutInstanceAction").readAndroidCalloutInstanceScope =
+	async () => {
+		throw new Error(
+			"Unexpected Android callout instance request in navigation evidence",
+		);
+	};
