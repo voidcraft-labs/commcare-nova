@@ -346,10 +346,24 @@ function parseJavaRosaDateFields(value: string): ParsedDateFields | null {
 	};
 }
 
+/** Pinned Core accepts these calendar and clock fields before applying an
+ * explicit offset to the worker's clock. Blank is handled by date() itself. */
+export function isJavaRosaDateText(text: string): boolean {
+	const separator = text.indexOf("T");
+	const date = parseJavaRosaDateFields(
+		separator < 0 ? text : text.slice(0, separator),
+	);
+	return (
+		date !== null &&
+		(separator < 0 ||
+			parseJavaRosaTimeFields(text.slice(separator + 1)) !== null)
+	);
+}
+
 /** DateUtils.parseTimeAndStore()/parseRawTime() at pinned Core. */
 function parseJavaRosaTimeFields(
 	value: string,
-	date: ParsedDateFields,
+	date?: ParsedDateFields,
 ): ParsedTimeFields | null {
 	if (value.length === 0) return null;
 	let rawTime = value;
@@ -396,7 +410,8 @@ function parseJavaRosaTimeFields(
 	}
 	if (!validTime(hour, minute, second, milliseconds)) return null;
 
-	if (offsetMinutes === null) return { hour, minute, second, milliseconds };
+	if (date === undefined || offsetMinutes === null)
+		return { hour, minute, second, milliseconds };
 
 	// Core first interprets the authored fields in UTC, subtracts the authored
 	// offset, converts that instant into the device timezone, then copies only

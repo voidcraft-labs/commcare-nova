@@ -31,7 +31,9 @@ import {
 } from "@/lib/domain";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import {
+	dateCoerce,
 	eq,
+	formField,
 	literal,
 	matchAll,
 	matchNone,
@@ -270,6 +272,186 @@ it.each(["family", "member"])(
 			).toBe(receivedId);
 		} finally {
 			engine.dispose();
+		}
+	},
+);
+
+it.each([
+	["always", "before"],
+	["always", "2025-04-06"],
+	["edit", "before"],
+	["edit", "2025-04-06"],
+] as const)(
+	"saves the Basic worker calendar day in signed Preview with %s and opening value %s",
+	async (mode, previous) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic Basic worker calendar day");
+		const sourceInput = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/worker-day-${mode}-source.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(sourceInput);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = `signed-worker-day-${mode}-${previous}`;
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const form = source.formOrder[module][3];
+		const question = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === "seen_at",
+		);
+		if (!question)
+			throw new Error("The retained form needs its Date and Time question.");
+		const label = {
+			parts: [
+				{ kind: "text" as const, text: "Date and time of the household visit" },
+			],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: question,
+					targetKind: "datetime",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'visited-household','household','Visited household','open',$3,'{"kept":"original note"}'),
+				($1,$2,'own-worker','commcare-user','Practice worker','open',$3,
+					jsonb_build_object('hq_user_id',$3::text,'visits',$4::text)),
+				($1,$2,'other-worker','commcare-user','Other worker','open','other',
+					'{"hq_user_id":"other","visits":"untouched"}')`,
+			[app, project, member.id, previous],
+		);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const saved = hydratePersistedBlueprint(context.blueprint);
+		expect(saved.fields[question]).toMatchObject({ label });
+		const request = {
+			app,
+			module,
+			form,
+			run: v7(),
+			entry: v7(),
+			blueprintDigest: await blueprintRevisionDigest(saved),
+			bound: ["visited-household"],
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw new Error(JSON.stringify(opening));
+		const cases = restoreOpeningCases(
+			opening.projection.cases,
+			saved.caseTypes,
+		);
+		const household = cases.rows.find(
+			({ case_id }) => case_id === "visited-household",
+		);
+		if (!household)
+			throw new Error("The signed restore omitted the visited household.");
+		expect(
+			cases.rows.find(({ case_id }) => case_id === "own-worker")?.properties
+				.visits,
+		).toBe(previous);
+		await pool.query(
+			`UPDATE cases SET properties = properties || '{"visits":"changed after opening"}'
+			WHERE app_id=$1 AND project_id=$2 AND case_id='own-worker'`,
+			[app, project],
+		);
+		const docs = createBlueprintDocStore();
+		docs.getState().load(saved);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(docs);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(household)],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			const instant = "2025-04-06T06:24:47.125Z";
+			expect(await engine.setValueAtAsync("/data/seen_at", instant)).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: request.bound },
+				request.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not prepare the signed visit.");
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opening.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(result.kind, JSON.stringify(result)).toBe("followup");
+			const { rows } = await pool.query(
+				`SELECT case_id, properties->>'visits' AS day, properties->>'kept' AS kept,
+					(properties->>'seen_at')::timestamptz = $3::timestamptz AS full_clock
+				FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+				[app, project, instant],
+			);
+			expect(rows).toEqual([
+				{
+					case_id: "other-worker",
+					day: "untouched",
+					kept: null,
+					full_clock: null,
+				},
+				{
+					case_id: "own-worker",
+					day:
+						mode === "edit" && previous === "2025-04-06"
+							? "changed after opening"
+							: "2025-04-06",
+					kept: null,
+					full_clock: null,
+				},
+				{
+					case_id: "visited-household",
+					day: null,
+					kept: "original note",
+					full_clock: true,
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
 		}
 	},
 );
@@ -4216,112 +4398,138 @@ it("holds a later linked choice until the worker picks the earlier record from t
 	expect(completed.projection.primaryCaseIds).toEqual(["training-2"]);
 });
 
-it("writes through the signed link of an independently chosen earlier case", async () => {
-	const { app, pool, request, device, doc } = await openPracticeForm(
-		4,
-		(blueprint) => {
-			const form = Object.values(blueprint.forms).find(
-				(form) => form.name === "Visit two people",
-			);
-			const write = form?.caseOperations?.find(
-				(operation) => operation.id === "update_first",
-			)?.writes?.[0];
-			if (!write)
-				throw new Error("The form needs a write on its earlier case.");
-			write.via = [{ identifier: "host" }];
-			write.fromLinkedRecord = true;
-			expect(
-				evaluateCommit({
-					nextDoc: blueprint,
-					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
-				}),
-			).toEqual({ ok: true });
-		},
-	);
-	await pool.query(
-		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
-		VALUES ('training-1', 'training-3', 'person', 'host', 'extension', 1)`,
-	);
-	const initial = await readFormOpeningAction(request, device);
-	if (initial.kind !== "opening" || !initial.next)
-		throw new Error(`Could not restore the linked case: ${initial.kind}`);
-	expect(initial.projection.cases.indices).toContainEqual(
-		expect.objectContaining({
-			case_id: "training-1",
-			ancestor_id: "training-3",
-			identifier: "host",
-			depth: 1,
-		}),
-	);
-	const second = await readFormOpeningAction(
-		{
-			...request,
-			previous: initial.evidence,
-			choice: { selection: initial.next.selectionUuid, caseId: "training-1" },
-		},
-		device,
-	);
-	if (second.kind !== "opening" || !second.next)
-		throw new Error(`Could not choose the earlier case: ${second.kind}`);
-	const opened = await readFormOpeningAction(
-		{
-			...request,
-			previous: second.evidence,
-			choice: { selection: second.next.selectionUuid, caseId: "training-2" },
-		},
-		device,
-	);
-	if (opened.kind !== "opening" || opened.next)
-		throw new Error(`Could not choose the form's own case: ${opened.kind}`);
-	expect(opened.projection.primaryCaseIds).toEqual(["training-2"]);
-	await pool.query(`UPDATE case_indices SET ancestor_id='training-4'
-		WHERE case_id='training-1' AND identifier='host' AND depth=1`);
-	const fieldUuid = doc.fieldOrder[request.form].find(
-		(uuid) => doc.fields[uuid].id === "note",
-	);
-	if (!fieldUuid) throw new Error("The form needs its visit note.");
-	const note = "The selected record's clinic was reviewed";
-	const result = await submitFormAction(
-		{
-			kind: "followup",
-			caseIds: ["training-2"],
-			formUuid: request.form,
-			entryKey: request.entry,
-			attachmentRefs: [],
-			formOpening: {
-				module: request.module,
-				run: request.run,
-				evidence: opened.evidence,
+it.each(["text", "calendar day"] as const)(
+	"writes %s through the signed link of an independently chosen earlier case",
+	async (kind) => {
+		const calendarDay = kind === "calendar day";
+		const clock = testUuid("visit-time");
+		const { app, pool, request, device, doc } = await openPracticeForm(
+			4,
+			(blueprint) => {
+				const form = Object.values(blueprint.forms).find(
+					(form) => form.name === "Visit two people",
+				);
+				const write = form?.caseOperations?.find(
+					(operation) => operation.id === "update_first",
+				)?.writes?.[0];
+				if (!form || !write)
+					throw new Error("The form needs a write on its earlier case.");
+				if (calendarDay) {
+					blueprint.appSettings.runsOnlyOn = "android";
+					blueprint.fields[clock] = {
+						uuid: clock,
+						id: "visit_time",
+						kind: "datetime",
+						label: { parts: [{ kind: "text", text: "When was the visit?" }] },
+					};
+					blueprint.fieldOrder[form.uuid].push(clock);
+					blueprint.fieldParent[clock] = form.uuid;
+					write.value = dateCoerce(term(formField(clock)));
+				}
+				write.via = [{ identifier: "host" }];
+				write.fromLinkedRecord = true;
+				expect(
+					evaluateCommit({
+						nextDoc: blueprint,
+						lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+					}),
+				).toEqual({ ok: true });
 			},
-			operationAnswers: { root: [{ fieldUuid, value: note }], repeats: [] },
-		},
-		app,
-		request.blueprintDigest,
-		undefined,
-		undefined,
-		undefined,
-		device,
-		undefined,
-		request.run,
-	);
-	expect(result.kind, JSON.stringify(result)).toBe("followup");
-	const { rows } = await pool.query<{
-		case_id: string;
-		earlier: boolean;
-		own: boolean;
-	}>(
-		`SELECT case_id, properties->>'first_note' IS NOT DISTINCT FROM $3 AS earlier,
-			properties->>'second_note' IS NOT DISTINCT FROM $3 AS own
+			false,
+			calendarDay ? androidDevice() : webAppsDevice(),
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		VALUES ('training-1', 'training-3', 'person', 'host', 'extension', 1)`,
+		);
+		const initial = await readFormOpeningAction(request, device);
+		if (initial.kind !== "opening" || !initial.next)
+			throw new Error(`Could not restore the linked case: ${initial.kind}`);
+		expect(initial.projection.cases.indices).toContainEqual(
+			expect.objectContaining({
+				case_id: "training-1",
+				ancestor_id: "training-3",
+				identifier: "host",
+				depth: 1,
+			}),
+		);
+		const second = await readFormOpeningAction(
+			{
+				...request,
+				previous: initial.evidence,
+				choice: { selection: initial.next.selectionUuid, caseId: "training-1" },
+			},
+			device,
+		);
+		if (second.kind !== "opening" || !second.next)
+			throw new Error(`Could not choose the earlier case: ${second.kind}`);
+		const opened = await readFormOpeningAction(
+			{
+				...request,
+				previous: second.evidence,
+				choice: { selection: second.next.selectionUuid, caseId: "training-2" },
+			},
+			device,
+		);
+		if (opened.kind !== "opening" || opened.next)
+			throw new Error(`Could not choose the form's own case: ${opened.kind}`);
+		expect(opened.projection.primaryCaseIds).toEqual(["training-2"]);
+		await pool.query(`UPDATE case_indices SET ancestor_id='training-4'
+		WHERE case_id='training-1' AND identifier='host' AND depth=1`);
+		const fieldUuid = doc.fieldOrder[request.form].find(
+			(uuid) => doc.fields[uuid].id === "note",
+		);
+		if (!fieldUuid) throw new Error("The form needs its visit note.");
+		const note = "The selected record's clinic was reviewed";
+		const instant = "2025-04-05T23:24:47.125Z";
+		const result = await submitFormAction(
+			{
+				kind: "followup",
+				caseIds: ["training-2"],
+				formUuid: request.form,
+				entryKey: request.entry,
+				attachmentRefs: [],
+				formOpening: {
+					module: request.module,
+					run: request.run,
+					evidence: opened.evidence,
+				},
+				operationAnswers: {
+					root: [
+						{ fieldUuid, value: note },
+						...(calendarDay ? [{ fieldUuid: clock, value: instant }] : []),
+					],
+					repeats: [],
+				},
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			request.run,
+		);
+		expect(result.kind, JSON.stringify(result)).toBe("followup");
+		const { rows } = await pool.query<{
+			case_id: string;
+			earlier: boolean;
+			own: boolean;
+		}>(
+			`SELECT case_id, properties->>'first_note' IS NOT DISTINCT FROM $3 AS earlier,
+			properties->>'second_note' IS NOT DISTINCT FROM $4 AS own
 		FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id LIKE 'training-%' ORDER BY case_id`,
-		[app, project, note],
-	);
-	expect(rows).toEqual([
-		{ case_id: "training-1", earlier: false, own: false },
-		{ case_id: "training-2", earlier: false, own: true },
-		{ case_id: "training-3", earlier: true, own: false },
-		{ case_id: "training-4", earlier: false, own: false },
-	]);
-});
+			[app, project, calendarDay ? "2025-04-05" : note, note],
+		);
+		expect(rows).toEqual([
+			{ case_id: "training-1", earlier: false, own: false },
+			{ case_id: "training-2", earlier: false, own: true },
+			{ case_id: "training-3", earlier: true, own: false },
+			{ case_id: "training-4", earlier: false, own: false },
+		]);
+	},
+);
 
 it("rechecks a restored linked record against the list's excluded owners at its own step", async () => {
 	const { pool, request, app, device, next } = await openPracticeForm(3);

@@ -45,6 +45,7 @@ import {
 	isPortableNameContinuation,
 } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import { isJavaRosaDateText } from "@/lib/preview/xpath/types";
 import {
 	circumstanceFinding,
 	type FindingDetail,
@@ -341,6 +342,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		"schema:ConditionalCaseUpdate.question_path",
 	),
 	hiddenDay: take(`${F}/a-datetime-question-saved-straight-to-a-case`, null),
+	workerDay: take(
+		`${F}/basic-worker-record-stores-a-datetime-calendar-day`,
+		null,
+	),
 	linkedDay: take(
 		`${F}/a-datetime-question-saved-straight-through-a-parent-index`,
 		null,
@@ -1062,8 +1067,8 @@ export function questionValue(
 	// (`Recalculate.wrapData` wraps a date of any other type as a date). A
 	// question's is a write of its day to a `date` property, which Nova saves
 	// straight too (`ruleSets.ts::isAnswerWriteAssignable`). An explicit
-	// hidden clock on a basic follow-up has its own typed source node and
-	// writes the day on an ordinary date property.
+	// hidden clock keeps its moment on the source node when a Basic follow-up
+	// or worker-record update takes its day.
 	if (boundDateTime(form, field)) {
 		if (
 			!days.hiddenClock ||
@@ -1089,9 +1094,7 @@ export function questionValue(
 		if (
 			((days.externalId && property === "external_id") ||
 				(days.name && property === "name")) &&
-			field.parent === null &&
-			field.dataParent === null &&
-			!field.expressions.some((slot) => slot.slot === "default_value")
+			repeatOfField(field) === undefined
 		)
 			return {
 				kind: "value",
@@ -1107,9 +1110,7 @@ export function questionValue(
 		const ownCategoryOrStateDay =
 			days.categoryOrState &&
 			(property === "category" || property === "state") &&
-			field.parent === null &&
-			field.dataParent === null &&
-			!field.expressions.some((slot) => slot.slot === "default_value");
+			repeatOfField(field) === undefined;
 		if (
 			!ownCategoryOrStateDay &&
 			(!DAY_PROPERTY_CLASS.test(property) || STANDARD_KEYS.has(property))
@@ -1131,7 +1132,15 @@ export function questionValue(
 /** A typed Hidden Value whose calculation returns a native date or no
  * answer. Core keeps the clock in the Hidden Value and truncates the date
  * only when the untyped case leaf copies it. */
-function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
+function hiddenClockCalculation(
+	form: DraftForm,
+	field: DraftField,
+	known = new Map<DraftField, boolean>(),
+): boolean {
+	const cached = known.get(field);
+	if (cached !== undefined) return cached;
+	// A definition seen again before it settles is not a date-valued source.
+	known.set(field, false);
 	const xform = form.xform;
 	const bind = xform?.binds.get(field.node);
 	if (
@@ -1139,7 +1148,7 @@ function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
 		xform === undefined ||
 		bind?.logic.calculate === undefined ||
 		bind.logic.relevant !== undefined ||
-		field.node.initial !== undefined
+		field.node.text !== ""
 	)
 		return false;
 	const parsed = sharedFormSyntax(bind.logic.calculate);
@@ -1157,9 +1166,17 @@ function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
 		const node =
 			path === undefined ? undefined : xform.nodes.get(path.join("/"));
 		const answer = node === undefined ? undefined : fieldOfNode(xform, node);
-		return answer?.kind === "date" || answer?.kind === "datetime";
+		return (
+			answer?.kind === "date" ||
+			answer?.kind === "datetime" ||
+			(answer !== undefined &&
+				boundDateTime(form, answer) &&
+				hiddenClockCalculation(form, answer, known))
+		);
 	};
-	return nativeDateOrBlank(parsed.node, isDateAnswer);
+	const holdsDate = nativeDateOrBlank(parsed.node, isDateAnswer);
+	known.set(field, holdsDate);
+	return holdsDate;
 }
 
 function nativeDateOrBlank(
@@ -1179,33 +1196,55 @@ function nativeDateOrBlank(
 			return (
 				syntax.args.length === 1 && !impossibleDateArgument(syntax.args[0])
 			);
-		case "if":
-			return syntax.args.length === 3 && syntax.args.slice(1).every(keepsDate);
-		case "cond":
-			return (
-				syntax.args.length >= 3 &&
-				syntax.args.length % 2 === 1 &&
-				syntax.args
-					.filter((_, at) => at % 2 === 1 || at === syntax.args.length - 1)
-					.every(keepsDate)
-			);
+		case "if": {
+			const [test, yes, no] = syntax.args;
+			if (syntax.args.length !== 3 || !yes || !no) return false;
+			const truth = literalTruth(test);
+			return truth === undefined
+				? keepsDate(yes) && keepsDate(no)
+				: keepsDate(truth ? yes : no);
+		}
+		case "cond": {
+			const args = syntax.args;
+			if (args.length < 3 || args.length % 2 !== 1) return false;
+			for (let i = 0; i < args.length - 1; i += 2) {
+				const truth = literalTruth(args[i]);
+				if (truth === false) continue;
+				if (!keepsDate(args[i + 1])) return false;
+				if (truth === true) return true;
+			}
+			return keepsDate(args[args.length - 1]);
+		}
 		case "coalesce":
-			return syntax.args.length > 0 && syntax.args.every(keepsDate);
+			for (let child of syntax.args) {
+				if (!keepsDate(child)) return false;
+				while (child.kind === "group") child = child.value;
+				if (
+					child.kind === "call" &&
+					(child.name === "now" || child.name === "today")
+				)
+					return true;
+			}
+			return syntax.args.length > 0;
 		default:
 			return isDateAnswer(syntax);
 	}
 }
 
-/** Core's calendar parser requires three dash-delimited date fields, and
- * accepts numbers as signed int days. The expression checker handles dynamic
- * answers and any remaining native conversions. */
+/** The fixed yes/no values that can make a lazy branch unreachable. */
+function literalTruth(syntax: FormSyntax | undefined): boolean | undefined {
+	while (syntax?.kind === "group") syntax = syntax.value;
+	if (syntax?.kind === "call" && syntax.args.length === 0) {
+		if (syntax.name === "true") return true;
+		if (syntax.name === "false") return false;
+	}
+}
+
+/** A literal input that always throws in Core's date conversion. */
 function impossibleDateArgument(syntax: FormSyntax): boolean {
 	while (syntax.kind === "group") syntax = syntax.value;
-	if (syntax.kind === "string") {
-		if (syntax.value === "") return false;
-		const date = syntax.value.split("T", 1)[0];
-		return date === undefined || date.split("-").length < 3;
-	}
+	if (syntax.kind === "string")
+		return syntax.value !== "" && !isJavaRosaDateText(syntax.value);
 	if (syntax.kind === "number") return Math.trunc(syntax.value) > 2_147_483_647;
 	if (syntax.kind === "negative" && syntax.value.kind === "number")
 		return Math.trunc(syntax.value.value) > 2_147_483_648;
@@ -1718,15 +1757,16 @@ function readUpdate(
 	const read =
 		typeof path === "string" && path !== ""
 			? questionValue(r.ctx, r.form, path, property, {
-					hiddenClock:
-						dayWrites?.hiddenClock === true && onlyIfChanged === undefined,
+					hiddenClock: dayWrites?.hiddenClock === true,
 					externalId:
 						dayWrites?.externalId === true &&
 						(updateMode === "always" || updateMode === "edit"),
 					categoryOrState:
 						dayWrites?.categoryOrState === true &&
 						(updateMode === "always" || updateMode === "edit"),
-					name: dayWrites?.name === true && updateMode === "always",
+					name:
+						dayWrites?.name === true &&
+						(updateMode === "always" || updateMode === "edit"),
 					owner: dayWrites?.owner === true && updateMode === "always",
 				})
 			: undefined;
@@ -1751,9 +1791,11 @@ function readUpdate(
 	const pathRow = mapRow === undefined ? keyClaim : undefined;
 	if (mapRow !== undefined) cursor.holdMapEntry(mapRow);
 	const claim =
-		dayWrites?.parent === true && read.value.day === true
-			? BASIC_CLAIMS.linkedDay
-			: pathClaimOf(read, pathClaim, pathRow);
+		read.value.day === true && pathClaim === BASIC_CLAIMS.usercaseQuestionPath
+			? BASIC_CLAIMS.workerDay
+			: dayWrites?.parent === true && read.value.day === true
+				? BASIC_CLAIMS.linkedDay
+				: pathClaimOf(read, pathClaim, pathRow);
 	if (claim === "join")
 		deferJoinClaim(r.form, cursor, read.value.field, pathRow ?? pathClaim);
 	else consume(cursor.take("question_path", claim, (value) => value));
@@ -2251,10 +2293,11 @@ function readUpdateMap(
 			});
 		const read = readUpdate(r, cursor, property, edit, pathClaim, keyClaim, {
 			hiddenClock:
-				slot === "own" &&
-				r.type === "followup" &&
-				via === undefined &&
-				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
+				slot === "usercase" ||
+				(slot === "own" &&
+					r.type === "followup" &&
+					via === undefined &&
+					!RESERVED_CASE_OPERATION_TYPES.has(r.caseType)),
 			parent: linkedDay,
 			categoryOrState: ordinaryOwnFollowup && categoryOrState,
 			externalId: ordinaryOwnFollowup && property === "external_id",
@@ -2263,11 +2306,7 @@ function readUpdateMap(
 		});
 		if (!read.ok || read.value === undefined) continue;
 		// The catalog types a supported parent write at its reached case.
-		// A worker record saves datetime answers as text with their clock.
-		if (
-			read.value.day === true &&
-			(slot === "usercase" || (via !== undefined && !linkedDay))
-		) {
+		if (read.value.day === true && via !== undefined && !linkedDay) {
 			finding(
 				r.ctx,
 				BASIC_CLAIMS.datetimeStraight,
@@ -3329,7 +3368,12 @@ export function writeBasicOperations(
 				externalIdCalendarDayField = write.value.field.uuid;
 			writes.push({
 				property: write.property,
-				value,
+				value:
+					proposal.action === "update" &&
+					proposal.target === "worker-record" &&
+					write.value.day === true
+						? dateCoerce(value)
+						: value,
 				...(write.via !== undefined && { via: write.via }),
 				...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 				...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),

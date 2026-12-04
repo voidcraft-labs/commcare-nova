@@ -290,15 +290,13 @@ export function basicOwnExternalIdDayValue(
 	if (value === undefined || uuid === undefined) return;
 	const field = f.doc.fields[uuid];
 	return field?.kind === "datetime" &&
-		field.default_value === undefined &&
-		!f.form.openingAssignments?.some(({ field: target }) => target === uuid) &&
-		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
-		f.submittedChildren.get(f.formUuid)?.includes(uuid)
+		f.repeatOf.has(uuid) &&
+		f.repeatOf.get(uuid) === undefined
 		? { field: uuid, value }
 		: undefined;
 }
 
-/** A Basic follow-up can save a root datetime answer's calendar day as its name. */
+/** A Basic follow-up can save one datetime answer's calendar day as its name. */
 export function basicOwnNameCalendarDay(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
@@ -306,7 +304,6 @@ export function basicOwnNameCalendarDay(
 	if (
 		operation.action !== "own" ||
 		operation.condition !== undefined ||
-		operation.nameOnlyIfChanged ||
 		f.form.type !== "followup" ||
 		f.severalCases ||
 		f.module?.caseType === undefined ||
@@ -321,10 +318,8 @@ export function basicOwnNameCalendarDay(
 	if (uuid === undefined || value.kind !== "term") return undefined;
 	const field = f.doc.fields[uuid];
 	return field?.kind === "datetime" &&
-		field.default_value === undefined &&
-		!f.form.openingAssignments?.some(({ field: target }) => target === uuid) &&
-		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
-		f.submittedChildren.get(f.formUuid)?.includes(uuid)
+		f.repeatOf.has(uuid) &&
+		f.repeatOf.get(uuid) === undefined
 		? value
 		: undefined;
 }

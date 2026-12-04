@@ -126,8 +126,10 @@ def republish_linked_form(
 
     source, _ = read("source")
     visit = source["formOrder"][source["moduleOrder"][menu]][form]
-    [field_id] = [field for field in source["fieldOrder"][visit]
-                  if source["fields"][field]["id"] == question.rsplit("/", 1)[-1]]
+    field_id = visit
+    for segment in question.split("/")[2:]:
+        [field_id] = [field for field in source["fieldOrder"][field_id]
+                      if source["fields"][field]["id"] == segment]
     edit = "Record the visit for the linked case"
     _, edited = read("nova-edit", emitApplication={
         "appId": app_id, "domain": unit.domain, "mutations": [{
@@ -164,6 +166,8 @@ def republish_linked_form(
     [
         pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-parent"),
+        pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
+                     "last_member_visit", "/data/visited_on", "2026-01-30T16:37:09.125Z", id="advanced-parent-calendar-day"),
         pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-declared-parent"),
         pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "parent",
@@ -214,6 +218,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     origin = MEMBER if origin_type == "member" else HOUSEHOLD
     journey = request.node.callspec.id
     close_selected = journey == "basic-close-linked-parent"
+    calendar_day = journey == "advanced-parent-calendar-day"
 
     def seed(target_type, linked_id):
         # The route is an ordered walk through actual restored rows. A
@@ -263,6 +268,18 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         value = variant.change["value"]
         retained_trim = property_name == "name" and answer == "  "
         expected_value = answer.strip() if retained_trim else answer
+        if calendar_day:
+            from datetime import datetime
+
+            def make_date_time(root, _form):
+                [bind] = root.xpath("//*[local-name()='bind'][@nodeset=$path]", path=question)
+                bind.set("type", "xsd:dateTime")
+
+            ops.set_form_source(authoring, app_id, menu, form_index, make_date_time,
+                                what="a date and time question provides the day of the visit")
+            result = ops.builder_save(authoring, app_id, menu, form_index)
+            assert result.saved and not result.form_errors, result
+            expected_value = datetime.fromisoformat(answer).strftime("%Y-%m-%d")
         if retained_trim:
             leaf = question.rsplit("/", 1)[-1]
             hidden = f"/data/nova_trimmed_{leaf}"
@@ -298,7 +315,12 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         later_review = None
         for phase in ("source", "published"):
             if phase == "published":
-                later_review = republish_linked_form(authoring, base, app_id, menu, form_index, question, journey)
+                from proof.editors.conftest import write_evidence
+                later_review = republish_linked_form(
+                    authoring, base, app_id, menu, form_index, question, journey,
+                    **({"capture_source": lambda source: write_evidence(f"linked-case-update-{journey}-source", source)}
+                       if calendar_day else {}),
+                )
                 saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
                 assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
             visit = operations.held_app(unit, app_id).get_module(menu).get_form(form_index)
@@ -330,6 +352,8 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                     assert all(run["end"] == "submitted" for run in runs), runs
                     submission, _ = unmarked_submission(runs[0])
                     root = etree.fromstring(submission)
+                    if calendar_day:
+                        assert root.findtext(f"{{*}}{question.rsplit('/', 1)[1]}") == answer
                     (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
                     wire_property = "case_name" if property_name == "name" else property_name
                     assert update.findtext(f"{CASE}{wire_property}") == expected_value
@@ -345,7 +369,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                     if case_column:
                         assert getattr(case, case_column) == expected_value
                     if case_column is None or property_name == "hq_user_id":
-                        assert case.case_json[property_name] == answer
+                        assert case.case_json[property_name] == expected_value
                     assert unrelated_id not in applied.touched
                     if close_selected:
                         assert applied.touched[origin].case.closed
