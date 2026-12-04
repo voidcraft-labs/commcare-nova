@@ -31,13 +31,18 @@ OFFSET_CAST = "2025-04-05T06:24:47.125Z"
 DAY = "2025-04-06"
 
 
-@pytest.mark.parametrize(
-    "property_name",
-    ["external_id", "name", "owner_id", "category", "state", "members"],
-    ids=["external-id", "case-name", "case-owner", "case-category", "case-state", "day-and-number"],
-)
+@pytest.mark.parametrize(("property_name", "update_mode"), [
+    pytest.param("external_id", "always", id="external-id"),
+    pytest.param("name", "always", id="case-name"),
+    pytest.param("owner_id", "always", id="case-owner"),
+    pytest.param("category", "always", id="case-category"),
+    pytest.param("state", "always", id="case-state"),
+    pytest.param("members", "always", id="day-and-number"),
+    pytest.param("category", "edit", id="changed-case-category"),
+    pytest.param("state", "edit", id="changed-case-state"),
+])
 def test_datetime_question_stored_directly_in_a_case_text_facet(
-    hq, core_runner, editor_driver, tmp_path, property_name,
+    hq, core_runner, editor_driver, tmp_path, property_name, update_mode,
 ):
     wire_property = "case_name" if property_name == "name" else property_name
     ordinary_property = property_name in ("category", "state", "members")
@@ -48,7 +53,7 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             ops.builder_save(authoring, app_id, menu, form)
         ops.set_json(
             authoring, app_id, f"/modules/0/forms/3/actions/update_case/update/{property_name}",
-            {"question_path": QUESTION, "update_mode": "always", "doc_type": "ConditionalCaseUpdate"},
+            {"question_path": QUESTION, "update_mode": update_mode, "doc_type": "ConditionalCaseUpdate"},
         )
 
         def held_form():
@@ -60,7 +65,7 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
         form = held_form()
         fields = form.actions.update_case.update
         assert fields[property_name].question_path == QUESTION
-        assert fields[property_name].update_mode == "always"
+        assert fields[property_name].update_mode == update_mode
         assert fields["seen_at"].question_path == "/data/nova_datetime_seen_at"
         number_form = operations.held_app(unit, app_id).get_module(0).get_form(1)
         if property_name == "members":
@@ -68,24 +73,29 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             assert number_form.actions.update_case.update["members"].update_mode == "edit"
 
         stored_property = wire_property if ordinary_property else "external_id"
-        starting_case = _case(
-            RECORD, _create("household", "One household")
-            + f"<update><{stored_property}>{ORIGINAL}</{stored_property}></update>",
-        )
-        initial_cases = [starting_case]
-        if property_name == "members":
-            initial_cases.append(worker_record())
-        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-        for block in initial_cases:
-            restore.append(etree.fromstring(block.encode()))
-        def read(label, answers):
+        def read(label, answers, starting_value=ORIGINAL):
+            starting_case = _case(
+                RECORD, _create("household", "One household")
+                + f"<update><{stored_property}>{starting_value}</{stored_property}></update>",
+            )
+            initial_cases = [starting_case]
+            if property_name == "members":
+                initial_cases.append(worker_record())
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            for block in initial_cases:
+                restore.append(etree.fromstring(block.encode()))
             built = compare.build(unit, app_id, record)
             assert not built.errors, built.errors
             xml = etree.fromstring(built.files["modules-0/forms-3.xml"])
             (bind,) = xml.xpath(f"//*[local-name()='bind'][contains(@nodeset,'/update/{wire_property}')]")
             assert bind.get("calculate") == QUESTION
             assert bind.get("type") is None
-            assert bind.get("relevant") == f"count({QUESTION}) > 0"
+            relevant = bind.get("relevant")
+            if update_mode == "edit":
+                assert relevant.startswith(f"count({QUESTION}) > 0 and instance('casedb')"), relevant
+                assert relevant.endswith(f"/{wire_property} != {QUESTION}"), relevant
+            else:
+                assert relevant == f"count({QUESTION}) > 0"
             table = load_answer_table()
             table["novaKinds"]["original-datetime-answer"] = answers
             kinds = {QUESTION: "original-datetime-answer"}
@@ -165,6 +175,10 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             return
 
         expects_moment("utc-clock", MOMENT, MOMENT, DAY)
+        if update_mode == "edit":
+            payload, on_device, on_hq = read("same-calendar-day", [MOMENT], starting_value=DAY)
+            assert payload.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}{wire_property}") is None
+            assert on_device == hq_value(on_hq) == DAY
         # The harness casts text the way Formplayer does. DateUtils applies a
         # foreign offset to hours/minutes while retaining the written day.
         expects_moment("foreign-offset-cast", OFFSET_INPUT, OFFSET_CAST, "2025-04-05")
@@ -173,6 +187,19 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
         leaf = payload.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}{wire_property}")
         assert leaf is not None and not leaf.text
         assert not on_device and not hq_value(on_hq)
+
+        if update_mode == "edit":
+            from proof.editors.test_first_advanced_parent_write import republish_linked_form
+
+            review = republish_linked_form(
+                authoring, BASE, app_id, 0, 3, QUESTION, f"changed-{property_name}-calendar-day",
+            )
+            form = held_form()
+            expects_moment("same-app-reopened", MOMENT, MOMENT, DAY)
+            payload, on_device, on_hq = read("unchanged-after-publish", [MOMENT], starting_value=DAY)
+            assert payload.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}{wire_property}") is None
+            assert on_device == hq_value(on_hq) == DAY
+            review()
 
         def hide(root, _form):
             (bind,) = root.xpath("//*[local-name()='bind'][@nodeset=$path]", path=QUESTION)

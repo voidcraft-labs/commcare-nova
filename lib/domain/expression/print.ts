@@ -688,8 +688,13 @@ function printWith(
 				break;
 			case "date-coerce":
 			case "double":
-				call(node.kind === "date-coerce" ? "date" : "double", () =>
-					child(node, "value", node.value, path, ctx),
+				call(
+					node.kind === "date-coerce"
+						? node.deviceReading
+							? "device-date"
+							: "date"
+						: "double",
+					() => child(node, "value", node.value, path, ctx),
 				);
 				break;
 			case "negate":

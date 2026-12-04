@@ -77,13 +77,14 @@ export function writesMoment(
 	return written !== "date";
 }
 
-/** The hidden assignment that keeps an explicit instant with no opening value. */
+/** A calculated Hidden Value with an explicit date-and-time bind and no
+ * opening assignment. The writer's inference decides its returned shapes. */
 export function keepsHiddenClock(field: Field | undefined): boolean {
 	return (
 		field?.kind === "hidden" &&
 		field.answerType === "datetime" &&
 		field.default_value === undefined &&
 		field.relevant === undefined &&
-		field.calculate?.kind === "now"
+		field.calculate !== undefined
 	);
 }

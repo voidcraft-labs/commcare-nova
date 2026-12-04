@@ -490,7 +490,10 @@ export function bindFormSyntax(
 				node,
 				`CommCare has no function called ${node.name}(), so this expression can't run on a device. You can use one of the functions CommCare runs.`,
 			);
-		const spec = special ?? FUNCTION_REGISTRY.get(node.name);
+		const spec =
+			node.name === "device-date"
+				? FUNCTION_REGISTRY.get("date")
+				: (special ?? FUNCTION_REGISTRY.get(node.name));
 		if (spec === undefined)
 			refuse(
 				"unknown-function",
@@ -588,7 +591,17 @@ export function bindFormSyntax(
 			case "now":
 				return remember({ kind: "now" }, node);
 			case "date":
-				return remember({ kind: "date-coerce", value: args[0] }, node);
+			case "device-date":
+				return remember(
+					{
+						kind: "date-coerce",
+						value: args[0],
+						...(node.name === "device-date" && {
+							deviceReading: true as const,
+						}),
+					},
+					node,
+				);
 			case "double":
 				return remember({ kind: "double", value: args[0] }, node);
 			case "not":
