@@ -341,6 +341,56 @@ def test_a_filtered_large_batch_closes_every_case_hq_put_in_the_datum(
 
 
 
+@pytest.mark.parametrize("repeated", [False, True], ids=["distinct", "repeated"])
+def test_entry_point_supplied_cases_and_the_list_limit(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence, repeated,
+):
+    """A direct, parameterized entry can supply cases without visiting the ordinary selection screen."""
+    from dataclasses import replace
+
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    chosen = tuple(replace(seed, case_id=f"endpoint-{index}", name=f"Sample {index}") for index in range(3))
+    excluded = replace(seed, case_id="endpoint-unselected", name="Unselected")
+    database = replace(database, cases=(*chosen, excluded))
+    with apps.published(document, core_runner, "maximum") as published:
+        unit, app_id = published.unit, published.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/case_details/short/max_select_value", 2)
+        from proof.hq import operations
+        module = operations.held_app(unit, app_id).get_module(0)
+        index = next(i for i, form in enumerate(module.forms) if form.name["en"] == EVERY_TIME)
+        _pages.save_form_attributes(author, app_id, 0, index, [("session_endpoint_id", "complete_batch")],
+                                    "give the close form a parameterized link")
+        with apps.served(published, formplayer_runner, database=database, label="direct-selection") as served:
+            with served.run("direct-selection"):
+                web = apps.web(formplayer_runner, served)
+                ordered = [case.case_id for case in reversed(chosen)]
+                if repeated:
+                    ordered.insert(2, ordered[0])
+                opened = web.navigate([], route="get_endpoint", endpoint_id="complete_batch",
+                                      endpoint_args={"selected_cases": ",".join(ordered)})
+                evidence("direct-selection-opened", opened)
+                assert screen_kind(opened) == "form" and opened["title"] == EVERY_TIME, opened
+                result = web.submit(opened["session_id"], {})
+                assert result["status"] == "success", result
+                [submission] = served.hq.submissions
+                observed = _submitted(submission.instance)
+                assert observed["selected"] == ordered
+                assert observed["blocks"] == [(case_id, True) for case_id in ordered]
+                effects = _held(served.domain, [*ordered, excluded.case_id])
+                assert all(effects[case_id]["closed"] for case_id in ordered)
+                assert not effects[excluded.case_id]["closed"]
+                evidence("direct-selection-applied", {"configured_list_maximum": 2,
+                                                       "submitted": observed, "hq": effects})
+
+
 @pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only", "large-basic-update", "large-positioned-update"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     hq, formplayer_runner, formplayer_documents, evidence, request, kind,
