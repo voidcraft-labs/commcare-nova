@@ -1156,6 +1156,17 @@ Vellum, Core and HQ journeys in
 
 `content/docs/case-changes.mdx` is the user-facing guide.
 
+An Advanced case selection supplies an identity to the form. A Save to Case
+block or Case Management action that uses the selected ID works on that
+record, including on an automatic or shared route where the actual type
+differs from the editor's type label. The label stays with its source block.
+Preview checks the signed opening and Project scope, then uses the actual type
+and carries changes forward through the submitted block order. A link saves
+the selected ID and the native index's declared type. A type assignment equal
+to the editor's label remains an assignment. The Advanced editor and Core
+journeys in `proof/editors/test_first_advanced_parent_write.py` follow the
+selected IDs through a same-app publish and inspect the cases HQ updated.
+
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation
 this depends on the branch that ran, including when the form saves the calculation

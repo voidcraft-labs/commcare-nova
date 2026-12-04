@@ -23,7 +23,12 @@
 // Pure: no I/O, no React, no browser API, so the server action, the hooks
 // and the tests share one definition.
 
-import { type CaseListConfig, type Column, columnOnList } from "@/lib/domain";
+import {
+	type CaseListConfig,
+	type CaseListOrderPlan,
+	type Column,
+	columnOnList,
+} from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { javaRosaPointDistance } from "@/lib/preview/xpath/javaRosaGeo";
@@ -84,11 +89,14 @@ export function positionSettles(accuracy: number | undefined): boolean {
 export function columnsReadHere(
 	config: CaseListConfig | undefined,
 	screen: "list" | "detail",
+	order?: CaseListOrderPlan,
 ): boolean {
 	if (config === undefined) return false;
+	const calculations =
+		order?.calculations.map(({ sort }) => sort) ?? config.calculatedSorts;
 	if (
 		screen === "list" &&
-		config.calculatedSorts?.some((rule) => expressionReadsHere(rule.expression))
+		calculations?.some((rule) => expressionReadsHere(rule.expression))
 	)
 		return true;
 	return config.columns.some(

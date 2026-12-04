@@ -49,7 +49,10 @@ import { connectActivityRole } from "@/lib/domain/fields/connectActivity";
 import { openingAssignmentsInRunOrder } from "@/lib/domain/formOpeningAssignments";
 import type { FormOpeningAssignment } from "@/lib/domain/forms";
 import { formWireName } from "@/lib/domain/formWireName";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	calculatedSortWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
 import {
 	editableLanguageEntries,
 	languageEntries,
@@ -1599,11 +1602,21 @@ function keyTarget(
 /** A saved Search heading's old and emitted app-string identities. The draft
  * and the emitted headings follow the saved heading rows in order. Match the
  * UUID of each heading so several old names can move at the same time. */
+type SourceWordingRoute = {
+	readonly key: string;
+	readonly destination: string;
+	readonly owner: string;
+	readonly unit: TranslationUnitId;
+	readonly register:
+		| "legacy-search-group-wording-rekeyed"
+		| "calculated-sort-wording-rekeyed";
+};
+
 function sourceSearchGroupKeys(
 	doc: BlueprintDoc,
 	module: DraftModule,
 	position: number,
-) {
+): SourceWordingRoute[] {
 	const config = module.json.peek("search_config");
 	const list = doc.modules[module.uuid]?.caseListConfig;
 	if (!list || !isJsonObject(config) || !Array.isArray(config.properties))
@@ -1622,6 +1635,7 @@ function sourceSearchGroupKeys(
 				destination: searchGroupLocaleId(`m${position}`, group.labelKey),
 				owner: `${module.json.pointer}/search_config/properties/${index}/group_key`,
 				unit: generatedWordingId(group.uuid, "searchGroupHeading"),
+				register: "legacy-search-group-wording-rekeyed",
 			},
 		];
 	});
@@ -1891,19 +1905,37 @@ function decideGeneratedKeys(
 	const units = snapshotTranslationUnits(doc);
 	const classified: HeldGeneratedKey[] = [];
 	const verdicts = new Map<string, GeneratedKeyVerdict>();
-	const moved = new Map<HeldTranslationKey, { key: string; owner: string }>();
-	const groupKeys = new Map<
-		string,
-		ReturnType<typeof sourceSearchGroupKeys>[number]
-	>();
+	const moved = new Map<HeldTranslationKey, SourceWordingRoute>();
+	const sourceRoutes = new Map<string, SourceWordingRoute>();
 	for (const module of ctx.draft.modules) {
 		const position = doc.moduleOrder.indexOf(module.uuid);
 		if (position >= 0)
 			for (const route of sourceSearchGroupKeys(doc, module, position))
 				if (table.wordingUnits?.[route.destination] === route.unit)
-					groupKeys.set(route.key, route);
+					sourceRoutes.set(route.key, route);
 	}
-	const movedDestinations = new Set<string>();
+	const destinationKeys = new Map(
+		Object.entries(table.wordingUnits ?? {}).map(([key, unit]) => [unit, key]),
+	);
+	for (const { uuid, menu, row, pointer } of ctx.facts.calculatedSortOwners ??
+		[])
+		for (const search of [false, true]) {
+			const unit = calculatedSortWordingId(uuid, search);
+			const destination = destinationKeys.get(unit);
+			if (destination === undefined) continue;
+			const target = search ? "search_short" : "case_short";
+			// HQ assigns the temporary column its original one-based sort
+			// order, then adds one when it makes the header locale.
+			const key = `m${menu}.${target}.case__${row + 2}.header`;
+			sourceRoutes.set(key, {
+				key,
+				destination,
+				owner: pointer,
+				unit,
+				register: "calculated-sort-wording-rekeyed",
+			});
+		}
+	const movedDestinations = new Map<string, SourceWordingRoute>();
 	const movedLocales = new Set<string>();
 	for (const { held, target } of left) {
 		if (typeof held.value !== "string" || !readWhole(ctx, held.key, target))
@@ -1912,7 +1944,7 @@ function decideGeneratedKeys(
 			target.position === undefined
 				? held.key
 				: repositionGeneratedKey(held.key, target.position);
-		const route = groupKeys.get(held.key);
+		const route = sourceRoutes.get(held.key);
 		if (route !== undefined) {
 			classified.push({
 				language: held.language,
@@ -1921,18 +1953,21 @@ function decideGeneratedKeys(
 				value: held.value,
 			});
 			if (id !== route.destination && held.value !== "") {
-				moved.set(held, { key: route.destination, owner: route.owner });
-				movedDestinations.add(route.destination);
+				moved.set(held, route);
+				movedDestinations.set(route.destination, route);
 				movedLocales.add(`${held.language}\u0000${route.destination}`);
 			}
 			continue;
 		}
 		const own = table.wordingUnits?.[id];
+		const role =
+			own === undefined ? undefined : units.get(own)?.generated?.role;
 		if (
-			own !== undefined &&
-			units.get(own)?.generated?.role === "searchGroupHeading"
+			role === "searchGroupHeading" ||
+			role === "caseSortName" ||
+			role === "searchSortName"
 		) {
-			// A key unused in the saved Search rows cannot take over a heading.
+			// A key unused in the saved rows cannot take over a different output.
 			verdicts.set(`${held.language}\u0000${held.key}`, { kind: "inert" });
 			continue;
 		}
@@ -1960,13 +1995,14 @@ function decideGeneratedKeys(
 			target.position === undefined
 				? held.key
 				: repositionGeneratedKey(held.key, target.position);
-		if (!groupKeys.has(held.key) && movedDestinations.has(id)) {
+		const movedDestination = movedDestinations.get(id);
+		if (!sourceRoutes.has(held.key) && movedDestination) {
 			held.json.take(held.key, wordingClaim(held.key), () => held.value).value;
 			if (!movedLocales.has(`${held.language}\u0000${id}`))
 				ctx.facts.sameStateRewrites.push({
 					entry: CLAIMS.generatedWording.entry,
 					path: `${held.json.pointer}/${pointerToken(held.key)}`,
-					register: "legacy-search-group-wording-rekeyed",
+					register: movedDestination.register,
 				});
 			continue;
 		}
@@ -2023,14 +2059,16 @@ function decideGeneratedKeys(
 				const movedTo = moved.get(held);
 				if (movedTo !== undefined)
 					for (const path of [
-						movedTo.owner,
+						...(movedTo.register === "legacy-search-group-wording-rekeyed"
+							? [movedTo.owner]
+							: []),
 						`${held.json.pointer}/${pointerToken(held.key)}`,
-						`${held.json.pointer}/${pointerToken(movedTo.key)}`,
+						`${held.json.pointer}/${pointerToken(movedTo.destination)}`,
 					])
 						ctx.facts.sameStateRewrites.push({
 							entry: CLAIMS.generatedWording.entry,
 							path,
-							register: "legacy-search-group-wording-rekeyed",
+							register: movedTo.register,
 						});
 				const byCode = worded.get(verdict.unit) ?? new Map<string, string>();
 				byCode.set(held.language, wording);
@@ -2100,6 +2138,12 @@ function fillShownWordings(
 		ctx.translations.units().map((one) => [one.unit, one.byLanguage]),
 	);
 	const names = namesRead(ctx);
+	const calculatedSortDisplays = new Map(
+		(ctx.facts.calculatedSortOwners ?? []).map(({ uuid, display }) => [
+			makeTranslationUnitId("case-sort", uuid, "label"),
+			display,
+		]),
+	);
 	for (const [output, byCode] of worded) {
 		const base = units.get(output)?.generated?.base;
 		const baseUnit = base === undefined ? undefined : units.get(base);
@@ -2117,7 +2161,11 @@ function fillShownWordings(
 			return typeof held === "string" ? held : baseSource;
 		};
 		const own = (code: string, tag: LanguageTag): string =>
-			byCode.get(code) ?? names.get(base)?.own.get(code) ?? printed(tag);
+			byCode.get(code) ??
+			names.get(base)?.own.get(code) ??
+			(calculatedSortDisplays.has(base)
+				? (calculatedSortDisplays.get(base)?.[code] ?? "")
+				: printed(tag));
 		const coded = languages.codes.flatMap((code) => {
 			const tag = languages.tagOf.get(code);
 			return tag === undefined ? [] : [{ code, tag }];

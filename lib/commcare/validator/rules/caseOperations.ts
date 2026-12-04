@@ -2305,8 +2305,17 @@ const WORKER_RECORD_FACETS = [
 	["forEach", "run for each row of a repeat"],
 ] as const;
 
+function directWorkerRecordUpdate(operation: CaseOperation): boolean {
+	return (
+		isWorkerRecordUpdate(operation) ||
+		(operation.action === "update" &&
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.directSelectionId === true)
+	);
+}
+
 function isRepeatedWorkerUpdate(operation: CaseOperation): boolean {
-	return isWorkerRecordUpdate(operation) && operation.forEach !== undefined;
+	return directWorkerRecordUpdate(operation) && operation.forEach !== undefined;
 }
 
 function hasWorkerRecordEffect(
@@ -2350,7 +2359,7 @@ function disjointDirectWorkerUpdates(
 	const properties = new Set<string>();
 	for (const operation of operations) {
 		if (
-			!isWorkerRecordUpdate(operation) ||
+			!directWorkerRecordUpdate(operation) ||
 			operation.forEach !== undefined ||
 			!operation.writes?.length
 		)
@@ -2409,21 +2418,18 @@ function workerRecordFindings(
 			);
 			continue;
 		}
-		if (
-			repeatedWorker === undefined &&
-			operation.target.kind === "worker-record"
-		) {
+		if (repeatedWorker === undefined && directWorkerRecordUpdate(operation)) {
 			if (first === undefined) first = operation;
 			else if (!canCoexist)
 				errors.push(workerRecordTwiceFinding(ctx, operation, first));
 		}
 		for (const [facet, words] of WORKER_RECORD_FACETS) {
 			// Only a direct worker-record target can carry its own condition.
-			if (facet === "condition" && operation.target.kind === "worker-record")
+			if (facet === "condition" && directWorkerRecordUpdate(operation))
 				continue;
 			if (
 				facet === "forEach" &&
-				operation.target.kind === "worker-record" &&
+				directWorkerRecordUpdate(operation) &&
 				operation.forEach !== undefined &&
 				ctx.form.uuid === ctx.formUuid
 			) {
