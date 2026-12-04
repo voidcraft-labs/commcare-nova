@@ -359,7 +359,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
 @pytest.mark.parametrize("scenario", [
     "custom-property", "retype-to-editor-label", "automatic-different-type",
     "automatic-custom-property", "automatic-retype-to-editor-label", "manual-retype-to-third-type",
-    "automatic-native-update-and-link",
+    "automatic-native-update-and-link", "automatic-retype-and-native-link",
 ])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
     hq, core_runner, editor_driver, tmp_path, scenario,
@@ -378,7 +378,8 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
     automatic = scenario.startswith("automatic-")
     close = scenario == "automatic-different-type"
     retype = "retype" in scenario
-    native = scenario == "automatic-native-update-and-link"
+    native_update = scenario == "automatic-native-update-and-link"
+    native = native_update or scenario == "automatic-retype-and-native-link"
     tag = "load_external_household" if automatic else "load_household0"
     datum = f"case_id_{tag}"
     case_id = f"instance('commcaresession')/session/data/{datum}"
@@ -412,7 +413,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                     case_tag=tag, case_type="household",
                     auto_select=AutoSelectCase(mode="raw", value_key=repr(OTHER)),
                     case_properties={"native_area": ConditionalCaseUpdate(question_path="/data/native_area")}
-                    if native else {},
+                    if native_update else {},
                 ))
                 if native:
                     form.actions.open_cases.append(AdvancedOpenCaseAction(
@@ -426,7 +427,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             form_id = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
             saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
-        if not native:
+        if not native_update:
             _edit(authoring, app_id, "record-area-on-selected-household", lambda text: _with_blocks(
                 text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
             ), menu=1)
@@ -446,7 +447,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 )
             reopened = ops.builder_save(authoring, app_id, 1, 0)
             parsed = etree.fromstring(reopened.stored_source.encode())
-            if not native:
+            if not native_update:
                 editor_type = parsed.xpath(
                     "//*[local-name()='record_area']/@v:case_type",
                     namespaces={"v": "http://commcarehq.org/xforms/vellum"},
@@ -481,8 +482,16 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             assert applied.refusal is None
             selected = applied.touched[OTHER if automatic else HOUSEHOLD].case
             if native:
-                assert selected.type == "district"
-                assert selected.case_json["native_area"] == "Cedar district"
+                assert selected.type == ("district" if native_update else "household")
+                if native_update:
+                    assert selected.case_json["native_area"] == "Cedar district"
+                else:
+                    # The author placed the retype before the native index.
+                    submitted = etree.fromstring(body if isinstance(body, bytes) else body.encode())
+                    changed = submitted.xpath(".//*[local-name()='case'][@case_id=$id][*[local-name()='update']/*[local-name()='case_type']]", id=OTHER)
+                    linked = submitted.xpath(".//*[local-name()='case'][*[local-name()='index']/*[local-name()='observed']]")
+                    assert len(changed) == len(linked) == 1
+                    assert list(submitted.iter()).index(changed[0]) < list(submitted.iter()).index(linked[0])
                 [observation] = [entry.case for case_id, entry in applied.touched.items()
                                  if case_id != MEMBER and entry.case.type == "member"]
                 [link] = observation.indices

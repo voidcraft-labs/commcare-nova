@@ -1243,6 +1243,12 @@ export function caseListColumnRuns(
 ): boolean {
 	if (!columnOnList(column)) return column.visibleInDetail !== false;
 	if (config.tile === undefined) return true;
+	const namedSlots = config.tile.namedSlots;
+	if (namedSlots && column.sort === undefined)
+		return (
+			Object.values(namedSlots).includes(column.uuid) ||
+			column.visibleInDetail !== false
+		);
 	return column.visibleInList !== false || column.visibleInDetail !== false;
 }
 

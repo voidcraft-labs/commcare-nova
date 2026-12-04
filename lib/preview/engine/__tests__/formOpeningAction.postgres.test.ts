@@ -1700,12 +1700,17 @@ it("keeps the opening value in the companion result slot during signed Preview",
 });
 
 it.each([
-	["advanced-direct-selection-source.json", false],
-	["advanced-direct-automatic-native-update-and-link-source.json", true],
+	["advanced-direct-selection-source.json", "manual"],
+	["advanced-direct-automatic-native-update-and-link-source.json", "automatic"],
+	[
+		"advanced-direct-automatic-native-update-and-link-source.json",
+		"numeric destination",
+	],
 ] as const)(
-	"saves to the earlier Advanced choice in %s",
+	"saves to the earlier Advanced choice in %s with a %s route",
 	{ timeout: 15_000 },
-	async (file, automatic) => {
+	async (file, variant) => {
+		const automatic = variant !== "manual";
 		vi.stubEnv(
 			"BETTER_AUTH_SECRET",
 			"synthetic signed Advanced selection proof",
@@ -1715,7 +1720,7 @@ it.each([
 		) as LaneReadInput;
 		const imported = await readForLane({ ...input, claims: "counts" });
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
-		const app = `signed-advanced-direct-selection-${automatic ? "automatic" : "manual"}`;
+		const app = `signed-advanced-direct-selection-${variant.replace(" ", "-")}`;
 		const source = { ...imported.doc, appId: app };
 		const module = source.moduleOrder[1];
 		const form = source.formOrder[module][0];
@@ -1737,6 +1742,19 @@ it.each([
 					targetKind: "text",
 					patch: { label },
 				},
+				...(variant === "numeric destination"
+					? [
+							{
+								kind: "addCaseProperty" as const,
+								caseType: "district",
+								property: {
+									name: "native_area",
+									data_type: "int" as const,
+									label,
+								},
+							},
+						]
+					: []),
 			],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);

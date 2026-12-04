@@ -92,6 +92,8 @@ export function initialSharedChild(
 		for (const filter of config.searchFilters ?? [])
 			filter.uuid = mint("search-filter", filter.uuid);
 		config.listColumnOrder = config.listColumnOrder.map(mapped);
+		if (config.savedNamedTileSortRows)
+			config.savedNamedTileSortRows = config.savedNamedTileSortRows.map(mapped);
 		config.detailColumnOrder = config.detailColumnOrder.map(mapped);
 		if (config.detailTile)
 			config.detailTile.cells = Object.fromEntries(
