@@ -6,6 +6,7 @@ import {
 	concat,
 	eq,
 	literal,
+	neq,
 	prop,
 	term,
 } from "@/lib/domain/expression/builders";
@@ -47,6 +48,14 @@ export function buildAndroidDeviceLookupBlueprint(
 				uuid: seed.moduleUuid,
 				name: seed.moduleName,
 				caseType: seed.caseType,
+				// The automatic extra reads the worker in the actual menu's
+				// suite scope. HQ discovers the session from menu relevance.
+				...(automatic && {
+					displayCondition: neq(
+						term({ kind: "session-context", field: "username" }),
+						term(literal("")),
+					),
+				}),
 				caseListConfig: {
 					columns: [
 						plainColumn(
