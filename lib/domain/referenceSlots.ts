@@ -2863,6 +2863,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].required.noMessage": "config",
 	"caseListConfig.searchInputs[].validation.message": "display-text",
 	"caseListConfig.searchInputs[].validation.keepMessage": "config",
+	"caseListConfig.searchInputs[].validation.guardPositions": "config",
 	"caseSearchConfig.projectSearch.defaults[].name": "config",
 	"caseSearchConfig.projectSearch.defaults[].uuid": "identity",
 	"caseSearchConfig.searchActionEnabled": "config",

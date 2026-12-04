@@ -56,6 +56,7 @@ import {
 	type InstanceDecl,
 	InstanceSink,
 } from "@/lib/commcare/xpath/wire/instances";
+import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	makeTranslationUnitId,
@@ -878,6 +879,22 @@ function buildValidation(
 		);
 	if (runtimeValidation) {
 		const authored = tests[0];
+		const heldPositions =
+			input.kind === "hidden" ? undefined : input.validation?.guardPositions;
+		const clausesOf = (test: WireExpr) =>
+			test.k === "and" ? test.items : [test];
+		const guard = clausesOf(runtimeValidation.test);
+		if (authored && heldPositions?.length === guard.length) {
+			const combined = [...clausesOf(authored)];
+			const placed = guard
+				.map((test, index) => ({ test, at: heldPositions[index] }))
+				.sort((left, right) => left.at - right.at);
+			for (const { at, test } of placed) combined.splice(at, 0, test);
+			return {
+				test: w.and(...combined),
+				...(message !== undefined && { message }),
+			};
+		}
 		// A check can select the device’s default message and leave rejection
 		// to the Search guard. An explicit message keeps its own check.
 		if (
@@ -886,7 +903,11 @@ function buildValidation(
 			authored.fn === "true"
 		)
 			tests.pop();
-		tests.push(runtimeValidation.test);
+		// A check can already include one or more of the transport clauses.
+		const textOf = (test: WireExpr) =>
+			serializeWire(test, { target: "suite" }).text;
+		const held = new Set(tests.flatMap(clausesOf).map(textOf));
+		tests.push(...guard.filter((test) => !held.has(textOf(test))));
 	}
 	return { test: w.and(...tests), ...(message !== undefined && { message }) };
 }
