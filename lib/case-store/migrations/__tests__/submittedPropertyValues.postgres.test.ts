@@ -1,13 +1,36 @@
-import { sql } from "kysely";
+import { type Kysely, sql } from "kysely";
+import { test as baseTest, expect } from "vitest";
 import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { castAnswerText } from "@/lib/preview/engine/answerCast";
 import { restoredLegacyWallClock } from "../../restoredCaseValue";
-import { expect, makeCaseRow, test } from "../../sql/__tests__/setup";
+import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
+import { makeCaseRow } from "../../sql/__tests__/setup";
+import type { Database } from "../../sql/database";
 import {
 	down,
 	submittedPropertyInventory,
 	up,
 } from "../20261210020000_submitted_property_values";
+
+// These migrations acquire exclusive locks on tables other suites use.
+const isolated = setupPerTestDatabase({
+	databaseNamePrefix: "pg_submitted_properties_",
+	schema: "migrated",
+});
+const test = baseTest.extend<{ db: Kysely<Database> }>({
+	// biome-ignore lint/correctness/noEmptyPattern: Vitest requires a destructured fixture.
+	db: async ({}, use) => {
+		await (isolated.db as Kysely<Database>)
+			.transaction()
+			.execute(async (db) => {
+				await sql`insert into public.apps (id, owner, project_id, app_name, app_name_lower)
+    values ('app-test', 'project-test', 'project-test', 'app-test', 'app-test')`.execute(
+					db,
+				);
+				await use(db);
+			});
+	},
+});
 
 // This journey performs several successive Postgres DDL cutovers and scans.
 test("converts active and retired declarations and retains every stored spelling through recovery", {

@@ -148,10 +148,10 @@ it("binds each listed value as its own parameter, and negates the list two-value
 	const hostile = "x'); SELECT 1; --";
 	const list = valueList("a", hostile);
 	const equal = compiledWhere(eq(prop("patient", "nickname"), list));
-	expect(equal.sql).toContain(`"c"."properties"->>'nickname' in ($1, $2)`);
-	expect(equal.parameters).toEqual(["a", hostile]);
+	expect(equal.sql).toContain(`"c"."properties" ->> $1::text in ($2, $3)`);
+	expect(equal.parameters).toEqual(["nickname", "a", hostile]);
 	const differs = compiledWhere(neq(prop("patient", "nickname"), list));
-	expect(differs.sql).toMatch(/not coalesce\(.* in \(\$1, \$2\), false\)/);
+	expect(differs.sql).toMatch(/not coalesce\(.* in \(\$2, \$3\), false\)/);
 });
 
 it.each([
@@ -166,10 +166,10 @@ it.each([
 			eq(prop("patient", property), valueList(...items)),
 		);
 		expect(compiled.sql).toContain(
-			`"c"."properties"->>'${property}' in (${items.map((_, index) => `$${index + 1}`).join(", ")})`,
+			`"c"."properties" ->> $1::text in (${items.map((_, index) => `$${index + 2}`).join(", ")})`,
 		);
 		expect(compiled.sql).not.toContain("cast(");
-		expect(compiled.parameters).toEqual(items);
+		expect(compiled.parameters).toEqual([property, ...items]);
 	},
 );
 
@@ -184,10 +184,10 @@ it.each([
 			eq(prop("patient", property), valueList(...items)),
 		);
 		expect(compiled.sql).toContain(
-			`"c"."properties"->>'${property}' in (${texts.map((_, index) => `$${index + 1}`).join(", ")})`,
+			`"c"."properties" ->> $1::text in (${texts.map((_, index) => `$${index + 2}`).join(", ")})`,
 		);
 		expect(compiled.sql).not.toContain("cast(");
-		expect(compiled.parameters).toEqual(texts);
+		expect(compiled.parameters).toEqual([property, ...texts]);
 	},
 );
 
@@ -195,11 +195,11 @@ it("matches a blank item against an explicitly empty numeric property", () => {
 	const compiled = compiledWhere(
 		eq(prop("patient", "age"), valueList("", null, "3")),
 	);
-	expect(compiled.sql).toContain(`"c"."properties"->>'age' in ($1, $2)`);
-	expect(compiled.parameters).toEqual(["", "3"]);
+	expect(compiled.sql).toContain(`"c"."properties" ->> $1::text in ($2, $3)`);
+	expect(compiled.parameters).toEqual(["age", "", "3"]);
 	const blankOnly = compiledWhere(eq(prop("patient", "age"), valueList("")));
-	expect(blankOnly.sql).toContain(`"c"."properties"->>'age' in ($1)`);
-	expect(blankOnly.parameters).toEqual([""]);
+	expect(blankOnly.sql).toContain(`"c"."properties" ->> $1::text in ($2)`);
+	expect(blankOnly.parameters).toEqual(["age", ""]);
 });
 
 it("compares the case type and system text properties by their column's text", () => {

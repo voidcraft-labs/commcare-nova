@@ -10,6 +10,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	caseIdOriginPrefix,
 	fixedRetypeGuardType,
+	linksCaseIdWithoutTypeAssertion,
 	orderedCaseOperations,
 	skippedRetypeGuardType,
 	targetsCaseIdWithoutTypeAssertion,
@@ -1034,8 +1035,8 @@ export function possibleFinalSessionCaseTypes(
 	),
 ): ReadonlySet<string> {
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
-	const initialCaseType = moduleCaseTypeForForm(doc, formUuid);
-	if (initialCaseType === undefined) return new Set();
+	const initialCaseTypes = initialSessionCaseTypes(doc, formUuid);
+	if (initialCaseTypes.length === 0) return new Set();
 
 	const inheritedGuards = caseOperationConditionalGuardUuids(
 		doc,
@@ -1046,7 +1047,7 @@ export function possibleFinalSessionCaseTypes(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
 	const aliasFacts = sessionAliasFactsByOperation(operations);
-	const conservativeTypes = new Set<string>([initialCaseType]);
+	const conservativeTypes = new Set(initialCaseTypes);
 	const resultsOf = (operation: TargetedCaseOperation): ReadonlySet<string> => {
 		const fixedGuardType = fixedRetypeGuardType(operation);
 		if (fixedGuardType !== undefined) return new Set([fixedGuardType]);
@@ -1066,13 +1067,11 @@ export function possibleFinalSessionCaseTypes(
 		}
 	}
 
-	let states: SessionCaseTypeState[] = [
-		{
-			caseType: initialCaseType,
-			trueFacts: new Set(),
-			falseFacts: new Set(),
-		},
-	];
+	let states: SessionCaseTypeState[] = initialCaseTypes.map((caseType) => ({
+		caseType,
+		trueFacts: new Set(),
+		falseFacts: new Set(),
+	}));
 
 	for (const operation of targetedOperations(physical)) {
 		const results = resultsOf(operation);
@@ -1220,10 +1219,11 @@ function typesEnteringCaseChanges(
 	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
 	if (layout === undefined) return incoming;
 	const flow: DirectCaseTypes = new Map();
-	const caseType = moduleCaseTypeForForm(doc, formUuid);
+	const caseTypes = initialSessionCaseTypes(doc, formUuid);
+	const [caseType] = caseTypes;
 	const own = ownOperationOf(operations);
 	if (caseType !== undefined) {
-		flow.set("session", new Set([caseType]));
+		flow.set("session", new Set(caseTypes));
 		if (own && doc.forms[formUuid]?.type === "registration")
 			flow.set(own.uuid, new Set([caseType]));
 	}
@@ -1354,13 +1354,15 @@ export function analyzeCaseOperationTargetOrder(
 		fieldsOutsideRepeats(doc, formUuid),
 	);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
-	const moduleCaseType = moduleCaseTypeForForm(doc, formUuid);
+	const sessionTypes = initialSessionCaseTypes(doc, formUuid);
+	const [moduleCaseType] = sessionTypes;
 	const formType = doc.forms[formUuid]?.type;
 	if (moduleCaseType !== undefined) {
 		state.push({
 			target: { kind: "session" },
 			caseType: moduleCaseType,
 			snapshotCaseType: moduleCaseType,
+			...(sessionTypes.length > 1 && { possibleTypes: new Set(sessionTypes) }),
 			guardUuids: new Set(),
 		});
 		// A registration's own arm creates the form's case. Every other
@@ -1520,8 +1522,7 @@ export function analyzeCaseOperationTargetOrder(
 			if (
 				link.target === null ||
 				link.target.kind === "new" ||
-				link.target.kind === "op" ||
-				link.keepTargetId
+				linksCaseIdWithoutTypeAssertion(operation, link)
 			)
 				continue;
 			const known = assertType(
@@ -1967,12 +1968,23 @@ function rememberTypeChangingTarget(
 	state.push({ target, caseType, operationUuid });
 }
 
-function moduleCaseTypeForForm(
+/** A loading form can open on the primary case type or a type the menu also offers.
+ * A registration continues to create the module's primary type. */
+function initialSessionCaseTypes(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-): string | undefined {
+): readonly string[] {
 	const moduleUuid = firstModuleListingForm(doc.formOrder, formUuid);
-	return moduleUuid === undefined
-		? undefined
-		: doc.modules[moduleUuid]?.caseType;
+	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
+	const primary = module?.caseType;
+	if (primary === undefined) return [];
+	const formType = doc.forms[formUuid]?.type;
+	return formType !== undefined && CASE_LOADING_FORM_TYPES.has(formType)
+		? [
+				...new Set([
+					primary,
+					...(module?.caseListConfig?.additionalCaseTypes ?? []),
+				]),
+			]
+		: [primary];
 }
