@@ -157,7 +157,8 @@ export function classifyIdentity(
 	if (pointer.endsWith("/source/under/relationship/question")) return "field";
 	if (
 		pointer.endsWith("/addressReceiver/source") ||
-		pointer.endsWith("/addressReceiver/subscriptions/*/event/source")
+		pointer.endsWith("/addressReceiver/subscriptions/*/event/source") ||
+		pointer.endsWith("/addressReceiver/subscriptions/*/event/otherSources/*")
 	)
 		return "search-input";
 	if (pointer.endsWith("/searchResultDetail/inputUuid")) return "search-input";

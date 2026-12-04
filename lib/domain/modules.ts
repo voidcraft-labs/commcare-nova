@@ -1919,6 +1919,8 @@ const searchAddressSubscriptionSchema = z.strictObject({
 		z.strictObject({
 			kind: z.literal("picker"),
 			source: uuidSchema,
+			otherSources: z.array(uuidSchema).min(1).optional(),
+			eventName: z.string().regex(ADDRESS_EVENT_NAME).optional(),
 			namespace: z.string().regex(ADDRESS_EVENT_NAMESPACE).optional(),
 		}),
 		z.strictObject({
@@ -1927,6 +1929,29 @@ const searchAddressSubscriptionSchema = z.strictObject({
 		}),
 	]),
 });
+
+/** Topics set up on opening the screen and removed on leaving it. jQuery
+ * treats these four plugin events as DOM handlers on a plain pubsub object. */
+export function searchAddressSubscriptionTopics(selector: string): string[] {
+	return selector.split("-", 1)[0]?.match(/[^\t\r\n\f ]+/g) ?? [];
+}
+
+export function searchAddressSubscriptionHasWorkerSetup(
+	topic: string,
+): boolean {
+	return ["textchange", "hastext", "notext", "mousewheel"].includes(
+		searchAddressEventType(topic),
+	);
+}
+
+/** Teardown interpolates the namespace into its matching expression. */
+export function searchAddressSubscriptionKeepsNamespace(
+	topic: string,
+): boolean {
+	const event = searchAddressEventType(topic);
+	const namespace = topic.slice(event.length);
+	return event !== "" && !/[\[\]{}()*+?^$|\\]/.test(namespace);
+}
 
 export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
@@ -1965,6 +1990,13 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("unsubscribed-topic"),
 		topic: z.string().regex(UNMATCHED_ADDRESS_TOPIC_PATTERN),
 	}),
+	z.strictObject({
+		kind: z.literal("dormant-subscription"),
+		selector: z
+			.string()
+			.min(1)
+			.refine((value) => !value.includes("\0")),
+	}),
 ]);
 export type SearchAddressReceiver = z.infer<typeof searchAddressReceiverSchema>;
 
@@ -1976,7 +2008,9 @@ export function searchAddressReceiverSources(
 		return [receiver.source];
 	if (receiver?.kind === "address-events")
 		return receiver.subscriptions.flatMap(({ event }) =>
-			event.kind === "picker" ? [event.source] : [],
+			event.kind === "picker"
+				? [event.source, ...(event.otherSources ?? [])]
+				: [],
 		);
 	return [];
 }
@@ -1987,6 +2021,28 @@ export function searchAddressEventType(name: string): string {
 	return name.split(".", 1)[0] ?? "";
 }
 
+/** jQuery dispatches these pairs on the same event type in the plain-object
+ * pubsub used by Web Apps. Namespaces qualify listeners on that type. */
+export function searchAddressDispatchType(name: string): string {
+	const type = searchAddressEventType(name);
+	switch (type) {
+		case "mouseenter":
+			return "mouseover";
+		case "mouseleave":
+			return "mouseout";
+		case "pointerenter":
+			return "pointerover";
+		case "pointerleave":
+			return "pointerout";
+		default:
+			return type;
+	}
+}
+
+export function sameSearchAddressEvent(left: string, right: string): boolean {
+	return searchAddressDispatchType(left) === searchAddressDispatchType(right);
+}
+
 /** The complete receive selector is also the worker's grouping key. */
 export function searchAddressReceiveExpression(
 	receiver: SearchAddressReceiver | undefined,
@@ -1994,6 +2050,7 @@ export function searchAddressReceiveExpression(
 ): string | undefined {
 	if (receiver === undefined) return undefined;
 	if (receiver.kind === "unsubscribed-topic") return receiver.topic;
+	if (receiver.kind === "dormant-subscription") return receiver.selector;
 	const picker = (uuid: Uuid) =>
 		inputs.find((input) => input.kind === "address" && input.uuid === uuid)
 			?.name;
@@ -2002,10 +2059,21 @@ export function searchAddressReceiveExpression(
 	if (receiver.kind === "address-events") {
 		const selected = receiver.subscriptions.map(({ event, before }) => {
 			if (event.kind === "inactive") return before + event.name;
-			const name = picker(event.source);
-			return name === undefined
-				? undefined
-				: before + name + (event.namespace ?? "");
+			const sources = [event.source, ...(event.otherSources ?? [])].map(picker);
+			if (sources.some((name) => name === undefined)) return undefined;
+			const types = new Set(
+				sources.flatMap((name) => {
+					if (name === undefined) return [];
+					return event.eventName &&
+						sameSearchAddressEvent(name, event.eventName)
+						? [event.eventName]
+						: [name];
+				}),
+			);
+			return (
+				before +
+				[...types].map((name) => name + (event.namespace ?? "")).join(" ")
+			);
 		});
 		if (selected.includes(undefined)) return undefined;
 		topic = selected.join("") + receiver.trailingSpace;
@@ -2024,6 +2092,26 @@ export function searchAddressReceiveExpression(
 	return receiver.suffix === undefined
 		? `${topic}-${fields}`
 		: `${topic}-${fields}-${receiver.suffix}`;
+}
+
+/** The blank toggle uses an exact topic comparison, rather than jQuery's
+ * dispatch rule for an address pick. */
+export function searchAddressMatchesBlankPicker(
+	receiver: SearchAddressReceiver | undefined,
+	inputs: readonly SearchInputDef[],
+	source: Uuid,
+): boolean {
+	if (receiver?.kind === "address" || receiver?.kind === "address-clear")
+		return receiver.source === source;
+	if (receiver?.kind !== "address-events") return false;
+	const picker = inputs.find(
+		(input) => input.kind === "address" && input.uuid === source,
+	);
+	return (
+		picker !== undefined &&
+		searchAddressReceiveExpression(receiver, inputs)?.split("-", 1)[0] ===
+			picker.name
+	);
 }
 
 // Common slots present on every SearchInputDef arm.
@@ -3361,6 +3449,7 @@ export function searchForBlankRefusal(
 		| "hidden"
 		| "addressReceiver"
 	>,
+	inputs: readonly SearchInputDef[] = [],
 ): string | undefined {
 	// A hidden checkbox cannot add a term unless an address picker toggles it.
 	const receiver = input.addressReceiver;
@@ -3368,7 +3457,9 @@ export function searchForBlankRefusal(
 		input.hidden &&
 		receiver?.kind !== "address" &&
 		(receiver?.kind !== "address-events" ||
-			searchAddressReceiverSources(receiver).length === 0)
+			!searchAddressReceiverSources(receiver).some((source) =>
+				searchAddressMatchesBlankPicker(receiver, inputs, source),
+			))
 	)
 		return undefined;
 	if (input.matching === "project-space" && parentPathSearchKey(input))
@@ -4312,29 +4403,67 @@ export function searchAddressReceiverProblem(
 		for (const { event } of receiver.subscriptions) {
 			if (event.kind === "inactive") {
 				if (
+					searchAddressSubscriptionHasWorkerSetup(event.name) ||
+					!searchAddressSubscriptionKeepsNamespace(event.name)
+				)
+					return "source-link";
+				if (
 					inputs.some(
 						(source) =>
 							source.kind === "address" &&
 							canSubscribeToSearchAddress(source.name) &&
-							source.name === searchAddressEventType(event.name),
+							sameSearchAddressEvent(source.name, event.name),
 					)
 				)
 					return "source-link";
 				continue;
 			}
-			const source = inputs.find(
-				(one) => one.kind === "address" && one.uuid === event.source,
+			const ids = [event.source, ...(event.otherSources ?? [])];
+			if (
+				event.namespace &&
+				!searchAddressSubscriptionKeepsNamespace("event" + event.namespace)
+			)
+				return "source-link";
+			const sources = inputs.filter(
+				(one) => one.kind === "address" && ids.includes(one.uuid),
 			);
-			if (source === undefined) return "source-link";
-			if (!canSubscribeToSearchAddress(source.name)) return "source-topic";
+			if (sources.length !== ids.length) return "source-link";
+			if (sources.some(({ name }) => !canSubscribeToSearchAddress(name)))
+				return "source-topic";
+			const receivedTypes = new Set(
+				sources.map(({ name }) => searchAddressDispatchType(name)),
+			);
+			if (
+				inputs.some(
+					({ kind, name, uuid }) =>
+						kind === "address" &&
+						receivedTypes.has(searchAddressDispatchType(name)) &&
+						!ids.includes(uuid),
+				)
+			)
+				return "source-link";
 		}
 		return undefined;
 	}
-	if (receiver.kind === "unsubscribed-topic") {
+	if (
+		receiver.kind === "unsubscribed-topic" ||
+		receiver.kind === "dormant-subscription"
+	) {
 		if (type !== "text" && type !== "select" && type !== "multi-select")
 			return "unmatched-topic-type";
-		return inputs.some(
-			(source) => source.kind === "address" && source.name === receiver.topic,
+		const topics =
+			receiver.kind === "unsubscribed-topic"
+				? [receiver.topic]
+				: searchAddressSubscriptionTopics(receiver.selector);
+		return topics.some(
+			(topic) =>
+				searchAddressSubscriptionHasWorkerSetup(topic) ||
+				!searchAddressSubscriptionKeepsNamespace(topic) ||
+				inputs.some(
+					(source) =>
+						source.kind === "address" &&
+						sameSearchAddressEvent(source.name, topic),
+				),
 		)
 			? "source-link"
 			: undefined;
