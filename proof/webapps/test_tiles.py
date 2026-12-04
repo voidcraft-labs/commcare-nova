@@ -527,8 +527,10 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship",
     "*[position()][@relationship = 'child'][1]/@relationship",
     "*[@relationship = 'child'][position() < 1.5]/@relationship", "café/@relationship", "ʰ/@relationship",
+    "my.parent/@nonexistent", "*[@relationship = 'child'][2]/@routeLabel",
 ], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
-        "wildcard-each-then-filter", "wildcard-filter-then-compare-position", "unicode-index", "jvm-index"])
+        "wildcard-each-then-filter", "wildcard-filter-then-compare-position", "unicode-index", "jvm-index",
+        "missing-connection-attribute", "missing-filtered-attribute"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
 ):
@@ -546,6 +548,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     document = webapps_documents[GROUP_FILTER]
     group_by_type = identifier.endswith("/@case_type")
     group_by_relationship = identifier.endswith("/@relationship")
+    group_by_missing_attribute = identifier.endswith(("/@nonexistent", "/@routeLabel"))
     filtered_connection = "[" in identifier
     wildcard = identifier.startswith("*")
     connection = "my.parent" if wildcard else identifier.split("/", 1)[0].split("[", 1)[0]
@@ -673,6 +676,8 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         "*[@relationship = 'child'][position() < 1.5]/@relationship": "wildcard-filter-then-compare-position",
         "café/@relationship": "unicode-index",
         "ʰ/@relationship": "jvm-index",
+        "my.parent/@nonexistent": "missing-connection-attribute",
+        "*[@relationship = 'child'][2]/@routeLabel": "missing-filtered-attribute",
     }.get(identifier, identifier)
     evidence(f"tile-grouping-{label}", {
         "screens": run.screens,
@@ -692,7 +697,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     expected_cards = [*groups, ("row-targeted-eve-visit", ["Nurse Imani", "Eve", "Seen"])]
     if filtered_connection:
         expected_cards = [groups[0], ("row-targeted-ben-visit", [*groups[1][1], "Eve", "Seen"])]
-    if wildcard:
+    if wildcard or group_by_missing_attribute:
         expected_cards = [(
             "row-targeted-ada-visit",
             ["Nurse Amani", "Ada", "Seen", "Ben", "Referred", "Cal", "Referred", "Dot", "Referred", "Eve", "Seen"],
@@ -701,7 +706,11 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     assert selected["breadcrumbs"][-1] == "Ada"
     assert opened["form"]["title"] == "Follow up"
     expected = ("household" if group_by_type else "child" if group_by_relationship else riverside)
-    assert [question["label"] for question in opened["form"]["questions"]] == [f"Grouping target {expected}"]
+    labels = [question["label"] for question in opened["form"]["questions"]]
+    if group_by_missing_attribute:
+        assert labels == ["Grouping target"]
+    else:
+        assert labels == [f"Grouping target {expected}"]
     if reopened is not None:
         evidence("grouped-connection-reopened", reopened.screens)
         assert not reopened.page_errors and not reopened.dialogs
