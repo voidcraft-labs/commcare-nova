@@ -117,6 +117,7 @@ import {
 	uploadAppMediaBundle,
 } from "@/lib/commcare/client";
 import { expandDoc, type HqAppShell } from "@/lib/commcare/expander";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import type { HqApplicationModule } from "@/lib/commcare/hq/application";
 import { alignHqForms } from "@/lib/commcare/hq/appReading";
 import { type HqAppSource, readHqAppSource } from "@/lib/commcare/hq/appSource";
@@ -3137,15 +3138,22 @@ async function reviewOverPeer(input: {
 
 	/* The flag a write saved only if changed needs. */
 	const baseSource = sourceFromBaseline(baseline.source);
+	const readFlag = createHqSourceFlagReader(CREDENTIALS, domain);
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind !== "applied" && flag.kind !== "not-applied")
+			throw new Error(
+				`The mixed case type setting could not be read (${flag.kind}).`,
+			);
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (
 		sourceUsesCaseListActionSetting(source.raw) ||
 		sourceUsesCaseListActionSetting(baseSource.raw)
 	) {
-		const flag = await createHqSourceFlagReader(
-			CREDENTIALS,
-			domain,
-		)("no-matches-registration");
+		const flag = await readFlag("no-matches-registration");
 		if (flag.kind === "not-a-member")
 			throw new Error(
 				"The project space was inaccessible for the case-list action check.",
@@ -3203,6 +3211,9 @@ async function reviewOverPeer(input: {
 		},
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 		data: projectData.data,
 	};
 
@@ -3215,6 +3226,9 @@ async function reviewOverPeer(input: {
 		data: projectData.data,
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 		reference,
 		targetIdentity: input.targetIdentity,
 		media: { published, base: null, now: null },

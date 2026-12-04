@@ -41,7 +41,11 @@ import {
 	searchWorkflowNoteFeature,
 } from "./searchWorkflowModel";
 
-type OfferKey = SearchWorkflow | "formsReadSearch" | "searchOnClear";
+type OfferKey =
+	| SearchWorkflow
+	| "formsReadSearch"
+	| "searchOnClear"
+	| "resultRecordTypes";
 
 function searchOnClearMutations(moduleUuid: Uuid, on: boolean): Mutation[] {
 	return [
@@ -50,6 +54,22 @@ function searchOnClearMutations(moduleUuid: Uuid, on: boolean): Mutation[] {
 			uuid: moduleUuid,
 			patch: {},
 			caseSearchConfigPatch: { searchOnClear: on ? true : null },
+		},
+	];
+}
+
+function searchResultRecordTypeMutations(
+	moduleUuid: Uuid,
+	primaryOnly: boolean,
+): Mutation[] {
+	return [
+		{
+			kind: "updateModule",
+			uuid: moduleUuid,
+			patch: {},
+			caseSearchConfigPatch: {
+				resultRecordTypes: primaryOnly ? "primary-only" : null,
+			},
 		},
 	];
 }
@@ -77,6 +97,8 @@ export function SearchWorkflowSetting({
 			: "listFirstWithDefaultResults";
 	const formsOn = value.formsReadSearch === true;
 	const searchOnClear = value.searchOnClear === true;
+	const primaryResultsOnly = value.resultRecordTypes === "primary-only";
+	const ordinarySelection = !formsOn && value.projectSearch === undefined;
 
 	/* Each choice the declaration offers, and the switch, asks the gate
 	 * about its exact batch; a choice a platform can't run already has its
@@ -111,6 +133,11 @@ export function SearchWorkflowSetting({
 				moduleUuid,
 				!searchOnClear,
 			);
+			if (ordinarySelection)
+				batches.resultRecordTypes = searchResultRecordTypeMutations(
+					moduleUuid,
+					!primaryResultsOnly,
+				);
 			return batches;
 		},
 		[
@@ -119,7 +146,9 @@ export function SearchWorkflowSetting({
 			formsOn,
 			landing,
 			moduleUuid,
+			ordinarySelection,
 			platforms,
+			primaryResultsOnly,
 			searchOnClear,
 		],
 	);
@@ -218,7 +247,11 @@ export function SearchWorkflowSetting({
 
 			<ToggleRow
 				label="Search again after clearing"
-				description="On a desktop Web Apps screen, clearing the search fields also requests fresh results."
+				description={
+					value.searchOnClear === "inactive"
+						? "CommCare HQ keeps this setting, but the project space currently clears the fields without running Search."
+						: "On a desktop Web Apps screen, clearing the search fields also requests fresh results."
+				}
 				checked={searchOnClear}
 				onChange={(on) => commitMany(searchOnClearMutations(moduleUuid, on))}
 				disabledReason={
@@ -227,6 +260,22 @@ export function SearchWorkflowSetting({
 						: "Project editors can change this setting."
 				}
 			/>
+
+			{ordinarySelection && (
+				<ToggleRow
+					label="Offer only the main record type in Search"
+					description="Workers can still browse the other record types in the case list. Search still includes them in its request."
+					checked={primaryResultsOnly}
+					onChange={(primaryOnly) =>
+						commitMany(searchResultRecordTypeMutations(moduleUuid, primaryOnly))
+					}
+					disabledReason={
+						canEdit
+							? gate.resultRecordTypes
+							: "Project editors can change this setting."
+					}
+				/>
+			)}
 
 			{formsReadSearchOffered(current) && (
 				<div data-forms-read-search={formsOn ? "true" : "false"}>

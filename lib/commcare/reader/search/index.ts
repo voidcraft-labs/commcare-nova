@@ -29,6 +29,7 @@ import {
 } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
+import { sourceOffersAdditionalCaseTypes } from "../../hq/advancedCaseSearchSetting";
 import {
 	isProjectSearchId,
 	isProjectSearchParameter,
@@ -1195,6 +1196,15 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 			filters.coveredSettings,
 		);
 		const search: OrdinaryCaseSearchConfig = { ...config, ...(workflow ?? {}) };
+		// Standalone Search owns a flag-dependent remote selection datum.
+		// An inline form entry uses the menu's list datum with all its types.
+		if (
+			ctx.input.advancedCaseSearchApplied === false &&
+			search.formsReadSearch !== true &&
+			search.projectSearch === undefined &&
+			sourceOffersAdditionalCaseTypes(ctx.input.source.raw, module.uniqueId)
+		)
+			search.resultRecordTypes = "primary-only";
 		// Search fields turn the search on with Nova's own settings, as a settings object that holds
 		// none does (`effectiveCaseSearchConfig`), so a search with fields and no setting is read
 		// with no settings object (`emptySearchSettingsBesideFieldsAreAbsent`).

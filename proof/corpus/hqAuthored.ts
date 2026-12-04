@@ -105,6 +105,7 @@ export interface RetainedHqApp {
 		readonly all: RetainedHqAnswer;
 		readonly flagged?: RetainedHqAnswer;
 		readonly caseListActions?: RetainedHqAnswer;
+		readonly advancedCaseSearch?: RetainedHqAnswer;
 	};
 	/** `media.json`, one row a mapped path whose file HQ holds, each with its file read from `media/`. */
 	readonly media: readonly {
@@ -263,6 +264,10 @@ export function loadRetainedHqApp(
 		directory,
 		"project-spaces-case-list-actions.json",
 	);
+	const advancedCaseSearch = optionalAnswer(
+		directory,
+		"project-spaces-advanced-case-search.json",
+	);
 	const mediaRows = (optionalJson(directory, "media.json") ?? []) as readonly {
 		readonly path: string;
 		readonly file: string;
@@ -309,6 +314,7 @@ export function loadRetainedHqApp(
 				all,
 				...(flagged !== undefined && { flagged }),
 				...(caseListActions !== undefined && { caseListActions }),
+				...(advancedCaseSearch !== undefined && { advancedCaseSearch }),
 			},
 		}),
 		media: mediaRows.map((row) => ({
