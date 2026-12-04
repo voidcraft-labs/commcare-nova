@@ -16,8 +16,10 @@ import {
 import {
 	effectiveCaseTypes,
 	entryPointInventory,
+	menuRecordTypes,
 	type Uuid,
 } from "@/lib/domain";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { useLocation, useNavigate } from "@/lib/routing/hooks";
 import { readBuilderHistoryMove } from "@/lib/routing/useClientPath";
@@ -287,13 +289,20 @@ export function useEntryPointPreviewSetup(uuid: Uuid) {
 			personas: Object.values(doc.personas ?? {}),
 			requirements: projection?.available
 				? projection.requiredSelections.map((requirement) => {
-						const parentModuleUuid =
-							doc.modules[requirement.moduleUuid]?.parentCaseModuleUuid;
+						const module = menuWithInheritedCaseSettings(
+							doc,
+							requirement.moduleUuid,
+						);
+						const parentModuleUuid = module?.parentCaseModuleUuid;
 						const parentCaseType = parentModuleUuid
 							? doc.modules[parentModuleUuid]?.caseType
 							: undefined;
 						return {
 							...requirement,
+							caseTypes: menuRecordTypes(
+								requirement.caseType,
+								module?.caseListConfig,
+							),
 							name:
 								doc.modules[requirement.moduleUuid]?.name ??
 								requirement.caseType,

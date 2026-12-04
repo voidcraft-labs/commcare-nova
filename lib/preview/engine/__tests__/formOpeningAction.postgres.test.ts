@@ -8086,7 +8086,16 @@ it.each([false, true])(
 		if (launch.kind !== "ready" || !launch.launch.formTarget?.recordSelection)
 			throw new Error(JSON.stringify(launch));
 		expect(launch.launch.run).toBe(run);
-		expect(launch.claimCaseIds).toEqual(["visit-3", "visit-1", "visit-2"]);
+		expect(launch.claimCaseIds).toEqual(["visit-3"]);
+		expect(
+			(
+				await pool.query(
+					`SELECT ancestor_id FROM case_indices
+				WHERE app_id=$1 AND depth=1 AND identifier='host' AND relationship='extension'`,
+					[app],
+				)
+			).rows,
+		).toEqual([{ ancestor_id: "visit-3" }]);
 		const recordSelection = launch.launch.formTarget.recordSelection;
 		const retry = await launchEntryPointAction(launchRequest);
 		expect(
