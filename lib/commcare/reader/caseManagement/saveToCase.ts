@@ -2091,8 +2091,6 @@ function readBlock(
 			if (caseType === USERCASE_CASE_TYPE)
 				return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 		}
-		if (block.authoredScopeLength !== undefined && targetsWorkerRecord(target))
-			return { ok: false };
 		// A stored selection or the canonical worker XPath supplies the
 		// record independently of Vellum's case type label.
 		const typedSelection =

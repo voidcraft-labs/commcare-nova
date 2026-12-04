@@ -1066,18 +1066,14 @@ A change that holds one removes its line.
   later owner and its condition separately. The generated scalar guard checks the later
   value only when the condition holds. Aliased creates, worker transfers, and shapes
   whose guard or scope does not print back keep their dedicated refusal.
-- **A Save to Case update of the worker's record** can run under a root condition or once for
-  each entry of a top-level repeat, including a query-driven repeat, with an optional condition
-  evaluated for each entry. Each live entry updates the same worker in row order. A nested repeat has one
-  finding at the block under
-  `questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat`
-  (`caseManagement/saveToCase.ts::readBlock`).
-- **Independent updates of the worker's record** stay in their own Save to Case or managed
-  blocks when each update directly targets the worker, runs at most once and writes different properties.
-  HQ may append its managed block after the authored blocks without changing those writes.
-  Overlapping, repeated and aliased combinations still use the form-level
-  `questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`
-  finding where the validator refuses them (reason `worker-record-twice`).
+- **Save to Case updates of the worker's record** keep their authored positions and
+  inherited visibility, at the root and inside repeats. Each live row updates the
+  same restored worker in submission order. Several direct property updates can
+  write the same property. An absent relevant answer contributes no property and a
+  present blank answer can overwrite the earlier value. When HQ appends Basic Case
+  Management's worker update, Preview applies it after the authored blocks. Overlapping
+  effects that reach the worker through another route still require alias evidence
+  before the form can use that arrangement.
 - **A Save to Case block that changes the form's own case beside the form's own change of it**: a
   row of a property the own change also writes (its name and owner among them), or a close of that
   case: one finding at the form under

@@ -1182,6 +1182,12 @@ form's guard decides whether the update runs. A form that saves an answer
 only when its question is present keeps that check distinct from the answer's
 text. A question that is relevant and blank can submit an empty value.
 
+Direct worker record updates keep their position among a form's data nodes.
+A surrounding group's visibility governs the update. In nested repeats, each
+live row runs in submission order. A Basic Case Management worker update can
+follow those authored updates. A present blank value in that last update
+overwrites an earlier value in Core, HQ case processing, and signed Preview.
+
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation
 this depends on the branch that ran, including when the form saves the calculation
