@@ -511,6 +511,9 @@ export const sessionDatumTermSchema = z.strictObject({
 	datum: datumRefSchema,
 });
 export type SessionDatumTerm = z.infer<typeof sessionDatumTermSchema>;
+const selectedCaseRowIdSchema = z.strictObject({
+	kind: z.literal("selected-case-row-id"),
+});
 export const locationLevelTermSchema = z.strictObject({
 	kind: z.literal("location-level"),
 	levelUuid: uuidSchema,
@@ -570,6 +573,7 @@ export type Term =
 	| CaseRowTypeTerm
 	| CaseIndexTerm
 	| SessionDatumTerm
+	| z.infer<typeof selectedCaseRowIdSchema>
 	| RepeatRowTerm
 	| LocationLevelTerm
 	| LocationFieldTerm
@@ -597,6 +601,7 @@ export const termSchema: z.ZodType<Term> = z.union([
 	caseRowTypeTermSchema,
 	caseIndexTermSchema,
 	sessionDatumTermSchema,
+	selectedCaseRowIdSchema,
 	repeatRowTermSchema,
 	locationLevelTermSchema,
 	locationFieldTermSchema,
@@ -759,7 +764,11 @@ export type ConditionArm =
 	  }
 	| { kind: "match-all" }
 	| { kind: "match-none" }
-	| { kind: "is-blank"; left: Expression }
+	| {
+			kind: "is-blank";
+			left: Expression;
+			spelling?: "string-equals-empty" | "present-and-not-empty";
+	  }
 	| { kind: "matches-pattern"; left: Expression; pattern: string | Expression }
 	| {
 			kind: "between";
@@ -1106,7 +1115,13 @@ const conditionSchemas = [
 		),
 	z.strictObject({ kind: z.literal("match-all") }),
 	z.strictObject({ kind: z.literal("match-none") }),
-	z.strictObject({ kind: z.literal("is-blank"), left: E }),
+	z.strictObject({
+		kind: z.literal("is-blank"),
+		left: E,
+		spelling: z
+			.enum(["string-equals-empty", "present-and-not-empty"])
+			.optional(),
+	}),
 	z.strictObject({
 		kind: z.literal("matches-pattern"),
 		left: E,

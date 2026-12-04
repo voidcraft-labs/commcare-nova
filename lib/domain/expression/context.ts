@@ -24,6 +24,7 @@ import { formOfField } from "../fieldForm";
 import type { SelectOption } from "../fields";
 import { resolveFormLinkTarget } from "../formLinkTargets";
 import {
+	caseOperationRunsPerSelectedCase,
 	caseWriteKeyOf,
 	operationCaseType,
 	orderedCaseOperations,
@@ -42,6 +43,7 @@ import {
 } from "../menuForms";
 import { formRouteBeforeCase } from "../menuScreens";
 import {
+	caseSelectionCardinality,
 	effectiveCaseSearchConfig,
 	moduleFormsReadSearch,
 	moduleOwnFormsReadSearch,
@@ -1315,6 +1317,10 @@ export function slotContext(
 								}),
 							},
 				{
+					...(caseSelectionCardinality(module) === "multiple" &&
+						caseOperationRunsPerSelectedCase(operation) && {
+							selectedCaseRowType: module.caseType,
+						}),
 					operationIds: new Set(
 						target
 							? []

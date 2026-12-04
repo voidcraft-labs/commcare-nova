@@ -1,12 +1,14 @@
 """A row-local owner or name guard can run beside a write for all selected cases."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from lxml import etree
 
 from proof.editors import vellum
+from proof.editors.test_first_advanced_parent_write import republish_linked_form
 from proof.formplayer import apps, hq as worker_hq
 from proof.formplayer.test_several_case_close import CASE, DOCUMENT, INSTANCE_ID, _opened
 from proof.hq import operations, redis as hq_redis
@@ -14,7 +16,7 @@ from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
 from proof.matrix import ops
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases import _pages
+from proof.matrix.bases import _pages, case_lists
 from proof.observe.casedata import document_case_database
 
 CASE_NS = "{http://commcarehq.org/case/transaction/v2}"
@@ -37,18 +39,16 @@ def _shared_update_source(selected_id, destination, facets):
     holder.set(f"{{{VELLUM}}}case_type", "sample")
     update = holder.find(f"{CASE}/{CASE_NS}update")
     [model] = root.xpath("//*[local-name()='model']")
-    [answer] = model.xpath("./*[local-name()='bind' and @nodeset=$value]", value=VALUE)
-    answer.set("calculate", "'Recalled'")
-    [control] = root.xpath("//*[local-name()='input' and @ref=$value]", value=VALUE)
-    control.getparent().remove(control)
     for property_id, calculation in facets:
         etree.SubElement(update, f"{CASE_NS}{property_id}")
         guard = f"current()/../../../../../../@id = '{selected_id}'"
-        etree.SubElement(model, f"{{{MODEL}}}bind", {
+        bind = etree.Element(f"{{{MODEL}}}bind", {
             "nodeset": f"{BLOCK}/case/update/{property_id}",
             "calculate": calculation.format(destination=destination),
             "relevant": f"string({calculation.format(destination=destination)}) != '' and {guard}",
         })
+        [clock] = model.xpath("./*[local-name()='bind' and @nodeset=$path]", path=f"{BLOCK}/case/@date_modified")
+        clock.addprevious(bind)
     return etree.tostring(root, encoding="unicode")
 
 
@@ -79,7 +79,7 @@ def _build_app(unit, driver, source):
     form = saved.forms[0]
     outcome = vellum.fresh_open_and_save(driver, unit, app_id, form.unique_id)
     assert outcome.loaded and outcome.saved, (outcome.load_error, outcome.save_refusal)
-    return app_id, etree.fromstring(outcome.stored_source.encode())
+    return author, app_id, etree.fromstring(outcome.stored_source.encode())
 
 
 @pytest.mark.parametrize("facets", [
@@ -106,42 +106,55 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
                 created_by=None, created_via=None,
             )
         source = _shared_update_source(chosen[0], owner._id, facets)
-        app_id, saved = _build_app(unit, editor_driver, source)
+        author, app_id, saved = _build_app(unit, editor_driver, source)
         for property_id, _ in facets:
             [guard] = saved.xpath(
                 "//*[local-name()='bind' and @nodeset=$path]/@relevant",
                 path=f"{BLOCK}/case/update/{property_id}",
             )
             assert chosen[0] in guard, guard
-        with worker_hq.serve(unit, document, app_id, runner=formplayer_runner, database=database) as served:
-            with served.run("row-local-guard"):
-                web = apps.web(formplayer_runner, served)
-                form, selected, offered = _opened(web, "Batch update", choose=chosen)
-                before = {
-                    case_id: CommCareCase.objects.get_case(case_id, served.domain)
-                    for case_id in offered
-                }
-                seen = len(served.hq.submissions)
-                answer = web.submit(form["session_id"], {})
-                assert answer.get("status") == "success", answer
-                [submission] = served.hq.submissions[seen:]
-                submitted = etree.fromstring(submission.instance)
-                instance_id = submitted.findtext(f".//{INSTANCE_ID}")
-                updates = {block.get("case_id"): block.find(f"{CASE_NS}update")
-                           for block in submitted.iter(CASE)}
-                assert set(updates) == set(selected), updates
-                assert all(update.findtext(f"{CASE_NS}village") == "Recalled" for update in updates.values())
-                for property_id, _ in facets:
-                    assert updates[chosen[0]].findtext(f"{CASE_NS}{property_id}") is not None
-                    assert updates[chosen[1]].find(f"{CASE_NS}{property_id}") is None
-                results = {}
-                for case_id in offered:
-                    after = CommCareCase.objects.get_case(case_id, served.domain)
-                    assert after.owner_id == (owner._id if case_id == chosen[0] and ("owner_id", "'{destination}'") in facets
-                                              else before[case_id].owner_id)
-                    assert after.name == ("Updated sample" if case_id == chosen[0] and ("case_name", "'Updated sample'") in facets
-                                         else before[case_id].name)
-                    records = CaseTransaction.objects.get_transactions(case_id)
-                    assert any(item.form_id == instance_id for item in records) == (case_id in chosen)
-                    results[case_id] = {"owner": after.owner_id, "name": after.name, "case": after.case_json}
-                evidence("case-effects", {"selected": selected, "submission": submission.instance.decode(), "results": results})
+        def run_worker(stage):
+            with worker_hq.serve(unit, document, app_id, runner=formplayer_runner, database=database, label=stage) as served:
+                with served.run("row-local-guard"):
+                    web = apps.web(formplayer_runner, served)
+                    form, selected, offered = _opened(web, "Batch update", choose=chosen)
+                    [question] = [item for item in form["tree"] if item["type"] == "question"]
+                    if stage == "published":
+                        assert question["caption"] == "Record the visit for the linked case"
+                    before = {
+                        case_id: CommCareCase.objects.get_case(case_id, served.domain)
+                        for case_id in offered
+                    }
+                    seen = len(served.hq.submissions)
+                    answer = web.submit(form["session_id"], {question["ix"]: "Recalled"})
+                    assert answer.get("status") == "success", answer
+                    [submission] = served.hq.submissions[seen:]
+                    submitted = etree.fromstring(submission.instance)
+                    instance_id = submitted.findtext(f".//{INSTANCE_ID}")
+                    updates = {block.get("case_id"): block.find(f"{CASE_NS}update")
+                               for block in submitted.iter(CASE)}
+                    assert set(updates) == set(selected), updates
+                    assert all(update.findtext(f"{CASE_NS}village") == "Recalled" for update in updates.values())
+                    for property_id, _ in facets:
+                        assert updates[chosen[0]].findtext(f"{CASE_NS}{property_id}") is not None
+                        assert updates[chosen[1]].find(f"{CASE_NS}{property_id}") is None
+                    results = {}
+                    for case_id in offered:
+                        after = CommCareCase.objects.get_case(case_id, served.domain)
+                        assert after.owner_id == (owner._id if case_id == chosen[0] and ("owner_id", "'{destination}'") in facets
+                                                  else before[case_id].owner_id)
+                        assert after.name == ("Updated sample" if case_id == chosen[0] and ("case_name", "'Updated sample'") in facets
+                                             else before[case_id].name)
+                        records = CaseTransaction.objects.get_transactions(case_id)
+                        assert any(item.form_id == instance_id for item in records) == (case_id in chosen)
+                        results[case_id] = {"owner": after.owner_id, "name": after.name, "case": after.case_json}
+                    evidence(f"case-effects-{stage}", {"selected": selected, "submission": submission.instance.decode(), "results": results})
+
+        run_worker("hq-source")
+        later_review = republish_linked_form(
+            author, replace(case_lists.BASE, configuration=config), app_id, 0, 0, VALUE,
+            "guarded-batch-update",
+            capture_source=lambda held: evidence("reader-source", held),
+        )
+        run_worker("published")
+        later_review()

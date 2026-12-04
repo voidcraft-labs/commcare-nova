@@ -899,6 +899,10 @@ function operationPlaceReads(
 		reads = {
 			operationIds: currentRootedReads(bindings.operationIds, keys),
 			fields: currentRootedReads(bindings.formFields, keys),
+			selectedCaseRowId:
+				bindings.selectedCaseRowId === undefined
+					? undefined
+					: keyOfCurrentBinding(bindings.selectedCaseRowId, keys),
 		};
 		placeReads.set(bindings, reads);
 	}
@@ -973,18 +977,19 @@ function currentRootedReads(
 	const keyed = new Map<string, Uuid>();
 	for (const [uuid, wire] of wires ?? []) {
 		if (wire.k === "path" && wire.root.k !== "current") continue;
-		const text = serializeWire(wire, {
-			target: "xform",
-			constraint: false,
-		}).text;
-		let key = keys.get(text);
-		if (!keys.has(text)) {
-			key = currentRootedKey(text);
-			keys.set(text, key);
-		}
+		const key = keyOfCurrentBinding(wire, keys);
 		if (key !== undefined) keyed.set(key, uuid);
 	}
 	return keyed;
+}
+
+function keyOfCurrentBinding(
+	wire: WireExpr,
+	keys: Map<string, string | undefined>,
+) {
+	const text = serializeWire(wire, { target: "xform", constraint: false }).text;
+	if (!keys.has(text)) keys.set(text, currentRootedKey(text));
+	return keys.get(text);
 }
 
 /** The key of `text`'s parsed syntax where it is read from `current()`. */
