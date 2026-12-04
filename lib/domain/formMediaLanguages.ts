@@ -7,6 +7,7 @@ import {
 	type NavigationMedia,
 	navigationAudioAddress,
 	navigationFilesInLanguage,
+	navigationIconAddress,
 	navigationMediaOverride,
 	ordinaryNavigationAudioAddress,
 	storedNavigationFile,
@@ -122,6 +123,7 @@ export function rebaseNavigationMedia(
 				"audioLabel",
 				from(tag),
 			);
+			const iconAddressOverride = navigationIconAddress(carrier, from(tag));
 			const audioAddressOverride = navigationAudioAddress(carrier, from(tag));
 			const ordinaryAudioAddress = ordinaryNavigationAudioAddress(
 				carrier,
@@ -132,6 +134,7 @@ export function rebaseNavigationMedia(
 				audioLabel === shared.audioLabel &&
 				!iconOverride &&
 				!audioLabelOverride &&
+				iconAddressOverride === undefined &&
 				audioAddressOverride === undefined &&
 				ordinaryAudioAddress === undefined
 			)
@@ -142,6 +145,7 @@ export function rebaseNavigationMedia(
 					...(ownRecordValue(carrier.mediaByLanguage, from(tag))
 						?.iconPackagedByLogo && { iconPackagedByLogo: true as const }),
 				}),
+				...(iconAddressOverride !== undefined && { iconAddressOverride }),
 				...(audioLabelOverride && { audioLabelOverride }),
 				...(audioAddressOverride !== undefined && { audioAddressOverride }),
 				...(ordinaryAudioAddress !== undefined && { ordinaryAudioAddress }),

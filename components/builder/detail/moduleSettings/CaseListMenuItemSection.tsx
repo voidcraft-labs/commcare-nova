@@ -169,6 +169,8 @@ export function CaseListMenuItemSection({
 						</span>
 						<SingleAssetSlot
 							value={lens.icon}
+							emptyReading={lens.emptyIconReading}
+							clearEmptyLabel={lens.clearIconAddressLabel}
 							reading={lens.reading("icon")}
 							removalLabel={lens.removalLabel("icon")}
 							kind="image"

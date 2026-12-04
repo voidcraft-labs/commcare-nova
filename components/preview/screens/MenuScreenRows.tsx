@@ -2,11 +2,14 @@
 import { Icon } from "@iconify/react/offline";
 import tablerListDetails from "@iconify-icons/tabler/list-details";
 import { motion } from "motion/react";
+import { type ReactNode, useState } from "react";
 import { ProjectMediaImage } from "@/components/builder/media/ProjectMediaResource";
 import { Badge } from "@/components/shadcn/badge";
 import type { Form } from "@/lib/domain";
+import type { IconRef } from "@/lib/domain/builtinIcons";
 import { formTypeIcons } from "@/lib/domain/formTypeIcons";
 import type { PreviewCaseListMenuEntry } from "@/lib/preview/menuProjection";
+import { usePreviewPlatform } from "@/lib/session/hooks";
 import { PreviewMenuChoice } from "./MenuLayout";
 
 const ROW_CLASS =
@@ -20,25 +23,61 @@ function rowTransition(index: number) {
 	};
 }
 
+/** The worker resolves a locale image to a packaged file or a supported URL. */
+export function PreviewNavigationIcon({
+	assetId,
+	address,
+	className,
+	fallback,
+}: {
+	readonly assetId?: IconRef;
+	readonly address?: string;
+	readonly className: string;
+	readonly fallback: ReactNode;
+}) {
+	const platform = usePreviewPlatform();
+	const [failed, setFailed] = useState<string>();
+	if (assetId)
+		return <ProjectMediaImage assetId={assetId} alt="" className={className} />;
+	if (
+		!address ||
+		address === failed ||
+		(platform === "web-apps" && !address.startsWith("http://"))
+	)
+		return fallback;
+	return (
+		// biome-ignore lint/performance/noImgElement: Load the worker’s image in the browser without a Nova server fetch.
+		<img
+			src={address}
+			referrerPolicy="no-referrer"
+			alt=""
+			className={className}
+			onError={() => setFailed(address)}
+		/>
+	);
+}
+
 /** The image on a form command in any worker menu, with the type glyph as fallback. */
 export function PreviewFormChoiceIcon({
 	form,
+	iconAddress,
 }: {
 	readonly form: Pick<Form, "icon" | "type">;
+	readonly iconAddress?: string;
 }) {
-	return form.icon ? (
-		// Form menu-tile icon: CommCare shows it on the form's command.
-		<ProjectMediaImage
+	return (
+		<PreviewNavigationIcon
 			assetId={form.icon}
-			alt=""
+			address={iconAddress}
 			className="size-7 rounded-lg object-cover shrink-0"
-		/>
-	) : (
-		<Icon
-			icon={formTypeIcons[form.type]}
-			width="18"
-			height="18"
-			className="text-nova-text-muted group-hover:text-pv-accent-bright transition-colors shrink-0"
+			fallback={
+				<Icon
+					icon={formTypeIcons[form.type]}
+					width="18"
+					height="18"
+					className="text-nova-text-muted group-hover:text-pv-accent-bright transition-colors shrink-0"
+				/>
+			}
 		/>
 	);
 }
@@ -48,12 +87,14 @@ export function PreviewFormChoiceIcon({
 export function PreviewFormRow({
 	form,
 	audioAddress,
+	iconAddress,
 	badge,
 	label,
 	index,
 	onClick,
 }: {
 	readonly audioAddress?: string;
+	readonly iconAddress?: string;
 	readonly badge?: string | undefined;
 	readonly form: Pick<Form, "uuid" | "icon" | "type" | "audioLabel">;
 	readonly label: string;
@@ -75,7 +116,7 @@ export function PreviewFormRow({
 				onClick={onClick}
 				className={ROW_CLASS}
 			>
-				<PreviewFormChoiceIcon form={form} />
+				<PreviewFormChoiceIcon form={form} iconAddress={iconAddress} />
 				<div className="flex-1 min-w-0">
 					<div className="text-sm font-medium text-nova-text">{label}</div>
 				</div>
@@ -90,11 +131,13 @@ export function PreviewFormRow({
 export function PreviewCaseListRow({
 	entry,
 	audioAddress,
+	iconAddress,
 	label,
 	index,
 	onClick,
 }: {
 	readonly audioAddress?: string;
+	readonly iconAddress?: string;
 	readonly entry: Pick<PreviewCaseListMenuEntry, "icon" | "audioLabel">;
 	readonly label: string;
 	readonly index: number;
@@ -115,20 +158,19 @@ export function PreviewCaseListRow({
 				onClick={onClick}
 				className={ROW_CLASS}
 			>
-				{entry.icon ? (
-					<ProjectMediaImage
-						assetId={entry.icon}
-						alt=""
-						className="size-7 rounded-lg object-cover shrink-0"
-					/>
-				) : (
-					<Icon
-						icon={tablerListDetails}
-						width="18"
-						height="18"
-						className="text-nova-text-muted group-hover:text-pv-accent-bright transition-colors shrink-0"
-					/>
-				)}
+				<PreviewNavigationIcon
+					assetId={entry.icon}
+					address={iconAddress}
+					className="size-7 rounded-lg object-cover shrink-0"
+					fallback={
+						<Icon
+							icon={tablerListDetails}
+							width="18"
+							height="18"
+							className="text-nova-text-muted group-hover:text-pv-accent-bright transition-colors shrink-0"
+						/>
+					}
+				/>
 				<div className="flex-1 min-w-0">
 					<div className="text-sm font-medium text-nova-text">{label}</div>
 				</div>

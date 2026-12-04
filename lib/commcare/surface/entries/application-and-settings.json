@@ -1985,6 +1985,28 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-navigation-icon-address",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A generated navigation icon refers to a network address",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-icon-address",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the icon address on its navigation item and language. Android can request HTTP or HTTPS images. Web Apps passes direct HTTP addresses to the browser and looks up other values in the released media map.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved network address under the navigation item’s current icon key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-audio-without-local-reference",
 		"area": "application-and-settings",
 		"section": "Application",

@@ -177,6 +177,7 @@ import {
 	captureContentType,
 	committedCapturePath,
 } from "@/lib/domain/captureFormats";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
 import { walkExpressionTerms } from "@/lib/domain/expression";
@@ -3294,7 +3295,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 					propertyDay === undefined ? undefined : bareRead(propertyDay);
 				if (field !== undefined) return !absentRootFields.has(field);
 			}
-			const answer = caseWriteValueField(write.value);
+			const answer = caseWriteValueField(
+				write.requiresPresentAnswer
+					? (caseWriteCalendarDayRead(doc, write.value) ?? write.value)
+					: write.value,
+			);
 			return (
 				(overlap?.own === operation.uuid &&
 					overlap.property === write.property) ||
@@ -3354,7 +3359,25 @@ export function buildCaseOperationProgramFromDoc(args: {
 			throw new CaptureSubmissionRejectedError(
 				"The linked cases no longer match this form. Reopen it to load the current case types.",
 			);
-		let operation = withoutAbsentAnswerWrites(boundOperation);
+		const placement = advancedPlacements?.get(
+			committedOperation.uuid,
+		)?.placement;
+		// HQ's native case actions emit count(answer) > 0 on their direct
+		// update leaves, even on an Open and on a non-primary load.
+		const withNativePresence =
+			placement?.kind === "advanced" && boundOperation.writes
+				? {
+						...boundOperation,
+						writes: boundOperation.writes.map((write) => {
+							const source =
+								caseWriteCalendarDayRead(doc, write.value) ?? write.value;
+							return caseWriteValueField(source)?.link === false
+								? { ...write, requiresPresentAnswer: true as const }
+								: write;
+						}),
+					}
+				: boundOperation;
+		let operation = withoutAbsentAnswerWrites(withNativePresence);
 		const calendarName = nameDayField(boundOperation);
 		if (
 			operation.action === "own" &&
@@ -3392,7 +3415,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 			blueprint.caseTypes ?? [],
 		);
 
-		const placement = advancedPlacements?.get(operation.uuid)?.placement;
 		const load =
 			placement?.kind === "advanced"
 				? advancedLoads.get(placement.tag)
