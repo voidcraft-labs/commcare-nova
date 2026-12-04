@@ -3606,6 +3606,20 @@ named table and field are left undecided here (None)."""
 
 
 
+def inactive_inline_search_is_retained(use, manifest):
+    """A saved inline flag is dormant on an Android-only list-first menu."""
+    at = _json(use)
+    if at is None or at.key != "inline_search":
+        return None
+    settings = at.nearest("CaseSearch")
+    return (
+        isinstance(settings, dict)
+        and at.value is True
+        and settings.get("auto_launch") is not True
+        and at.app.doc.get("cloudcare_enabled") is False
+    )
+
+
 def root_advanced_inline_search_without_query(use, manifest):
     """The root Advanced entry uses manual load datums but does not emit its inline Query."""
     at = _json(use)
@@ -17017,6 +17031,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "case-search/inline-search-true-with-auto-launch-false": inactive_inline_search_is_retained,
     "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,

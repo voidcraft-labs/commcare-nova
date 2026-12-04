@@ -76,7 +76,9 @@ export function SearchWorkflowSetting({
 		current === "listFirstWithDefaultResults"
 			? "listFirst"
 			: "listFirstWithDefaultResults";
-	const heldAdvanced = useModule(moduleUuid)?.heldKind === "advanced";
+	const menu = useModule(moduleUuid);
+	const formSource = useModule(menu?.formsFromMenu?.menuUuid ?? moduleUuid);
+	const heldAdvanced = (formSource ?? menu)?.heldKind === "advanced";
 	const formsOn = value.formsReadSearch === true;
 	const searchOnClear = value.searchOnClear === true;
 
@@ -92,11 +94,13 @@ export function SearchWorkflowSetting({
 				batches[choice.workflow] = searchWorkflowMutations(
 					moduleUuid,
 					choice.workflow,
+					value,
 				);
 			}
 			if (
 				formsReadSearchOffered(current) &&
 				(formsOn ||
+					heldAdvanced ||
 					platformRefusal("forms-read-search", platforms) === undefined)
 			)
 				batches.formsReadSearch = formsReadSearchMutations(
@@ -108,6 +112,7 @@ export function SearchWorkflowSetting({
 				batches[defaultResultsChoice] = searchWorkflowMutations(
 					moduleUuid,
 					defaultResultsChoice,
+					value,
 				);
 			batches.searchOnClear = searchOnClearMutations(
 				moduleUuid,
@@ -119,17 +124,19 @@ export function SearchWorkflowSetting({
 			current,
 			defaultResultsChoice,
 			formsOn,
+			heldAdvanced,
 			landing,
 			moduleUuid,
 			platforms,
 			searchOnClear,
+			value,
 		],
 	);
 	const gate = useOfferedBatchRefusals<OfferKey>(plan, canEdit);
 
 	const choose = (workflow: SearchWorkflow) => {
 		if (workflow === current) return;
-		commitMany(searchWorkflowMutations(moduleUuid, workflow));
+		commitMany(searchWorkflowMutations(moduleUuid, workflow, value));
 	};
 	const setFormsReadSearch = (on: boolean) => {
 		if (on === formsOn) return;
@@ -141,11 +148,9 @@ export function SearchWorkflowSetting({
 		if (mutations.length > 0) commitMany(mutations);
 	};
 	const noteFeature = searchWorkflowNoteFeature(current);
-	const switchRefusal = formsReadSearchRefusal(
-		formsOn,
-		platforms,
-		gate.formsReadSearch,
-	);
+	const switchRefusal = heldAdvanced
+		? gate.formsReadSearch
+		: formsReadSearchRefusal(formsOn, platforms, gate.formsReadSearch);
 
 	return (
 		<div className="space-y-2" data-search-workflow-setting={current}>

@@ -1935,8 +1935,10 @@ A fixed range has two inclusive calendar dates. The editors share one expression
 
 A menu may name its search results independently of whether it offers Search.
 The name persists in a menu brought in from HQ, including one whose search is
-inactive. Parent selectors and navigation parents that run an inline search
-need distinct effective names from the child. A child has a parent's results
+inactive. A Basic menu that uses a parent selector and a menu nested below another
+menu must use an effective name distinct from a supplier with inline Search.
+An Advanced form's manual selection does not set the Basic menu's parent
+selector, so the default names may coexist on those routes. A child has a parent's results
 and search answers only when its physical entry acquired that parent's query.
 A structural menu alias contributes no query of its own. A field reference
 stores its prompt UUID and, for a parent, its supplier menu UUID. Preview
@@ -1947,10 +1949,18 @@ declares.
 HQ keeps the inline Search setting on an Advanced menu. An Advanced form's
 manual choices still open on the restored case lists, including when the
 saved Search starts automatically, has excluded prompts, or has defaults.
-Its case claim checks the last selected case before opening the form. The
-entry supplies no Search answers or results for those choices. A Basic
+Its case claim checks the last manually selected case before opening the
+form, including a registration that selects a case of another type. A
+shared form follows the physical form kind. The Advanced entry supplies
+no Search answers or results from that menu's own Search settings. A Basic
 entry can still use an Advanced menu as its Search source when it selects
-through that menu.
+through that menu. The controls a route can actually reach determine which
+platforms a builder can declare.
+
+With Case list first, the saved inline setting has no effect on the worker
+route. Nova carries it in the HQ source. When Search first or Results first
+returns, that setting becomes available again under the route's platform and
+dependency checks.
 
 #### A search with no title
 

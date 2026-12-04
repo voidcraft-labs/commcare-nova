@@ -450,6 +450,8 @@ export const AMBIENT_PLATFORM_ENTRIES = {
 		"The platform declaration's own wire form; Android reads no cloudcare_enabled.",
 	"case-search/auto-launch-false-in-an-app-with-cloudcare-enabled-false":
 		"The wire form of list first in an app that declares Android only, which no Web App reads; `list-first` states list first's readings.",
+	"case-search/inline-search-true-with-auto-launch-false":
+		"The list-first workflow supplies the platform difference. The saved inline flag has no runtime effect until the workflow changes.",
 	"case-search/address-receiver-on-an-unmatched-topic-without-a-component":
 		"Only an HQ import can supply the saved topic. Nova authors receivers by picker identity.",
 	"case-search/address-receiver-with-an-unused-suffix":

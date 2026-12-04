@@ -389,6 +389,8 @@ function caseSearchConfigPatchSchemaFor(
 			/** `null` is search first. */
 			workflow: configSchema.shape.workflow.nullable(),
 			formsReadSearch: configSchema.shape.formsReadSearch.nullable(),
+			inactiveFormsReadSearch:
+				configSchema.shape.inactiveFormsReadSearch.nullable(),
 			searchOnClear: configSchema.shape.searchOnClear.nullable(),
 			requestOrder: configSchema.shape.requestOrder.nullable(),
 		})

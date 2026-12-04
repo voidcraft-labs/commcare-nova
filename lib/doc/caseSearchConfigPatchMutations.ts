@@ -33,6 +33,7 @@ const SETTINGS = [
 	"searchButtonDisplayCondition",
 	"workflow",
 	"formsReadSearch",
+	"inactiveFormsReadSearch",
 	"searchOnClear",
 	"requestOrder",
 ] as const satisfies readonly (keyof CaseSearchConfigPatch)[];

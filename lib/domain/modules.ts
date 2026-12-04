@@ -4962,6 +4962,8 @@ export const ordinaryCaseSearchConfigSchema = z
 		 * (`forms-read-search`). `moduleFormsReadSearch` is the one reader.
 		 */
 		formsReadSearch: z.literal(true).optional(),
+		/** List-first leaves this setting dormant until Search opens first. */
+		inactiveFormsReadSearch: z.literal(true).optional(),
 		/** Clearing the search on a wide Web Apps screen requests its cleared answers. */
 		searchOnClear: z.literal(true).optional(),
 	})
@@ -5015,6 +5017,7 @@ export function caseSearchConfigHasAuthoredSettings(
 		config.searchButtonDisplayCondition !== undefined ||
 		config.workflow !== undefined ||
 		config.formsReadSearch !== undefined ||
+		config.inactiveFormsReadSearch !== undefined ||
 		config.searchOnClear !== undefined ||
 		config.projectSearch !== undefined
 	);
@@ -5111,6 +5114,7 @@ export function caseSearchConfigAfterFinalInputRemoval(
 		action.searchButtonDisplayCondition !== undefined ||
 		action.workflow !== undefined ||
 		action.formsReadSearch !== undefined ||
+		action.inactiveFormsReadSearch !== undefined ||
 		action.searchOnClear !== undefined ||
 		action.projectSearch !== undefined;
 	if (searchContentRemains || hasSearchActionSetting) return action;

@@ -25,6 +25,10 @@ import {
 	moduleFormsReadSearch,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	formCaseSelections,
+	menuEmittedAdvanced,
+} from "@/lib/domain/advancedEntryDatums";
 import type { NavigationDeviceCases } from "@/lib/preview/engine/displayConditionEvaluation";
 import type {
 	PreviewCaseChoice,
@@ -76,7 +80,7 @@ export function claimPostsAtResult(
  * ({@link parentSelectClaimChoices}). None for any other form.
  */
 export function formEntryClaimChoices(args: {
-	readonly doc: Pick<BlueprintDoc, "modules" | "forms">;
+	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid;
 	readonly formUuid: Uuid;
 	readonly chosen: readonly PreviewCaseChoice[];
@@ -84,13 +88,18 @@ export function formEntryClaimChoices(args: {
 }): readonly PreviewCaseChoice[] {
 	const mod = args.doc.modules[args.moduleUuid];
 	const form = args.doc.forms[args.formUuid];
-	if (
-		mod === undefined ||
-		form === undefined ||
-		!moduleFormsReadSearch(mod) ||
-		!CASE_LOADING_FORM_TYPES.has(form.type)
-	)
+	if (mod === undefined || form === undefined || !moduleFormsReadSearch(mod))
 		return [];
+	if (menuEmittedAdvanced(args.doc, args.moduleUuid)) {
+		const last = args.chosen.at(-1);
+		return last !== undefined &&
+			formCaseSelections(args.doc, args.formUuid).some(
+				({ source }) => source.kind === "choose",
+			)
+			? [last]
+			: [];
+	}
+	if (!CASE_LOADING_FORM_TYPES.has(form.type)) return [];
 	return [
 		...args.chosen,
 		...parentSelectClaimChoices(args.doc, args.moduleUuid, args.selections),
