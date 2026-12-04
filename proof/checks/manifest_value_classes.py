@@ -3407,6 +3407,10 @@ invalid_basic_index_name = _subcase_reader(
     lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
 )
 
+# The retired manifest entry also read dormant rows. Frozen controls
+# carrying that entry still exercise the exact old predicate.
+stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
+
 extension = _subcase_reader(
     lambda form, subcase: subcase.get("relationship") == "extension" and _condition(subcase) != "never"
 )

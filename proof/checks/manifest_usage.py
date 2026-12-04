@@ -238,7 +238,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -274,6 +274,7 @@ from proof.checks.manifest_value_classes import (
     scanned_instance_names,
     protected_constraint_form,
     unread_words_dropped,
+    stored_extension,
 )
 from proof.observe.intent import FORM_FILE
 from proof.observe.manifest import AUTHORED_UPLOAD, read_entry
@@ -2867,10 +2868,32 @@ def read_notes(document, records):
     return found
 
 
+
+def _frozen_control_manifest(document, manifest):
+    """Replay retired predicates on controls that recorded that taxonomy."""
+    if getattr(document, "kind", "corpus") != "control":
+        return manifest
+    snapshot = document.root / "manifest-entries.json"
+    if not snapshot.is_file():
+        return manifest
+    replacements = {}
+    old_readers = dict(manifest.readers)
+    for row in _read(snapshot):
+        entry = Entry(row["id"], row["disposition"], row["valueClass"], tuple(row["reasons"]))
+        for key in row["surfaceKeys"]:
+            replacements.setdefault(key, {})[entry.id] = entry
+        if entry.value_class == "extension":
+            old_readers[entry.id] = stored_extension
+    by_key = dict(manifest.entries)
+    for key, entries in replacements.items():
+        previous = (entry for entry in by_key.get(key, ()) if entry.id not in entries)
+        by_key[key] = tuple(sorted((*previous, *entries.values())))
+    return replace(manifest, entries=by_key, readers=old_readers)
+
 def manifest_differences(document, records, manifest: Manifest | None = None):
     """The manifest check on one document: its unclassified uses, its ungated flag reads, and every note HQ made
     in the operations the check holds and while its readers read the exports."""
-    manifest = manifest or load_manifest()
+    manifest = _frozen_control_manifest(document, manifest or load_manifest())
     found = export_uses(document, records, manifest)
     for exported in found.documents:
         if isinstance(exported, (App, Form, Runtime)):
