@@ -668,7 +668,7 @@ def test_hq_legacy_project_can_republish_a_literal_lookup_argument(hq, editor_dr
             with formplayer.serve(state, None, app_id, database=database, label=stage) as served:
                 archive = observe.release_archive(served)
                 with ZipFile(BytesIO(archive)) as built:
-                    profile = etree.fromstring(built.read("profile.xml"))
+                    profile = etree.fromstring(built.read("profile.ccpr"))
                     assert profile.xpath(".//property[@key='cc_user_domain']/@value") == ["icds-cas.commcarehq.org"]
                 blobs = Blobs()
                 evidence = observe.app(
