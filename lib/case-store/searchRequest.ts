@@ -29,6 +29,8 @@ export interface CaseSearchRequest {
 	readonly relatedPaths?: readonly (readonly string[])[];
 	/** Additional types searched by the server, including request-only records. */
 	readonly additionalRequestTypes?: readonly string[];
+	/** The selection datum exposes only the primary type after the server cutoff. */
+	readonly offersPrimaryTypeOnly?: true;
 	readonly relatedRecordProperty?: string;
 	readonly relatedChildTypes?: readonly string[];
 	readonly includeRelatedHierarchy?: boolean;

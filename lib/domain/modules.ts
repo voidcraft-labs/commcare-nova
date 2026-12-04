@@ -4487,6 +4487,8 @@ export type SearchScreenTitle = z.infer<typeof searchScreenTitleSchema>;
 
 export const ordinaryCaseSearchConfigSchema = z
 	.strictObject({
+		/** Search may request all list types while offering only the primary type. */
+		resultRecordTypes: z.literal("primary-only").optional(),
 		/** Uses the search supplied by this connected project space. The extra
 		 * inputs are named values, evaluated when the worker submits the search. */
 		projectSearch: z
@@ -4612,6 +4614,7 @@ export function caseSearchConfigHasAuthoredSettings(
 	if (isOwnerOnlyCaseSearchConfig(config)) return true;
 	return (
 		config.excludedOwnerIds !== undefined ||
+		config.resultRecordTypes !== undefined ||
 		config.requestOrder !== undefined ||
 		config.relatedRecordIdProperty !== undefined ||
 		config.relatedRecords !== undefined ||
@@ -4713,6 +4716,7 @@ export function caseSearchConfigAfterFinalInputRemoval(
 	// menu keeps opening as the author chose.
 	const hasSearchActionSetting =
 		action.requestOrder !== undefined ||
+		action.resultRecordTypes !== undefined ||
 		action.searchButtonDisplayCondition !== undefined ||
 		action.workflow !== undefined ||
 		action.formsReadSearch !== undefined ||
