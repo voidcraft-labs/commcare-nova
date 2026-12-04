@@ -1,23 +1,80 @@
-import type { MediaAssetId } from "./multimedia";
-import { ownRecordValue } from "./records";
+import { z } from "zod";
+import { languageWireCodeSchema } from "./localization";
+import { type MediaAssetId, mediaAssetIdSchema } from "./multimedia";
+import { ownRecordSchema, ownRecordValue } from "./records";
+
+export const CASE_IMAGE_VIEWS = [
+	"caseRows",
+	"caseDetails",
+	"searchRows",
+	"searchDetails",
+] as const;
+export type CaseImageView = (typeof CASE_IMAGE_VIEWS)[number];
+
+export function caseImageView(search: boolean, detail: boolean): CaseImageView {
+	return search
+		? detail
+			? "searchDetails"
+			: "searchRows"
+		: detail
+			? "caseDetails"
+			: "caseRows";
+}
+
+const caseImageOverrideSchema = z.union([
+	mediaAssetIdSchema,
+	z.strictObject({
+		address: z
+			.string()
+			.min(1)
+			.refine((value) => !value.includes("\u0000")),
+	}),
+]);
+export type CaseImageOverride = z.infer<typeof caseImageOverrideSchema>;
+
+export const caseImageOverridesSchema = z.partialRecord(
+	z.enum(CASE_IMAGE_VIEWS),
+	ownRecordSchema(languageWireCodeSchema, caseImageOverrideSchema),
+);
+
+export const caseImageFileSlotSchema = z.union([
+	caseImageOverrideSchema,
+	z.literal("blank"),
+]);
+type CaseImageFileSlot = z.infer<typeof caseImageFileSlotSchema>;
 
 interface CaseImageFiles {
 	readonly assetId?: MediaAssetId;
-	readonly filesByCode?: Readonly<Record<string, MediaAssetId | "blank">>;
+	readonly filesByCode?: Readonly<Record<string, CaseImageFileSlot>>;
+	readonly imageOverrides?: z.infer<typeof caseImageOverridesSchema>;
 }
 
-/** The ordinary files a mapped case image can use. */
+/** Project files referenced by the image's saved maps. Display overrides
+ * do not in themselves cause HQ to include those files in a build. */
 export function caseImageMapAssets(entry: CaseImageFiles): MediaAssetId[] {
+	const ordinary =
+		entry.filesByCode === undefined
+			? [entry.assetId]
+			: Object.values(entry.filesByCode);
+	const overrides = Object.values(entry.imageOverrides ?? {}).flatMap((files) =>
+		Object.values(files),
+	);
 	return [
 		...new Set(
-			(entry.filesByCode === undefined
-				? [entry.assetId]
-				: Object.values(entry.filesByCode)
-			).filter(
-				(file): file is MediaAssetId => file !== undefined && file !== "blank",
+			[...ordinary, ...overrides].filter(
+				(file): file is MediaAssetId =>
+					typeof file === "string" && file !== "blank",
 			),
 		),
 	];
+}
+
+export function caseImageOverride(
+	entry: CaseImageFiles,
+	view: CaseImageView,
+	code: string,
+): CaseImageOverride | undefined {
+	return ownRecordValue(entry.imageOverrides?.[view], code);
 }
 
 /** HQ reads the requested code first, then the installation's language order
@@ -26,7 +83,7 @@ export function caseImageMapFile(
 	entry: CaseImageFiles,
 	code: string | undefined,
 	languages: readonly string[],
-): MediaAssetId | "blank" | undefined {
+): CaseImageFileSlot | undefined {
 	const files = entry.filesByCode;
 	if (files === undefined) return entry.assetId;
 	const codes = code === undefined ? languages : [code, ...languages];
@@ -42,10 +99,11 @@ export function caseImageMapFile(
 export function defaultCaseImageMapFile(
 	entry: CaseImageFiles,
 	languages: readonly string[],
-): MediaAssetId | undefined {
+): CaseImageOverride | undefined {
 	return languages
 		.map((code) => caseImageMapFile(entry, code, languages))
 		.find(
-			(file): file is MediaAssetId => file !== undefined && file !== "blank",
+			(file): file is CaseImageOverride =>
+				file !== undefined && file !== "blank",
 		);
 }

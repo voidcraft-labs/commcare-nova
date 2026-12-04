@@ -2045,6 +2045,11 @@ export interface SuiteMediaContext {
 	/** Exact saved navigation audio paths whose source had no file to bundle. */
 	readonly retainedUnavailableAudio?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly retainedUnavailableImages?: ReadonlyMap<string, ReadonlySet<string>>;
+	/** Exact saved case image paths that the installation cannot carry. */
+	readonly retainedUnavailableCaseImages?: ReadonlyMap<
+		string,
+		ReadonlySet<string>
+	>;
 }
 
 /**
@@ -2147,7 +2152,8 @@ function checkMediaResolution(
 			const value = appStringValues.get(id);
 			if (
 				!value?.startsWith(JR_FILE_PREFIX) ||
-				manifest.has(value.slice(JR_FILE_PREFIX.length))
+				manifest.has(value.slice(JR_FILE_PREFIX.length)) ||
+				mediaContext.retainedUnavailableCaseImages?.get(id)?.has(value)
 			)
 				continue;
 			errors.push(

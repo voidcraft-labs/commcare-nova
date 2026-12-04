@@ -4203,6 +4203,13 @@ deselection. The native case-choice proof exercises changing answers and actual
 Core case processing for both export paths. Mobile reports and arbitrary
 choice-source nodesets are outside this source contract.
 
+
+### Case image files and generated keys
+
+An image-map row owns its saved language map, including absent entries, explicit blanks, and former language codes. Package selection and displayed strings use different rules. HQ first prunes media against the full app's ordinary carriers, then selects the named profile's languages from that eligible set. For an image-map carrier, `ModuleMediaMixin.all_media` reads the requested code followed by the app's language order. A present blank can stop a file from qualifying for the media package. A missing named locale string can still fall back to the first nonblank value in the installed language order.
+
+HQ's generated image keys attach to a row in a physical list, case detail, or standalone Search screen. The reader joins each source key to the column and row identities. The publisher derives the key from the current output of that view. A saved image override changes the locale string, while the ordinary carriers still decide which bytes install. The local archive and signed Preview use the same modeled package rule. The suite oracle still rejects a missing file introduced by Nova. An imported unavailable address is held only at its exact image locale and value, so it cannot excuse a missing dependency in another slot.
+
 ## Inline choice initialization
 
 Inline choice starting values are a value-flow contract, not a property storage

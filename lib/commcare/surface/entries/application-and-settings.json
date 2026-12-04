@@ -1985,6 +1985,28 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-case-image",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A generated image file in a case list, detail, or standalone Search results",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-case-image",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps each saved language’s image with the view and the mapping row that uses it.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "A file under the image rule’s current view-specific generated key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-icon-address",
 		"area": "application-and-settings",
 		"section": "Application",

@@ -89,7 +89,7 @@ export function projectWorkerModule(
 					? defaultCaseImageMapFile(entry, installedCodes)
 					: local;
 			const { assetId: _source, ...mapping } = entry;
-			return asset !== undefined &&
+			return typeof asset === "string" &&
 				ordinaryAssetInInstallation(
 					doc,
 					app,

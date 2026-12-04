@@ -37,11 +37,19 @@ import type {
 	Uuid,
 	WireStringSource,
 } from "@/lib/domain";
+import type { CaseImageView } from "@/lib/domain/caseImageFiles";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import type { AssetManifest } from "../../multimedia/assetWirePath";
 import type { ColumnFieldWordOf } from "../../wireIdentity";
 import type { WireTermBindings } from "../../xpath/wire/fromExpression";
 import type { ResolvedSortDirective } from "./sortKeys";
+
+export interface CaseImageLocale {
+	readonly columnUuid: Uuid;
+	readonly rowUuid: Uuid;
+	readonly view: CaseImageView;
+	readonly entry: ImageMapEntry;
+}
 
 /**
  * The two-component result every emitter at this layer hands back.
@@ -216,7 +224,7 @@ export interface CaseListEmitContext {
 	 * value) columns.
 	 */
 	readonly assets?: AssetManifest;
-	readonly imageMappingLocales?: Map<string, ImageMapEntry>;
+	readonly imageMappingLocales?: Map<string, CaseImageLocale>;
 	/**
 	 * Lookup wire naming from the validated definitions snapshot. Present
 	 * only on the local-CCZ path; lookup carriers in calculated columns

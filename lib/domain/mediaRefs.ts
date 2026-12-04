@@ -311,19 +311,20 @@ export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 			if (column.kind !== "image-map") continue;
 			for (let rowIndex = 0; rowIndex < column.mapping.length; rowIndex++) {
 				const row = column.mapping[rowIndex];
-				for (const assetId of caseImageMapAssets(row)) yield {
-					assetId,
-					slotKind: "image",
-					location: {
-						kind: "image_map_mapping",
-						moduleUuid,
-						moduleName,
-						columnUuid: column.uuid,
-						columnHeader: column.header,
-						rowIndex,
-						rowValue: row.value ?? `Rule ${rowIndex + 1}`,
-					},
-				};
+				for (const assetId of caseImageMapAssets(row))
+					yield {
+						assetId,
+						slotKind: "image",
+						location: {
+							kind: "image_map_mapping",
+							moduleUuid,
+							moduleName,
+							columnUuid: column.uuid,
+							columnHeader: column.header,
+							rowIndex,
+							rowValue: row.value ?? `Rule ${rowIndex + 1}`,
+						},
+					};
 			}
 		}
 
@@ -604,19 +605,20 @@ export function* walkAuthoredAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 			}
 			for (let rowIndex = 0; rowIndex < column.mapping.length; rowIndex++) {
 				const row = column.mapping[rowIndex];
-				for (const assetId of caseImageMapAssets(row)) yield {
-					assetId,
-					slotKind: "image",
-					location: {
-						kind: "image_map_mapping",
-						moduleUuid,
-						moduleName,
-						columnUuid: column.uuid,
-						columnHeader: column.header,
-						rowIndex,
-						rowValue: row.value ?? `Rule ${rowIndex + 1}`,
-					},
-				};
+				for (const assetId of caseImageMapAssets(row))
+					yield {
+						assetId,
+						slotKind: "image",
+						location: {
+							kind: "image_map_mapping",
+							moduleUuid,
+							moduleName,
+							columnUuid: column.uuid,
+							columnHeader: column.header,
+							rowIndex,
+							rowValue: row.value ?? `Rule ${rowIndex + 1}`,
+						},
+					};
 			}
 		}
 	}
@@ -692,8 +694,15 @@ export function remapAssetRefs(
 					if (row.assetId !== undefined)
 						row.assetId = remapUploaded(row.assetId);
 					for (const [code, image] of Object.entries(row.filesByCode ?? {}))
-						if (row.filesByCode && image !== "blank")
+						if (
+							row.filesByCode &&
+							typeof image === "string" &&
+							image !== "blank"
+						)
 							row.filesByCode[code] = remapUploaded(image);
+					for (const files of Object.values(row.imageOverrides ?? {}))
+						for (const [code, image] of Object.entries(files))
+							if (typeof image === "string") files[code] = remapUploaded(image);
 				}
 			}
 		}

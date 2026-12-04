@@ -117,6 +117,11 @@ import {
 } from "./caseList/details";
 import { columnFieldWordsRead } from "./caseList/fieldWords";
 import {
+	accountCaseImageOverride,
+	sourceImageLocales,
+	withReadCaseImageFiles,
+} from "./caseList/imageOverrides";
+import {
 	implicitOrderRuleIsAbsent,
 	orderPrioritiesAsRead,
 	rulesOnTheColumnsTheyLandOn,
@@ -1902,6 +1907,7 @@ function decideGeneratedKeys(
 			ctx.accounting.cover({ json: held.json, key: held.key }, first);
 		return false;
 	}
+	const imageLocales = sourceImageLocales(ctx, doc, table.imageLocales);
 	const units = snapshotTranslationUnits(doc);
 	const classified: HeldGeneratedKey[] = [];
 	const verdicts = new Map<string, GeneratedKeyVerdict>();
@@ -1937,9 +1943,14 @@ function decideGeneratedKeys(
 		}
 	const movedDestinations = new Map<string, SourceWordingRoute>();
 	const movedLocales = new Set<string>();
+	const accountedImages = new Set<HeldTranslationKey>();
 	for (const { held, target } of left) {
 		if (typeof held.value !== "string" || !readWhole(ctx, held.key, target))
 			continue;
+		if (accountCaseImageOverride(ctx, held, imageLocales.get(held.key))) {
+			accountedImages.add(held);
+			continue;
+		}
 		const id =
 			target.position === undefined
 				? held.key
@@ -1991,6 +2002,7 @@ function decideGeneratedKeys(
 	const worded = new Map<TranslationUnitId, Map<string, string>>();
 	let hasWording = false;
 	for (const { held, target } of left) {
+		if (accountedImages.has(held)) continue;
 		const id =
 			target.position === undefined
 				? held.key
@@ -2535,9 +2547,12 @@ export function* assembleDocumentSteps(
 
 	// 4. The generated translation keys, in every reading.
 	const worded = decideGeneratedKeys(ctx, whole ?? working, declaration);
-	if (worded && whole !== undefined) {
+	if (worded && whole !== undefined)
 		whole = withReadTexts(working, ctx.translations);
-		if (!parsesWhole(ctx, whole)) whole = undefined;
+	if (whole !== undefined) {
+		const projected = withReadCaseImageFiles(ctx, whole);
+		if (worded || projected !== whole)
+			whole = parsesWhole(ctx, projected) ? projected : undefined;
 	}
 	ctx.facts.forms.push(...formFacts(ctx));
 	yield;

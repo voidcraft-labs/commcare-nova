@@ -10,11 +10,17 @@ import {
 	type RuntimeTarget,
 } from "@/lib/commcare/runtimeTarget";
 import { caseListActionCondition } from "@/lib/commcare/suite/case-list/actionCondition";
+import { installationLanguages } from "@/lib/domain/installationProfiles";
 import {
 	menuFormUuidsOf,
 	menuWithInheritedCaseSettings,
 } from "@/lib/domain/listedForms";
-import type { NavigationMedia } from "@/lib/domain/navigationMedia";
+import { effectiveAppLocalization } from "@/lib/domain/localization";
+import { walkAssetRefs } from "@/lib/domain/mediaRefs";
+import {
+	type NavigationMedia,
+	ordinaryAssetInInstallation,
+} from "@/lib/domain/navigationMedia";
 import { declaresWebApps } from "@/lib/domain/platforms";
 import { buildEntryPointSuite } from "./entryPointSuite";
 import {
@@ -179,10 +185,8 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	caseImageMapFile,
 	caseListActionHosts,
-	defaultCaseImageMapFile,
 	effectiveCaseSearchConfig,
 	effectivePostSubmit,
-	type ImageMapEntry,
 	makeTranslationUnitId,
 	menuContributionLayout,
 	moduleHasCaseListMenuItem,
@@ -193,6 +197,7 @@ import {
 	type Uuid,
 	type WireStringSource,
 } from "@/lib/domain";
+import { caseImageOverride } from "@/lib/domain/caseImageFiles";
 import {
 	caseListFormLabelUnit,
 	caseListMenuItemLabelUnit,
@@ -204,6 +209,7 @@ import {
 	caseContextDetailIds,
 	caseContextLineDetail,
 } from "./suite/case-list/formContext";
+import type { CaseImageLocale } from "./suite/case-list/types";
 import { installationProfileKey } from "./wireIdentity";
 import { needsSingleGroup } from "./workerGroupsWire";
 import { w } from "./xpath/wire/builders";
@@ -345,9 +351,42 @@ export type CompilePartsOptions = Omit<CompileOptions, "lookup"> & {
 	readonly lookupFixtures?: CompiledLookupFixtureSet;
 };
 
+/** Case images can name a file which HQ prunes from the worker's
+ * installation. Keep the complete manifest available to emit those locale
+ * strings, then package only the case-image files the installation has. */
+function installedMediaOf(
+	doc: BlueprintDoc,
+	assets: AssetManifest,
+	profileUuid: Uuid | undefined,
+): AssetManifest {
+	const onlyCaseImages = new Set<string>();
+	const otherUses = new Set<string>();
+	for (const reference of walkAssetRefs(doc))
+		(reference.location.kind === "image_map_mapping"
+			? onlyCaseImages
+			: otherUses
+		).add(reference.assetId);
+	for (const asset of otherUses) onlyCaseImages.delete(asset);
+	if (onlyCaseImages.size === 0) return assets;
+	const app = effectiveAppLocalization(doc.localization);
+	const languages =
+		profileUuid === undefined
+			? undefined
+			: installationLanguages(doc, profileUuid);
+	return new Map(
+		[...assets].filter(
+			([id]) =>
+				!onlyCaseImages.has(id) ||
+				ordinaryAssetInInstallation(doc, app, "icon", id, languages),
+		),
+	);
+}
+
 /** An archive's content before its app-string tables are serialized. */
 export interface CczParts {
 	readonly retainedAudioLocales: ReadonlySet<string>;
+	readonly imageLocales: ReadonlyMap<string, CaseImageLocale>;
+	readonly installedMedia: AssetManifest;
 	/** Every text entry of the archive but each language's `app_strings.txt`, by its path. */
 	readonly files: Readonly<Record<string, string>>;
 	/** The media bundle's byte entries, as `packageCcz` takes them. */
@@ -514,15 +553,19 @@ function compileArchive(
 	// Media bundle: media_suite.xml descriptor and the CCZ byte entries. With no
 	// manifest the bundle is empty and `mediaSuiteXml` is the byte-identical
 	// empty placeholder, so a media-free app's archive is unchanged.
+	const installedMedia =
+		assets === undefined
+			? new Map()
+			: installedMediaOf(doc, assets, opts.installationProfileUuid);
 	const mediaMembers = new Map(
-		[...(assets?.values() ?? [])].map((asset) => [asset.wirePath, asset]),
+		[...installedMedia.values()].map((asset) => [asset.wirePath, asset]),
 	);
 	const mediaBundle = opts.streamMedia
 		? {
 				cczEntries: [],
 				mediaSuiteXml: buildMediaSuiteXml([...mediaMembers.values()]),
 			}
-		: buildMediaBundle(assets ?? new Map(), "compileCcz");
+		: buildMediaBundle(installedMedia, "compileCcz");
 
 	// The set of `commcare/<hash><ext>` wire paths bundled into the archive
 	// — derived from the SAME asset manifest the expander stamped jr://
@@ -576,7 +619,7 @@ function compileArchive(
 		"app.display.name": makeTranslationUnitId("app", "name"),
 	};
 	const columnWordings: Record<string, TranslationUnitId> = {};
-	const imageMappingLocales = new Map<string, ImageMapEntry>();
+	const imageMappingLocales = new Map<string, CaseImageLocale>();
 	const menuMediaLocales = new Map<
 		string,
 		{ carrier: NavigationMedia; role: "icon" | "audioLabel" }
@@ -1707,6 +1750,29 @@ function compileArchive(
 				: retainedUnavailableImages
 			).set(locale, addresses);
 	}
+	const retainedUnavailableCaseImages = new Map<string, ReadonlySet<string>>();
+	for (const [key, { entry, view }] of imageMappingLocales) {
+		const saved = [
+			...Object.values(entry.filesByCode ?? {}),
+			...Object.values(entry.imageOverrides?.[view] ?? {}),
+		];
+		const unavailable = new Set<string>();
+		for (const file of saved) {
+			if (typeof file !== "string") {
+				unavailable.add(file.address);
+			} else if (
+				file !== "blank" &&
+				assets?.has(file) &&
+				!installedMedia.has(file)
+			) {
+				unavailable.add(
+					requireAssetRef(file, assets, "unavailable case image"),
+				);
+			}
+		}
+		if (unavailable.size > 0)
+			retainedUnavailableCaseImages.set(key, unavailable);
+	}
 	const suiteErrors = [
 		...validateSuiteStructure(
 			oracleSuite,
@@ -1721,6 +1787,7 @@ function compileArchive(
 			manifest: bundledWirePaths,
 			retainedUnavailableAudio,
 			retainedUnavailableImages,
+			retainedUnavailableCaseImages,
 		}),
 	];
 	if (suiteErrors.length > 0) {
@@ -1807,14 +1874,24 @@ function compileArchive(
 		for (const [localeId, source] of Object.entries(appStrings)) {
 			const image = imageMappingLocales.get(localeId);
 			if (image !== undefined && assets !== undefined) {
+				const localized = (code: string, codes: readonly string[]) =>
+					caseImageOverride(image.entry, image.view, code) ??
+					caseImageMapFile(image.entry, code, codes);
 				const file =
 					dir === "default"
-						? defaultCaseImageMapFile(image, localization.languages)
-						: caseImageMapFile(image, language, appLanguages);
+						? localization.languages
+								.map((code) => localized(code, localization.languages))
+								.find(
+									(candidate) =>
+										candidate !== undefined && candidate !== "blank",
+								)
+						: localized(language, appLanguages);
 				if (file !== undefined && file !== "blank") {
 					table.set(
 						localeId,
-						requireAssetRef(file, assets, "case image translation"),
+						typeof file === "string"
+							? requireAssetRef(file, assets, "case image translation")
+							: file.address,
 					);
 				} else if (dir === "default") {
 					table.set(localeId, "");
@@ -1911,6 +1988,7 @@ function compileArchive(
 				manifest: bundledWirePaths,
 				retainedUnavailableAudio,
 				retainedUnavailableImages,
+				retainedUnavailableCaseImages,
 			},
 		);
 		if (localizedSuiteErrors.length > 0) {
@@ -1927,6 +2005,8 @@ function compileArchive(
 		files,
 		mediaEntries: mediaBundle.cczEntries,
 		retainedAudioLocales,
+		imageLocales: imageMappingLocales,
+		installedMedia,
 		tables,
 		appStringUnits,
 		wordingUnits: Object.fromEntries(wording),

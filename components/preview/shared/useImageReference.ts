@@ -11,6 +11,7 @@
 import { useMemo } from "react";
 import { useReferencedAssetRows } from "@/components/builder/media/useReferencedAssetRows";
 import type { Column, MediaAssetId } from "@/lib/domain";
+import { caseImageMapAssets } from "@/lib/domain/caseImageFiles";
 import {
 	type ImageReference,
 	mediaImageReference,
@@ -21,7 +22,7 @@ export function useImageReference(columns: readonly Column[]): ImageReference {
 		...new Set(
 			columns.flatMap((column) =>
 				column.kind === "image-map"
-					? column.mapping.flatMap((entry) => entry.assetId ?? [])
+					? column.mapping.flatMap(caseImageMapAssets)
 					: [],
 			),
 		),

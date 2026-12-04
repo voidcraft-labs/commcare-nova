@@ -523,7 +523,9 @@ function projectColumnBody(
 							: Object.fromEntries(
 									Object.entries(entry.filesByCode).map(([code, asset]) => [
 										code,
-										imagePath(asset === "blank" ? undefined : asset),
+										typeof asset !== "string"
+											? asset.address
+											: imagePath(asset === "blank" ? undefined : asset),
 									]),
 								),
 				})),
