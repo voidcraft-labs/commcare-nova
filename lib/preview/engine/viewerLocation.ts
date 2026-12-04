@@ -102,15 +102,15 @@ export function columnsReadHere(
 	return config.columns.some(
 		(column) =>
 			(screen === "list" &&
-				columnOnList(column) &&
-				column.sort?.comparator === "distance") ||
+				column.sort?.comparator === "distance" &&
+				columnSortRuns(column, order)) ||
 			(column.kind === "worker-distance" &&
-				columnShowsOn(column, config, screen) &&
+				columnShowsOn(column, config, screen, order) &&
 				(screen === "detail" ||
 					column.visibleInList !== false ||
-					!!column.sort)) ||
+					columnSortRuns(column, order))) ||
 			(column.kind === "calculated" &&
-				columnShowsOn(column, config, screen) &&
+				columnShowsOn(column, config, screen, order) &&
 				expressionReadsHere(column.expression)),
 	);
 }
@@ -119,11 +119,27 @@ function columnShowsOn(
 	column: Column,
 	config: CaseListConfig,
 	screen: "list" | "detail",
+	order?: CaseListOrderPlan,
 ): boolean {
 	if (screen === "detail") return column.visibleInDetail !== false;
 	// A column that is not on the list is no field of it in either layout.
 	if (!columnOnList(column)) return false;
+	const namedSlots = config.tile?.namedSlots;
+	if (namedSlots) {
+		if (Object.values(namedSlots).includes(column.uuid)) return true;
+		return columnSortRuns(column, order);
+	}
 	return config.tile === undefined || column.visibleInList !== false;
+}
+
+function columnSortRuns(column: Column, order?: CaseListOrderPlan): boolean {
+	if (order === undefined)
+		return columnOnList(column) && column.sort !== undefined;
+	return (
+		order.fields.some(
+			(field) => field.column.uuid === column.uuid && field.rule !== undefined,
+		) || order.carriers.some((carrier) => carrier.column === column.uuid)
+	);
 }
 
 function expressionReadsHere(expression: Expression): boolean {

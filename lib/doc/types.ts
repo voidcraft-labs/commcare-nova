@@ -284,6 +284,10 @@ function caseOperationPatchSchemaFor(
 		.strictObject({
 			value: writeSchema.shape.value.optional(),
 			condition: writeSchema.shape.condition.unwrap().nullable().optional(),
+			requiresPresentAnswer: writeSchema.shape.requiresPresentAnswer
+				.unwrap()
+				.nullable()
+				.optional(),
 			/** `null` saves the answer every time again. */
 			onlyIfChanged: writeSchema.shape.onlyIfChanged
 				.unwrap()

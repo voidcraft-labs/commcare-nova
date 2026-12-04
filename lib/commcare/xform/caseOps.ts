@@ -1001,7 +1001,7 @@ export function buildCaseOperations(
 		guards: inheritedGuardUuids,
 		expressionSnapshotTypes,
 		directTargetTypes,
-	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
+	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations, placements);
 	const byOperationUuid = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
@@ -1813,7 +1813,9 @@ export function buildCaseOperations(
 					!create &&
 					link !== undefined &&
 					!link.link &&
-					(own || target.kind === "worker-record")
+					(own ||
+						target.kind === "worker-record" ||
+						write.requiresPresentAnswer)
 				) {
 					const answer = emitExpression(answerValue, writePath, {
 						entity: "form",

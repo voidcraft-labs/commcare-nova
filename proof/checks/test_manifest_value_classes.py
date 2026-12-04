@@ -3401,6 +3401,10 @@ def _advanced_actions():
     to_household = {"case_indices": [_index("load_household_0")]}
     # A child menu under a basic case-selecting root of the same type: HQ gives its load the root's ``case_id``.
     root = _module([_form_json("case")], unique_id="r")
+    automatic_root = _advanced_app([_load("load_patient_0", auto_select={
+        "doc_type": "AutoSelectCase", "mode": "raw", "value_key": "'parent-case'",
+    })], unique_id="r")["modules"][0]
+    automatic_root["forms"][0]["unique_id"] = "root-form"
     child_menu = {"root_module_id": "r"}
     renamed_index = "/modules/1/forms/0/actions/open_cases/0/case_indices/0/tag"
     question = {"relationship": "question", "relationship_question": "/data/q"}
@@ -3802,6 +3806,17 @@ def _advanced_actions():
                     [_load("load_patient_0")],
                     [_open("open_visit_0", case_indices=[_index("load_patient_0")])],
                     modules_before=[{**root, "case_type": "household"}],
+                    **child_menu,
+                ),
+                "schema:CaseIndex.tag",
+                renamed_index,
+            ),
+            accepted(
+                "app",
+                _advanced_app(
+                    [_load("load_patient_0")],
+                    [_open("open_visit_0", case_indices=[_index("load_patient_0")])],
+                    modules_before=[automatic_root],
                     **child_menu,
                 ),
                 "schema:CaseIndex.tag",

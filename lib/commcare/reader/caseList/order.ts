@@ -22,6 +22,7 @@ import {
 	defaultSortBlanks,
 	type SortComparison,
 	type SortDirection,
+	savedFieldSortId,
 	sortBlanks,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -53,6 +54,7 @@ import {
 	readRelationField,
 	refuseUnheldKey,
 	renamedField,
+	sameShownTexts,
 	shownTexts,
 	sourceCode,
 	sourceText,
@@ -431,6 +433,19 @@ export function readSortElements(
 	const firstCalculationPosition = new Map<Uuid, number>();
 	const firstHiddenPropertyPosition = new Map<number, number>();
 	const firstCarrierPosition = new Map<number, number>();
+	const positionalColumns = new Set(
+		cursors.flatMap((cursor) => {
+			const field = cursor.peek("field");
+			const match =
+				typeof field === "string" ? CALCULATED_FIELD.exec(field) : null;
+			return match !== null ? [Number(match[1])] : [];
+		}),
+	);
+	const fieldSorts = new Map<
+		number,
+		NonNullable<NonNullable<JoinedColumn["sort"]>["savedFieldSort"]>
+	>();
+
 	cursors.forEach((cursor, index) => {
 		const field = cursor.peek("field");
 		const text = typeof field === "string" ? field : "";
@@ -580,7 +595,10 @@ export function readSortElements(
 				cursor.refuse("field", O.fieldCalculatedMissing);
 				ok = false;
 			} else {
-				target = sameOrderKey(own, landing, joined) ? own : landing;
+				target =
+					template === "icon_text_grid" || sameOrderKey(own, landing, joined)
+						? own
+						: landing;
 				landingFormat = storedFormat(landing);
 				// A rule on a `translatable-enum` column (Nova's label projection of a select
 				// property, or its interval) sorts by the label the column shows, as Nova's own
@@ -741,7 +759,14 @@ export function readSortElements(
 		}
 		// Every other key of the element is claimed whether or not it lands on a column.
 		const column = target === undefined ? undefined : joined.columns[target];
-		if (column !== undefined) column.sort = sort;
+		const shadowedField =
+			calculated === null &&
+			field !== "" &&
+			column?.short !== undefined &&
+			positionalColumns.has(column.short) &&
+			shortColumns[column.short]?.peek("useXpathExpression") === true &&
+			joinText(shortColumns[column.short]) === text;
+		if (column !== undefined && !shadowedField) column.sort = sort;
 		// A hidden column's rule that HQ's build lists in Sort by keeps the name it shows there: the
 		// display of a sort-only element, whose appended column HQ makes with that header
 		// (`util.py::create_temp_sort_column`), and the header of an `invisible` column the element
@@ -802,7 +827,7 @@ export function readSortElements(
 				);
 				return true;
 			}
-			if (column === undefined) return;
+			if (column === undefined || shadowedField) return;
 			column.sort = columnSort(direction, priority, blanks, text, comparison);
 			column.sortName = texts;
 			if (column.carrier === true && column.visibleInDetail === false) {
@@ -872,6 +897,24 @@ export function readSortElements(
 			);
 			if (!ownSort) textual.add(index);
 		}
+		if (shadowedField && target !== undefined) {
+			fieldSorts.set(
+				target,
+				columnSort(
+					direction,
+					priority,
+					blanks,
+					undefined,
+					type === "distance"
+						? "distance"
+						: type === "int"
+							? "integer"
+							: type === "double"
+								? "decimal"
+								: "text",
+				),
+			);
+		}
 		// A `type` that is no text at all is no `StringProperty` HQ holds: it is left for the
 		// close to name.
 
@@ -903,14 +946,35 @@ export function readSortElements(
 				ok = false;
 			} else {
 				cursor.take("display", O.displaySortOnly, () => held.texts).value;
+				nameIn(held.texts);
+				const saved = independent?.savedLabelTexts?.texts;
+				const projected =
+					saved === undefined
+						? held.texts
+						: recordFromEntries(
+								Object.entries(saved).map(([code, text]) => [
+									code,
+									code !== sourceCode(ctx) && !pythonBlank(text)
+										? (held.texts[code] ?? text)
+										: text,
+								]),
+							);
 				noteRespelled(
 					ctx,
 					O.displaySortOnly.entry,
 					`${cursor.pointer}/display`,
 					storedDisplay,
-					held,
+					saved === undefined
+						? held
+						: {
+								texts: projected,
+								workersSeeAnother: !sameShownTexts(
+									codes,
+									storedDisplay,
+									projected,
+								),
+							},
 				);
-				nameIn(held.texts);
 			}
 		} else if (column.proposal.invisible || column.visibleInList === false) {
 			// The column's own header is the text Sort by shows, which the column's reading holds;
@@ -959,6 +1023,10 @@ export function readSortElements(
 			}
 		}
 	});
+	for (const [columnIndex, alias] of fieldSorts) {
+		const sort = joined.columns[columnIndex].sort;
+		if (sort !== undefined) sort.savedFieldSort = alias;
+	}
 	// HQ appends unmatched property fields in first-insertion order. Their
 	// final rules still decide the list's priorities and the names of choices.
 	const hidden = [...firstHiddenPropertyPosition.entries()]
@@ -981,14 +1049,13 @@ export function readSortElements(
 			joined.listOrder[position] = hidden[nextHidden++];
 	}
 
-	const hasSavedDuplicates =
-		template === "icon_text_grid" && cursors.length > kept.length;
-	const namedTileOccurrences = hasSavedDuplicates
-		? cursors.map((cursor, index) => {
-				const key = joinKey(cursor);
-				return key === undefined ? index : (lastOf.get(key) ?? index);
-			})
-		: undefined;
+	const namedTileOccurrences =
+		template === "icon_text_grid" && cursors.length > 1
+			? cursors.map((cursor, index) => {
+					const key = joinKey(cursor);
+					return key === undefined ? index : (lastOf.get(key) ?? index);
+				})
+			: undefined;
 
 	return {
 		ok,
@@ -1082,11 +1149,21 @@ export function retainSortComparisons(
 			.map((one) => one.sort.uuid),
 	);
 	const keptIdentities = new Map([
-		...config.columns.flatMap((column) =>
-			column.sort
-				? [[reading.kept[column.sort.priority], column.uuid] as const]
-				: [],
-		),
+		...config.columns.flatMap((column) => {
+			const sort = column.sort;
+			if (!sort) return [];
+			return [
+				[reading.kept[sort.priority], column.uuid] as const,
+				...(sort.savedFieldSort
+					? [
+							[
+								reading.kept[sort.savedFieldSort.priority],
+								savedFieldSortId(column.uuid),
+							] as const,
+						]
+					: []),
+			];
+		}),
 		...(config.calculatedSorts ?? []).map(
 			(rule) => [reading.kept[rule.priority], rule.uuid] as const,
 		),
@@ -1097,9 +1174,19 @@ export function retainSortComparisons(
 			return rule === undefined ? [] : [rule];
 		},
 	);
+	const effective = reading.kept.map((index) => keptIdentities.get(index));
+	const dense = [
+		...plan.introductionOrders.map(
+			(order) => effective[order - plan.introductionOrders.length - 1],
+		),
+		...effective,
+	];
 	const keepsPhysicalOrder =
 		savedNamedTileSortRows !== undefined &&
-		savedNamedTileSortRows.length === reading.namedTileOccurrences?.length;
+		savedNamedTileSortRows.length === reading.namedTileOccurrences?.length &&
+		(savedNamedTileSortRows.length !== dense.length ||
+			savedNamedTileSortRows.some((uuid, index) => uuid !== dense[index]) ||
+			plan.authored.some(({ landsOn }) => landsOn === undefined));
 	if (!overrides.size && !derivedCalculations.size && !keepsPhysicalOrder)
 		return doc;
 	return withCandidate(doc, (draft) => {
@@ -1413,18 +1500,24 @@ export function orderPrioritiesAsRead(doc: BlueprintDoc): BlueprintDoc {
 		const listed = new Map(
 			config.listColumnOrder.map((uuid, index) => [uuid, index]),
 		);
-		const columns = config.columns.flatMap((column, index) =>
-			column.sort === undefined
-				? []
-				: [
-						{
-							uuid: column.uuid,
-							priority: column.sort.priority,
-							position: listed.get(column.uuid) ?? Number.POSITIVE_INFINITY,
-							index,
-						},
-					],
-		);
+		const columns = config.columns.flatMap((column, index) => {
+			const sort = column.sort;
+			if (!sort) return [];
+			const position = listed.get(column.uuid) ?? Number.POSITIVE_INFINITY;
+			return [
+				{ uuid: column.uuid, priority: sort.priority, position, index },
+				...(sort.savedFieldSort
+					? [
+							{
+								uuid: savedFieldSortId(column.uuid),
+								priority: sort.savedFieldSort.priority,
+								position,
+								index,
+							},
+						]
+					: []),
+			];
+		});
 		const calculations = (config.calculatedSorts ?? []).map((sort, index) => ({
 			uuid: sort.uuid,
 			priority: sort.priority,
@@ -1479,6 +1572,9 @@ export function orderPrioritiesAsRead(doc: BlueprintDoc): BlueprintDoc {
 				const rank = ranks.get(column.uuid);
 				if (rank !== undefined && column.sort !== undefined) {
 					column.sort.priority = rank;
+					const saved = column.sort.savedFieldSort;
+					const aliasRank = saved && ranks.get(savedFieldSortId(column.uuid));
+					if (saved && aliasRank !== undefined) saved.priority = aliasRank;
 					const menuPosition = menuRanks.get(column.uuid);
 					if (menuPosition === undefined) delete column.sort.menuPosition;
 					else column.sort.menuPosition = menuPosition;
