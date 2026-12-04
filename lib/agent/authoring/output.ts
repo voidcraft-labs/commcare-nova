@@ -27,13 +27,11 @@ import {
 	caseSearchConfigSchema,
 	fieldSchema,
 	formContentUuid,
-	formIconRefSchema,
 	formLinkEntries,
 	formSchema,
 	isFieldProseSlot,
 	languageTag,
 	localizedValueSchema,
-	moduleIconRefSchema,
 	proseTemplateSchema,
 	resolveFormLinkTarget,
 	translationEntrySchema,
@@ -656,7 +654,7 @@ const readProjectors: {
 		}
 		return {
 			...data,
-			icon: project(moduleIconRefSchema.nullable(), data.icon, options),
+			icon: data.icon === null ? null : printAuthoringIcon(data.icon),
 			badge: project(menuBadgeSchema.nullable(), data.badge, options),
 			display_condition: project(
 				conditionSchema.nullable(),
@@ -674,11 +672,10 @@ const readProjectors: {
 					? null
 					: {
 							...data.caseListMenuItem,
-							icon: project(
-								moduleIconRefSchema.nullable(),
-								data.caseListMenuItem.icon,
-								options,
-							),
+							icon:
+								data.caseListMenuItem.icon === null
+									? null
+									: printAuthoringIcon(data.caseListMenuItem.icon),
 						},
 			caseListRegistrationForm:
 				data.caseListRegistrationForm?.kind === "always"
@@ -695,16 +692,15 @@ const readProjectors: {
 									),
 								},
 							}),
-							icon: project(
-								formIconRefSchema.nullable(),
-								data.caseListRegistrationForm.icon,
-								options,
-							),
+							icon:
+								data.caseListRegistrationForm.icon === null
+									? null
+									: printAuthoringIcon(data.caseListRegistrationForm.icon),
 						}
 					: data.caseListRegistrationForm,
 			forms: data.forms.map((form) => ({
 				...form,
-				icon: project(formIconRefSchema.nullable(), form.icon, options),
+				icon: form.icon === null ? null : printAuthoringIcon(form.icon),
 			})),
 		};
 	},

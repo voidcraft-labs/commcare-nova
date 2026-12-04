@@ -10,6 +10,7 @@ import { type MediaAssetId, mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import { recordWithValue } from "@/lib/domain/records";
 import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import type { CaseImageLocale } from "../../suite/case-list/types";
+import { uploadedLogoPaths } from "../../targetLogoRefs";
 import type { HeldTranslationKey } from "../appShell";
 import { withCandidate } from "../candidate";
 import { defineClaims, take } from "../claims";
@@ -34,6 +35,7 @@ interface HeldImageFile {
 	readonly code: string;
 	readonly file: CaseImageOverride;
 	readonly path: string;
+	readonly requiresTargetLogo?: true;
 }
 
 const filesByRead = new WeakMap<ReadContext, HeldImageFile[]>();
@@ -197,6 +199,10 @@ export function accountCaseImageOverride(
 		code: held.language,
 		file: asset ?? { address: path },
 		path,
+		...(asset !== undefined &&
+			uploadedLogoPaths(ctx.input.source.logoRefs).has(path) && {
+				requiresTargetLogo: true,
+			}),
 	});
 	filesByRead.set(ctx, files);
 	held.json.take(held.key, C.image, () => path).value;
@@ -210,14 +216,18 @@ export function withReadCaseImageFiles(
 	const files = filesByRead.get(ctx);
 	if (!files?.length) return doc;
 	const separate = new Set<MediaAssetId>();
-	for (const { locale, code, file, path } of files) {
+	for (const { locale, code, file, path, requiresTargetLogo } of files) {
 		const uploaded = mediaAssetIdSchema.safeParse(file);
 		if (!uploaded.success) continue;
-		if (separateInstallationPaths(ctx, uploaded.data, path))
+		if (
+			requiresTargetLogo ||
+			separateInstallationPaths(ctx, uploaded.data, path)
+		)
 			separate.add(uploaded.data);
 		recordMediaPlacementCandidate(ctx, {
 			asset: uploaded.data,
 			sourcePath: path,
+			...(requiresTargetLogo && { requiresTargetLogo }),
 			site: {
 				kind: "case-image",
 				owner: locale.columnUuid,

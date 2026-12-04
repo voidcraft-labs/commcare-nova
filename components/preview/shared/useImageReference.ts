@@ -33,10 +33,10 @@ export function useImageReference(
 			),
 		),
 	];
-	const exactPaths =
-		assetIds.some(isBuiltinIconRef) ||
-		(assetIds.length > 0 && !!doc.appSettings.retainedMediaPlacements?.length);
-	const requested = exactPaths ? [...collectAssetRefs(doc)] : assetIds;
+	const hasRetainedPaths =
+		assetIds.length > 0 && !!doc.appSettings.retainedMediaPlacements?.length;
+	const exactPaths = hasRetainedPaths || assetIds.some(isBuiltinIconRef);
+	const requested = hasRetainedPaths ? [...collectAssetRefs(doc)] : assetIds;
 	const rows = useReferencedAssetRows(requested);
 	const paths = assetIds.map((id) => {
 		const row = rows[id];
