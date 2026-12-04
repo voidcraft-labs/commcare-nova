@@ -102,6 +102,7 @@ import {
 } from "@/lib/case-store/errors";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import {
+	appendedRootCaseOperations,
 	formSharingPlan,
 	planFormCaseWire,
 } from "@/lib/commcare/casePlacementPlan";
@@ -109,11 +110,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import {
-	basicOwnTextOverlap,
-	planBasicSubcases,
-	planPlacements,
-} from "@/lib/commcare/placement";
+import { basicOwnTextOverlap, planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
@@ -3200,70 +3197,13 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const overlap =
 		entryUuid === formUuid ? basicOwnTextOverlap(doc, formUuid) : undefined;
 
-	// HQ appends native Basic subcase blocks after the authored source. When
-	// an authored create shares one of their allocated IDs, both blocks can
-	// write the same row. Keep their physical order, including any close
-	// that occupies the same native subcase block.
-	const placements = caseWire.kind === "basic" ? plannedPlacements : undefined;
-	const rootSubcases = placements
-		? planBasicSubcases(doc, formUuid).flatMap(
-				({ operationUuid, inSource }) => {
-					const operation = committed.operations.find(
-						(other) => other.uuid === operationUuid,
-					);
-					return operation?.action === "create" &&
-						!operation.forEach &&
-						!inSource
-						? [operation]
-						: [];
-				},
-			)
-		: [];
-	const sharesOpeningId = committed.operations.some((operation) => {
-		if (
-			operation.action !== "create" ||
-			operation.target.kind !== "new" ||
-			placements?.get(operation.uuid)?.placement.kind !== "save-to-case"
-		)
-			return false;
-		const expression = operation.target.expr;
-		if (expression?.kind !== "term" || expression.term.kind !== "session-datum")
-			return false;
-		const { datum } = expression.term;
-		if (datum.kind !== "new-child-case") return false;
-		const native =
-			datum.operation === undefined
-				? rootSubcases.find((other) => other.caseType === datum.caseType)
-				: rootSubcases.find((other) => other.uuid === datum.operation);
-		return native !== undefined && native.condition?.kind !== "match-none";
-	});
-	const advancedRoot =
-		caseWire.kind === "advanced"
-			? caseWire.appendedNames.flatMap(({ scope, placement }) => {
-					if (scope.segments().length !== 1 || placement.kind !== "advanced")
-						return [];
-					return operations.flatMap(({ uuid }) => {
-						const physical = advancedPlacements?.get(uuid)?.placement;
-						return physical?.kind === "advanced" &&
-							physical.tag === placement.tag
-							? [uuid]
-							: [];
-					});
-				})
-			: undefined;
-	// HQ adds Advanced root loads and opens after the source's case changes.
-	// Their IDs come from the opened entry even if that source changes a
-	// selected row's type before a native block writes it.
-	const appendedRoot =
-		advancedRoot ??
-		(sharesOpeningId
-			? rootSubcases.flatMap(({ uuid }) => [
-					uuid,
-					...committed.operations
-						.filter((other) => placements?.get(other.uuid)?.sharesWith === uuid)
-						.map((other) => other.uuid),
-				])
-			: overlap?.appended);
+	const appendedRoot = appendedRootCaseOperations(
+		doc,
+		formUuid,
+		operations,
+		caseWire,
+		plannedPlacements,
+	);
 
 	/* A question's answer saved as it is to the own case of a form that
 	 * updates it, or to the worker's record, saves nothing while the question

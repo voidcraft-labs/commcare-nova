@@ -1,4 +1,8 @@
 import {
+	appendedRootCaseOperations,
+	planFormCaseWire,
+} from "@/lib/commcare/casePlacementPlan";
+import {
 	CASE_TYPE_REGEX,
 	MAX_CASE_INDEX_IDENTIFIER_LENGTH,
 	MAX_CASE_PROPERTY_LENGTH,
@@ -11,7 +15,6 @@ import {
 } from "@/lib/commcare/ownCaseOperationFindings";
 import {
 	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
 	placementIneligibility,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -19,6 +22,7 @@ import {
 	findOnDeviceDateAddIssue,
 	type OnDeviceDateAddIssue,
 } from "@/lib/commcare/validator/onDeviceCompatibility";
+import { rethrowWorkStop } from "@/lib/commcare/workMeter";
 import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { w } from "@/lib/commcare/xpath/wire/builders";
@@ -553,11 +557,12 @@ export function validateCaseOperations(
 	const priorCreates = new Map<Uuid, CaseOperation>();
 	errors.push(...ownCaseIndependenceFindings(ctx, operations, overlap));
 	errors.push(...workerRecordFindings(ctx, operations));
+	const placements = planPlacements(doc, formUuid).placements;
 	const targetOrder = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
-		planPlacements(doc, formUuid).placements,
+		placements,
 	);
 	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
@@ -588,10 +593,36 @@ export function validateCaseOperations(
 			),
 		);
 	}
+	let appendedRoot: readonly Uuid[] | undefined;
+	const needsSubmittedOrder =
+		positioned.size > 0 ||
+		operations.some(
+			(op) =>
+				op.action === "create" &&
+				op.target.kind === "new" &&
+				(op.target.idFrom !== undefined || op.target.expr !== undefined),
+		);
+	if (needsSubmittedOrder) {
+		try {
+			appendedRoot = appendedRootCaseOperations(
+				doc,
+				formUuid,
+				operations,
+				planFormCaseWire(doc, formUuid),
+				placements,
+			);
+		} catch (error) {
+			rethrowWorkStop(error);
+			// Invalid operations still go through the validator's own findings.
+		}
+	}
 	const wireOrderViolations = new Map(
-		caseOperationWireOrderViolationDetails(doc, formUuid, operations).map(
-			(violation) => [violation.operationUuid, violation],
-		),
+		caseOperationWireOrderViolationDetails(
+			doc,
+			formUuid,
+			operations,
+			appendedRoot,
+		).map((violation) => [violation.operationUuid, violation]),
 	);
 	for (const operation of caseOperationsInSubmissionOrder(
 		doc,
@@ -760,7 +791,12 @@ function validateOperation(
 			directWorker
 		) ||
 			(RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) &&
-				!(editorCaseType === USERCASE_CASE_TYPE && directOpeningChoice)) ||
+				!(
+					editorCaseType === USERCASE_CASE_TYPE &&
+					operation.action === "update" &&
+					!operation.closeAfter &&
+					!operation.links?.length
+				)) ||
 			(RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
 				!(workerRecord && (directOpeningChoice || directWorker))))
 	)
@@ -2378,8 +2414,9 @@ function disjointDirectWorkerUpdates(
 	return true;
 }
 
-/** The worker's record can only receive property updates. A form's separate
- * direct updates can coexist when every property belongs to one block. */
+/** The worker's record can only receive property updates. Direct blocks use
+ * the same case identity and run in submitted order, including repeated
+ * rows and the Basic worker update that HQ appends to the form. */
 function workerRecordFindings(
 	ctx: OperationRuleContext,
 	operations: readonly CaseOperation[],
@@ -2389,19 +2426,20 @@ function workerRecordFindings(
 		addressesWorkerRecord(ctx.form, operation, ctx.module.caseType),
 	);
 	const repeatedWorker = workerOperations.find(isRepeatedWorkerUpdate);
-	const orderedOverlap =
-		workerOperations.length === 2
-			? basicWorkerTextOverlap(ctx.doc, ctx.formUuid)
-			: undefined;
 	const canCoexist =
-		(orderedOverlap !== undefined &&
-			orderedOverlap.authored === workerOperations[0]?.uuid) ||
-		disjointDirectWorkerUpdates(workerOperations);
+		disjointDirectWorkerUpdates(workerOperations) ||
+		workerOperations.every(
+			(op) =>
+				!hasWorkerRecordEffect(ctx, op) ||
+				(isWorkerRecordUpdate(op) &&
+					(op.writes ?? []).every(({ via }) => via === undefined)),
+		);
 	let first: CaseOperation | undefined;
 	for (const operation of workerOperations) {
-		// A repeated direct block cannot also reach the worker through an
-		// own case, a worker selection, or another direct worker change.
+		// Direct writes share the physical plan. An alias can arrive through
+		// a distinct Advanced entry or the own case.
 		if (
+			!canCoexist &&
 			repeatedWorker !== undefined &&
 			operation !== repeatedWorker &&
 			hasWorkerRecordEffect(ctx, operation)
@@ -2440,10 +2478,7 @@ function workerRecordFindings(
 			) {
 				const repeat = operation.forEach.repeat;
 				const field = ctx.doc.fields[repeat];
-				if (
-					field?.kind === "repeat" &&
-					ctx.fields.get(repeat)?.repeatPath.length === 1
-				) {
+				if (field?.kind === "repeat" && ctx.fields.has(repeat)) {
 					const guards = caseOperationConditionalGuardUuids(
 						ctx.doc,
 						ctx.formUuid,

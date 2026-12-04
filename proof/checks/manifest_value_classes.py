@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+import hashlib
 import json
 import html
 import re
@@ -2612,6 +2613,49 @@ def translation_key_not_its_own(use, manifest):
                 return True
     return False
 
+
+
+def generated_case_image(use, manifest):
+    """A generated locale names a file on the exact saved image rule."""
+    at = _json(use)
+    if at is None or at.key != "translations" or not isinstance(at.value, dict):
+        return None
+    document = at.app.doc
+    languages = document.get("langs") or []
+    images = {}
+    for menu, module in enumerate(document.get("modules") or []):
+        if not isinstance(module, dict) or not module.get("case_type"):
+            continue
+        details = module.get("case_details") or {}
+        if not isinstance(details, dict):
+            continue
+        for side in ("short", "long"):
+            detail = details.get(side)
+            if not isinstance(detail, dict):
+                continue
+            for position, column in enumerate(detail.get("columns") or [], start=1):
+                if not isinstance(column, dict) or column.get("model") != "case":
+                    continue
+                if column.get("format") not in ("enum-image", "clickable-icon"):
+                    continue
+                field = str(column.get("field", "")).replace("#", "").replace("=", "")
+                prefix = f"m{menu}.case_{side}.case_{field}_{position}.enum"
+                for item in column.get("enum") or []:
+                    if not isinstance(item, dict) or not isinstance(raw := item.get("key"), str):
+                        continue
+                    variable = (
+                        f"k{raw}" if re.fullmatch(r"\w*", raw)
+                        else f"h{hashlib.md5(raw.encode()).hexdigest()[:8]}"
+                    )
+                    files = item.get("value")
+                    images[f"{prefix}.{variable}"] = files if isinstance(files, dict) else {}
+    return any(
+        isinstance(path, str) and path and path != images[key].get(language)
+        for language, translations in at.value.items()
+        if language in languages and isinstance(translations, dict)
+        for key, path in translations.items()
+        if key in images
+    )
 
 
 def _generated_navigation_address(use, locale_role, media_role, accepts):
@@ -13261,7 +13305,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -13275,9 +13319,9 @@ def _quoted(text):
 
 def reserved_save_to_case_type(use, manifest):
     """``questions/savetocase-create-close-or-link-of-commcare-user-or-type-user``: a SaveToCase node whose case type
-    is ``user-owner-mapping-case``, or ``commcare-user`` where it creates, closes or links that case (its case holds
-    a ``create``, ``close`` or ``index``), which Vellum marks as an error (``saveToCase.js``'s ``case_type``
-    validation). The case type is the one Vellum reads: a create's quoted ``case_type`` calculate where one is
+    is ``user-owner-mapping-case``, or ``commcare-user`` with a create, close or link, which Vellum
+    marks as an error in ``saveToCase.js``'s ``case_type`` validation. A close on the actual worker record has its
+    own boundary. The case type is the one Vellum reads: a create's quoted ``case_type`` calculate where one is
     written, else ``vellum:case_type``; a create whose ``case_type`` is an expression is no case type it checks."""
     form, element = _form_element(use)
     if form is None:
@@ -13297,8 +13341,38 @@ def reserved_save_to_case_type(use, manifest):
         return True
     if case_type != USER_CASE_TYPE or case is None:
         return False
-    return any(case.find(f".//{{{CASE}}}{action}") is not None for action in ("create", "close", "index"))
+    return (
+        any(case.find(f".//{{{CASE}}}{action}") is not None for action in ("create", "index"))
+        or (case.find(f".//{{{CASE}}}close") is not None and not save_to_case_closes_worker_record(use, manifest))
+    )
 
+
+
+def save_to_case_closes_worker_record(use, manifest):
+    """The authored block addresses the actual worker's record and can close it."""
+    form, block = _form_element(use)
+    if form is None:
+        return None
+    if block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
+        return False
+    if block.find(f"{{{CASE}}}case/{{{CASE}}}close") is None:
+        return False
+    bind = form.bind(f"{form.paths[block]}/case/@case_id")
+    target = expression_tree(bind.get("calculate") or "") if bind is not None else None
+    if target is None:
+        return None
+    worker = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+              "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+    if target == expression_tree(worker):
+        return True
+    source = form.app_form[1] if form.app_form is not None else {}
+    for load in (source.get("actions") or {}).get("load_update_cases") or []:
+        if not isinstance(load, dict) or (load.get("auto_select") or {}).get("mode") != "usercase":
+            continue
+        tag = load.get("case_tag")
+        if isinstance(tag, str) and target == expression_tree(f"instance('commcaresession')/session/data/case_id_{tag}"):
+            return True
+    return False
 
 def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     update = case.find(f"{{{CASE}}}update")
@@ -16704,6 +16778,7 @@ VALUE_CLASSES = {
     "questions/relevance-bound-on-the-savetocase-node-itself": relevance_on_save_to_case,
     "questions/constraint-on-savetocase-case-leaves": constraint_in_save_to_case,
     "questions/create-case-id-live-calculate-outside-a-repeat": live_create_id,
+    "questions/close-the-worker-record-in-save-to-case": save_to_case_closes_worker_record,
     "questions/savetocase-create-close-or-link-of-commcare-user-or-type-user": reserved_save_to_case_type,
     "questions/bind-calculate-on-a-visible-question": calculate_on_shown_question,
     "questions/bind-on-an-attribute-path-not-owned-by-a-plugin-savetocase-model": attribute_bind_no_plugin_owns,
@@ -17110,6 +17185,7 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
+    "application-and-settings/translations-generated-case-image": generated_case_image,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference

@@ -38,8 +38,6 @@ import { knownCaseTypesOf } from "../../index";
 import { inWireScopeOrder } from "../operationOrder";
 import { readHqApp } from "./heldReading";
 
-const TYPE_CHANGE =
-	"questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type";
 const FORM = testUuid("order-form");
 const NOTE = testUuid("order-note");
 const KIDS = testUuid("order-kids");
@@ -310,18 +308,30 @@ describe("a change of a case's type another change of the form may read as its e
 			],
 		],
 	] as const)
-		it(`is one finding at the form for ${name}, beside Case Management's change of the form's own case, and no document`, async () => {
+		it(`keeps ${name} before the native save to the selected case ID`, async () => {
 			const doc = visitApp([...operations]);
-			// The gate refuses the source document for this alone.
-			expect(gateCaseCodes(doc)).toEqual([
-				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-			]);
+			expect(gateCaseCodes(doc)).toEqual([]);
 			const outcome = await readWhole(doc);
 			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account")
-				throw new Error("A change the gate refuses was read.");
-			expect(outcome.findings.map((one) => one.code)).toEqual([TYPE_CHANGE]);
-			expect(outcome.findings[0]?.place).toMatchObject({ kind: "form" });
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const read = outcome.draft.doc;
+			expect(gateCaseCodes(read)).toEqual([]);
+			const held = read.forms[FORM]?.caseOperations;
+			expect(held).toHaveLength(2);
+			expect(held).toContainEqual(
+				expect.objectContaining({
+					action: "own",
+					writes: [expect.objectContaining({ property: "note" })],
+				}),
+			);
+			expect(held).toContainEqual(
+				expect.objectContaining(
+					operations[1].action === "create"
+						? { action: "create", caseType: "photo" }
+						: { action: "update", retype: "photo" },
+				),
+			);
 		});
 
 	it("reads a keyed create of the loaded case's own type into a document the gate admits", async () => {
