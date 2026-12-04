@@ -1814,6 +1814,7 @@ describe("engine → builder → executor acceptance", () => {
 				change?: () => Promise<void>,
 				options: {
 					omit?: boolean;
+					answer?: { path: string; text: string };
 					source?: BlueprintDoc;
 					types?: string[];
 					declaredType?: string;
@@ -1985,7 +1986,11 @@ describe("engine → builder → executor acceptance", () => {
 					snapshot,
 					{ device, sessionData: ready.data },
 				);
-				if (!options.omit) engine.setValue(path, String(answer));
+				if (!options.omit)
+					engine.setValue(
+						options.answer?.path ?? path,
+						options.answer?.text ?? String(answer),
+					);
 				const mutation = engine.computeSubmissionMutation({
 					caseIds: [selectedId],
 					entryKey: entry,
@@ -2407,6 +2412,42 @@ describe("engine → builder → executor acceptance", () => {
 						contact: "keep",
 						...(facet === "hq_user_id" && { hq_user_id: String(answer) }),
 					});
+				}
+				const nameQuestion = advanced ? "/data/notes" : path;
+				const linkedName = "reached-name";
+				await connect(linkedName, "area");
+				const destinations = [[`${identifier}/name`, linkedName]];
+				if (!advanced) destinations.push(["name", selected]);
+				for (const [destination, reachedId] of destinations) {
+					const source = await readLinkedExample(
+						id,
+						APP_ID,
+						destination,
+						nameQuestion,
+					);
+					expect(
+						Object.values(source.fields).find(
+							(field) =>
+								source.fieldParent[field.uuid] === form &&
+								`/data/${field.id}` === nameQuestion,
+						),
+					).toMatchObject({ caseNameUsesSavedValidation: true });
+					const changed = await submit(`blank-name-${destination}`, undefined, {
+						source,
+						answer: { path: nameQuestion, text: "  " },
+					});
+					expect(
+						changed.caseDatabasePatch?.rows.find(
+							(row) => row.case_id === reachedId,
+						)?.case_name,
+					).toBe("");
+					const stored = await db
+						.selectFrom("cases")
+						.select("case_name")
+						.where("app_id", "=", APP_ID)
+						.where("case_id", "=", reachedId)
+						.executeTakeFirstOrThrow();
+					expect(stored.case_name).toBe("");
 				}
 			}
 		},

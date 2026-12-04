@@ -180,6 +180,10 @@ def republish_linked_form(authoring, base, app_id, menu, form, question, journey
                      "status_note", "/data/status_note", "One visit", id="basic-user"),
         pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "visit-team/caregiver",
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-named-connections"),
+        pytest.param(BASIC, "write-through-user-then-parent", 1, 0, "member", "user/parent",
+                     "name", "/data/status_note", "  ", id="basic-linked-retained-blank-name"),
+        pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
+                     "name", "/data/notes", "  ", id="advanced-linked-retained-blank-name"),
         *(pytest.param(BASIC, "write-through-user-then-parent", 1, 0, "member", "user/parent", prop,
                        "/data/status_note", "team-7", id=f"basic-linked-{prop}")
           for prop in ("name", "owner_id", "external_id", "location_id", "hq_user_id")),
@@ -237,7 +241,36 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         case_column = {"name": "name", "owner_id": "owner_id", "external_id": "external_id",
                        "location_id": "location_id", "hq_user_id": "external_id"}.get(property_name)
         pointer = pointer.rsplit("/", 1)[0] + "/" + "~1".join([*index.split("/"), property_name])
-        ops.set_json(authoring, app_id, pointer, variant.change["value"])
+        value = variant.change["value"]
+        retained_trim = property_name == "name" and answer == "  "
+        expected_value = answer.strip() if retained_trim else answer
+        if retained_trim:
+            leaf = question.rsplit("/", 1)[-1]
+            hidden = f"/data/nova_trimmed_{leaf}"
+            vellum_namespace = "http://commcarehq.org/xforms/vellum"
+            strip_spaces = r"'^[\x00-\x20]+|[\x00-\x20]+$'"
+
+            def add_trimmed_name(root, _form):
+                [model] = root.xpath("//*[local-name()='model']")
+                [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
+                [visible] = model.xpath("./*[local-name()='bind' and @nodeset=$path]", path=question)
+                [node] = data.xpath("./*[local-name()=$leaf]", leaf=leaf)
+                node.addnext(etree.Element(f"{{{etree.QName(data).namespace}}}nova_trimmed_{leaf}"))
+                visible.set("constraint", f"string-length(replace(., {strip_spaces}, '')) <= 255 and . != 'blocked'")
+                visible.addnext(etree.Element(
+                    visible.tag, nodeset=hidden, relevant=f"count({question}) > 0",
+                    calculate=f"replace({question}, {strip_spaces}, '')",
+                    attrib={
+                        f"{{{vellum_namespace}}}nodeset": f"#form/nova_trimmed_{leaf}",
+                        f"{{{vellum_namespace}}}relevant": f"count(#form/{leaf}) > 0",
+                        f"{{{vellum_namespace}}}calculate": f"replace(#form/{leaf}, {strip_spaces}, '')",
+                    },
+                ))
+
+            ops.set_form_source(authoring, app_id, menu, form_index, add_trimmed_name,
+                                what="save a trimmed case-name value with its own visible validation")
+            value = {**value, "question_path": hidden}
+        ops.set_json(authoring, app_id, pointer, value)
         from proof.editors import pages
         form_id = operations.held_app(unit, app_id).get_module(menu).get_form(form_index).unique_id
         page = pages.ADVANCED_CASE_MANAGEMENT if base == BASE else pages.CASE_MANAGEMENT
@@ -281,9 +314,10 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                     root = etree.fromstring(submission)
                     (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
                     wire_property = "case_name" if property_name == "name" else property_name
-                    assert update.findtext(f"{CASE}{wire_property}") == answer
+                    assert update.findtext(f"{CASE}{wire_property}") == expected_value
                     assert not root.findall(f".//{CASE}case[@case_id='{unrelated_id}']")
-                    initial = operations.process_case_blocks(unit, _submission(*blocks))
+                    server_blocks = seed(target_type, OTHER) if linked_id == DISTRICT else blocks
+                    initial = operations.process_case_blocks(unit, _submission(*server_blocks))
                     assert initial.refusal is None
                     applied = operations.process_case_blocks(
                         unit, submission, cases=[entry.case for entry in initial.touched.values()],
@@ -291,7 +325,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                     assert applied.refusal is None
                     case = applied.touched[linked_id].case
                     if case_column:
-                        assert getattr(case, case_column) == answer
+                        assert getattr(case, case_column) == expected_value
                     if case_column is None or property_name == "hq_user_id":
                         assert case.case_json[property_name] == answer
                     assert unrelated_id not in applied.touched
@@ -300,5 +334,6 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                 "appId": app_id, "formId": visit.unique_id, "xmlns": visit.xmlns, "index": index,
                 "answer": answer, "property": property_name, "targetTypes": ["district", "outreach"],
                 "missingLink": "submission-refused",
+                "repointedAfterOpening": "updates-the-restored-target",
             })
         later_review()

@@ -47,6 +47,7 @@ function row(
 		savedSpelling: undefined as string | undefined,
 		shadowedText: undefined as string | undefined,
 		legacyText: undefined as string | undefined,
+		legacyLiteral: undefined as true | undefined,
 	};
 }
 
@@ -76,7 +77,11 @@ function edit(value?: CaseListDeviceLookup) {
 			if ("shadowedText" in extra)
 				return { ...row(extra.name), shadowedText: extra.shadowedText };
 			if ("legacyText" in extra)
-				return { ...row(extra.name), legacyText: extra.legacyText };
+				return {
+					...row(extra.name),
+					legacyText: extra.legacyText,
+					legacyLiteral: extra.legacyLiteral,
+				};
 			const initial =
 				"formula" in extra
 					? { ...row(extra.name), id: extra.uuid, formula: extra.formula }
@@ -251,9 +256,15 @@ export function CaseListDeviceLookupSetting({
 									savedSpelling,
 									shadowedText,
 									legacyText,
+									legacyLiteral,
 								}) => {
 									if (shadowedText !== undefined) return { name, shadowedText };
-									if (legacyText !== undefined) return { name, legacyText };
+									if (legacyText !== undefined)
+										return {
+											name,
+											legacyText,
+											...(legacyLiteral && { legacyLiteral }),
+										};
 									const spelling =
 										savedSpelling === undefined ? {} : { savedSpelling };
 									if (formula !== undefined)
@@ -586,6 +597,7 @@ function LookupRows({
 										savedSpelling: undefined,
 										shadowedText: undefined,
 										legacyText: undefined,
+										legacyLiteral: undefined,
 									})
 								}
 							>

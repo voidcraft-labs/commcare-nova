@@ -636,6 +636,90 @@ def test_retained_two_step_lookup_extra_depends_on_worker_mode(hq, editor_driver
                 assert (reply["searchText"], reply["after"]) == ("Juniper", ["Juniper"])
 
 
+def test_hq_legacy_project_can_republish_a_literal_lookup_argument(hq, editor_driver):
+    from corehq import privileges
+
+    from proof.editors import pages
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
+
+    database = casedata.CaseDatabase(
+        user_id=casedata.USER_ID, username=casedata.USERNAME, user_data=(),
+        cases=(_case("lookup-cedar", "Cedar"), _case("lookup-juniper", "Juniper")),
+    )
+    extras = [{"key": "mode", "value": "properties/scan"}]
+    with hq_check(replace(CONFIGURATION, domain="icds-cas")) as (state, _):
+        app_id, menu = _lookup_case_list(state, editor_driver, extras=extras)
+        base = registry.base("hq-case-lists")
+        author = Authoring(state, {}, base.id, operation=state.operation, driver=editor_driver)
+
+        def identities():
+            return [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+                    for module in operations.held_app(state, app_id).modules]
+
+        def observe_saved(stage, expected_label):
+            saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
+            assert saved.save and saved.save.status == 200 and not saved.refused
+            detail = operations.held_app(state, app_id).get_module_by_unique_id(menu).case_details.short
+            assert detail.lookup_name == expected_label and detail.lookup_extras == extras
+            with formplayer.serve(state, None, app_id, database=database, label=stage) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as built:
+                    profile = etree.fromstring(built.read("profile.xml"))
+                    assert profile.xpath(".//property[@key='cc_user_domain']/@value") == ["icds-cas.commcarehq.org"]
+                blobs = Blobs()
+                evidence = observe.app(
+                    served, blobs, label=stage, archive=archive,
+                    case_lookup_returns=[{"primary": "Juniper"}],
+                )
+                installed = blobs.get_json(evidence["answer"])
+            write_evidence(stage, installed)
+            assert installed["install"] == "Installed"
+            assert installed["signIn"].startswith("Success("), installed
+            assert not any("raised" in walk for walk in installed["walks"].values()), installed
+            [reply] = [reply for walk in installed["walks"].values() for step in walk.get("steps", [])
+                       for reply in (step.get("list") or {}).get("lookupReturns", [])]
+            assert reply["sent"] == {"mode": "properties/scan"} and reply["after"] == ["Juniper"]
+
+        original = identities()
+        observe_saved("legacy-lookup-hq-source", "Find a visit")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("legacy-literal-lookup-reader"):
+                credential = operations.seed_api_user(state, READER, mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(answers, tables, media, base, claims="full")
+            source["sourceDomain"] = state.domain
+            options = {
+                "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }
+            [before] = retain.run_bundle([{"id": "legacy-lookup-read", **options}])
+            assert before["kind"] == "read", before
+            doc = before["held"][0]["found"]
+            uuid = doc["moduleOrder"][0]
+            lookup = doc["modules"][uuid]["caseListConfig"]["deviceLookup"]
+            assert lookup["extras"] == [{"name": "mode", "legacyText": "properties/scan", "legacyLiteral": True}]
+            new_label = "Scan a patient card"
+            [after] = retain.run_bundle([{
+                "id": "legacy-lookup-edit", **options,
+                "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                    "kind": "setCaseListMeta", "uuid": uuid,
+                    "patch": {"deviceLookup": {**lookup, "label": new_label}},
+                }]},
+            }])
+            assert after["kind"] == "read", after
+            application = after["application"]
+            with author.step("legacy-lookup-first-publish"):
+                result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert result.status == 200 and result.response["success"], result
+        assert identities() == original
+        observe_saved("legacy-lookup-nova-republished", new_label)
+
+
 @pytest.mark.parametrize(("mode", "value", "expected"), [
     ("ordinary", "1 + 2", "3"),
     ('ordinary', '2147483647 + 1', '2.147483648E9'),
