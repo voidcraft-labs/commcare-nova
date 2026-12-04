@@ -135,6 +135,7 @@ export function androidCompanionListFrameTexts(
 	chosenCaseIds: Readonly<Record<string, string>> | undefined,
 	lookup: CaseListDeviceLookup,
 	command?: CalloutCommand,
+	selectedCases?: Readonly<Record<string, readonly string[]>>,
 ): readonly [string, string] {
 	return [
 		canonicalJsonText(lookup),
@@ -143,6 +144,9 @@ export function androidCompanionListFrameTexts(
 			personaUuid ?? null,
 			chosenCaseIds ?? {},
 			...(command === undefined ? [] : [command]),
+			...(selectedCases && Object.keys(selectedCases).length > 0
+				? [selectedCases]
+				: []),
 		]),
 	];
 }

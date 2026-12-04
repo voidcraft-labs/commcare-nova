@@ -195,7 +195,11 @@ import { SearchInputValuesError } from "./dateRangeInputValidation";
 import type { DeviceJournal } from "./deviceJournal";
 import { caseListStepSession } from "./entrySessionData";
 import { expressionReadsPlaces } from "./expressionCaseReads";
-import { formNeedsOpeningEvidence } from "./formOpeningSnapshot";
+import {
+	type AndroidLookupOpening,
+	androidLookupOpeningSchema,
+	formNeedsOpeningEvidence,
+} from "./formOpeningSnapshot";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
 	previewAsMe,
@@ -266,6 +270,7 @@ import {
 	openingCarryScope,
 	requestedReceiptRun,
 	verifyFormOpening,
+	verifyFormOpeningEntry,
 	verifyReceiptRunTransition,
 } from "./signedFormOpening";
 import { submittedDeviceCaseRead } from "./submittedDeviceCaseRead";
@@ -498,6 +503,8 @@ type RunningCaseReadArgs = {
 	androidLookupReceipt?: string;
 	androidLookupDisplay?: "matches" | "all";
 	androidLookupCommand?: CalloutCommand;
+	androidLookupOpening?: AndroidLookupOpening;
+	androidLookupSelectedCases?: Readonly<Record<string, readonly string[]>>;
 	androidLookupProfile?: Uuid;
 	caseType: string;
 	/** Exact selected identities for a bounded, authoritative validation read. */
@@ -1126,6 +1133,53 @@ export async function updatePreviewSelectionAction(
 	}
 }
 
+async function signedAndroidListSession(
+	read: RunningCaseReadArgs,
+	context: Extract<AuthorizedPreviewContext, { kind: "ready" }>,
+	lookupOwner: Uuid,
+	run: string,
+) {
+	const command = read.androidLookupCommand;
+	const form =
+		command?.kind === "form"
+			? command
+			: command?.kind === "search"
+				? command.forForm
+				: undefined;
+	if (!form) return undefined;
+	const opening = androidLookupOpeningSchema.safeParse(
+		read.androidLookupOpening,
+	);
+	if (!opening.success || !context.sessionId || context.baseSeq === undefined)
+		throw new CaptureSubmissionRejectedError(
+			"Reopen this form to verify its earlier case choices.",
+		);
+	const session = await verifyFormOpeningEntry(
+		process.env.BETTER_AUTH_SECRET ?? "",
+		{
+			app: read.appId,
+			project: context.scope.projectId,
+			actor: context.identity.actorUserId,
+			worker: context.identity.ownerId,
+			session: context.sessionId,
+			persona: context.identity.personaUuid ?? null,
+			device: context.device,
+			module: form.module,
+			form: form.form,
+			run,
+			entry: opening.data.entry,
+			revision: context.baseSeq,
+			blueprintDigest: opening.data.blueprintDigest,
+		},
+		opening.data.evidence,
+	);
+	if (session.complete || session.pendingSelectionModule !== lookupOwner)
+		throw new CaptureSubmissionRejectedError(
+			"Reopen this form to verify its earlier case choices.",
+		);
+	return session;
+}
+
 async function keepAndroidCalloutFormulaPage(args: {
 	readonly prepared: Extract<PreparedRunningCaseRead, { kind: "read" }>;
 	readonly read: RunningCaseReadArgs;
@@ -1135,6 +1189,9 @@ async function keepAndroidCalloutFormulaPage(args: {
 	readonly values: ReadonlyMap<string, string>;
 	readonly result: LoadCasesResult;
 	readonly searchResults?: SearchResultsSnapshot;
+	readonly openingSession?: Awaited<
+		ReturnType<typeof signedAndroidListSession>
+	>;
 }): Promise<LoadCasesResult> {
 	const { prepared, read, doc, moduleUuid, lookup, values, result } = args;
 	if (result.kind !== "rows") return result;
@@ -1169,11 +1226,13 @@ async function keepAndroidCalloutFormulaPage(args: {
 			cases: [{ caseId: id, caseName: row.case_name }],
 		};
 	}
-	const sessionData = caseListStepSession(doc, moduleUuid, {
-		session,
-		caseDatabase: snapshot,
-		menuSelections,
-	}).data;
+	const sessionData =
+		args.openingSession?.sessionData ??
+		caseListStepSession(doc, moduleUuid, {
+			session,
+			caseDatabase: snapshot,
+			menuSelections,
+		}).data;
 	const lookupData =
 		lookup.resultFormula === undefined
 			? undefined
@@ -1204,6 +1263,9 @@ async function keepAndroidCalloutFormulaPage(args: {
 					searchAnswers: prepared.read.inputValues,
 					lookupData,
 					suiteScope,
+					selectedCases:
+						args.openingSession?.selectedCases ??
+						read.androidLookupSelectedCases,
 					session,
 					sessionData,
 					timeZone: read.viewerTimeZone,
@@ -1254,6 +1316,7 @@ export async function loadCasesAction(
 					lookup: CaseListDeviceLookup;
 					values: ReadonlyMap<string, string>;
 					owner: Uuid;
+					openingSession?: Awaited<ReturnType<typeof signedAndroidListSession>>;
 			  }
 			| undefined;
 		if (args.androidLookupReceipt !== undefined) {
@@ -1274,6 +1337,12 @@ export async function loadCasesAction(
 					kind: "error",
 					message: "This Android lookup has expired. You can open it again.",
 				};
+			const openingSession = await signedAndroidListSession(
+				args,
+				context,
+				lookupOwner,
+				run,
+			);
 			const returned = await readAndroidPreviewCallout(
 				{
 					appId,
@@ -1288,6 +1357,7 @@ export async function loadCasesAction(
 							args.chosenCaseIds,
 							lookup,
 							args.androidLookupCommand,
+							openingSession?.selectedCases ?? args.androidLookupSelectedCases,
 						),
 					),
 				},
@@ -1332,6 +1402,7 @@ export async function loadCasesAction(
 					lookup,
 					values: projected.values,
 					owner: lookupOwner,
+					openingSession,
 				};
 			} else {
 				return await readCases(prepared.store, {
@@ -1445,6 +1516,7 @@ export async function loadCasesAction(
 							prepared,
 							read: args,
 							result,
+							openingSession: formulaResult.openingSession,
 							searchResults: lookupSearchResults,
 						})
 					: result;
@@ -3581,6 +3653,7 @@ function submissionResultFromEnvelope(
 
 import {
 	admitPreviewDevice,
+	type AuthorizedPreviewContext,
 	PERSONA_UNAVAILABLE_MESSAGE,
 	resolveAuthorizedPreviewContext,
 	resolvePreviewIdentity,

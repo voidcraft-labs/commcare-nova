@@ -325,3 +325,56 @@ def test_advanced_inline_registration_claims_its_selected_household(
                         "createdCase": registered.case_id,
                     })
         later_review()
+
+
+def test_hq_survey_republish_keeps_the_dormant_inline_preference(hq, core_runner, editor_driver, tmp_path):
+    from proof.core.artifacts import TEMPLATE_RESTORE
+    from proof.core.test_session import form_step
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.case_lists import one_question_source
+    from proof.matrix.bases.hq_advanced import BASE
+    from proof.observe.build import arrange
+    from proof.observe.sessions import admitted
+
+    with hq_check(BASE.configuration) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Visit surveys")
+        _pages.new_survey_module(author, app_id, name="Surveys")
+        ops.upload_form_source(author, app_id, 0, 0, one_question_source("notes", "Notes"), "survey-notes")
+        ops.builder_save(author, app_id, 0, 0)
+
+        def set_the_saved_preference(app):
+            search = app.get_module(0).search_config
+            search.inline_search = True
+            search.auto_launch = False
+            search.default_search = False
+
+        _pages.change_app_model(author, app_id, "save the inactive preference alongside a survey", set_the_saved_preference)
+        held = operations.held_app(unit, app_id).get_module(0)
+        form = held.get_form(0)
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(author, BASE, app_id, 0, 0, "/data/notes", "inactive-survey-search")
+            saved = pages.fresh_section_save(editor_driver, unit, pages.MODULE_SETTINGS, app_id, held.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            module = operations.held_app(unit, app_id).get_module(0)
+            flags = module.search_config
+            assert not module.case_type and flags.inline_search and not flags.auto_launch and not flags.default_search
+            assert not flags.properties and not flags.default_properties
+            built = compare.build(unit, app_id, unit.record)
+            assert not built.errors, built.errors
+            [entry] = etree.fromstring(built.files["suite.xml"]).xpath("./entry[form=$xmlns]", xmlns=form.xmlns)
+            assert not entry.xpath("./session/query | ./session/datum[@nodeset]")
+            with admitted(core_runner, arrange(built.files, tmp_path / phase)) as loaded:
+                assert loaded["admitted"], loaded["problems"]
+                result = core_runner.session(loaded["app"], restore=TEMPLATE_RESTORE.read_bytes())
+            submissions = [run for run in result["runs"] if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+            assert submissions and all(run["end"] == "submitted" for run in submissions), result
+            write_evidence(f"inactive-survey-search-{phase}", {"menu": module.unique_id, "form": form.unique_id,
+                                                            "xmlns": form.xmlns, "worker": submissions})
+        later_review()

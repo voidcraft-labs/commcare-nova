@@ -10,7 +10,14 @@ export const calloutCommandSchema = z.discriminatedUnion("kind", [
 		module: uuidSchema,
 		form: uuidSchema,
 	}),
-	z.strictObject({ kind: z.literal("search"), module: uuidSchema }),
+	z.strictObject({
+		kind: z.literal("search"),
+		module: uuidSchema,
+		// A standalone Search can open while an Advanced form is choosing a case.
+		forForm: z
+			.strictObject({ module: uuidSchema, form: uuidSchema })
+			.optional(),
+	}),
 ]);
 
 export type CalloutCommand = z.infer<typeof calloutCommandSchema>;

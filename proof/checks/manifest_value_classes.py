@@ -3941,7 +3941,9 @@ def _open_relationship_from_text_or_choice_answer(at, form, loads, opens, action
         if link.get("tag") not in choices or link.get("relationship") != "question" or not path or xform.in_repeat(path):
             continue
         controls = xform.question_controls(path)
-        if len(controls) == 1 and _local(controls[0]) in ("input", "select1"):
+        bind = xform.bind(path)
+        if (bind is not None and _vellum_type(bind.get("type") or "string") == "string"
+                and len(controls) == 1 and _local(controls[0]) in ("input", "select1")):
             return True
     return False
 

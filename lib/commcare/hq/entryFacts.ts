@@ -755,6 +755,10 @@ interface DatumMeta {
 	readonly requiresSelection: boolean;
 	readonly instance: boolean;
 	readonly fromAction: boolean;
+	readonly load?: {
+		readonly form: HqEntryFacts;
+		readonly tag: string;
+	};
 	readonly search?: {
 		readonly inlineSearch: boolean;
 		readonly searchInstance: string | null;
@@ -910,6 +914,7 @@ function formDatums(
 				load.autoSelect !== null
 					? {
 							id: `case_id_${load.tag}`,
+							load: { form: facts, tag: load.tag },
 							caseType: null,
 							requiresSelection: false,
 							instance: false,
@@ -917,6 +922,7 @@ function formDatums(
 						}
 					: {
 							id: `case_id_${load.tag}`,
+							load: { form: facts, tag: load.tag },
 							caseType: load.caseType,
 							requiresSelection: true,
 							instance: false,
@@ -984,6 +990,18 @@ function formDatums(
  * first form) and no document; a record it needs and the facts lack is an
  * error, never a guess.
  */
+/** The physical IDs of this form's own loads, including IDs renamed by alignment. */
+export function loadIdsFromFacts(
+	facts: HqEntryFacts,
+	app: HqAppEntryFacts,
+): ReadonlyMap<string, string> {
+	return new Map(
+		formDatums(facts, app, 0).flatMap((datum) =>
+			datum.load?.form === facts ? [[datum.load.tag, datum.id]] : [],
+		),
+	);
+}
+
 export function datumIdsFromFacts(
 	facts: HqEntryFacts,
 	app: HqAppEntryFacts,
