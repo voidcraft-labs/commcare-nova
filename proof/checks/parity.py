@@ -68,6 +68,10 @@ from proof.checks import appearance_rows, changes, lookup_parity, manifest_usage
 from proof.checks.differences import Difference, pointer_token
 from proof.checks.manifest_value_classes import (
     _basic_multi_select_maximum,
+    root_advanced_inline_search_without_query,
+    open_relationship_from_unrestricted_text,
+    open_relationship_from_constrained_text,
+    open_relationship_from_text_or_choice_answer,
     _guarded_lookup_count,
     lookup_with_affixed_result_key,
     lookup_with_computed_result_key,
@@ -529,6 +533,20 @@ def source_uses(
     return found
 
 
+ROOT_ADVANCED_INLINE_SEARCH = "menus-and-case-lists/advanced-inline-search-without-entry-query"
+OPEN_RELATIONSHIP_CLASSES = {
+    "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
+        open_relationship_from_unrestricted_text
+    ),
+    "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
+        open_relationship_from_constrained_text
+    ),
+    "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": (
+        open_relationship_from_text_or_choice_answer
+    ),
+}
+OPEN_RELATIONSHIP_KEYS = {"schema:CaseIndex.relationship", "schema:CaseIndex.relationship_question"}
+
 AUTOMATIC_MULTI = "menus-and-case-lists/detail-auto-select-multi-select"
 LOCATION_WRITE = "forms-and-case-writes/update-keys-location-id-hq-user-id"
 LOCATION_UPDATE_KEY = "schema:UpdateCaseAction.update"
@@ -972,9 +990,6 @@ def _advanced_own_label_write(use):
         for element in form_source.model.iter()
     ):
         return
-    if ((load.get("close_condition") or {}).get("type") in {"if", "always"}
-            and control.get("appearance") not in {"minimal", "selectable"}):
-        return OTHER_ADVANCED_LABEL
     is_preloaded = any(
         source is form_source.node(path)
         for row in loads
@@ -1008,6 +1023,7 @@ SHARED_WHOLE_NUMBER_KEY = "questions/a-repeat-create-with-one-whole-number-key-o
 def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
     wanted = {
+        ROOT_ADVANCED_INLINE_SEARCH, *OPEN_RELATIONSHIP_CLASSES,
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
         RETYPE_OLD_EDITOR_LABEL, DIRECT_CREATE_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
@@ -1021,6 +1037,15 @@ def _forms_variant_uses(found, held, entries):
     places = {(use.artifact, use.where, use.key) for use in found.uses}
     for use in found.uses:
         at = use.at
+        if (ROOT_ADVANCED_INLINE_SEARCH in wanted and use.key == "schema:AdvancedModule"
+                and root_advanced_inline_search_without_query(use, held)):
+            yield Decided(use, manifest_usage.HELD, (by_id[ROOT_ADVANCED_INLINE_SEARCH],))
+        if use.key in OPEN_RELATIONSHIP_KEYS:
+            for entry, classify in OPEN_RELATIONSHIP_CLASSES.items():
+                if classify(use, held) is True:
+                    if entry in wanted:
+                        yield Decided(use, manifest_usage.HELD, (by_id[entry],))
+                    break
         if (UNICODE_PRIMARY_ROOT in wanted and use.key == "xform:model/instance/*"
                 and _unicode_primary_root(use, held)):
             yield Decided(use, manifest_usage.HELD, (by_id[UNICODE_PRIMARY_ROOT],))

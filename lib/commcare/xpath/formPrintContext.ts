@@ -12,6 +12,7 @@ import {
 } from "@/lib/domain/organization";
 import { referenceNames } from "@/lib/domain/referenceNames";
 import {
+	caseListStepDatumId,
 	entryDatumIdResolver,
 	entryDatumIds,
 	formLinkProjectionContext,
@@ -59,7 +60,13 @@ export function formPrintContext(
 					form.moduleUuid,
 					form.formUuid,
 				);
-	const datumId = entryDatumIdResolver(datums);
+	const lookupSlot =
+		context.slot.entity === "module" &&
+		(context.slot.slot === "device_lookup_extra_value" ||
+			context.slot.slot === "device_lookup_result_key");
+	const datumId = lookupSlot
+		? caseListStepDatumId(scope.doc, context.slot.uuid)
+		: entryDatumIdResolver(datums);
 	return {
 		projectSearchResults: readsProjectSearchResults(context),
 		...names,
@@ -90,6 +97,8 @@ export function formPrintContext(
 			}),
 		datumId,
 		searchResultsId: (supplier) => {
+			if (supplier === undefined && context.companionSearchStorage)
+				return context.companionSearchStorage;
 			const source =
 				supplier ?? context.supplies.searchResults?.module ?? form?.moduleUuid;
 			if (source === undefined) return undefined;
@@ -97,13 +106,15 @@ export function formPrintContext(
 			return menu && inlineSearchInstance(menu.searchResultsName);
 		},
 		selectedCasesId: (module) =>
-			datums.find(
-				(row) =>
-					!row.scalar &&
-					row.refs.some(
-						(ref) => ref.kind === "selected-case" && ref.module === module,
-					),
-			)?.id,
+			lookupSlot
+				? datumId({ kind: "selected-case", module })
+				: datums.find(
+						(row) =>
+							!row.scalar &&
+							row.refs.some(
+								(ref) => ref.kind === "selected-case" && ref.module === module,
+							),
+					)?.id,
 		tableTag: (table) =>
 			scope.lookup === "unavailable" ? undefined : scope.lookup.get(table)?.tag,
 		tableColumnName: (table, column) =>

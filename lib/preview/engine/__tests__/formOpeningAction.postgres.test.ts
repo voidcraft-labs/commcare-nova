@@ -1685,6 +1685,184 @@ it("keeps the opening value in the companion result slot during signed Preview",
 	}
 });
 
+it("saves to the earlier Advanced choice despite the editor's case type label", {
+	timeout: 15_000,
+}, async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed Advanced selection proof");
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/advanced-direct-selection-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane({ ...input, claims: "counts" });
+	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+	const app = "signed-advanced-direct-selection";
+	const source = { ...imported.doc, appId: app };
+	const module = source.moduleOrder[1];
+	const form = source.formOrder[module][0];
+	const notes = source.fieldOrder[form].find(
+		(uuid) => source.fields[uuid]?.id === "notes",
+	);
+	if (!notes) throw new Error("The HQ visit has no notes question.");
+	const label = {
+		parts: [
+			{ kind: "text" as const, text: "Record the visit for the linked case" },
+		],
+	};
+	const edited = mutationCommitVerdict(
+		source,
+		[
+			{
+				kind: "updateField",
+				uuid: notes,
+				targetKind: "text",
+				patch: { label },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		  VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'cedar','household','Cedar','open',$3,'{"recorded_area":"North"}'),
+		 ($1,$2,'fern','household','Fern','open',$3,'{"recorded_area":"South"}'),
+		 ($1,$2,'juniper','member','Juniper','open',$3,'{"notes":"Earlier visit"}')`,
+		[app, project, member.id],
+	);
+	await pool.query(
+		`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+		  VALUES ('juniper','cedar','household','parent','child',1)`,
+	);
+	const device = androidDevice();
+	const authorized = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (authorized.kind !== "ready" || !authorized.blueprint)
+		throw new Error(JSON.stringify(authorized));
+	const doc = hydratePersistedBlueprint(authorized.blueprint);
+	expect(doc.fields[notes]).toMatchObject({ label });
+	expect(doc.forms[form].caseOperations).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				placement: expect.objectContaining({
+					kind: "save-to-case",
+					directSelectionId: true,
+					editorCaseType: "member",
+				}),
+			}),
+		]),
+	);
+	const request = {
+		app,
+		module,
+		form,
+		run: testUuid("advanced-direct-selection-run"),
+		entry: testUuid("advanced-direct-selection-entry"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	let reached = await readFormOpeningAction(request, device);
+	for (const caseId of ["cedar", "juniper"]) {
+		if (reached.kind !== "opening" || !reached.next)
+			throw new Error(JSON.stringify(reached));
+		reached = await readFormOpeningAction(
+			{
+				...request,
+				previous: reached.evidence,
+				choice: { selection: reached.next.selectionUuid, caseId },
+			},
+			device,
+		);
+	}
+	if (reached.kind !== "opening" || !reached.projection.complete)
+		throw new Error(JSON.stringify(reached));
+	const { projection, evidence } = reached;
+	expect(projection.primaryCaseIds).toEqual(["juniper"]);
+	const restored = restoreOpeningCases(projection.cases);
+	const held = (caseId: string) => {
+		const row = restored.rows.find((row) => row.case_id === caseId);
+		if (!row) throw new Error(`The signed restore did not include ${caseId}.`);
+		return previewCaseChoiceOf(row);
+	};
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const controller = new EngineController();
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(authorized.identity);
+		const faults: unknown[] = [];
+		controller.setFaultReporter((_, error) => faults.push(error));
+		await controller.activateFormAsync(form, undefined, restored, undefined, {
+			appId: app,
+			boundCases: projection.primaryCaseIds.map(held),
+			entryChoices: projection.choices.map(({ selection, caseId }) => ({
+				...held(caseId),
+				selectionUuid: selection,
+			})),
+			openedEntryKey: request.entry,
+			heldEntryValues: projection.resolvedEntries,
+			openingLookup: restoreOpeningLookup(projection.lookup),
+		});
+		expect(
+			await controller.setValueAtAsync("/data/notes", "Completed visit"),
+		).toBe(true);
+		expect(
+			await controller.setValueAtAsync("/data/visited_on", "2026-01-30"),
+		).toBe(true);
+		const ready = await controller.computeSubmissionMutationAsync(
+			{ caseIds: projection.primaryCaseIds },
+			request.entry,
+		);
+		if (faults.length) throw faults[0];
+		if (!ready) throw new Error("Preview did not prepare the visit.");
+		const submitted = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: request.run, module, evidence },
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			request.run,
+		);
+		expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
+		const { rows } = await pool.query(
+			`SELECT case_id, properties->>'recorded_area' AS area, properties->>'notes' AS notes
+			  FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id IN ('cedar','fern','juniper')
+			  ORDER BY case_id`,
+			[app, project],
+		);
+		expect(rows).toEqual([
+			{ case_id: "cedar", area: "Cedar district", notes: null },
+			{ case_id: "fern", area: "South", notes: null },
+			{ case_id: "juniper", area: null, notes: "Completed visit" },
+		]);
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+});
+
 it("keeps a mixed standalone Search separate from typed Advanced case choices", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed mixed results proof");
 	const input = JSON.parse(

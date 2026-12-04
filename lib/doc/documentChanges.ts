@@ -167,6 +167,7 @@ export const MENU_KEY_PARTS = {
 	menuLayout: "settings",
 	caseListConfig: "case-list",
 	caseSearchConfig: "search",
+	heldInactiveSearchInline: "search",
 	icon: "settings",
 	audioLabel: "settings",
 	mediaByLanguage: "settings",
