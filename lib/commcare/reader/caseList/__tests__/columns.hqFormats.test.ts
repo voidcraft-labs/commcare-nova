@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
+import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import {
 	lookupColumnIdSchema,
@@ -20,6 +21,9 @@ import {
 	plainColumn,
 } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
+import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
+import { expandDoc } from "../../../expander";
+import { jrFileRef } from "../../../multimedia/assetWirePath";
 import { serializeXml } from "../../../serializeXml";
 import { buildShortDetail } from "../../../suite/case-list/shortDetail";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -1280,41 +1284,59 @@ describe("a detail's callout and tabs", () => {
 		);
 	});
 
-	it("brings in a lookup image through the Project media index", async () => {
-		const path = "jr://file/commcare/image/case-lookup.png";
-		const assetId = testMediaAssetId("case-lookup");
-		const read = await readLists(twoColumns(), {
-			edit: (app) => {
-				Object.assign(app.modules[0].case_details.short, {
-					lookup_enabled: true,
-					lookup_action: "org.example.SCAN",
-					lookup_name: "Scan",
-					lookup_image: path,
-					lookup_extras: [{ key: "mode", value: "'scan'" }],
-					lookup_responses: [{ key: "first" }],
-				});
-			},
-			input: (input) => ({
-				...input,
-				media: {
-					resolve: (ref) =>
-						ref === path
-							? { kind: "asset", assetId, mediaKind: "image" }
-							: { kind: "no-entry" },
+	it.each([testMediaAssetId("case-lookup"), builtinIconRef("register")])(
+		"keeps a case lookup image that resolves to %s",
+		async (assetId) => {
+			const path = "jr://file/commcare/image/case-lookup.png";
+			const read = await readLists(twoColumns(), {
+				edit: (app) => {
+					Object.assign(app.modules[0].case_details.short, {
+						lookup_enabled: true,
+						lookup_action: "org.example.SCAN",
+						lookup_name: "Scan",
+						lookup_image: path,
+						lookup_extras: [{ key: "mode", value: "'scan'" }],
+						lookup_responses: [{ key: "first" }],
+					});
 				},
-			}),
-		});
-		expect(closedCodes(read)).toEqual([]);
-		expect(listOf(read).deviceLookup?.icon).toBe(assetId);
-		expect(read.ctx.facts.mediaReferences).toContainEqual(
-			expect.objectContaining({
-				path,
-				assetId,
-				slot: "case_list_lookup_icon",
-				mediaKind: "image",
-			}),
-		);
-	});
+				input: (input) => ({
+					...input,
+					media: {
+						resolve: (ref) =>
+							ref === path
+								? { kind: "asset", assetId, mediaKind: "image" }
+								: { kind: "no-entry" },
+					},
+				}),
+			});
+			expect(closedCodes(read)).toEqual([]);
+			expect(listOf(read).deviceLookup?.icon).toBe(assetId);
+			const doc = read.ctx.doc;
+			if (!doc) throw new Error("The lookup did not settle.");
+			const assets = manifestFor(doc);
+			const image = assets.get(assetId);
+			if (!image) throw new Error("The lookup lost its installation file.");
+			const app = expandDoc(doc, { assets });
+			expect(app.modules[0].case_details.short.lookup_image).toBe(
+				jrFileRef(image.wirePath),
+			);
+			const detail = buildShortDetail({
+				doc,
+				module: doc.modules[doc.moduleOrder[0]],
+				moduleIndex: 0,
+				assets,
+			});
+			expect(serializeXml(detail.element)).toContain(jrFileRef(image.wirePath));
+			expect(read.ctx.facts.mediaReferences).toContainEqual(
+				expect.objectContaining({
+					path,
+					assetId,
+					slot: "case_list_lookup_icon",
+					mediaKind: "image",
+				}),
+			);
+		},
+	);
 
 	it.each([
 		["@case_id", undefined],

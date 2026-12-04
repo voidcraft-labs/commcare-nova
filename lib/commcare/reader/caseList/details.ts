@@ -37,6 +37,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { moduleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
+import { iconRefSchema } from "@/lib/domain/builtinIcons";
 import { caseListOrderPlan } from "@/lib/domain/caseListOrder";
 import {
 	caseMappingComparison,
@@ -58,7 +59,6 @@ import {
 	type DeviceLookupExtra,
 	savedFieldSortId,
 } from "@/lib/domain/modules";
-import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { recordFromEntries } from "@/lib/domain/records";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
@@ -2013,7 +2013,7 @@ function readDetailKeys(
 					},
 				);
 				if (ref.kind === "asset") {
-					const assetId = mediaAssetIdSchema.safeParse(ref.assetId);
+					const assetId = iconRefSchema.safeParse(ref.assetId);
 					if (assetId.success) {
 						lookup.icon = assetId.data;
 						recordMediaPlacementCandidate(ctx, {

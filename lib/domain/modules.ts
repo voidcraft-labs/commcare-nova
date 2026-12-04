@@ -4280,7 +4280,7 @@ export const caseListDeviceLookupSchema = z
 	.strictObject({
 		action: deviceLookupName,
 		label: deviceLookupName,
-		icon: mediaAssetIdSchema.optional(),
+		icon: iconRefSchema.optional(),
 		// A present, empty heading still draws the result column on Android.
 		resultHeading: z.string().trim().optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
