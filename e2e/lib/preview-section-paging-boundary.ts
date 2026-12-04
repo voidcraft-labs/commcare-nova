@@ -42,6 +42,20 @@ export const loadCaseDatabaseSnapshotAction: typeof Actions.loadCaseDatabaseSnap
 		throw new Error("Unexpected case snapshot request in paging evidence");
 	};
 
+export const openPreviewSelectionAction: typeof Actions.openPreviewSelectionAction =
+	async () => {
+		throw new Error(
+			"Unexpected persistent case selection in component evidence",
+		);
+	};
+
+export const updatePreviewSelectionAction: typeof Actions.updatePreviewSelectionAction =
+	async () => {
+		throw new Error(
+			"Unexpected persistent case selection in component evidence",
+		);
+	};
+
 export async function getAllLookupDefinitionsAction(): Promise<never> {
 	throw new Error("Unexpected lookup catalog request in paging evidence");
 }

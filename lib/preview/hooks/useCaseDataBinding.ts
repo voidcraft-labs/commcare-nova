@@ -88,7 +88,7 @@ import {
 } from "@/lib/session/hooks";
 import { useOptionalBuilderSessionApi } from "@/lib/session/provider";
 import { viewerPositionStore } from "@/lib/session/viewerPosition";
-import { canonicalJsonText } from "@/lib/utils/canonicalJson";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { previewWorkerCaseListOrderPlan } from "../engine/caseListOrder";
 import type { AndroidLookupOpening } from "../engine/formOpeningSnapshot";
 
