@@ -8,6 +8,11 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { derivedProfileProperties } from "@/lib/commcare/derivedProfile";
 import { expandDoc } from "@/lib/commcare/expander";
+import { readHqApp } from "@/lib/commcare/reader";
+import {
+	exportedBody,
+	inputFor,
+} from "@/lib/commcare/reader/__tests__/novaExport";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { blueprintDocSchema, simpleSearchInputDef } from "@/lib/domain";
@@ -109,6 +114,53 @@ function remoteRequests(doc: ReturnType<typeof appWithSearch>) {
 }
 
 describe("derived CommCare profile", () => {
+	it.each([
+		{ requests: false, available: true, mode: "unindexed" },
+		{ requests: true, available: false, mode: "indexing-unavailable" },
+		{ requests: true, available: true, mode: undefined },
+	] as const)(
+		"brings in the actual Search tree when indexing is requested $requests and available $available",
+		async ({ requests, available, mode }) => {
+			const body = exportedBody(appWithSearch("input"));
+			if (!requests) {
+				const profile = body.profile as Record<string, unknown>;
+				delete profile.custom_properties;
+			}
+			const read = await readHqApp(
+				await inputFor(body, {
+					sourceSearchIndexingAvailable: available,
+				}),
+			);
+			if (read.kind !== "read") throw Error(JSON.stringify(read.findings));
+			expect(read.draft.doc.appSettings.searchResultMode).toBe(mode);
+			expect(derivedProfileProperties(read.draft.doc)).toEqual(
+				requests ? { "cc-index-case-search-results": "yes" } : {},
+			);
+		},
+	);
+
+	it("preserves unindexed Search results on the exported app and its profile", () => {
+		const doc = appWithSearch("explicit");
+		doc.appSettings.searchResultMode = "unindexed";
+		expect(remoteRequests(doc)).toHaveLength(1);
+		expect(derivedProfileProperties(doc)).toEqual({});
+		expect(expandDoc(doc).profile?.custom_properties).toBeUndefined();
+		expect(
+			profileProperties(doc).map((property) => property.key),
+		).not.toContain("cc-index-case-search-results");
+	});
+
+	it("keeps the HQ request when indexing is unavailable and exports the effective local profile", () => {
+		const doc = appWithSearch("explicit");
+		doc.appSettings.searchResultMode = "indexing-unavailable";
+		expect(expandDoc(doc).profile?.custom_properties).toEqual({
+			"cc-index-case-search-results": "yes",
+		});
+		expect(profileProperties(doc).map(({ key }) => key)).not.toContain(
+			"cc-index-case-search-results",
+		);
+	});
+
 	it.each(["explicit", "input"] as const)(
 		"derives Search indexing for %s Search",
 		(search) => {

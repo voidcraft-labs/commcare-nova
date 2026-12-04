@@ -773,6 +773,8 @@ export function usercaseSlotReasons(
 	);
 	if (
 		operation.condition !== undefined ||
+		operation.ownerCondition !== undefined ||
+		operation.renameCondition !== undefined ||
 		(operation.writes ?? []).some(
 			(write) => write.condition !== undefined || write.requiresPresentAnswer,
 		)

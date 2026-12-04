@@ -2319,13 +2319,13 @@ function readUpdateMap(
 			}
 		}
 		// The worker's record takes a write only to a worker property the reading
-		// declares (`worldEntities.ts::holdsWorkerRecordWrite`): HQ's build writes
-		// `name` as its `case_name` and `owner_id` as its owner, which HQ's
-		// user-case sync writes over as it writes every key Nova keeps in step
-		// with the worker's profile. A key read from an upload names an
+		// declares (`worldEntities.ts::holdsWorkerRecordWrite`). The name and
+		// owner are case facets, and profile sync can change them later.
+		// A key read from an upload names an
 		// attachment, which is the upload question's row.
 		if (
 			slot === "usercase" &&
+			!facet &&
 			!holdsWorkerRecordWrite(property) &&
 			!namesAttachment(r.form, cursor.peek("question_path"))
 		) {
@@ -2429,7 +2429,7 @@ function readUpdateMap(
 			continue;
 		}
 		if (facet && property === "name") {
-			if (r.type === "registration") {
+			if (slot === "own" && r.type === "registration") {
 				r.ctx.accounting.circumstance("unrecognized", r.form.place, {
 					name: "schema:UpdateCaseAction.update",
 				});
@@ -2930,7 +2930,11 @@ export function readBasicActions(
 			BASIC_CLAIMS.usercaseQuestionPath,
 			"usercase",
 		);
-		if (read.writes.length > 0) {
+		if (
+			read.writes.length > 0 ||
+			read.name !== undefined ||
+			read.owner !== undefined
+		) {
 			const place: CaseOperationPlaceKey = ["basic", "usercase"];
 			const uuid = mint(r, place, "update", ordinal(place, "update"));
 			if (uuid !== undefined)
@@ -2940,6 +2944,10 @@ export function readBasicActions(
 					action: "update",
 					caseType: "commcare-user",
 					target: "worker-record",
+					name: read.name,
+					nameOnlyIfChanged: read.nameOnlyIfChanged,
+					owner: read.owner,
+					ownerOnlyIfChanged: read.ownerOnlyIfChanged,
 					writes: read.writes,
 					placement: { kind: "basic", slot: "usercase" },
 				});
@@ -3576,6 +3584,13 @@ export function writeBasicOperations(
 				action: "update",
 				caseType: "commcare-user",
 				target: { kind: "worker-record" },
+				...(name !== undefined && { rename: name }),
+				...(name !== undefined &&
+					proposal.nameOnlyIfChanged && {
+						renameOnlyIfChanged: true,
+					}),
+				...(owner !== undefined && { owner }),
+				...ownerFlag,
 			} as CaseOperation);
 	}
 	const open =

@@ -43,19 +43,29 @@ function positionRead(operand: CaseTilePositionOperand) {
 	return sql`${operand}::double precision`;
 }
 
-function textRead(operand: CaseTileTextOperand): RawBuilder<string> {
+type ConnectionValueReader = (
+	field: CaseTileConnectionField,
+) => RawBuilder<string>;
+
+function textRead(
+	operand: CaseTileTextOperand,
+	readField: ConnectionValueReader,
+): RawBuilder<string> {
 	switch (operand.kind) {
 		case "text":
 			return sql`${operand.value}::text`;
 		case "connection":
-			return tileConnectionValue(operand.field);
+			return readField(operand.field);
 		case "concat":
-			return sql`array_to_string(array[${sql.join(operand.parts.map(textRead))}]::text[], '')`;
+			return sql`array_to_string(array[${sql.join(operand.parts.map((part) => textRead(part, readField)))}]::text[], '')`;
 	}
 }
 
 /** Read the same direct edge in query grouping and in the builder's count. */
-function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
+function tileConnectionTest(
+	test: CaseTileConnectionTest,
+	readField: ConnectionValueReader,
+): RawBuilder<boolean> {
 	switch (test.kind) {
 		case "compare-position": {
 			if (typeof test.left === "number" && typeof test.right === "number")
@@ -69,12 +79,12 @@ function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
 			return sql<boolean>`${positionRead(test.left)} ${POSITION_OPERATORS[test.operation]} ${positionRead(test.right)}`;
 		}
 		case "is":
-			return sql<boolean>`${tileConnectionValue(test.field)} = ${test.value}`;
+			return sql<boolean>`${readField(test.field)} = ${test.value}`;
 		case "is-not":
-			return sql<boolean>`${tileConnectionValue(test.field)} <> ${test.value}`;
+			return sql<boolean>`${readField(test.field)} <> ${test.value}`;
 		case "match-text": {
-			const value = textRead(test.value);
-			const pattern = textRead(test.pattern);
+			const value = textRead(test.value, readField);
+			const pattern = textRead(test.pattern, readField);
 			if (test.operation === "=")
 				return sql<boolean>`${value} collate "C" = ${pattern}`;
 			if (test.operation === "!=")
@@ -89,17 +99,17 @@ function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
 		case "any": {
 			const op = test.kind === "all" ? sql` and ` : sql` or `;
 			const parts = test.tests.map(
-				(child) => sql`(${tileConnectionTest(child)})`,
+				(child) => sql`(${tileConnectionTest(child, readField)})`,
 			);
 			return sql<boolean>`(${sql.join(parts, op)})`;
 		}
 		case "not":
-			return sql<boolean>`not (${tileConnectionTest(test.test)})`;
+			return sql<boolean>`not (${tileConnectionTest(test.test, readField)})`;
 		case "text-present":
-			return sql<boolean>`length(${textRead(test.value)}) > 0`;
+			return sql<boolean>`length(${textRead(test.value, readField)}) > 0`;
 		case "choose":
-			return sql<boolean>`case when ${tileConnectionTest(test.when)}
-				then ${tileConnectionTest(test.yes)} else ${tileConnectionTest(test.no)} end`;
+			return sql<boolean>`case when ${tileConnectionTest(test.when, readField)}
+				then ${tileConnectionTest(test.yes, readField)} else ${tileConnectionTest(test.no, readField)} end`;
 		case "constant":
 			return test.matches ? sql<boolean>`true` : sql<boolean>`false`;
 	}
@@ -112,7 +122,14 @@ export function tileConnectionRows(
 	identifier: string,
 	predicates?: readonly CaseTileConnectionPredicate[],
 	test?: CaseTileConnectionTest,
+	unindexedSearchResults = false,
 ) {
+	const readField = (field: CaseTileConnectionField): RawBuilder<string> => {
+		const value = tileConnectionValue(field);
+		return unindexedSearchResults && field === "relationship"
+			? sql<string>`case when ${value} = 'child' then '' else ${value} end`
+			: value;
+	};
 	const name =
 		identifier === "*"
 			? sql``
@@ -135,7 +152,7 @@ export function tileConnectionRows(
 				? sql`(select grouping_index.*, row_number() over (order by ${byIdentifier}) as connection_position
 					from ${input}) as grouping_index`
 				: input;
-			query = sql`select ${columns} from ${ranked} where ${tileConnectionTest(step)}`;
+			query = sql`select ${columns} from ${ranked} where ${tileConnectionTest(step, readField)}`;
 		}
 	}
 	return query;

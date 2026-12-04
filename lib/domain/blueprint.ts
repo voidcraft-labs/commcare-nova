@@ -142,6 +142,9 @@ export const appSettingsSchema = z.strictObject({
 		.array(retainedMediaPlacementSchema)
 		.min(1)
 		.optional(),
+	/** When HQ supplies an unindexed tree, remember whether its profile
+	 * requests indexing that the project space does not currently enable. */
+	searchResultMode: z.enum(["unindexed", "indexing-unavailable"]).optional(),
 	installationProfiles: ownRecordSchema(
 		uuidSchema,
 		installationProfileSchema,
@@ -172,6 +175,7 @@ export const appSettingsPatchSchema = z
 			.unwrap()
 			.nullable()
 			.optional(),
+		searchResultMode: appSettingsSchema.shape.searchResultMode.nullable(),
 		showSavedForms: z.boolean().optional(),
 		showIncompleteForms: z.boolean().optional(),
 		firstMenuLayout: z.literal("grid").nullable().optional(),

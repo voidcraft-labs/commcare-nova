@@ -649,7 +649,10 @@ function compileArchive(
 				"compileCcz logo",
 				localization.retainedMediaSourcePath({ kind: "logo" }),
 			),
-			derivedProperties: derivedProfileProperties(doc),
+			derivedProperties:
+				doc.appSettings.searchResultMode === "indexing-unavailable"
+					? {}
+					: derivedProfileProperties(doc),
 		});
 		assertXml(files[PROFILE_MEMBER]);
 		files[MEDIA_SUITE_MEMBER] = mediaBundle.mediaSuiteXml;
