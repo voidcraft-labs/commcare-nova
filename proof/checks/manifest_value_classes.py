@@ -16109,9 +16109,14 @@ def _tile_group_connection_name(identifier):
 
 
 def _tile_group_connection_attribute(identifier):
-    parts = identifier.split("/")
-    return (len(parts) == 2 and _tile_group_connection_name(parts[0])
-            and parts[1] in {"@case_type", "@relationship"})
+    steps = _tile_connection_path(identifier)
+    return bool(steps and len(steps) == 2 and steps[0][2] != "*" and not steps[0][3]
+                and steps[1] in (("step", "attribute", "case_type", ()), ("step", "attribute", "relationship", ())))
+
+
+def _tile_group_plain_connection(identifier):
+    steps = _tile_connection_path(identifier)
+    return bool(steps and len(steps) == 1 and steps[0][2] != "*" and not steps[0][3])
 
 
 def _tile_group_connection_with_interior_space(identifier):
@@ -16133,11 +16138,6 @@ def tile_group_by_connection_attribute(use, manifest):
             and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
-def _tile_selector_text(node):
-    return (node[0] == "str" or (node[:2] == ("call", "concat") and len(node[2]) > 1
-                                and all(_tile_selector_text(part) for part in node[2])))
-
-
 def _tile_selector_field(node):
     return node in (
         ("path", None, None, (("step", "self", "node()", ()),)),
@@ -16156,62 +16156,149 @@ def _tile_text_operand(node):
     return node[1] == "concat" and all(_tile_text_operand(part) for part in node[2])
 
 
+def _tile_stops_on_constant(node, expected):
+    if node[0] == "str":
+        return bool(node[1]) is expected
+    if node[0] == "num":
+        return (abs(node[1]) > 1e-12) is expected
+    if node[0] == "neg" and node[1][0] == "num":
+        return _tile_stops_on_constant(node[1], expected)
+    if node == ("call", "position", ()):
+        return expected
+    if node[:2] == ("call", "not") and len(node[2]) == 1:
+        return _tile_stops_on_constant(node[2][0], not expected)
+    if node[:2] == ("call", "boolean") and len(node[2]) == 1:
+        return _tile_stops_on_constant(node[2][0], expected)
+    if node[0] in ("AND", "OR"):
+        deciding_value = node[0] == "OR"
+        for part in node[1]:
+            if _tile_stops_on_constant(part, deciding_value):
+                return expected == deciding_value
+            if not _tile_stops_on_constant(part, not deciding_value):
+                return False
+        return expected != deciding_value
+    return node == ("call", "true" if expected else "false", ())
+
+
+def _tile_boolean_operand(node):
+    return _tile_selector_test(node) or _tile_text_operand(node) or _tile_position(node)
+
+
+def _tile_choice_supported(parts):
+    if len(parts) == 1:
+        return _tile_selector_test(parts[0])
+    condition, if_true, *rest = parts
+    if not _tile_boolean_operand(condition):
+        return False
+    return (
+        (_tile_stops_on_constant(condition, False) or _tile_selector_test(if_true))
+        and (_tile_stops_on_constant(condition, True) or _tile_choice_supported(rest))
+    )
+
+
 def _tile_selector_test(node):
     if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE") and all(_tile_position(side) for side in node[1:]):
         return True
     if node[0] in ("EQ", "NEQ"):
-        left, right = node[1:]
-        return (_tile_selector_field(left) and _tile_selector_text(right)
-                or _tile_selector_text(left) and _tile_selector_field(right))
+        return all(_tile_text_operand(side) for side in node[1:])
     if node[0] in ("AND", "OR"):
-        return all(_tile_selector_test(part) for part in node[1])
+        for part in node[1]:
+            if not _tile_boolean_operand(part):
+                return False
+            if _tile_stops_on_constant(part, node[0] == "OR"):
+                return True
+        return True
     if node[0] == "call":
         if node[1] in ("starts-with", "ends-with", "contains") and len(node[2]) == 2:
             return all(_tile_text_operand(part) for part in node[2])
-        if node[1] == "not" and len(node[2]) == 1:
-            return _tile_selector_test(node[2][0])
+        if node[1] in ("boolean", "not") and len(node[2]) == 1:
+            return _tile_boolean_operand(node[2][0])
+        if (node[1] == "if" and len(node[2]) == 3
+                or node[1] == "cond" and len(node[2]) >= 3 and len(node[2]) % 2 == 1):
+            return _tile_choice_supported(node[2])
         return node[1] in ("true", "false") and not node[2]
     return False
 
 
-def _tile_connection_step(identifier):
+def _tile_connection_path(identifier):
     from proof.checks.xpath_tree import tree
 
     # The common syntax tree ports the Android lexer. Web Apps accepts some
     # other XML names, so parse the surrounding axes and predicates with an
     # ASCII first step, then restore the independently checked connection name.
     visible = identifier.lstrip(" \t\n\r")
-    first = re.split(r"[\[ /\t\n\r]", visible, maxsplit=1)[0]
+    prefix_end = re.match(r"(?:(?:\.|self\s*::\s*node\s*\(\s*\))\s*/\s*)*(?:child\s*::\s*)?", visible).end()
+    first = re.split(r"[\[ /\t\n\r]", visible[prefix_end:], maxsplit=1)[0]
     replacement = first and not first.isascii() and _tile_group_connection_name(first)
-    parsed = tree("_nova_connection" + visible[len(first):] if replacement else identifier)
+    parsed = tree(visible[:prefix_end] + "_nova_connection" + visible[prefix_end + len(first):]
+                  if replacement else identifier)
     if parsed is None or parsed[:3] != ("path", None, None):
         return None
-    steps = parsed[3]
+    steps = [step for step in parsed[3] if step != ("step", "self", "node()", ())]
     if not steps:
         return None
-    kind, axis, name, tests = steps[0]
     if replacement:
-        name = first
-    if (kind == "step" and axis == "child" and (name == "*" or _tile_group_connection_name(name))
-            and (len(steps) == 1 or len(steps) == 2 and steps[1] in (
-                ("step", "attribute", "case_type", ()), ("step", "attribute", "relationship", ()),
-            ))):
-        return (name, tests)
+        kind, axis, _name, tests = steps[0]
+        steps[0] = kind, axis, first, tests
+    kind, axis, name, _tests = steps[0]
+    if kind == "step" and axis == "child" and (name == "*" or _tile_group_connection_name(name)):
+        return steps
+
+
+def _tile_project_key_test(node, key):
+    if node == ("path", None, None, (("step", "self", "node()", ()),)):
+        return "path", None, None, (("step", "attribute", key, ()),)
+    if node[:2] == ("call", "position") and not node[2]:
+        return "num", 1
+    if node[0] in ("str", "num"):
+        return node
+    if node[0] in ("AND", "OR", "call"):
+        parts = tuple(_tile_project_key_test(part, key) for part in node[-1])
+        if all(part is not None for part in parts):
+            return (*node[:-1], parts)
+    if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE", "neg"):
+        parts = tuple(_tile_project_key_test(part, key) for part in node[1:])
+        if all(part is not None for part in parts):
+            return node[0], *parts
+
+
+def _tile_connection_step(identifier):
+    steps = _tile_connection_path(identifier)
+    if not steps or len(steps) > 2:
+        return None
+    _, _, name, tests = steps[0]
+    if len(steps) == 1:
+        return name, tests
+    kind, axis, key, filters = steps[1]
+    if (kind, axis) != ("step", "attribute") or key not in {"case_type", "relationship"}:
+        return None
+    result = list(tests)
+    for node in filters:
+        mapped = _tile_project_key_test(node, key)
+        if mapped is None:
+            if any(_tile_eliminates_connections(test) for test in result):
+                continue
+            return None
+        if mapped[0] == "num":
+            mapped = "call", "true" if 1 <= mapped[1] < 2 else "false", ()
+        if mapped[0] == "neg" and mapped[1][0] == "num":
+            mapped = "call", "false", ()
+        result.append(mapped)
+    return name, tuple(result)
 
 
 def _tile_missing_attribute(identifier):
-    match = re.search(r"/\s*@\s*([^\s/]+)\s*$", identifier)
-    if match is None:
+    steps = _tile_connection_path(identifier)
+    if not steps or len(steps) != 2:
         return None
-    name = match.group(1)
-    if name in {"case_type", "relationship"} or not _tile_group_connection_name(name):
+    kind, axis, name, _filters = steps[1]
+    if ((kind, axis) != ("step", "attribute") or name in {"case_type", "relationship"}
+            or not _tile_group_connection_name(name)):
         return None
-    connection = _tile_connection_step(identifier[:match.start()])
-    if not connection or not all(
-        _tile_position(test) or _tile_selector_test(test) for test in connection[1]
-    ):
+    _, _, connection, tests = steps[0]
+    if not _tile_predicates_supported(tests):
         return None
-    return connection[0], name
+    return connection, name
 
 
 def tile_group_by_missing_connection_attribute(use, manifest):
@@ -16228,7 +16315,8 @@ def tile_group_by_missing_connection_attribute(use, manifest):
 
 def _tile_filtered_connection(identifier):
     step = _tile_connection_step(identifier)
-    return bool(step and step[0] != "*" and step[1] and all(_tile_selector_test(test) for test in step[1]))
+    return bool(step and step[0] != "*" and step[1] and not _tile_ordered_predicates(step[1])
+                and _tile_predicates_supported(step[1], positions=False))
 
 
 def _tile_position(node):
@@ -16238,8 +16326,56 @@ def _tile_position(node):
 
 def _tile_wildcard_or_position(identifier):
     step = _tile_connection_step(identifier)
-    return bool(step and (step[0] == "*" or any(_tile_position(test) for test in step[1]))
-                and all(_tile_position(test) or _tile_selector_test(test) for test in step[1]))
+    return bool(step and (step[0] == "*" or _tile_ordered_predicates(step[1]))
+                and _tile_predicates_supported(step[1]))
+
+
+def _tile_ordered_predicates(tests):
+    def uses_position(node):
+        if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE"):
+            return all(_tile_position(side) for side in node[1:])
+        if node[0] in ("AND", "OR"):
+            return any(uses_position(part) for part in node[1])
+        if node[:2] in (("call", "not"), ("call", "boolean"), ("call", "if"), ("call", "cond")):
+            return any(uses_position(part) for part in node[2])
+        return False
+
+    return any(_tile_position(test) or uses_position(test) for test in tests)
+
+
+def _tile_predicates_supported(tests, positions=True):
+    if not all(_tile_call_counts_valid(node) for node in tests):
+        return False
+    for node in tests:
+        if not ((positions and _tile_position(node)) or _tile_selector_test(node)):
+            return False
+        if _tile_eliminates_connections(node):
+            return True
+    return True
+
+
+def _tile_call_counts_valid(node):
+    # These constructors validate arguments while building the XPath, even
+    # for a branch the runtime will never evaluate.
+    exact = {"true": 0, "false": 0, "last": 0, "boolean": 1, "not": 1, "string": 1,
+             "starts-with": 2, "ends-with": 2, "contains": 2, "if": 3}
+    if node[0] == "call":
+        name, args = node[1:]
+        if ((name in exact and len(args) != exact[name])
+                or name == "cond" and (len(args) < 3 or len(args) % 2 != 1)
+                or name == "position" and len(args) > 1):
+            return False
+        return all(_tile_call_counts_valid(arg) for arg in args)
+    if node[0] in ("AND", "OR"):
+        return all(_tile_call_counts_valid(part) for part in node[1])
+    if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE", "ADD", "SUB", "MUL", "DIV", "MOD", "neg"):
+        return all(_tile_call_counts_valid(part) for part in node[1:])
+    return True
+
+
+def _tile_eliminates_connections(node):
+    return (_tile_stops_on_constant(node, False) or node[0] == "num" and node[1] < 1
+            or node[0] == "neg" and node[1][0] == "num")
 
 
 def tile_group_by_wildcard_or_position(use, manifest):
@@ -16281,7 +16417,7 @@ def tile_group_web_apps_connection_name(use, manifest):
         return any(name != "*" and _worker_name_acceptance(name) == (True, False) for name in missing)
     step = _tile_connection_step(identifier)
     return bool(step and step[0] != "*" and _worker_name_acceptance(step[0]) == (True, False)
-                and all(_tile_position(test) or _tile_selector_test(test) for test in step[1]))
+                and _tile_predicates_supported(step[1]))
 
 
 def _tile_group_index_starts_with_hyphen(identifier):
@@ -16331,15 +16467,42 @@ def tile_group_index_traverses_scalar(use, manifest):
 def _tile_index_uses_last_position(identifier):
     def calls_last(node):
         if node[0] == "call":
-            return node[1:] == ("last", ())
+            name, parts = node[1:]
+            if name == "last" and not parts:
+                return True
+            if name in ("if", "cond") and len(parts) >= 3 and len(parts) % 2 == 1:
+                for when, then in zip(parts[:-1:2], parts[1:-1:2], strict=True):
+                    if calls_last(when):
+                        return True
+                    if _tile_stops_on_constant(when, False):
+                        continue
+                    if calls_last(then):
+                        return True
+                    if _tile_stops_on_constant(when, True):
+                        return False
+                return calls_last(parts[-1])
+            return any(calls_last(part) for part in parts)
         if node[0] == "neg":
             return calls_last(node[1])
-        if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE"):
+        if node[0] in ("AND", "OR"):
+            for part in node[1]:
+                if calls_last(part):
+                    return True
+                if _tile_stops_on_constant(part, node[0] == "OR"):
+                    return False
+        if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE", "ADD", "SUB", "MUL", "DIV", "MOD"):
             return any(calls_last(operand) for operand in node[1:])
         return False
 
     step = _tile_connection_step(identifier)
-    return bool(step and any(calls_last(test) for test in step[1]))
+    if not step or not all(_tile_call_counts_valid(test) for test in step[1]):
+        return False
+    for test in step[1]:
+        if calls_last(test):
+            return True
+        if _tile_eliminates_connections(test):
+            return False
+    return False
 
 
 def tile_group_uses_last_position(use, manifest):
@@ -16361,7 +16524,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
         return False
     identifier = tile[0].get("index_identifier")
     return (isinstance(identifier, str) and identifier != ""
-            and not _tile_group_connection_name(identifier)
+            and not _tile_group_plain_connection(identifier)
             and not _tile_group_connection_attribute(identifier)
             and not _tile_missing_attribute(identifier)
             and not _tile_filtered_connection(identifier)

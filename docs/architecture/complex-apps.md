@@ -2576,7 +2576,10 @@ The group key can be the target ID, the
 recorded target case type, or the recorded connection kind. A wildcard considers
 all direct connections. Filters and one-based positions apply in order, so a
 filter before a position chooses among matching connections and one after it
-can discard the chosen connection. HQ's restore writes the index names in
+can discard the chosen connection. Connection filters can match text exactly
+or by prefix, suffix or substring. A comparison can use another connection
+value, literal text or a join. A conditional applies only its selected test.
+HQ's restore writes the index names in
 lexical order. Core truncates fractional positions toward zero. The list reads
 one key per case and stops if the selector matches multiple connections. The
 form-entry companion can collect distinct keys across selected records. The case list and its

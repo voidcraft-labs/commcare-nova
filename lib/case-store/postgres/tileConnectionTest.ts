@@ -1,5 +1,7 @@
 import { type RawBuilder, sql } from "kysely";
+import { JAVA_TRIMMED_CHARACTERS } from "@/lib/case-store/sql/coreSortNumber";
 import {
+	type CaseTileConnectionField,
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
@@ -15,6 +17,16 @@ const INDEX_COLUMNS = {
 	"case-type": "grouping_index.target_case_type",
 	relationship: "grouping_index.relationship",
 } as const;
+
+/** A case restore trims the index element's text and keeps its attributes. */
+export function tileConnectionValue(
+	field: CaseTileConnectionField,
+): RawBuilder<string> {
+	const value = sql.ref(INDEX_COLUMNS[field]);
+	return field === "connected-case"
+		? sql<string>`btrim(${value}, ${JAVA_TRIMMED_CHARACTERS})`
+		: sql<string>`${value}`;
+}
 
 const POSITION_OPERATORS = {
 	"=": sql`=`,
@@ -36,9 +48,9 @@ function textRead(operand: CaseTileTextOperand): RawBuilder<string> {
 		case "text":
 			return sql`${operand.value}::text`;
 		case "connection":
-			return sql`${sql.ref(INDEX_COLUMNS[operand.field])}::text`;
+			return tileConnectionValue(operand.field);
 		case "concat":
-			return sql`array_to_string(array[${sql.join(operand.parts.map(textRead))}], '')`;
+			return sql`array_to_string(array[${sql.join(operand.parts.map(textRead))}]::text[], '')`;
 	}
 }
 
@@ -57,12 +69,16 @@ function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
 			return sql<boolean>`${positionRead(test.left)} ${POSITION_OPERATORS[test.operation]} ${positionRead(test.right)}`;
 		}
 		case "is":
-			return sql<boolean>`${sql.ref(INDEX_COLUMNS[test.field])} = ${test.value}`;
+			return sql<boolean>`${tileConnectionValue(test.field)} = ${test.value}`;
 		case "is-not":
-			return sql<boolean>`${sql.ref(INDEX_COLUMNS[test.field])} <> ${test.value}`;
+			return sql<boolean>`${tileConnectionValue(test.field)} <> ${test.value}`;
 		case "match-text": {
 			const value = textRead(test.value);
 			const pattern = textRead(test.pattern);
+			if (test.operation === "=")
+				return sql<boolean>`${value} collate "C" = ${pattern}`;
+			if (test.operation === "!=")
+				return sql<boolean>`${value} collate "C" <> ${pattern}`;
 			if (test.operation === "starts-with")
 				return sql<boolean>`left(${value}, char_length(${pattern})) collate "C" = ${pattern}`;
 			if (test.operation === "ends-with")
@@ -79,6 +95,11 @@ function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
 		}
 		case "not":
 			return sql<boolean>`not (${tileConnectionTest(test.test)})`;
+		case "text-present":
+			return sql<boolean>`length(${textRead(test.value)}) > 0`;
+		case "choose":
+			return sql<boolean>`case when ${tileConnectionTest(test.when)}
+				then ${tileConnectionTest(test.yes)} else ${tileConnectionTest(test.no)} end`;
 		case "constant":
 			return test.matches ? sql<boolean>`true` : sql<boolean>`false`;
 	}

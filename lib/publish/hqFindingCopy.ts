@@ -587,6 +587,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 
 	"menus-and-case-lists/case-tile-group-uses-last-position":
 		"CommCare cannot use last() to open the grouped case list. In CommCare HQ’s Case List settings, you can choose a named connection or select it by a specific position.",
+	"menus-and-case-lists/case-tile-group-by-missing-connection-attribute":
+		"CommCare cannot open the grouped list because case connections have no attribute with this name. In CommCare HQ’s Case List settings, you can group by the connection itself, its case type or its relationship.",
 	"case-search/name-check-allows-both-quote-delimiters":
 		"CommCare HQ rejects a Search name that includes both single and double quotation marks. In CommCare HQ, you can add a check to the Name prompt that explains which characters workers can use.",
 	"case-search/address-receiver-uses-a-reserved-component-name":

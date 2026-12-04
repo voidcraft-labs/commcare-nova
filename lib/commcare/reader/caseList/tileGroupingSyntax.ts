@@ -10,8 +10,17 @@ import {
 	type CaseTileTextOperand,
 	caseTileTextOperations,
 	isTilePositionTest,
+	tileConnectionPosition,
 } from "@/lib/domain/caseTileConnectionTest";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import {
+	FUNCTION_REGISTRY,
+	functionArityIssue,
+} from "@/lib/domain/expressionFunctions";
+import {
+	type FormSyntax,
+	staticBoolean,
+	visitSyntax,
+} from "../../xpath/formSyntax";
 import { sharedFormSyntax } from "../syntaxRead";
 import { literalText } from "./literalText";
 
@@ -68,6 +77,44 @@ function textOperand(node: FormSyntax): CaseTileTextOperand | undefined {
 	}
 }
 
+/** These operands are converted even when the same operand would be ignored
+ * as the result of an entire filter. */
+function booleanTest(node: FormSyntax): CaseTileConnectionTest | undefined {
+	const test = connectionTest(node);
+	if (test) return test;
+	const value = textOperand(node);
+	if (value) return { kind: "text-present", value };
+	const position = positionOperand(node);
+	if (position !== undefined)
+		return {
+			kind: "constant",
+			matches: position === "position" || Math.abs(position) > 1e-12,
+		};
+}
+
+function fixedTruth(
+	node: FormSyntax,
+	parsed: CaseTileConnectionTest | undefined,
+) {
+	return (
+		staticBoolean(node) ??
+		(parsed?.kind === "constant" ? parsed.matches : undefined)
+	);
+}
+
+function choiceTest(
+	args: readonly FormSyntax[],
+): CaseTileConnectionTest | undefined {
+	if (args.length === 1) return connectionTest(args[0]);
+	const when = booleanTest(args[0]);
+	if (!when) return;
+	const yes = connectionTest(args[1]);
+	const no = choiceTest(args.slice(2));
+	if (yes && no) return { kind: "choose", when, yes, no };
+	const fixed = fixedTruth(args[0], when);
+	if (fixed !== undefined) return fixed ? yes : no;
+}
+
 function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 	if (node.kind === "group") return connectionTest(node.value);
 	if (node.kind === "call") {
@@ -76,6 +123,15 @@ function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 			(node.name === "true" || node.name === "false")
 		)
 			return { kind: "constant", matches: node.name === "true" };
+		if (node.name === "boolean" && node.args.length === 1)
+			return booleanTest(node.args[0]);
+		if (
+			(node.name === "if" && node.args.length === 3) ||
+			(node.name === "cond" &&
+				node.args.length >= 3 &&
+				node.args.length % 2 === 1)
+		)
+			return choiceTest(node.args);
 		const operation = caseTileTextOperations.find(
 			(match) => match === node.name,
 		);
@@ -87,13 +143,16 @@ function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 			);
 		}
 		if (node.name !== "not" || node.args.length !== 1) return;
-		const test = connectionTest(node.args[0]);
+		const test = booleanTest(node.args[0]);
 		return test && { kind: "not", test };
 	}
 	if (node.kind !== "binary") return;
 	if (node.op === "and" || node.op === "or") {
-		const left = connectionTest(node.left);
-		const right = connectionTest(node.right);
+		const left = booleanTest(node.left);
+		const right = booleanTest(node.right);
+		const fixed = fixedTruth(node.left, left);
+		if (!right && fixed === (node.op === "or"))
+			return { kind: "constant", matches: fixed };
 		const kind = node.op === "and" ? "all" : "any";
 		return left && right && combineTests(kind, [left, right]);
 	}
@@ -111,10 +170,22 @@ function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 			return { kind: "compare-position", operation: node.op, left, right };
 	}
 	if (node.op !== "=" && node.op !== "!=") return;
-	const field = connectionField(node.left) ?? connectionField(node.right);
-	const value = literalText(node.right, true) ?? literalText(node.left, true);
-	if (field !== undefined && value !== undefined)
-		return { kind: node.op === "=" ? "is" : "is-not", field, value };
+	const value = textOperand(node.left);
+	const pattern = textOperand(node.right);
+	if (!value || !pattern) return;
+	const simple =
+		value.kind === "connection" &&
+		connectionField(node.left) &&
+		pattern.kind === "text"
+			? { field: value.field, value: pattern.value }
+			: pattern.kind === "connection" &&
+					connectionField(node.right) &&
+					value.kind === "text"
+				? { field: pattern.field, value: value.value }
+				: undefined;
+	return simple
+		? { kind: node.op === "=" ? "is" : "is-not", ...simple }
+		: { kind: "match-text", operation: node.op, value, pattern };
 }
 
 function combineTests(
@@ -134,10 +205,158 @@ function predicate(node: FormSyntax): CaseTileConnectionPredicate | undefined {
 	return connectionTest(node);
 }
 
+function selectsNoConnections(predicate: CaseTileConnectionPredicate): boolean {
+	return (
+		(predicate.kind === "constant" && !predicate.matches) ||
+		(predicate.kind === "position" &&
+			tileConnectionPosition(predicate.position) === 0)
+	);
+}
+
+function readPredicates(
+	nodes: readonly FormSyntax[],
+): CaseTileConnectionPredicate[] | undefined {
+	const predicates: CaseTileConnectionPredicate[] = [];
+	let candidates = true;
+	for (const node of nodes) {
+		const parsed = predicate(node);
+		if (parsed === undefined) {
+			if (candidates) return;
+			continue;
+		}
+		predicates.push(parsed);
+		// A later filter receives no candidates, so Core never evaluates it.
+		candidates &&=
+			!selectsNoConnections(parsed) && staticBoolean(node) !== false;
+	}
+	return predicates;
+}
+
+function unpackFilters(node: FormSyntax): {
+	step: FormSyntax;
+	filters: FormSyntax[];
+} {
+	const filters: FormSyntax[] = [];
+	while (node.kind === "filter") {
+		filters.unshift(node.where);
+		node = node.base;
+	}
+	return { step: node, filters };
+}
+
+/** Each connection supplies one attribute of the selected kind. Its filter
+ * sees the attribute text and position one. */
+function projectKeyTest(
+	node: FormSyntax,
+	attribute: string,
+): FormSyntax | undefined {
+	switch (node.kind) {
+		case "self":
+			return {
+				...node,
+				kind: "axis",
+				axis: "attribute",
+				value: { ...node, kind: "name", name: attribute, wildcard: false },
+			};
+		case "binary": {
+			const left = projectKeyTest(node.left, attribute);
+			const right = projectKeyTest(node.right, attribute);
+			return left && right && { ...node, left, right };
+		}
+		case "call": {
+			if (node.name === "position" && node.args.length === 0)
+				return { from: node.from, to: node.to, kind: "number", value: 1 };
+			const args = node.args.map((part) => projectKeyTest(part, attribute));
+			if (args.every((part) => part !== undefined)) return { ...node, args };
+			return;
+		}
+		case "group":
+		case "negative": {
+			const value = projectKeyTest(node.value, attribute);
+			return value && { ...node, value };
+		}
+		case "number":
+		case "string":
+			return node;
+	}
+}
+
+function readKeyTests(
+	filters: readonly FormSyntax[],
+	attribute: string,
+	room: CaseTileConnectionPredicate[],
+): boolean {
+	for (const filter of filters) {
+		const projected = projectKeyTest(filter, attribute);
+		const test = projected && predicate(projected);
+		if (!test) {
+			if (room.some(selectsNoConnections)) continue;
+			return false;
+		}
+		room.push(
+			test.kind === "position"
+				? {
+						kind: "constant",
+						matches: tileConnectionPosition(test.position) === 1,
+					}
+				: test,
+		);
+	}
+	return true;
+}
+
 type TileGroupSelector = Pick<
 	CaseTileGrouping,
 	"identifier" | "key" | "test" | "predicates"
 >;
+
+function abbreviatedSelfAtTail(node: FormSyntax): boolean {
+	if (node.kind === "child") return abbreviatedSelfAtTail(node.step);
+	if (node.kind === "filter") return abbreviatedSelfAtTail(node.base);
+	return node.kind === "self";
+}
+
+function connectionSteps(node: FormSyntax): FormSyntax[] | undefined {
+	if (
+		node.kind === "self" ||
+		(node.kind === "axis" &&
+			node.axis === "self" &&
+			node.value.kind === "call" &&
+			node.value.name === "node" &&
+			node.value.args.length === 0)
+	)
+		return [];
+	if (node.kind === "filter") {
+		// Core only accepts the abbreviated self axis as a whole path step.
+		if (abbreviatedSelfAtTail(node.base)) return;
+		const steps = connectionSteps(node.base);
+		const last = steps?.pop();
+		if (steps && last) return [...steps, { ...node, base: last }];
+		return;
+	}
+	if (node.kind !== "child") return [node];
+	if (!node.left || node.descendant) return;
+	const prefix = connectionSteps(node.left);
+	const suffix = connectionSteps(node.step);
+	return prefix && suffix && [...prefix, ...suffix];
+}
+
+/** Core constructs each function before evaluating any filter or branch. */
+function knownGroupingCalls(node: FormSyntax): boolean {
+	let known = true;
+	visitSyntax(node, (part) => {
+		if (part.kind !== "call") return;
+		if (part.name === "last" || part.name === "node") {
+			known &&= part.args.length === 0;
+			return;
+		}
+		const signature = FUNCTION_REGISTRY.get(part.name);
+		known &&=
+			signature !== undefined &&
+			functionArityIssue(part.name, part.args.length, signature) === undefined;
+	});
+	return known;
+}
 
 /** Read a direct connection selector and the attribute the last step names. */
 function readTileGroupIdentifier(
@@ -145,17 +364,20 @@ function readTileGroupIdentifier(
 ): (TileGroupSelector & { missingAttribute?: string }) | undefined {
 	if (typeof value !== "string") return;
 	const read = sharedFormSyntax(value);
-	if (!read.ok || !read.node) return;
-	let selection = read.node;
+	if (!read.ok || !read.node || !knownGroupingCalls(read.node)) return;
+	const steps = connectionSteps(read.node);
+	if (!steps || steps.length < 1 || steps.length > 2) return;
+	let [selection, attributeStep] = steps;
 	let key: CaseTileGrouping["key"];
 	let missingAttribute: string | undefined;
-	if (selection.kind === "child") {
-		if (!selection.left || selection.descendant) return;
-		const attribute = connectionField(selection.step);
+	let keyFilters: FormSyntax[] = [];
+	if (attributeStep) {
+		const { step, filters } = unpackFilters(attributeStep);
+		keyFilters = filters;
+		const attribute = connectionField(step);
 		if (attribute === "case-type" || attribute === "relationship")
 			key = attribute;
 		else {
-			const step = selection.step;
 			if (
 				step.kind !== "axis" ||
 				step.axis !== "attribute" ||
@@ -165,15 +387,22 @@ function readTileGroupIdentifier(
 				return;
 			missingAttribute = step.value.name;
 		}
-		selection = selection.left;
 	}
-	const predicates: CaseTileConnectionPredicate[] = [];
-	while (selection.kind === "filter") {
-		const step = predicate(selection.where);
-		if (step === undefined) return;
-		predicates.unshift(step);
-		selection = selection.base;
-	}
+	const { step, filters } = unpackFilters(selection);
+	selection = step;
+	const predicates = readPredicates(filters);
+	if (!predicates) return;
+	if (
+		key !== undefined &&
+		!readKeyTests(
+			keyFilters,
+			key === "case-type" ? "case_type" : "relationship",
+			predicates,
+		)
+	)
+		return;
+	if (selection.kind === "axis" && selection.axis === "child")
+		selection = selection.value;
 	if (
 		selection.kind !== "name" ||
 		(selection.name !== "*" &&
@@ -217,20 +446,47 @@ export function tileGroupMissingAttribute(
  * the held selectors. A string mentioning "last()" is still just text. */
 export function tileGroupUsesLastPosition(value: string): boolean {
 	const read = sharedFormSyntax(value);
-	if (!read.ok || !read.node) return false;
+	if (!read.ok || !read.node || !knownGroupingCalls(read.node)) return false;
 	const callsLast = (node: FormSyntax): boolean => {
-		if (node.kind === "call")
-			return node.name === "last" && node.args.length === 0;
+		if (node.kind === "call") {
+			const { name, args } = node;
+			if (name === "last" && args.length === 0) return true;
+			if (
+				(name === "if" && args.length === 3) ||
+				(name === "cond" && args.length >= 3 && args.length % 2 === 1)
+			) {
+				for (let index = 0; index < args.length - 1; index += 2) {
+					if (callsLast(args[index])) return true;
+					const condition = booleanTest(args[index]);
+					const fixed = fixedTruth(args[index], condition);
+					if (fixed === false) continue;
+					if (callsLast(args[index + 1])) return true;
+					if (fixed === true) return false;
+				}
+				return callsLast(args[args.length - 1]);
+			}
+			return args.some(callsLast);
+		}
 		if (node.kind === "group" || node.kind === "negative")
 			return callsLast(node.value);
-		if (node.kind === "binary")
+		if (node.kind === "binary") {
+			const left = booleanTest(node.left);
+			if (
+				(node.op === "and" || node.op === "or") &&
+				fixedTruth(node.left, left) === (node.op === "or")
+			)
+				return false;
 			return callsLast(node.left) || callsLast(node.right);
+		}
 		return false;
 	};
-	let step = read.node.kind === "child" ? read.node.left : read.node;
-	while (step?.kind === "filter") {
-		if (callsLast(step.where)) return true;
-		step = step.base;
+	for (const step of connectionSteps(read.node) ?? []) {
+		for (const node of unpackFilters(step).filters) {
+			if (callsLast(node)) return true;
+			const test = predicate(node);
+			if (test && (selectsNoConnections(test) || staticBoolean(node) === false))
+				return false;
+		}
 	}
 	return false;
 }
