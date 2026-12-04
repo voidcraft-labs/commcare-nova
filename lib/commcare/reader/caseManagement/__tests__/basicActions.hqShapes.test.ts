@@ -275,7 +275,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 	// it binds with no type, so a Hidden Value bound `xsd:dateTime` saves its
 	// day alone there (Core's `Recalculate.wrapData`), while Nova saves a date
 	// and time through its `nova_datetime_` sibling, which keeps the moment.
-	it("refuses a Hidden Value bound `xsd:dateTime` that an update names straight, and reads it through Nova's sibling", async () => {
+	it("keeps the distinct day and instant saves of a calculated clock", async () => {
 		const doc = buildDoc({
 			caseTypes: [
 				{
@@ -324,7 +324,6 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 				},
 			],
 		});
-		const STRAIGHT = `${F}/a-date-and-time-saved-straight-in-no-shape-nova-keeps`;
 		const throughSibling = await readCases(doc);
 		expect(codes(throughSibling)).toEqual([]);
 		const straight = await readCases(doc, {
@@ -338,7 +337,25 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 					"/data/seen";
 			},
 		});
-		expect(codes(straight)).toContain(STRAIGHT);
+		expect(codes(straight)).toEqual([]);
+		for (const [variant, fieldPath, type] of [
+			[throughSibling, "/data/nova_datetime_seen", "datetime"],
+			[straight, "/data/seen", "date"],
+		] as const) {
+			const whole = await variant.whole;
+			if (whole?.kind !== "read")
+				throw new Error(JSON.stringify(whole?.findings));
+			const held = whole.draft.doc;
+			expect(held.caseTypes?.[0]?.properties).toContainEqual(
+				expect.objectContaining({ name: "seen_at", data_type: type }),
+			);
+			const plan = planFormCaseWire(held, Object.values(held.forms)[0].uuid);
+			expect(plan.kind).toBe("basic");
+			if (plan.kind === "basic")
+				expect(plan.actions.update_case.update.seen_at?.question_path).toBe(
+					fieldPath,
+				);
+		}
 	});
 
 	it("keeps an explicitly typed hidden stamp separate from the day Case Management writes", async () => {
