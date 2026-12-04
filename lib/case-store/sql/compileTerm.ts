@@ -1275,9 +1275,14 @@ function jsonbColumnRead(args: {
 		return sql`(case when jsonb_typeof(${raw}) = 'string' then ${numeric} else ${eb.cast(jsonRead, cast)} end)`;
 	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
-	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
-	if (dataType === "date" || dataType === "time")
-		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
+	if (dataType === "multi_select")
+		return sql`case when jsonb_typeof(${jsonRead}) = 'string'
+			then to_jsonb(string_to_array(nullif(${jsonRead} #>> '{}', ''), ' '))
+			else ${jsonRead} end`;
+	if (dataType === "date") return compileStoredDate(jsonRead);
+	if (dataType === "time")
+		return sql`case when pg_input_is_valid(${jsonRead}, 'time')
+			then (${jsonRead})::time end`;
 	return eb.cast(jsonRead, cast);
 }
 

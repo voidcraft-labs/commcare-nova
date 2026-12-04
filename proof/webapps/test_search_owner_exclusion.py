@@ -132,7 +132,11 @@ def test_the_list_uses_the_same_owner_exclusion_on_the_worker_restore(
 def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.bases import _pages
     from proof.matrix.bases.search import BASE
     from proof.matrix.variants.case_search import _normalized, owner_exclusion_on_an_ordered_text
 
@@ -150,6 +154,7 @@ def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         author = Authoring(project.unit, {}, document.id, editor_driver, project.unit.operation)
         owner_exclusion_on_an_ordered_text(author, project.app_id)
+        _pages.save_case_actions(author, project.app_id, 1, 0, updates={"check_note": "/data/check_note"})
         held = operations.held_app(project.unit, project.app_id)
         menu = held.modules[1]
         menu_id = menu.unique_id
@@ -165,6 +170,7 @@ def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
             if phase == "published":
                 later_review = republish_linked_form(
                     author, BASE, project.app_id, 1, 0, "/data/check_note", "search-only-owner-rule",
+                    capture_source=lambda source: write_evidence("search-only-owner-rule-source", source),
                 )
             saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_LIST, project.app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
@@ -176,20 +182,40 @@ def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
                     suite = etree.fromstring(archive.read("suite.xml"))
                 local_nodesets = suite.xpath("./entry[command/@id='m1-f0']/session/datum/@nodeset")
                 assert any(list_filter in nodeset and blocked not in nodeset for nodeset in local_nodesets), local_nodesets
-                run = Session(release, editor_driver).run([
-                    *steps.open_app("Client search"), *steps.choose("Active clients"),
-                    *steps.arrive(any_screen=True), steps.SCREEN,
-                    *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
-                ])
-                requests = [search.values("commcare_blacklisted_owner_ids") for search in release.hq.searches]
-                observation = {
-                    "requests": requests, "screens": run.screens, "outcomes": run.outcomes,
-                    "errors": run.page_errors, "dialogs": run.dialogs,
-                }
-                evidence(phase, observation)
-                assert not run.page_errors and not run.dialogs, observation
-                assert requests == [(f"{blocked} other-blocked",)], observation
-                assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == [
-                    "row-search-only-owner-visible",
-                ], observation
+                with release.run("save the searched case"):
+                    answer = f"Checked client from {phase} app"
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app("Client search"), *steps.choose("Active clients"),
+                        *steps.arrive(any_screen=True), steps.SCREEN,
+                        *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                        *steps.select_case("search-only-owner-visible"), *steps.choose("Followup Form"),
+                        *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", answer), *steps.submit_form(),
+                    ], release.acting, deadline=45)
+                    requests = [search.values("commcare_blacklisted_owner_ids") for search in release.hq.searches]
+                    observation = {
+                        "requests": requests, "screens": run.screens, "outcomes": run.outcomes,
+                        "errors": run.page_errors, "dialogs": run.dialogs,
+                    }
+                    evidence(phase, observation)
+                    assert not run.page_errors and not run.dialogs, observation
+                    assert requests == [(f"{blocked} other-blocked",)], observation
+                    assert [row["id"] for row in run.screens[1]["list"]["rows"]] == [
+                        "row-search-only-owner-visible",
+                    ], observation
+                    questions = run.screens[-1]["form"]["questions"]
+                    assert [question["label"] for question in questions] == [
+                        "What did you check?" if phase == "source" else "Record the visit for the linked case",
+                    ], observation
+                    [response] = run.answered("submit-all")
+                    assert response.json()["status"] == "success", response.json()
+                    [submission] = release.hq.submissions
+                    posted = etree.fromstring(submission.instance)
+                    assert posted.findtext("{*}check_note") == answer
+                    assert posted.findtext(".//{*}case/{*}update/{*}check_note") == answer
+                    for case in cases:
+                        row = CommCareCase.objects.get_case(case.case_id, release.domain)
+                        if case.case_id == "search-only-owner-visible":
+                            assert row.case_json["check_note"] == answer
+                        else:
+                            assert "check_note" not in row.case_json
         later_review()

@@ -373,7 +373,10 @@ the form first saves that calculation in an untyped Hidden Value.
 A Text value can also carry over to a Date property when a case changes type.
 It stays as saved until a Date write runs. When the write condition is false,
 the earlier value stays on the record. When the write runs, a new Date answer
-replaces it, and a submitted blank leaves the property empty.
+replaces it, and a submitted blank leaves the property empty. Existing text
+can also stay on a Date and time, Time, Location, or Multiple choice property.
+The original value stays available when you review the case. A worker who
+enters a new answer still uses the destination's question type.
 
 A basic case update brought in from CommCare HQ can keep a write through a
 case connection named **user** when the connection leads to one declared

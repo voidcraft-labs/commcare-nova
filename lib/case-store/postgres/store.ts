@@ -6658,8 +6658,8 @@ export class PostgresCaseStore implements CaseStore {
 			properties: Record<string, unknown>;
 		},
 	): void {
-		// A type change can put existing text under a numeric or date declaration.
-		// Validate every explicit write, even when it repeats the retained text.
+		// A type change or a native untyped case leaf can put saved text under
+		// a typed declaration. Explicit typed answers still pass validation.
 		let candidate = args.properties;
 		if (args.writtenProperties !== undefined || args.copiedCaseLeaves?.size) {
 			for (const key of validator.lexicallyRetainedProperties) {

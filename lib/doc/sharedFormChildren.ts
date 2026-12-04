@@ -5,6 +5,7 @@ import {
 	type Module,
 	makeTranslationUnitId,
 	NAMED_TILE_SLOTS,
+	savedFieldSortId,
 	snapshotTranslationUnits,
 	translationUnitIdSchema,
 	type Uuid,
@@ -49,6 +50,8 @@ export function initialSharedChild(
 		for (const column of config.columns) {
 			const old = column.uuid;
 			column.uuid = mint("column", old);
+			if (column.sort?.savedFieldSort)
+				remap.set(savedFieldSortId(old), savedFieldSortId(column.uuid));
 			binding("column", old, column.uuid);
 			if (column.kind === "calculated") {
 				for (const item of column.texts ?? []) {
@@ -103,6 +106,9 @@ export function initialSharedChild(
 				]),
 			);
 		const slots = config.tile?.namedSlots;
+		if (config.tile?.alternatePropertyColumns)
+			config.tile.alternatePropertyColumns =
+				config.tile.alternatePropertyColumns.map(mapped);
 		if (slots)
 			for (const slot of NAMED_TILE_SLOTS) slots[slot] = mapped(slots[slot]);
 		route.caseListConfig = config;
