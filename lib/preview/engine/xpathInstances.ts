@@ -1059,7 +1059,7 @@ export function searchResultsXPathInstance(
 									...CASE_INDEX_TEMPLATE,
 									children: indices.map((index) => ({
 										name: index.identifier,
-										value: index.ancestor_id,
+										value: normalizeCaseScalarTextValue(index.ancestor_id),
 										attributes: {
 											case_type: index.target_case_type,
 											...(index.relationship === "extension"

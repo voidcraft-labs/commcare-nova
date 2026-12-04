@@ -148,6 +148,7 @@ export interface AcceptReadingInput {
 		| "appStrings"
 		| "recordDialect"
 		| "sourceProjectFactories"
+		| "sourceSearchIndexingAvailable"
 		| "saveOnlyEditedApplied"
 		| "caseListActionsApplied"
 		| "knownSharedCaseKeys"
@@ -873,6 +874,7 @@ function* fixedPointCheck(
 					lookup: input.reader.lookup,
 					organization: input.reader.organization,
 					sourceProjectFactories: input.reader.sourceProjectFactories,
+					sourceSearchIndexingAvailable: input.reader.sourceSearchIndexingAvailable,
 					media: input.reader.media,
 					appStrings: input.reader.appStrings,
 					recordDialect: input.reader.recordDialect,

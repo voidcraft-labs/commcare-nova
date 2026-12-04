@@ -566,6 +566,16 @@ export async function readReadingProjectData(input: {
 	const factories = await factoryReads.read();
 	if (factories.kind === "failed") return factories;
 	const sourceProjectFactories = factories.facts;
+	let sourceSearchIndexingAvailable: boolean | undefined;
+	if (
+		[input.source, input.alsoSource].some(
+			(source) => source?.profile.custom_properties?.["cc-index-case-search-results"] === "yes",
+		)
+	) {
+		const flag = await readHqSourceFlag(creds, domain, "CUSTOM_PROPERTIES", { cancel });
+		if (flag.kind === "applied" || flag.kind === "not-applied")
+			sourceSearchIndexingAvailable = flag.kind === "applied";
+	}
 
 	const tags = lookups.tables.map((read) => read.table.tag);
 	const projectTables = await project.tables(tags);
@@ -605,6 +615,7 @@ export async function readReadingProjectData(input: {
 		kind: "read",
 		data: {
 			sourceProjectFactories,
+			sourceSearchIndexingAvailable,
 			suiteDetails,
 			...assembleReadingProjectData({
 				origin: { server: input.server, domain },

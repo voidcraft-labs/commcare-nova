@@ -75,6 +75,8 @@ export interface ReaderInput {
 		InstanceFactories,
 		"locations" | "mobileReports"
 	>;
+	/** HQ only writes custom profile properties for builds in an enabled space. */
+	readonly sourceSearchIndexingAvailable?: boolean;
 	/** Discovery before fetching source project settings. No declaration is inferred from observing a read. */
 	readonly observeFactory?: (
 		kind: ConditionalFactory,

@@ -147,7 +147,10 @@ const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 				ctx.input.source.profile.custom_properties?.[
 					"cc-index-case-search-results"
 				];
-			if (mode !== "yes" && hasEffectiveSearch(provisionalDocument(ctx))) {
+			if (
+				(mode !== "yes" || ctx.input.sourceSearchIndexingAvailable === false) &&
+				hasEffectiveSearch(provisionalDocument(ctx))
+			) {
 				ctx.writeDraft(() => {
 					ctx.draft.appSettings.searchResultMode = "unindexed";
 				});

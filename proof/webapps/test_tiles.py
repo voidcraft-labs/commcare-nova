@@ -915,6 +915,16 @@ def test_search_grouping_reads_the_relationship_of_the_installed_result_tree(
                 hq_menu = operations.held_app(unit, app_id).get_module(2)
                 hq_form = hq_menu.get_form(0)
                 identities = hq_menu.unique_id, hq_form.unique_id, hq_form.xmlns
+                saved = pages.fresh_section_save(
+                    editor_driver, unit, pages.CASE_LIST, app_id, hq_menu.unique_id, unit=unit,
+                )
+                assert saved.save and saved.save.status == 200, (saved.alerts, saved.unsent)
+                saved_short = operations.held_app(unit, app_id).to_json()["modules"][2]["case_details"]["short"]
+                assert saved_short["case_tile_group"]["index_identifier"] == "parent[boolean(@relationship)]/@case_type"
+                assert all(
+                    column.get("horizontal_align") and column.get("vertical_align") and column.get("font_size")
+                    for column in saved_short["columns"]
+                )
                 with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
                     with author.step(f"search-result-tile-api-{mode}"):
                         credential = operations.seed_api_user(unit, READER, mobile_access=True)
