@@ -107,6 +107,8 @@ export function localizedNavMediaDicts(
 	if (manifest)
 		for (const code of localization.languages) {
 			const stored = localization.storedMenuMedia(code, carrier);
+			if (stored.iconAddress !== undefined)
+				media_image[code] = stored.iconAddress;
 			if (stored.audioAddress !== undefined)
 				media_audio[code] = stored.audioAddress;
 			for (const [role, dictionary] of [
@@ -116,7 +118,9 @@ export function localizedNavMediaDicts(
 				const asset = stored[role];
 				if (
 					asset != null &&
-					(role !== "audioLabel" || stored.audioAddress === undefined)
+					(role === "audioLabel"
+						? stored.audioAddress === undefined
+						: stored.iconAddress === undefined)
 				)
 					dictionary[code] =
 						asset === "blank" ? "" : requireAssetRef(asset, manifest, where);
@@ -127,6 +131,8 @@ export function localizedNavMediaDicts(
 			carrier.mediaByFormerCode ?? {},
 		)) {
 			if (localization.languages.includes(code)) continue;
+			if (slots.ordinaryIconAddress !== undefined)
+				media_image[code] = slots.ordinaryIconAddress;
 			if (slots.ordinaryAudioAddress !== undefined)
 				media_audio[code] = slots.ordinaryAudioAddress;
 			for (const [role, dictionary] of [
@@ -136,7 +142,9 @@ export function localizedNavMediaDicts(
 				const asset = slots[role];
 				if (
 					asset != null &&
-					(role !== "audioLabel" || slots.ordinaryAudioAddress === undefined)
+					(role === "audioLabel"
+						? slots.ordinaryAudioAddress === undefined
+						: slots.ordinaryIconAddress === undefined)
 				)
 					dictionary[code] =
 						asset === "blank" ? "" : requireAssetRef(asset, manifest, where);

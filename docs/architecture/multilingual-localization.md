@@ -259,6 +259,17 @@ Web Apps passes a direct HTTP address to the browser and consults the release
 media map for other values. Preview applies the same platform rules. Switching
 the item back to its shared icon removes the locale override.
 
+Case list image mappings keep the files keyed by their saved language codes.
+An ordinary mapping still shares one asset. A localized mapping projects
+its saved file for the requested code, then consults the full app's
+language order. A saved blank stops that lookup. If the named locale has
+no image, the worker consults the default locale from its installation
+profile. The default takes the first nonblank locale value in that
+profile's order. HQ calculates which files to package from the ordinary
+maps before applying the locale fallback, so the reader tracks file
+packaging separately from the localization it will show. The Builder
+edits one language's mapping file at a time.
+
 An audio address saved as generated locale text replaces the ordinary recording
 in that language. It stays on the owning navigation item as text. Android list
 menus play local files, and a grid long press hands an HTTP or HTTPS address to

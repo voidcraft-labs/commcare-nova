@@ -2619,7 +2619,8 @@ def _generated_navigation_address(use, locale_role, media_role, accepts):
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
         return None
     document = at.app.doc
-    languages = set(document.get("langs") or [])
+    ordered_languages = document.get("langs") or []
+    languages = set(ordered_languages)
     navigation = {}
     for menu_index, menu in enumerate(document.get("modules") or []):
         if not isinstance(menu, dict):
@@ -2643,7 +2644,10 @@ def _generated_navigation_address(use, locale_role, media_role, accepts):
             if value in (document.get("multimedia_map") or {}):
                 continue
             ordinary = carrier.get(media_role)
-            if isinstance(ordinary, dict) and any(ordinary.values()) and value != ordinary.get(code):
+            shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")
+            active = ordered_languages[:1] if shared else ordered_languages
+            effective = active[0] if shared and active else code
+            if isinstance(ordinary, dict) and any(ordinary.get(lang) for lang in active) and value != ordinary.get(effective):
                 return True
     return False
 
@@ -2659,7 +2663,7 @@ def generated_navigation_icon_address(use, manifest):
     """Android takes network image addresses; Web Apps takes direct HTTP."""
     return _generated_navigation_address(
         use, "icon", "media_image",
-        lambda value: bool(re.fullmatch(r"https?://[^\s/\x00]+[^\s\x00]*", value)),
+        lambda value: bool(re.fullmatch(r"https?://[^\s/\x00]+[^\r\n\x00]*", value, flags=re.IGNORECASE)),
     )
 
 
@@ -3406,6 +3410,10 @@ subcase's portable saved index name other than ``parent``."""
 invalid_basic_index_name = _subcase_reader(
     lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
 )
+
+# The retired manifest entry also read dormant rows. Frozen controls
+# carrying that entry still exercise the exact old predicate.
+stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
 
 extension = _subcase_reader(
     lambda form, subcase: subcase.get("relationship") == "extension" and _condition(subcase) != "never"

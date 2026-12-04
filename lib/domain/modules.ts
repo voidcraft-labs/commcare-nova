@@ -82,6 +82,7 @@ import {
 	sharedNavigationMediaSchema,
 } from "./navigationMedia";
 import { isPortableName } from "./portableName";
+import { ownRecordSchema, ownRecordValue } from "./records";
 import { searchResultDetailTextSchema } from "./searchResultDetailShape";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
@@ -986,6 +987,11 @@ const imageMapEntrySchema = z
 		match: z.literal("exact").optional(),
 		altText: z.string().optional(),
 		assetId: mediaAssetIdSchema.optional(),
+		/** Saved image slots by language code, including a present empty slot. */
+		filesByCode: ownRecordSchema(
+			z.string().min(1),
+			z.union([mediaAssetIdSchema, z.literal("blank")]),
+		).optional(),
 	})
 	.refine(oneMappingSource, { error: mappingSourceIssue })
 	.refine((row) => !(row.when && row.match), {
@@ -1295,7 +1301,10 @@ export function imageMapShowsImages(
 	column: Extract<Column, { kind: "image-map" }>,
 	mediaOn: boolean,
 ): boolean {
-	return mediaOn || column.mapping.every((row) => row.assetId === undefined);
+	return (
+		mediaOn ||
+		column.mapping.every((row) => caseImageMapAssets(row).length === 0)
+	);
 }
 
 /** Single id-mapping entry — value-to-label pair surfaced by the
@@ -1582,6 +1591,47 @@ export function idMappingEntry(value: string, label: string): IdMappingEntry {
  *  an image-map column's lookup. Constructing through the matching
  *  builder pins the key order against schema drift. */
 export type ImageMapEntry = z.infer<typeof imageMapEntrySchema>;
+
+/** The ordinary files a mapped case image can use. */
+export function caseImageMapAssets(entry: ImageMapEntry): MediaAssetId[] {
+	return [
+		...new Set(
+			[entry.assetId, ...Object.values(entry.filesByCode ?? {})].filter(
+				(file): file is MediaAssetId => file !== undefined && file !== "blank",
+			),
+		),
+	];
+}
+
+/** HQ reads the requested code first, then the installation's language order
+ * and then the earliest former code. A present blank stops this lookup. */
+export function caseImageMapFile(
+	entry: ImageMapEntry,
+	code: string | undefined,
+	languages: readonly string[],
+): MediaAssetId | "blank" | undefined {
+	const files = entry.filesByCode;
+	if (files === undefined) return entry.assetId;
+	const codes = code === undefined ? languages : [code, ...languages];
+	for (const pick of codes) {
+		const file = ownRecordValue(files, pick);
+		if (file !== undefined) return file;
+	}
+	const former = Object.keys(files).sort()[0];
+	return former === undefined ? undefined : ownRecordValue(files, former);
+}
+
+/** The default Core locale takes the first nonblank value in build language order. */
+export function defaultCaseImageMapFile(
+	entry: ImageMapEntry,
+	languages: readonly string[],
+): MediaAssetId | undefined {
+	return languages
+		.map((code) => caseImageMapFile(entry, code, languages))
+		.find(
+			(file): file is MediaAssetId => file !== undefined && file !== "blank",
+		);
+}
 
 /**
  * Constructs an image-map column. `mapping` is the lookup table from

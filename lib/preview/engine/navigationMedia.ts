@@ -1,3 +1,4 @@
+import { readLocaleValueAsCore } from "@/lib/commcare/localeFile";
 import { workerNavigationAudio } from "@/lib/commcare/multimedia/navigationAudioLocale";
 import {
 	type BlueprintDoc,
@@ -7,6 +8,7 @@ import {
 } from "@/lib/domain";
 import { installationLanguages } from "@/lib/domain/installationProfiles";
 import {
+	isNavigationIconAddress,
 	type NavigationMedia,
 	navigationFilesInLanguage,
 } from "@/lib/domain/navigationMedia";
@@ -33,8 +35,16 @@ export function previewNavigationMedia(
 			};
 		},
 		iconAddressAt(carrier: NavigationMedia | undefined) {
-			return carrier && language
-				? navigationFilesInLanguage(carrier, language, app, order).iconAddress
+			const stored =
+				carrier && language
+					? navigationFilesInLanguage(carrier, language, app, order).iconAddress
+					: undefined;
+			const selected =
+				stored === undefined
+					? undefined
+					: readLocaleValueAsCore("icon", stored);
+			return selected !== undefined && isNavigationIconAddress(selected)
+				? selected
 				: undefined;
 		},
 		audioAt(carrier: NavigationMedia | undefined) {

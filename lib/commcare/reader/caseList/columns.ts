@@ -78,7 +78,7 @@ import {
 } from "../heldText";
 import { dotInterpolate } from "../hqInterpolation";
 import { COLUMN_FORMAT_LABELS } from "../hqPageLabels";
-import { shownText } from "../hqText";
+import { cleanTrans, shownText } from "../hqText";
 import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { pendingPlaceholder, type ReadMode } from "../pendingExpressions";
 import { provisionalDocument } from "../provisional";
@@ -2754,8 +2754,8 @@ function readImageMap(
 	// schema brands it when the reading is parsed.
 	const mapping: (Omit<
 		Extract<Column, { kind: "image-map" }>["mapping"][number],
-		"assetId"
-	> & { assetId?: string })[] = [];
+		"assetId" | "filesByCode"
+	> & { assetId?: string; filesByCode?: Record<string, string> })[] = [];
 	const texts = recordFromEntries<Readonly<Record<string, string>>>([]);
 	let ok = true;
 	items.forEach((item, index) => {
@@ -2771,15 +2771,15 @@ function readImageMap(
 			})
 		)
 			ok = false;
-		const asset = readImageAsset(ctx, item);
+		const files = readImageAsset(ctx, item);
 		const definition = definitions[index];
-		if (asset === undefined || definition === undefined) ok = false;
+		if (files === undefined || definition === undefined) ok = false;
 		else
 			mapping.push({
 				...("text" in definition
 					? { when: pendingPlaceholder("condition") }
 					: definition),
-				...(asset !== null && { assetId: asset }),
+				...files,
 				...(description !== undefined && { altText: description }),
 			});
 	});
@@ -2796,33 +2796,64 @@ function readImageMap(
 	);
 }
 
-/** The asset of one image map entry's `{lang: jr://...}` map, through the media reader. */
+/** Keep each ordinary file chosen in HQ's case list editor. */
 function readImageAsset(
 	ctx: ReadContext,
 	item: JsonCursor,
-): string | null | undefined {
-	// Each language's image as HQ's build writes its app string, so a path stored in one
-	// language is the image of every language.
-	// A path the reader cannot know is left unclaimed, for the close to name at the entry.
-	const shown = shownTexts(item.peek("value"), appCodes(ctx));
-	if (shown === undefined) return undefined;
+): { assetId?: string; filesByCode?: Record<string, string> } | undefined {
+	const stored = item.peek("value");
+	const codes = appCodes(ctx);
+	const shown = shownTexts(stored, codes);
+	if (shown === undefined || !isJsonObject(stored)) return undefined;
+	// HQ packages a path before applying the app-string fallback. A blank
+	// saved under a language code is therefore significant even if the
+	// locale eventually shows the same image as every other language.
+	const full = cleanTrans(stored, codes);
+	const perLanguage = codes.map(
+		(code) => [code, cleanTrans(stored, [code, ...codes])] as const,
+	);
+	const raw = Object.entries(stored).flatMap(([code, value]) =>
+		typeof value === "string" ? [[code, value] as const] : [],
+	);
+	const paths = new Set(raw.map(([, value]) => value).filter(Boolean));
+	const preserveMap =
+		paths.size > 1 || (paths.size > 0 && raw.some(([, path]) => path === ""));
 	const read = readMediaMap(ctx, shown, {
 		site: { json: item, key: "value" },
 		place: item.place,
 		slot: "image_map_mapping",
+		...(preserveMap && { storedImagePaths: paths }),
+		imageMappingPackage: (path) => ({
+			full: full.ok && full.text === path,
+			languages: perLanguage.flatMap(([code, media]) =>
+				media.ok && media.text === path ? [code] : [],
+			),
+		}),
 		mediaKind: "image",
 	});
-	if (read.kind !== "asset" && read.kind !== "none") return undefined;
+	if (read.kind !== "asset" && read.kind !== "none" && read.kind !== "files")
+		return undefined;
 	item.take("value", C.enumImageValue, languageMap).value;
-	// A path is no text: it is held as shown, and no worker reads another.
-	noteRespelled(
-		ctx,
-		C.enumImageValue.entry,
-		`${item.pointer}/value`,
-		item.peek("value"),
-		{ texts: shown, workersSeeAnother: false },
-	);
-	return read.kind === "none" ? null : read.assetId;
+	if (read.kind === "files") {
+		const source = sourceCode(ctx);
+		const sourcePath = source === undefined ? undefined : shown[source];
+		const assetId =
+			sourcePath === undefined ? undefined : read.byPath.get(sourcePath);
+		const filesByCode = recordFromEntries(
+			raw.map(([code, path]) => {
+				const file = path === "" ? "blank" : read.byPath.get(path);
+				if (file === undefined)
+					throw new Error("A resolved case image map is missing a saved file.");
+				return [code, file] as const;
+			}),
+		);
+		return { ...(assetId && { assetId }), filesByCode };
+	}
+	noteRespelled(ctx, C.enumImageValue.entry, `${item.pointer}/value`, stored, {
+		texts: shown,
+		workersSeeAnother: false,
+	});
+	return read.kind === "asset" ? { assetId: read.assetId } : {};
 }
 
 /** The printed text of a wire tree, as HQ JSON holds it. */
