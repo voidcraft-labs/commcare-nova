@@ -10926,6 +10926,27 @@
 		"holds": []
 	},
 	{
+		"id": "hq-case-lists/generated-case-image-override",
+		"base": "hq-case-lists",
+		"entry": "application-and-settings/translations-generated-case-image",
+		"change": {
+			"op": "named",
+			"name": "case_list_image_override"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/5/mapping/1/imageOverrides/caseRows/en",
+				"value": { "$projectFile": "jr://file/commcare/image/status-override.png" }
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/5/mapping/1/assetId",
+				"value": { "$projectFile": "jr://file/commcare/image/active.png" }
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/icon-alt-text",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/enum-mappingitem-alt-text-non-blank",
