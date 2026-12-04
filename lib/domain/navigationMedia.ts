@@ -58,7 +58,14 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 ) {
 	return z.strictObject({
 		iconOverride: icon.optional(),
-		iconAddressOverride: z.string().refine(isNavigationIconAddress).optional(),
+		iconAddressOverride: z
+			.string()
+			.refine(
+				(address) =>
+					isNavigationIconAddress(address) ||
+					isUnmappedNavigationRecording(address),
+			)
+			.optional(),
 		ordinaryIconAddress: z
 			.string()
 			.refine(isUnmappedNavigationRecording)
@@ -71,7 +78,11 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 			.optional(),
 		audioAddressOverride: z
 			.string()
-			.refine(isRetainedNavigationAudioAddress)
+			.refine(
+				(address) =>
+					isRetainedNavigationAudioAddress(address) ||
+					isUnmappedNavigationRecording(address),
+			)
 			.optional(),
 		icon: z
 			.union([icon, z.literal("blank")])
@@ -449,15 +460,16 @@ export function navigationMediaProblem(
 		for (const role of ["icon", "audioLabel"] as const) {
 			const override = slots[`${role}Override`];
 			if (
-				(slots[role] !== undefined || override !== undefined) &&
-				!carrier[role]
+				(slots[role] !== undefined && !carrier[role]) ||
+				(override !== undefined &&
+					!(role === "icon" ? ordinaryIconHeld : ordinaryAudioHeld))
 			)
 				return { kind: "needs-shared", role };
 			if (
 				override !== undefined &&
 				doc !== undefined &&
 				!(role === "icon" && slots.iconPackagedByLogo) &&
-				!navigationAssetPackaged(doc, app, role, language, override)
+				!ordinaryAssetInInstallation(doc, app, role, override)
 			)
 				return { kind: "override-needs-package", role };
 		}
@@ -592,7 +604,7 @@ export function navigationMediaProblemText(
 	if (problem.kind === "language-outside-app")
 		return "This menu file names a language outside the app. Choose a language the app includes.";
 	if (problem.kind === "override-needs-package")
-		return "CommCare needs an ordinary media field to include this translated file in every installation that shows it.";
+		return "CommCare needs an ordinary media field to include this translated file in the full installation.";
 	return problem.role === "icon"
 		? "Choose a shared icon before adding an icon in another language, or clear the translated icon."
 		: "Choose a shared spoken label before adding audio in another language, or clear its translated audio.";

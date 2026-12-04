@@ -70,6 +70,7 @@ import {
 	searchInputRequiredMessage,
 	type TranslationUnitId,
 	type WireStringSource,
+	searchAddressReceiveExpression,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
@@ -274,26 +275,10 @@ export function searchPromptWire(
 		rewrites: (slot) => rewrites?.(slot),
 	};
 	const mapping = promptAttributeMapping(input);
-	const receiver = input.addressReceiver;
-	let receive: string | undefined;
-	if (receiver?.kind === "address")
-		receive = addressReceiveExpression(
-			allInputs,
-			receiver.source,
-			receiver.parts,
-			receiver.suffix,
-		);
-	else if (receiver?.kind === "address-clear") {
-		const selector =
-			receiver.suffix === undefined
-				? receiver.component
-				: `${receiver.component}-${receiver.suffix}`;
-		receive = addressReceiveExpression(allInputs, receiver.source, [selector]);
-	} else if (receiver?.kind === "unsubscribed")
-		receive = [receiver.topic, receiver.fields, receiver.suffix]
-			.filter((value) => value !== undefined)
-			.join("-");
-	else if (receiver?.kind === "unsubscribed-topic") receive = receiver.topic;
+	const receive = searchAddressReceiveExpression(
+		input.addressReceiver,
+		allInputs,
+	);
 	// When `input.label` is empty the locale registers `input.name`
 	// — gives the runtime something readable to render rather than
 	// the locale id itself.
@@ -352,20 +337,6 @@ export function searchPromptWire(
 		...(required === undefined ? {} : { required }),
 		...(validation === undefined ? {} : { validation }),
 	};
-}
-
-function addressReceiveExpression(
-	inputs: readonly SearchInputDef[],
-	source: SearchInputDef["uuid"],
-	parts: readonly string[],
-	suffix?: string,
-): string | undefined {
-	const input = inputs.find((candidate) => candidate.uuid === source);
-	return input?.kind === "address"
-		? [input.name, parts.join("||"), suffix]
-				.filter((value) => value !== undefined)
-				.join("-")
-		: undefined;
 }
 
 // ── Public surface ───────────────────────────────────────────────

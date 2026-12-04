@@ -7,6 +7,7 @@ import type {
 	SearchInputConditionSlot,
 	SearchInputDef,
 	Uuid,
+	searchAddressReceiverSources,
 } from "@/lib/domain";
 import {
 	isOwnerOnlyCaseSearchConfig,
@@ -177,9 +178,7 @@ export function searchInputRemovalDependencies(
 		if (
 			target.kind === "address" &&
 			input.kind !== "address" &&
-			(input.addressReceiver?.kind === "address" ||
-				input.addressReceiver?.kind === "address-clear") &&
-			input.addressReceiver.source === target.uuid
+			searchAddressReceiverSources(input.addressReceiver).includes(target.uuid)
 		) {
 			dependencies.push({
 				kind: "search-address-receiver",

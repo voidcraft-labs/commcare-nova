@@ -260,6 +260,8 @@ export const PLATFORM_CELLS: Readonly<
 		structural("connect-app"),
 	"forms-and-case-writes/advanced-open-connection-unicode-name@web-apps":
 		structural("advanced-index-name-requires-android"),
+	"forms-and-case-writes/subcases-reference-id-unicode-writer@web-apps":
+		structural("advanced-index-name-requires-android"),
 	"forms-and-case-writes/advanced-case-property-unicode-name@web-apps":
 		structural("advanced-case-property-name-requires-android"),
 	"forms-and-case-writes/submit-notification-label@android": stated(
@@ -452,6 +454,9 @@ export const PLATFORM_CELLS: Readonly<
 	),
 	"case-search/address-receiver-shared-with-a-choice-field@android": model(
 		"search-single-address-android",
+	),
+	"case-search/address-receiver-combined-event-subscriptions@android": model(
+		"search-address-event-list-android",
 	),
 	"case-search/address-receiver-single-choice-lookup-position@android": model(
 		"search-single-address-android",

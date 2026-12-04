@@ -8,6 +8,8 @@ import {
 	searchInputLookupSortColumnId,
 	splitMultiSelectSearchAnswer,
 	type Uuid,
+	searchAddressReceiveExpression,
+	searchAddressReceiverSources,
 } from "@/lib/domain";
 import type { QuestionMessage } from "@/lib/preview/displayMessages";
 import { PreviewDataRefusal } from "@/lib/preview/engine/dataRefusal";
@@ -260,8 +262,10 @@ export function applySearchAddressMessage(
 		if (input.kind === "address") continue;
 		const receiver = input.addressReceiver;
 		if (
-			(receiver?.kind !== "address" && receiver?.kind !== "address-clear") ||
-			receiver.source !== source
+			receiver === undefined ||
+			receiver.kind === "unsubscribed" ||
+			receiver.kind === "unsubscribed-topic" ||
+			!searchAddressReceiverSources(receiver).includes(source)
 		)
 			continue;
 		const kind = input.kind === "hidden" ? "hidden" : input.type;
@@ -273,12 +277,9 @@ export function applySearchAddressMessage(
 		)
 			continue;
 		const parts =
-			receiver.kind === "address" ? receiver.parts : [receiver.component];
-		const fields = parts.join("||");
-		const key =
-			receiver.suffix === undefined
-				? fields
-				: [fields, receiver.suffix].join("-");
+			receiver.kind === "address-clear" ? [receiver.component] : receiver.parts;
+		const key = searchAddressReceiveExpression(receiver, inputs);
+		if (key === undefined) continue;
 		let group = groups.get(key);
 		if (!group) {
 			const part = parts.find(

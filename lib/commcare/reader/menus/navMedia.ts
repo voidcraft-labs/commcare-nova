@@ -3,6 +3,7 @@
  * determine the shared value. Sparse entries keep the worker-visible fallback
  * of both the full app and installations limited to selected languages.
  */
+
 import { existsOne, textContent } from "domutils";
 import {
 	type BlueprintDoc,
@@ -10,20 +11,27 @@ import {
 	type MediaKind,
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
+import { type MediaAssetId, mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import {
 	isNavigationIconAddress,
 	isRetainedNavigationAudioAddress,
 	isUnmappedNavigationRecording,
-	navigationAssetPackaged,
+	type NavigationMedia,
 	navigationAudioAddress,
 	navigationIconAddress,
 	navigationMediaOverride,
+	ordinaryAssetInInstallation,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
-import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import {
+	NO_ENTRIES,
+	recordFromEntries,
+	recordWithValue,
+} from "@/lib/domain/records";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import { uploadedLogoPaths } from "../../targetLogoRefs";
 import { applicationReading, type HeldTranslationKey } from "../appShell";
+import { withCandidate } from "../candidate";
 import {
 	account,
 	type Claim,
@@ -35,7 +43,7 @@ import {
 import type { ReadContext } from "../context";
 import { compareCodePoints } from "../hqText";
 import { isJsonObject, type JsonCursor, pointerToken } from "../jsonCursor";
-import type { PendingMedia } from "../types";
+import type { PendingMedia, ReaderMediaResolution } from "../types";
 
 const M = "menus-and-case-lists";
 const F = "forms-and-case-writes";
@@ -303,24 +311,28 @@ const generatedMediaNotPackaged = refuse(
 	"application-and-settings/translations-generated-navigation-file-not-packaged",
 	"schema:Application.translations",
 );
-const generatedMenuIconWithoutMapping = refuse(
+const generatedMenuIconWithoutMapping = take(
 	"application-and-settings/translations-generated-menu-icon-without-mapping",
 	"schema:Application.translations",
 );
-const generatedMenuIconOnlyInMediaMap = refuse(
+const generatedMenuIconOnlyInMediaMap = take(
 	"application-and-settings/translations-generated-menu-icon-only-in-media-map",
 	"schema:Application.translations",
 );
-const generatedMenuAudioOnlyInMediaMap = refuse(
+const generatedMenuAudioOnlyInMediaMap = take(
 	"application-and-settings/translations-generated-menu-audio-only-in-media-map",
 	"schema:Application.translations",
 );
-const generatedMenuAudioOutsideInstallation = refuse(
+const generatedMenuAudioOutsideInstallation = take(
 	"application-and-settings/translations-generated-menu-audio-outside-installation-languages",
 	"schema:Application.translations",
 );
-const generatedMenuIconOutsideInstallation = refuse(
+const generatedMenuIconOutsideInstallation = take(
 	"application-and-settings/translations-generated-menu-icon-outside-installation-languages",
+	"schema:Application.translations",
+);
+const generatedLocalAddress = take(
+	"application-and-settings/translations-generated-navigation-local-address-without-file",
 	"schema:Application.translations",
 );
 const generatedMediaNoEffect = account(
@@ -338,10 +350,16 @@ defineClaims("menus.navMedia", {
 	generatedMenuIconOutsideInstallation,
 	generatedMenuAudioOutsideInstallation,
 	generatedMediaNoEffect,
+	generatedLocalAddress,
 });
 type ReadNavigationMediaOverride =
 	| { readonly asset: string; readonly iconPackagedByLogo?: true }
 	| { readonly address: string };
+
+type LocalOverride = {
+	readonly resolution: ReaderMediaResolution;
+	readonly occurrence: Omit<PendingMedia, "resolution">;
+};
 
 type AcceptedOverride = {
 	language: string;
@@ -352,6 +370,7 @@ type AcceptedOverride = {
 	repeatsStrictAsset?: true;
 	iconPackagedByLogo?: true;
 	address?: true;
+	local?: LocalOverride;
 	assetId?: IconRef;
 	pending?: PendingMedia;
 };
@@ -617,24 +636,44 @@ function menuFileOutsideInstallation(
 	);
 }
 
-/** Source paths are checked before resolving assets, since files at two
- * paths can share the same verified media object but be packaged differently. */
-function navigationPathPackaged(
+function retainedLocalNavigationAddress(
 	ctx: ReadContext,
-	path: string,
-	overrideCode: string,
-): boolean {
-	const paths = ordinarySourcePaths(ctx);
-	const carriesPath = (codes: readonly string[]) =>
-		codes.some((code) => paths.byLanguage.get(code)?.has(path));
-	const source = ctx.input.source;
-	return (
-		paths.full.has(path) &&
-		source.buildProfiles.every(
-			(profile) =>
-				!profile.langs.includes(overrideCode) || carriesPath(profile.langs),
-		)
-	);
+	override: AcceptedOverride,
+): Claim<"take"> {
+	const { carrierClass, role, path, local } = override;
+	if (
+		carrierClass === "Module" &&
+		role === "icon" &&
+		localImagePath.test(path)
+	) {
+		if (local?.resolution.kind === "no-entry")
+			return generatedMenuIconWithoutMapping;
+		if (mappedNavigationFile(ctx, path, role) && noOrdinaryCarrier(ctx, path))
+			return generatedMenuIconOnlyInMediaMap;
+	}
+	if (
+		carrierClass === "Module" &&
+		role === "audioLabel" &&
+		menuAudioOnlyInMediaMap(ctx, path)
+	)
+		return generatedMenuAudioOnlyInMediaMap;
+	return generatedLocalAddress;
+}
+
+function packagedNavigationClaim(
+	ctx: ReadContext,
+	held: HeldTranslationKey,
+	{ carrierClass, role, path, place }: AcceptedOverride,
+): Claim<"take"> {
+	if (
+		carrierClass === "Module" &&
+		(role === "icon" ? localImagePath : localAudioPath).test(path) &&
+		menuFileOutsideInstallation(ctx, path, held.language, place, role)
+	)
+		return role === "icon"
+			? generatedMenuIconOutsideInstallation
+			: generatedMenuAudioOutsideInstallation;
+	return generatedMediaClaim;
 }
 
 function adoptedNavigationCarrier(
@@ -659,6 +698,74 @@ function adoptedNavigationCarrier(
 	return module;
 }
 
+/** Resolve the generated locale against the final inventory of ordinary carriers.
+ * Keeping the address provisionally lets it survive even if nothing in the full build
+ * installs bytes at that exact path. An alias of an installed asset can still be absent. */
+export function withReadNavigationMediaFiles(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): BlueprintDoc {
+	const files: {
+		override: AcceptedOverride;
+		assetId: MediaAssetId;
+	}[] = [];
+	const app = effectiveAppLocalization(doc.localization);
+	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
+		const override = acceptedOverrides.get(held);
+		const local = override?.local;
+		if (!override || !local || !sourceBuildCarriesPath(ctx, override.path))
+			continue;
+		const { resolution, occurrence } = local;
+		if (resolution.kind !== "asset") {
+			if (resolution.kind !== "no-entry")
+				override.pending = { ...occurrence, resolution: resolution.kind };
+			continue;
+		}
+		if (resolution.mediaKind !== occurrence.mediaKind) continue;
+		const assetId = mediaAssetIdSchema.parse(resolution.assetId);
+		const carrier = adoptedNavigationCarrier(ctx, doc, override);
+		if (
+			!carrier ||
+			(!override.iconPackagedByLogo &&
+				!ordinaryAssetInInstallation(doc, app, override.role, assetId))
+		)
+			continue;
+		if (!override.repeatsStrictAsset)
+			ctx.facts.mediaReferences.push({ ...occurrence, assetId });
+		files.push({ override, assetId });
+	}
+	if (!files.length) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const { override, assetId } of files) {
+			const carrier: NavigationMedia | undefined = adoptedNavigationCarrier(
+				ctx,
+				draft,
+				override,
+			);
+			if (!carrier) continue;
+			const { language, role } = override;
+			const slots = { ...carrier.mediaByLanguage?.[language] };
+			if (role === "icon") {
+				delete slots.iconAddressOverride;
+				if (!override.repeatsStrictAsset) {
+					slots.iconOverride = assetId;
+					if (override.iconPackagedByLogo) slots.iconPackagedByLogo = true;
+				}
+			} else {
+				delete slots.audioAddressOverride;
+				if (!override.repeatsStrictAsset) slots.audioLabelOverride = assetId;
+			}
+			carrier.mediaByLanguage = recordWithValue(
+				carrier.mediaByLanguage,
+				language,
+				slots,
+			);
+			override.assetId = assetId;
+			delete override.address;
+		}
+	});
+}
+
 export function accountNavigationMediaOverride(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -666,14 +773,18 @@ export function accountNavigationMediaOverride(
 ): boolean {
 	const override = acceptedOverrides.get(held);
 	if (override === undefined) return false;
-	if (override.address) {
+	if (override.address && override.pending === undefined) {
 		const carrier = adoptedNavigationCarrier(ctx, doc, override);
 		const audio = override.role === "audioLabel";
 		const readAddress = audio ? navigationAudioAddress : navigationIconAddress;
 		if (carrier && readAddress(carrier, override.language) === override.path) {
 			held.json.take(
 				held.key,
-				audio ? generatedAudioAddress : generatedIconAddress,
+				override.local
+					? retainedLocalNavigationAddress(ctx, override)
+					: audio
+						? generatedAudioAddress
+						: generatedIconAddress,
 				() => override.path,
 			).value;
 		} else {
@@ -681,45 +792,12 @@ export function accountNavigationMediaOverride(
 		}
 		return true;
 	}
-	// HQ decides what to pack from ordinary carriers, even when the asset
-	// index cannot resolve the path. Check that source fact before handoff.
-	const localMenuIcon =
-		override.carrierClass === "Module" &&
-		override.role === "icon" &&
-		localImagePath.test(override.path);
-	const localMenuAudio =
-		override.carrierClass === "Module" &&
-		override.role === "audioLabel" &&
-		localAudioPath.test(override.path);
 	if (
+		override.local === undefined &&
 		!override.iconPackagedByLogo &&
-		!navigationPathPackaged(ctx, override.path, held.language)
+		!sourceBuildCarriesPath(ctx, override.path)
 	) {
-		let claim = generatedMediaNotPackaged;
-		if (localMenuIcon && override.pending?.resolution === "no-entry")
-			claim = generatedMenuIconWithoutMapping;
-		else if (
-			localMenuIcon &&
-			mappedNavigationFile(ctx, override.path, "icon") &&
-			noOrdinaryCarrier(ctx, override.path)
-		)
-			claim = generatedMenuIconOnlyInMediaMap;
-		else if (localMenuAudio && menuAudioOnlyInMediaMap(ctx, override.path))
-			claim = generatedMenuAudioOnlyInMediaMap;
-		else if (
-			(localMenuIcon || localMenuAudio) &&
-			menuFileOutsideInstallation(
-				ctx,
-				override.path,
-				held.language,
-				override.place,
-				override.role,
-			)
-		)
-			claim = localMenuIcon
-				? generatedMenuIconOutsideInstallation
-				: generatedMenuAudioOutsideInstallation;
-		held.json.refuse(held.key, claim, { name: held.key });
+		held.json.refuse(held.key, generatedMediaNotPackaged, { name: held.key });
 		return true;
 	}
 	if (override.pending !== undefined) {
@@ -738,11 +816,10 @@ export function accountNavigationMediaOverride(
 		if (
 			carrierAsset !== assetId ||
 			(!override.iconPackagedByLogo &&
-				!navigationAssetPackaged(
+				!ordinaryAssetInInstallation(
 					doc,
 					effectiveAppLocalization(doc.localization),
 					role,
-					language,
 					assetId,
 				))
 		) {
@@ -754,7 +831,11 @@ export function accountNavigationMediaOverride(
 			return true;
 		}
 	}
-	held.json.take(held.key, generatedMediaClaim, () => override.path).value;
+	held.json.take(
+		held.key,
+		packagedNavigationClaim(ctx, held, override),
+		() => override.path,
+	).value;
 	return true;
 }
 
@@ -835,6 +916,21 @@ function readOverrides(
 			pointer: `${held.json.pointer}/${pointerToken(held.key)}`,
 			slot,
 		};
+		if (isUnmappedNavigationRecording(path)) {
+			overrides.set(tag, { address: path });
+			acceptedOverrides.set(held, {
+				language: tag,
+				role: mediaKind === "image" ? "icon" : "audioLabel",
+				path,
+				place,
+				carrierClass,
+				address: true,
+				local: { resolution, occurrence },
+				...(repeatsStrictAsset && { repeatsStrictAsset: true }),
+				...(iconPackagedByLogo && { iconPackagedByLogo: true }),
+			});
+			continue;
+		}
 		if (resolution.kind === "asset") {
 			if (!repeatsStrictAsset) {
 				overrides.set(tag, {

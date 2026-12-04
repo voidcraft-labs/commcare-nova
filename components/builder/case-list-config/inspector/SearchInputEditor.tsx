@@ -114,6 +114,8 @@ import {
 	type LookupOptionsSource,
 	multiSelectSearchInputRefusal,
 	SEARCH_ADDRESS_PARTS,
+	searchAddressReceiveExpression,
+	searchAddressReceiverSources,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
 	SEARCH_INPUT_TYPE_PROPERTY_TYPES,
 	SEARCH_INPUT_TYPES,
@@ -464,16 +466,20 @@ function AddressFillSetting({
 	);
 	if (addresses.length === 0 && receiver === undefined && review === undefined)
 		return null;
-	const linked = receiver?.kind === "address" ? receiver : undefined;
+	const linked =
+		receiver?.kind === "address" || receiver?.kind === "address-events"
+			? receiver
+			: undefined;
+	const sourceIds = searchAddressReceiverSources(receiver);
+	const selection = addresses.filter((input) => sourceIds.includes(input.uuid));
+	const selector = searchAddressReceiveExpression(receiver, inputs);
 	const clearing = receiver?.kind === "address-clear" ? receiver : undefined;
 	const group = linked
 		? inputs.filter(
 				(input) =>
 					input.kind !== "address" &&
-					input.addressReceiver?.kind === "address" &&
-					input.addressReceiver.source === linked.source &&
-					input.addressReceiver.suffix === linked.suffix &&
-					input.addressReceiver.parts.join("||") === linked.parts.join("||"),
+					searchAddressReceiveExpression(input.addressReceiver, inputs) ===
+						selector,
 			)
 		: [];
 	const first = group[0];
@@ -487,14 +493,19 @@ function AddressFillSetting({
 				input.kind === "hidden" ||
 				(input.kind !== "address" && input.type === "text"),
 		);
-	const source = addresses.find(
-		(input) => input.uuid === (linked?.source ?? clearing?.source),
+	const source = selection.length === 1 ? selection[0] : undefined;
+	const label = selection.length
+		? selection.map((input) => input.label || input.name).join(", ")
+		: undefined;
+	const additional = addresses.filter(
+		(input) => !sourceIds.includes(input.uuid),
 	);
-	const label = source?.label || source?.name;
 	const savedTopic =
 		receiver?.kind === "unsubscribed" || receiver?.kind === "unsubscribed-topic"
 			? receiver.topic
-			: undefined;
+			: receiver?.kind === "address-events" && selection.length === 0
+				? selector
+				: undefined;
 	return (
 		<FieldRow
 			label="Fill from an address"
@@ -572,6 +583,62 @@ function AddressFillSetting({
 					</DropdownMenuRadioGroup>
 				</DropdownMenuContent>
 			</DropdownMenu>
+			{linked && additional.length > 0 && (
+				<DropdownMenu>
+					<DropdownMenuTrigger
+						render={<Button type="button" variant="ghost" />}
+					>
+						Add another address field
+					</DropdownMenuTrigger>
+					<DropdownMenuContent>
+						<DropdownMenuRadioGroup
+							value=""
+							onValueChange={(choice) => {
+								const added = additional.find((input) => input.uuid === choice);
+								if (!added) return;
+								const subscriptions =
+									linked.kind === "address-events"
+										? linked.subscriptions
+										: [
+												{
+													before: "",
+													event: {
+														kind: "picker" as const,
+														source: linked.source,
+													},
+												},
+											];
+								onChange({
+									kind: "address-events",
+									parts: linked.parts,
+									...(linked.suffix !== undefined && { suffix: linked.suffix }),
+									subscriptions: [
+										...subscriptions,
+										{
+											before: " ",
+											event: { kind: "picker", source: added.uuid },
+										},
+									],
+									trailingSpace:
+										linked.kind === "address-events"
+											? linked.trailingSpace
+											: "",
+								});
+							}}
+						>
+							{additional.map((input) => (
+								<DropdownMenuRadioItem
+									key={input.uuid}
+									value={input.uuid}
+									closeOnClick
+								>
+									{input.label || input.name}
+								</DropdownMenuRadioItem>
+							))}
+						</DropdownMenuRadioGroup>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			)}
 			{review && (
 				<Button
 					type="button"
