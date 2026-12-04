@@ -32,6 +32,13 @@ keeps the bitmap result, the network request log, and the platform exception
 where it occurs. Robolectric can verify the menu’s address and the response
 bytes separately from Android’s UI-thread network policy.
 
+The same workflow accepts `nativeCaseNames=true` with `emulator=false` to
+open case form binds on Android API 23. The installed app runs its own XPath
+lexer and XForm parser on ART. The receipt shows which names failed and
+includes period, accented Latin, Greek, Georgian and Roman numeral controls.
+Robolectric runs the same CommCare code on a newer host JVM. Both receipts
+matter when the letter tables differ.
+
 ## What it reads
 
 One request is one JVM and one device (`client.py`, `src/.../Runner.java`).

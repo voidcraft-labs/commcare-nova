@@ -12,6 +12,11 @@ on:
         type: boolean
         default: false
 
+      nativeCaseNames:
+        description: Run the pinned CommCare connection name proof on Android 23
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -21,7 +26,7 @@ concurrency:
 
 jobs:
   android-preview:
-    if: ${{ !inputs.nativeNavigation || inputs.emulator }}
+    if: ${{ (!inputs.nativeNavigation && !inputs.nativeCaseNames) || inputs.emulator }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -80,7 +85,7 @@ jobs:
             ${{ runner.temp }}/nova-android-preview/
 
   native-navigation:
-    if: inputs.nativeNavigation
+    if: inputs.nativeNavigation || inputs.nativeCaseNames
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -93,7 +98,7 @@ jobs:
         with:
           build: 'true'
           checks: 'false'
-          label: device-navigation-image
+          label: device-navigation-and-case-names
       - name: Compile the pinned app and its instrumentation test
         env:
           RUNTIME: ${{ steps.runtime.outputs.runtime }}
@@ -101,7 +106,7 @@ jobs:
           set -euo pipefail
           version="$(jq -r .gradle.version proof/android/toolchain.json)"
           where="$RUNTIME/commcare-android/app/instrumentation-tests/src/org/commcare"
-          cp proof/android/NavigationImageDeviceTest.java "$where/"
+          cp proof/android/NavigationImageDeviceTest.java proof/android/BasicCaseIndexDeviceTest.java "$where/"
           export GRADLE_USER_HOME="$RUNTIME/gradle-home"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           TZ=UTC "$RUNTIME/gradle-dist/gradle-$version/bin/gradle" --no-daemon --no-configuration-cache --max-workers=2 \
@@ -114,6 +119,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Inflate a real media bitmap on the application main thread
+        if: inputs.nativeNavigation
         uses: reactivecircus/android-emulator-runner@v2
         env:
           RUNTIME: ${{ steps.runtime.outputs.runtime }}
@@ -124,7 +130,23 @@ jobs:
           disable-animations: true
           script: bash proof/android/navigation-image-device.sh
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && inputs.nativeNavigation
         with:
           name: native-navigation-image-receipt
           path: ${{ runner.temp }}/nova-native-navigation
+      - name: Open case forms through the minimum supported Android parser
+        if: inputs.nativeCaseNames
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 23
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/basic-index-device.sh
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.nativeCaseNames
+        with:
+          name: native-basic-link-parser-receipt
+          path: ${{ runner.temp }}/nova-native-connection-names
