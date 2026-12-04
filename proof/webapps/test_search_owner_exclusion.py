@@ -132,6 +132,7 @@ def test_the_list_uses_the_same_owner_exclusion_on_the_worker_restore(
 def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
+    from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.matrix.bases.search import BASE
     from proof.matrix.variants.case_search import _normalized, owner_exclusion_on_an_ordered_text
@@ -165,6 +166,7 @@ def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
             if phase == "published":
                 later_review = republish_linked_form(
                     author, BASE, project.app_id, 1, 0, "/data/check_note", "search-only-owner-rule",
+                    capture_source=lambda source: write_evidence("search-only-owner-rule-source", source),
                 )
             saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_LIST, project.app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
