@@ -1195,6 +1195,17 @@ export function menuEmittedAdvanced(
 	return advanced;
 }
 
+/** A mirror runs the physical form kind of its source menu. */
+export function menuEntriesAreAdvanced(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+): boolean {
+	return menuEmittedAdvanced(
+		doc,
+		doc.modules[moduleUuid]?.formsFromMenu?.menuUuid ?? moduleUuid,
+	);
+}
+
 // ── The advanced form's actions ─────────────────────────────────────────
 
 /** One open action of an advanced form, in `open_cases` order. */

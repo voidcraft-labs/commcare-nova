@@ -1144,19 +1144,23 @@ export function compileCczParts(
 			);
 			// HQ posts the last selected case after opening an inline Basic or
 			// Advanced form. The Advanced entry selects from the restored list.
-			const claimDatum =
-				hqMod.doc_type === "AdvancedModule"
-					? projectedSessionDatums.findLast(sessionDatumRequiresSelection)
-					: ownCaseDatum;
+			const advancedEntry = content.doc_type === "AdvancedForm";
+			const claimDatum = advancedEntry
+				? projectedSessionDatums.findLast(
+						(datum) =>
+							datum.caseType !== undefined &&
+							sessionDatumRequiresSelection(datum),
+					)
+				: CASE_LOADING_FORM_TYPES.has(formType)
+					? ownCaseDatum
+					: undefined;
 			const post =
-				formsReadSearch &&
-				CASE_LOADING_FORM_TYPES.has(formType) &&
-				claimDatum !== undefined
+				formsReadSearch && claimDatum !== undefined
 					? buildInlineClaimPost({
 							runtimeTarget: opts.runtimeTarget,
 							sessionVar: claimDatum.id,
 							collection: claimDatum.maxSelectValue !== undefined,
-							...(hqMod.doc_type !== "AdvancedModule" &&
+							...(!advancedEntry &&
 								parentSelectModuleUuid(doc, moduleUuid) !== undefined && {
 									parentSelect: {
 										otherSessionVars: projectedSessionDatums

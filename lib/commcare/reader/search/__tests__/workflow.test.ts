@@ -141,7 +141,10 @@ describe("a search's workflow", () => {
 			},
 		);
 		expect(codes(reading)).toEqual([]);
-		expect(searchOf(reading)).toMatchObject({ workflow: "listFirst" });
+		expect(searchOf(reading)).toMatchObject({
+			workflow: "listFirst",
+			inactiveFormsReadSearch: true,
+		});
 		const counted = [...reading.ctx.close().claims.records()].filter(
 			(one) =>
 				one.entry === "case-search/inline-search-true-with-auto-launch-false",

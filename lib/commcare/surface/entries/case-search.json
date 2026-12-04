@@ -1105,15 +1105,17 @@
 		"item": "`inline_search: true` with `auto_launch: false`",
 		"surfaceKeys": ["schema:CaseSearch.inline_search"],
 		"valueClass": "without-auto-launch",
-		"disposition": "INERT",
-		"dispositionCell": "**INERT**: `module_uses_inline_search` needs both; nothing inline is emitted",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: workers open the case list and can Search from it. The saved inline setting applies again when the menu opens on Search or its results.",
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "each",
+			"cell": "n/a / RUNS",
+			"webApps": { "reading": "not-applicable" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "inline_search true with auto_launch false in the HQ source",
+			"markers": []
 		},
 		"gates": []
 	},
