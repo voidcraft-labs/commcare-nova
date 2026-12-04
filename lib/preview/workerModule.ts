@@ -34,6 +34,7 @@ import {
 	defaultCaseImageMapFile,
 	searchHeadingWordingKeys,
 } from "@/lib/domain/modules";
+import { ordinaryAssetInInstallation } from "@/lib/domain/navigationMedia";
 import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
@@ -76,9 +77,8 @@ export function projectWorkerModule(
 	mod.name = word(uuid, "menuTitle", mod.name);
 	const app = effectiveAppLocalization(doc.localization);
 	const allCodes = app.languageOrder.map((tag) => app.wireCodes[tag]);
-	const installedCodes = installationLanguages(doc, profileUuid).map(
-		(tag) => app.wireCodes[tag],
-	);
+	const installedLanguages = installationLanguages(doc, profileUuid);
+	const installedCodes = installedLanguages.map((tag) => app.wireCodes[tag]);
 	for (const column of mod.caseListConfig?.columns ?? []) {
 		if (column.kind !== "image-map") continue;
 		column.mapping = column.mapping.map((entry) => {
@@ -89,7 +89,16 @@ export function projectWorkerModule(
 					? defaultCaseImageMapFile(entry, installedCodes)
 					: local;
 			const { assetId: _source, ...mapping } = entry;
-			return asset === undefined ? mapping : { ...mapping, assetId: asset };
+			return asset !== undefined &&
+				ordinaryAssetInInstallation(
+					doc,
+					app,
+					"icon",
+					asset,
+					profileUuid !== undefined ? installedLanguages : undefined,
+				)
+				? { ...mapping, assetId: asset }
+				: mapping;
 		});
 	}
 	const lookup = mod.caseListConfig?.deviceLookup;

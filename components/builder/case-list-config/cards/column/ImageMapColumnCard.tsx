@@ -385,10 +385,7 @@ function MappingRow({
 		} else {
 			next[code] = asset;
 		}
-		onUpdate({
-			filesByCode: next,
-			...(isSource && { assetId: asset ?? undefined }),
-		});
+		onUpdate({ filesByCode: next, assetId: undefined });
 	};
 	return (
 		<MappingRowShell
@@ -430,7 +427,7 @@ function MappingRow({
 									: "Use shared image"
 						}
 						kind="image"
-						slotKey={slotKey}
+						slotKey={`${slotKey}:${language}`}
 						ariaLabel={`Value ${index + 1} image`}
 					/>
 				</div>

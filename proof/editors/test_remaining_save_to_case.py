@@ -1743,8 +1743,9 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
         check("reopened", title)
 
 
+@pytest.mark.parametrize("conditional_retype", [False, True], ids=["two-notes", "optional-retype"])
 def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, conditional_retype,
 ):
     from dataclasses import replace
 
@@ -1760,7 +1761,10 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
     from proof.matrix.bases.new_app import BASE as CASE_LIST
     from proof.matrix.variants.questions import MENU_CASE, _block
 
-    witness = "same-case-block-name-in-two-groups"
+    witness = (
+        "scoped-optional-retype-and-later-note"
+        if conditional_retype else "same-case-block-name-in-two-groups"
+    )
     configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
@@ -1768,6 +1772,8 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
 
         def authored_form(name):
             source = XFormBuilder(name)
+            if conditional_retype:
+                source.new_question("decision", "Change the case type?", "string")
             for group_name in ("arrival", "departure"):
                 group = source.new_group(group_name, group_name.title())
                 group.new_question("note", "Add a note", "string")
@@ -1780,12 +1786,24 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             [data] = model.xpath("./*[local-name()='instance']/*")
             xf = "{" + etree.QName(model).namespace + "}"
             model.insert(1, etree.Element(f"{xf}instance", src="jr://instance/session", id="commcaresession"))
+            if conditional_retype:
+                group = model.xpath("./*[local-name()='bind'][@nodeset='/data/arrival']")
+                assert len(group) <= 1
+                if not group:
+                    group = [etree.SubElement(model, f"{xf}bind", nodeset="/data/arrival")]
+                group[0].set("relevant", "/data/decision = 'yes'")
             for group_name in ("arrival", "departure"):
                 prop = f"{group_name}_note"
                 path = f"/data/{group_name}"
+                retype = conditional_retype and group_name == "arrival"
+                editor_label = "visit" if conditional_retype and group_name == "departure" else "case"
+                leaves = f"<{prop}/>" + ("<case_type/>" if retype else "")
+                updates = [(f"update/{prop}", f'calculate="{path}/note"')]
+                if retype:
+                    updates.append(("update/case_type", 'calculate="&apos;visit&apos;"'))
                 content, binds = _block(
-                    "save_note", "case", f"<update><{prop}/></update>", MENU_CASE,
-                    [(f"update/{prop}", f'calculate="{path}/note"')], group=path,
+                    "save_note", editor_label, f"<update>{leaves}</update>", MENU_CASE,
+                    updates, group=path,
                 )
                 wrapper = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'
                 data.find(f"{{*}}{group_name}").extend(etree.fromstring(wrapper.encode())[:])
@@ -1809,7 +1827,15 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             assert [etree.QName(block.getparent()).localname for block in blocks] == ["arrival", "departure"]
             return saved.stored_source
 
-        def worker(stage):
+        def worker(stage, decision=None):
+            answers = {f"/data/{group}/note": expected[f"{group}_note"] for group in ("arrival", "departure")}
+            observed = dict(expected)
+            if decision is not None:
+                answers["/data/decision"] = decision
+                if decision == "no":
+                    del answers["/data/arrival/note"]
+                    del observed["arrival_note"]
+            expected_type = "visit" if decision == "yes" else "case"
             current = operations.held_app(state, app_id).get_form(form_id)
             assert current.xmlns == xmlns
             built = compare.build(state, app_id, record)
@@ -1818,7 +1844,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 assert application["admitted"], application["problems"]
                 run = _survey_run(
                     core_runner, application["app"], current,
-                    {f"/data/{group}/note": expected[f"{group}_note"] for group in ("arrival", "departure")},
+                    answers,
                     restore=etree.tostring(restore),
                 )
             assert run["end"] == "submitted", run
@@ -1831,12 +1857,21 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             [device] = etree.fromstring(form_step(run)["caseDb"].encode()).xpath(
                 "case[@case_id=$case_id]", case_id=selected,
             )
-            assert {key: server.case_json[key] for key in expected} == expected
-            assert {key: device.findtext(key) for key in expected} == expected
-            write_evidence(f"{witness}-{stage}", {"caseId": selected, "properties": expected})
+            assert {key: server.case_json[key] for key in observed} == observed
+            assert {key: device.findtext(key) for key in observed} == observed
+            assert server.type == expected_type and device.findtext("case_type") == expected_type
+            if decision == "no":
+                assert "arrival_note" not in server.case_json
+                assert device.find("arrival_note") is None
+            write_evidence(f"{witness}-{stage}", {"caseId": selected, "type": expected_type, "properties": observed})
+
+        def exercise(stages):
+            for decision in (("no", "yes") if conditional_retype else (None,)):
+                stage = stages if decision is None else f"{stages}-{decision}"
+                worker(stage, decision)
 
         open_and_save()
-        worker("hq-source")
+        exercise("hq-source")
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             credential = operations.seed_api_user(state, "scoped-notes@example.invalid", edit_locations=True)
             captured = retain.app_reads(author, app_id, credential)
@@ -1864,4 +1899,4 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert result.status == 200 and result.response["success"], result
         assert renamed in open_and_save()
-        worker("nova-reopened")
+        exercise("nova-reopened")

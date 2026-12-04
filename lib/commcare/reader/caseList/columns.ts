@@ -2816,8 +2816,11 @@ function readImageAsset(
 		typeof value === "string" ? [[code, value] as const] : [],
 	);
 	const paths = new Set(raw.map(([, value]) => value).filter(Boolean));
-	const preserveMap =
-		paths.size > 1 || (paths.size > 0 && raw.some(([, path]) => path === ""));
+	const oneSharedPath =
+		paths.size === 1 &&
+		raw.length === codes.length &&
+		codes.every((code) => paths.has(stored[code] as string));
+	const preserveMap = paths.size > 0 && !oneSharedPath;
 	const read = readMediaMap(ctx, shown, {
 		site: { json: item, key: "value" },
 		place: item.place,
@@ -2835,10 +2838,6 @@ function readImageAsset(
 		return undefined;
 	item.take("value", C.enumImageValue, languageMap).value;
 	if (read.kind === "files") {
-		const source = sourceCode(ctx);
-		const sourcePath = source === undefined ? undefined : shown[source];
-		const assetId =
-			sourcePath === undefined ? undefined : read.byPath.get(sourcePath);
 		const filesByCode = recordFromEntries(
 			raw.map(([code, path]) => {
 				const file = path === "" ? "blank" : read.byPath.get(path);
@@ -2847,7 +2846,7 @@ function readImageAsset(
 				return [code, file] as const;
 			}),
 		);
-		return { ...(assetId && { assetId }), filesByCode };
+		return { filesByCode };
 	}
 	noteRespelled(ctx, C.enumImageValue.entry, `${item.pointer}/value`, stored, {
 		texts: shown,

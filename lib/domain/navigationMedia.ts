@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { BlueprintDoc } from "./blueprint";
 import type { IconRef } from "./builtinIcons";
+import { caseImageMapFile } from "./caseImageFiles";
 import {
 	type EffectiveAppLocalization,
 	languageTagSchema,
@@ -473,16 +474,33 @@ export function navigationAssetPackaged(
 	overrideLanguage: string,
 	asset: IconRef,
 ): boolean {
-	const carried = (languages: readonly string[], includeFormer = false) =>
-		languages.some((language) =>
-			ordinaryNavigationAsset(doc, app, role, language, asset, includeFormer),
-		);
 	return (
-		carried(app.languageOrder, true) &&
 		Object.values(doc.appSettings.installationProfiles ?? {}).every(
 			(profile) =>
 				!profile.languages.includes(overrideLanguage) ||
-				carried(profile.languages),
+				ordinaryAssetInInstallation(doc, app, role, asset, profile.languages),
+		) && ordinaryAssetInInstallation(doc, app, role, asset)
+	);
+}
+
+/** HQ prunes paths unused by the full build, then includes only resources
+ * used by the languages of a selected profile. Case-image maps contribute
+ * their first stored choice for these passes, including a saved blank. */
+export function ordinaryAssetInInstallation(
+	doc: BlueprintDoc,
+	app: EffectiveAppLocalization,
+	role: "icon" | "audioLabel",
+	asset: IconRef,
+	profileLanguages?: readonly string[],
+): boolean {
+	const presentInFullBuild = app.languageOrder.some((language) =>
+		ordinaryNavigationAsset(doc, app, role, language, asset, true),
+	);
+	if (!presentInFullBuild) return false;
+	return (
+		profileLanguages === undefined ||
+		profileLanguages.some((language) =>
+			ordinaryNavigationAsset(doc, app, role, language, asset, false),
 		)
 	);
 }
@@ -497,6 +515,8 @@ function ordinaryNavigationAsset(
 	asset: IconRef,
 	includeFormer: boolean,
 ): boolean {
+	const codes = app.languageOrder.map((tag) => app.wireCodes[tag]);
+	const imageCode = includeFormer ? undefined : app.wireCodes[language];
 	const used = (carrier: NavigationMedia | undefined) =>
 		carrier !== undefined &&
 		((storedNavigationFile(carrier, role, language) === asset &&
@@ -524,7 +544,10 @@ function ordinaryNavigationAsset(
 						module?.caseListConfig?.columns.some(
 							(column) =>
 								column.kind === "image-map" &&
-								column.mapping.some((entry) => entry.assetId === asset),
+								column.mapping.some(
+									(entry) =>
+										caseImageMapFile(entry, imageCode, codes) === asset,
+								),
 						))) ||
 				doc.formOrder[uuid]?.some((form) => used(doc.forms[form]))
 			);
