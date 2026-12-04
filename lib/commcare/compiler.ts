@@ -406,6 +406,9 @@ function installedMediaOf(
 	}
 	for (const asset of otherUses) caseImages.delete(asset);
 	const placements = [...activeRetainedMediaPlacements(doc).values()];
+	const hasRetainedLogoPath = placements.some(
+		({ site }) => site.kind === "logo",
+	);
 	const placedAssets = new Set<string>(
 		placements.map((placement) => placement.asset),
 	);
@@ -431,7 +434,7 @@ function installedMediaOf(
 			if (
 				placedAssets.has(asset.assetId) &&
 				!asset.retainedSourcePath &&
-				id !== doc.logo &&
+				(id !== doc.logo || hasRetainedLogoPath) &&
 				!publishedPaths?.has(asset.wirePath)
 			)
 				return false;

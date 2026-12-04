@@ -78,9 +78,20 @@ export function missingNavigationLogoCarriers(
 		ordinary,
 		undefined,
 	);
+	const profileAvailability = Object.values(
+		doc.appSettings.installationProfiles ?? {},
+	).map((profile) => ({
+		languages: new Set(profile.languages),
+		carries: retainedMediaAvailability(
+			doc,
+			ordinary,
+			new Set(profile.languages.map((tag) => languages.wireCodes[tag])),
+		),
+	}));
 	return [...walkAssetRefs(doc)].flatMap((reference) => {
 		const { location, assetId } = reference;
-		if (!location.iconPackagedByLogo || !location.language) return [];
+		const { language } = location;
+		if (!location.iconPackagedByLogo || !language) return [];
 		const base =
 			location.kind === "module_icon"
 				? { kind: "module" as const, owner: location.moduleUuid }
@@ -91,7 +102,7 @@ export function missingNavigationLogoCarriers(
 						: location.kind === "case_list_registration_icon"
 							? { kind: "register" as const, owner: location.moduleUuid }
 							: undefined;
-		const code = languages.wireCodes[location.language];
+		const code = languages.wireCodes[language];
 		const retained =
 			base &&
 			code &&
@@ -105,14 +116,12 @@ export function missingNavigationLogoCarriers(
 			);
 		if (
 			retained
-				? isOrdinaryFileInstalled(assetId, retained.sourcePath)
-				: navigationAssetPackaged(
-						doc,
-						languages,
-						"icon",
-						location.language,
-						assetId,
+				? isOrdinaryFileInstalled(assetId, retained.sourcePath) &&
+					profileAvailability.every(
+						({ languages, carries }) =>
+							!languages.has(language) || carries(assetId, retained.sourcePath),
 					)
+				: navigationAssetPackaged(doc, languages, "icon", language, assetId)
 		)
 			return [];
 		const asset = assets.get(assetId);

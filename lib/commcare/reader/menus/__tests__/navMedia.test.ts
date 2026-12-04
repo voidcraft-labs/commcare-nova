@@ -793,6 +793,118 @@ describe("an override of a generated media key in `translations`", () => {
 		).toHaveLength(1);
 	});
 
+	it("requires a target logo when an English installation excludes its ordinary Spanish carrier", async () => {
+		const outcome = await readWithMedia(app(), (json) => {
+			json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+			json.multimedia_map = {
+				[LOGO_ICON]: {
+					media_type: "CommCareImage",
+					multimedia_id: "target-logo",
+				},
+			};
+			(json as Record<string, unknown>).logo_refs = {
+				[LOGO_SLOT]: { path: LOGO_ICON, m_id: "target-logo" },
+			};
+			overriding(json, { "modules.m0.icon": LOGO_ICON });
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The menu did not read.");
+		const moduleUuid = outcome.draft.doc.moduleOrder[0];
+		const formUuid = outcome.draft.doc.formOrder[moduleUuid][0];
+		const id = testMediaAssetId("other-icon");
+		const profile = testUuid("english installation");
+		const all = produce(outcome.draft.doc, (draft) => {
+			draft.forms[formUuid].mediaByLanguage = { spa: { icon: id } };
+			draft.appSettings.retainedMediaPlacements = [
+				{
+					asset: id,
+					sourcePath: LOGO_ICON,
+					site: {
+						kind: "form",
+						owner: formUuid,
+						role: "icon",
+						language: "es",
+						layer: "ordinary",
+					},
+				},
+				{
+					asset: id,
+					sourcePath: LOGO_ICON,
+					site: {
+						kind: "module",
+						owner: moduleUuid,
+						role: "icon",
+						language: "en",
+						layer: "override",
+					},
+				},
+			];
+		});
+		const onlyEnglish = produce(all, (draft) => {
+			draft.appSettings.installationProfiles = {
+				[profile]: {
+					uuid: profile,
+					name: "English",
+					languages: ["eng"],
+					requiresPracticeWorker: false,
+				},
+			};
+		});
+		const assets = manifestFor(onlyEnglish);
+		expect(missingNavigationLogoCarriers(all, assets, null)).toEqual([]);
+		expect(
+			missingNavigationLogoCarriers(onlyEnglish, assets, null),
+		).toHaveLength(1);
+	});
+
+	it("packages only the retained logo file when a named installation has no other use for its bytes", () => {
+		const id = testMediaAssetId("menu-icon");
+		const profile = testUuid("english release");
+		const doc = produce(app(), (draft) => {
+			const moduleUuid = draft.moduleOrder[0];
+			const formUuid = draft.formOrder[moduleUuid][0];
+			draft.logo = id;
+			draft.forms[formUuid].mediaByLanguage = { spa: { icon: id } };
+			draft.appSettings.installationProfiles = {
+				[profile]: {
+					uuid: profile,
+					name: "English",
+					languages: ["eng"],
+					requiresPracticeWorker: false,
+				},
+			};
+			draft.appSettings.retainedMediaPlacements = [
+				{ asset: id, sourcePath: LOGO_ICON, site: { kind: "logo" } },
+				{
+					asset: id,
+					sourcePath: MENU_ICON,
+					site: {
+						kind: "form",
+						owner: formUuid,
+						role: "icon",
+						language: "es",
+						layer: "ordinary",
+					},
+				},
+			];
+		});
+		const assets = manifestFor(doc);
+		const body = expandDoc(doc, { assets });
+		const { files, installedMedia } = compileCczParts(body, doc.appName, doc, {
+			assets,
+			installationProfileUuid: profile,
+			runtimeTarget: {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			},
+		});
+		expect(files["profile.ccpr"]).toContain(LOGO_ICON);
+		expect(
+			[...installedMedia.values()].map((asset) => jrFileRef(asset.wirePath)),
+		).toEqual([LOGO_ICON]);
+	});
+
 	it("reads the same document after publishing two paths mapped to the same strict asset", async () => {
 		const original = await readWithMedia(app(), (json) => {
 			const menu = json.modules[0];
