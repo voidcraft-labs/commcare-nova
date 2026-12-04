@@ -2081,12 +2081,15 @@ function readBlock(
 					selectionCaseType: selection.caseType,
 				};
 		}
-		// A stored selection supplies the record regardless of Vellum's
-		// case type label. Direct worker-property XPath still identifies
-		// the dedicated worker update by its own case type.
-		const worker = targetsWorkerRecord(target);
-		const typedWorkerSelection = worker && target.kind === "expression";
-		if (!typedWorkerSelection && worker !== (caseType === "commcare-user"))
+		// A stored selection or the canonical worker XPath supplies the
+		// record independently of Vellum's case type label.
+		const typedSelection =
+			target.kind === "expression" && target.selectionCaseType !== undefined;
+		if (
+			caseType === "commcare-user" &&
+			!typedSelection &&
+			!targetsWorkerRecord(target)
+		)
 			return { ok: false };
 		// One top-level repeat can update the same worker's record in row order.
 		if (
@@ -3590,16 +3593,18 @@ export function readSaveToCaseBlocks(
 									}),
 							),
 					)
-				: addressesSelectedCase
-					? selectedTypes
-					: proposal.target.kind === "op" && proposal.kind !== "create"
-						? createdTargetTypes(
-								root,
-								proposal.target.path,
-								proposal.block,
-								proposed,
-							)
-						: [];
+				: proposal.target.kind === "worker-record"
+					? ["commcare-user"]
+					: addressesSelectedCase
+						? selectedTypes
+						: proposal.target.kind === "op" && proposal.kind !== "create"
+							? createdTargetTypes(
+									root,
+									proposal.target.path,
+									proposal.block,
+									proposed,
+								)
+							: [];
 		const typed = withTargetTypes(proposal, reachableTypes);
 		proposed.push({
 			read:
