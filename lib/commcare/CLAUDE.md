@@ -2550,9 +2550,12 @@ unknown id, and 400 for an app deleted in HQ, whose source read still answers
 200 with a `doc_type` ending `-Deleted` (`app_manager/util.py::app_doc_types`)).
 An update never writes `multimedia_map`, `build_profiles`, `custom_base_url` or
 `practice_mobile_worker_id`, and Nova sends no `multimedia_map` in any mode.
-Every media file lives at its content-hash path under `commcare/`
-(`multimedia/assetWirePath.ts::wirePathFor`), except a path a target holds,
-which keeps its directory; the media suite writes each file's own
+New media files start at a content-hash path under `commcare/`
+(`multimedia/assetWirePath.ts::wirePathFor`). A target can retain a saved
+path. When two saved paths to one Project asset participate in different
+installations, the document records each path at the carrier's identity.
+The exporter resolves both paths to the same authorized bytes. The media
+suite writes each file's own
 (`multimedia/mediaSuiteXml.ts`: `path="../../<dir>"` and the location
 `./<dir>/<name>`, HQ's `media_resources` rule, which CommCare Android installs
 at `<dir>/<name>` where `jr://file/<dir>/<name>` reads it), and the `.ccz` and
@@ -3020,4 +3023,19 @@ An Android app question emits one head action whose ID is its question ID. Ordin
 
 ### Generated navigation media
 
-A generated icon or spoken-label override keeps its resolved Project asset beside the carrier's ordinary language map. The current menu or form position supplies the generated locale key. HQ only packages an asset when its ordinary media surfaces discover it in the build languages, so Nova admits an override when an ordinary menu or form carries that file in the same language. An override cannot activate a media locale when the selected installation uses no ordinary file for it. Local archives and Preview apply the locale override after selecting the ordinary language files. A generated ordinary menu icon can mask the ordinary file when its local path has no mapping. HQ also drops an image that remains in the saved multimedia map after the last ordinary reference was removed. Android and Web Apps cannot recover the icon in either case. An ordinary carrier in another language can make a mapped icon usable in a full release. A named single-language Android installation can keep the override address and omit the image when only a basic form tile in an excluded language carries that path. The reader asks for an HQ repair in that exact case, as it does for unmapped and unused mapped menu icons. A named Android installation can likewise keep a translated menu recording address while excluding every language whose basic form tile supplies the file. The reader reports that omitted recording whether the installation names one language or several. Other package shapes stay held.
+A generated icon or spoken-label override sits beside the ordinary language
+map. The current menu or form position supplies the generated locale key.
+HQ first prunes the full build's media at the saved file paths, then selects
+the named installation's languages. Ordinary menu, form and case-list
+references supply the files. A generated locale can select a path that only
+another language installs, or one with no local file. Preview and local
+archives preserve that selection and the resulting file availability.
+
+Two paths to one Project asset can have different installation availability.
+`retainedMediaPlacements` keys these paths by the owning slot, language, and
+ordinary or generated use. A new attachment uses the ordinary asset path.
+`withPlacedMediaFiles` assigns a safe physical archive entry per retained
+path, with the same authorized byte source. For these assets, the HQ upload
+inventory follows the emitted ordinary carriers and sends only paths HQ can
+attach. Review groups equal bytes before comparing the draft with Create,
+while the deployment baseline records receipt and recovery by physical path.

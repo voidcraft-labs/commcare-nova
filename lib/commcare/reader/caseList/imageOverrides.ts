@@ -5,7 +5,7 @@ import {
 	caseImageView,
 } from "@/lib/domain/caseImageFiles";
 import { caseMappingRowUuid } from "@/lib/domain/caseMappingRows";
-import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
+import { type MediaAssetId, mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import { recordWithValue } from "@/lib/domain/records";
 import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import type { CaseImageLocale } from "../../suite/case-list/types";
@@ -14,7 +14,12 @@ import { withCandidate } from "../candidate";
 import { defineClaims, take } from "../claims";
 import type { ReadContext } from "../context";
 import { isJsonObject } from "../jsonCursor";
-import { sourceBuildCarriesPath } from "../menus/navMedia";
+import { recordMediaPlacementCandidate } from "../mediaPlacementCandidates";
+import {
+	separateInstallationPaths,
+	sourceBuildCarriesPath,
+	withSeparateMediaPaths,
+} from "../menus/navMedia";
 
 const C = defineClaims("caseList.imageOverrides", {
 	image: take(
@@ -27,28 +32,14 @@ interface HeldImageFile {
 	readonly locale: CaseImageLocale;
 	readonly code: string;
 	readonly file: CaseImageOverride;
+	readonly path: string;
 }
 
 const filesByRead = new WeakMap<ReadContext, HeldImageFile[]>();
 
-/** The raw detail position names HQ's locale. Join it to the emitted row
- * by column and mapping identities so a canonical rebuild cannot mistake
- * the next column's generated string for this one. */
-export function sourceImageLocales(
-	ctx: ReadContext,
-	doc: BlueprintDoc,
-	emitted: ReadonlyMap<string, CaseImageLocale> | undefined,
-): ReadonlyMap<string, CaseImageLocale> {
-	const found = new Map<string, CaseImageLocale>();
-	if (emitted === undefined || emitted.size === 0) return found;
+function* sourceImageRows(ctx: ReadContext, doc: BlueprintDoc) {
 	const modules = ctx.input.source.raw.modules;
-	if (!Array.isArray(modules)) return found;
-	const projection = new Map(
-		[...emitted.values()].map((locale) => [
-			[locale.columnUuid, locale.rowUuid, locale.view].join("/"),
-			locale,
-		]),
-	);
+	if (!Array.isArray(modules)) return;
 	const columns = new Map(
 		Object.values(doc.modules).flatMap((module) =>
 			(module.caseListConfig?.columns ?? []).flatMap((column) =>
@@ -87,16 +78,85 @@ export function sourceImageLocales(
 				)
 					continue;
 				const row = caseMappingRowUuid(column.uuid, entry);
-				for (const search of [false, true]) {
-					const view = caseImageView(search, side === "long");
-					const locale = projection.get([column.uuid, row, view].join("/"));
-					if (locale !== undefined)
-						found.set(
-							`m${moduleIndex}.${search ? "search" : "case"}_${side}.case_${field}_${Number(position) + 1}.enum.${keyAsVariable(item.key)}`,
-							locale,
-						);
-				}
+				yield {
+					column: column.uuid,
+					row,
+					entry,
+					side,
+					moduleIndex,
+					position,
+					field,
+					key: item.key,
+					files: item.value,
+				};
 			}
+		}
+	}
+}
+
+export function recordOrdinaryCaseImagePaths(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): void {
+	for (const { column, row, entry, files } of sourceImageRows(ctx, doc)) {
+		if (!isJsonObject(files)) continue;
+		for (const [language, path] of Object.entries(files)) {
+			const asset = entry.filesByCode?.[language] ?? entry.assetId;
+			if (
+				typeof path !== "string" ||
+				!path ||
+				typeof asset !== "string" ||
+				asset === "blank"
+			)
+				continue;
+			recordMediaPlacementCandidate(ctx, {
+				asset,
+				sourcePath: path,
+				site: {
+					kind: "case-image",
+					owner: column,
+					row,
+					language: entry.filesByCode === undefined ? undefined : language,
+				},
+			});
+			if (entry.filesByCode === undefined) break;
+		}
+	}
+}
+
+/** The raw detail position names HQ's locale. Join it to the emitted row
+ * by column and mapping identities so a canonical rebuild cannot mistake
+ * the next column's generated string for this one. */
+export function sourceImageLocales(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	emitted: ReadonlyMap<string, CaseImageLocale> | undefined,
+): ReadonlyMap<string, CaseImageLocale> {
+	const found = new Map<string, CaseImageLocale>();
+	if (emitted === undefined || emitted.size === 0) return found;
+	const projection = new Map(
+		[...emitted.values()].map((locale) => [
+			[locale.columnUuid, locale.rowUuid, locale.view].join("/"),
+			locale,
+		]),
+	);
+	for (const {
+		column,
+		row,
+		side,
+		moduleIndex,
+		position,
+		field,
+		key,
+	} of sourceImageRows(ctx, doc)) {
+		for (const search of [false, true]) {
+			const view = caseImageView(search, side === "long");
+			const locale = projection.get([column, row, view].join("/"));
+			if (locale !== undefined)
+				found.set(
+					`m${moduleIndex}.${search ? "search" : "case"}_${side}.case_${field}_${Number(position) + 1}.enum.${keyAsVariable(key)}`,
+					locale,
+				);
 		}
 	}
 	return found;
@@ -136,7 +196,12 @@ export function accountCaseImageOverride(
 	if (asset !== undefined)
 		ctx.facts.mediaReferences.push({ ...ref, assetId: asset });
 	const files = filesByRead.get(ctx) ?? [];
-	files.push({ locale, code: held.language, file: asset ?? { address: path } });
+	files.push({
+		locale,
+		code: held.language,
+		file: asset ?? { address: path },
+		path,
+	});
 	filesByRead.set(ctx, files);
 	held.json.take(held.key, C.image, () => path).value;
 	return true;
@@ -148,7 +213,23 @@ export function withReadCaseImageFiles(
 ): BlueprintDoc {
 	const files = filesByRead.get(ctx);
 	if (!files?.length) return doc;
-	return withCandidate(doc, (draft) => {
+	const separate = new Set<MediaAssetId>();
+	for (const { locale, code, file, path } of files) {
+		if (typeof file !== "string") continue;
+		if (separateInstallationPaths(ctx, file, path)) separate.add(file);
+		recordMediaPlacementCandidate(ctx, {
+			asset: file,
+			sourcePath: path,
+			site: {
+				kind: "case-image",
+				owner: locale.columnUuid,
+				row: locale.rowUuid,
+				view: locale.view,
+				language: code,
+			},
+		});
+	}
+	const carried = withCandidate(doc, (draft) => {
 		const columns = new Map(
 			Object.values(draft.modules).flatMap((module) =>
 				(module.caseListConfig?.columns ?? []).flatMap((column) =>
@@ -170,4 +251,5 @@ export function withReadCaseImageFiles(
 			);
 		}
 	});
+	return withSeparateMediaPaths(ctx, carried, separate);
 }

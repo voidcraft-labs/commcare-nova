@@ -26,6 +26,7 @@ import type { Element } from "domhandler";
 import { el, text } from "@/lib/commcare/elementBuilders";
 import type { MediaRole, MediaValues } from "@/lib/domain/multimedia";
 import { type AssetManifest, requireAssetRef } from "./assetWirePath";
+import { placedMediaRef } from "./placedFiles";
 
 /**
  * The `form` each `Media` role writes, in the order the values emit.
@@ -58,13 +59,16 @@ export function itextMediaValues(
 	media: MediaValues | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
+	sourcePath?: (role: MediaRole) => string | undefined,
 ): Element[] {
 	if (!media || !manifest) return [];
 	const values: Element[] = [];
 	for (const [role, form] of MEDIA_VALUE_FORMS) {
 		const assetId = media[role];
 		if (!assetId) continue;
-		const ref = requireAssetRef(assetId, manifest, where);
+		const ref =
+			placedMediaRef(assetId, sourcePath?.(role), manifest) ??
+			requireAssetRef(assetId, manifest, where);
 		values.push(el("value", { form }, [text(ref)]));
 	}
 	return values;

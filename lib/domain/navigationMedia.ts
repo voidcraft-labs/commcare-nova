@@ -215,6 +215,13 @@ export function ordinaryNavigationAudioAddress(
 		?.ordinaryAudioAddress;
 }
 
+export type NavigationMediaSelection = {
+	readonly role: "icon" | "audioLabel";
+	readonly asset: IconRef;
+	readonly wireCode: string;
+	readonly layer: "ordinary" | "override";
+};
+
 /** Choose the files a worker sees for one installation. An explicitly empty
  * entry can be first in the ordered fallback candidates and contribute no file.
  * The first language with a usable loose reading supplies the default table. */
@@ -223,12 +230,27 @@ export function navigationFilesInLanguage<T extends IconRef>(
 	language: string,
 	app: EffectiveAppLocalization,
 	profileLanguages?: readonly string[],
+	selected?: (file: NavigationMediaSelection) => void,
 ): Pick<NavigationMedia<T>, "icon" | "audioLabel"> & {
 	iconAddress?: string;
 	audioAddress?: string;
 } {
-	if (!carrier.mediaByLanguage && !carrier.mediaByFormerCode)
+	const codeOf = (tag: string) => app.wireCodes[tag] ?? tag;
+	if (!carrier.mediaByLanguage && !carrier.mediaByFormerCode) {
+		for (const role of ["icon", "audioLabel"] as const) {
+			const asset = carrier[role];
+			if (asset !== undefined)
+				selected?.({
+					role,
+					asset,
+					wireCode: codeOf(
+						effectiveNavigationMediaLanguage(carrier, role, language, app),
+					),
+					layer: "ordinary",
+				});
+		}
 		return { icon: carrier.icon, audioLabel: carrier.audioLabel };
+	}
 	const installed = profileLanguages ?? app.languageOrder;
 	const addresses: { iconAddress?: string; audioAddress?: string } = {};
 	function shown<K extends "icon" | "audioLabel">(
@@ -251,11 +273,20 @@ export function navigationFilesInLanguage<T extends IconRef>(
 					? navigationAudioAddress(carrier, tag)
 					: navigationIconAddress(carrier, tag);
 			if (address !== undefined) return { address };
-			if (override !== undefined) return { file: override };
+			if (override !== undefined)
+				return {
+					file: override,
+					code: codeOf(tag),
+					layer: "override" as const,
+				};
 			const ordinary = ordinaryAddress(tag);
 			return ordinary !== undefined
 				? { address: ordinary }
-				: { file: file(read(tag)) };
+				: {
+						file: file(read(tag)),
+						code: codeOf(fileLanguage(tag)),
+						layer: "ordinary" as const,
+					};
 		};
 		if (!installed.some((tag) => file(read(tag)) || ordinaryAddress(tag)))
 			return undefined;
@@ -265,7 +296,15 @@ export function navigationFilesInLanguage<T extends IconRef>(
 				direct.address;
 			return undefined;
 		}
-		if (direct.file) return direct.file as NavigationMedia<T>[K];
+		if (direct.file) {
+			selected?.({
+				role: key,
+				asset: direct.file,
+				wireCode: direct.code,
+				layer: direct.layer,
+			});
+			return direct.file as NavigationMedia<T>[K];
+		}
 		const choices = new Map<
 			string,
 			{
@@ -305,14 +344,30 @@ export function navigationFilesInLanguage<T extends IconRef>(
 					next.address;
 				return undefined;
 			}
-			if (next.file) return next.file as NavigationMedia<T>[K];
+			if (next.file) {
+				selected?.({
+					role: key,
+					asset: next.file,
+					wireCode: next.code,
+					layer: next.layer,
+				});
+				return next.file as NavigationMedia<T>[K];
+			}
 			if (loose?.address !== undefined) {
 				addresses[key === "icon" ? "iconAddress" : "audioAddress"] =
 					loose.address;
 				return undefined;
 			}
 			const fileFromDefault = file(loose?.file);
-			if (fileFromDefault) return fileFromDefault as NavigationMedia<T>[K];
+			if (fileFromDefault && firstCode !== undefined) {
+				selected?.({
+					role: key,
+					asset: fileFromDefault,
+					wireCode: firstCode,
+					layer: "ordinary",
+				});
+				return fileFromDefault as NavigationMedia<T>[K];
+			}
 		}
 		return undefined;
 	}

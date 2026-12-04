@@ -14,7 +14,7 @@ import { gzipSync } from "node:zlib";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
-import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
+import { projectedBulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import {
 	formsWritingThroughUserIndex,
 	requiredPlanFeatures,
@@ -231,7 +231,9 @@ export type MediaPathRederivedReason =
 	/** It is in Nova's derived shape and is not this file's own derived path. */
 	| "names-another-file"
 	/** Only letter case tells it from a path of another file, and HQ's upload matches without case. */
-	| "differs-only-by-case";
+	| "differs-only-by-case"
+	/** The replacement keeps an independently installed name safe and unique. */
+	| "keeps-installations-distinct";
 
 const JR_FILE = "jr://file/";
 
@@ -455,11 +457,14 @@ interface AdoptedBaselineOwnershipInput {
  * for the prospective declaration and for recording its accepted birth. */
 export function adoptionFileRemovals(
 	source: HqAppSource,
-	prepared: Pick<PreparedExportBoundary, "doc" | "assets">,
+	prepared: Pick<
+		PreparedExportBoundary,
+		"doc" | "assets" | "lookupNaming" | "attachmentTarget"
+	>,
 ) {
 	return removedHqFiles(source.raw, {
 		published: publishedMediaFiles(
-			bulkUploadAssets(prepared.doc, prepared.assets),
+			projectedBulkUploadAssets(prepared.doc, prepared.assets, prepared),
 		),
 		recorded: null,
 	});
@@ -549,7 +554,11 @@ export function adoptedAppBaselineWrite(input: {
 			kind: "set",
 			files: nextHqMediaRecord({
 				published: publishedMediaFiles(
-					bulkUploadAssets(input.prepared.doc, input.prepared.assets),
+					projectedBulkUploadAssets(
+						input.prepared.doc,
+						input.prepared.assets,
+						input.prepared,
+					),
 				),
 				previous: null,
 				learned: input.mediaFiles,
