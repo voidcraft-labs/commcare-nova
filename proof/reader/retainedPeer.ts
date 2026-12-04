@@ -194,7 +194,9 @@ function answerFor(
 				? "flagged"
 				: flag === "followup_forms_as_case_list_form"
 					? "caseListActions"
-					: undefined;
+					: flag === "case_search_advanced"
+						? "advancedCaseSearch"
+						: undefined;
 		const retained = key === undefined ? undefined : answers.projectSpaces[key];
 		if (key !== undefined && retained !== undefined)
 			return { name: `projectSpaces:${key}`, answer: served(retained) };

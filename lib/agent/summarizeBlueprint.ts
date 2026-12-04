@@ -598,7 +598,7 @@ function summarizeCaseSearch(
 		...(config.excludedOwnerIds !== undefined ? ["excludedOwnerIds"] : []),
 	];
 	const advancedSummary = `advanced={${advancedSlots.length === 0 ? "none" : advancedSlots.join(", ")}}`;
-	const workflowSummary = `workflow=${searchWorkflow(config)}${config.formsReadSearch === true ? ", forms read it" : ""}${config.searchOnClear ? ", clearing runs a new search on desktop Web Apps" : ""}`;
+	const workflowSummary = `workflow=${searchWorkflow(config)}${config.formsReadSearch === true ? ", forms read it" : ""}${config.searchOnClear === true ? ", clearing runs a new search on desktop Web Apps" : ""}${config.resultRecordTypes === "primary-only" ? ", standalone Search offers the main record type" : ""}`;
 	const service = config.projectSearch;
 	const source = service
 		? ` supplied by ${doc.appSettings.projectSearches?.[service.searchUuid]?.name ?? "project space"} (${service.searchUuid}), named values ${service.defaults.map((row) => row.name + " (" + row.uuid + ")").join(", ") || "none"}`

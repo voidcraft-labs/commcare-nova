@@ -11,6 +11,7 @@ import {
 } from "../reading/projectData/choiceFixtures";
 import "server-only";
 
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
 import { installationDefinitionsChanged } from "../installationProfileReview";
 
@@ -281,6 +282,7 @@ export function reviewMatchingSource(
 			exportIdentityOf(reference.doc, targetIdentity).identity,
 			basis.source,
 		).length > 0 ||
+		sourceUsesAdvancedCaseSearchSetting(basis.source.raw) ||
 		fileReviewMoved(removed, baseline) ||
 		(basis.source.multimediaMap?.length &&
 			basis.head.seq !== baseline.novaRevision &&
@@ -476,6 +478,7 @@ export interface FetchedHqChanges extends HqChangesBasis {
 	readonly androidPrivilegeLost?: true;
 	readonly saveOnlyEditedApplied?: boolean;
 	readonly caseListActionsApplied?: boolean;
+	readonly advancedCaseSearchApplied?: boolean;
 	/** The Project's data, bound with no answer of the person's. */
 	readonly data: ReadingProjectData;
 }
@@ -1338,6 +1341,7 @@ async function computeWith(
 			!searchIndexingChanged &&
 			!unownedAndroidSelection &&
 			!legacyLocationDiffers &&
+			!sourceUsesAdvancedCaseSearchSetting(source.raw) &&
 			baseline.firstPublishReview !== "required" &&
 			unheldListFirstSearchPositions(
 				head.doc,
@@ -1510,6 +1514,14 @@ async function computeWith(
 		logUnavailable(scope, operation, "base-too-large");
 		return answer(unavailable("base-too-large", since));
 	}
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind === "not-a-member")
+			return answer({ kind: "stop", finding: atApp("not-a-member") });
+		if (flag.kind === "failed") return answer(failedRead(flag.failure));
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (
 		sourceUsesCaseListActionSetting(source.raw) ||
@@ -1588,6 +1600,9 @@ async function computeWith(
 		...(androidPrivilegeLost && { androidPrivilegeLost: true }),
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 		data: projectData.data,
 	};
 
@@ -1811,6 +1826,9 @@ function readingsWith(
 		}),
 		...(fetched.caseListActionsApplied !== undefined && {
 			caseListActionsApplied: fetched.caseListActionsApplied,
+		}),
+		...(fetched.advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied: fetched.advancedCaseSearchApplied,
 		}),
 		reference: fetched.reference,
 		targetIdentity: fetched.targetIdentity,

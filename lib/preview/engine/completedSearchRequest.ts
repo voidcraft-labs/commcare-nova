@@ -255,6 +255,7 @@ export function completedSearchRequest(
 		...(evaluated.order.length && { order: evaluated.order }),
 		additionalRequestTypes: [...additionalRequestTypes],
 		...(!search?.projectSearch &&
+			!search?.formsReadSearch &&
 			search?.resultRecordTypes === "primary-only" && {
 				offersPrimaryTypeOnly: true as const,
 			}),

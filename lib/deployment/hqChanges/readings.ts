@@ -23,6 +23,7 @@ import "server-only";
  */
 
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { sourceSettingsWouldDropAdditionalCaseTypes } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
@@ -61,6 +62,7 @@ import {
 } from "@/lib/domain/caseOperationIdentity";
 import type { CheckErrorCode } from "@/lib/domain/expression/typeChecker";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
+import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import { isMediaKind } from "@/lib/domain/multimedia";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
@@ -175,6 +177,7 @@ export interface HqChangeReadingsInput {
 	/** The flag answer where the source now holds a write saved only if changed. */
 	readonly saveOnlyEditedApplied?: boolean;
 	readonly caseListActionsApplied?: boolean;
+	readonly advancedCaseSearchApplied?: boolean;
 	readonly reference: Extract<ReferenceDocument, { readonly kind: "ok" }>;
 	/** The entities of the deployment's target-identity record (`store.ts::readTargetIdentity`). */
 	readonly targetIdentity: TargetIdentity;
@@ -471,11 +474,21 @@ export function* makeHqChangeReadingsSteps(
 		}),
 	} satisfies Omit<ReaderInput, "source" | "modules" | "media">;
 
+	const baseNeedsOriginalSettings =
+		sourceSettingsWouldDropAdditionalCaseTypes(baseSource.raw) ||
+		Object.values(reference.doc.modules).some((menu) => {
+			const search = effectiveCaseSearchConfig(menu);
+			return (
+				search?.resultRecordTypes === "primary-only" ||
+				search?.searchOnClear === "inactive"
+			);
+		});
 	const baseInput: ReaderInput = {
 		...shared,
 		sourceSearchIndexingAvailable: sourceRequestsSearchIndexing(baseSource.raw)
 			? reference.doc.appSettings.searchResultMode !== "indexing-unavailable"
 			: undefined,
+		...(baseNeedsOriginalSettings && { advancedCaseSearchApplied: false }),
 		suiteDetails:
 			current &&
 			"normalized" in current &&
@@ -500,6 +513,9 @@ export function* makeHqChangeReadingsSteps(
 	const nextSourceInput: ReaderInput = {
 		...shared,
 		sourceSearchIndexingAvailable: data.sourceSearchIndexingAvailable,
+		...(input.advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied: input.advancedCaseSearchApplied,
+		}),
 		// A legacy preload must come back in its observed position. The old
 		// document may have represented it by a field default.
 		knownOpenings: unrecorded.size

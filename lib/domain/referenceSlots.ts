@@ -2910,6 +2910,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseSearchConfig.inactiveFormsReadSearch": "config",
 	"heldInactiveSearchInline.opensSearchFirst": "config",
 	"heldInactiveSearchInline.showsDefaultResults": "config",
+	"caseSearchConfig.resultRecordTypes": "config",
 	"caseSearchConfig.searchOnClear": "config",
 	"caseSearchConfig.searchScreenTitle": "display-text",
 	"caseSearchConfig.searchScreenSubtitle": "display-text",

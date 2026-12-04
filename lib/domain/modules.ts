@@ -4162,6 +4162,18 @@ export function firstAdditionalRecordTypeLostOnEditorSave(
 	return types.find((type) => !menuTypes.has(type));
 }
 
+/** The standalone selection is where the project setting changes which
+ * of the requested types a worker can choose. */
+export function standaloneSearchResultTypeScope(
+	module: Module,
+): "primary" | "all" | undefined {
+	if (!module.caseListConfig?.additionalCaseTypes?.length) return undefined;
+	const search = effectiveCaseSearchConfig(module);
+	if (!search || search.projectSearch || search.formsReadSearch)
+		return undefined;
+	return search.resultRecordTypes === "primary-only" ? "primary" : "all";
+}
+
 /** Primary hits sent by search, including those a form can read even when the
  * menu offers no choice of that type. */
 export function requestedRecordTypes(
@@ -5339,8 +5351,9 @@ export const ordinaryCaseSearchConfigSchema = z
 		formsReadSearch: z.literal(true).optional(),
 		/** List-first leaves this setting dormant until Search opens first. */
 		inactiveFormsReadSearch: z.literal(true).optional(),
-		/** Clearing the search on a wide Web Apps screen requests its cleared answers. */
-		searchOnClear: z.literal(true).optional(),
+		/** Clears and reruns Search on desktop Web Apps. An imported inactive
+		 * setting remains saved when the project disables this behavior. */
+		searchOnClear: z.union([z.literal(true), z.literal("inactive")]).optional(),
 	})
 	.refine(
 		(config) =>

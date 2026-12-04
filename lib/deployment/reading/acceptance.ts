@@ -151,6 +151,7 @@ export interface AcceptReadingInput {
 		| "sourceSearchIndexingAvailable"
 		| "saveOnlyEditedApplied"
 		| "caseListActionsApplied"
+		| "advancedCaseSearchApplied"
 		| "knownSharedCaseKeys"
 		| "knownKeyedCaseOrigins"
 		| "knownKeyedCaseMembership"
@@ -884,6 +885,9 @@ function* fixedPointCheck(
 					}),
 					...(input.reader.caseListActionsApplied !== undefined && {
 						caseListActionsApplied: input.reader.caseListActionsApplied,
+					}),
+					...(input.reader.advancedCaseSearchApplied !== undefined && {
+						advancedCaseSearchApplied: input.reader.advancedCaseSearchApplied,
 					}),
 					knownCaseTypes: knownCaseTypesOf(doc),
 					knownPositionedCaseOperationIds:

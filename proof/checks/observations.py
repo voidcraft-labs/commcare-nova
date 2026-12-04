@@ -248,11 +248,9 @@ def api_reads(records, name, part, label):
         found["projectSpaces"] = {
             key: _answer(spaces.get(key), blobs, f"{where}.projectSpaces.{key}") for key in ("all", "flagged")
         }
-        # The list action flag's answer, which records observed before it was read hold none.
-        if spaces.get("caseListActions") is not None:
-            found["projectSpaces"]["caseListActions"] = _answer(
-                spaces["caseListActions"], blobs, f"{where}.projectSpaces.caseListActions"
-            )
+        for key in ("caseListActions", "advancedCaseSearch"):
+            if spaces.get(key) is not None:
+                found["projectSpaces"][key] = _answer(spaces[key], blobs, f"{where}.projectSpaces.{key}")
     data = reads.get("projectData")
     if data is not None:
         held = {

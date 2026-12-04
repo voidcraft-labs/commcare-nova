@@ -27,7 +27,12 @@ import { caseContextLine } from "@/lib/domain/caseFormContext";
 import { relationDestinationCaseType } from "@/lib/domain/expression/rewrite";
 import type { Expression, Term } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
-import { searchInputRequestKey } from "@/lib/domain/modules";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	firstAdditionalRecordTypeLostOnEditorSave,
+	searchInputRequestKey,
+	standaloneSearchResultTypeScope,
+} from "@/lib/domain/modules";
 import {
 	type ProjectSpaceAdvisoryUse,
 	type ProjectSpaceCapabilityUse,
@@ -186,7 +191,7 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 	if (config === undefined) return [];
 	const inputs = module.caseListConfig?.searchInputs ?? [];
 	const reasons: string[] = [];
-	if (config.searchOnClear)
+	if (config.searchOnClear === true)
 		reasons.push(
 			"Clearing Search requests fresh results on a desktop Web Apps screen.",
 		);
@@ -506,7 +511,13 @@ export function projectSpaceCompatibilityProbePlan(
 ): HqProjectSpaceCompatibilityProbePlan {
 	const reasonsByCapability = new Map<string, Set<string>>();
 	let advancedSearchRequired = false;
+	let advancedSearchMustStayOff = false;
+	let mixedTypesNeedAdvancedSearch = false;
+	let mixedTypesNeedOriginalSettings = false;
 	let hasSearchAction = false;
+	const menuTypes = new Set(
+		Object.values(doc.modules).map((menu) => menu.caseType),
+	);
 	const addReason = (id: string, reason: string): void => {
 		const reasons = reasonsByCapability.get(id) ?? new Set<string>();
 		reasons.add(reason);
@@ -540,17 +551,49 @@ export function projectSpaceCompatibilityProbePlan(
 				`“${module.name}” names its search results so forms can distinguish them from other searches.`,
 			);
 		}
-		if (
-			module.caseListConfig?.additionalCaseTypes?.length &&
-			moduleCaseTypeForActions(doc, module.uuid)
-		) {
+		const effectiveMenu = menuWithInheritedCaseSettings(doc, module.uuid);
+		const additionalTypes = effectiveMenu?.caseListConfig?.additionalCaseTypes;
+		const listsCases = moduleCaseTypeForActions(doc, module.uuid) !== "";
+		const config = effectiveCaseSearchConfig(module);
+		if (additionalTypes?.length && listsCases) {
 			addReason(
 				"mixed-record-case-lists",
 				"A case list offers more than one record type.",
 			);
+			if (
+				!module.formsFromMenu &&
+				firstAdditionalRecordTypeLostOnEditorSave(
+					additionalTypes,
+					menuTypes,
+				) !== undefined
+			) {
+				mixedTypesNeedOriginalSettings = true;
+				addReason(
+					"mixed-record-case-lists",
+					`“${module.name}” keeps record types that its CommCare HQ Settings page would otherwise drop on save.`,
+				);
+			}
+			const resultTypes =
+				effectiveMenu && standaloneSearchResultTypeScope(effectiveMenu);
+			if (resultTypes === "primary") {
+				mixedTypesNeedOriginalSettings = true;
+				addReason(
+					"mixed-record-case-lists",
+					`“${module.name}” lists several record types and offers only its main type in Search results.`,
+				);
+			} else if (resultTypes === "all") {
+				mixedTypesNeedAdvancedSearch = true;
+			}
 		}
-		if (effectiveCaseSearchConfig(module) === undefined) continue;
+		if (config === undefined) continue;
 		hasSearchAction = true;
+		if (listsCases && config.searchOnClear === "inactive") {
+			advancedSearchMustStayOff = true;
+			addReason(
+				"case-search",
+				`“${module.name}” keeps the current behavior when workers clear Search.`,
+			);
+		}
 		addReason(
 			"case-search",
 			"The app searches for cases that may not already be available.",
@@ -558,8 +601,7 @@ export function projectSpaceCompatibilityProbePlan(
 		/* What HQ's editors offer only under a flag lands only where the
 		 * module's search does: a module that has cases
 		 * (`moduleCaseTypeForActions`, the gate `expandDoc` reads). */
-		const searchLands = moduleCaseTypeForActions(doc, module.uuid) !== "";
-		const config = effectiveCaseSearchConfig(module);
+		const searchLands = listsCases;
 		if (searchLands && config?.projectSearch) {
 			const name =
 				doc.appSettings.projectSearches?.[config.projectSearch.searchUuid]
@@ -724,13 +766,26 @@ export function projectSpaceCompatibilityProbePlan(
 					? [HQ_PRIVATE_FEATURE_FLAGS["advanced-case-search"]]
 					: []),
 			],
-			featureFlagsOff: [],
+			featureFlagsOff: advancedSearchMustStayOff
+				? [HQ_PRIVATE_FEATURE_FLAGS["advanced-case-search"]]
+				: [],
 			runtimeProbes: hasSearchAction ? ["case-search"] : [],
+		});
+	}
+	const mixedLists = reasonsByCapability.get("mixed-record-case-lists");
+	if (mixedLists) {
+		const flag = HQ_PRIVATE_FEATURE_FLAGS["advanced-case-search"];
+		capabilities.push({
+			capability: projectSpaceCapabilityUse("mixed-record-case-lists", [
+				...mixedLists,
+			]),
+			featureFlags: mixedTypesNeedAdvancedSearch ? [flag] : [],
+			featureFlagsOff: mixedTypesNeedOriginalSettings ? [flag] : [],
+			runtimeProbes: [],
 		});
 	}
 
 	for (const [capability, flags] of [
-		["mixed-record-case-lists", ["advanced-case-search"]],
 		["multi-select-case-lists", ["advanced-case-search"]],
 		["project-search", ["project-search"]],
 		["related-case-search", ["related-case-lookups"]],

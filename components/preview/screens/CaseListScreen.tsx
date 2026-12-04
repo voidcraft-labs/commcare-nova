@@ -1135,7 +1135,7 @@ export function CaseListScreen({
 		if (moduleUuid !== undefined)
 			setPreviewSearchState(
 				moduleUuid,
-				searchConfig?.searchOnClear
+				searchConfig?.searchOnClear === true
 					? manualSearch()
 					: previewSearchAfterClear(searchState),
 			);

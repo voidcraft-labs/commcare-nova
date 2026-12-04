@@ -1240,7 +1240,8 @@ function buildSearchConfigDocument(
 		wire === undefined ? undefined : searchInputInstanceId(wire);
 
 	if (caseSearchConfig !== undefined) {
-		if (caseSearchConfig.searchOnClear === true) config.search_on_clear = true;
+		if (caseSearchConfig.searchOnClear !== undefined)
+			config.search_on_clear = true;
 		// Use Nova's shared friendly default so a fresh search never inherits
 		// CCHQ's blank or case-type-derived chrome on either wire path. A
 		// search with no title is blank in every language that holds none of

@@ -23,6 +23,7 @@ import "server-only";
 
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { createHqSourceFlagReader } from "@/lib/commcare/client";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import {
 	type HqAlignedModule,
 	readHqAppForReading,
@@ -230,6 +231,7 @@ export interface Fetched {
 	 *  holds none. */
 	readonly saveOnlyEditedApplied?: boolean;
 	readonly caseListActionsApplied?: boolean;
+	readonly advancedCaseSearchApplied?: boolean;
 }
 
 /** A clean read, held in memory for the length of one request and never stored. */
@@ -537,6 +539,7 @@ function readerInputFor(
 		| "data"
 		| "saveOnlyEditedApplied"
 		| "caseListActionsApplied"
+		| "advancedCaseSearchApplied"
 	>,
 	plan: ReadingMediaPlan | null,
 ): ReaderInput {
@@ -562,6 +565,9 @@ function readerInputFor(
 		}),
 		...(fetched.caseListActionsApplied !== undefined && {
 			caseListActionsApplied: fetched.caseListActionsApplied,
+		}),
+		...(fetched.advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied: fetched.advancedCaseSearchApplied,
 		}),
 	};
 }
@@ -1414,6 +1420,14 @@ async function gatherFromHqWith(
 		return answer(accountOf([atApp("too-large")], appName, false));
 
 	const readFlag = createHqSourceFlagReader(creds, key.domain, { cancel });
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind === "not-a-member")
+			return answer(stopOf(atApp("not-a-member")));
+		if (flag.kind === "failed") return answer(failedRead(flag.failure));
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (sourceUsesCaseListActionSetting(source.raw)) {
 		const flag = await readFlag("no-matches-registration");
@@ -1479,6 +1493,9 @@ async function gatherFromHqWith(
 		data: current,
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 	});
 	let run = await runReader(
 		pieces,
