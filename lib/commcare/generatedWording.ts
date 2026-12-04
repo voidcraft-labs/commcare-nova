@@ -247,7 +247,7 @@ export function generatedWordingOverrides(
 		if (entries)
 			for (const [key, id] of keys) {
 				const entry = ownRecordValue(entries, id);
-				if (!entry) continue;
+				if (!entry || entry.value === "") continue;
 				const unit = units.get(id);
 				if (!unit?.generated || unit.generated.dormant) continue;
 				const localized = presentedSearchWording(

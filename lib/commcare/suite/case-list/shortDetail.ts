@@ -77,7 +77,7 @@ import { suiteMappingCondition } from "./columns";
 // (present) and the same fixture's `detail[@id='m0_search_short']`
 // (no `<action>` child).
 
-import type { Element } from "domhandler";
+import { type Element, isTag } from "domhandler";
 import {
 	el,
 	type WireElementContext,
@@ -610,6 +610,24 @@ export function buildShortDetail(args: {
 		wordingUnits,
 		instances: instances.declarations(),
 	};
+}
+
+/** The named layout puts at most one sort on each displayed XPath. Keep
+ * the ranks the actual detail assigns to fields, including hidden carriers. */
+export function namedTileSortOrders(
+	args: Parameters<typeof buildShortDetail>[0],
+): ReadonlySet<number> {
+	const { element } = buildShortDetail(args);
+	return new Set(
+		element.children.flatMap((field) => {
+			if (!isTag(field) || field.name !== "field") return [];
+			return field.children.flatMap((child) => {
+				if (!isTag(child) || child.name !== "sort") return [];
+				const order = child.attribs.order;
+				return order === undefined ? [] : [Number(order)];
+			});
+		}),
+	);
 }
 
 /**
