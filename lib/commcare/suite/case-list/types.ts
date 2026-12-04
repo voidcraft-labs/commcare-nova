@@ -32,6 +32,7 @@ import type {
 	CaseTileLayout,
 	CaseType,
 	Column,
+	ImageMapEntry,
 	ReferenceNamesDoc,
 	Uuid,
 	WireStringSource,
@@ -215,6 +216,7 @@ export interface CaseListEmitContext {
 	 * value) columns.
 	 */
 	readonly assets?: AssetManifest;
+	readonly imageMappingLocales?: Map<string, ImageMapEntry>;
 	/**
 	 * Lookup wire naming from the validated definitions snapshot. Present
 	 * only on the local-CCZ path; lookup carriers in calculated columns
