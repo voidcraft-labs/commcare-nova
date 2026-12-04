@@ -105,6 +105,32 @@ function edited(edit: (source: Source) => void): Source {
 	return source;
 }
 
+describe("Search on an adopted app", () => {
+	it("compares the indexing request even on a baseline that did not own it", () => {
+		const source = "search-registration-link/app-source.json";
+		const ownership = retainedOwnership(
+			"search-registration-link/ownership.json",
+		);
+		const legacy = {
+			...ownership,
+			profileCustomProperties: [],
+		};
+		const old = retainedRead(source);
+		const current = retainedRead(source);
+		const profile = current.profile as {
+			custom_properties?: Record<string, string>;
+		};
+		const oldProfile = old.profile as typeof profile;
+		oldProfile.custom_properties = { "cc-index-case-search-results": "no" };
+		profile.custom_properties = { "cc-index-case-search-results": "yes" };
+		const adopted = { languageNames: "target" } as const;
+		expect(diff(old, current, legacy, adopted)).toEqual([{ kind: "settings" }]);
+		expect(diff(current, old, legacy, adopted)).toEqual([{ kind: "settings" }]);
+		delete profile.custom_properties;
+		expect(diff(old, current, legacy, adopted)).toEqual([]);
+	});
+});
+
 describe("normalizing a read", () => {
 	it("keeps only the current forms' attachments, under their tokens, and no admin password", () => {
 		const source = retainedRead(NAVIGATION_BASE);

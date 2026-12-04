@@ -57,6 +57,7 @@ const frozenSearchResultsSchema = z.strictObject({
 			source_digest: z.string().regex(/^[a-f0-9]{64}$/),
 			nova_revision: z.union([z.string(), z.number()]),
 			observed_by: z.string().min(1),
+			resultMode: z.enum(["indexed", "unindexed"]).nullable(),
 			menus: z.array(
 				z.strictObject({
 					menu: uuidSchema,

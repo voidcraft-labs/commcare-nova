@@ -1028,6 +1028,15 @@ def source_factory_answers(state, app_id, credential, source):
     if suite_reads:
         for profile in (None, *(supplied.get("build_profiles") or {})):
             resources.add(("suite.xml", profile or ""))
+    profile = (supplied.get("profile") or {}).get("custom_properties") or {}
+    if profile.get("cc-index-case-search-results") == "yes" and any(
+        search.get("properties") or search.get("default_properties")
+        for module in supplied.get("modules") or []
+        if isinstance(module, dict) and isinstance(search := module.get("search_config"), dict)
+    ):
+        flag = toggles.CUSTOM_PROPERTIES
+        path = f"/api/user_domains/v1/?limit=100&feature_flag={flag.slug}"
+        yield path, api_request(state, "GET", path, credential=credential)
     encoded = "&#" in source.body
     for flag, required in (
         (toggles.HIERARCHICAL_LOCATION_FIXTURE, "locations" in source.body),

@@ -122,4 +122,21 @@ public class TileGroupingRuntimeTest {
   assertTrue("Expected an empty key as well as extension: " + withEmpty,
     withEmpty.equals(" extension") || withEmpty.equals("extension "));
  }
+
+ @Test public void scalarAndSeveralCaseCompanionsUseTheirNativeIdTests() throws Exception {
+  CommCareSession session = session("/tile/grouped-one.suite.xml");
+  Runtime runtime = new Runtime(session);
+  runtime.addCase("compound id", new CaseIndex("parent", "household", "first-home"));
+  runtime.addCase("id", new CaseIndex("parent", "household", "second-home"));
+  runtime.addCase("other", new CaseIndex("parent", "household", "other-home"));
+  EvaluationContext context = session.getEvaluationContext(runtime);
+  String cases = "instance('casedb')/casedb/case";
+  assertEquals("first-home", ExprEvalUtils.xpathEval(context,
+    "join(' ', distinct-values(" + cases + "[@case_id = 'compound id']/index/parent))"));
+  String inCaseOrder = (String)ExprEvalUtils.xpathEval(context,
+    "join(' ', distinct-values(" + cases + "[@case_id = 'compound id' or @case_id = 'id']/index/parent))");
+  assertEquals(Set.of("first-home", "second-home"), Set.of(inCaseOrder.split(" ")));
+  assertEquals(inCaseOrder, ExprEvalUtils.xpathEval(context,
+    "join(' ', distinct-values(" + cases + "[selected('compound id', @case_id)]/index/parent))"));
+ }
 }

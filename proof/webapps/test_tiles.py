@@ -534,27 +534,39 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     "my.parent[contains(concat(@case_type, ':', @relationship), 'hold:chi')]/@relationship",
     "*[@relationship = 'child'][position() = 1.0000000000005]/@relationship",
     "*[@relationship = 'child'][position() = 1.0000000000015]/@relationship",
+    "my.parent[@relationship = concat('ch', 'ild')]/@relationship",
+    "child::my.parent[@relationship='child']/attribute::relationship",
+    "./my.parent[@relationship='child']/./@relationship",
+    "my.parent[boolean(@relationship) and @relationship='child']/@relationship",
+    "my.parent[if(@relationship='child',true(),false())]/@relationship",
+    "my.parent[@relationship='child'][true() or last()]/@relationship",
+    "my.parent/@relationship[. = 'child'][1]",
 ], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
         "wildcard-each-then-filter", "wildcard-filter-then-compare-position", "unicode-index", "jvm-index",
         "connection-text-prefix", "connection-text-suffix", "connection-text-contains", "wildcard-text-position",
-        "connection-combined-text", "wildcard-position-within-tolerance", "wildcard-position-outside-tolerance"])
+        "connection-combined-text", "wildcard-position-within-tolerance", "wildcard-position-outside-tolerance",
+        "connection-text-equality", "connection-explicit-axes", "connection-self-steps", "connection-boolean-text",
+        "connection-conditional-test", "connection-dead-position", "connection-key-filter"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier, request,
 ):
     from corehq import privileges
+    from corehq.form_processor.models import CaseTransaction, CommCareCase, XFormInstance
     from lxml import etree
 
     from proof.hq import operations, redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
-    from proof.matrix import registry, retain
+    from proof.matrix import ops, registry, retain
     from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
     from proof.matrix.ops import set_form_source
 
     document = webapps_documents[GROUP_FILTER]
     group_by_type = identifier.endswith("/@case_type")
-    group_by_relationship = identifier.endswith("/@relationship")
+    case_id = request.node.callspec.id
+    save_followup = case_id == "connection-key-filter"
+    group_by_relationship = save_followup or identifier.endswith(("/@relationship", "/attribute::relationship"))
     filtered_connection = "[" in identifier
     wildcard = identifier.startswith("*")
     text_test = next((
@@ -576,7 +588,24 @@ def test_tile_connection_survives_editor_grouping_and_selection(
             ]},
             "pattern": {"kind": "text", "value": "hold:chi"},
         }
-    connection = "my.parent" if wildcard else identifier.split("/", 1)[0].split("[", 1)[0]
+    child = {"kind": "is", "field": "relationship", "value": "child"}
+    relationship = {"kind": "connection", "field": "relationship"}
+    matches = {"kind": "constant", "matches": True}
+    text_test = {
+        "connection-text-equality": {"kind": "match-text", "operation": "=", "value": relationship,
+                                     "pattern": {"kind": "concat", "parts": [
+                                         {"kind": "text", "value": "ch"}, {"kind": "text", "value": "ild"},
+                                     ]}},
+        "connection-explicit-axes": child,
+        "connection-self-steps": child,
+        "connection-boolean-text": {"kind": "all", "tests": [{"kind": "text-present", "value": relationship}, child]},
+        "connection-conditional-test": {"kind": "choose", "when": child, "yes": matches,
+                                        "no": {"kind": "constant", "matches": False}},
+        "connection-dead-position": {"kind": "all", "tests": [child, matches]},
+        "connection-key-filter": {"kind": "all", "tests": [child, matches]},
+    }.get(case_id, text_test)
+    connection = ("my.parent" if wildcard else
+                  identifier.removeprefix("child::").removeprefix("./").split("/", 1)[0].split("[", 1)[0])
     jvm_name = connection == "ʰ"
     evidence_slug = "jvm-index" if jvm_name else "portable-index"
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
@@ -618,8 +647,8 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         label.text = "Grouping target "
         etree.SubElement(label, f"{{{xforms}}}output", value="instance('commcaresession')/session/data/case_id_parent_ids")
 
-    def run_worker(release, title):
-        return Session(release, editor_driver).run([
+    def worker_steps(title, answer=None):
+        return [
             *steps.open_app("Grouped visits"),
             *steps.choose("Visits"),
             steps.SCREEN,
@@ -629,8 +658,9 @@ def test_tile_connection_survives_editor_grouping_and_selection(
             steps.SCREEN,
             *steps.choose(title),
             steps.SCREEN,
+            *(steps.path(steps.answer("0", answer), steps.submit_form()) if answer is not None else []),
             {"label": "tile-journey-finish"},
-        ])
+        ]
 
     reopened = None
     with webapps_hq.project(document, "maximum") as project:
@@ -640,9 +670,17 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         assert (group.index_identifier, group.header_rows) == (identifier, 1)
 
         authoring = Authoring(unit, {}, "tile-grouping-session", operation=unit.operation)
+        if save_followup:
+            ops.set_json(authoring, app_id, "/modules/0/forms/0/actions/update_case/update/outcome", {
+                "question_path": "/data/notes", "update_mode": "always", "doc_type": "ConditionalCaseUpdate",
+            })
+            native_form = operations.held_app(unit, app_id).get_module(0).get_form(0)
+            case_settings = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id,
+                                                     native_form.unique_id)
+            assert case_settings.save and case_settings.save.status == 200 and not case_settings.refused, case_settings
         set_form_source(authoring, app_id, 0, 0, show_companion)
         with project.released(formplayer_runner, database=database) as release:
-            run = run_worker(release, "Follow up")
+            run = Session(release, editor_driver).run(worker_steps("Follow up"))
         if group_by_relationship:
             native = operations.held_app(unit, app_id)
             identities = [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
@@ -697,7 +735,61 @@ def test_tile_connection_survives_editor_grouping_and_selection(
                     for module in saved.modules] == identities
             with project.released(formplayer_runner, database=database, driver=editor_driver,
                                   saves=((pages.CASE_LIST, project.module_id(0)),), label="nova-grouped-connection") as release:
-                reopened = run_worker(release, "Review the visit")
+                if not save_followup:
+                    reopened = Session(release, editor_driver).run(worker_steps("Review the visit"))
+                else:
+                    note = "Visited and reviewed"
+                    with release.run("save-the-grouped-visit"):
+                        # Inspect the stored transaction inside the worker's run,
+                        # before the sandbox rolls back its form and case writes.
+                        reopened = Session(release, editor_driver)._run(
+                            worker_steps("Review the visit", note), release.acting, deadline=180,
+                        )
+                        [answer] = reopened.answered("submit-all")
+                        assert answer.json()["status"] == "success", answer.json()
+                        [submission] = release.hq.submissions
+                        root = etree.fromstring(submission.instance)
+                        case_node, = root.xpath("//*[local-name()='case' and *[local-name()='update']]")
+                        evidence("grouped-connection-submission", {
+                            "instance": submission.instance.decode(),
+                            "answerRequests": [reply.json() for reply in reopened.answered("answer")],
+                            "hq": [{"path": exchange.path, "status": exchange.status, "wrote": exchange.wrote}
+                                   for exchange in release.hq.exchanges if exchange.path == submission.path],
+                        })
+                        assert root.findtext("{*}notes") == note
+                        assert case_node.get("case_id") == "targeted-ada-visit"
+                        assert case_node.findtext("{*}update/{*}outcome") == note
+                        form_id = root.findtext("{*}meta/{*}instanceID")
+                        stored = XFormInstance.objects.get_form(form_id, release.domain)
+                        assert stored.is_normal and stored.xmlns == etree.QName(root).namespace
+                        ada = CommCareCase.objects.get_case("targeted-ada-visit", release.domain)
+                        cal = CommCareCase.objects.get_case("targeted-cal-visit", release.domain)
+                        assert (ada.case_json["outcome"], cal.case_json["outcome"]) == (note, "Referred")
+                        assert [row.form_id for row in CaseTransaction.objects.get_transactions(ada.case_id)].count(form_id) == 1
+                        assert form_id not in [row.form_id for row in CaseTransaction.objects.get_transactions(cal.case_id)]
+                        evidence("grouped-connection-case-write", {"case": ada.case_id, "outcome": note,
+                                                                  "sameGroupUnchanged": cal.case_id})
+            if save_followup:
+                def read_published(tag, **options):
+                    responses = retain.app_reads(authoring, app_id, credential)
+                    data, media = retain.project_data_reads(authoring, app_id, credential)
+                    source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
+                    source["appId"] = GROUP_FILTER
+                    source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                    [result] = retain.run_bundle([{**reading_request, "id": tag, "input": source, **options}])
+                    assert result["kind"] == "read", result.get("findings")
+                    return result
+
+                with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                    published = read_published("grouped-connection-published")["held"][0]["found"]
+                    published = {name: value for name, value in published.items() if name not in {"fieldParent", "refIndex"}}
+                    _edit_tile_group_identifier(project, editor_driver, "my.parent/@relationship[. = 'extension']")
+                    later = read_published("grouped-connection-later-hq-edit", expected=published, reviewChanges=True)
+                    review = later["review"]
+                    assert review["kind"] == "changes", review
+                    reviewed_group = review["target"]["modules"][module_uuid]["caseListConfig"]["tile"]["grouping"]
+                    assert reviewed_group["test"] == {**child, "value": "extension"}, reviewed_group
+                    evidence("grouped-connection-later-review", review)
     label = {
         "my.parent/@case_type": "connected-case-type",
         "my.parent/@relationship": "connection-kind",
@@ -746,6 +838,160 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         assert reselected["breadcrumbs"][-1] == "Ada"
         assert reentered["form"]["title"] == "Review the visit"
         assert [question["label"] for question in reentered["form"]["questions"]] == [wording]
+
+
+def test_search_grouping_reads_the_relationship_of_the_installed_result_tree(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """Raw HQ Search XML omits child relationship. The indexed tree supplies it."""
+    from corehq import privileges
+
+    from proof.formplayer.apps import saved_profile
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+
+    document = webapps_documents["targeted-search-workflow"]
+    baseline = casedata.document_case_database(document)
+    patient = next(row for row in baseline.cases if row.case_type == "patient")
+    children = (
+        replace(patient, case_id="search-group-child", name="A child", properties=(("area", "Clinic"),),
+                indices=(("parent", "household", "search-group-parent", "child"),)),
+        replace(patient, case_id="search-group-extension", name="B extension", properties=(("area", "Clinic"),),
+                indices=(("parent", "household", "search-group-parent", "extension"),)),
+        replace(patient, case_id="search-group-none", name="C no link", properties=(("area", "Clinic"),), indices=()),
+    )
+    parent = replace(patient, case_id="search-group-parent", case_type="household",
+                     name="Parent outside the Search", indices=())
+    database = replace(baseline, cases=(parent, *children))
+    with webapps_hq.project(document, "maximum") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, "search-result-tile", operation=unit.operation)
+
+        def see_cards(release, tag, indexed):
+            release.hq.capture_search_fixtures = True
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Search workflows"), *steps.choose("Recent patients"), steps.SCREEN,
+            ])
+            responses = [one.json() for one in run.answered("navigate_menu")]
+            evidence(tag, {"screens": run.screens, "response": responses})
+            assert not run.page_errors and not run.dialogs
+            [listed] = run.screens
+            assert listed["list"]["tiles"] is True, responses
+            assert [row["id"] for row in listed["list"]["rows"]] == [
+                "row-search-group-child",
+                "row-search-group-none" if indexed else "row-search-group-extension",
+            ], responses
+
+        for indexed in (False, True):
+            def group_search(app):
+                profile = app.setdefault("profile", {}).setdefault("custom_properties", {})
+                if indexed:
+                    profile["cc-index-case-search-results"] = "yes"
+                else:
+                    profile.pop("cc-index-case-search-results", None)
+                short = app["modules"][2]["case_details"]["short"]
+                short["case_tile_template"] = "custom"
+                short["case_tile_group"] = {
+                    "doc_type": "CaseTileGroupConfig",
+                    "index_identifier": "parent[boolean(@relationship)]/@case_type",
+                    "header_rows": 1,
+                }
+                for row, column in enumerate(short["columns"]):
+                    column.update(grid_x=0, grid_y=row, width=12, height=1)
+
+            mode = "indexed" if indexed else "raw"
+            with project.released(formplayer_runner, database=database, change=group_search,
+                                  label=f"tile-search-{mode}") as release:
+                see_cards(release, f"tile-search-{mode}", indexed)
+                hq_menu = operations.held_app(unit, app_id).get_module(2)
+                hq_form = hq_menu.get_form(0)
+                identities = hq_menu.unique_id, hq_form.unique_id, hq_form.xmlns
+                saved = pages.fresh_section_save(
+                    editor_driver, unit, pages.CASE_LIST, app_id, hq_menu.unique_id, unit=unit,
+                )
+                assert saved.save and saved.save.status == 200, (saved.alerts, saved.unsent)
+                saved_short = operations.held_app(unit, app_id).to_json()["modules"][2]["case_details"]["short"]
+                assert saved_short["case_tile_group"]["index_identifier"] == "parent[boolean(@relationship)]/@case_type"
+                assert all(
+                    column.get("horizontal_align") and column.get("vertical_align") and column.get("font_size")
+                    for column in saved_short["columns"]
+                )
+                with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                    with author.step(f"search-result-tile-api-{mode}"):
+                        credential = operations.seed_api_user(unit, READER, mobile_access=True)
+                    reads = retain.app_reads(author, app_id, credential)
+                    data, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(reads, data, media, registry.base("hq-case-lists"), claims="full")
+                source["appId"] = document.id
+                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                evidence(f"tile-search-{mode}-source", source)
+                request = {"id": f"tile-search-{mode}-read", "mode": "first-read", "input": source,
+                           "holds": [{"key": "app", "pointer": "", "value": None}]}
+                [reading] = retain.run_bundle([request])
+                assert reading["kind"] == "read", reading.get("findings")
+                doc = reading["held"][0]["found"]
+                assert doc["appSettings"].get("searchResultMode") == (None if indexed else "unindexed")
+                form_uuid = doc["formOrder"][doc["moduleOrder"][2]][0]
+                [edited] = retain.run_bundle([{**request, "id": f"tile-search-{mode}-edit", "emitApplication": {
+                    "appId": app_id, "domain": unit.domain, "mutations": [{
+                        "kind": "renameForm", "uuid": form_uuid, "newId": "Check the group",
+                    }],
+                }}])
+                application = edited["application"]
+                with author.step(f"publish-search-result-tile-{mode}"):
+                    upload = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+                assert upload.status == 200 and upload.response["success"], upload
+                held_profile = operations.held_app(unit, app_id).to_json()["profile"]
+                assert held_profile.get("custom_properties", {}).get("cc-index-case-search-results") == (
+                    "yes" if indexed else None
+                )
+                reopened_worker = f"{database.user_id}-reopened"
+                reopened_database = replace(
+                    database, user_id=reopened_worker, username=f"{database.username}-reopened",
+                    cases=tuple(replace(case, owner_id=reopened_worker) for case in database.cases),
+                )
+                with project.released(formplayer_runner, database=reopened_database, driver=editor_driver,
+                                      saves=((pages.CASE_LIST, hq_menu.unique_id),),
+                                      label=f"tile-search-{mode}-published") as reopened:
+                    held = operations.held_app(unit, app_id).get_module(2)
+                    form = held.get_form(0)
+                    assert (held.unique_id, form.unique_id, form.xmlns) == identities
+                    assert form.name["en"] == "Check the group"
+                    see_cards(reopened, f"tile-search-{mode}-reopened", indexed)
+                def current_source():
+                    with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                        answers = retain.app_reads(author, app_id, credential)
+                        project_data, media = retain.project_data_reads(author, app_id, credential)
+                    native_input = retain.reading_input(
+                        answers, project_data, media, registry.base("hq-case-lists"), claims="full",
+                    )
+                    native_input["appId"] = document.id
+                    native_input["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                    return native_input
+
+                [published] = retain.run_bundle([{
+                    **request, "id": f"tile-search-{mode}-publish-read", "input": current_source(),
+                }])
+                assert published["kind"] == "read", published.get("findings")
+                expected = {
+                    key: value for key, value in published["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}
+                }
+                saved_profile(project, custom_properties={"cc-index-case-search-results": "no" if indexed else "yes"})
+                [reviewed] = retain.run_bundle([{
+                    **request, "id": f"tile-search-{mode}-review", "input": current_source(),
+                    "expected": expected, "reviewChanges": True,
+                }])
+                evidence(f"tile-search-{mode}-later-hq-profile-review", reviewed.get("review"))
+                assert reviewed["review"]["kind"] == "changes", reviewed
+                updated = reviewed["review"]["target"]
+                assert updated["appSettings"].get("searchResultMode") == ("unindexed" if indexed else None)
+                assert updated["moduleOrder"] == expected["moduleOrder"]
+                assert updated["formOrder"] == expected["formOrder"]
 
 
 @pytest.mark.parametrize("identifier", [

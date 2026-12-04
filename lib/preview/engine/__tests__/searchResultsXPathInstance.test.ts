@@ -51,13 +51,13 @@ const rows = [
 	result(),
 	result({
 		case_id: "p-2",
-		case_name: "Grace",
-		external_id: "EXT-2",
-		properties: { district: "south" },
+		case_name: "  Grace ",
+		external_id: "  EXT-2 ",
+		properties: { district: "  south ", weight: "007" },
 		indices: [
 			{
 				identifier: "parent",
-				ancestor_id: "h-1",
+				ancestor_id: " \th-1\n",
 				target_case_type: "household",
 				relationship: "child",
 			},
@@ -155,6 +155,7 @@ describe("searchResultsXPathInstance", () => {
 			"external_id",
 			"date_opened",
 			"district",
+			"weight",
 			"index",
 		]);
 	});
@@ -214,8 +215,48 @@ describe("searchResultsXPathInstance", () => {
 
 	it("prints a datetime property as HQ stores it, the instant in UTC", () => {
 		expect(read("p-1", "seen_at")).toBe("2026-08-01T23:30:00.000000Z");
-		expect(read("p-1", "weight")).toBe("3");
+		expect(read("p-1", "weight")).toBe("3.0");
+		expect(read("p-2", "weight")).toBe("007");
 		expect(read("p-1", "district")).toBe("north");
+		expect(read("p-2", "district")).toBe("south");
+	});
+
+	it("reads the same Results paths using the indexed Formplayer case shape", () => {
+		const indexed = context(
+			searchResultsXPathInstance(rows, [patient], "results:inline", true),
+		);
+		const prefix = "instance('results:inline')/results/case[@case_id = 'p-2']";
+		expect(evaluate(`concat('[', ${prefix}/last_modified, ']')`, indexed)).toBe(
+			"[2026-08-02]",
+		);
+		expect(
+			isXPathDate(
+				caseNode(indexed.mainInstance, "p-2")
+					.children("last_modified")[0]
+					?.value(),
+			),
+		).toBe(true);
+		expect(evaluate(`concat('[', ${prefix}/@external_id, ']')`, indexed)).toBe(
+			"[EXT-2]",
+		);
+		expect(evaluate(`concat('[', ${prefix}/external_id, ']')`, indexed)).toBe(
+			"[EXT-2]",
+		);
+		expect(
+			evaluate(
+				`concat('[', ${prefix}/index/parent/@relationship, ']')`,
+				indexed,
+			),
+		).toBe("[child]");
+		expect(
+			evaluate(`concat('[', ${prefix}/index/host/@relationship, ']')`, indexed),
+		).toBe("[extension]");
+		expect(evaluate(`concat('[', ${prefix}/district, ']')`, indexed)).toBe(
+			"[south]",
+		);
+		expect(evaluate(`concat('[', ${prefix}/weight, ']')`, indexed)).toBe(
+			"[007]",
+		);
 	});
 
 	it("sorts indices by identifier and marks only an extension's relationship", () => {

@@ -693,13 +693,12 @@ function tileGroupSelectedIds(
 	datum: ReturnType<typeof entrySessionDatums>[number],
 	data: Readonly<Record<string, string>>,
 	selectedCases: Readonly<Record<string, readonly string[]>>,
-): readonly string[] {
+) {
 	const selection = datum.tileGroupSelection;
-	if (!selection) return [];
-	if (selection.maxSelectValue !== undefined)
-		return selectedCases[selection.id] ?? [];
-	const chosen = data[selection.id];
-	return chosen ? [chosen] : [];
+	if (selection?.maxSelectValue !== undefined)
+		return { several: true, caseIds: selectedCases[selection.id] ?? [] };
+	const chosen = selection && data[selection.id];
+	return { several: false, caseIds: chosen ? [chosen] : [] };
 }
 
 /**
@@ -710,12 +709,19 @@ function tileGroupSelectedIds(
 function groupedParentIds(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
-	caseIds: readonly string[],
+	selection: ReturnType<typeof tileGroupSelectedIds>,
 	caseDatabase: CaseDatabaseSnapshot | null,
 ): string {
 	const grouping = doc.modules[moduleUuid]?.caseListConfig?.tile?.grouping;
 	if (grouping === undefined) return "";
-	const chosen = new Set(caseIds);
+	const chosen = new Set(selection.caseIds);
+	// The suite prints selected(join(' ', chosen/@case_id), @case_id)
+	// for several cases. Core trims the candidate and matches between spaces.
+	const selectedText = ` ${selection.caseIds.join(" ")} `;
+	const includesCase = (caseId: string) =>
+		selection.several
+			? selectedText.includes(` ${normalizeCaseScalarTextValue(caseId)} `)
+			: chosen.has(caseId);
 	const predicates = tileConnectionPredicates(
 		grouping.predicates,
 		grouping.test,
@@ -726,7 +732,7 @@ function groupedParentIds(
 			index.depth !== 1 ||
 			(grouping.identifier !== "*" &&
 				index.identifier !== grouping.identifier) ||
-			!chosen.has(index.case_id)
+			!includesCase(index.case_id)
 		)
 			continue;
 		const values = {
@@ -746,7 +752,7 @@ function groupedParentIds(
 			? []
 			: [{ "connected-case": "", "case-type": "", relationship: "" }];
 	for (const row of caseDatabase?.rows ?? []) {
-		if (!chosen.has(row.case_id)) continue;
+		if (!includesCase(row.case_id)) continue;
 		const connections = targets.get(row.case_id) ?? missing;
 		for (const values of selectTileConnections(
 			connections,

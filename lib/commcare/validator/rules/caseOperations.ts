@@ -1082,10 +1082,7 @@ function validateOperation(
 				? "fresh-id"
 				: operation.action === "update" && operation.owner === undefined
 					? "missing-owner"
-					: operation.action === "update" &&
-							operation.target.kind === "worker-record"
-						? "worker-record"
-						: undefined;
+					: undefined;
 		if (reason !== undefined)
 			errors.push(
 				opError(
@@ -2503,9 +2500,23 @@ function workerRecordFindings(
 			else if (!canCoexist)
 				errors.push(workerRecordTwiceFinding(ctx, operation, first));
 		}
+		const index =
+			operation.placement?.kind === "advanced"
+				? chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target)
+				: undefined;
+		const selectsWorker =
+			index !== undefined &&
+			formCaseSelections(ctx.doc, ctx.formUuid)[index]?.source.kind ===
+				"worker-record";
 		for (const [facet, words] of WORKER_RECORD_FACETS) {
 			// Only a direct worker-record target can carry its own condition.
 			if (facet === "condition" && directWorkerRecordUpdate(operation))
+				continue;
+			// The native facets can change the same row without changing its worker ID.
+			if (
+				(facet === "owner" || facet === "rename") &&
+				(isWorkerRecordUpdate(operation) || selectsWorker)
+			)
 				continue;
 			if (
 				facet === "forEach" &&

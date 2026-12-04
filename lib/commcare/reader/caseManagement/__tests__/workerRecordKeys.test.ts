@@ -317,17 +317,55 @@ describe("a write of the worker's record to a key no worker property takes", () 
 			).toEqual([[WORKER, "region"]]);
 		});
 
-	// The block's own rows and HQ's `name` and `owner_id`, each the worker's
-	// record's name or owner, which HQ's user-case sync writes over.
+	it.each([
+		["owner_id", "owner"],
+		["case_name", "rename"],
+	] as const)(
+		"reads a direct Save to Case %s as a worker-record facet",
+		async (key, facet) => {
+			const outcome = await readWith(basicApp(true), key);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(outcome.defects).toEqual([]);
+			const change = Object.values(outcome.draft.doc.forms)
+				.flatMap((form) => form.caseOperations ?? [])
+				.find(
+					(op) => op.action === "update" && op.target.kind === "worker-record",
+				);
+			expect(change).toMatchObject({
+				action: "update",
+				caseType: "commcare-user",
+				[facet]: expect.any(Object),
+			});
+			expect(change?.writes ?? []).toEqual([]);
+		},
+	);
+
+	it.each([
+		["name", "rename"],
+		["owner_id", "owner"],
+	] as const)(
+		"reads the Basic User Properties %s facet",
+		async (key, facet) => {
+			const outcome = await readWith(basicApp(false), key);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(outcome.defects).toEqual([]);
+			const change = Object.values(outcome.draft.doc.forms)
+				.flatMap((form) => form.caseOperations ?? [])
+				.find(
+					(op) => op.action === "update" && op.target.kind === "worker-record",
+				);
+			expect(change).toMatchObject({
+				[facet]: expect.any(Object),
+				placement: { kind: "basic", slot: "usercase" },
+			});
+			expect(change?.writes ?? []).toEqual([]);
+		},
+	);
+
+	// The other worker-owned keys still name data that user-case sync maintains.
 	for (const [path, app, key] of [
-		["usercase_update", () => basicApp(false), "name"],
-		["usercase_update", () => basicApp(false), "owner_id"],
-		["a Save to Case block of commcare-user", () => basicApp(true), "owner_id"],
-		[
-			"a Save to Case block of commcare-user",
-			() => basicApp(true),
-			"case_name",
-		],
 		["a Save to Case block of commcare-user", () => basicApp(true), "name"],
 		["the load auto-selected by usercase", advancedApp, "name"],
 		["the load auto-selected by usercase", advancedApp, "owner_id"],

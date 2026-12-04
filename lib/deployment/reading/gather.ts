@@ -552,6 +552,7 @@ function readerInputFor(
 		lookup: fetched.data.lookups,
 		organization: fetched.data.organization,
 		sourceProjectFactories: fetched.data.sourceProjectFactories,
+		sourceSearchIndexingAvailable: fetched.data.sourceSearchIndexingAvailable,
 		suiteDetails: fetched.data.suiteDetails,
 		media: readingMediaIndex({ source: fetched.source, appId, plan }),
 		appStrings: readingAppStrings(readerLookupContext(fetched.data)),
@@ -1457,6 +1458,7 @@ async function gatherFromHqWith(
 			pieces,
 			modules,
 			places,
+			readFlag,
 			...(cancel !== undefined && { cancel }),
 		});
 	const projectData = await readData("when-source-reads");

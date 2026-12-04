@@ -239,7 +239,14 @@ it.each(["literal", "property"] as const)(
 	},
 );
 
-it("opens a form on the same search response that supplied Results", async () => {
+it.each(["indexed", "unindexed", "indexing-unavailable"] as const)(
+	"opens a form on the same %s search response that supplied Results",
+	checkKeptSearchResponse,
+);
+
+async function checkKeptSearchResponse(
+	mode: "indexed" | "unindexed" | "indexing-unavailable",
+) {
 	await h.seedProjectMember(ACTOR, PROJECT, "owner");
 	const secondSession = "search-response-second-session";
 	for (const session of [auth.sessionId, secondSession]) {
@@ -250,6 +257,11 @@ it("opens a form on the same search response that supplied Results", async () =>
 	}
 	const doc = buildDoc({
 		appId: APP,
+		appSettings: {
+			...NEW_APP_SETTINGS,
+			runsOnlyOn: "web-apps",
+			...(mode !== "indexed" && { searchResultMode: mode }),
+		},
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -384,6 +396,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 	const opening = await loadSearchResultsSnapshotAction(form);
 	if (opening.kind !== "data")
 		throw new Error("The original results were lost.");
+	expect(opening.snapshot.indexed).toBe(mode === "indexed" ? true : undefined);
 	const resolveDetailContext = async () => {
 		const context = await resolveAuthorizedPreviewContext({
 			appId: APP,
@@ -579,7 +592,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 		kind: "invalid-search",
 		reason: { kind: "search-settings-changed" },
 	});
-});
+}
 
 it("uses an entire sealed parent search when claiming a child", async () => {
 	const appId = "sealed-search-parent";

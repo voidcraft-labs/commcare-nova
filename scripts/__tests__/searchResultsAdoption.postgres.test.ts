@@ -54,6 +54,7 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 		.execute();
 	const facts = await db.transaction().execute(searchResultsSourceFacts);
 	expect(facts.targets).toHaveLength(1);
+	expect(facts.targets[0].resultMode).toBeNull();
 	expect(facts.targets[0].menus).toEqual([
 		{ menu: birth.moduleUuid, uniqueId: "a".repeat(32), name: "Région2" },
 	]);
@@ -87,6 +88,41 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 	await db
 		.transaction()
 		.execute((tx) => checkSearchResultsSourceFacts(tx, facts));
+	for (const indexResults of [false, true]) {
+		const activeBytes = Buffer.from(
+			JSON.stringify({
+				...source,
+				profile: indexResults
+					? {
+							custom_properties: { "cc-index-case-search-results": "yes" },
+						}
+					: {},
+				modules: source.modules.map((module) => ({
+					...module,
+					search_config: {
+						...module.search_config,
+						properties: [{ name: "village" }],
+					},
+				})),
+			}),
+		);
+		await db
+			.updateTable("app_deployment_baselines")
+			.set({
+				source_gzip: gzipSync(activeBytes),
+				source_bytes: activeBytes.length,
+				source_digest: createHash("sha256").update(activeBytes).digest("hex"),
+			})
+			.where("deployment_id", "=", birth.deployment.deployment.id)
+			.execute();
+		const active = await db.transaction().execute(searchResultsSourceFacts);
+		expect(active.targets[0].resultMode).toBe(
+			indexResults ? "indexed" : "unindexed",
+		);
+		expect(
+			convertSearchResults(old, { searchResults: active }, address).appSettings,
+		).toEqual(indexResults ? undefined : { searchResultMode: "unindexed" });
+	}
 	await db
 		.updateTable("app_deployment_baselines")
 		.set({ observed_by: "another-actor" })
