@@ -6526,155 +6526,161 @@ it.each([
 	},
 );
 
-it("runs HQ-authored row-local owner and name changes in signed Preview", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic selected case facet signing");
-	const fixture = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/guarded-selected-case-facets.json",
-			"utf8",
-		),
-	) as { input: LaneReadInput; owner: string };
-	const imported = await readForLane(fixture.input);
-	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
-	const app = "signed-hq-selected-case-facets";
-	const original = { ...imported.doc, appId: app };
-	const [module] = original.moduleOrder;
-	const [form] = original.formOrder[module];
-	const question = original.fieldOrder[form].find(
-		(uuid) => original.fields[uuid]?.id === "batch_village",
-	);
-	if (!question) throw new Error("The batch question did not import.");
-	const label = {
-		parts: [
-			{ kind: "text" as const, text: "Record the village after this visit" },
-		],
-	};
-	const edited = mutationCommitVerdict(
-		original,
-		[
-			{
-				kind: "updateField",
-				uuid: question,
-				targetKind: "text",
-				patch: { label },
-			},
-		],
-		LOOKUP_CONTEXT_UNAVAILABLE,
-	);
-	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
-	const doc = edited.nextDoc;
-	await h.seedProjectMember(member.id, project, "editor");
-	await h.seedAppWithBlueprint(doc, {
-		id: app,
-		owner: member.id,
-		projectId: project,
-	});
-	const pool = h.pool();
-	await pool.query(
-		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+it.each([
+	["guarded-selected-case-facets", false],
+	["own-selected-case-id", true],
+] as const)(
+	"runs HQ-authored row-local case changes in signed Preview (%s)",
+	async (witness, ownId) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic selected case facet signing");
+		const fixture = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${witness}.json`,
+				"utf8",
+			),
+		) as { input: LaneReadInput; owner?: string };
+		const imported = await readForLane(fixture.input);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = `signed-hq-${witness}`;
+		const original = { ...imported.doc, appId: app };
+		const [module] = original.moduleOrder;
+		const [form] = original.formOrder[module];
+		const question = original.fieldOrder[form].find(
+			(uuid) => original.fields[uuid]?.id === "batch_village",
+		);
+		if (!question) throw new Error("The batch question did not import.");
+		const label = {
+			parts: [
+				{ kind: "text" as const, text: "Record the village after this visit" },
+			],
+		};
+		const edited = mutationCommitVerdict(
+			original,
+			[
+				{
+					kind: "updateField",
+					uuid: question,
+					targetKind: "text",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		const doc = edited.nextDoc;
+		await h.seedProjectMember(member.id, project, "editor");
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
-		[member.session, member.id],
-	);
-	await pool.query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		VALUES ($1,$2,'sample-1','sample','First','open',$3,'{}'),
 		       ($1,$2,'sample-2','sample','Second','open',$3,'{}'),
 		       ($1,$2,'sample-3','sample','Third','open',$3,'{}')`,
-		[app, project, member.id],
-	);
-	const device = webAppsDevice();
-	const authorization = await resolveAuthorizedPreviewContext({
-		appId: app,
-		required: "edit",
-		device,
-	});
-	if (authorization.kind !== "ready")
-		throw new Error(JSON.stringify(authorization));
-	const bound = ["sample-2", "sample-1"];
-	const request = {
-		app,
-		module,
-		form,
-		bound,
-		run: testUuid("signed-hq-selected-case-facets-run"),
-		entry: testUuid("signed-hq-selected-case-facets-entry"),
-		blueprintDigest: await blueprintRevisionDigest(doc),
-	};
-	const opened = await readFormOpeningAction(request, device);
-	if (opened.kind !== "opening" || !opened.projection.complete)
-		throw new Error(JSON.stringify(opened));
-	expect(opened.projection.primaryCaseIds).toEqual(bound);
-	const store = createBlueprintDocStore();
-	store.getState().load(doc);
-	const controller = new EngineController();
-	try {
-		controller.setDocStore(store);
-		controller.setPreviewDevice(device);
-		controller.setPreviewIdentity(authorization.identity);
-		const cases = restoreOpeningCases(opened.projection.cases, doc.caseTypes);
-		const choices = opened.projection.primaryCaseIds.map((id) => {
-			const row = cases.rows.find(({ case_id }) => case_id === id);
-			if (!row) throw new Error(`Preview did not restore ${id}.`);
-			return previewCaseChoiceOf(row);
-		});
-		await controller.activateFormAsync(form, undefined, cases, undefined, {
+			[app, project, member.id],
+		);
+		const device = webAppsDevice();
+		const authorization = await resolveAuthorizedPreviewContext({
 			appId: app,
-			boundCases: choices,
-			menuSelections: {},
-			openedEntryKey: request.entry,
-			heldEntryValues: opened.projection.resolvedEntries,
-			openingLookup: restoreOpeningLookup(opened.projection.lookup),
-		});
-		expect(doc.fields[question]).toMatchObject({ label });
-		expect(
-			await controller.setValueAtAsync("/data/batch_village", "Recalled"),
-		).toBe(true);
-		const ready = await controller.computeSubmissionMutationAsync(
-			{ caseIds: bound },
-			request.entry,
-		);
-		if (!ready) throw new Error("The batch form could not submit.");
-		const result = await submitFormAction(
-			{
-				...ready.mutation,
-				formOpening: { run: request.run, module, evidence: opened.evidence },
-			},
-			app,
-			request.blueprintDigest,
-			undefined,
-			undefined,
-			undefined,
+			required: "edit",
 			device,
-			undefined,
-			request.run,
-		);
-		expect(result.kind, JSON.stringify(result)).toBe("followup");
-		const { rows } = await pool.query(
-			`SELECT case_id,case_name,owner_id,properties->>'village' AS village
+		});
+		if (authorization.kind !== "ready")
+			throw new Error(JSON.stringify(authorization));
+		const bound = ["sample-2", "sample-1"];
+		const request = {
+			app,
+			module,
+			form,
+			bound,
+			run: testUuid(`signed-hq-${witness}-run`),
+			entry: testUuid(`signed-hq-${witness}-entry`),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		expect(opened.projection.primaryCaseIds).toEqual(bound);
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const controller = new EngineController();
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(authorization.identity);
+			const cases = restoreOpeningCases(opened.projection.cases, doc.caseTypes);
+			const choices = opened.projection.primaryCaseIds.map((id) => {
+				const row = cases.rows.find(({ case_id }) => case_id === id);
+				if (!row) throw new Error(`Preview did not restore ${id}.`);
+				return previewCaseChoiceOf(row);
+			});
+			await controller.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: choices,
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opened.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+			});
+			expect(doc.fields[question]).toMatchObject({ label });
+			expect(
+				await controller.setValueAtAsync("/data/batch_village", "Recalled"),
+			).toBe(true);
+			const ready = await controller.computeSubmissionMutationAsync(
+				{ caseIds: bound },
+				request.entry,
+			);
+			if (!ready) throw new Error("The batch form could not submit.");
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opened.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(result.kind, JSON.stringify(result)).toBe("followup");
+			const { rows } = await pool.query(
+				`SELECT case_id,case_name,owner_id,properties->>'village' AS village
 			FROM cases WHERE app_id=$1 AND project_id=$2 AND case_type='sample' ORDER BY case_id`,
-			[app, project],
-		);
-		expect(rows).toEqual([
-			{
-				case_id: "sample-1",
-				case_name: "Updated sample",
-				owner_id: fixture.owner,
-				village: "Recalled",
-			},
-			{
-				case_id: "sample-2",
-				case_name: "Second",
-				owner_id: member.id,
-				village: "Recalled",
-			},
-			{
-				case_id: "sample-3",
-				case_name: "Third",
-				owner_id: member.id,
-				village: null,
-			},
-		]);
-	} finally {
-		controller.dispose();
-	}
-});
+				[app, project],
+			);
+			expect(rows).toEqual([
+				{
+					case_id: "sample-1",
+					case_name: ownId ? "First" : "Updated sample",
+					owner_id: ownId ? member.id : fixture.owner,
+					village: ownId ? "sample-1" : "Recalled",
+				},
+				{
+					case_id: "sample-2",
+					case_name: "Second",
+					owner_id: member.id,
+					village: ownId ? "sample-2" : "Recalled",
+				},
+				{
+					case_id: "sample-3",
+					case_name: "Third",
+					owner_id: member.id,
+					village: null,
+				},
+			]);
+		} finally {
+			controller.dispose();
+		}
+	},
+);
