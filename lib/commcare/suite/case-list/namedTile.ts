@@ -71,7 +71,7 @@ export function buildNamedTileFields(
 			!previous ||
 			(sort.attribs.order !== undefined &&
 				(previous.attribs.order === undefined ||
-					Number(sort.attribs.order) < Number(previous.attribs.order)))
+					sort.attribs.order < previous.attribs.order))
 		)
 			sorted.set(key, { field: element, sort });
 	}

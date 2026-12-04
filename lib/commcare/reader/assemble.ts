@@ -148,6 +148,7 @@ import {
 	unheldRefusal,
 	unheldText,
 } from "./heldText";
+import { cleanTrans } from "./hqText";
 import { readInstallationBindings } from "./installationBindings";
 import { isJsonObject, pointerToken, sameJson } from "./jsonCursor";
 import { resourcedDocument, sourceLanguageAsRead } from "./languages";
@@ -2160,12 +2161,14 @@ function fillShownWordings(
 			const held = tag === sourceTag ? undefined : sunk.get(base)?.get(tag);
 			return typeof held === "string" ? held : baseSource;
 		};
-		const own = (code: string, tag: LanguageTag): string =>
-			byCode.get(code) ??
-			names.get(base)?.own.get(code) ??
-			(calculatedSortDisplays.has(base)
-				? (calculatedSortDisplays.get(base)?.[code] ?? "")
-				: printed(tag));
+		const display = calculatedSortDisplays.get(base);
+		const own = (code: string, tag: LanguageTag): string => {
+			const held = byCode.get(code) ?? names.get(base)?.own.get(code);
+			if (held !== undefined) return held;
+			if (display === undefined) return printed(tag);
+			const text = cleanTrans(display, [code, ...languages.codes]);
+			return text.ok ? text.text : printed(tag);
+		};
 		const coded = languages.codes.flatMap((code) => {
 			const tag = languages.tagOf.get(code);
 			return tag === undefined ? [] : [{ code, tag }];

@@ -184,6 +184,7 @@ export const MENU_KEY_PARTS = {
 export const CASE_LIST_KEY_PARTS = {
 	additionalCaseTypes: "case-list",
 	calculatedSorts: "case-list",
+	savedNamedTileSortRows: "case-list",
 	columns: "case-list",
 	listColumnOrder: "case-list",
 	detailColumnOrder: "case-details",

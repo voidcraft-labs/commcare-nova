@@ -1220,99 +1220,111 @@ it("keeps a calculated order's generated list wording separate from the saved so
 	}
 });
 
-it("keeps each effective sort name when a shadowed row shifts both locale keys", async () => {
-	const original = hydratePersistedBlueprint(independentCaseOrder().doc);
-	const body = exportedBody(original);
-	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
-	const rows = menus[0].case_details.short.sort_elements;
-	const [first, writtenName] = rows;
-	const second = {
-		...first,
-		sort_calculation:
-			`${first.sort_calculation} + 1` as typeof first.sort_calculation,
-		type: first.type,
-		display: { en: "Appointment order", fr: "" },
-	};
-	rows.splice(
-		0,
-		2,
-		{ ...first },
-		{ ...first, display: { ...first.display, fr: "" } },
-		second,
-		writtenName,
-	);
-	Object.assign(body, {
-		langs: ["en", "fr"],
-		build_langs: ["en", "fr"],
-		translations: {
-			en: {
-				"m0.case_short.case__3.header": "Visit priority",
-				"m0.case_short.case__4.header": "Appointment sequence",
-			},
-			fr: {},
-		},
-	});
-	const result = readHqApp(
-		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
-		{ claims: "full" },
-	);
-	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
-	const { doc } = result.draft;
-	const sorts = doc.modules[doc.moduleOrder[0]].caseListConfig?.calculatedSorts;
-	expect(sorts?.map((sort) => sort.label)).toEqual([
-		"Appointment number",
-		"Appointment order",
-	]);
-	for (const [index, expected] of [
-		"Visit priority",
-		"Appointment sequence",
-	].entries()) {
-		const sort = sorts?.[index];
-		if (!sort) throw Error("The source needs both order calculations.");
-		const unit = calculatedSortWordingId(sort.uuid, false);
-		expect(workerWording(doc, "eng", unit)).toBe(expected);
-		expect(workerWording(doc, "fra", unit)).toBe(expected);
-		const key = `m0.case_short.case__${index + 2}.header`;
-		expect(expandDoc(doc).translations?.en?.[key]).toBe(expected);
-		expect(localAppStringTable(doc, []).languages.fr[key]).toBe(expected);
-	}
-	const moduleUuid = doc.moduleOrder[0];
-	const sort = sorts?.[0];
-	if (!sort) throw Error("The source needs its first calculation.");
-	const unit = calculatedSortWordingId(sort.uuid, false);
-	const patchName = (current: BlueprintDoc, label: string | null) => {
-		const result = mutationCommitVerdict(
-			current,
-			[
-				{
-					kind: "updateCalculatedSort",
-					moduleUuid,
-					uuid: sort.uuid,
-					patch: {
-						label,
-						comparator: sort.comparator ?? null,
-						blanks: sort.blanks ?? null,
-					},
-				},
-			],
-			LOOKUP_CONTEXT_UNAVAILABLE,
+it.each([true, false])(
+	"keeps each effective sort name through shifted locale keys, with saved French blank %s",
+	async (explicitBlank) => {
+		const original = hydratePersistedBlueprint(independentCaseOrder().doc);
+		const body = exportedBody(original);
+		const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+		const rows = menus[0].case_details.short.sort_elements;
+		const [first, writtenName] = rows;
+		const french = explicitBlank ? { fr: "" } : {};
+		const second = {
+			...first,
+			sort_calculation:
+				`${first.sort_calculation} + 1` as typeof first.sort_calculation,
+			type: first.type,
+			display: { en: "Appointment order", ...french },
+		};
+		rows.splice(
+			0,
+			2,
+			{ ...first },
+			{ ...first, display: { ...first.display, ...french } },
+			second,
+			writtenName,
 		);
-		if (!result.ok) throw Error(JSON.stringify(result.findings));
-		return result.nextDoc;
-	};
-	const dormant = patchName(doc, null);
-	expect(snapshotTranslationUnits(dormant).get(unit)?.generated?.dormant).toBe(
-		true,
-	);
-	expect(
-		localAppStringTable(dormant, []).languages.fr[
-			"m0.case_short.case__2.header"
-		],
-	).toBeUndefined();
-	const restored = patchName(dormant, sort.label ?? null);
-	expect(workerWording(restored, "eng", unit)).toBe("Visit priority");
-	expect(workerWording(restored, "fra", unit)).toBe("Visit priority");
-});
+		Object.assign(body, {
+			langs: ["en", "fr"],
+			build_langs: ["en", "fr"],
+			translations: {
+				en: {
+					"m0.case_short.case__3.header": "Visit priority",
+					"m0.case_short.case__4.header": "Appointment sequence",
+				},
+				fr: {},
+			},
+		});
+		const result = readHqApp(
+			await inputFor(body, {
+				appStrings: (doc) => localAppStringTable(doc, []),
+			}),
+			{ claims: "full" },
+		);
+		if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+		const { doc } = result.draft;
+		const sorts =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.calculatedSorts;
+		expect(sorts?.map((sort) => sort.label)).toEqual([
+			"Appointment number",
+			"Appointment order",
+		]);
+		for (const [index, expected] of [
+			"Visit priority",
+			"Appointment sequence",
+		].entries()) {
+			const sort = sorts?.[index];
+			if (!sort) throw Error("The source needs both order calculations.");
+			const unit = calculatedSortWordingId(sort.uuid, false);
+			expect(workerWording(doc, "eng", unit)).toBe(expected);
+			const expectedFrench = explicitBlank ? expected : sort.label;
+			expect(workerWording(doc, "fra", unit)).toBe(expectedFrench);
+			const key = `m0.case_short.case__${index + 2}.header`;
+			expect(expandDoc(doc).translations?.en?.[key]).toBe(expected);
+			expect(localAppStringTable(doc, []).languages.fr[key]).toBe(
+				expectedFrench,
+			);
+		}
+		const moduleUuid = doc.moduleOrder[0];
+		const sort = sorts?.[0];
+		if (!sort) throw Error("The source needs its first calculation.");
+		const unit = calculatedSortWordingId(sort.uuid, false);
+		const patchName = (current: BlueprintDoc, label: string | null) => {
+			const result = mutationCommitVerdict(
+				current,
+				[
+					{
+						kind: "updateCalculatedSort",
+						moduleUuid,
+						uuid: sort.uuid,
+						patch: {
+							label,
+							comparator: sort.comparator ?? null,
+							blanks: sort.blanks ?? null,
+						},
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!result.ok) throw Error(JSON.stringify(result.findings));
+			return result.nextDoc;
+		};
+		const dormant = patchName(doc, null);
+		expect(
+			snapshotTranslationUnits(dormant).get(unit)?.generated?.dormant,
+		).toBe(true);
+		expect(
+			localAppStringTable(dormant, []).languages.fr[
+				"m0.case_short.case__2.header"
+			],
+		).toBeUndefined();
+		const restored = patchName(dormant, sort.label ?? null);
+		expect(workerWording(restored, "eng", unit)).toBe("Visit priority");
+		expect(workerWording(restored, "fra", unit)).toBe(
+			explicitBlank ? "Visit priority" : sort.label,
+		);
+	},
+);
 
 it("owns a lookup heading on its list route, including the short Search detail's copy", async () => {
 	const initial = twoMenus();
