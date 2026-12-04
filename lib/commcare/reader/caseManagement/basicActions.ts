@@ -9,6 +9,8 @@
  */
 import { type Element, isTag } from "domhandler";
 import {
+	advancedCaseIndexNameProblem,
+	advancedCaseIndexNeedsAndroid,
 	BASIC_CASE_PROPERTY_NAME_PATTERN,
 	type BlueprintDoc,
 	type CaseOperation,
@@ -18,8 +20,6 @@ import {
 	captureFieldKinds,
 	type Expression,
 	type FormType,
-	advancedCaseIndexNameProblem,
-	advancedCaseIndexNeedsAndroid,
 	isAdvancedCaseIndexIdentifier,
 	isAdvancedWriteConnection,
 	isCaseScalarTextProperty,
@@ -69,6 +69,7 @@ import {
 	VELLUM_NS,
 	XFORMS_NS,
 } from "../../xmlNamespaces";
+import type { FormSyntax } from "../../xpath/formSyntax";
 import type { Admitted } from "../accounting";
 import {
 	type Claim,
@@ -1126,7 +1127,9 @@ export function questionValue(
 	};
 }
 
-/** A clock reading with no starting value or relevance. */
+/** A typed Hidden Value whose calculation returns a native date or no
+ * answer. Core keeps the clock in the Hidden Value and truncates the date
+ * only when the untyped case leaf copies it. */
 function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
 	const bind = form.xform?.binds.get(field.node);
 	if (
@@ -1136,8 +1139,39 @@ function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
 	)
 		return false;
 	const parsed = sharedFormSyntax(bind.logic.calculate);
-	const call = parsed.ok ? parsed.node : undefined;
-	return call?.kind === "call" && call.name === "now" && call.args.length === 0;
+	return (
+		parsed.ok && parsed.node !== undefined && nativeDateOrBlank(parsed.node)
+	);
+}
+
+function nativeDateOrBlank(syntax: FormSyntax): boolean {
+	while (syntax.kind === "group") syntax = syntax.value;
+	if (syntax.kind === "string") return syntax.value === "";
+	if (syntax.kind !== "call") return false;
+	switch (syntax.name) {
+		case "now":
+		case "today":
+			return syntax.args.length === 0;
+		case "date":
+			return syntax.args.length === 1;
+		case "if":
+			return (
+				syntax.args.length === 3 &&
+				syntax.args.slice(1).every(nativeDateOrBlank)
+			);
+		case "cond":
+			return (
+				syntax.args.length >= 3 &&
+				syntax.args.length % 2 === 1 &&
+				syntax.args
+					.filter((_, at) => at % 2 === 1 || at === syntax.args.length - 1)
+					.every(nativeDateOrBlank)
+			);
+		case "coalesce":
+			return syntax.args.length === 2 && syntax.args.every(nativeDateOrBlank);
+		default:
+			return false;
+	}
 }
 
 /** The keys a day saved straight never names: the case's name and owner,
