@@ -525,6 +525,7 @@ export function applyFormMutation(
 						 * to its type or relationship. */
 						const previousOpUuid =
 							link.target?.kind === "op" ? link.target.opUuid : undefined;
+						const previousKind = link.target?.kind;
 						for (const [key, value] of Object.entries(semantic.patch)) {
 							if (value !== undefined) {
 								(link as unknown as Record<string, unknown>)[key] = value;
@@ -532,6 +533,9 @@ export function applyFormMutation(
 						}
 						if (
 							link.target?.kind !== "expression" &&
+							!(
+								link.target?.kind === "session" && previousKind === "session"
+							) &&
 							(link.target?.kind !== "op" ||
 								link.target.opUuid !== previousOpUuid)
 						)

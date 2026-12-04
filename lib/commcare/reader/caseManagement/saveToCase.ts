@@ -3621,7 +3621,7 @@ export function readSaveToCaseBlocks(
 		// Vellum's type label remains in the editor. The operation uses the
 		// type of the case chosen by the basic entry.
 		const selectedType = module.module.caseType;
-		const addressesSelectedCase =
+		const selectsCase =
 			selectedType !== undefined &&
 			!RESERVED_CASE_OPERATION_TYPES.has(selectedType) &&
 			!RESERVED_CASE_OPERATION_TYPES.has(proposal.caseType) &&
@@ -3630,15 +3630,23 @@ export function readSaveToCaseBlocks(
 			!isMultiSelectMenu({
 				case_details: module.json.peek("case_details"),
 				search_config: module.json.peek("search_config"),
-			}) &&
+			});
+		const addressesSelectedCase =
+			selectsCase &&
 			proposal.kind !== "create" &&
 			targetsSelectedCase(proposal.target);
+		const indexesSelectedCase =
+			selectsCase &&
+			proposal.links.some(
+				({ target }) => target !== null && targetsSelectedCase(target),
+			);
 		const search = module.json.peek("search_config");
 		const otherTypes = isJsonObject(search)
 			? search.additional_case_types
 			: undefined;
 		const selectedTypes =
-			addressesSelectedCase && selectedType !== undefined
+			(addressesSelectedCase || indexesSelectedCase) &&
+			selectedType !== undefined
 				? caseTypesAfterChanges(
 						xform,
 						[
@@ -3668,6 +3676,17 @@ export function readSaveToCaseBlocks(
 						proposed,
 					)
 				: [];
+		if (indexesSelectedCase)
+			proposal = {
+				...proposal,
+				links: proposal.links.map((link) =>
+					link.target !== null &&
+					targetsSelectedCase(link.target) &&
+					(selectedTypes.length !== 1 || selectedTypes[0] !== link.targetType)
+						? { ...link, keepTargetId: true }
+						: link,
+				),
+			};
 		const typed = withTargetTypes(proposal, reachableTypes);
 		proposed.push({
 			read:
