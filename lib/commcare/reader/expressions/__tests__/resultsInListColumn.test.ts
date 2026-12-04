@@ -27,10 +27,11 @@ const SEARCH_DETAIL =
 	"expressions-and-data/results-results-inline-results-name-in-search-details";
 
 /** A menu of clients that searches by village, its forms reading the search where `inline`. */
-function app(inline: boolean): BlueprintDoc {
+function app(inline: boolean, answerKind: "text" | "date" = "text"): BlueprintDoc {
 	const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+	const name = answerKind === "date" ? "dob" : "village";
 	config.searchInputs = [
-		simpleSearchInputDef(VILLAGE, "village", "Village", "text", "village"),
+		simpleSearchInputDef(VILLAGE, name, "Search value", answerKind, name),
 	];
 	return buildDoc({
 		appName: "Clients",
@@ -39,6 +40,7 @@ function app(inline: boolean): BlueprintDoc {
 				name: "client",
 				properties: [
 					{ name: "village", label: proseText("Village"), data_type: "text" },
+					{ name: "dob", label: proseText("Date of birth"), data_type: "date" },
 				],
 			},
 		],
@@ -205,10 +207,12 @@ describe("a list column that reads a search's results", () => {
 		expect(outcome.claims.counts[SEARCH_DETAIL]).toBeGreaterThan(0);
 	});
 
-	it("preserves the wrapped standalone answer on Web Apps and explains why Android cannot read it", async () => {
-		const expression =
-			"string(instance('search-input:results')/input/field[@name = 'village'])";
-		const body = withColumn(app(false), expression);
+	it.each(["text", "date"] as const)(
+		"preserves the wrapped standalone %s answer on Web Apps and explains why Android cannot read it",
+		async (answerKind) => {
+		const name = answerKind === "date" ? "dob" : "village";
+		const expression = `string(instance('search-input:results')/input/field[@name = '${name}'])`;
+		const body = withColumn(app(false, answerKind), expression);
 		body.cloudcare_enabled = true;
 		const outcome = readHqApp(await inputFor(body));
 		expect(outcome.defects).toEqual([]);
