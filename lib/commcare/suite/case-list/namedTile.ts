@@ -41,6 +41,7 @@ export function buildNamedTileFields(
 		element: Element;
 		format: string;
 		rawHeader?: string;
+		sortKey?: string;
 	}[],
 ): Element[] {
 	function child(node: Element | undefined, tag: string) {
@@ -61,10 +62,10 @@ export function buildNamedTileFields(
 	}
 	const byUuid = new Map(fields.map((field) => [field.uuid, field]));
 	const sorted = new Map<string, { field: Element; sort: Element }>();
-	for (const { element } of fields) {
+	for (const { element, sortKey } of fields) {
 		const sort = child(element, "sort");
-		const key = expression(element)?.attribs.function;
-		if (!sort || !key) continue;
+		const key = sortKey ?? expression(element)?.attribs.function;
+		if (!sort || key === undefined) continue;
 		const previous = sorted.get(key)?.sort;
 		if (
 			!previous ||

@@ -1220,6 +1220,64 @@ it("keeps a calculated order's generated list wording separate from the saved so
 	}
 });
 
+it("keeps each effective sort name when a shadowed row shifts both locale keys", async () => {
+	const original = hydratePersistedBlueprint(independentCaseOrder().doc);
+	const body = exportedBody(original);
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].case_details.short.sort_elements;
+	const [first, writtenName] = rows;
+	const second = {
+		...first,
+		sort_calculation:
+			`string(${first.sort_calculation})` as typeof first.sort_calculation,
+		type: writtenName.type,
+		display: { en: "Appointment order", fr: "" },
+	};
+	rows.splice(
+		0,
+		2,
+		{ ...first },
+		{ ...first, display: { ...first.display, fr: "" } },
+		second,
+		writtenName,
+	);
+	Object.assign(body, {
+		langs: ["en", "fr"],
+		build_langs: ["en", "fr"],
+		translations: {
+			en: {
+				"m0.case_short.case__3.header": "Visit priority",
+				"m0.case_short.case__4.header": "Appointment sequence",
+			},
+			fr: {},
+		},
+	});
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const sorts = doc.modules[doc.moduleOrder[0]].caseListConfig?.calculatedSorts;
+	expect(sorts?.map((sort) => sort.label)).toEqual([
+		"Appointment number",
+		"Appointment order",
+	]);
+	for (const [index, expected] of [
+		"Visit priority",
+		"Appointment sequence",
+	].entries()) {
+		const sort = sorts?.[index];
+		if (!sort) throw Error("The source needs both order calculations.");
+		const unit = calculatedSortWordingId(sort.uuid, false);
+		expect(workerWording(doc, "eng", unit)).toBe(expected);
+		expect(workerWording(doc, "fra", unit)).toBe(expected);
+		const key = `m0.case_short.case__${index + 2}.header`;
+		expect(expandDoc(doc).translations?.en?.[key]).toBe(expected);
+		expect(localAppStringTable(doc, []).languages.fr[key]).toBe(expected);
+	}
+});
+
 it("owns a lookup heading on its list route, including the short Search detail's copy", async () => {
 	const initial = twoMenus();
 	for (const [module, heading] of [

@@ -1506,6 +1506,17 @@
 		]
 	},
 	{
+		"change": "calculated-sort-wording-rekeyed",
+		"placeKinds": ["app", "menu"],
+		"rows": [
+			{
+				"check": "source",
+				"artifact": "app.json",
+				"path": "/translations/*/*"
+			}
+		]
+	},
+	{
 		"change": "link-held-case-guards-added",
 		"placeKinds": ["form"],
 		"rows": [

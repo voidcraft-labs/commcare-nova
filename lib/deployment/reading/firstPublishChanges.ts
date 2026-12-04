@@ -1629,6 +1629,18 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 			"/modules/*/search_config/properties/*/group_key",
 		],
 	},
+	/** A nonblank generated sort name follows the surviving calculation to its new position. */
+	"calculated-sort-wording-rekeyed": {
+		touchesWorkers: false,
+		scope: "reading",
+		applies: sameStateRecorded("calculated-sort-wording-rekeyed"),
+		at: {
+			kinds: ["app", "menu"],
+			places: (facts) =>
+				recordedPlaces(facts, "calculated-sort-wording-rekeyed"),
+		},
+		paths: ["/translations/*/*"],
+	},
 	/** A search's filter kept as one with the case list's, recorded by `search/rows.ts`. */
 	"search-filter-joined-to-list": {
 		touchesWorkers: false,

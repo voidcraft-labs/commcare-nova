@@ -152,6 +152,7 @@ function emptyFacts(input: ReaderInput): MutableReadFacts {
 		forms: [],
 		sameStateRewrites: [],
 		detailColumnOwners: [],
+		calculatedSortOwners: [],
 		formLinkOwners: [],
 		entryFactsRefused: [],
 		childCasesUnread: [],
