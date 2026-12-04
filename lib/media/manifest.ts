@@ -17,6 +17,7 @@ import {
 	type ResolvedMediaAsset,
 	wirePathFor,
 } from "@/lib/commcare/multimedia/assetWirePath";
+import { withPlacedMediaFiles } from "@/lib/commcare/multimedia/placedFiles";
 import { loadAssetsByIds, type MediaAssetRecord } from "@/lib/db/mediaAssets";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
@@ -178,7 +179,7 @@ export async function resolveMediaManifest(
 	const manifest = new Map<IconRef, ResolvedMediaAsset>();
 	for (const [id, asset] of entries) manifest.set(id, asset);
 	for (const [id, asset] of builtinEntries) manifest.set(id, asset);
-	return manifest;
+	return withPlacedMediaFiles(doc, manifest);
 }
 
 /**

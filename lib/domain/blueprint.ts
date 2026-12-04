@@ -33,6 +33,7 @@ import {
 	appLocalizationSchema,
 	effectiveAppLocalization,
 } from "./localization";
+import { retainedMediaPlacementSchema } from "./mediaPlacement";
 import { projectedModulePreorder } from "./moduleHierarchy";
 import { isOwnerOnlyCaseSearchConfig, moduleSchema } from "./modules";
 import { mediaAssetIdSchema } from "./multimedia";
@@ -137,6 +138,10 @@ export const appSettingsSchema = z.strictObject({
 		uuidSchema,
 		z.strictObject({ name: projectSearchName }),
 	).optional(),
+	retainedMediaPlacements: z
+		.array(retainedMediaPlacementSchema)
+		.min(1)
+		.optional(),
 	installationProfiles: ownRecordSchema(
 		uuidSchema,
 		installationProfileSchema,

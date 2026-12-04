@@ -8,6 +8,13 @@ import {
 } from "@/lib/domain";
 import { installationLanguages } from "@/lib/domain/installationProfiles";
 import {
+	activeRetainedMediaPlacements,
+	mediaSiteKey,
+	type NavigationMediaSite,
+	navigationMediaSiteOwners,
+	retainedMediaFileIsInstalled,
+} from "@/lib/domain/mediaPlacement";
+import {
 	isNavigationIconAddress,
 	type NavigationMedia,
 	navigationFilesInLanguage,
@@ -24,9 +31,51 @@ export function previewNavigationMedia(
 		profileUuid && doc.appSettings.installationProfiles?.[profileUuid]
 			? installationLanguages(doc, profileUuid)
 			: undefined;
+	const placements = activeRetainedMediaPlacements(doc);
+	const files = [...placements.values()];
+	const owners = navigationMediaSiteOwners(doc);
+	const codes = order && new Set(order.map((tag) => app.wireCodes[tag]));
+	const isPlacedFileInstalled = (
+		carrier: NavigationMedia,
+		role: NavigationMediaSite["role"],
+		wireCode: string,
+		layer: NavigationMediaSite["layer"],
+	) => {
+		const owner = owners.get(carrier);
+		if (!owner) return undefined;
+		const placement = placements.get(
+			mediaSiteKey({ ...owner, role, language: wireCode, layer }),
+		);
+		return (
+			placement &&
+			retainedMediaFileIsInstalled(
+				files,
+				placement.asset,
+				placement.sourcePath,
+				codes,
+				doc,
+			)
+		);
+	};
 	const audioAt = (carrier: NavigationMedia | undefined) => {
 		if (!carrier || !language) return { audioLabel: carrier?.audioLabel };
-		const audio = workerNavigationAudio(carrier, app, language, order);
+		let placementAvailable: boolean | undefined;
+		const audio = workerNavigationAudio(
+			carrier,
+			app,
+			language,
+			order,
+			(code, layer) => {
+				placementAvailable = isPlacedFileInstalled(
+					carrier,
+					"audio",
+					code,
+					layer,
+				);
+			},
+		);
+		if (placementAvailable !== undefined)
+			return placementAvailable ? audio : { audioAddress: "" };
 		return audio.audioLabel !== undefined &&
 			order !== undefined &&
 			!ordinaryAssetInInstallation(
@@ -43,19 +92,39 @@ export function previewNavigationMedia(
 		projected<T extends NavigationMedia>(carrier: T): T {
 			if (!language || (!carrier.mediaByLanguage && !carrier.mediaByFormerCode))
 				return carrier;
-			const { icon } = navigationFilesInLanguage(carrier, language, app, order);
+			let placementAvailable: boolean | undefined;
+			const { icon } = navigationFilesInLanguage(
+				carrier,
+				language,
+				app,
+				order,
+				({ role, wireCode, layer }) => {
+					if (role === "icon")
+						placementAvailable = isPlacedFileInstalled(
+							carrier,
+							"icon",
+							wireCode,
+							layer,
+						);
+				},
+			);
 			return {
 				...carrier,
 				icon:
-					icon !== undefined &&
-					order !== undefined &&
-					icon !== doc.logo &&
-					!ordinaryAssetInInstallation(doc, app, "icon", icon, order) &&
-					!Object.values(carrier.mediaByLanguage ?? {}).some(
-						(slots) => slots.iconOverride === icon && slots.iconPackagedByLogo,
-					)
+					placementAvailable === false
 						? undefined
-						: icon,
+						: placementAvailable === true
+							? icon
+							: icon !== undefined &&
+									order !== undefined &&
+									icon !== doc.logo &&
+									!ordinaryAssetInInstallation(doc, app, "icon", icon, order) &&
+									!Object.values(carrier.mediaByLanguage ?? {}).some(
+										(slots) =>
+											slots.iconOverride === icon && slots.iconPackagedByLogo,
+									)
+								? undefined
+								: icon,
 				audioLabel: audioAt(carrier).audioLabel,
 			};
 		},

@@ -103,7 +103,11 @@ export function bulkUploadAssets(
 	assets: AssetManifest,
 ): AssetManifest {
 	const carried = bulkUploadAssetIds(doc);
-	return new Map([...assets].filter(([assetId]) => carried.has(assetId)));
+	return new Map(
+		[...assets].filter(
+			([, asset]) => !asset.logoOnlyPlacement && carried.has(asset.assetId),
+		),
+	);
 }
 
 /** The logo's file as the import file holds it, `logo<ext>`, or `undefined`
