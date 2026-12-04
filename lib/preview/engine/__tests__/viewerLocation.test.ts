@@ -177,6 +177,65 @@ describe("columnsReadHere", () => {
 			options,
 		);
 		expect(columnsReadHere(named, "list", plainWorkerPlan)).toBe(true);
+		// Adding a constant tiebreaker at the end does not move the two
+		// existing calculations out of their original lexical rank boundary.
+		named.columns[0].sort = { direction: "asc", priority: 2 };
+		const withTiebreaker = caseListOrderPlan(named, [], options);
+		expect(withTiebreaker.calculations.map(({ order }) => order)).toEqual([
+			9, 10,
+		]);
+		expect(withTiebreaker.fields[0].rule?.order).toBe(11);
+		expect(
+			workerCalculatedListSorts(named, withTiebreaker).map(
+				({ sort }) => sort.uuid,
+			),
+		).toEqual([fixed]);
+	});
+
+	it("reintroduces a saved named tile Sort by choice when the author moves it ahead", () => {
+		const columns = NAMED_TILE_SLOTS.map((_, index) =>
+			plainColumn(uuid(), "case_name", `Name ${index}`),
+		);
+		const age = plainColumn(uuid(), "age", "Age", {
+			visibleInList: false,
+			visibleInDetail: false,
+			sort: { direction: "asc", priority: 0, label: "Age", menuPosition: 0 },
+		});
+		const zone = plainColumn(uuid(), "zone", "Zone", {
+			visibleInList: false,
+			visibleInDetail: false,
+			sort: { direction: "desc", priority: 1, label: "Zone", menuPosition: 1 },
+		});
+		const named = config([...columns, age, zone], {
+			...TILE,
+			namedSlots: Object.fromEntries(
+				NAMED_TILE_SLOTS.map((slot, index) => [slot, columns[index].uuid]),
+			) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+		});
+		named.savedNamedTileSortRows = [age.uuid, age.uuid, zone.uuid];
+		const options = {
+			mediaOn: false,
+			calculatedType: () => undefined,
+			expressionText: () => "",
+		};
+		const original = caseListOrderPlan(named, [], options);
+		expect(original.savedRows).toEqual([2, 2, 3]);
+		age.sort = { direction: "asc", priority: 0, label: "Age", menuPosition: 1 };
+		zone.sort = {
+			direction: "desc",
+			priority: 1,
+			label: "Zone",
+			menuPosition: 0,
+		};
+		const edited = caseListOrderPlan(named, [], options);
+		expect(edited.savedRows).toBeUndefined();
+		expect(edited.introductionOrders).toEqual([3]);
+		expect(
+			edited.carriers.map(({ rule }) => [rule.label?.text, rule.order]),
+		).toEqual([
+			["Zone", 3],
+			["Age", 2],
+		]);
 	});
 
 	it("follows what each screen shows", () => {

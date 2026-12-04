@@ -1665,7 +1665,9 @@ function admission(
 				!(
 					expression.kind === "call" &&
 					workerSearchValue(ctx.slot.slot) &&
-					(expression.fn === "number" || expression.fn === "string-length")
+					(expression.fn === "number" ||
+						expression.fn === "string-length" ||
+						expression.fn === "normalize-space")
 				) &&
 				!(
 					expression.kind === "call" &&
