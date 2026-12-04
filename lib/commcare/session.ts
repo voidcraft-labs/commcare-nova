@@ -195,6 +195,8 @@ export interface SessionDatum {
 	renderFormLinkFunction?: (
 		sessionRef: (datumId: string) => WireExpr,
 	) => WireExpr;
+	/** The exact selection the grouped companion reads after entry alignment. */
+	readonly tileGroupSelection?: SessionDatum;
 	/** Structural regeneration hook used when HQ-style root-menu alignment
 	 * renames a datum. Never rendered. */
 	renderNodeset?: (parentSelection?: SessionDatum) => WireExpr;
@@ -1117,6 +1119,7 @@ export function deriveSessionDatums(args: SessionDatumsInput): SessionDatum[] {
 			function: renderFunction(sessionRef),
 			renderFunction,
 			renderFormLinkFunction: renderFunction,
+			tileGroupSelection: caseSelectDatum,
 		});
 	}
 

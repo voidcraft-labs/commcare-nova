@@ -416,13 +416,27 @@ describe("PostgresCaseStore.queryGrouped", () => {
 			.insertInto("case_indices")
 			.values({
 				case_id: ada.case_id,
-				ancestor_id: south,
+				ancestor_id: ` \t${south}\n`,
 				identifier: "a.extension",
 				relationship: "extension",
 				target_case_type: "household",
 				depth: 1,
 			})
 			.execute();
+		const byConnectedCase = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "a.extension",
+			indexTest: { kind: "is", field: "connected-case", value: south },
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(byConnectedCase.groups.map(({ key, rows }) => [key, rows.map((row) => row.case_name)])).toEqual([
+			[south, ["Ada"]], ["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
 		const read = (
 			indexPredicates: CaseTileConnectionPredicate[] | undefined,
 			groupOffset = 0,
@@ -486,6 +500,43 @@ describe("PostgresCaseStore.queryGrouped", () => {
 		const textLiteral = (value: string) => ({ kind: "text" as const, value });
 		const childFirst = await names([child, first]);
 		const firstChild = await names([first, child]);
+		const joinedChild: CaseTileConnectionPredicate = {
+			kind: "match-text",
+			operation: "=",
+			value: relationship,
+			pattern: {
+				kind: "concat",
+				parts: [textLiteral("ch"), textLiteral("ild")],
+			},
+		};
+		const match = { kind: "constant", matches: true } as const;
+		const skip = { kind: "constant", matches: false } as const;
+		expect(
+			await names([
+				{
+					kind: "choose",
+					when: { kind: "text-present", value: relationship },
+					yes: joinedChild,
+					no: skip,
+				},
+				first,
+			]),
+		).toEqual(childFirst);
+		expect(
+			await names([
+				{ kind: "choose", when: joinedChild, yes: skip, no: match },
+				first,
+			]),
+		).toEqual([
+			["extension", ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
+		expect(
+			await names([
+				{ kind: "text-present", value: { kind: "concat", parts: [] } },
+				first,
+			]),
+		).toEqual([["", ["Ada", "Ben", "Cal", "Dot", "Eve"]]]);
 		expect(
 			await names([
 				child,
