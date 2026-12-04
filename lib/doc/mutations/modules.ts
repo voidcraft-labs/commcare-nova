@@ -524,9 +524,8 @@ export function applyModuleMutation(
 				(rule) => rule.uuid === mut.uuid,
 			);
 			if (!sort) return;
-			const { comparator, blanks, label, ...values } = structuredClone(
-				mut.patch,
-			);
+			const { comparator, blanks, label, savedLabelTexts, ...values } =
+				structuredClone(mut.patch);
 			Object.assign(sort, values);
 			if (comparator === null) delete sort.comparator;
 			else if (comparator !== undefined) sort.comparator = comparator;
@@ -534,6 +533,9 @@ export function applyModuleMutation(
 			else if (blanks !== undefined) sort.blanks = blanks;
 			if (label === null) delete sort.label;
 			else if (label !== undefined) sort.label = label;
+			if (savedLabelTexts === null) delete sort.savedLabelTexts;
+			else if (savedLabelTexts !== undefined)
+				sort.savedLabelTexts = savedLabelTexts;
 			if (mut.after !== undefined) {
 				const config = draft.modules[mut.moduleUuid]?.caseListConfig;
 				if (config?.calculatedSorts)

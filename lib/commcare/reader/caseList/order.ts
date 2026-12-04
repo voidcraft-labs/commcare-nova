@@ -767,24 +767,38 @@ export function readSortElements(
 			);
 			if (independent !== undefined) {
 				independent.label = text;
+				const saved = isJsonObject(storedDisplay)
+					? recordFromEntries(
+							Object.entries(storedDisplay).flatMap(([code, value]) =>
+								typeof value === "string" ? [[code, value] as const] : [],
+							),
+						)
+					: NO_ENTRIES;
+				if (
+					Object.keys(saved).length !== codes.length ||
+					codes.some(
+						(code) => !Object.hasOwn(saved, code) || pythonBlank(saved[code]),
+					)
+				)
+					independent.savedLabelTexts = { source: text, texts: saved };
 				ctx.facts.calculatedSortOwners ??= [];
 				ctx.facts.calculatedSortOwners.push({
 					uuid: independent.uuid,
 					menu: module.index,
 					row: index,
 					pointer: cursor.pointer,
-					display: isJsonObject(storedDisplay)
-						? recordFromEntries(
-								Object.entries(storedDisplay).flatMap(([code, value]) =>
-									typeof value === "string" ? [[code, value] as const] : [],
-								),
-							)
-						: NO_ENTRIES,
 				});
 				ctx.translations.set(
 					makeTranslationUnitId("case-sort", independent.uuid, "label"),
 					"text",
-					translatedTexts(ctx, texts),
+					translatedTexts(
+						ctx,
+						recordFromEntries(
+							Object.entries(saved).flatMap(([code, one]) =>
+								pythonBlank(one) ? [] : [[code, texts[code] ?? one]],
+							),
+						),
+					),
 				);
 				return true;
 			}

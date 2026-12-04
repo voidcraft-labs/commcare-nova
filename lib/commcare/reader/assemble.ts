@@ -2138,17 +2138,14 @@ function fillShownWordings(
 		ctx.translations.units().map((one) => [one.unit, one.byLanguage]),
 	);
 	const names = namesRead(ctx);
-	const calculatedSortDisplays = new Map(
-		(ctx.facts.calculatedSortOwners ?? []).map(({ uuid, display }) => [
-			makeTranslationUnitId("case-sort", uuid, "label"),
-			display,
-		]),
-	);
+
 	for (const [output, byCode] of worded) {
 		const base = units.get(output)?.generated?.base;
 		const baseUnit = base === undefined ? undefined : units.get(base);
 		if (base === undefined || baseUnit === undefined) continue;
 		if (
+			units.get(output)?.generated?.role === "caseSortName" ||
+			units.get(output)?.generated?.role === "searchSortName" ||
 			baseUnit.role === "search-input-group-label" ||
 			baseUnit.role === "search-input-group-hint"
 		)
@@ -2161,11 +2158,7 @@ function fillShownWordings(
 			return typeof held === "string" ? held : baseSource;
 		};
 		const own = (code: string, tag: LanguageTag): string =>
-			byCode.get(code) ??
-			names.get(base)?.own.get(code) ??
-			(calculatedSortDisplays.has(base)
-				? (calculatedSortDisplays.get(base)?.[code] ?? "")
-				: printed(tag));
+			byCode.get(code) ?? names.get(base)?.own.get(code) ?? printed(tag);
 		const coded = languages.codes.flatMap((code) => {
 			const tag = languages.tagOf.get(code);
 			return tag === undefined ? [] : [{ code, tag }];
