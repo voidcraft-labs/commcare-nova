@@ -97,6 +97,62 @@ def test_inline_results_own_row_reads_on_the_signed_worker_route(
     assert "details" not in taken["no-match"], taken["no-match"]
 
 
+def test_inline_results_read_the_profile_selected_case_tree(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+):
+    stamp = "2025-12-01T08:00:00.000Z"
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        casedata.CaseRecord(
+            "served", "patient", "Ada", casedata.USER_ID, stamp, stamp, "ext-007",
+            (("code", "keep"), ("village", "  north  ")),
+            (("parent", "household", "home", "child"),),
+        ),
+        casedata.CaseRecord("home", "household", "Ada's home", casedata.USER_ID, stamp, stamp, None, ()),
+    ))
+    current = "instance('results:inline')/results/case[@case_id = current()/@case_id]"
+    formulas = {
+        "Village": f"concat('[', {current}/village, ']')",
+        "Connection": f"concat('[', {current}/index/parent/@relationship, ']')",
+        "External id attribute": f"concat('[', {current}/@external_id, ']')",
+        "External id element": f"concat('[', {current}/external_id, ']')",
+        "Last modified": f"concat('[', {current}/last_modified, ']')",
+    }
+    observations = {}
+    with apps.published(formplayer_documents["case-list-inline"], core_runner, "maximum") as published:
+        for indexed in (False, True):
+            def configure(body):
+                _with_inline_columns(body)
+                properties = body.setdefault("profile", {}).setdefault("custom_properties", {})
+                if indexed:
+                    properties["cc-index-case-search-results"] = "yes"
+                else:
+                    properties.pop("cc-index-case-search-results", None)
+                short = body["modules"][0]["case_details"]["short"]
+                short["columns"] = [_ordinary_column("name", "Name")] + [
+                    {**_ordinary_column(formula, label), "useXpathExpression": True}
+                    for label, formula in formulas.items()
+                ]
+
+            label = "indexed" if indexed else "raw"
+            with apps.served(published, formplayer_runner, label=label, change=configure,
+                             database=database) as served, served.run(label):
+                web = apps.web(formplayer_runner, served)
+                opening = web.navigate(["0"])
+                assert screen_kind(opening) == "query", opening
+                results = web.navigate(["0"], query_data=_query_data(opening["queryKey"], {"code": "keep"}))
+                evidence(f"inline-result-case-tree-{label}", {"opening": opening, "results": results})
+                [entity] = results["entities"]
+                assert entity["id"] == "served", results
+                observations[label] = dict(zip(results["headers"], entity["data"], strict=True))
+    assert observations["indexed"]["Connection"] == "[child]", observations
+    assert observations["raw"]["Connection"] == "[]", observations
+    assert all(side["Village"] == "[north]" for side in observations.values()), observations
+    assert observations["indexed"]["External id attribute"] == "[ext-007]", observations
+    assert observations["raw"]["External id attribute"] == "[]", observations
+    assert observations["indexed"]["Last modified"] == "[2025-12-01]", observations
+    assert observations["raw"]["Last modified"] == "[2025-12-01T08:00:00.000000Z]", observations
+
+
 @pytest.mark.parametrize("route", ["retained", "parent-first", "ordinary-casedb"])
 def test_the_retained_visits_projection_needs_its_actual_inline_instance(
     hq, core_runner, formplayer_runner, evidence, route,
