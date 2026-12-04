@@ -1,0 +1,107 @@
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
+import {
+	PreviewNavigationIcon,
+	PreviewNetworkIconScope,
+} from "@/components/preview/screens/MenuScreenRows";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { BlueprintDocContext } from "@/lib/doc/provider";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import type { LanguageTag } from "@/lib/domain";
+import { previewNavigationMedia } from "@/lib/preview/engine/navigationMedia";
+import { BuilderSessionContext } from "@/lib/session/provider";
+import { createBuilderSessionStore } from "@/lib/session/store";
+
+const moduleUuid = testUuid("preview-menu-icons");
+const doc = buildDoc({
+	appId: "preview-menu-icons",
+	appName: "Visit",
+	modules: [{ uuid: moduleUuid, name: "Visit", forms: [] }],
+});
+const icon = testMediaAssetId("label-media-eng");
+const carrier = {
+	icon,
+	mediaByLanguage: {
+		eng: { icon },
+		spa: { iconAddressOverride: "https://menu-icons.example.test/visit.png" },
+	},
+};
+const docStore = createBlueprintDocStore();
+docStore.getState().load(doc);
+const session = createBuilderSessionStore({
+	appId: doc.appId,
+	projectId: "project-a",
+	role: "editor",
+	canEdit: true,
+});
+session.getState().setPreviewPlatform("android");
+
+function Menu() {
+	const [language, setLanguage] = useState<LanguageTag>("eng");
+	const [screen, setScreen] = useState("home");
+	const media = previewNavigationMedia(doc, language);
+	return (
+		<>
+			<nav>
+				<button type="button" onClick={() => setLanguage("eng")}>
+					English
+				</button>
+				<button type="button" onClick={() => setLanguage("spa")}>
+					Español
+				</button>
+				<button
+					type="button"
+					onClick={() => session.getState().setPreviewPlatform("web-apps")}
+				>
+					Web Apps
+				</button>
+				<button
+					type="button"
+					onClick={() => session.getState().setPreviewPlatform("android")}
+				>
+					Android
+				</button>
+				<button type="button" onClick={() => setScreen("home")}>
+					Home
+				</button>
+			</nav>
+			<PreviewNetworkIconScope
+				enabled
+				screenKey={screen}
+				worker={null}
+				language={language}
+			>
+				{screen === "visit" ? (
+					<h1>Safe visit</h1>
+				) : (
+					<section aria-label="Menu" style={{ height: 220, overflow: "auto" }}>
+						<button type="button" onClick={() => setScreen("visit")}>
+							Start visit
+						</button>
+						<div style={{ height: 700 }} aria-hidden="true" />
+						<button type="button">
+							<PreviewNavigationIcon
+								assetId={media.projected(carrier).icon}
+								address={media.iconAddressAt(carrier)}
+								className="inline-block size-7"
+								fallback={<span data-menu-fallback />}
+							/>
+							Check an earlier visit
+						</button>
+					</section>
+				)}
+			</PreviewNetworkIconScope>
+		</>
+	);
+}
+
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing root");
+createRoot(root).render(
+	<BuilderSessionContext value={session}>
+		<BlueprintDocContext value={docStore}>
+			<Menu />
+		</BlueprintDocContext>
+	</BuilderSessionContext>,
+);

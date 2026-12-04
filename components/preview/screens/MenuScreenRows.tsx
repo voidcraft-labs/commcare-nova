@@ -2,12 +2,22 @@
 import { Icon } from "@iconify/react/offline";
 import tablerListDetails from "@iconify-icons/tabler/list-details";
 import { motion } from "motion/react";
-import { type ReactNode, useState } from "react";
+import {
+	createContext,
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { ProjectMediaImage } from "@/components/builder/media/ProjectMediaResource";
 import { Badge } from "@/components/shadcn/badge";
 import type { Form } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import { formTypeIcons } from "@/lib/domain/formTypeIcons";
+import { usePreviewNavigationIconResetSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import type { PreviewCaseListMenuEntry } from "@/lib/preview/menuProjection";
 import { usePreviewPlatform } from "@/lib/session/hooks";
 import { PreviewMenuChoice } from "./MenuLayout";
@@ -37,6 +47,11 @@ export function PreviewNavigationIcon({
 }) {
 	const platform = usePreviewPlatform();
 	const [failed, setFailed] = useState<string>();
+	const stopAndroidMenu = useContext(AndroidNavigationIconScope);
+	if (platform === "android" && address && stopAndroidMenu !== undefined)
+		return (
+			<AndroidNetworkIcon className={className} onVisible={stopAndroidMenu} />
+		);
 	if (assetId)
 		return <ProjectMediaImage assetId={assetId} alt="" className={className} />;
 	if (!address || platform !== "web-apps" || !address.startsWith("http://"))
@@ -52,6 +67,90 @@ export function PreviewNavigationIcon({
 			className={className}
 			onError={() => setFailed(address)}
 		/>
+	);
+}
+
+const AndroidNavigationIconScope = createContext<(() => void) | undefined>(
+	undefined,
+);
+
+/** Android binds list and grid rows as they enter the rendered viewport.
+ * Keep the worker's other screens and off-screen choices available. */
+function AndroidNetworkIcon({
+	className,
+	onVisible,
+}: {
+	readonly className: string;
+	readonly onVisible: () => void;
+}) {
+	const element = useRef<HTMLSpanElement>(null);
+	useEffect(() => {
+		const marker = element.current;
+		if (!marker) return;
+		let observing = true;
+		const observer = new IntersectionObserver((entries) => {
+			if (observing && entries.some((entry) => entry.isIntersecting))
+				onVisible();
+		});
+		observer.observe(marker);
+		return () => {
+			observing = false;
+			observer.disconnect();
+		};
+	}, [onVisible]);
+	return <span ref={element} className={className} aria-hidden="true" />;
+}
+
+export function PreviewNetworkIconScope({
+	children,
+	enabled,
+	screenKey,
+	worker,
+	language,
+	profileUuid,
+}: {
+	readonly children: ReactNode;
+	readonly enabled: boolean;
+	readonly screenKey: string;
+	readonly worker: unknown;
+	readonly language: string;
+	readonly profileUuid?: string;
+}) {
+	const mediaSource = usePreviewNavigationIconResetSource();
+	const platform = usePreviewPlatform();
+	const observing = enabled && platform === "android";
+	const context = useMemo(
+		() => ({
+			observing,
+			screenKey,
+			worker,
+			language,
+			profileUuid,
+			mediaSource,
+		}),
+		[observing, screenKey, worker, language, profileUuid, mediaSource],
+	);
+	const [stopped, setStopped] = useState<typeof context>();
+	const onVisible = useCallback(() => setStopped(context), [context]);
+	if (observing && stopped === context) {
+		return (
+			<section className="mx-auto my-8 max-w-sm space-y-3 px-4" role="status">
+				<h2 className="text-sm font-medium">
+					CommCare for Android can’t open this screen
+				</h2>
+				<p className="text-sm text-nova-text-muted">
+					An icon on this screen uses a web address. You can replace the icon
+					with an uploaded image.
+				</p>
+			</section>
+		);
+	}
+	return (
+		<AndroidNavigationIconScope.Provider
+			value={observing ? onVisible : undefined}
+		>
+			{children}
+		</AndroidNavigationIconScope.Provider>
 	);
 }
 

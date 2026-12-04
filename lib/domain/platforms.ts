@@ -224,7 +224,6 @@ export const PLATFORM_FEATURE_IDS = [
 	"advanced-case-property-name-requires-android",
 	"web-apps-form-behavior",
 	"case-list-android-lookup",
-	"network-navigation-icon",
 	"case-list-icon-actions",
 	"saved-form-descriptor",
 	"case-list-here",
@@ -332,7 +331,6 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
 	"advanced-case-property-name-requires-android",
-	"network-navigation-icon",
 	"case-list-icon-actions",
 	"case-list-here",
 	"worker-distance",
@@ -456,22 +454,6 @@ export const PLATFORM_FEATURES: Readonly<
 			note: "the case list opens without the lookup action",
 		},
 		android: { reading: "runs" },
-	},
-	"network-navigation-icon": {
-		label: "Network icon on a menu or form",
-		channel: "structure",
-		webApps: { reading: "runs" },
-		android: {
-			reading: "unavailable",
-			note: "loading the network address stops the menu from opening",
-		},
-		refusal: {
-			what: "has a navigation icon that loads from a web address",
-			why: "CommCare for Android can’t open this menu with that icon.",
-			alternative: "replace the icon with an uploaded image",
-			pickerLine:
-				"Available only in Web Apps. An uploaded image works on Android.",
-		},
 	},
 	"case-list-icon-actions": {
 		label: "Submit from a case list icon",

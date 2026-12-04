@@ -16,6 +16,18 @@ import type { PreviewMenuSource } from "../menuProjection";
 
 const EMPTY_CASE_TYPES: PreviewMenuSource["caseTypes"] = [];
 
+/** Changes that can replace a stopped Preview menu or its chosen icon. */
+export function usePreviewNavigationIconResetSource() {
+	return useBlueprintDocShallow((doc) => ({
+		settings: doc.appSettings,
+		modules: doc.modules,
+		forms: doc.forms,
+		moduleOrder: doc.moduleOrder,
+		formOrder: doc.formOrder,
+		localization: doc.localization,
+	}));
+}
+
 /** The actual immutable document and its menu slices, used together for slot-aware navigation. */
 export function usePreviewMenuSource(
 	language?: LanguageTag,

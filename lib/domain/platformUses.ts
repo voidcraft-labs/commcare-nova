@@ -77,7 +77,6 @@ import {
 	tileConnectionNeedsWebApps,
 } from "./modules";
 import { holdsLabelOnlyMedia } from "./multimedia";
-import { androidNetworkNavigationIcons } from "./navigationAvailability";
 import {
 	declaredPlatforms,
 	expressionLeafFeature,
@@ -401,39 +400,6 @@ export function platformFeatureUses(
 			(parent !== undefined && menuScreenOf(doc, parent).kind === "first-menu")
 		);
 	};
-	const navigationIcons = wanted("network-navigation-icon")
-		? androidNetworkNavigationIcons(doc)
-		: [];
-	const blockedOnEveryInstallation =
-		navigationIcons.length > 0 &&
-		Object.values(doc.appSettings.installationProfiles ?? {}).every(
-			({ languages }) =>
-				androidNetworkNavigationIcons(doc, languages).length > 0,
-		);
-	const networkUses = new Map<Uuid, PlatformFeatureUse[]>();
-	if (blockedOnEveryInstallation) {
-		for (const use of navigationIcons) {
-			const owner =
-				use.kind === "form"
-					? {
-							kind: "form" as const,
-							moduleUuid: use.moduleUuid,
-							formUuid: use.formUuid,
-						}
-					: { kind: "module" as const, moduleUuid: use.moduleUuid };
-			const slot =
-				use.kind === "case-list"
-					? "caseListMenuItem.mediaByLanguage"
-					: use.kind === "registration"
-						? "caseListRegistrationForm.mediaByLanguage"
-						: "mediaByLanguage";
-			const key = use.kind === "form" ? use.formUuid : use.moduleUuid;
-			const entries = networkUses.get(key) ?? [];
-			entries.push(slotUse("network-navigation-icon", owner, slot));
-			networkUses.set(key, entries);
-		}
-	}
-
 	for (const moduleUuid of doc.moduleOrder) {
 		const module = doc.modules[moduleUuid];
 		if (module === undefined) continue;
@@ -448,7 +414,6 @@ export function platformFeatureUses(
 				options.activeSearchValidationCaptions,
 			),
 		);
-		out.push(...(networkUses.get(moduleUuid) ?? []));
 		if (
 			module.caseListRegistrationForm?.kind === "always" &&
 			firstMenuCaseOnRoute(moduleUuid) &&
@@ -470,8 +435,7 @@ export function platformFeatureUses(
 				moduleUuid,
 				formUuid,
 			};
-			const formUses = [...(networkUses.get(formUuid) ?? [])];
-
+			const formUses: PlatformFeatureUse[] = [];
 			if (wanted("form-submit-wording") && form.submitLabel !== undefined)
 				formUses.push(slotUse("form-submit-wording", formOwner, "submitLabel"));
 			if (

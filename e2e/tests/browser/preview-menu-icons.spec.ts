@@ -1,0 +1,47 @@
+import { resolve } from "node:path";
+import { componentPeer } from "../../lib/componentPeer";
+import { closePageWithUnload } from "../../lib/errorGuard";
+import { expect, test } from "../../lib/fixtures";
+
+test("Android Preview stops only when the current screen draws a web icon", async ({
+	page,
+}) => {
+	const peer = await componentPeer("e2e/lib/preview-menu-icons-client.tsx", []);
+	try {
+		await page.route("**/api/media/**", (route) =>
+			route.fulfill({
+				path: resolve("proof/hq-apps/hq-kept-settings/media/0.png"),
+				contentType: "image/png",
+			}),
+		);
+		await page.goto(peer.origin);
+		const stop = page.getByRole("heading", {
+			name: "CommCare for Android can’t open this screen",
+		});
+		await page.getByRole("button", { name: "Español" }).click();
+		await page.getByRole("button", { name: "Start visit" }).click();
+		await expect(
+			page.getByRole("heading", { name: "Safe visit" }),
+		).toBeVisible();
+		await page.getByRole("button", { name: "Home", exact: true }).click();
+		const visit = page.getByRole("button", { name: "Check an earlier visit" });
+		await visit.scrollIntoViewIfNeeded();
+		await expect(stop).toBeVisible();
+
+		await page.getByRole("button", { name: "Web Apps" }).click();
+		await expect(stop).toHaveCount(0);
+		await visit.scrollIntoViewIfNeeded();
+		await expect(visit.locator("[data-menu-fallback]")).toHaveCount(1);
+		await page.getByRole("button", { name: "English" }).click();
+		await page.getByRole("button", { name: "Android" }).click();
+		await visit.scrollIntoViewIfNeeded();
+		await expect(visit.locator("img")).toHaveJSProperty("naturalWidth", 1);
+		await expect(stop).toHaveCount(0);
+	} finally {
+		try {
+			await closePageWithUnload(page);
+		} finally {
+			await peer.close();
+		}
+	}
+});

@@ -27618,10 +27618,6 @@
 		"id": "hq-media/translation-overrides-a-menu-icon-http",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-icon-address",
-		"declaration": {
-			"runsOnlyOn": "web-apps",
-			"splitDatetime": false
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/translations",
@@ -27648,10 +27644,6 @@
 		"id": "hq-media/translation-overrides-a-menu-icon-mixed",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-icon-address",
-		"declaration": {
-			"runsOnlyOn": "web-apps",
-			"splitDatetime": false
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/translations",

@@ -1249,13 +1249,7 @@ describe("an override of a generated media key in `translations`", () => {
 			expect(findings(original)).toEqual([]);
 			if (original.kind !== "read") throw new Error("The menu did not read.");
 			const doc = original.draft.doc;
-			expect(contentRunsOn(doc)).toEqual(["web-apps"]);
-			expect(
-				original.draft.declaration.kind === "choices" &&
-					original.draft.declaration.choices.some(
-						({ runsOnlyOn }) => runsOnlyOn !== "web-apps",
-					),
-			).toBe(false);
+			expect(contentRunsOn(doc)).toEqual(["web-apps", "android"]);
 			const uuid = doc.moduleOrder[0];
 			const menu = doc.modules[uuid];
 			const languages = effectiveAppLocalization(doc.localization);
@@ -1313,10 +1307,8 @@ describe("an override of a generated media key in `translations`", () => {
 		if (!spanish || !english)
 			throw Error("Expected both installation profiles.");
 		expect(contentRunsOn(doc)).toEqual(["web-apps", "android"]);
-		expect(installationArchiveIssue(doc)).toContain("uses a web address");
-		expect(installationArchiveIssue(doc, english.uuid)).toContain(
-			"uses a web address",
-		);
+		expect(installationArchiveIssue(doc)).toBeUndefined();
+		expect(installationArchiveIssue(doc, english.uuid)).toBeUndefined();
 		expect(installationArchiveIssue(doc, spanish.uuid)).toBeUndefined();
 		const assets = manifestFor(doc);
 		const { tables } = compileCczParts(
@@ -1359,7 +1351,7 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(contentRunsOn(result.draft.doc)).toEqual(["web-apps", "android"]);
 	});
 
-	it.each(["false()", "1 = 0"])(
+	it.each(["false()", "1 = 0", "1 > 2", "not(1 <= 2)"])(
 		"keeps a network icon on a registration action Core omits (%s)",
 		async (condition) => {
 			const address = "https://media.example.invalid/register.png";
