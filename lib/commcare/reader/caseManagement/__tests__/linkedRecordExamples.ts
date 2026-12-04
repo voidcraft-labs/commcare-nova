@@ -1,4 +1,8 @@
 import { readFileSync } from "node:fs";
+import { Element } from "domhandler";
+import { appendChild, findOne } from "domutils";
+import { serializeXml } from "@/lib/commcare/serializeXml";
+import { parseXml } from "@/lib/commcare/xmlParse";
 import { expect } from "vitest";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -112,6 +116,7 @@ export async function readLinkedExample(
 	id: string,
 	appId: string,
 	linkedKey?: string,
+	trimmedNameSource?: string,
 ) {
 	const variants: {
 		id: string;
@@ -130,8 +135,48 @@ export async function readLinkedExample(
 		.map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
 	const key = parts.pop();
 	if (!key) throw new Error(id);
-	parts.reduce((parent, part) => parent[part], body)[linkedKey ?? key] =
-		variant.change.value;
+	const parent = parts.reduce((parent, part) => parent[part], body);
+	if (trimmedNameSource === undefined)
+		parent[linkedKey ?? key] = variant.change.value;
+	else {
+		const [, menu, , form] = parts;
+		const attachment = body.modules[menu].forms[form].unique_id + ".xml";
+		const xml = parseXml(body._attachments[attachment]);
+		const model = findOne((node) => node.name === "model", xml.children);
+		const data =
+			model && findOne((node) => node.name === "data", model.children);
+		const visible =
+			model &&
+			findOne(
+				(node) =>
+					node.name === "bind" && node.attribs.nodeset === trimmedNameSource,
+				model.children,
+			);
+		const question = trimmedNameSource.split("/").at(-1);
+		if (!model || !data || !visible || !question)
+			throw new Error("The retained case-name source does not exist.");
+		const trimmed = `nova_trimmed_${question}`;
+		const hidden = `/data/${trimmed}`;
+		const spaces = "'^[\\x00-\\x20]+|[\\x00-\\x20]+$'";
+		visible.attribs.constraint = `string-length(replace(., ${spaces}, '')) <= 255 and . != 'blocked'`;
+		appendChild(data, new Element(trimmed, {}));
+		appendChild(
+			model,
+			new Element("bind", {
+				nodeset: hidden,
+				relevant: `count(${trimmedNameSource}) > 0`,
+				calculate: `replace(${trimmedNameSource}, ${spaces}, '')`,
+				"vellum:nodeset": `#form/${trimmed}`,
+				"vellum:relevant": `count(#form/${question}) > 0`,
+				"vellum:calculate": `replace(#form/${question}, ${spaces}, '')`,
+			}),
+		);
+		body._attachments[attachment] = serializeXml(xml);
+		parent[linkedKey ?? key] = {
+			...(variant.change.value as Record<string, unknown>),
+			question_path: hidden,
+		};
+	}
 	const outcome = readHqApp(
 		await inputFor(body, {
 			appId,

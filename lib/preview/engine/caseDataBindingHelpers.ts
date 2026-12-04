@@ -1,5 +1,4 @@
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
-import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
@@ -3211,7 +3210,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 			? operation
 			: { ...operation, writes };
 	};
-	let relationCatalog: ReturnType<typeof appCaseRelationCatalog> | undefined;
 	const envelopeOperations = operations.map((committedOperation) => {
 		const actualType = entryOperationCaseType(
 			doc,
@@ -3296,20 +3294,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 			actualType,
 			blueprint.caseTypes ?? [],
 		);
-		const linkedRecordTypes = new Map<string, Set<string>>();
-		for (const write of operation.writes ?? []) {
-			if (!actualType || !write.fromLinkedRecord || !write.via) continue;
-			relationCatalog ??= appCaseRelationCatalog(doc);
-			const { identifier } = write.via[0];
-			linkedRecordTypes.set(
-				identifier,
-				new Set(
-					relationCatalog
-						.edges(actualType, identifier)
-						.map((edge) => edge.targetType),
-				),
-			);
-		}
 
 		const placement = advancedPlacements?.get(operation.uuid)?.placement;
 		const load =
@@ -3383,7 +3367,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 				links: snapshot?.links ?? new Map<number, string>(),
 			},
 			...(viaCaseTypes.size > 0 && { viaCaseTypes }),
-			...(linkedRecordTypes.size > 0 && { linkedRecordTypes }),
 			...(calendarName !== undefined && { basicOwnNameDay: true as const }),
 			...(dateOverwrite !== undefined &&
 				(dateOverwrite.mayBeEmpty
