@@ -117,8 +117,9 @@ def hidden_day_database():
 
 @pytest.mark.parametrize(("calculation", "expected_clock"), CLOCK_CALCULATIONS)
 def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
-    hq, core_runner, editor_driver, tmp_path, evidence, calculation, expected_clock,
+    hq, core_runner, editor_driver, tmp_path, request, calculation, expected_clock,
 ):
+    from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases.hq_case_management import BASE
@@ -162,7 +163,7 @@ def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
         observe("hq-source")
         review = republish_linked_form(
             author, BASE, app_id, 0, 0, "/data/note", "hidden-timestamp-calendar-day",
-            capture_source=lambda source: evidence("hidden-timestamp-source", source),
+            capture_source=lambda source: write_evidence(f"hidden-timestamp-source-{request.node.callspec.id}", source),
         )
         observe("same-app-reopened")
         review()
