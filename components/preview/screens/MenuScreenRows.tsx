@@ -20,7 +20,7 @@ import type { IconRef } from "@/lib/domain/builtinIcons";
 import { formTypeIcons } from "@/lib/domain/formTypeIcons";
 import type { PreviewCaseListMenuEntry } from "@/lib/preview/menuProjection";
 import { usePreviewPlatform } from "@/lib/session/hooks";
-import { PreviewMenuChoice } from "./MenuLayout";
+import { PreviewMenuChoice, useMenuIconFit } from "./MenuLayout";
 
 const ROW_CLASS =
 	"nova-focusable w-full flex items-center gap-3 p-3 rounded-lg bg-pv-surface border border-pv-input-border hover:border-pv-input-focus transition-all duration-200 cursor-pointer text-left group";
@@ -48,6 +48,7 @@ export function PreviewNavigationIcon({
 	readonly loadWithScreen?: boolean;
 }) {
 	const platform = usePreviewPlatform();
+	const backgroundSize = useMenuIconFit();
 	const stopAndroidMenu = useContext(AndroidNavigationIconScope);
 	if (platform === "android" && address && stopAndroidMenu !== undefined)
 		return (
@@ -66,8 +67,8 @@ export function PreviewNavigationIcon({
 	return (
 		<span
 			aria-hidden="true"
-			className={`${className} inline-block bg-cover bg-center bg-no-repeat`}
-			style={{ backgroundImage: `url('${address}')` }}
+			className={`${className} inline-block bg-center bg-no-repeat`}
+			style={{ backgroundImage: `url('${address}')`, backgroundSize }}
 		/>
 	);
 }
