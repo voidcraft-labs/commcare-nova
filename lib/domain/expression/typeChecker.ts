@@ -1735,6 +1735,16 @@ function admission(
 	)
 		return searchResultsNotSupplied(ctx);
 	if (
+		expression.kind === "cases" &&
+		expression.includeRelatedSearchRows &&
+		ctx.companionSearchStorage === undefined
+	)
+		return refusal(
+			"arm-unavailable",
+			"Only an Android lookup can read all rows returned for related details.",
+			"related-search-rows",
+		);
+	if (
 		!profile.caseData &&
 		(["exists", "missing", "cases"].includes(expression.kind) ||
 			(expression.kind === "count" && isRelationPath(expression.via)))
@@ -2462,6 +2472,7 @@ function searchResultsRowFindings(
 ): void {
 	const searched =
 		ctx.supplies.searchResults === undefined ||
+		expression.includeRelatedSearchRows ||
 		readsProjectSearchResults(ctx, expression.supplier)
 			? undefined
 			: ctx.facts.moduleCaseTypes.get(
@@ -2612,6 +2623,7 @@ export function expressionRowScope(
 	const searched =
 		expression.source === "search-results" &&
 		"supplies" in ctx &&
+		!expression.includeRelatedSearchRows &&
 		!readsProjectSearchResults(ctx) &&
 		ctx.supplies.searchResults !== undefined
 			? ctx.facts.moduleCaseTypes.get(

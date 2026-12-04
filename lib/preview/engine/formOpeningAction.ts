@@ -832,6 +832,7 @@ async function readOpening(
 		const observeLookup = async (
 			receipt: z.infer<typeof lookupChoiceSchema>,
 			chosen: Readonly<Record<string, string>>,
+			selectedCases?: Readonly<Record<string, readonly string[]>>,
 		) => {
 			const lookup =
 				doc.modules[receipt.moduleUuid]?.caseListConfig?.deviceLookup;
@@ -843,6 +844,7 @@ async function readOpening(
 					chosen,
 					lookup,
 					receipt.command,
+					selectedCases,
 				),
 			);
 			const returned = await readAndroidPreviewCallout(
@@ -892,7 +894,13 @@ async function readOpening(
 					caseDatabase: snapshot,
 					session,
 				});
-				if (!(await observeLookup(receipt, earlier.chosenCaseIds)))
+				if (
+					!(await observeLookup(
+						receipt,
+						earlier.chosenCaseIds,
+						earlier.selectedCases,
+					))
+				)
 					return unavailable;
 			}
 		}
@@ -962,16 +970,28 @@ async function readOpening(
 				))
 			)
 				return reopen;
-			if (
-				choice.androidLookup &&
-				(choice.androidLookup.moduleUuid !== next.moduleUuid ||
-					(choice.androidLookup.command !== undefined &&
-						(choice.androidLookup.command.kind !== "form" ||
-							choice.androidLookup.command.module !== args.module ||
-							choice.androidLookup.command.form !== args.form)) ||
-					!(await observeLookup(choice.androidLookup, next.chosenCaseIds)))
-			)
-				return unavailable;
+			if (choice.androidLookup) {
+				const command = choice.androidLookup.command;
+				const ownsChoice =
+					command === undefined ||
+					(command.kind === "form" &&
+						command.module === args.module &&
+						command.form === args.form) ||
+					(command.kind === "search" &&
+						command.module === next.moduleUuid &&
+						command.forForm?.module === args.module &&
+						command.forForm?.form === args.form);
+				if (
+					choice.androidLookup.moduleUuid !== next.moduleUuid ||
+					!ownsChoice ||
+					!(await observeLookup(
+						choice.androidLookup,
+						next.chosenCaseIds,
+						reached.selectedCases,
+					))
+				)
+					return unavailable;
+			}
 			choices = [
 				...choices,
 				{ selection: choice.selection, caseId: choice.caseId },
@@ -1033,6 +1053,7 @@ async function readOpening(
 			// The session keeps its records without a prototype; a Server
 			// Action answers only with plain objects, so each is copied into one.
 			sessionData: { ...reached.data },
+			selectedCases: { ...reached.selectedCases },
 			...(lookupCounts.length && { caseListLookupCounts: lookupCounts }),
 			datums: { ...reached.datumsByRef },
 			resolvedEntries: { ...reached.resolvedEntryValues },
