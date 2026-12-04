@@ -69,6 +69,47 @@ export function literalInstanceId(
 	return argument.kind === "string" ? argument : undefined;
 }
 
+/** Keep a table identity even when only a branch or predicate can read it.
+ * Core's control flow can leave that instance untouched for a worker. */
+export function alwaysReadLookupInstances(
+	node: FormSyntax,
+): ReadonlySet<string> {
+	const found = new Set<string>();
+	const visit = (part: FormSyntax): void => {
+		const id = literalInstanceId(part);
+		if (id !== undefined) {
+			found.add(id.value);
+			return;
+		}
+		switch (part.kind) {
+			case "group":
+			case "axis":
+			case "negative":
+				visit(part.value);
+				break;
+			case "child":
+				if (part.left) visit(part.left);
+				break;
+			case "filter":
+				visit(part.base);
+				break;
+			case "binary":
+				visit(part.left);
+				if (part.op !== "and" && part.op !== "or") visit(part.right);
+				break;
+			case "call":
+				if (part.name === "if" || part.name === "cond") {
+					if (part.args[0]) visit(part.args[0]);
+				} else {
+					for (const argument of part.args) visit(argument);
+				}
+				break;
+		}
+	};
+	visit(node);
+	return found;
+}
+
 /** The root instance of a path, including paths which select descendants
  * of a filtered row. The expression binder decides what each step reads. */
 export function rootInstance(node: FormSyntax): string | undefined {

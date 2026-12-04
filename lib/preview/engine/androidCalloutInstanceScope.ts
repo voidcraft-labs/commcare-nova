@@ -38,7 +38,10 @@ export async function androidCalloutInstanceScope(
 		context.scope.projectId,
 		doc.appId,
 		context.baseSeq,
-		catalog.projectRevision,
+		catalog.definitions.map(({ id, definitionRevision }) => [
+			id,
+			definitionRevision,
+		]),
 		profile,
 	]);
 	let compiled = context.baseSeq === undefined ? undefined : scopes.get(key);

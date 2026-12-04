@@ -575,6 +575,16 @@ export function CaseListScreen({
 	const selectsForParentRequest =
 		moduleUuid !== undefined &&
 		previewParentCaseRequest?.selectingModuleUuid === moduleUuid;
+	const parentResume = previewParentCaseRequest?.resumeLocation;
+	const requestingModuleUuid = selectsForParentRequest
+		? previewParentCaseRequest?.returnModuleUuids.at(-1)
+		: undefined;
+	/* The form whose entry asks for the parent: the leaf the request
+	 * resumes, a retained command's, or the form the resumed list holds. */
+	const parentRequestFormUuid =
+		parentResume !== undefined && "formUuid" in parentResume
+			? parentResume.formUuid
+			: (taskContinuation?.formUuid ?? previewCaseTarget?.formUuid);
 	/** Where choosing a case goes on to (`menuProjection.ts::previewCaseListContinuation`).
 	 *  A list opened from the module's case list menu entry holds no form,
 	 *  so choosing a case routes by `caseListMenuItemSelection`; a list whose
@@ -1491,18 +1501,22 @@ export function CaseListScreen({
 	const previewPersonaUuid = usePreviewPersonaUuid();
 	const lookup = canonicalConfig?.deviceLookup;
 	const lookupRun = uuidSchema.safeParse(previewSessionId).data;
-	const directForm = seededFormUuid ?? retainedFormUuid;
+	const commandModule = requestingModuleUuid ?? moduleUuid;
+	const directForm =
+		requestingModuleUuid === undefined
+			? (seededFormUuid ?? retainedFormUuid)
+			: parentRequestFormUuid;
 	const command: CalloutCommand | undefined =
-		moduleUuid === undefined
+		commandModule === undefined
 			? undefined
-			: step === "results" && !formsReadSearch
+			: step === "results" && !formsReadSearch && moduleUuid !== undefined
 				? { kind: "search", module: moduleUuid }
 				: (entryStep?.command ??
 					(directForm !== undefined
-						? { kind: "form", module: moduleUuid, form: directForm }
+						? { kind: "form", module: commandModule, form: directForm }
 						: {
 								kind: openedFromCaseListMenuItem ? "list" : "menu",
-								module: moduleUuid,
+								module: commandModule,
 							}));
 	const [lookupDefinition, lookupChoices] =
 		moduleUuid && lookup
@@ -2499,19 +2513,12 @@ export function CaseListScreen({
 	 * for that menu's entry, whose parent datum names no details screen on a
 	 * basic menu, so the row goes on at once on both platforms
 	 * (`parentCaseSelection.ts::previewParentCaseListHasDetails`). */
-	const parentResume = previewParentCaseRequest?.resumeLocation;
-	/* The form whose entry asks for the parent: the leaf the request
-	 * resumes, a retained command's, or the form the resumed list holds. */
-	const parentRequestFormUuid =
-		parentResume !== undefined && "formUuid" in parentResume
-			? parentResume.formUuid
-			: (taskContinuation?.formUuid ?? previewCaseTarget?.formUuid);
 	const parentListHasDetails =
 		selectsForParentRequest && previewParentCaseRequest !== undefined
 			? previewParentCaseListHasDetails(menuSource.doc, {
 					selectorModuleUuid: previewParentCaseRequest.selectingModuleUuid,
 					requestingModuleUuid:
-						previewParentCaseRequest.returnModuleUuids.at(-1) ??
+						requestingModuleUuid ??
 						previewParentCaseRequest.selectingModuleUuid,
 					...(parentRequestFormUuid !== undefined && {
 						formUuid: parentRequestFormUuid,

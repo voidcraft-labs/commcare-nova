@@ -438,6 +438,40 @@ export function compileCczParts(
 	authoredDoc: BlueprintDoc,
 	opts: CompilePartsOptions,
 ): CczParts {
+	return compileArchive(hqJson, appName, authoredDoc, opts, "archive");
+}
+
+/** The command nodes of the same suite the archive path emits. No fixture
+ * bytes, XForm injection, archive validation, or locale files are needed. */
+export function compileSuiteNavigation(
+	hqJson: HqApplication,
+	doc: BlueprintDoc,
+	opts: CompilePartsOptions,
+): readonly Element[] {
+	return compileArchive(hqJson, doc.appName, doc, opts, "navigation");
+}
+
+function compileArchive(
+	hqJson: HqApplication,
+	appName: string,
+	doc: BlueprintDoc,
+	opts: CompilePartsOptions,
+	mode: "archive",
+): CczParts;
+function compileArchive(
+	hqJson: HqApplication,
+	appName: string,
+	doc: BlueprintDoc,
+	opts: CompilePartsOptions,
+	mode: "navigation",
+): readonly Element[];
+function compileArchive(
+	hqJson: HqApplication,
+	appName: string,
+	authoredDoc: BlueprintDoc,
+	opts: CompilePartsOptions,
+	mode: "archive" | "navigation",
+): CczParts | readonly Element[] {
 	// The same derived module sequence the expander walked
 	// (`emissionPlan.ts`): authored modules with their menu forms, then the
 	// hidden module of each no-matches registration form.
@@ -490,26 +524,32 @@ export function compileCczParts(
 	// at compile time instead of as a broken-icon symptom on device.
 	const bundledWirePaths = new Set(mediaMembers.keys());
 
-	files[PROFILE_MEMBER] = generateProfile({
-		doc: authoredDoc,
-		appName,
-		runtimeTarget: opts.runtimeTarget,
-		facts,
-		seeds: opts.adopted === true ? "target" : "nova",
-		firstLanguage: localization.languages[0],
-		...(opts.installationProfileUuid && {
-			buildProfileId: installationProfileKey(
-				opts.installationProfileUuid,
-				opts.identity,
+	if (mode === "archive") {
+		files[PROFILE_MEMBER] = generateProfile({
+			doc: authoredDoc,
+			appName,
+			runtimeTarget: opts.runtimeTarget,
+			facts,
+			seeds: opts.adopted === true ? "target" : "nova",
+			firstLanguage: localization.languages[0],
+			...(opts.installationProfileUuid && {
+				buildProfileId: installationProfileKey(
+					opts.installationProfileUuid,
+					opts.identity,
+				),
+			}),
+			sequence,
+			archiveVersion,
+			logoProperty: buildLogoProfileProperty(
+				doc.logo,
+				assets,
+				"compileCcz logo",
 			),
-		}),
-		sequence,
-		archiveVersion,
-		logoProperty: buildLogoProfileProperty(doc.logo, assets, "compileCcz logo"),
-		derivedProperties: derivedProfileProperties(doc),
-	});
-	assertXml(files[PROFILE_MEMBER]);
-	files[MEDIA_SUITE_MEMBER] = mediaBundle.mediaSuiteXml;
+			derivedProperties: derivedProfileProperties(doc),
+		});
+		assertXml(files[PROFILE_MEMBER]);
+		files[MEDIA_SUITE_MEMBER] = mediaBundle.mediaSuiteXml;
+	}
 
 	// `appStrings` is populated as we walk modules/forms; flushed once
 	// per language at the end.
@@ -897,10 +937,11 @@ export function compileCczParts(
 						})
 					: undefined;
 			if (remoteRequestEmission !== undefined) {
-				assertDetailConditionData(
-					remoteRequestEmission.element,
-					searchLong?.conditionReads ?? [],
-				);
+				if (mode === "archive")
+					assertDetailConditionData(
+						remoteRequestEmission.element,
+						searchLong?.conditionReads ?? [],
+					);
 				suiteRemoteRequests.push(remoteRequestEmission.element);
 				mergeLocalizedStrings(remoteRequestEmission);
 			}
@@ -1060,7 +1101,9 @@ export function compileCczParts(
 			// and the form's data node carries the sequence as its version, as
 			// HQ's build stamps its own form version (`FormBase.add_stuff_to_xform`).
 			let xform =
-				visible === undefined ? attachments[`${uniqueId}.xml`] : undefined;
+				mode === "archive" && visible === undefined
+					? attachments[`${uniqueId}.xml`]
+					: undefined;
 			// An advanced form's blocks are `_create_casexml_advanced`'s, in its
 			// place (`XForm.add_case_and_meta_advanced`).
 			if (xform && hqForm.doc_type !== "ShadowForm") {
@@ -1283,7 +1326,11 @@ export function compileCczParts(
 				}
 			}
 
-			if (visible === undefined && hqForm.doc_type !== "ShadowForm") {
+			if (
+				mode === "archive" &&
+				visible === undefined &&
+				hqForm.doc_type !== "ShadowForm"
+			) {
 				if (xform === undefined)
 					throw new Error("The source form has no XForm attachment.");
 				files[filePath] = xform;
@@ -1516,6 +1563,15 @@ export function compileCczParts(
 		},
 	);
 
+	const entryPointSuite = buildEntryPointSuite(doc, linkContext);
+	if (mode === "navigation")
+		return [
+			...suiteRemoteRequests,
+			...entryPointSuite.remoteRequests,
+			...suiteEntries,
+			...suiteMenus,
+		];
+
 	// HQ convention has TWO resources for the runtime default: the special
 	// `default` locale used during initialization and the language's ordinary
 	// named locale used by the worker-facing language picker. Every configured
@@ -1558,7 +1614,6 @@ export function compileCczParts(
 	const suiteFixtures = (opts.lookupFixtures?.fixtures ?? []).map(
 		(fixture) => fixture.element,
 	);
-	const entryPointSuite = buildEntryPointSuite(doc, linkContext);
 	const suiteRoot = el("suite", { version: String(archiveVersion) }, [
 		...suiteResources,
 		...localeResources,
@@ -1615,7 +1670,14 @@ export function compileCczParts(
 		if (addresses.size > 0) retainedUnavailableAudio.set(locale, addresses);
 	}
 	const suiteErrors = [
-		...validateSuiteStructure(oracleSuite),
+		...validateSuiteStructure(
+			oracleSuite,
+			(lookupNaming?.tables ?? []).flatMap((table) =>
+				table.distribution === "assigned"
+					? [`jr://fixture/${table.fixtureId}`]
+					: [],
+			),
+		),
 		...validateSuiteStrings(oracleSuite, new Set(Object.keys(appStrings)), {
 			appStringValues: new Map(Object.entries(appStrings)),
 			manifest: bundledWirePaths,
