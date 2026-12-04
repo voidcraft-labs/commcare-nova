@@ -44,6 +44,9 @@ import {
 	savedSearchAddressDefaultSchema,
 	searchAddressEventType,
 	searchAddressReceiverSchema,
+	searchAddressSubscriptionHasWorkerSetup,
+	searchAddressSubscriptionKeepsNamespace,
+	searchAddressSubscriptionTopics,
 	UNMATCHED_ADDRESS_TOPIC_PATTERN,
 } from "@/lib/domain/modules";
 import {
