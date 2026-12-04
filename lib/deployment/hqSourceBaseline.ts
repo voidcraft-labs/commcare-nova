@@ -19,6 +19,7 @@ import {
 	readMultimediaMap,
 	unreadableMediaIdentity,
 } from "@/lib/commcare/hq/mediaMap";
+import { offersSearch } from "@/lib/commcare/reader/menus/modules";
 import { servedSchemaPropertyDefault } from "@/lib/commcare/surface/schemaDefaults";
 import { withoutPathOnlyLogoRefs } from "@/lib/commcare/targetLogoRefs";
 import { ownedProfilePart } from "@/lib/commcare/targetOverlay";
@@ -278,6 +279,29 @@ function ownedTranslations(
 		if (keys.length > 0) owned[language] = pick(entry, keys);
 	}
 	return owned;
+}
+
+/** The old adopted-app ownership could omit this property before Nova held
+ * the result tree. Compare its effective request on both reads in that case
+ * too. HQ only enables this profile setting for the exact value "yes". */
+function searchIndexRequest(source: unknown): boolean {
+	if (!isObject(source) || !isObject(source.profile)) return false;
+	const properties = source.profile.custom_properties;
+	return (
+		isObject(properties) && properties["cc-index-case-search-results"] === "yes"
+	);
+}
+
+function sourceOffersSearch(source: unknown): boolean {
+	return (
+		isObject(source) &&
+		Array.isArray(source.modules) &&
+		source.modules.some((menu) => isObject(menu) && offersSearch(menu))
+	);
+}
+
+export function sourceRequestsSearchIndexing(source: unknown): boolean {
+	return sourceOffersSearch(source) && searchIndexRequest(source);
 }
 
 function project(
@@ -824,18 +848,19 @@ export function diffHqAppSource(input: {
 		...langsOf(input.baseline),
 		...langsOf(input.current),
 	]);
-	const before = project(
-		input.baseline,
-		input.ownership,
-		input.languageNames,
-		codes,
-	);
-	const after = project(
-		input.current,
-		input.ownership,
-		input.languageNames,
-		codes,
-	);
+	const compareSearchRequest =
+		input.languageNames === "target" &&
+		(sourceOffersSearch(input.baseline) || sourceOffersSearch(input.current));
+	const ownership = compareSearchRequest
+		? {
+				...input.ownership,
+				profileCustomProperties: input.ownership.profileCustomProperties.filter(
+					(key) => key !== "cc-index-case-search-results",
+				),
+			}
+		: input.ownership;
+	const before = project(input.baseline, ownership, input.languageNames, codes);
+	const after = project(input.current, ownership, input.languageNames, codes);
 	const langs = langsOf(input.current);
 	const knowsPreloadOrder =
 		isObject(input.baseline) &&
@@ -927,7 +952,12 @@ export function diffHqAppSource(input: {
 		);
 	if (appKeysDiffer("name")) parts.push({ kind: "name" });
 	if (appKeysDiffer("languages")) parts.push({ kind: "languages" });
-	if (appKeysDiffer("settings")) parts.push({ kind: "settings" });
+	if (
+		appKeysDiffer("settings") ||
+		(compareSearchRequest &&
+			searchIndexRequest(input.baseline) !== searchIndexRequest(input.current))
+	)
+		parts.push({ kind: "settings" });
 	if (appKeysDiffer("text")) parts.push({ kind: "text" });
 	const mediaChanged = input.mediaChanged ?? 0;
 	if (mediaChanged > 0) parts.push({ kind: "media", count: mediaChanged });
