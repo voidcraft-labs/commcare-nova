@@ -797,7 +797,8 @@ function validateOperation(
 					!operation.closeAfter &&
 					!operation.links?.length
 				)) ||
-			(RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
+			(operation.caseType !== undefined &&
+				RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
 				!(workerRecord && (directOpeningChoice || directWorker))))
 	)
 		errors.push(

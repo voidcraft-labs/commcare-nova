@@ -3632,9 +3632,9 @@ function selectedRowTarget(
 
 function retainUntypedSelectedLinks(
 	xform: ReadXForm,
-	proposal: ProposedBlock,
-	earlier: readonly { read: ProposedBlock }[],
-): ProposedBlock {
+	proposal: NonNullable<BlockRead["proposal"]>,
+	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
+): NonNullable<BlockRead["proposal"]> {
 	let changed = false;
 	const links = proposal.links.map((link): ProposedLink => {
 		if (link.target?.kind !== "session" || link.selected === undefined)
