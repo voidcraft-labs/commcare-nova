@@ -135,6 +135,7 @@ import {
 	deriveEntryDefinition,
 	type EntryDefinition,
 	type SessionDatum,
+	sessionDatumRequiresSelection,
 } from "@/lib/commcare/session";
 import { buildLongDetail } from "@/lib/commcare/suite/case-list/longDetail";
 import {
@@ -175,6 +176,7 @@ import { orderedFormUuids } from "@/lib/doc/fieldWalk";
 import {
 	alwaysOfferedRegistrationOf,
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
 	caseListActionHosts,
 	effectiveCaseSearchConfig,
 	effectivePostSubmit,
@@ -1140,23 +1142,27 @@ export function compileCczParts(
 				moduleUuid,
 				formUuid,
 			);
-			// The claim `<post>` of a case-requiring entry in a menu whose
-			// forms read the search (`EntriesHelper.include_post_in_entry`): a picked case
-			// the device does not hold yet is claimed before the form opens.
-			// Under a selected parent every other case datum is offered too.
+			// HQ posts the last selected case after opening an inline Basic or
+			// Advanced form. The Advanced entry selects from the restored list.
+			const claimDatum =
+				hqMod.doc_type === "AdvancedModule"
+					? projectedSessionDatums.findLast(sessionDatumRequiresSelection)
+					: ownCaseDatum;
 			const post =
-				formsReadSearch && ownCaseDatumId !== undefined
+				formsReadSearch &&
+				CASE_LOADING_FORM_TYPES.has(formType) &&
+				claimDatum !== undefined
 					? buildInlineClaimPost({
 							runtimeTarget: opts.runtimeTarget,
-							sessionVar: ownCaseDatumId,
-							collection: ownCaseDatum?.maxSelectValue !== undefined,
+							sessionVar: claimDatum.id,
+							collection: claimDatum.maxSelectValue !== undefined,
 							...(parentSelectModuleUuid(doc, moduleUuid) !== undefined && {
 								parentSelect: {
 									otherSessionVars: projectedSessionDatums
 										.filter(
 											(datum) =>
 												datum.query === undefined &&
-												datum.id !== ownCaseDatumId &&
+												datum.id !== claimDatum.id &&
 												!datum.id.startsWith("case_id_new_"),
 										)
 										.map((datum) => datum.id),
