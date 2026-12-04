@@ -356,7 +356,10 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         later_review()
 
 
-@pytest.mark.parametrize("scenario", ["custom-property", "retype-to-editor-label", "automatic-different-type"])
+@pytest.mark.parametrize("scenario", [
+    "custom-property", "retype-to-editor-label", "automatic-different-type",
+    "automatic-custom-property", "automatic-retype-to-editor-label",
+])
 def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_editor_label(
     hq, core_runner, editor_driver, tmp_path, scenario,
 ):
@@ -369,18 +372,18 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
     from proof.matrix.bases import _pages
     from proof.matrix.variants.questions import _block, _edit, _with_blocks
 
-    automatic = scenario == "automatic-different-type"
-    retype = scenario == "retype-to-editor-label"
+    automatic = scenario.startswith("automatic-")
+    close = scenario == "automatic-different-type"
+    retype = scenario.endswith("retype-to-editor-label")
     tag = "load_external_household" if automatic else "load_household0"
     datum = f"case_id_{tag}"
     case_id = f"instance('commcaresession')/session/data/{datum}"
-    if automatic:
-        case_type = "household"
+    case_type = "household" if automatic else "member"
+    if close:
         block = _block("record_area", case_type, "<close/>", case_id)
     else:
-        case_type = "member"
         key = "case_type" if retype else "recorded_area"
-        value = "member" if retype else "Cedar district"
+        value = case_type if retype else "Cedar district"
         block = _block(
             "record_area", case_type, f"<update><{key}/></update>", case_id,
             [(f"update/{key}", f'calculate="{value!r}"')],
@@ -455,16 +458,16 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             )
             assert applied.refusal is None
             selected = applied.touched[OTHER if automatic else HOUSEHOLD].case
-            if automatic:
+            if close:
                 assert selected.type == "district"
                 assert selected.closed
                 assert not applied.touched[HOUSEHOLD].case.closed
                 assert not applied.touched[MEMBER].case.closed
             elif retype:
-                assert selected.type == "member"
-                assert selected.name == "Selected household"
+                assert selected.type == case_type
+                assert selected.name == ("Unrelated district" if automatic else "Selected household")
             else:
-                assert selected.type == "household"
+                assert selected.type == ("district" if automatic else "household")
                 assert selected.case_json["recorded_area"] == "Cedar district"
             assert "recorded_area" not in applied.touched[MEMBER].case.case_json
             write_evidence(f"advanced-selection-{scenario}-{phase}", {

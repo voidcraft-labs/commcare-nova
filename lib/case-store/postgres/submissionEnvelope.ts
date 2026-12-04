@@ -3400,8 +3400,13 @@ async function resolveOperationProgram(
 					operation.placement.directSelectionId === true &&
 					openingRows?.has(target.caseId)))
 		) {
+			const authoredCaseType = instance.authoredCaseType ?? operation.caseType;
 			operation = { ...operation, caseType: restoredType };
-			instance = { ...instance, envelope: { ...instance.envelope, operation } };
+			instance = {
+				...instance,
+				authoredCaseType,
+				envelope: { ...instance.envelope, operation },
+			};
 		}
 
 		const links: ResolvedLink[] = [];
