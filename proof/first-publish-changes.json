@@ -1231,11 +1231,6 @@
 			{
 				"check": "source",
 				"artifact": "app.json",
-				"path": "/modules/*/search_config/properties/*/input_"
-			},
-			{
-				"check": "source",
-				"artifact": "app.json",
 				"path": "/modules/*/search_config/properties/*/name"
 			},
 			{
@@ -1502,6 +1497,22 @@
 				"artifact": "formplayer@*",
 				"path": "/runs/*/steps/*/response/queryResponse/groupHeaders/*",
 				"kind": "added"
+			}
+		]
+	},
+	{
+		"change": "calculated-sort-wording-rekeyed",
+		"placeKinds": ["app", "menu"],
+		"rows": [
+			{
+				"check": "source",
+				"artifact": "app.json",
+				"path": "/translations/*/*"
+			},
+			{
+				"check": "source",
+				"artifact": "app.json",
+				"path": "/modules/*/case_details/short/sort_elements/*"
 			}
 		]
 	},

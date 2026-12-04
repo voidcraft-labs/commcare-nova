@@ -401,6 +401,14 @@ export interface ReadFacts {
 		readonly short?: string;
 		readonly long?: string;
 	}[];
+	/** Named calculations' physical order before earlier duplicate sort rows are folded. */
+	readonly calculatedSortOwners?: readonly {
+		readonly uuid: Uuid;
+		readonly menu: number;
+		readonly row: number;
+		readonly pointer: string;
+		readonly display: Readonly<Record<string, string>>;
+	}[];
 	/** The rematched link owning a physical form_links row. HQ's array order and
 	 * scrubbed destination IDs can both change between reads of the same app. */
 	readonly formLinkOwners: readonly {
@@ -471,6 +479,7 @@ export const FIRST_PUBLISH_READING_RECORDS = [
 	"names-respelled",
 	"text-spaces-dropped",
 	"legacy-search-group-wording-rekeyed",
+	"calculated-sort-wording-rekeyed",
 	"media-maps-respelled",
 	"badge-respelled",
 	"form-text-characters-written-as-outputs",
