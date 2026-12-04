@@ -2777,6 +2777,7 @@ function diffCaseListConfig(
 			moduleUuid,
 			prevC.calculatedSorts ?? [],
 			nextConfig.calculatedSorts ?? [],
+			true,
 		),
 		...diffSearchInputs(
 			prevC.searchInputs,

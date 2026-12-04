@@ -562,7 +562,7 @@ export const getLanguagesTool = {
 		const localization = effectiveAppLocalization(doc.localization);
 		const sourceIdentity = parseLanguageTag(localization.sourceLanguage);
 		const units = collectTranslationUnits(doc)
-			.filter((unit) => !unit.generated?.dormant)
+			.filter((unit) => !unit.dormant && !unit.generated?.dormant)
 			.map((unit) => wordingSourceUnit(doc, unit));
 		return {
 			kind: "read",

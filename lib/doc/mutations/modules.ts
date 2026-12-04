@@ -531,8 +531,13 @@ export function applyModuleMutation(
 			else if (comparator !== undefined) sort.comparator = comparator;
 			if (blanks === null) delete sort.blanks;
 			else if (blanks !== undefined) sort.blanks = blanks;
-			if (label === null) delete sort.label;
-			else if (label !== undefined) sort.label = label;
+			if (label === null) {
+				if (sort.label !== undefined) sort.inactiveLabel = sort.label;
+				delete sort.label;
+			} else if (label !== undefined) {
+				delete sort.inactiveLabel;
+				sort.label = label;
+			}
 			if (savedLabelTexts === null) delete sort.savedLabelTexts;
 			else if (savedLabelTexts !== undefined)
 				sort.savedLabelTexts = savedLabelTexts;

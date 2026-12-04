@@ -3456,13 +3456,19 @@ function identitiesByListOrder(
 /** Named Results assignments follow the short fields. Details cells follow
  * the long fields, which a join can attach to a different short field. */
 function remappedCaseTileRefs(
-	config: Pick<CaseListConfig, "tile" | "detailTile">,
+	config: Pick<
+		CaseListConfig,
+		"tile" | "detailTile" | "savedNamedTileSortRows"
+	>,
 	short: (uuid: Uuid) => Uuid,
 	long: (uuid: Uuid) => Uuid,
-): Pick<CaseListConfig, "tile" | "detailTile"> {
+): Pick<CaseListConfig, "tile" | "detailTile" | "savedNamedTileSortRows"> {
 	const tile = config.tile;
 	const detailTile = config.detailTile;
 	return {
+		...(config.savedNamedTileSortRows && {
+			savedNamedTileSortRows: config.savedNamedTileSortRows.map(short),
+		}),
 		...(tile?.namedSlots !== undefined && {
 			tile: {
 				...tile,
