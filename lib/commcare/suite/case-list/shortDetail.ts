@@ -109,6 +109,7 @@ import {
 	moduleShowsFormsInMenuAbove,
 	type TranslationUnitId,
 	type Uuid,
+	workerCalculatedListSorts,
 } from "@/lib/domain";
 import type { FormIconRef } from "@/lib/domain/builtinIcons";
 import { simplifyForEmission } from "@/lib/domain/expression";
@@ -448,6 +449,7 @@ export function buildShortDetail(args: {
 		element: Element;
 		format: string;
 		rawHeader?: string;
+		sortKey?: string;
 	}[] = [];
 	const localization = config.tile?.namedSlots && commCareLocalization(doc);
 	const strings: Record<string, string> = {
@@ -561,9 +563,16 @@ export function buildShortDetail(args: {
 		wordingUnits[locale] = generatedWordingId(mod.uuid, "lookupResultHeading");
 	}
 
+	const tileCalculations = new Set(workerCalculatedListSorts(config, plan));
 	for (const calc of plan.calculations) {
 		const emission = buildCalculatedSortField(calc, ctx);
 		fields.push(emission.element);
+		if (localization && tileCalculations.has(calc))
+			namedFields.push({
+				element: emission.element,
+				format: "invisible",
+				sortKey: "",
+			});
 		mergeFieldStrings(strings, translationUnits, emission);
 		for (const key of Object.keys(emission.translationUnits))
 			wordingUnits[key] = calculatedSortWordingId(
