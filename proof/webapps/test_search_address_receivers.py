@@ -706,7 +706,14 @@ def test_search_subscription_runs_the_event_setup_before_any_picker_is_used(
         "selector": selector, "screens": run.screens, "pageErrors": run.page_errors,
         "outcomes": run.outcomes,
     })
+    assert not any(outcome.get("missed") for outcome in run.outcomes), run.outcomes
+    worker = run.screens[-1]
+    rows = {row["id"] for row in worker.get("list", {}).get("rows", [])}
     if event == "unused":
-        assert not run.page_errors, run.page_errors
+        assert worker["breadcrumbs"][-1] == "Followup Form", worker
+        assert {"row-home", "row-village"} <= rows, worker
     else:
-        assert run.page_errors, run.outcomes
+        # The Web Apps navigation error handler keeps the previous menu on
+        # screen after the Search view's constructor fails.
+        assert worker["breadcrumbs"][-1] == "Clients", worker
+        assert not rows and worker["route"]["selections"] == ["0", "1"], worker
