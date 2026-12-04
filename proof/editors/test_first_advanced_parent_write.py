@@ -126,8 +126,10 @@ def republish_linked_form(
 
     source, _ = read("source")
     visit = source["formOrder"][source["moduleOrder"][menu]][form]
-    [field_id] = [field for field in source["fieldOrder"][visit]
-                  if source["fields"][field]["id"] == question.rsplit("/", 1)[-1]]
+    field_id = visit
+    for segment in question.split("/")[2:]:
+        [field_id] = [field for field in source["fieldOrder"][field_id]
+                      if source["fields"][field]["id"] == segment]
     edit = "Record the visit for the linked case"
     _, edited = read("nova-edit", emitApplication={
         "appId": app_id, "domain": unit.domain, "mutations": [{

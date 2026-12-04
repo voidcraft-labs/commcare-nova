@@ -3915,13 +3915,22 @@ async function resolveOperationProgram(
 					!isFacetWriteThroughIndex(write) &&
 					!isScalarColumnWrite(write.property)
 				) {
+					const projection =
+						write.value.kind === "date-coerce"
+							? caseWriteValueField(write.value.value)
+							: undefined;
+					const day =
+						projection?.link === false &&
+						program.formFieldTypes?.get(projection.field) === "datetime";
 					const answer = caseWriteValueField(write.value);
 					const fieldType =
 						answer && !answer.link && program.formFieldTypes?.get(answer.field);
-					const answerType = write.fromLinkedRecord
-						? fieldType
-						: fieldType ||
-							writeDataType(program, instance.envelope, writeIndex);
+					const answerType = day
+						? "date"
+						: write.fromLinkedRecord
+							? fieldType
+							: fieldType ||
+								writeDataType(program, instance.envelope, writeIndex);
 					if (!answerType)
 						throw new CaptureSubmissionRejectedError(
 							"The answer type could not be verified. Reopen the form.",
