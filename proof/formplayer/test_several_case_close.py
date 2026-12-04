@@ -609,12 +609,11 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
     """An endpoint query requests the selected IDs and keeps their related case data."""
     from dataclasses import replace
 
-    from corehq.apps.app_manager.models import CaseSearch, CaseSearchProperty
-
     from proof.hq import operations
     from proof.matrix import ops
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
+    from proof.matrix.bases.search import field, save_search
     from proof.observe.casedata import document_case_database
     from proof.webapps.hq import authored_project
 
@@ -634,9 +633,8 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
 
     with authored_project(document, "A", configure=configure) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
-        search = CaseSearch(properties=[CaseSearchProperty(name="name", label={"en": "Name"})],
-                            auto_launch=True, inline_search=True)
-        ops.set_json(author, project.app_id, "/modules/0/search_config", search.to_json())
+        save_search(author, project.app_id, 0, fields=[field("name", "Name")],
+                    auto_launch=True, inline_search=True)
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/auto_select", False)
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/max_select_value", 2)
         _pages.save_form_attributes(author, project.app_id, 0, 0, [("session_endpoint_id", "inline_batch")],
@@ -648,9 +646,9 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
             xf = f"{{{etree.QName(model).namespace}}}"
             ns = f"{{{etree.QName(data).namespace}}}"
             etree.SubElement(data, f"{ns}fixture_members")
-            etree.SubElement(model, f"{xf}instance", id="results:inline", src="jr://instance/results:inline")
+            etree.SubElement(model, f"{xf}instance", id="results:inline", src="jr://instance/remote/results:inline")
             etree.SubElement(model, f"{xf}bind", nodeset="/data/fixture_members",
-                             calculate="join(' ', instance('results:inline')/casedb/case/@case_id)",
+                             calculate="join(' ', instance('results:inline')/results/case/@case_id)",
                              type="xsd:string")
 
         ops.set_form_source(author, project.app_id, 0, 0, read_results, what="read the inline query in the form")
