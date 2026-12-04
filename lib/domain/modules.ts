@@ -5394,6 +5394,14 @@ export function moduleFormsReadSearch(
 	return effectiveCaseSearchConfig(module)?.formsReadSearch === true;
 }
 
+/** An Advanced form selects from the device even with the saved inline flag.
+ * A Basic entry can still use that menu as an inline Search source. */
+export function moduleOwnFormsReadSearch(
+	module: Pick<Module, "caseListConfig" | "caseSearchConfig" | "heldKind">,
+): boolean {
+	return module.heldKind !== "advanced" && moduleFormsReadSearch(module);
+}
+
 /** The module shows its forms in the menu above (`formsInMenuAbove`). */
 export function moduleShowsFormsInMenuAbove(
 	module: Pick<Module, "formsInMenuAbove"> | undefined,

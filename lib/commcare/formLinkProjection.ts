@@ -1008,8 +1008,9 @@ export function entrySessionDatums(
  *    `datums`), after the alignment, as HQ appends them
  *    (`get_new_case_id_datums_meta` runs after `add_parent_datums`).
  *
- * No query datum is written (a menu whose forms read its search is never
- * advanced) and no grouped tile companion (HQ's advanced entry writes none).
+ * The Advanced entry reads casedb, with no query datum or grouped tile
+ * companion. A retained inline setting can still put a case-claim post
+ * after the worker selects a case.
  *
  * A load keeps its list's `detail-confirm` unless a later load is chosen
  * under it and no open action indexes it: HQ reads the last action that
@@ -1216,7 +1217,7 @@ function advancedEntrySessionDatums(
 	}
 	const newCases = ctx.newCaseDatums(formUuid);
 	const created = newCaseFunctionDatums(newCases);
-	return withInlineSearchQueries(doc, ctx, [...aligned, ...created]);
+	return [...aligned, ...created];
 }
 
 /** Check the actual frame after root alignment and creation/query insertion.
