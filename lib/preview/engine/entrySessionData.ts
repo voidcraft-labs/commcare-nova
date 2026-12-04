@@ -467,6 +467,8 @@ export interface CaseListStepSession {
 	/** `session/data/<id>` → value for the datums supplied before the list:
 	 * what the list's filter, its Search screen and the search request read. */
 	readonly data: Readonly<Record<string, string>>;
+	/** The entry's completed several-case choices, keyed by their datum. */
+	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 	/** The case chosen in each menu before the list, by that menu's module:
 	 * what a browse list's filter reads its chosen case by
 	 * (`TermBindings.chosenCaseIds`). */
@@ -514,6 +516,7 @@ export function caseListStepSession(
 	);
 	const data: Record<string, string> = Object.create(null);
 	const chosenCaseIds: Record<string, string> = {};
+	const selectedCases: Record<string, readonly string[]> = {};
 	const chosenCases = (module: Uuid): readonly PreviewCaseChoice[] =>
 		previewMenuCaseContext(menuSource, module, args.menuSelections).selectedCase
 			?.cases ?? [];
@@ -529,7 +532,16 @@ export function caseListStepSession(
 				ref.kind === "selected-case",
 		);
 		if (selection.length > 0) {
-			if (!row.scalar) continue;
+			if (!row.scalar) {
+				for (const ref of selection) {
+					const cases = chosenCases(ref.module);
+					if (cases.length > 0) {
+						selectedCases[datum.id] = cases.map(({ caseId }) => caseId);
+						break;
+					}
+				}
+				continue;
+			}
 			for (const ref of selection) {
 				const chosen = chosenCases(ref.module)[0];
 				if (chosen === undefined) continue;
@@ -554,7 +566,11 @@ export function caseListStepSession(
 							{ session: args.session, data, casedb },
 						);
 	}
-	return { data, chosenCaseIds };
+	return {
+		data,
+		chosenCaseIds,
+		...(Object.keys(selectedCases).length > 0 && { selectedCases }),
+	};
 }
 
 /**

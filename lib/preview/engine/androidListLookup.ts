@@ -4,6 +4,7 @@ import {
 	type CaseRowWithCalculated,
 } from "@/lib/case-store/store";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
+import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import { sharedFormSyntax } from "@/lib/commcare/reader/syntaxRead";
 import {
 	deviceLookupArgumentRows,
@@ -150,6 +151,7 @@ export async function androidListLookupExtraValues(args: {
 	readonly moduleUuid: Uuid;
 	readonly session: PreviewSearchSessionValues;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 	readonly caseDatabase: CaseDatabaseSnapshot | null;
 	readonly searchResults?: SearchResultsSnapshot;
 	readonly searchResultsInstance?: string;
@@ -168,6 +170,7 @@ export async function androidListLookupExtraValues(args: {
 		),
 		"suite",
 		args.lookupData?.naming,
+		caseListStepDatumId(args.doc, args.moduleUuid),
 	);
 	const rows = new Map(physical.map((row) => [row.key, row]));
 	rows.delete(lookupEvaluateExtrasControl.key);
@@ -178,7 +181,9 @@ export async function androidListLookupExtraValues(args: {
 	const instances = secondaryXPathInstances({
 		session: args.session,
 		sessionData: args.sessionData,
+		selectedCases: args.selectedCases,
 		caseDatabase: args.caseDatabase,
+		caseTypes: args.doc.caseTypes ?? undefined,
 		organization: args.doc,
 		searchResults: args.searchResults,
 		searchResultsInstance: args.searchResultsInstance,
@@ -230,6 +235,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly session: PreviewSearchSessionValues;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 	readonly timeZone?: string;
 }): CaseRowWithCalculated[] {
 	// The result row supplies the relative context. A remote Search result
@@ -237,6 +243,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 	const instances = secondaryXPathInstances({
 		session: args.session,
 		sessionData: args.sessionData,
+		selectedCases: args.selectedCases,
 		caseDatabase: args.caseDatabase,
 		caseTypes: args.doc.caseTypes ?? undefined,
 		organization: args.doc,
@@ -277,6 +284,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 		),
 		"suite",
 		args.lookupData?.naming,
+		caseListStepDatumId(args.doc, args.moduleUuid),
 	);
 	const source = serializeWire(expression, {
 		target: "suite",

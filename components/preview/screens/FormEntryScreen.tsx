@@ -594,6 +594,7 @@ function ConfiguredFormEntry({
 							form: screen.formUuid,
 						},
 						sessionData: projection.sessionData,
+						selectedCases: projection.selectedCases,
 						onChoose: (row, automatic) => {
 							void choose(row, automatic);
 						},

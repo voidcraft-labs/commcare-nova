@@ -4157,101 +4157,171 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		});
 	}
 
-	it("recovers the saved list-first Search setting from an unchanged HQ app", async () => {
-		const doc = clinic({});
-		doc.appSettings.runsOnlyOn = "android";
-		const menu = doc.modules[doc.moduleOrder[0]];
-		menu.caseSearchConfig = { workflow: "listFirst" };
-		if (!menu.caseListConfig) throw new Error("Patients has a case list.");
-		menu.caseListConfig.searchInputs = [
-			simpleSearchInputDef(
-				testUuid("patient-search"),
-				"case_name",
-				"Patient name",
-				"text",
-				"case_name",
-			),
-		];
-		const appId = await broughtIn(doc);
-		const native = emission(
-			produce(doc, (draft) => {
-				draft.modules[menu.uuid].caseSearchConfig = {
-					workflow: "listFirst",
-					inactiveFormsReadSearch: true,
-				};
-			}),
-			2,
-		);
-		const source = normalizeHqAppSource(retainedBodyJson(native.source));
-		if ("malformed" in source) throw new Error(source.malformed);
-		await h
-			.db()
-			.updateTable("app_deployment_baselines")
-			.set({
-				source_gzip: gzipSync(source.text),
-				source_bytes: source.bytes,
-				source_digest: source.digest,
-			})
-			.where(
-				"deployment_id",
-				"in",
-				h
-					.db()
-					.selectFrom("app_deployments")
-					.select("id")
-					.where("app_id", "=", appId),
-			)
-			.execute();
-		const before = await headDocOf(appId);
-		expect(before.modules[before.moduleOrder[0]].caseSearchConfig).toEqual({
-			workflow: "listFirst",
-		});
-		const syncIsOff = [
-			...CONFIRM_ALL,
-			{ kind: "form-entry-sync-off", subject: "form-entry-sync-off" },
-		] as const;
-		const publish = (accepts: boolean) =>
-			publishOver(
-				appId,
-				native.source,
-				accepts,
-				native.source,
+	it.each([
+		{ name: "list first with a prompt", prompt: true, autoLaunch: false },
+		{ name: "no Search rows", prompt: false, autoLaunch: false },
+		{
+			name: "no Search rows with automatic start saved",
+			prompt: false,
+			autoLaunch: true,
+		},
+	])(
+		"recovers the saved Search setting from an unchanged HQ app ($name)",
+		async ({ prompt, autoLaunch }) => {
+			const doc = clinic({});
+			doc.appSettings.runsOnlyOn = "android";
+			const menu = doc.modules[doc.moduleOrder[0]];
+			if (prompt) menu.caseSearchConfig = { workflow: "listFirst" };
+			if (!menu.caseListConfig) throw new Error("Patients has a case list.");
+			menu.caseListConfig.searchInputs = prompt
+				? [
+						simpleSearchInputDef(
+							testUuid("patient-search"),
+							"case_name",
+							"Patient name",
+							"text",
+							"case_name",
+						),
+					]
+				: [];
+			const appId = await broughtIn(doc);
+			const native = emission(
+				produce(doc, (draft) => {
+					const edited = draft.modules[menu.uuid];
+					if (prompt) {
+						edited.caseSearchConfig = {
+							workflow: "listFirst",
+							inactiveFormsReadSearch: true,
+						};
+					} else {
+						edited.heldInactiveSearchInline = {
+							opensSearchFirst: autoLaunch,
+							showsDefaultResults: true,
+						};
+					}
+				}),
 				2,
-				[],
-				undefined,
-				scope(appId),
-				undefined,
-				syncIsOff,
-				{ caseSearchReady: true },
 			);
-		const blocked = await publish(false);
-		expect(blocked.outcome.refusal?.remoteChanges?.[0]).toMatchObject({
-			kind: "app",
-			canBringIn: true,
-			parts: expect.arrayContaining([
-				expect.stringContaining("forms that use Search results"),
-			]),
-		});
-		expect(blocked.imported).toEqual([]);
+			const source = normalizeHqAppSource(retainedBodyJson(native.source));
+			if ("malformed" in source) throw new Error(source.malformed);
+			await h
+				.db()
+				.updateTable("app_deployment_baselines")
+				.set({
+					source_gzip: gzipSync(source.text),
+					source_bytes: source.bytes,
+					source_digest: source.digest,
+				})
+				.where(
+					"deployment_id",
+					"in",
+					h
+						.db()
+						.selectFrom("app_deployments")
+						.select("id")
+						.where("app_id", "=", appId),
+				)
+				.execute();
+			const before = await headDocOf(appId);
+			expect(before.modules[before.moduleOrder[0]].caseSearchConfig).toEqual(
+				prompt ? { workflow: "listFirst" } : undefined,
+			);
+			expect(
+				before.modules[before.moduleOrder[0]].heldInactiveSearchInline,
+			).toBeUndefined();
+			const syncIsOff = [
+				...CONFIRM_ALL,
+				{ kind: "form-entry-sync-off", subject: "form-entry-sync-off" },
+			] as const;
+			const publish = (accepts: boolean) =>
+				publishOver(
+					appId,
+					native.source,
+					accepts,
+					native.source,
+					2,
+					[],
+					undefined,
+					scope(appId),
+					undefined,
+					syncIsOff,
+					{ caseSearchReady: true },
+				);
+			const blocked = await publish(false);
+			expect(blocked.outcome.refusal?.remoteChanges?.[0]).toMatchObject({
+				kind: "app",
+				canBringIn: true,
+				parts: expect.arrayContaining([
+					expect.stringContaining("forms that use Search results"),
+				]),
+			});
+			expect(blocked.imported).toEqual([]);
 
-		const { outcome } = await reviewAndBringIn(appId, doc, native);
-		expect(outcome.kind).toBe("brought-in");
-		const head = await headDocOf(appId);
-		expect(head.moduleOrder).toEqual(before.moduleOrder);
-		expect(head.formOrder).toEqual(before.formOrder);
-		expect(head.modules[head.moduleOrder[0]].caseSearchConfig).toEqual({
-			workflow: "listFirst",
-			inactiveFormsReadSearch: true,
-		});
-		const published = await publish(true);
-		expect(published.outcome.landed).toBe(true);
-		const [sent] = published.imported;
-		const [publishedMenu] = sent.modules as { search_config: unknown }[];
-		expect(publishedMenu.search_config).toMatchObject({
-			auto_launch: false,
-			inline_search: true,
-		});
-	}, 30_000);
+			const { listed, outcome } = await reviewAndBringIn(appId, doc, native);
+			expect(listed.hqChanges).toContainEqual(
+				expect.stringContaining("forms that use Search results"),
+			);
+			expect(outcome.kind).toBe("brought-in");
+			const head = await headDocOf(appId);
+			expect(head.moduleOrder).toEqual(before.moduleOrder);
+			expect(head.formOrder).toEqual(before.formOrder);
+			const kept = head.modules[head.moduleOrder[0]];
+			expect(kept.caseSearchConfig).toEqual(
+				prompt
+					? { workflow: "listFirst", inactiveFormsReadSearch: true }
+					: undefined,
+			);
+			expect(kept.heldInactiveSearchInline).toEqual(
+				prompt
+					? undefined
+					: { opensSearchFirst: autoLaunch, showsDefaultResults: true },
+			);
+			const published = await publish(true);
+			expect(published.outcome.landed).toBe(true);
+			const [sent] = published.imported;
+			const [publishedMenu] = sent.modules as { search_config: unknown }[];
+			expect(publishedMenu.search_config).toMatchObject({
+				auto_launch: autoLaunch,
+				inline_search: true,
+				...(!prompt && {
+					properties: [],
+					default_properties: [],
+					default_search: true,
+				}),
+			});
+			if (prompt) {
+				await applyBlueprintChangeProposal({
+					appId,
+					userId: MEMBER,
+					expectedProjectId: E2E_PROJECT,
+					batchId: crypto.randomUUID(),
+					kind: "autosave",
+					guard: {
+						mutations: [
+							{
+								kind: "updateModule",
+								uuid: kept.uuid,
+								patch: { caseSearchConfig: { workflow: "listFirst" } },
+							},
+						],
+					},
+				});
+				const edited = await headDocOf(appId);
+				expect(edited.modules[kept.uuid].caseSearchConfig).toEqual({
+					workflow: "listFirst",
+				});
+				const intentional = await publish(true);
+				expect(intentional.outcome.landed).toBe(true);
+				const [sent] = intentional.imported;
+				const [menu] = sent.modules as { search_config: unknown }[];
+				expect(menu.search_config).toMatchObject({
+					auto_launch: false,
+					inline_search: false,
+				});
+			}
+		},
+		30_000,
+	);
 
 	it("recovers an older deployment's starting-value order before publishing to the same HQ app", async () => {
 		const doc = buildDoc({
