@@ -1998,6 +1998,10 @@ async function checkWith(
 		}),
 	);
 	if (!accepted.ok) {
+		console.error("ADVANCED_WORKER_DIAGNOSIS", JSON.stringify({
+			check: accepted.check, differences: accepted.differences,
+			findings: accepted.findings, defects: outcome.defects,
+		}));
 		logAcceptanceFailure(scope, accepted, outcome.defects);
 		logUnrecognized(scope, accepted.findings, outcome.defects);
 		return none(
