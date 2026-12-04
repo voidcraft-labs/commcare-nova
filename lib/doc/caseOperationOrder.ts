@@ -1350,18 +1350,22 @@ export function analyzeCaseOperationTargetOrder(
 		if (field?.kind === "case_change")
 			positionedChanges.add(field.operationUuid);
 	}
-	const repeatingChanges = operations.some(
-		(operation) =>
-			operation.forEach &&
+	const repeatOfChange = new Map(
+		operations.flatMap((operation) =>
+			operation.forEach === undefined
+				? []
+				: [[operation.uuid, operation.forEach.repeat] as const],
+		),
+	);
+	const repeatedRetypes = new Set(
+		operations.flatMap((operation) =>
+			operation.forEach !== undefined &&
 			(operation.retype !== undefined ||
-				operation.retypeExpression !== undefined),
-	)
-		? new Set(
-				operations.flatMap((operation) =>
-					operation.forEach ? [operation.uuid] : [],
-				),
-			)
-		: undefined;
+				operation.retypeExpression !== undefined)
+				? [operation.uuid]
+				: [],
+		),
+	);
 	const state: TargetTypeState[] = [];
 	const typeChangingTargets: TypeChangingTargetState[] = [];
 	const conditions = new Map(
@@ -1463,10 +1467,17 @@ export function analyzeCaseOperationTargetOrder(
 				target.kind === "op"
 					? (allocationGuards.get(target.opUuid) ?? known.guardUuids)
 					: directAlternatives !== undefined &&
-							(positionedChanges.has(operationUuid) ||
-								repeatingChanges?.has(operationUuid))
+							positionedChanges.has(operationUuid)
 						? []
-						: known.guardUuids;
+						: [...known.guardUuids].filter(
+								(uuid) =>
+									!(
+										directAlternatives !== undefined &&
+										repeatedRetypes.has(uuid) &&
+										repeatOfChange.get(uuid) ===
+											repeatOfChange.get(operationUuid)
+									),
+							);
 			for (const guardUuid of needed) requiredGuards.add(guardUuid);
 		}
 
@@ -1566,7 +1577,7 @@ export function analyzeCaseOperationTargetOrder(
 			if (
 				link.target === null ||
 				link.target.kind === "new" ||
-				linksCaseIdWithoutTypeAssertion(operation, link)
+				linksCaseIdWithoutTypeAssertion(link)
 			)
 				continue;
 			const known = assertType(

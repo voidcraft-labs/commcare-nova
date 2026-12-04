@@ -3422,7 +3422,14 @@ async function resolveOperationProgram(
 						slot,
 						reason: "case-link-target-is-self",
 					});
-				const restored = knownRows.get(receivedId);
+				// An unsynced case can still be held under its signed device ID
+				// after it no longer appears in the current restore.
+				const openedAlias = knownRows.get(directId);
+				const restored =
+					knownRows.get(receivedId) ??
+					(openedAlias?.receivedCaseId === receivedId
+						? openedAlias
+						: undefined);
 				if (
 					restored === undefined &&
 					!entryNamedByCaseId.has(directId) &&
@@ -3540,7 +3547,7 @@ async function resolveOperationProgram(
 				relationship,
 				targetType: link.targetType,
 				targetCaseId: resolvedLink.caseId,
-				...(linksCaseIdWithoutTypeAssertion(operation, link) && {
+				...(linksCaseIdWithoutTypeAssertion(link) && {
 					keepTargetId: true,
 				}),
 				...(resolvedLink.snapshotCaseType === undefined

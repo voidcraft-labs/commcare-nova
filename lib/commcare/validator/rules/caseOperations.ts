@@ -1334,14 +1334,16 @@ function validateLinks(
 		if (
 			link.keepTargetId &&
 			(operation.placement?.kind !== "save-to-case" ||
-				(link.target?.kind !== "expression" && link.target?.kind !== "op"))
+				(link.target?.kind !== "expression" &&
+					link.target?.kind !== "op" &&
+					link.target?.kind !== "session"))
 		)
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_LINK_INVALID",
-					"A directly saved case ID needs a Save to Case expression or an earlier create.",
+					"A directly saved case ID needs a Save to Case expression, the selected case, or an earlier create.",
 					{ reason: "target-kind" satisfies LinkInvalidReason },
 				),
 			);

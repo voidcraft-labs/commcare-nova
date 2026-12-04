@@ -4282,6 +4282,8 @@ describe("engine → builder → executor acceptance", () => {
 			const visitId = "visit-with-datetime-index";
 			const laterVisitId = "visit-with-restored-datetime-index";
 			const laterVisit = testUuid(laterVisitId);
+			const heldLinkId = "visit-with-unsynced-datetime-index";
+			const heldLink = testUuid(heldLinkId);
 			const enteredId = "2013-03-08T22:30:09.007-05:00";
 			const visit = testUuid("visit-with-datetime-index");
 			const mark = testUuid("update-local-datetime-id");
@@ -4289,6 +4291,37 @@ describe("engine → builder → executor acceptance", () => {
 			const createReceived = testUuid("create-local-normalized-datetime-id");
 			const { doc, formUuid } = acceptanceDoc(({ note }) => {
 				const register = eq(formField(note), literal("register"));
+				const visitFor = (
+					uuid: Uuid,
+					id: string,
+					caseId: string,
+					answer: string,
+				): CaseOperation => ({
+					uuid,
+					id,
+					action: "create",
+					caseType: "patient",
+					placement: { kind: "save-to-case", path: ["nova_operations", id] },
+					condition: eq(formField(note), literal(answer)),
+					target: { kind: "new", expr: term(literal(caseId)) },
+					name: term(literal("Another visit")),
+					links: [
+						{
+							identifier: "parent",
+							relationship: "child",
+							targetType: utcType,
+							target: { kind: "expression", expr: term(formField(note)) },
+							keepTargetId: true,
+						},
+						{
+							identifier: "origin",
+							relationship: "child",
+							targetType: utcType,
+							target: { kind: "session" },
+							keepTargetId: true,
+						},
+					],
+				});
 				return [
 					{
 						uuid: OP_ROOT,
@@ -4327,34 +4360,13 @@ describe("engine → builder → executor acceptance", () => {
 							},
 						],
 					},
-					{
-						uuid: laterVisit,
-						id: "link_to_restored_clock",
-						action: "create",
-						caseType: "patient",
-						placement: {
-							kind: "save-to-case",
-							path: ["nova_operations", "link_to_restored_clock"],
-						},
-						condition: eq(formField(note), literal(enteredId)),
-						target: { kind: "new", expr: term(literal(laterVisitId)) },
-						name: term(literal("Another visit")),
-						links: [
-							{
-								identifier: "parent",
-								relationship: "child",
-								targetType: utcType,
-								target: { kind: "expression", expr: term(formField(note)) },
-								keepTargetId: true,
-							},
-							{
-								identifier: "origin",
-								relationship: "child",
-								targetType: utcType,
-								target: { kind: "session" },
-							},
-						],
-					},
+					visitFor(
+						laterVisit,
+						"link_to_restored_clock",
+						laterVisitId,
+						enteredId,
+					),
+					visitFor(heldLink, "link_to_held_clock", heldLinkId, utcId),
 					{
 						uuid: mark,
 						id: "mark_local",
@@ -4475,6 +4487,7 @@ describe("engine → builder → executor acceptance", () => {
 						[OP_REPEAT]: utcId,
 						[visit]: visitId,
 						[laterVisit]: laterVisitId,
+						[heldLink]: heldLinkId,
 						[createReceived]: receivedId,
 					},
 					datums: {},
@@ -4751,6 +4764,35 @@ describe("engine → builder → executor acceptance", () => {
 					identifier: "parent",
 				}),
 			);
+
+			if (!canonicalFirst && utcType === "recorded") {
+				const db = dbHandle.db as Kysely<Database>;
+				await db
+					.updateTable("cases")
+					.set({ owner_id: "another-worker" })
+					.where("app_id", "=", APP_ID)
+					.where("project_id", "=", PROJECT)
+					.where("case_id", "in", [receivedId, visitId, laterVisitId])
+					.execute();
+
+				const current = await fresh();
+				expect(read(current, receivedId)).toBeUndefined();
+				const workerOpening = overlayCaseDatabasePatch(current, registered);
+				expect(read(workerOpening, utcId)?.deviceReceivedCaseId).toBe(
+					receivedId,
+				);
+				const heldResult = await apply(utcId, workerOpening, submittedIds);
+				expect(read(heldResult, heldLinkId)?.parent_case_id).toBe(utcId);
+				const edges = await db
+					.selectFrom("case_indices")
+					.select(["case_id", "ancestor_id"])
+					.where("case_id", "=", heldLinkId)
+					.where("identifier", "=", "parent")
+					.execute();
+				expect(edges).toEqual([
+					{ case_id: heldLinkId, ancestor_id: receivedId },
+				]);
+			}
 		},
 	);
 
