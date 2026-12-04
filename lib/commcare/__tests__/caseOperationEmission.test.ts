@@ -310,6 +310,14 @@ it.each(operationScenarios)(
 				);
 			}
 			if (scenario === "retype") {
+				expect(at("rename_promoted")).toBe(
+					`${base}/nova_condition_rename_promoted/rename_promoted`,
+				);
+				expect(
+					xpathEvidence(
+						bind(`${base}/nova_condition_rename_promoted`).relevant,
+					),
+				).toEqual(xpathEvidence("/data/enabled = 'yes'"));
 				expect(at("nova_close")).toBe(
 					`${base}/nova_condition_close/nova_close`,
 				);

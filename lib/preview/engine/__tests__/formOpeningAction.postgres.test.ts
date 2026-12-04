@@ -13,6 +13,7 @@ import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { caseListModuleMutations } from "@/lib/doc/scaffolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	effectiveCaseTypes,
@@ -3357,9 +3358,14 @@ it.each(submittedMixedValues)(
 	},
 );
 
-it.each(["no", "yes"] as const)(
-	"keeps later case writes after optional HQ group retype (%s)",
-	async (decision) => {
+it.each([
+	["case", "no"],
+	["case", "yes"],
+	["household", "no"],
+	["household", "yes"],
+] as const)(
+	"keeps later case writes after optional HQ group retype of %s (%s)",
+	async (selectedType, decision) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic scoped case changes");
 		const fixture = JSON.parse(
 			readFileSync(
@@ -3370,9 +3376,28 @@ it.each(["no", "yes"] as const)(
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = "signed-scoped-case-changes";
-		const source = { ...imported.doc, appId: app };
-		const [module] = source.moduleOrder;
-		const [, form] = source.formOrder[module];
+		const [module] = imported.doc.moduleOrder;
+		const [, form] = imported.doc.formOrder[module];
+		const selectedModule = imported.doc.modules[module];
+		const caseTypes = imported.doc.caseTypes ?? [];
+		const originalType = caseTypes.find(({ name }) => name === "case");
+		if (!originalType) throw Error("No primary case type was imported.");
+		const source = {
+			...imported.doc,
+			appId: app,
+			caseTypes: [...caseTypes, { ...originalType, name: "household" }],
+			modules: {
+				...imported.doc.modules,
+				[module]: {
+					...selectedModule,
+					caseListConfig: {
+						...(selectedModule.caseListConfig ??
+							caseListConfig([{ field: "case_name", header: "Name" }])),
+						additionalCaseTypes: ["household"],
+					},
+				},
+			},
+		};
 		const group = source.fieldOrder[form].find(
 			(uuid) => source.fields[uuid]?.id === "departure",
 		);
@@ -3384,6 +3409,11 @@ it.each(["no", "yes"] as const)(
 		const edited = mutationCommitVerdict(
 			source,
 			[
+				...caseListModuleMutations(source, {
+					caseType: "household",
+					name: "Households",
+					after: source.moduleOrder.at(-1) ?? null,
+				}).mutations,
 				{
 					kind: "updateField",
 					uuid: group,
@@ -3410,8 +3440,8 @@ it.each(["no", "yes"] as const)(
 		const caseId = "scoped-notes";
 		await pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES ($1,$2,$3,'case','Earlier name','open',$4,'{"prior_note":"Keep this"}')`,
-			[app, project, caseId, member.id],
+		VALUES ($1,$2,$3,$5,'Earlier name','open',$4,'{"prior_note":"Keep this"}')`,
+			[app, project, caseId, member.id, selectedType],
 		);
 		const device = androidDevice();
 		const context = await resolveAuthorizedPreviewContext({
@@ -3510,7 +3540,7 @@ it.each(["no", "yes"] as const)(
 			expect(rows.filter((caseRow) => caseRow.case_id === caseId)).toEqual([
 				{
 					case_id: caseId,
-					case_type: decision === "yes" ? "visit" : "case",
+					case_type: decision === "yes" ? "visit" : selectedType,
 					case_name: "Earlier name",
 					properties: {
 						prior_note: "Keep this",
