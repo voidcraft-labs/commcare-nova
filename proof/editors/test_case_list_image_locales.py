@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import pytest
 from lxml import etree
 
 from proof.editors import compare, pages
@@ -17,16 +18,18 @@ VIEWS = ("case_short", "case_long", "search_short", "search_long")
 FILES = {view: f"jr://file/commcare/image/{view}-active.png" for view in VIEWS}
 
 
-def _view_image_keys(suite):
+def _view_image_keys(suite, *, description=False):
+    carrier = "alt_text" if description else "template[@form='image']"
     for view in VIEWS:
         [key] = suite.xpath(
-            "./detail[@id=$detail]/field/template[@form='image']//variable[@name='ka']/locale/@id",
+            f"./detail[@id=$detail]/field/{carrier}//variable[@name='ka']/locale/@id",
             detail=f"m0_{view}",
         )
         yield view, key
 
 
-def test_hq_keeps_case_image_overrides_in_each_saved_view(hq, editor_driver):
+@pytest.mark.parametrize("descriptions", [False, True], ids=["image-files", "image-files-and-descriptions"])
+def test_hq_keeps_case_image_overrides_in_each_saved_view(hq, editor_driver, descriptions):
     config = replace(case_lists.BASE.configuration, case_search_enabled=True)
     base = replace(case_lists.BASE, configuration=config)
     with hq_check(config) as (state, record):
@@ -51,11 +54,18 @@ def test_hq_keeps_case_image_overrides_in_each_saved_view(hq, editor_driver):
             target_menu, target_form = [(0, 0), (0, 1), (1, 0), (2, 0)][form]
             _pages.save_form_media(author, app_id, target_menu, target_form, image=path)
         app = operations.held_app(state, app_id)
-        keys = dict(_view_image_keys(etree.fromstring(app.create_suite())))
-        _pages.save_ui_translations(
-            author, app_id,
-            {"en": {**app.translations.get("en", {}), **{keys[view]: path for view, path in FILES.items()}}},
-        )
+        suite = etree.fromstring(app.create_suite())
+        translations = {
+            **app.translations.get("en", {}),
+            **{key: FILES[view] for view, key in _view_image_keys(suite)},
+        }
+        descriptions_by_view = {view: f"Image description for {view}" for view in VIEWS}
+        if descriptions:
+            translations.update({
+                key: descriptions_by_view[view]
+                for view, key in _view_image_keys(suite, description=True)
+            })
+        _pages.save_ui_translations(author, app_id, {"en": translations})
         menu_id = app.modules[0].unique_id
 
         def observe(stage):
@@ -68,6 +78,13 @@ def test_hq_keeps_case_image_overrides_in_each_saved_view(hq, editor_driver):
             strings = compare._parsed("en/app_strings.txt", built.files["en/app_strings.txt"])
             found = {view: strings[key] for view, key in _view_image_keys(suite)}
             assert found == FILES
+            if descriptions:
+                found_descriptions = {
+                    view: strings[key] for view, key in _view_image_keys(suite, description=True)
+                }
+                assert found_descriptions == descriptions_by_view
+                write_evidence(f"case-image-descriptions-{stage}", found_descriptions)
+
             kept = operations.held_app(state, app_id).modules[0].case_details
             for detail in (kept.short, kept.long):
                 [column] = [item for item in detail.columns if item.format == "enum-image"]
