@@ -49828,18 +49828,34 @@
 	{
 		"id": "hq-search/search-date-wrapped-in-the-results-list",
 		"base": "hq-search",
-		"entry": "expressions-and-data/search-input-results-read-in-the-search-results-detail",
+		"entry": "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/columns/1/field",
 			"value": "string(instance('search-input:results')/input/field[@name = 'dob'])"
 		},
-		"standing": "not-yet",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "case-list",
 			"menu": 0,
 			"name": "Clients"
 		}
+	},
+	{
+		"id": "hq-search/search-date-wrapped-in-the-web-apps-results-list",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/standalone-search-result-list-text",
+		"change": {
+			"op": "named",
+			"name": "search_wrapped_date_prompt_in_web_apps_results_list"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/searchResultDetail/onList",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-search/search-input-in-the-web-apps-results-list",

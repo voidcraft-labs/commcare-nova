@@ -887,6 +887,10 @@ interface ProposedLink {
 	readonly targetType: string;
 	readonly relationship: "child" | "extension";
 	readonly keepTargetId?: true;
+	readonly selected?: {
+		readonly caseType: string;
+		readonly row: string | undefined;
+	};
 	readonly target:
 		| null
 		| { readonly kind: "op"; readonly path: string }
@@ -2131,7 +2135,11 @@ function readBlock(
 		);
 		if (target.kind === "session") {
 			const selection = selectionForId(idText);
-			if (selection)
+			if (
+				selection !== undefined &&
+				(selection !== advanced?.ownSelection ||
+					selection.caseType !== caseType)
+			)
 				target = {
 					kind: "expression",
 					text: idText,
@@ -2630,6 +2638,7 @@ function readBlock(
 			const text = calc(key);
 			let linkTarget: ProposedLink["target"] = null;
 			let keepTargetId: true | undefined;
+			let selected: ProposedLink["selected"];
 			// A link whose value is the block's own case id links the case to itself,
 			// which Core refuses on every submission (`CaseXmlParser.indexCase`, "cannot
 			// index itself"), a create's as an update's.
@@ -2659,19 +2668,20 @@ function readBlock(
 					return { ok: false };
 				const selection =
 					read.kind === "session" ? selectionForId(text) : undefined;
-				// The final Advanced load gives the ordinary form selection,
-				// even when HQ aligns its datum to the parent menu's entry.
+				// HQ uses the form's own Advanced load, even when it aligns
+				// the datum to its parent menu or asks for more selections later.
 				// Inside a selected-case row, session targets use that row instead.
+				const rowSelection = isSelectedCaseRowId(xform, block, linkValuePath);
 				const refersToDifferentSelection =
 					selection !== undefined &&
-					(selection !== advanced?.chosen.at(-1) ||
+					(selection !== advanced?.ownSelection ||
 						block.wrappers.some((wrapper) =>
 							isSelectedCaseWrapper(xform, wrapper),
 						));
 				if (
 					read.kind === "session" &&
 					(!isSessionDatumPath(linkNode) || refersToDifferentSelection) &&
-					!isSelectedCaseRowId(xform, block, linkValuePath)
+					!rowSelection
 				) {
 					linkTarget = {
 						kind: "expression",
@@ -2679,7 +2689,25 @@ function readBlock(
 						site: site(key, "calculate"),
 					};
 					keepTargetId = true;
-				} else linkTarget = read;
+				} else {
+					linkTarget = read;
+					const selectedType =
+						selection?.caseType ??
+						ctx.draft.modules[form.menu]?.module.caseType;
+					if (
+						read.kind === "session" &&
+						selectedType !== undefined &&
+						(selection !== undefined ||
+							rowSelection ||
+							(advanced === undefined &&
+								(form.form.type === "followup" || form.form.type === "close") &&
+								targetsSelectedCase(read)))
+					)
+						selected = {
+							caseType: selectedType,
+							row: rowSelection ? linkValuePath?.join("/") : undefined,
+						};
+				}
 			}
 			links.push({
 				identifier,
@@ -2687,6 +2715,7 @@ function readBlock(
 				relationship,
 				target: linkTarget,
 				...(keepTargetId && { keepTargetId }),
+				...(selected !== undefined && { selected }),
 			});
 		}
 
@@ -3584,6 +3613,61 @@ function caseTypesAfterChanges(
 	return actual;
 }
 
+function selectedRowTarget(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	target: ProposedTarget,
+): string | undefined {
+	if (target.kind !== "session") return undefined;
+	const node = parse(target.text);
+	if (node === undefined) return undefined;
+	const path = resolveContextPath(
+		node,
+		[...block.path, "case", "@case_id"],
+		xform.parsed.dataRoot.name,
+		{ leadingParentsOnly: true, allowRelative: true },
+	);
+	return isSelectedCaseRowId(xform, block, path) ? path?.join("/") : undefined;
+}
+
+function retainUntypedSelectedLinks(
+	xform: ReadXForm,
+	proposal: NonNullable<BlockRead["proposal"]>,
+	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
+): NonNullable<BlockRead["proposal"]> {
+	let changed = false;
+	const links = proposal.links.map((link): ProposedLink => {
+		if (link.target?.kind !== "session" || link.selected === undefined)
+			return link;
+		const { row, caseType } = link.selected;
+		const text = link.target.text;
+		const types = caseTypesAfterChanges(
+			xform,
+			[caseType],
+			proposal.block,
+			earlier.flatMap(({ read }) => {
+				const target = read.target;
+				if (read.retype === undefined && read.retypeExpression === undefined)
+					return [];
+				const same =
+					row !== undefined
+						? selectedRowTarget(xform, read.block, target) === row
+						: (target.kind === "session" ||
+								(target.kind === "expression" &&
+									target.selectionCaseType !== undefined)) &&
+							sameXPathText(target.text, text, { ruleSet: "form" });
+				return same ? [read] : [];
+			}),
+		);
+		// The selected ID and the saved index type are independent when the
+		// index names a different type or an earlier transaction retypes it.
+		if (types.length === 1 && types[0] === link.targetType) return link;
+		changed = true;
+		return { ...link, keepTargetId: true };
+	});
+	return changed ? { ...proposal, links } : proposal;
+}
+
 function targetsSelectedCase(target: ProposedTarget): boolean {
 	return (
 		target.kind === "session" &&
@@ -3779,17 +3863,20 @@ export function readSaveToCaseBlocks(
 		// Vellum's type label remains in the editor. The operation uses the
 		// type of the case chosen by the basic entry.
 		const selectedType = module.module.caseType;
+		const selectedRow = selectedRowTarget(xform, block, proposal.target);
+		const multiple = isMultiSelectMenu({
+			case_details: module.json.peek("case_details"),
+			search_config: module.json.peek("search_config"),
+		});
 		const addressesSelectedCase =
 			selectedType !== undefined &&
 			!RESERVED_CASE_OPERATION_TYPES.has(selectedType) &&
 			module.json.peek("doc_type") === "Module" &&
 			(form.form.type === "followup" || form.form.type === "close") &&
-			!isMultiSelectMenu({
-				case_details: module.json.peek("case_details"),
-				search_config: module.json.peek("search_config"),
-			}) &&
 			proposal.kind !== "create" &&
-			targetsSelectedCase(proposal.target);
+			(multiple
+				? selectedRow !== undefined
+				: targetsSelectedCase(proposal.target));
 		const search = module.json.peek("search_config");
 		const otherTypes = isJsonObject(search)
 			? search.additional_case_types
@@ -3812,7 +3899,12 @@ export function readSaveToCaseBlocks(
 						proposal.block,
 						proposed
 							.map(({ read }) => read)
-							.filter((earlier) => targetsSelectedCase(earlier.target)),
+							.filter((earlier) =>
+								selectedRow === undefined
+									? targetsSelectedCase(earlier.target)
+									: selectedRowTarget(xform, earlier.block, earlier.target) ===
+										selectedRow,
+							),
 					)
 				: [];
 		const advancedTarget =
@@ -3849,7 +3941,10 @@ export function readSaveToCaseBlocks(
 									proposed,
 								)
 							: [];
-		const typed = withTargetTypes(proposal, reachableTypes);
+		const typed = withTargetTypes(
+			retainUntypedSelectedLinks(xform, proposal, proposed),
+			reachableTypes,
+		);
 		proposed.push({
 			read:
 				reachableTypes.length === 1 && advancedTarget === undefined

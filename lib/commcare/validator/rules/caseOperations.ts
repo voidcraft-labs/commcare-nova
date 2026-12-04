@@ -744,11 +744,12 @@ function validateOperation(
 			? operation.placement.editorCaseType
 			: undefined;
 	const directlySelected =
-		(operation.action === "update" || operation.action === "close") &&
 		(ctx.form.type === "followup" || ctx.form.type === "close") &&
-		caseSelectionCardinality(ctx.module) === "single" &&
 		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
-		operation.target.kind === "session";
+		((operation.action === "own" &&
+			caseSelectionCardinality(ctx.module) === "multiple") ||
+			((operation.action === "update" || operation.action === "close") &&
+				operation.target.kind === "session"));
 	const directSelectionId =
 		operation.placement?.kind === "save-to-case" &&
 		operation.placement.directSelectionId === true;
@@ -796,7 +797,8 @@ function validateOperation(
 					!operation.closeAfter &&
 					!operation.links?.length
 				)) ||
-			(RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
+			(operation.caseType !== undefined &&
+				RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
 				!(workerRecord && (directOpeningChoice || directWorker))))
 	)
 		errors.push(
@@ -1346,14 +1348,16 @@ function validateLinks(
 		if (
 			link.keepTargetId &&
 			(operation.placement?.kind !== "save-to-case" ||
-				(link.target?.kind !== "expression" && link.target?.kind !== "op"))
+				(link.target?.kind !== "expression" &&
+					link.target?.kind !== "op" &&
+					link.target?.kind !== "session"))
 		)
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_LINK_INVALID",
-					"A directly saved case ID needs a Save to Case expression or an earlier create.",
+					"A directly saved case ID in Save to Case needs a selected case, an earlier create, or an expression.",
 					{ reason: "target-kind" satisfies LinkInvalidReason },
 				),
 			);

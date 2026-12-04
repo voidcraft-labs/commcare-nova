@@ -1109,8 +1109,9 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
             assert query["typed"]["RemoteQuerySessionManager.getRawQueryParams"]["district"] == [expected]
 
 
+@pytest.mark.parametrize("prompt", ["village", "dob", "district"])
 def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
-    android_documents, hq, android_walk_evidence,
+    android_documents, hq, android_walk_evidence, prompt,
 ):
     from io import BytesIO
     from zipfile import ZipFile
@@ -1118,6 +1119,7 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
     from lxml import etree
 
     from proof.android import observe
+    from proof.hq import operations
     from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
     from proof.observe import casedata, services
@@ -1130,17 +1132,22 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
         row for row in registry.load_variants()
         if row.id == "hq-search/search-input-wrapped-in-the-results-detail"
     )
-    source = variant.change["value"]
+    source = variant.change["value"].replace("@name = 'village'", f"@name = '{prompt}'")
     seed = casedata.document_case_database(document)
     client = next(case for case in seed.cases if case.case_type == "client")
     client = replace(client, name="Wrapped answer witness", properties=(
         ("village", "north"), ("last_visit", "2025-01-01"),
+        ("dob", "2020-01-01"), ("district", "d1"),
     ))
     database = replace(seed, cases=(client,))
     command = "search_command.m0"
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         ops.set_json(author, project.app_id, variant.change["pointer"], source)
+        if prompt == "district":
+            properties = operations.held_app(project.unit, project.app_id).modules[0].search_config.properties
+            position, = [i for i, field in enumerate(properties) if field.name == prompt]
+            ops.set_json(author, project.app_id, f"/modules/0/search_config/properties/{position}/default_value", "'d1'")
         with project.released(services.formplayer(), database=database) as release:
             archive = observe.release_archive(release)
             with ZipFile(BytesIO(archive)) as emitted:
@@ -1149,16 +1156,25 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
             assert source in suite.xpath(
                 ".//field/template/text/xpath/variable[@name='calculated_property']/xpath/@function"
             )
-            submitted = {"client_name": "Wrapped answer witness", "village": "north"}
+            typed = {"client_name": "Wrapped answer witness"}
+            if prompt == "village":
+                typed[prompt] = "north"
             blobs = Blobs()
             record = observe.app(
                 release, blobs, label="wrapped-results-answer", archive=archive,
-                commands=[command], views=True, search_answers={storage: submitted},
+                commands=[command], views=True, search_answers={storage: typed},
             )
             answer = blobs.get_json(record["answer"])
     observation = {"completed": answer.get("completedSearches"), "walk": answer.get("walks", {}).get(command)}
     android_walk_evidence(observation)
     assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+    if prompt in {"dob", "district"}:
+        [search] = [step["query"] for step in answer["walks"][command]["steps"] if "query" in step]
+        if prompt == "dob":
+            assert prompt not in search["prompts"], search
+        else:
+            assert search["prompts"][prompt].endswith("Spinner"), search
+    submitted = {**typed, **({"district": "d1"} if prompt == "district" else {})}
     assert answer["completedSearches"] == [{
         "query": storage,
         "sources": {storage: True, f"search-input:{storage}": False},
