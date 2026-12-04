@@ -16193,6 +16193,33 @@ def _tile_connection_step(identifier):
         return (name, tests)
 
 
+def _tile_missing_attribute(identifier):
+    match = re.search(r"/\s*@\s*([^\s/]+)\s*$", identifier)
+    if match is None:
+        return None
+    name = match.group(1)
+    if name in {"case_type", "relationship"} or not _tile_group_connection_name(name):
+        return None
+    connection = _tile_connection_step(identifier[:match.start()])
+    if not connection or not all(
+        _tile_position(test) or _tile_selector_test(test) for test in connection[1]
+    ):
+        return None
+    return connection[0], name
+
+
+def tile_group_by_missing_connection_attribute(use, manifest):
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    group, _ = tile
+    identifier = group.get("index_identifier")
+    missing = _tile_missing_attribute(identifier) if isinstance(identifier, str) else None
+    return bool(missing and all(name == "*" or _worker_name_acceptance(name) == (True, True) for name in missing))
+
+
 def _tile_filtered_connection(identifier):
     step = _tile_connection_step(identifier)
     return bool(step and step[0] != "*" and step[1] and all(_tile_selector_test(test) for test in step[1]))
@@ -16241,7 +16268,12 @@ def tile_group_web_apps_connection_name(use, manifest):
         return False
     group, _ = tile
     identifier = group.get("index_identifier")
-    step = _tile_connection_step(identifier) if isinstance(identifier, str) else None
+    if not isinstance(identifier, str):
+        return False
+    missing = _tile_missing_attribute(identifier)
+    if missing:
+        return any(name != "*" and _worker_name_acceptance(name) == (True, False) for name in missing)
+    step = _tile_connection_step(identifier)
     return bool(step and step[0] != "*" and _worker_name_acceptance(step[0]) == (True, False)
                 and all(_tile_position(test) or _tile_selector_test(test) for test in step[1]))
 
@@ -16325,6 +16357,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
     return (isinstance(identifier, str) and identifier != ""
             and not _tile_group_connection_name(identifier)
             and not _tile_group_connection_attribute(identifier)
+            and not _tile_missing_attribute(identifier)
             and not _tile_filtered_connection(identifier)
             and not _tile_wildcard_or_position(identifier)
             and not _tile_group_connection_with_interior_space(identifier)
@@ -17296,6 +17329,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": tile_group_index_starts_with_hyphen,
     "menus-and-case-lists/case-tile-group-identifier-with-interior-space": tile_group_index_has_interior_space,
     "menus-and-case-lists/case-tile-group-path-through-a-scalar-index": tile_group_index_traverses_scalar,
+    "menus-and-case-lists/case-tile-group-by-missing-connection-attribute": tile_group_by_missing_connection_attribute,
     "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
         tile_group_identifier_outside_supported_connections
     ),

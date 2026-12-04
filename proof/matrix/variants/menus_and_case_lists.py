@@ -1324,6 +1324,14 @@ def tile_grouped_by_web_apps_connection(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "ʰ/@relationship", with_body=True)
 
 
+def tile_grouped_by_missing_connection_attribute(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "my.parent/@nonexistent", with_body=True)
+
+
+def tile_grouped_by_missing_filtered_attribute(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "*[@relationship = 'child'][2]/@routeLabel", with_body=True)
+
+
 def tile_grouped_by_last_position(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "*[last()]/@relationship", with_body=True)
 

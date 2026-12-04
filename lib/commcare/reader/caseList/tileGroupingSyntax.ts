@@ -103,22 +103,37 @@ function predicate(node: FormSyntax): CaseTileConnectionPredicate | undefined {
 	return connectionTest(node);
 }
 
-/** Parse the connection step stored by HQ's Case List editor. */
-export function parseTileGroupSourceIdentifier(
+type TileGroupSelector = Pick<
+	CaseTileGrouping,
+	"identifier" | "key" | "test" | "predicates"
+>;
+
+/** Read a direct connection selector and the attribute the last step names. */
+function readTileGroupIdentifier(
 	value: unknown,
-):
-	| Pick<CaseTileGrouping, "identifier" | "key" | "test" | "predicates">
-	| undefined {
+): (TileGroupSelector & { missingAttribute?: string }) | undefined {
 	if (typeof value !== "string") return;
 	const read = sharedFormSyntax(value);
 	if (!read.ok || !read.node) return;
 	let selection = read.node;
 	let key: CaseTileGrouping["key"];
+	let missingAttribute: string | undefined;
 	if (selection.kind === "child") {
 		if (!selection.left || selection.descendant) return;
 		const attribute = connectionField(selection.step);
-		if (attribute !== "case-type" && attribute !== "relationship") return;
-		key = attribute;
+		if (attribute === "case-type" || attribute === "relationship")
+			key = attribute;
+		else {
+			const step = selection.step;
+			if (
+				step.kind !== "axis" ||
+				step.axis !== "attribute" ||
+				step.value.kind !== "name" ||
+				!caseTileGroupingIdentifierSchema.safeParse(step.value.name).success
+			)
+				return;
+			missingAttribute = step.value.name;
+		}
 		selection = selection.left;
 	}
 	const predicates: CaseTileConnectionPredicate[] = [];
@@ -143,12 +158,28 @@ export function parseTileGroupSourceIdentifier(
 	return {
 		identifier: selection.name,
 		...(key && { key }),
+		...(missingAttribute && { missingAttribute }),
 		...(tests.length !== predicates.length
 			? { predicates }
 			: tests.length > 0 && {
 					test: tests.length === 1 ? tests[0] : combineTests("all", tests),
 				}),
 	};
+}
+
+/** Parse a connection step the worker can read. */
+export function parseTileGroupSourceIdentifier(
+	value: unknown,
+): TileGroupSelector | undefined {
+	const selection = readTileGroupIdentifier(value);
+	return selection?.missingAttribute === undefined ? selection : undefined;
+}
+
+/** Core's case indexes expose just case_type and relationship. */
+export function tileGroupMissingAttribute(
+	identifier: string,
+): string | undefined {
+	return readTileGroupIdentifier(identifier)?.missingAttribute;
 }
 
 /** Match the native unsupported selector, using the same XPath grammar as

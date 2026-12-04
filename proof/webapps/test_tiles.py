@@ -712,6 +712,67 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         assert [question["label"] for question in reentered["form"]["questions"]] == [f"Grouping target {expected}"]
 
 
+@pytest.mark.parametrize("identifier", [
+    "my.parent/@nonexistent",
+    "*[@relationship = 'child'][2]/@routeLabel",
+], ids=["missing-connection-attribute", "missing-filtered-attribute"])
+def test_unknown_tile_connection_attribute_stops_the_worker_list(
+    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier,
+):
+    from corehq import privileges
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+
+    document = webapps_documents[GROUP_FILTER]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    database = replace(database, cases=tuple(
+        replace(case, indices=(
+            ("parent", "household", "targeted-kijiji-household", "child"),
+            ("my.parent", "household", "targeted-riverside-household", "child"),
+        )) if case.case_type == "visit" else case
+        for case in database.cases
+    ))
+    with webapps_hq.project(document, "maximum") as project:
+        unit, app_id = project.unit, project.app_id
+        _edit_tile_group_identifier(project, editor_driver, identifier)
+        group = operations.held_app(unit, app_id).modules[0].case_details.short.case_tile_group
+        assert (group.index_identifier, group.header_rows) == (identifier, 1)
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+            ])
+        [screen] = run.screens
+        exchanges = [reply.json() for reply in run.answered("navigate_menu")]
+        evidence("tile-missing-attribute-native", {
+            "identifier": identifier, "screen": screen, "native": exchanges, "pageErrors": run.page_errors,
+        })
+        assert not run.page_errors and "list" not in screen and "form" not in screen
+        [refusal] = [reply for reply in exchanges if reply.get("status") == "error"]
+        attribute = identifier.rsplit("/@", 1)[1]
+        assert f"/@{attribute} which is not a valid question or value" in refusal["exception"]
+        assert refusal["exception"] in screen["alerts"]
+
+        authoring = Authoring(unit, {}, "tile-missing-attribute", operation=unit.operation)
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with authoring.step("tile-missing-attribute-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+            responses = retain.app_reads(authoring, app_id, credential)
+            data, media = retain.project_data_reads(authoring, app_id, credential)
+        source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
+        evidence("tile-missing-attribute-source", source)
+        [reading] = retain.run_bundle([{"id": "tile-missing-attribute", "mode": "first-read", "input": source}])
+        assert reading["kind"] == "account", reading
+        [finding] = reading["findings"]
+        assert finding["code"] == "menus-and-case-lists/case-tile-group-by-missing-connection-attribute"
+        assert (finding["standing"], finding["cause"]) == ("fix-in-hq", "breaks-when-run")
+        assert finding["place"]["kind"] == "case-list"
+        assert finding["detail"]["name"] == identifier
+
+
 def test_web_apps_rejects_tile_group_paths_through_a_scalar_index(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence
 ):

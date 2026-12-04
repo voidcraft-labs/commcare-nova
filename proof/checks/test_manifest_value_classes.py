@@ -8725,6 +8725,15 @@ def _held_new():
             accepted("app", tile("café"), "schema:CaseTileGroupConfig.index_identifier",
                      f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
         ),
+        "menus-and-case-lists/case-tile-group-by-missing-connection-attribute": (
+            refused("app", tile("parent/@unsupported"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[@relationship = 'child'][2]/@routeLabel"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("parent/@relationship"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+        ),
         "menus-and-case-lists/case-tile-group-uses-last-position": (
             refused("app", tile("parent[last()]"), "schema:CaseTileGroupConfig.index_identifier",
                     f"{short}/case_tile_group/index_identifier"),
