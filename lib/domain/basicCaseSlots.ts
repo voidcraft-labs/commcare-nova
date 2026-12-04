@@ -821,11 +821,13 @@ export function subcaseReasons(
 		reasons.push({ reason: "keyed-id" });
 	const links = operation.links ?? [];
 	const [link] = links;
+	const independent = f.form.type === "survey" && links.length === 0;
 	if (
-		links.length !== 1 ||
-		link === undefined ||
-		link.relationship !== "child" ||
-		!targetsOwnCase(f, link.target)
+		!independent &&
+		(links.length !== 1 ||
+			link === undefined ||
+			link.relationship !== "child" ||
+			!targetsOwnCase(f, link.target))
 	)
 		reasons.push({ reason: "subcase-link" });
 	if (f.registration && !context.ownBasic)

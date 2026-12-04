@@ -262,51 +262,83 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
                     assert not applied.touched
 
 
-def test_basic_worker_record_update_follows_the_saved_fixed_text_update(hq, core_runner, editor_driver, tmp_path):
-    """The same worker property holds the later Basic answer, including a blank."""
+@pytest.mark.parametrize("authored", ["fixed", "computed", "two-with-conditional"])
+def test_basic_worker_record_updates_follow_form_order(hq, core_runner, editor_driver, tmp_path, authored):
+    """HQ appends its update after authored calculations, whether the final answer is filled or blank."""
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.variants.questions import save_to_case_worker_twice
+
     with hq_check(CASE_MANAGEMENT.configuration) as (state, record):
         authoring = Authoring(state, {}, CASE_MANAGEMENT.id, editor_driver, state.operation)
         app_id = CASE_MANAGEMENT.build(authoring)
         for position in CASE_MANAGEMENT.vellum:
             ops.builder_save(authoring, app_id, *position)
-        registry.named_change("save_to_case_worker_overlapping")(authoring, app_id)
-        form = operations.held_app(state, app_id).get_module(0).get_form(1)
-        built = compare.build(state, app_id, record)
-        assert not built.errors, built.errors
+        if authored == "fixed":
+            registry.named_change("save_to_case_worker_overlapping")(authoring, app_id)
+        elif authored == "computed":
+            registry.named_change("save_to_case_worker_overlapping_computed_text")(authoring, app_id)
+        else:
+            save_to_case_worker_twice(
+                authoring, app_id, "last_visit_note",
+                value="concat('Earlier: ', /data/visit_note)",
+                more=[("conditional_worker", "calculate=\"'Second'\" relevant=\"/data/visit_note != ''\"")],
+            )
+        saved = ops.builder_save(authoring, app_id, 0, 1)
+        assert saved.saved and not saved.form_errors and not saved.page_errors
         blocks = [_initial(), _case("worker-overlap-household", """<create><case_type>household</case_type>
             <case_name>Household</case_name><owner_id>test_uuid</owner_id></create>""")]
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         for block in blocks:
             restore.append(etree.fromstring(block.encode()))
-        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
-            assert admission["admitted"], admission["problems"]
-            for answer in ("the worker’s answer", ""):
-                table = load_answer_table()
-                table["novaKinds"]["worker-overlap-answer"] = [answer]
-                trace = core_runner.session(
-                    admission["app"], restore=etree.tostring(restore), answer_table=table,
-                    question_kinds={"/data/visit_note": "worker-overlap-answer"},
-                )
-                relevant = [run for run in trace["runs"]
-                            if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
-                assert relevant and all(run["end"] == "submitted" for run in relevant), relevant
-                run = relevant[0]
-                submission, _ = unmarked_submission(run)
-                tree = etree.fromstring(submission)
-                values = [
-                    block.findtext(f"{{{CASE}}}update/{{{CASE}}}last_visit_note")
-                    for block in tree.iter(f"{{{CASE}}}case") if block.get("case_id") == WORKER_CASE
-                ]
-                assert values == ["yes", answer]
-                device = etree.fromstring(form_step(run)["caseDb"].encode())
-                assert device.findtext(f"case[@case_id='{WORKER_CASE}']/last_visit_note") == answer
-                initial = operations.process_case_blocks(state, _submission(*blocks))
-                assert initial.refusal is None
-                applied = operations.process_case_blocks(
-                    state, submission, cases=[entry.case for entry in initial.touched.values()],
-                )
-                assert applied.refusal is None
-                assert applied.touched[WORKER_CASE].case.case_json["last_visit_note"] == answer
+        def observe(stage):
+            form = operations.held_app(state, app_id).get_module(0).get_form(1)
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for answer in ("the worker’s answer", ""):
+                    table = load_answer_table()
+                    table["novaKinds"]["worker-overlap-answer"] = [answer]
+                    trace = core_runner.session(
+                        admission["app"], restore=etree.tostring(restore), answer_table=table,
+                        question_kinds={"/data/visit_note": "worker-overlap-answer"},
+                    )
+                    relevant = [run for run in trace["runs"]
+                                if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                    assert relevant and all(run["end"] == "submitted" for run in relevant), relevant
+                    run = relevant[0]
+                    submission, _ = unmarked_submission(run)
+                    tree = etree.fromstring(submission)
+                    values = [
+                        block.findtext(f"{{{CASE}}}update/{{{CASE}}}last_visit_note")
+                        for block in tree.iter(f"{{{CASE}}}case") if block.get("case_id") == WORKER_CASE
+                    ]
+                    expected = ["yes", answer] if authored == "fixed" else [f"Earlier: {answer}", answer]
+                    if authored == "two-with-conditional":
+                        expected.insert(1, "Second" if answer else None)
+                    assert values == expected
+                    write_evidence(f"worker-overlap-{authored}-{stage}-{bool(answer)}", {
+                        "orderedValues": values, "lastAnswer": answer,
+                    })
+                    device = etree.fromstring(form_step(run)["caseDb"].encode())
+                    assert device.findtext(f"case[@case_id='{WORKER_CASE}']/last_visit_note") == answer
+                    initial = operations.process_case_blocks(state, _submission(*blocks))
+                    assert initial.refusal is None
+                    applied = operations.process_case_blocks(
+                        state, submission, cases=[entry.case for entry in initial.touched.values()],
+                    )
+                    assert applied.refusal is None
+                    assert applied.touched[WORKER_CASE].case.case_json["last_visit_note"] == answer
+
+
+        observe("source")
+        review_hq_edit = republish_linked_form(
+            authoring, CASE_MANAGEMENT, app_id, 0, 1, "/data/visit_note", f"worker-overlap-{authored}",
+            capture_source=lambda source: write_evidence(f"worker-overlap-{authored}-reader-source", source),
+        )
+        observe("nova-reopened")
+        review_hq_edit()
 
 
 @pytest.mark.parametrize(
@@ -413,3 +445,51 @@ def test_advanced_worker_id_keeps_its_effect_when_vellum_labels_the_target_house
                     else:
                         assert not applied.touched
         later_review()
+
+
+def test_native_close_condition_on_an_existing_worker_record(hq, core_runner, editor_driver, tmp_path):
+    """Even an absent close leaf has a body and can reach HQ's case processor."""
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _form_source(form.xmlns).replace(
+            "<update><visits/></update>", "<close/>",
+        ).replace(
+            f'<bind nodeset="{WRAPPER}" relevant="{CONDITION}"/>', "",
+        ).replace(
+            f'<bind nodeset="{PATH}/update/visits" calculate="\'updated\'"/>',
+            f'<bind nodeset="{PATH}/close" relevant="{CONDITION}"/>',
+        )
+        _patched(state, app_id, form.unique_id, source, "conditional worker record close")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal, saved.form_errors)
+        source = etree.fromstring(saved.stored_source.encode())
+        [close] = source.xpath("//*[local-name()='bind'][@nodeset=$path]", path=f"{PATH}/close")
+        assert close.get("relevant") == CONDITION
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(_initial().encode()))
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            for decision in ("keep", "save"):
+                table = load_answer_table()
+                table["novaKinds"]["worker-decision"] = [decision]
+                trace = core_runner.session(
+                    admission["app"], restore=etree.tostring(restore),
+                    answer_table=table, question_kinds={"/data/decision": "worker-decision"},
+                )
+                [run] = [run for run in trace["runs"]
+                         if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                assert run["end"] == "submitted", run
+                payload, _ = unmarked_submission(run)
+                [case] = etree.fromstring(payload).xpath(
+                    "//*[local-name()='case'][@case_id=$key]", key=WORKER_CASE,
+                )
+                closes = decision == "save"
+                assert (case.find(f"{{{CASE}}}close") is not None) is closes
+                known = operations.process_case_blocks(state, _submission(_initial()))
+                assert known.refusal is None
+                after = operations.process_case_blocks(state, payload, cases=[known.touched[WORKER_CASE].case])
+                assert after.refusal is None, after.refusal
+                assert after.touched[WORKER_CASE].case.closed is closes
