@@ -133,6 +133,7 @@ import type {
 	FormReadingHooks,
 } from "../../xpath/formParseScope";
 import {
+	alwaysReadLookupInstances,
 	type FormSyntax,
 	formSyntaxKey,
 	literalInstanceId,
@@ -444,45 +445,6 @@ export function requiredInstanceIds(
 		});
 	requiredIds.set(pending, ids);
 	return ids;
-}
-
-/** Keep a table identity even when only a branch or predicate can read it.
- * Core's control flow can leave that instance untouched for a worker. */
-function alwaysReadLookupInstances(node: FormSyntax): ReadonlySet<string> {
-	const found = new Set<string>();
-	const visit = (part: FormSyntax): void => {
-		const id = literalInstanceId(part);
-		if (id !== undefined) {
-			found.add(id.value);
-			return;
-		}
-		switch (part.kind) {
-			case "group":
-			case "axis":
-			case "negative":
-				visit(part.value);
-				break;
-			case "child":
-				if (part.left) visit(part.left);
-				break;
-			case "filter":
-				visit(part.base);
-				break;
-			case "binary":
-				visit(part.left);
-				if (part.op !== "and" && part.op !== "or") visit(part.right);
-				break;
-			case "call":
-				if (part.name === "if" || part.name === "cond") {
-					if (part.args[0]) visit(part.args[0]);
-				} else {
-					for (const argument of part.args) visit(argument);
-				}
-				break;
-		}
-	};
-	visit(node);
-	return found;
 }
 
 /** Core accepts a grouped literal ID. HQ adds a factory instance from a
