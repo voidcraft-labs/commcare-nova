@@ -2159,6 +2159,12 @@ function caseOperationAnswerScopes(
 		siblings.push(repeat);
 		children.set(parentRepeat, siblings);
 		const count = scope.iterations.length;
+		const instancePositions = scope.instancePositions;
+		if (
+			instancePositions !== undefined &&
+			(!Array.isArray(instancePositions) || instancePositions.length !== count)
+		)
+			throw invalid();
 		const parents =
 			parentRepeat === undefined ? undefined : supplied.get(parentRepeat);
 		if (
@@ -2187,6 +2193,16 @@ function caseOperationAnswerScopes(
 					throw invalid();
 			}
 			const siblings = byParent.get(parent) ?? [];
+			if (instancePositions !== undefined) {
+				const position = instancePositions[iteration];
+				const previous = siblings.at(-1);
+				if (
+					!Number.isSafeInteger(position) ||
+					position < 0 ||
+					(previous !== undefined && position <= instancePositions[previous])
+				)
+					throw invalid();
+			}
 			siblings.push(iteration);
 			byParent.set(parent, siblings);
 		}
@@ -2283,7 +2299,10 @@ function caseOperationAnswerScopes(
 		for (const [parent, siblings] of rows.get(repeat) ?? []) {
 			for (const [offset, iteration] of siblings.entries()) {
 				const row = new Map(enclosing?.[parent]);
-				row.set(repeat, offset);
+				row.set(
+					repeat,
+					supplied.get(repeat)?.instancePositions?.[iteration] ?? offset,
+				);
 				offsets[iteration] = row;
 			}
 		}

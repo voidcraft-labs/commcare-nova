@@ -1,5 +1,7 @@
-import { type Expression, sql } from "kysely";
+import { type AliasableExpression, type Expression, sql } from "kysely";
+import type { CaseType } from "@/lib/domain";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
+import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import type { CaseReading } from "@/lib/domain/expression/temporalType";
 import { JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
 
@@ -39,6 +41,70 @@ export function legacyWallClockText(
 	return sql<string | null>`
 		case when ${stored} = ${tag} and ${stored} #>> '{}' ~* 'Z$' then left(${stored} #>> '{}', -1) end
 	`;
+}
+
+/** JSON choices retain their case leaf's token order. */
+export function storedJsonbText(
+	propertiesRef: string,
+	property: string,
+	readArray: boolean,
+): AliasableExpression<unknown> {
+	const properties = sql.ref(propertiesRef);
+	const text = sql`${properties} ->> ${property}::text`;
+	if (!readArray) return text;
+	const json = sql`${properties} -> ${property}::text`;
+	return sql`case when jsonb_typeof(${json}) = 'array' then
+		(select coalesce(string_agg(choice, ' ' order by ordinality), '')
+		 from jsonb_array_elements_text(${json}) with ordinality as listed(choice, ordinality))
+		else ${text} end`;
+}
+
+const STORED_DECIMAL_SCHEMA = JSON.stringify(schemaForDataType("decimal"));
+
+export interface RestoredPropertyTypes {
+	readonly appId: string;
+	readonly caseTypeSchemas?: ReadonlyMap<string, CaseType>;
+	readonly devicePropertyTypes?: import("../store").DeviceCaseDatabase["propertyTypes"];
+}
+
+/** The text of an XML case leaf after the device has restored it. */
+export function restoredPropertyText(
+	alias: string,
+	property: string,
+	types: RestoredPropertyTypes,
+	raw = storedJsonbText(`${alias}.properties`, property, true),
+): AliasableExpression<unknown> {
+	const column = (name: string) => sql.ref(`${alias}.${name}`);
+	const properties = column("properties");
+	if (property === "case-id")
+		return sql`case when jsonb_exists(${properties}, 'case-id') then ${column("case_id")} end`;
+	const owner = property === "owner_id" || property === "userid";
+	const key = owner ? "userid" : property;
+	const value = owner ? storedJsonbText(`${alias}.properties`, key, true) : raw;
+	const decimalTypes = [...(types.caseTypeSchemas?.values() ?? [])]
+		.filter((type) =>
+			type.properties.some(
+				(field) => field.name === key && field.data_type === "decimal",
+			),
+		)
+		.map((type) => type.name);
+	const json = sql`${properties} -> ${key}::text`;
+	const caseType = caseTypeAt(alias, "casedb");
+	const isDecimal =
+		types.devicePropertyTypes === undefined
+			? sql`(select (decl.schema->'properties'->${key}::text) in
+				('{"type":"number"}'::jsonb, ${sql.lit(STORED_DECIMAL_SCHEMA)}::jsonb)
+				from case_type_schemas decl where decl.app_id = ${types.appId} and decl.case_type = ${caseType})`
+			: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
+	const restored = sql`case when jsonb_typeof(${json}) = 'number' and
+		coalesce(${isDecimal}, ${caseType} = any(${decimalTypes}::text[]))
+		then public.nova_device_decimal_text((${json})::float8)
+		else coalesce(${legacyWallClockText(alias, key, json)}, ${value}) end`;
+	const shown = owner
+		? sql`case when jsonb_exists(${properties}, 'userid') then ${restored}
+			else coalesce(nullif(${column("owner_id")}, ''), ${column("modified_by")}) end`
+		: restored;
+	return sql`btrim(${shown}, ${sql.lit(JAVA_TRIMMED_CHARACTERS)})`;
 }
 
 /** A lexical calendar day. A retained value that cannot name one never
