@@ -1186,6 +1186,7 @@ export function secondaryXPathInstances(args: {
 	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 	/** What the entry's search returned, in a search-first module's form. */
 	readonly searchResults?: SearchResultsSnapshot;
+	readonly searchResultsInstance?: string;
 	/** The organization the `locations` fixture's levels and fields come
 	 * from; with the device snapshot's places it builds `locations`. */
 	readonly organization?: OrganizationCollections;
@@ -1196,7 +1197,8 @@ export function secondaryXPathInstances(args: {
 }): ReadonlyMap<string, XPathInstance> {
 	const locations = args.caseDatabase?.locations;
 	const groups = args.caseDatabase?.workerGroups;
-	const ownResults = inlineSearchInstance(args.searchResultsName);
+	const ownResults =
+		args.searchResultsInstance ?? inlineSearchInstance(args.searchResultsName);
 	const ownInputs = `search-input:${ownResults}`;
 	const declared = ({ id, src }: { id: string; src: string }) =>
 		args.suiteScope === undefined || args.suiteScope.get(id) === src;

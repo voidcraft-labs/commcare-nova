@@ -11,6 +11,7 @@ import {
 	isLegacyLookupProject,
 	lookupEvaluateExtrasControl,
 } from "@/lib/commcare/suite/case-list/deviceLookup";
+import { inlineSearchInstance } from "@/lib/commcare/suite/case-search/types";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { concat, literal, prop, term } from "@/lib/domain/expression/builders";
@@ -151,6 +152,7 @@ export async function androidListLookupExtraValues(args: {
 	readonly sessionData: Readonly<Record<string, string>>;
 	readonly caseDatabase: CaseDatabaseSnapshot | null;
 	readonly searchResults?: SearchResultsSnapshot;
+	readonly searchResultsInstance?: string;
 	readonly searchAnswers?: ReadonlyMap<string, string>;
 	readonly lookupData?: PreviewLookupData;
 	readonly suiteScope?: ReadonlyMap<string, string>;
@@ -179,6 +181,7 @@ export async function androidListLookupExtraValues(args: {
 		caseDatabase: args.caseDatabase,
 		organization: args.doc,
 		searchResults: args.searchResults,
+		searchResultsInstance: args.searchResultsInstance,
 		searchAnswers: args.searchAnswers,
 		searchResultsName: args.doc.modules[args.moduleUuid].searchResultsName,
 		lookupData: args.lookupData ?? null,
@@ -221,6 +224,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 	readonly values: ReadonlyMap<string, string>;
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	readonly searchResults?: SearchResultsSnapshot;
+	readonly searchResultsInstance?: string;
 	readonly searchAnswers?: ReadonlyMap<string, string>;
 	readonly lookupData?: PreviewLookupData;
 	readonly suiteScope?: ReadonlyMap<string, string>;
@@ -237,6 +241,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 		caseTypes: args.doc.caseTypes ?? undefined,
 		organization: args.doc,
 		searchResults: args.searchResults,
+		searchResultsInstance: args.searchResultsInstance,
 		searchAnswers: args.searchAnswers,
 		searchResultsName: args.doc.modules[args.moduleUuid].searchResultsName,
 		lookupData: args.lookupData ?? null,
@@ -244,12 +249,18 @@ export function rankAndroidCalloutFormulaRows(args: {
 		suiteScope: args.suiteScope,
 	});
 	const caseTypes = args.doc.caseTypes ?? [];
+	const searchInstance =
+		args.searchResultsInstance ??
+		inlineSearchInstance(args.doc.modules[args.moduleUuid].searchResultsName);
 	const rowContext = args.searchResults
-		? searchResultsXPathInstance(args.searchResults.rows, caseTypes)
-		: caseDatabaseXPathInstance(
-				{ ...args.caseDatabase, rows: args.rows },
+		? (instances.get(searchInstance) ??
+			searchResultsXPathInstance(
+				args.searchResults.rows,
 				caseTypes,
-			);
+				searchInstance,
+			))
+		: (instances.get("casedb") ??
+			caseDatabaseXPathInstance(args.caseDatabase, caseTypes));
 	const nodes = new Map(
 		rowContext
 			.root()

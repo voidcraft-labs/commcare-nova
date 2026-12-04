@@ -1198,6 +1198,9 @@ async function keepAndroidCalloutFormulaPage(args: {
 					rows: result.rows,
 					caseDatabase: snapshot,
 					searchResults: args.searchResults,
+					...(read.androidLookupCommand?.kind === "search" && {
+						searchResultsInstance: "results",
+					}),
 					searchAnswers: prepared.read.inputValues,
 					lookupData,
 					suiteScope,
