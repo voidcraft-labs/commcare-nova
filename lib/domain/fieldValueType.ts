@@ -64,10 +64,14 @@ export function writesMoment(
 	>[],
 	write: Pick<
 		FieldCaseWriteView,
-		"caseType" | "property" | "fromLinkedRecord" | "calendarDay"
+		| "caseType"
+		| "property"
+		| "fromLinkedRecord"
+		| "calendarDay"
+		| "untypedAnswer"
 	>,
 ): boolean {
-	if (write.calendarDay) return false;
+	if (write.calendarDay || write.untypedAnswer) return false;
 	if (fieldValueType(field, caseTypes, writes) !== "datetime") return false;
 	const written = caseTypes
 		.find((type) => type.name === write.caseType)

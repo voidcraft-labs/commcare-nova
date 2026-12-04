@@ -2247,12 +2247,24 @@ function caseOperationAnswerScopes(
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		for (const { fieldUuid, value, absent } of entries) {
+		const untypedAnswerDays = new Map<Uuid, boolean>();
+		for (const {
+			fieldUuid,
+			value,
+			absent,
+			untypedUsesCalendarDay,
+		} of entries) {
 			const field = asUuid(fieldUuid);
 			formFields.set(field, value);
 			if (absent) absentFields.add(field);
+			if (typeof untypedUsesCalendarDay === "boolean")
+				untypedAnswerDays.set(field, untypedUsesCalendarDay);
 		}
-		return { formFields, ...(absentFields.size > 0 && { absentFields }) };
+		return {
+			formFields,
+			...(absentFields.size > 0 && { absentFields }),
+			...(untypedAnswerDays.size > 0 && { untypedAnswerDays }),
+		};
 	};
 	const repeats = caseOperationRepeatScopes(doc, formUuid);
 	const supplied = new Map(

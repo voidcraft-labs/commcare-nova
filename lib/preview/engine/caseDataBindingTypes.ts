@@ -474,6 +474,9 @@ export type PopulateSampleCasesResult =
 export interface SubmissionAnswerEntry {
 	readonly fieldUuid: string;
 	readonly value: string | readonly string[];
+	/** Whether the calculated answer holds a date or time-aware date. Text
+	 * that happens to name the same instant still has the string class. */
+	readonly untypedUsesCalendarDay?: boolean;
 	/** The question does not take part in the submission (it, or a group or
 	 *  repeat around it, is not relevant). Its value reads blank; a write that
 	 *  saves its answer as it is to a case the form updates saves nothing. */

@@ -616,7 +616,8 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 						caseType: reached ?? caseType,
 						property: write.property,
 						field: write.value.field,
-						...(boundDateTime(form, write.value.field) && { dateTime: true }),
+						...(!write.value.untypedAnswer &&
+							boundDateTime(form, write.value.field) && { dateTime: true }),
 						...(write.value.day === true && { day: true }),
 						...(write.dayProjection && { explicitDay: true }),
 						...(write.value.day === true &&

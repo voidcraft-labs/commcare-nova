@@ -425,6 +425,7 @@ interface PhysicalInstance {
 	readonly perSelectedCase: boolean;
 	readonly sessionCaseId: string | undefined;
 	readonly formFields: ReadonlyMap<Uuid, FormFieldBindingValue>;
+	readonly untypedAnswerDays?: ReadonlyMap<Uuid, boolean>;
 	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
@@ -558,6 +559,7 @@ function planPhysicalInstances(
 					scopeRepeat: repeat,
 					iteration,
 					formFields: bindings.formFields,
+					untypedAnswerDays: bindings.untypedAnswerDays,
 					repeatPositions: bindings.repeatPositions,
 					absentFields: bindings.absentFields,
 				};
@@ -2711,6 +2713,9 @@ async function resolveOperationProgram(
 			if (
 				(write.requiresPresentAnswer ||
 					write.fromLinkedRecord ||
+					(write.untypedAnswer &&
+						((instance.envelope.own && operation.action !== "create") ||
+							operation.target.kind === "worker-record")) ||
 					(write.via &&
 						program.openingReads &&
 						((instance.envelope.own && operation.action !== "create") ||
@@ -4127,17 +4132,37 @@ async function resolveOperationProgram(
 						: (linkedType ??
 							writeDataType(program, instance.envelope, writeIndex));
 				const submittedType =
-					dataType === "text" && sourceType === "datetime"
+					dataType === "text" &&
+					sourceType === "datetime" &&
+					!write.untypedAnswer
 						? "datetime"
 						: dataType;
-				value =
-					copiedCaseLeaf && typeof evaluated === "string"
-						? evaluated
-						: storageValueFromEvaluation(
-								numericAnswer,
-								submittedType,
-								program.viewerTimeZone ?? "UTC",
-							);
+				if (write.untypedAnswer) {
+					const day =
+						answerField?.link === false &&
+						instance.untypedAnswerDays?.get(answerField.field);
+					if (
+						answerField?.link !== false ||
+						!calculatedAnswer ||
+						sourceType !== "datetime" ||
+						day === undefined ||
+						typeof evaluated !== "string"
+					)
+						throw new CaptureSubmissionRejectedError(
+							"The submitted form is missing the value of a calculated question. Reopen the form and try again.",
+						);
+					value = day
+						? dayText(evaluated, program.viewerTimeZone ?? "UTC")
+						: evaluated;
+				} else
+					value =
+						copiedCaseLeaf && typeof evaluated === "string"
+							? evaluated
+							: storageValueFromEvaluation(
+									numericAnswer,
+									submittedType,
+									program.viewerTimeZone ?? "UTC",
+								);
 				// An untyped case bind submits the JavaRosa answer's lexical
 				// value. Retain it on the durable row so the next restore reads
 				// the same value as the device that submitted it.

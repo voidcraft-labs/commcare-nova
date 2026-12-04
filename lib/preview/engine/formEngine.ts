@@ -78,6 +78,7 @@ import type {
 import {
 	type ContainerField,
 	caseScalarTextGuardIsChecked,
+	caseWriteValueField,
 	effectiveAppLocalization,
 	fieldPreload,
 	fieldProseTemplate,
@@ -3636,6 +3637,15 @@ export class FormEngine {
 		}
 
 		const relevant = this.effectivelyVisiblePaths();
+		const untypedFields = new Set(
+			orderedCaseOperations(form).flatMap(({ writes }) =>
+				(writes ?? []).flatMap((write) => {
+					if (!write.untypedAnswer) return [];
+					const answer = caseWriteValueField(write.value);
+					return answer?.link === false ? [answer.field] : [];
+				}),
+			),
+		);
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();
 		const instancePositions = new Map<string, number[]>();
@@ -3672,6 +3682,11 @@ export class FormEngine {
 						? raw.split(/\s+/).filter(Boolean)
 						: raw,
 				...(participates ? {} : { absent: true as const }),
+				...(untypedFields.has(field.uuid) && {
+					untypedUsesCalendarDay:
+						participates &&
+						isXPathDate(this.instance.calculatedScalar(concretePath)),
+				}),
 			};
 		};
 

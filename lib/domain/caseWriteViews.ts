@@ -179,6 +179,7 @@ export interface FieldCaseWriteView {
 	readonly link: boolean;
 	/** An explicit projection of the question's calendar day. */
 	readonly calendarDay?: true;
+	readonly untypedAnswer?: true;
 	readonly destination: FieldCaseWriteDestination;
 }
 
@@ -436,6 +437,7 @@ function deriveFormViews(
 					onlyIfChanged: write.onlyIfChanged === true,
 					link: read.link,
 					...(day !== undefined && { calendarDay: true }),
+					...(write.untypedAnswer && { untypedAnswer: true }),
 					destination: key.via === undefined ? destination : "ancestor",
 				},
 				read.field,

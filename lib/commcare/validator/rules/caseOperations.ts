@@ -1650,6 +1650,26 @@ function validateWrites(
 			);
 		}
 		const read = caseWriteValueField(write.value);
+		if (write.untypedAnswer) {
+			const field =
+				read?.link === false ? ctx.doc.fields[read.field] : undefined;
+			if (
+				field?.kind !== "hidden" ||
+				field.answerType !== "datetime" ||
+				field.calculate === undefined ||
+				isWritableStandardCaseProperty(write.property) ||
+				isFacetWriteThroughIndex(write)
+			)
+				errors.push(
+					opError(
+						ctx,
+						operation,
+						"CASE_OPERATION_EXPRESSION_TYPE",
+						"Choose a calculated Date and time Hidden Value for this saved answer.",
+						{ property: write.property, reason: "untyped-case-answer" },
+					),
+				);
+		}
 		const presenceSource =
 			read ??
 			caseWriteValueField(caseWriteCalendarDayRead(ctx.doc, write.value));
