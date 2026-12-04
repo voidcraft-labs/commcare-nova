@@ -13,7 +13,6 @@ import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { caseListModuleMutations } from "@/lib/doc/scaffolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	effectiveCaseTypes,
@@ -3359,17 +3358,21 @@ it.each(submittedMixedValues)(
 );
 
 it.each([
-	["case", "no"],
-	["case", "yes"],
-	["household", "no"],
-	["household", "yes"],
+	["case", "no", "with-secondary-menu"],
+	["case", "yes", "with-secondary-menu"],
+	["household", "no", "with-secondary-menu"],
+	["household", "yes", "with-secondary-menu"],
+	["case", "no", "without-secondary-menu"],
+	["case", "yes", "without-secondary-menu"],
+	["household", "no", "without-secondary-menu"],
+	["household", "yes", "without-secondary-menu"],
 ] as const)(
-	"keeps later case writes after optional HQ group retype of %s (%s)",
-	async (selectedType, decision) => {
+	"keeps later case writes after optional HQ group retype of %s (%s, %s)",
+	async (selectedType, decision, sourceType) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic scoped case changes");
 		const fixture = JSON.parse(
 			readFileSync(
-				"proof/hq-reads/worker-choice-journeys/scoped-group-retype-source.json",
+				`proof/hq-reads/worker-choice-journeys/scoped-group-retype-${sourceType}.json`,
 				"utf8",
 			),
 		) as LaneReadInput;
@@ -3378,26 +3381,15 @@ it.each([
 		const app = "signed-scoped-case-changes";
 		const [module] = imported.doc.moduleOrder;
 		const [, form] = imported.doc.formOrder[module];
-		const selectedModule = imported.doc.modules[module];
-		const caseTypes = imported.doc.caseTypes ?? [];
-		const originalType = caseTypes.find(({ name }) => name === "case");
-		if (!originalType) throw Error("No primary case type was imported.");
-		const source = {
-			...imported.doc,
-			appId: app,
-			caseTypes: [...caseTypes, { ...originalType, name: "household" }],
-			modules: {
-				...imported.doc.modules,
-				[module]: {
-					...selectedModule,
-					caseListConfig: {
-						...(selectedModule.caseListConfig ??
-							caseListConfig([{ field: "case_name", header: "Name" }])),
-						additionalCaseTypes: ["household"],
-					},
-				},
-			},
-		};
+		const source = { ...imported.doc, appId: app };
+		expect(source.modules[module].caseListConfig?.additionalCaseTypes).toEqual([
+			"household",
+		]);
+		expect(
+			Object.values(source.modules).some(
+				(menu) => menu.caseType === "household",
+			),
+		).toBe(sourceType === "with-secondary-menu");
 		const group = source.fieldOrder[form].find(
 			(uuid) => source.fields[uuid]?.id === "departure",
 		);
@@ -3409,11 +3401,6 @@ it.each([
 		const edited = mutationCommitVerdict(
 			source,
 			[
-				...caseListModuleMutations(source, {
-					caseType: "household",
-					name: "Households",
-					after: source.moduleOrder.at(-1) ?? null,
-				}).mutations,
 				{
 					kind: "updateField",
 					uuid: group,

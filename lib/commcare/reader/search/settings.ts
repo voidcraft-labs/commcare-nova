@@ -14,6 +14,7 @@ import {
 	type CaseListConfig,
 	DEFAULT_CASE_SEARCH_TITLE,
 	emptyCaseListConfig,
+	firstAdditionalRecordTypeLostOnEditorSave,
 	NO_SEARCH_SCREEN_TITLE,
 	type OrdinaryCaseSearchConfig,
 	type SearchInputDef,
@@ -872,7 +873,10 @@ export function readSearchSettings(
 				const choices = new Set(
 					ctx.draft.modules.map((menu) => menu.module.caseType),
 				);
-				const missing = additional.find((type) => !choices.has(type));
+				const missing = firstAdditionalRecordTypeLostOnEditorSave(
+					values as string[],
+					choices,
+				);
 				if (missing !== undefined) {
 					cursor.refuse("additional_case_types", T.additionalTypeWithoutMenu, {
 						name: missing,
