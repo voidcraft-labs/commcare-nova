@@ -699,6 +699,14 @@ function projectSortElements(
 			key: carrier.key,
 			comparator: carrier.comparator,
 		})),
+		...(plan.shadowedElements ?? []).map(
+			({ column, rule, key, comparator }) => ({
+				rule,
+				key,
+				comparator,
+				word: columnFieldWord?.(column, "short"),
+			}),
+		),
 	].filter((entry) => entry.rule.written);
 	const ordinary = written.map(({ rule, key, comparator, word }) => ({
 		order: rule.order,

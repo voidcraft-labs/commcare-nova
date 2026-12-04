@@ -1706,11 +1706,17 @@ it.each([
 		"advanced-direct-automatic-native-update-and-link-source.json",
 		"numeric destination",
 	],
+	[
+		"advanced-direct-automatic-native-link-shadowed-by-parent-source.json",
+		"root shadow",
+	],
 ] as const)(
 	"saves to the earlier Advanced choice in %s with a %s route",
 	{ timeout: 15_000 },
 	async (file, variant) => {
 		const automatic = variant !== "manual";
+		const shadowed = variant === "root shadow";
+		const note = shadowed ? "review_note" : "notes";
 		vi.stubEnv(
 			"BETTER_AUTH_SECRET",
 			"synthetic signed Advanced selection proof",
@@ -1722,10 +1728,10 @@ it.each([
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = `signed-advanced-direct-selection-${variant.replace(" ", "-")}`;
 		const source = { ...imported.doc, appId: app };
-		const module = source.moduleOrder[1];
+		const module = source.moduleOrder[shadowed ? 2 : 1];
 		const form = source.formOrder[module][0];
 		const notes = source.fieldOrder[form].find(
-			(uuid) => source.fields[uuid]?.id === "notes",
+			(uuid) => source.fields[uuid]?.id === note,
 		);
 		if (!notes) throw new Error("The HQ visit has no notes question.");
 		const label = {
@@ -1783,6 +1789,12 @@ it.each([
 		 ($1,$2,'first-load-unrelated-district','district','Unrelated district','open',$3,'{}')`,
 			[app, project, member.id],
 		);
+		if (shadowed)
+			await pool.query(
+				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+				 VALUES ($1,$2,'first-load-household','household','Parent route record','open',$3,'{"native_area":"original"}')`,
+				[app, project, member.id],
+			);
 		await pool.query(
 			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
 		  VALUES ('juniper','cedar','household','parent','child',1)`,
@@ -1893,11 +1905,12 @@ it.each([
 				openingLookup: restoreOpeningLookup(projection.lookup),
 			});
 			expect(
-				await controller.setValueAtAsync("/data/notes", "Completed visit"),
+				await controller.setValueAtAsync(`/data/${note}`, "Completed visit"),
 			).toBe(true);
-			expect(
-				await controller.setValueAtAsync("/data/visited_on", "2026-01-30"),
-			).toBe(true);
+			if (!shadowed)
+				expect(
+					await controller.setValueAtAsync("/data/visited_on", "2026-01-30"),
+				).toBe(true);
 			const ready = await controller.computeSubmissionMutationAsync(
 				{ caseIds: projection.primaryCaseIds },
 				request.entry,
@@ -1954,9 +1967,21 @@ it.each([
 					case_type: "member",
 					area: null,
 					native_area: null,
-					notes: "Completed visit",
+					notes: shadowed ? "Earlier visit" : "Completed visit",
 				},
 			]);
+			if (shadowed) {
+				const effects = await pool.query(
+					`SELECT case_id, properties->>'native_area' AS area, properties->>'review_note' AS review
+					FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id IN ('first-load-household','juniper')
+					ORDER BY case_id`,
+					[app, project],
+				);
+				expect(effects.rows).toEqual([
+					{ case_id: "first-load-household", area: "original", review: null },
+					{ case_id: "juniper", area: null, review: "Completed visit" },
+				]);
+			}
 			if (automatic) {
 				const link = await pool.query(
 					`SELECT c.case_type, ci.ancestor_id, ci.target_case_type, ci.relationship FROM cases c
@@ -1968,7 +1993,9 @@ it.each([
 				expect(link.rows).toEqual([
 					{
 						case_type: "member",
-						ancestor_id: "first-load-unrelated-district",
+						ancestor_id: shadowed
+							? "first-load-household"
+							: "first-load-unrelated-district",
 						target_case_type: "household",
 						relationship: "child",
 					},

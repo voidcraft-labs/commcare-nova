@@ -2120,3 +2120,152 @@ it.each([
 	},
 	25_000,
 );
+
+it("keeps the assigned case on the imported list and excludes its owner from signed Search", async () => {
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/search-only-owner-rule-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...input, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const appId = "signed-hq-search-owner-rule";
+	const original = { ...reading.doc, appId };
+	const moduleUuid = original.moduleOrder[1];
+	const owner = original.modules[
+		moduleUuid
+	].caseListConfig?.searchFilters?.find(
+		(filter) => filter.target.kind === "excluded-owners",
+	);
+	if (!owner || !("value" in owner))
+		throw new Error("Expected a separate HQ Search owner rule.");
+	const lookup = await seedRetainedDistricts(reading.lookup);
+	const value = mapExpressionAst(owner.value, {
+		mapExpression: (node) =>
+			node.kind === "term" &&
+			node.term.kind === "literal" &&
+			typeof node.term.value === "string" &&
+			node.term.value.includes("proof-worker-id")
+				? term(literal(node.term.value.replace("proof-worker-id", ACTOR)))
+				: undefined,
+	});
+	expect(value).not.toEqual(owner.value);
+	const changed = mutationCommitVerdict(
+		original,
+		[
+			{
+				kind: "setCaseListMeta",
+				uuid: moduleUuid,
+				patch: {
+					searchFilterEdit: {
+						operation: "edit",
+						uuid: owner.uuid,
+						patch: { value },
+					},
+				},
+			},
+		],
+		{ kind: "available", ...lookup, projectId: PROJECT },
+	);
+	if (!changed.ok) throw new Error(JSON.stringify(changed.findings));
+	const doc = changed.nextDoc;
+	const list = doc.modules[moduleUuid].caseListConfig;
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "client",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	const rows = [
+		{ id: "search-owner-assigned", owner: ACTOR },
+		{ id: "search-owner-other-blocked", owner: "other-blocked" },
+		{ id: "search-owner-visible", owner: "visible-owner" },
+	];
+	for (const row of rows) {
+		await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+			VALUES (${appId}, ${PROJECT}, ${row.id}, 'client', ${row.id}, 'open', ${row.owner},
+				jsonb_build_object('standing', 'active', 'district', 'd1'))`.execute(
+			h.db(),
+		);
+	}
+	const saved = await setPreviewSearchSettings(
+		{ appId, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved")
+		throw new Error("Could not configure Preview Search.");
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: {
+			target: LOCAL,
+			revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+		},
+	};
+	const blueprint = toRscSerializableDoc(doc);
+	const previewRun = crypto.randomUUID();
+	const request = {
+		appId,
+		moduleUuid,
+		caseType: "client",
+		blueprint,
+		caseListConfig: list,
+		previewRun,
+		device,
+		page: { offset: 0, limit: 10 },
+	};
+	const assigned = await loadCasesAction(request);
+	expect(assigned).toMatchObject({
+		kind: "rows",
+		rows: [{ case_id: rows[0].id }],
+	});
+	const submission = crypto.randomUUID();
+	const result = await loadCasesAction({
+		...request,
+		search: true,
+		searchSubmission: submission,
+		inputValues: {},
+	});
+	if (result.kind !== "rows" || !result.resultReceipt)
+		throw new Error(JSON.stringify(result));
+	expect(result.rows.map(({ case_id }) => case_id)).toEqual([rows[2].id]);
+	expect(
+		await loadCaseDataAction(
+			appId,
+			"client",
+			rows[2].id,
+			0,
+			list,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			true,
+			undefined,
+			blueprint,
+			moduleUuid,
+			true,
+			undefined,
+			device,
+			{},
+			undefined,
+			undefined,
+			{ previewRun, submission, receipt: result.resultReceipt },
+		),
+	).toMatchObject({ kind: "row", row: { case_id: rows[2].id } });
+}, 20_000);
