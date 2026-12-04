@@ -13426,7 +13426,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
