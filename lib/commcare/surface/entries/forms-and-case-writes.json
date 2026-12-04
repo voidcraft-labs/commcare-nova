@@ -5062,6 +5062,28 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/subcases-reference-kept-without-a-parent",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic form opens an independent case and saves a connection name even though it has no parent case",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "subcase-reference-without-parent",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the form keeps the name in Case Management and opens a case without an index.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved connection name stays on the Basic action.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

@@ -2561,6 +2561,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.noImplicitUpdate": "config",
 	"caseOperations[].placement.rawRename": "config",
 	"caseOperations[].placement.inactiveExtension": "config",
+	"caseOperations[].placement.unreadReference": "wire-token",
 	"caseOperations[].placement.noRenameGuard": "config",
 	"caseOperations[].placement.renameIndex": "config",
 	"caseOperations[].placement.noRetypeKeyGuard": "config",

@@ -487,6 +487,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/subcases-reference-id-any-other-value`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
+	subcaseIndependentReference: take(
+		`${F}/subcases-reference-kept-without-a-parent`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
 	subcaseReferenceOther: refuse(
 		`${F}/subcases-reference-id-invalid-name`,
 		"schema:OpenSubCaseAction.reference_id",
@@ -2838,7 +2842,16 @@ function readSubcases(
 			}
 		}
 		const reference = S.peek("reference_id");
-		if (
+		const independent = r.type === "survey" && ownUuid === undefined;
+		if (independent && typeof reference === "string")
+			consume(
+				S.take(
+					"reference_id",
+					BASIC_CLAIMS.subcaseIndependentReference,
+					(value) => value,
+				),
+			);
+		else if (
 			reference === null ||
 			reference === undefined ||
 			reference === "" ||
@@ -3051,12 +3064,15 @@ function readSubcases(
 					? subcase.repeat_context
 					: "",
 			) ?? 0) > 1;
-		const inactiveExtension =
-			inactive && extension ? { inactiveExtension: true as const } : {};
+		const saved = {
+			...(inactive && extension && { inactiveExtension: true as const }),
+			...(independent &&
+				typeof reference === "string" && { unreadReference: reference }),
+		};
 		const placement: CasePlacement =
 			repeat === undefined || shared
-				? { kind: "basic", slot: "subcase", index, ...inactiveExtension }
-				: { kind: "basic", slot: "subcase-row", ...inactiveExtension };
+				? { kind: "basic", slot: "subcase", index, ...saved }
+				: { kind: "basic", slot: "subcase-row", ...saved };
 		const place: CaseOperationPlaceKey =
 			placement.kind === "basic" && placement.slot === "subcase-row"
 				? ["basic", "subcase-row", fieldIds(repeat as DraftField)]
@@ -3084,7 +3100,8 @@ function readSubcases(
 			writes,
 			...(condition !== undefined && { condition }),
 			...(repeat !== undefined && { forEach: repeat }),
-			linksOwn: ownUuid !== undefined || r.type !== "registration",
+			linksOwn:
+				ownUuid !== undefined || r.type === "followup" || r.type === "close",
 			...(typeof reference === "string" &&
 				reference !== "" && { linkIdentifier: reference }),
 			...(inactive && { inactive: true }),
