@@ -1394,6 +1394,56 @@ function collectRelevanceEvaluationInstances(
 	return instances;
 }
 
+/** On the common selection prefix a companion starts before the worker
+ * chooses a form. Core evaluates it in the menu command's context. */
+function collectMenuLookupInstances(
+	model: SuiteModel,
+): ReadonlyMap<string, ReadonlySet<string>> {
+	const available = new Map<string, Set<string>>();
+	const menusById = new Map<string, MenuScope[]>();
+	for (const menu of model.menuScopes) {
+		if (menu.id === undefined) continue;
+		const entries = menusById.get(menu.id) ?? [];
+		entries.push(menu);
+		menusById.set(menu.id, entries);
+	}
+	const datums = (scope: EntryScope) =>
+		getChildren(scope.element)
+			.filter((node): node is Element => isTag(node) && node.name === "session")
+			.flatMap((session) =>
+				getChildren(session).filter(
+					(node): node is Element =>
+						isTag(node) &&
+						["datum", "instance-datum", "query"].includes(node.name),
+				),
+			);
+	for (const [id, menus] of menusById) {
+		const entries = [...menus.flatMap((menu) => menu.commandIds), id]
+			.flatMap(
+				(command) => model.directCommandInstanceScopes.get(command) ?? [],
+			)
+			.map(datums);
+		const first = entries[0];
+		if (first === undefined) continue;
+		let names: Set<string> | undefined;
+		for (const [index, datum] of first.entries()) {
+			const key = getAttributeValue(datum, "id");
+			if (
+				key === undefined ||
+				entries.some((entry) => entry[index]?.attribs.id !== key)
+			)
+				break;
+			const detailId = getAttributeValue(datum, "detail-select");
+			if (detailId === undefined) continue;
+			names ??= collectRelevanceEvaluationInstances(model, id);
+			const detail = available.get(detailId) ?? new Set<string>();
+			for (const name of names) detail.add(name);
+			available.set(detailId, detail);
+		}
+	}
+	return available;
+}
+
 /** References are joined to the declarations on each loading entry. Details
  * shared by multiple entries require the reference in every loading scope.
  * Unreferenced details have no loading scope. Fresh sessions have no global
@@ -1612,6 +1662,9 @@ function checkInstanceResolution(
 		}
 	}
 
+	let menuLookupScopes:
+		| ReturnType<typeof collectMenuLookupInstances>
+		| undefined;
 	// Detail-borne `<xpath function>` instance refs. A detail is top-level but is
 	// LOADED by the entries that name it via `detail-select` / `detail-confirm`.
 	// Core resolves the detail's refs against the loading entry's instance scope,
@@ -1639,10 +1692,27 @@ function checkInstanceResolution(
 				(action) => getAttributeValue(action, "auto_launch") ?? [],
 			),
 		);
-		for (const fn of collectScopeXPaths(detail)) {
+		const menuLookupInstances =
+			findAll((el) => el.name === "lookup", detail.children).length > 0
+				? (menuLookupScopes ??= collectMenuLookupInstances(model)).get(detailId)
+				: undefined;
+		for (const [fn, node] of collectScopeXPathSites(detail)) {
+			let carrier = node.parent;
+			while (
+				carrier !== null &&
+				isTag(carrier) &&
+				carrier !== detail &&
+				carrier.name !== "lookup"
+			)
+				carrier = carrier.parent;
+			const menuLookup =
+				carrier !== null && isTag(carrier) && carrier.name === "lookup";
 			for (const ref of collectOracleInstanceRefs(fn)) {
 				if (ref === "next_input" && autoLaunchConditions.has(fn)) continue;
-				if (!resolvable.has(ref)) {
+				if (
+					!resolvable.has(ref) &&
+					!(menuLookup && menuLookupInstances?.has(ref))
+				) {
 					errors.push(
 						validationError(
 							"SUITE_MISSING_INSTANCE",
@@ -1692,7 +1762,14 @@ function collectEntryScopeXPaths(entry: Element): string[] {
  * details, detail grouping and stack frames. A query's value is its URL, not
  * an XPath; fixture and instance bodies are data, not suite definitions. */
 function collectScopeXPaths(root: Element, includeRoot = true): string[] {
-	const expressions: string[] = [];
+	return collectScopeXPathSites(root, includeRoot).map(([source]) => source);
+}
+
+function collectScopeXPathSites(
+	root: Element,
+	includeRoot = true,
+): [string, Element][] {
+	const expressions: [string, Element][] = [];
 	for (const element of findAll(
 		() => true,
 		includeRoot ? [root] : root.children,
@@ -1790,7 +1867,7 @@ function collectScopeXPaths(root: Element, includeRoot = true): string[] {
 		for (const attribute of attributes) {
 			const expression = getAttributeValue(element, attribute);
 			if (expression !== undefined && expression !== "")
-				expressions.push(expression);
+				expressions.push([expression, element]);
 		}
 	}
 	return expressions;

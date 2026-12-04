@@ -151,6 +151,7 @@ export async function androidListLookupExtraValues(args: {
 	readonly sessionData: Readonly<Record<string, string>>;
 	readonly caseDatabase: CaseDatabaseSnapshot | null;
 	readonly lookupData?: PreviewLookupData;
+	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly legacyPlainText: boolean;
 	readonly evaluate: (xpath: SearchScreenXPath) => Promise<XPathValue>;
 }): Promise<[string, string][]> {
@@ -177,6 +178,7 @@ export async function androidListLookupExtraValues(args: {
 		organization: args.doc,
 		lookupData: args.lookupData ?? null,
 		includeFixtureAliases: true,
+		suiteScope: args.suiteScope,
 	});
 	const payload: [string, string][] = [];
 	for (const [key, row] of rows) {
@@ -215,6 +217,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	readonly searchResults?: SearchResultsSnapshot;
 	readonly lookupData?: PreviewLookupData;
+	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly session: PreviewSearchSessionValues;
 	readonly sessionData: Readonly<Record<string, string>>;
 	readonly timeZone?: string;
@@ -229,6 +232,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 		organization: args.doc,
 		lookupData: args.lookupData ?? null,
 		includeFixtureAliases: true,
+		suiteScope: args.suiteScope,
 	});
 	const caseTypes = args.doc.caseTypes ?? [];
 	const rowContext = args.searchResults
