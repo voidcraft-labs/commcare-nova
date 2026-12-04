@@ -1919,6 +1919,14 @@ describe("engine → builder → executor acceptance", () => {
 							],
 						},
 					];
+				if (declaredRoute !== undefined) {
+					await store.applySchemaChange({
+						appId: APP_ID,
+						caseType: declaredRoute,
+						caseTypeSchemas: buildCaseTypeMap(scopedDoc),
+					});
+				}
+
 				const entry = testUuid(id + label);
 				const restore = await store.readDeviceCaseDatabase({
 					appId: APP_ID,
