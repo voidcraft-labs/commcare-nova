@@ -4299,6 +4299,27 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-by-missing-connection-attribute",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile group reads an attribute the connection does not supply",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "group-by-missing-connection-attribute",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Web Apps stops while opening the grouped list because the selected connection has no such attribute. CommCare connections supply the connected case type and relationship.",
+		"subject": "case-tiles",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The grouped list reads an invalid connection attribute."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
