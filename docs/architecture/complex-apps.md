@@ -1167,6 +1167,13 @@ to the editor's label remains an assignment. The Advanced editor and Core
 journeys in `proof/editors/test_first_advanced_parent_write.py` follow the
 selected IDs through a same-app publish and inspect the cases HQ updated.
 
+A child menu can inherit an automatic case ID under the same name as one
+of its own loads. HQ aligns the child's load under a different entry name.
+Its update and close use the aligned name. A native Open Case index still
+reads the original name, which the parent supplies. Preview takes each ID
+from the signed entry. The same-app Core proof updates the child's case
+and links the new case to the parent's case.
+
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation
 this depends on the branch that ran, including when the form saves the calculation
