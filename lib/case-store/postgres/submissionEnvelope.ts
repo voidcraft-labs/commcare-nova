@@ -55,6 +55,7 @@ import { expressionBuilder, sql } from "kysely";
 import { v7 as uuidv7 } from "uuid";
 import { caseOperationDependencyUuids } from "@/lib/doc/caseOperationOrder";
 import {
+	acceptsRetainedCaseText,
 	advancedIndexHoldsSelectedId,
 	authoredCaseIdPrefix,
 	type CaseOperationWrite,
@@ -938,7 +939,7 @@ interface EvalRequest {
 	/** A value saved to a text property, whose number reads back as a
 	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
-	readonly savedAsNumber?: boolean;
+	readonly keepsCaseLeaf?: boolean;
 }
 
 /** Execute the normal expression compiler against the signed entry's device rows.
@@ -1090,7 +1091,7 @@ async function evaluateBatch(
 									request.expression,
 									expressionContextFor(ctx),
 									request.savedAsText === true,
-									request.savedAsNumber,
+									request.keepsCaseLeaf,
 								)
 							: undefined;
 			if (projection === undefined) {
@@ -2703,7 +2704,8 @@ async function resolveOperationProgram(
 			// The repeated worker block's direct-answer write has a wire
 			// presence guard. A relevant blank still participates.
 			if (
-				(write.fromLinkedRecord ||
+				(write.requiresPresentAnswer ||
+					write.fromLinkedRecord ||
 					(write.via &&
 						program.openingReads &&
 						((instance.envelope.own && operation.action !== "create") ||
@@ -2787,7 +2789,7 @@ async function resolveOperationProgram(
 			expression?: DomainExpression;
 			predicate?: DomainExpression;
 			savedAsText?: true;
-			savedAsNumber?: boolean;
+			keepsCaseLeaf?: boolean;
 		},
 	) => {
 		valueSlots.push({ instance, kind });
@@ -2858,9 +2860,10 @@ async function resolveOperationProgram(
 				{ write: writeIndex },
 				{
 					expression: write.value,
-					savedAsNumber:
+					keepsCaseLeaf:
 						!write.fromLinkedRecord &&
-						["int", "decimal"].includes(
+						!isScalarColumnWrite(write.property) &&
+						acceptsRetainedCaseText(
 							writeDataType(program, instance.envelope, writeIndex),
 						),
 					...(!write.fromLinkedRecord &&
@@ -3148,7 +3151,9 @@ async function resolveOperationProgram(
 			(placement?.kind === "save-to-case" &&
 				placement.directSelectionId === true) ||
 			(placement?.kind === "advanced" &&
-				isSelectedEntryCaseTarget(operation.target));
+				(isSelectedEntryCaseTarget(operation.target) ||
+					(operation.target.kind === "session" &&
+						instance.envelope.advancedLoadBlock !== undefined)));
 		if (createsWithFormula || operation.retypeExpression !== undefined) {
 			const caseType = operation.retype ?? operation.caseType;
 			const schema = program.caseTypeSchemas.get(caseType);
@@ -3485,7 +3490,8 @@ async function resolveOperationProgram(
 					});
 				if (
 					restored !== undefined &&
-					matchesRestoredType(restored.caseType, USERCASE_CASE_TYPE)
+					matchesRestoredType(restored.caseType, USERCASE_CASE_TYPE) &&
+					!instance.envelope.nativeEntryLinkIds?.has(linkIndex)
 				)
 					throw new SubmissionRejectedError({
 						kind: "target",
@@ -4425,6 +4431,17 @@ async function resolveOperationProgram(
 		});
 	}
 	const verdict = validateResolvedCaseOperationTypeSequence(typeSteps);
+	if (!verdict.ok && verdict.operationUuid === "227d5f7e-817f-51d0-a092-3481a76ee8e6") {
+		throw new Error(JSON.stringify({
+			verdict, typeSteps, entries: resolvedInstances.map(({ caseId, snapshotCaseType, instance }) => ({
+				caseId, snapshotCaseType, uuid: instance.envelope.operation.uuid,
+				id: instance.envelope.operation.id, action: instance.envelope.operation.action,
+				placement: instance.envelope.physicalPlacement ?? instance.envelope.operation.placement,
+				target: instance.envelope.operation.target, advancedLoadBlock: instance.envelope.advancedLoadBlock,
+				own: instance.envelope.own,
+			})),
+		}));
+	}
 	if (!verdict.ok) {
 		throw new SubmissionRejectedError({
 			kind: "sequence",
