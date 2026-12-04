@@ -79,6 +79,9 @@ def test_hq_date_answer_survives_in_the_standalone_results_and_in_the_same_app(
                         case_id: VALUE for case_id in case_ids
                     }, results
                     form = web.navigate([*map(str, results["selections"]), case_ids[1]], query_data=query_data)
+                    if screen_kind(form) == "commands":
+                        assert len(form["commands"]) == 1, form
+                        form = web.navigate([*form["selections"], "0"], query_data=query_data)
                     assert screen_kind(form) == "form", form
                     [question] = [item for item in form["tree"] if item["type"] == "question"]
                     if stage == "same-app-reopened":
