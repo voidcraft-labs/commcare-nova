@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { BlueprintDoc } from "./blueprint";
 import { effectiveAppLocalization, languageTagSchema } from "./localization";
-import { androidNavigationIconIssue } from "./navigationAvailability";
 import { type Uuid, uuidSchema } from "./uuid";
 
 export const installationProfileSchema = z.strictObject({
@@ -47,19 +46,12 @@ export function installationArchiveIssue(
 	uuid?: Uuid,
 	languageName?: (tag: string) => string | undefined,
 ): string | undefined {
-	if (!uuid) return androidNavigationIconIssue(doc);
+	if (!uuid) return;
 	const profile = doc.appSettings.installationProfiles?.[uuid];
 	if (!profile)
 		return "This installation profile is no longer in the app. Choose another profile or all app languages.";
-	const iconIssue = androidNavigationIconIssue(doc, uuid);
-	if (iconIssue) return iconIssue;
-	if (profile.requiresPracticeWorker) {
-		const recovery = androidNavigationIconIssue(doc)
-			? "You can also choose an installation that doesn’t require a practice worker."
-			: "You can also download all app languages here.";
-		return `${installationChoiceLabel(profile, Object.keys(doc.appSettings.installationProfiles ?? {}).indexOf(uuid), languageName ? (tag) => languageName(tag) ?? "Language name unavailable" : undefined)} uses a practice worker from its project space. Publish to the project space to check this profile and see which version to download on CommCare HQ’s Releases page. ${recovery}`;
-	}
-	return undefined;
+	if (profile.requiresPracticeWorker)
+		return `${installationChoiceLabel(profile, Object.keys(doc.appSettings.installationProfiles ?? {}).indexOf(uuid), languageName ? (tag) => languageName(tag) ?? "Language name unavailable" : undefined)} uses a practice worker from its project space. Publish to the project space to check this profile and see which version to download on CommCare HQ’s Releases page. You can also download all app languages here.`;
 }
 
 /** The first language is the worker's initial language. Source text and translations

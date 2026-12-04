@@ -403,7 +403,12 @@ function ModuleListHome() {
 						return (
 							<PreviewCaseListRow
 								key={key}
-								entry={{ ...caseList, audioLabel: navigationAudio.audioLabel }}
+								entry={{
+									...caseList,
+									icon: menuSource.modules[entry.moduleUuid]?.caseListMenuItem
+										?.icon,
+									audioLabel: navigationAudio.audioLabel,
+								}}
 								audioAddress={navigationAudio.audioAddress}
 								iconAddress={menuSource.iconAddressAt(
 									menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,

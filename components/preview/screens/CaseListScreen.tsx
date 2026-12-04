@@ -5002,12 +5002,14 @@ export function CaseListScreen({
 						onClick={alwaysRegisterAction.onClick}
 						className="mb-4 max-w-full"
 					>
-						<PreviewNavigationIcon
-							assetId={alwaysRegisterAction.icon}
-							address={alwaysRegisterAction.iconAddress}
-							className="size-6 shrink-0 rounded-md object-cover"
-							fallback={<Icon icon={tablerPlus} width="16" height="16" />}
-						/>
+						{platformRules.caseListActionMedia === "shown" && (
+							<PreviewNavigationIcon
+								assetId={alwaysRegisterAction.icon}
+								address={alwaysRegisterAction.iconAddress}
+								className="size-6 shrink-0 rounded-md object-cover"
+								fallback={<Icon icon={tablerPlus} width="16" height="16" />}
+							/>
+						)}
 						{alwaysRegisterAction.label}
 					</Button>
 				)}
@@ -5307,6 +5309,7 @@ export function CaseListScreen({
 				/>
 			</ContentFrame>
 		);
+
 	return (
 		<>
 			{pinnedTile !== undefined && <PinnedCaseTile pinned={pinnedTile} />}

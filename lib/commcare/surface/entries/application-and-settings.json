@@ -2014,7 +2014,7 @@
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-navigation-icon-address",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: preserves the address for Web Apps. Web Apps passes direct HTTP to the browser and looks up other values in the released media map. The Android menu loads HTTP and HTTPS addresses on its UI thread and stops when Android denies the request.",
+		"dispositionCell": "**HELD**: preserves the exact address and the installation. Web Apps passes direct HTTP to the browser and looks up other values in the released media map. Android stops when a screen opens with a visible HTTP or HTTPS navigation icon and its UI thread cannot load the image.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

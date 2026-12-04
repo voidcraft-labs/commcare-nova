@@ -499,3 +499,71 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         assert [(module.unique_id, [(entry.unique_id, entry.xmlns) for entry in module.forms])
                 for module in current.modules] == identities
         native_submit("nova-reopened", "Visit notes")
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize(
+    "name", ["parent.probe", "probeé", "აprobe", "AⅣprobe"],
+    ids=["ascii-dot", "common-unicode", "web-lexer-only", "xml-only"],
+)
+def test_formplayer_reads_basic_registration_connection_names(
+    hq, formplayer_runner, editor_driver, evidence, name,
+):
+    """The Basic and Advanced editors use separate actions but emit the same index leaf."""
+    from corehq.form_processor.models import CommCareCase
+    from lxml import etree
+
+    from proof.editors.test_advanced_index_identifier import CASE
+    from proof.formplayer.test_receiving_answers import _questions
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+
+    base = registry.base("hq-case-management")
+    config = replace(base.configuration, privileges=base.configuration.privileges | {"CLOUDCARE"})
+    with hq_check(config) as (state, _):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for position in base.vellum:
+            ops.builder_save(author, app_id, *position)
+        app = operations.held_app(state, app_id)
+        app.cloudcare_enabled = True
+        menu = app.modules[0]
+        form = menu.forms[0]
+        assert form.requires == "none" and form.actions.open_case.condition.is_active()
+        form.actions.subcases[0].reference_id = name
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        form = operations.held_app(state, app_id).get_form(form.unique_id)
+        assert form.actions.subcases[0].reference_id == name
+        with serve(
+            state, None, app_id, runner=formplayer_runner, database=_worker_database(), platforms={"web-apps"},
+        ) as release:
+            with ZipFile(io.BytesIO(release.archive())) as archive:
+                source = etree.fromstring(archive.read("modules-0/forms-0.xml"))
+            [built] = source.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
+            assert built.get("case_type") == menu.case_type
+            with release.run("basic-index-producer"):
+                web = apps.web(formplayer_runner, release)
+                commands = _open_command(web, web.navigate(), menu.name["en"])
+                opened = _open_command(web, commands, form.name["en"])
+                if not name.isascii():
+                    assert opened.get("status") == "error", opened
+                    assert opened.get("exception") and not release.hq.submissions, opened
+                    evidence("basic-index-cannot-open", {"name": name, "error": opened["exception"]})
+                    return
+                assert screen_kind(opened) == "form", opened
+                controls = list(_questions(opened["tree"]))
+                assert controls
+                answers = {q["ix"]: "One visit" for q in controls if q["datatype"] == "str"}
+                reply = web.submit(opened["session_id"], answers)
+                assert reply["status"] == "success", reply
+                submission, = release.hq.submissions
+                [index] = etree.fromstring(submission.instance).xpath(
+                    "//*[local-name()='index']/*[local-name()=$name]", name=name,
+                )
+                child_id = index.getparent().getparent().get("case_id")
+                case = CommCareCase.objects.get_case(child_id, state.domain)
+                [saved_index] = [item for item in case.indices if item.identifier == name]
+                assert (index.tag, saved_index.referenced_id) == (f"{{{CASE}}}{name}", index.text)
+                evidence("basic-index-submitted", {"name": name, "caseType": case.type})

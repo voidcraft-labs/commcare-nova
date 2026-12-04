@@ -803,11 +803,6 @@ const PLATFORM_BUILDER_COPY = {
 		sentence:
 			"Connect workers open this app only in the Connect app on Android. You can set the app to run only on Android in App settings, or turn off Connect.",
 	},
-	"network-navigation-icon": {
-		lead: (subject) =>
-			`${subject} uses a web address for its icon, which keeps this menu from opening on Android.`,
-		alternative: "replace the icon with an uploaded image",
-	},
 	"case-list-icon-actions": {
 		lead: (subject) =>
 			`${subject} has an icon that submits a form. Android shows the image path as text and cannot run the action.`,
