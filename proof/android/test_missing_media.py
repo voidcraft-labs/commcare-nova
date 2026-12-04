@@ -836,7 +836,10 @@ def test_generated_navigation_icon_requests_the_saved_network_image(
 def test_named_installation_uses_its_packaged_icon_despite_another_languages_network_icon(
     hq, android_documents, android_walk_evidence,
 ):
+    from copy import deepcopy
     from dataclasses import replace
+
+    from lxml import etree
 
     from proof.android import observe
     from proof.android.navigation import nav
@@ -865,8 +868,23 @@ def test_named_installation_uses_its_packaged_icon_despite_another_languages_net
             assert result.status == 200, result.response
         add_french = apps.generated_menu_icon(Published(document, export, unit, app_id), "other-language")
 
+        def add_french_form_strings(source):
+            root = etree.fromstring(source.encode())
+            [english] = root.xpath("//*[local-name()='translation' and @lang='en']")
+            translated = deepcopy(english)
+            translated.attrib.pop("default", None)
+            translated.set("lang", "fr")
+            english.addnext(translated)
+            return etree.tostring(root, encoding="unicode")
+
         def profile_languages(stored):
             add_french(stored)
+            apps.form_written(
+                Published(document, export, unit, app_id),
+                {f"{menu}.{form}": add_french_form_strings
+                 for menu, item in enumerate(stored["modules"])
+                 for form, _ in enumerate(item["forms"])},
+            )(stored)
             app = operations.held_app(unit, app_id)
             menu = app.get_module(0)
             menu.media_image["fr"] = menu.media_image["en"]
