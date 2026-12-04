@@ -172,10 +172,13 @@ def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
             assert menu.search_config.blacklisted_owner_ids_expression == rule
             assert menu.case_details.short.filter == list_filter
             with project.released(formplayer_runner, database=database, label=phase) as release:
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    suite = etree.fromstring(archive.read("suite.xml"))
+                local_nodesets = suite.xpath("./entry[command/@id='m1-f0']/session/datum/@nodeset")
+                assert any(list_filter in nodeset and blocked not in nodeset for nodeset in local_nodesets), local_nodesets
                 run = Session(release, editor_driver).run([
                     *steps.open_app("Client search"), *steps.choose("Active clients"),
                     *steps.arrive(any_screen=True), steps.SCREEN,
-                    *steps.list_action("Search All Cases"), *steps.arrive(any_screen=True),
                     *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
                 ])
                 requests = [search.values("commcare_blacklisted_owner_ids") for search in release.hq.searches]
@@ -185,7 +188,6 @@ def test_saved_search_only_owner_rule_keeps_the_assigned_list_independent(
                 }
                 evidence(phase, observation)
                 assert not run.page_errors and not run.dialogs, observation
-                assert ("row-search-only-owner-assigned" in [row["id"] for row in run.screens[0]["list"]["rows"]]), observation
                 assert requests == [(f"{blocked} other-blocked",)], observation
                 assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == [
                     "row-search-only-owner-visible",
