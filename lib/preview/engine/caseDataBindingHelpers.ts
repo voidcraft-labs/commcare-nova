@@ -288,6 +288,7 @@ function runtimeCalculatedColumns(
 	locale?: CaseListOrderLocale,
 	scope: CaseListCalculationScope = "record",
 	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
+	order?: CaseListOrderPlan,
 ) {
 	if (!config) return undefined;
 	const columns = config.columns.filter(
@@ -331,7 +332,11 @@ function runtimeCalculatedColumns(
 					)
 				: [],
 		),
-		...(config.calculatedSorts ?? []).map((rule) => ({
+		...(
+			order?.calculations.map(({ sort }) => sort) ??
+			config.calculatedSorts ??
+			[]
+		).map((rule) => ({
 			uuid: rule.uuid,
 			expression: rule.expression,
 			deviceText: true as const,
@@ -671,6 +676,7 @@ export async function readCases(
 					args.order?.locale,
 					args.searchPopulation?.request ? "completed-search" : "record",
 					args.resultSearchAnswers,
+					args.order?.plan,
 				),
 				related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 				limit: page?.limit,
@@ -733,6 +739,7 @@ export async function readCases(
 							args.order?.locale,
 							"completed-search",
 							args.resultSearchAnswers,
+							args.order?.plan,
 						),
 						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 					}),
@@ -877,6 +884,9 @@ export async function readCases(
 						calculated: runtimeCalculatedColumns(
 							args.caseListConfig,
 							args.order?.locale,
+							"record",
+							undefined,
+							args.order?.plan,
 						),
 						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 					}),
@@ -988,6 +998,9 @@ async function readGroupedCases(
 			calculated: runtimeCalculatedColumns(
 				args.caseListConfig,
 				args.order?.locale,
+				"record",
+				undefined,
+				args.order?.plan,
 			),
 			related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 			indexIdentifier: grouping.identifier,
@@ -1399,6 +1412,9 @@ export async function readFilterPreview(
 		calculated: runtimeCalculatedColumns(
 			args.caseListConfig,
 			args.order?.locale,
+			"record",
+			undefined,
+			args.order?.plan,
 		),
 		related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 		sort: buildCaseStoreSortKeys(args.order, args.caseType),

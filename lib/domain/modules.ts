@@ -4172,6 +4172,9 @@ export const caseListConfigSchema = z
 		 */
 		columns: z.array(columnSchema),
 		calculatedSorts: z.array(calculatedSortSchema).min(1).optional(),
+		/** Physical duplicates in an adopted named tile can affect its native
+		 * order strings. Every occurrence names the rule whose last row wins. */
+		savedNamedTileSortRows: z.array(uuidSchema).min(2).optional(),
 		/**
 		 * The Results sequence, and the Details sequence — each a complete
 		 * permutation of `columns` by uuid.

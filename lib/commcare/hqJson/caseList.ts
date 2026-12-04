@@ -753,6 +753,11 @@ function projectSortElements(
 		(a, b) => a.order - b.order,
 	);
 	const byOrder = new Map(effective.map((row) => [row.order, row.value]));
+	if (plan.savedRows)
+		return plan.savedRows.flatMap((order) => {
+			const value = byOrder.get(order);
+			return value === undefined ? [] : [value];
+		});
 	return [
 		...plan.introductionOrders.flatMap((order) => {
 			const value = byOrder.get(order);

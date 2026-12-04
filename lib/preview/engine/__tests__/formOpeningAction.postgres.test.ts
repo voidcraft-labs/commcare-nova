@@ -2235,6 +2235,8 @@ it.each([
 	["shared", "property"],
 	["automatic", "native-property"],
 	["shared", "native-property"],
+	["automatic", "native-link"],
+	["shared", "native-link"],
 	["automatic", "retype"],
 	["shared", "retype"],
 ] as const)(
@@ -2266,7 +2268,7 @@ it.each([
 				const target = earlier.target;
 				visit.caseOperations = visit.caseOperations?.map((action) => {
 					if (action !== earlier) return action;
-					if (change === "native-property") {
+					if (change.startsWith("native-")) {
 						return {
 							...earlier,
 							placement: { kind: "advanced", tag: first.tag },
@@ -2297,6 +2299,26 @@ it.each([
 						}),
 					};
 				});
+				if (change === "native-link") {
+					visit.caseOperations?.push({
+						uuid: testUuid("advanced-observation"),
+						action: "create",
+						id: "observation",
+						caseType: "person",
+						target: { kind: "new" },
+						placement: { kind: "advanced", tag: "observe" },
+						name: term(literal("New observation")),
+						links: [
+							{
+								identifier: "observed",
+								targetType: earlier.caseType,
+								target,
+								relationship: "child",
+							},
+						],
+					});
+				}
+
 				blueprint.caseTypes?.push({ name: alternate, properties: [] });
 				const incoming = Object.values(blueprint.forms).find(
 					(form) => form.name === "Open the assigned pair",
@@ -2429,9 +2451,28 @@ it.each([
 				status: change === "close" ? "closed" : "open",
 				case_type: change === "retype" ? "person" : alternate,
 				note: null,
-				earlier: change.endsWith("property") ? "Visit completed" : null,
+				earlier:
+					change.endsWith("property") || change === "native-link"
+						? "Visit completed"
+						: null,
 			},
 		]);
+		if (change === "native-link") {
+			const link = await pool.query(
+				`SELECT ci.ancestor_id, ci.target_case_type, ci.relationship FROM cases c
+				 JOIN case_indices ci ON ci.case_id=c.case_id
+				 WHERE c.app_id=$1 AND c.project_id=$2 AND c.case_name='New observation'
+				 AND ci.identifier='observed' AND ci.depth=1`,
+				[app, project],
+			);
+			expect(link.rows).toEqual([
+				{
+					ancestor_id: actual,
+					target_case_type: "person",
+					relationship: "child",
+				},
+			]);
+		}
 	},
 );
 

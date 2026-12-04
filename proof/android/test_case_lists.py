@@ -1233,8 +1233,9 @@ def test_android_reads_the_generated_label_of_a_search_field_hidden_in_web_apps(
     assert "village" in query["prompts"] and wording in display and "Village" not in display, query
 
 
-def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver):
-    """The Android Sort by entry uses the override on the calculation, not the saved sort display."""
+@pytest.mark.parametrize("layout", ["list", "localized-shadowed-list", "named-tile", "named-tile-shadowed-order"])
+def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver, layout):
+    """The worker's calculation keeps the wording and priority that HQ builds for the saved list."""
     from corehq.apps.app_manager import id_strings
     from corehq.apps.app_manager.util import create_temp_sort_column, get_sort_and_sort_only_columns
 
@@ -1248,7 +1249,9 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
     from proof.matrix import ops
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases.case_lists import BASE
+    from proof.matrix.variants.menus_and_case_lists import all_named_tile_positions
     from proof.observe import casedata
+    from proof.observe.record import Blobs
 
     stamp = "2025-12-01T08:00:00.000Z"
     database = casedata.CaseDatabase(
@@ -1259,27 +1262,52 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
                                 (("dob", "2011-01-01"), ("visits", "2"))),
         ),
     )
-    configuration = replace(BASE.configuration, flags={*BASE.configuration.flags, "SORT_CALCULATION_IN_CASE_LIST"})
+    configuration = replace(BASE.configuration, flags={
+        *BASE.configuration.flags, "SORT_CALCULATION_IN_CASE_LIST", "CASE_LIST_TILE",
+    })
+    named_tile = layout.startswith("named-tile")
+    shadowed_tile = layout == "named-tile-shadowed-order"
+    names = {"visits + 1": ("Visit score", "Visit priority")}
+    if layout != "list":
+        names["0 - visits"] = ("Reverse visits", "Reverse priority")
+
+    def name_keys(menu):
+        short = menu.case_details.short
+        only, _joined = get_sort_and_sort_only_columns(list(short.get_columns()), short.sort_elements)
+        return {
+            rule.sort_calculation: id_strings.detail_column_header_locale(
+                menu, "case_short", create_temp_sort_column(rule, order),
+            )
+            for _, rule, order in only if rule.sort_calculation in names and not rule.field
+        }
     with hq_check(configuration) as (unit, _):
         author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
         app_id = BASE.build(author)
-        ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", [{
-            "field": "", "sort_calculation": "visits + 1", "type": "int",
-            "direction": "ascending", "blanks": "last", "display": {"en": "Visit score"},
+        if named_tile:
+            all_named_tile_positions(author, app_id)
+        if layout == "localized-shadowed-list":
+            ops.set_json(author, app_id, "/langs", ["en", "fr"])
+            ops.set_json(author, app_id, "/build_langs", ["en", "fr"])
+        rows = [{
+            "field": "", "sort_calculation": formula, "type": "int",
+            "direction": "ascending", "blanks": "last", "display": {"en": name, "fr": ""}
+            if layout == "localized-shadowed-list" else {"en": name},
             "doc_type": "SortElement",
-        }])
+        } for formula, (name, _) in names.items()]
+        if layout == "localized-shadowed-list":
+            rows.insert(0, {**rows[0], "display": {"en": "Earlier name", "fr": ""}})
+        if shadowed_tile:
+            rows[:0] = [{**rows[0], "display": {"en": "Earlier name"}} for _ in range(8)]
+        ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", rows)
         menu = operations.held_app(unit, app_id).get_module(0)
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, menu.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         menu = operations.held_app(unit, app_id).get_module(0)
-        short = menu.case_details.short
-        only, _joined = get_sort_and_sort_only_columns(list(short.get_columns()), short.sort_elements)
-        [_field, rule, order] = only[0]
-        assert rule.sort_calculation == "visits + 1" and not rule.field
-        key = id_strings.detail_column_header_locale(menu, "case_short", create_temp_sort_column(rule, order))
-        translated = "Visit priority"
+        keys = name_keys(menu)
+        assert keys.keys() == names.keys(), keys
         with author.step("sort-only-translation"):
-            ops.upload_commcare_translation(unit, app_id, key, translated)
+            for formula, key in keys.items():
+                ops.upload_commcare_translation(unit, app_id, key, names[formula][1])
         for phase in ("source", "published"):
             if phase == "published":
                 later_review = republish_linked_form(author, BASE, app_id, 0, 1, "/data/visit_note",
@@ -1287,13 +1315,34 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
             saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, menu.unique_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
             held = operations.held_app(unit, app_id)
-            assert held.translations["en"][key] == translated
-            assert held.get_module(0).case_details.short.sort_elements[0].display["en"] == "Visit score"
+            menu = held.get_module(0)
+            keys = name_keys(menu)
+            assert keys.keys() == names.keys(), keys
+            for formula, key in keys.items():
+                assert held.translations["en"][key] == names[formula][1], (formula, key, held.translations)
+                displayed = [row.display["en"] for row in menu.case_details.short.sort_elements
+                             if row.sort_calculation == formula]
+                assert displayed[-1] == names[formula][0], displayed
             with serve(unit, None, app_id, database=database, label=phase) as served:
-                result = _list(served, observe.release_archive(served), phase, "m0-f1", [])
-                write_evidence(f"generated-calculated-sort-wording-{phase}", {"key": key, "list": result})
-                assert result["order"] == ["case-birch", "case-ash"]
-                options = result[f"{LIST}.getSortOptionsList"]
-                assert sum(translated in option for option in options) == 1, options
-                assert all("Visit score" not in option for option in options), options
+                archive = observe.release_archive(served)
+                if layout == "localized-shadowed-list":
+                    blobs = Blobs()
+                    installed = observe.app(served, blobs, label=phase, archive=archive)
+                    answer = blobs.get_json(installed["answer"])
+                    assert answer["install"] == "Installed", answer["install"]
+                    lists = {
+                        language: _first_list(answer["walks"][path])
+                        for language, path in (("en", "m0/m0-f1"), ("fr", "@language:fr/m0/m0-f1"))
+                    }
+                else:
+                    lists = {layout: _list(served, archive, phase, "m0-f1", [])}
+                write_evidence(f"generated-calculated-sort-wording-{layout}-{phase}", {"keys": keys, "lists": lists})
+                for result in lists.values():
+                    wanted = ["case-ash", "case-birch"] if shadowed_tile else ["case-birch", "case-ash"]
+                    assert result["order"] == wanted
+                    options = result[f"{LIST}.getSortOptionsList"]
+                    for position, (ordinary, wording) in enumerate(names.values()):
+                        expected = int(not named_tile or position == int(shadowed_tile))
+                        assert sum(wording in option for option in options) == expected, options
+                        assert all(ordinary not in option for option in options), options
         later_review()

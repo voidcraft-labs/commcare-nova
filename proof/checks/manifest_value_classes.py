@@ -3941,7 +3941,9 @@ def _open_relationship_from_text_or_choice_answer(at, form, loads, opens, action
         if link.get("tag") not in choices or link.get("relationship") != "question" or not path or xform.in_repeat(path):
             continue
         controls = xform.question_controls(path)
-        if len(controls) == 1 and _local(controls[0]) in ("input", "select1"):
+        bind = xform.bind(path)
+        if (bind is not None and _vellum_type(bind.get("type") or "string") == "string"
+                and len(controls) == 1 and _local(controls[0]) in ("input", "select1")):
             return True
     return False
 
@@ -15908,13 +15910,21 @@ def _tile_selector_test(node):
 def _tile_connection_step(identifier):
     from proof.checks.xpath_tree import tree
 
-    parsed = tree(identifier)
+    # The common syntax tree ports the Android lexer. Web Apps accepts some
+    # other XML names, so parse the surrounding axes and predicates with an
+    # ASCII first step, then restore the independently checked connection name.
+    visible = identifier.lstrip(" \t\n\r")
+    first = re.split(r"[\[ /\t\n\r]", visible, maxsplit=1)[0]
+    replacement = first and not first.isascii() and _tile_group_connection_name(first)
+    parsed = tree("_nova_connection" + visible[len(first):] if replacement else identifier)
     if parsed is None or parsed[:3] != ("path", None, None):
         return None
     steps = parsed[3]
     if not steps:
         return None
     kind, axis, name, tests = steps[0]
+    if replacement:
+        name = first
     if (kind == "step" and axis == "child" and (name == "*" or _tile_group_connection_name(name))
             and (len(steps) == 1 or len(steps) == 2 and steps[1] in (
                 ("step", "attribute", "case_type", ()), ("step", "attribute", "relationship", ()),
@@ -16744,10 +16754,6 @@ VALUE_CLASSES = {
         shadow_parent_tag_not_repeated
     ),
     "forms-and-case-writes/shadow-parent-form-id-naming-a-basic-form-or-another-shadowform": basic_or_shadow_parent,
-    "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": open_relationship_from_text_or_choice_answer,
-    "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
-        open_relationship_from_unrestricted_text
-    ),
     "forms-and-case-writes/caseindex-relationship-question-inside-a-repeat": relationship_question_in_repeat,
     "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-an": (
         question_relationship_to_open_action
@@ -17042,6 +17048,10 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": open_relationship_from_text_or_choice_answer,
+    "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
+        open_relationship_from_unrestricted_text
+    ),
     "case-search/inline-search-true-with-auto-launch-false": inactive_inline_search_is_retained,
     "case-search/inline-preference-without-search-rows": inline_preference_without_search_rows,
     "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
