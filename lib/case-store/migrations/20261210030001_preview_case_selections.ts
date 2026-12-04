@@ -11,6 +11,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		worker_id text NOT NULL,
 		preview_run uuid NOT NULL,
 		module_uuid uuid NOT NULL,
+		entry_point_uuid uuid,
 		blueprint_digest text NOT NULL CHECK (length(blueprint_digest) = 64),
 		parent_scope jsonb,
 		expires_at timestamptz NOT NULL DEFAULT (clock_timestamp() + interval '24 hours'),
@@ -47,6 +48,16 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		UNIQUE (selection_id, selected_ordinal)
 	)`.execute(db);
 
+	// A parameterized link supplies each occurrence, including a repeated ID.
+	// Keep ordinary list items unique and share the authorization and expiry
+	// of their parent selection.
+	await sql`CREATE TABLE public.preview_endpoint_case_occurrences (
+		selection_id uuid NOT NULL REFERENCES public.preview_case_selections(id) ON DELETE CASCADE,
+		ordinal bigint NOT NULL CHECK (ordinal > 0),
+		case_id text NOT NULL,
+		PRIMARY KEY (selection_id, ordinal)
+	)`.execute(db);
+
 	// Use the same bounded maintenance role as form openings. It has no
 	// direct authority to read selection contents or retire an active run.
 	await sql`CREATE FUNCTION public.nova_reclaim_expired_case_selections()
@@ -68,6 +79,7 @@ export async function down(db: Kysely<unknown>): Promise<void> {
 	await sql`DROP FUNCTION public.nova_reclaim_expired_case_selections()`.execute(
 		db,
 	);
+	await sql`DROP TABLE public.preview_endpoint_case_occurrences`.execute(db);
 	await sql`DROP TABLE public.preview_case_selection_items`.execute(db);
 	await sql`DROP TABLE public.preview_case_selections`.execute(db);
 }

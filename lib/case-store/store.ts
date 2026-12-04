@@ -136,6 +136,11 @@ export interface ClaimCasesArgs {
 	/** Supplied by every search consumer. A separately authorized entry point has its own admission. */
 	readonly fromSearches?: readonly SearchClaimSelection[];
 	readonly sealedSearches?: readonly SealedSearchClaimSelection[];
+	readonly endpointArguments?: readonly {
+		readonly audience: import("./postgres/previewCaseSelections").EndpointArgumentAudience;
+		readonly id: Uuid;
+		readonly revision: Uuid;
+	}[];
 	readonly expectedAppMutationSeq?: number;
 }
 

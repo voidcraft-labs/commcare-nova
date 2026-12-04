@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import { v4 } from "uuid";
 import { Button } from "@/components/shadcn/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/shadcn/field";
 import { Input } from "@/components/shadcn/input";
@@ -21,6 +22,7 @@ import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { loadEntryPointOtherCasesAction } from "@/lib/preview/entryPointLaunchAction";
 import { useCaseDataRevision } from "@/lib/preview/hooks/caseDataInvalidation";
 import {
+	useEditEndpointArguments,
 	useEntryPointLaunch,
 	useEntryPointPreviewSetup,
 } from "@/lib/preview/hooks/useEntryPointLaunch";
@@ -33,6 +35,16 @@ import {
 	useProjectScopeEpoch,
 } from "@/lib/session/hooks";
 
+interface ChosenArgument {
+	readonly caseId: string;
+	readonly ordinal: string;
+}
+
+interface ArgumentDraft {
+	readonly id: Uuid;
+	readonly editRevision: Uuid;
+}
+
 export function EntryPointPreviewLaunch({
 	entryPointUuid,
 }: {
@@ -43,12 +55,102 @@ export function EntryPointPreviewLaunch({
 	const currentPersona = usePreviewPersonaUuid();
 	const [persona, setPersona] = useState(currentPersona ?? "me");
 	const [selections, setSelections] = useState<
-		Record<string, readonly string[]>
+		Record<string, readonly ChosenArgument[]>
 	>({});
+	const [drafts, setDrafts] = useState<Record<string, ArgumentDraft>>({});
+	const argumentRun = useRef<Uuid | undefined>(undefined);
+	const editing = useRef(false);
 	const [newIds, setNewIds] = useState<Record<string, string>>({});
 	const [pending, setPending] = useState(false);
 	const [message, setMessage] = useState<string>();
 	const launch = useEntryPointLaunch();
+	const rules = usePreviewPlatformRules();
+	const editArguments = useEditEndpointArguments(
+		entryPointUuid,
+		persona === "me" ? undefined : persona,
+	);
+
+	async function editSelection(
+		moduleUuid: Uuid,
+		multiple: boolean,
+		edit:
+			| { kind: "append"; caseId: string }
+			| { kind: "remove"; ordinal: string },
+	) {
+		if (!multiple) {
+			setSelections((previous) => ({
+				...previous,
+				[moduleUuid]:
+					edit.kind === "append" ? [{ caseId: edit.caseId, ordinal: "1" }] : [],
+			}));
+			return;
+		}
+		if (editing.current) return;
+		editing.current = true;
+		setPending(true);
+		setMessage(undefined);
+		argumentRun.current ??= v4();
+		const run = argumentRun.current;
+		try {
+			let draft = drafts[moduleUuid];
+			if (!draft) {
+				const started = await editArguments(moduleUuid, run, { kind: "begin" });
+				if (started.kind === "refused") {
+					setMessage(started.message);
+					return;
+				}
+				draft = {
+					id: started.selection.id,
+					editRevision: started.selection.editRevision,
+				};
+				setDrafts((previous) => ({
+					...previous,
+					[moduleUuid]: {
+						id: started.selection.id,
+						editRevision: started.selection.editRevision,
+					},
+				}));
+			}
+			const saved = await editArguments(
+				moduleUuid,
+				run,
+				edit.kind === "append"
+					? { ...draft, kind: "append", caseIds: [edit.caseId] }
+					: { ...draft, kind: "remove", ordinal: edit.ordinal },
+			);
+			if (saved.kind === "refused") {
+				setMessage(saved.message);
+				return;
+			}
+			const ordinal = saved.selection.appendedAt;
+			setDrafts((previous) => ({
+				...previous,
+				[moduleUuid]: {
+					id: saved.selection.id,
+					editRevision: saved.selection.editRevision,
+				},
+			}));
+			setSelections((previous) => ({
+				...previous,
+				[moduleUuid]:
+					edit.kind === "remove"
+						? (previous[moduleUuid] ?? []).filter(
+								(row) => row.ordinal !== edit.ordinal,
+							)
+						: ordinal === undefined
+							? (previous[moduleUuid] ?? [])
+							: [
+									...(previous[moduleUuid] ?? []),
+									{ caseId: edit.caseId, ordinal },
+								],
+			}));
+		} catch {
+			setMessage("We could not update these cases. Try again.");
+		} finally {
+			editing.current = false;
+			setPending(false);
+		}
+	}
 
 	const id = useId();
 	if (!item || !requirements) return null;
@@ -62,6 +164,8 @@ export function EntryPointPreviewLaunch({
 						if (value) {
 							setPersona(value);
 							setSelections({});
+							setDrafts({});
+							argumentRun.current = undefined;
 							setNewIds({});
 							setMessage(undefined);
 						}
@@ -105,29 +209,42 @@ export function EntryPointPreviewLaunch({
 			))}
 			{requirements.map((requirement) => {
 				const parentType = requirement.parentCaseType;
+				const multiple = requirement.cardinality === "multiple";
 				const parentIds = requirement.parentModuleUuid
-					? (selections[requirement.parentModuleUuid] ?? [])
+					? [
+							...new Set(
+								(selections[requirement.parentModuleUuid] ?? []).map(
+									({ caseId }) => caseId,
+								),
+							),
+						]
 					: undefined;
 				return (
 					<EntryPointCasePicker
 						key={`${entryPointUuid}:${persona}:${requirement.moduleUuid}`}
 						moduleUuid={requirement.moduleUuid}
 						caseType={requirement.caseType}
-						maximum={requirement.maximum}
+						multiple={multiple}
 						name={requirement.name}
 						personaUuid={persona === "me" ? undefined : persona}
 						selected={selections[requirement.moduleUuid] ?? []}
-						disabled={pending}
+						disabled={pending || (multiple && !rules.severalCaseSelection)}
 						parentCase={
 							parentType && parentIds
 								? { caseType: parentType, caseIds: parentIds }
 								: undefined
 						}
-						onChange={(caseIds) =>
-							setSelections((previous) => ({
-								...previous,
-								[requirement.moduleUuid]: caseIds,
-							}))
+						onAppend={(caseId) =>
+							editSelection(requirement.moduleUuid, multiple, {
+								kind: "append",
+								caseId,
+							})
+						}
+						onRemove={(ordinal) =>
+							editSelection(requirement.moduleUuid, multiple, {
+								kind: "remove",
+								ordinal,
+							})
 						}
 					/>
 				);
@@ -151,15 +268,23 @@ export function EntryPointPreviewLaunch({
 					try {
 						const result = await launch(
 							entryPointUuid,
-							requirements.map((requirement) => ({
-								moduleUuid: requirement.moduleUuid,
-								caseIds: selections[requirement.moduleUuid] ?? [],
+							requirements.map(({ moduleUuid }) => ({
+								moduleUuid,
+								...(drafts[moduleUuid]
+									? { argumentDraft: drafts[moduleUuid] }
+									: {
+											caseIds: (selections[moduleUuid] ?? []).map(
+												({ caseId }) => caseId,
+											),
+										}),
 							})),
 							persona === "me" ? undefined : persona,
 							creations.map((row) => ({
 								operationUuid: row.operationUuid,
 								caseId: newIds[row.operationUuid] ?? "",
 							})),
+							undefined,
+							argumentRun.current,
 						);
 						if (result.kind === "refused") setMessage(result.message);
 					} catch {
@@ -178,13 +303,14 @@ export function EntryPointPreviewLaunch({
 function EntryPointCasePicker(props: {
 	moduleUuid: Uuid;
 	caseType: string;
-	maximum: number;
+	multiple: boolean;
 	name: string;
 	personaUuid?: string;
-	selected: readonly string[];
+	selected: readonly ChosenArgument[];
 	parentCase?: ParentCaseSelection;
 	disabled: boolean;
-	onChange: (ids: readonly string[]) => void;
+	onAppend: (caseId: string) => Promise<void>;
+	onRemove: (ordinal: string) => Promise<void>;
 }) {
 	const appId = useAppId();
 	const epoch = useProjectScopeEpoch();
@@ -288,11 +414,10 @@ function EntryPointCasePicker(props: {
 				disabled={
 					props.disabled ||
 					state.kind !== "rows" ||
-					props.selected.length >= props.maximum
+					(!props.multiple && props.selected.length !== 0)
 				}
 				onValueChange={(value) => {
-					if (typeof value === "string" && !props.selected.includes(value))
-						props.onChange([...props.selected, value]);
+					if (typeof value === "string") void props.onAppend(value);
 				}}
 			>
 				<SelectTrigger id={id}>
@@ -303,25 +428,23 @@ function EntryPointCasePicker(props: {
 					/>
 				</SelectTrigger>
 				<SelectContent>
-					{rows
-						.filter((row) => !props.selected.includes(row.case_id))
-						.map((row) => (
-							<SelectItem key={row.case_id} value={row.case_id}>
-								{row.case_name || row.case_id}
-							</SelectItem>
-						))}
+					{rows.map((row) => (
+						<SelectItem key={row.case_id} value={row.case_id}>
+							{row.case_name || row.case_id}
+						</SelectItem>
+					))}
 				</SelectContent>
 			</Select>
 			<FieldDescription>
-				{props.maximum === 1
-					? "Choose one case."
-					: `Choose up to ${props.maximum} cases. They open in the order selected.`}
+				{props.multiple
+					? "Cases open in the order you add them. A case can appear more than once."
+					: "Choose one case."}
 			</FieldDescription>
 			{props.selected.length > 0 && (
 				<ol className="space-y-1">
-					{props.selected.map((caseId) => (
+					{props.selected.map(({ caseId, ordinal }) => (
 						<li
-							key={caseId}
+							key={ordinal}
 							className="flex items-center justify-between gap-2"
 						>
 							<span className="text-sm break-all">
@@ -330,9 +453,7 @@ function EntryPointCasePicker(props: {
 							<Button
 								variant="ghost"
 								disabled={props.disabled}
-								onClick={() =>
-									props.onChange(props.selected.filter((id) => id !== caseId))
-								}
+								onClick={() => void props.onRemove(ordinal)}
 							>
 								Remove
 							</Button>
@@ -381,24 +502,21 @@ function EntryPointCasePicker(props: {
 						disabled={
 							props.disabled ||
 							otherState.kind !== "rows" ||
-							props.selected.length >= props.maximum
+							(!props.multiple && props.selected.length !== 0)
 						}
 						onValueChange={(value) => {
-							if (typeof value === "string" && !props.selected.includes(value))
-								props.onChange([...props.selected, value]);
+							if (typeof value === "string") void props.onAppend(value);
 						}}
 					>
 						<SelectTrigger id={otherId}>
 							<SelectValue placeholder="Choose a case" />
 						</SelectTrigger>
 						<SelectContent>
-							{otherRows
-								.filter((row) => !props.selected.includes(row.case_id))
-								.map((row) => (
-									<SelectItem key={row.case_id} value={row.case_id}>
-										{row.case_name || row.case_id}
-									</SelectItem>
-								))}
+							{otherRows.map((row) => (
+								<SelectItem key={row.case_id} value={row.case_id}>
+									{row.case_name || row.case_id}
+								</SelectItem>
+							))}
 						</SelectContent>
 					</Select>
 					<FieldDescription>

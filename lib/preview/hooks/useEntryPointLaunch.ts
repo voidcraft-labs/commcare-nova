@@ -26,10 +26,14 @@ import {
 	usePreviewEntryPointLaunch,
 } from "@/lib/session/hooks";
 import { useBuilderSessionApi } from "@/lib/session/provider";
-import { launchEntryPointAction } from "../entryPointLaunchAction";
+import {
+	launchEntryPointAction,
+	updateEndpointCaseArgumentsAction,
+} from "../entryPointLaunchAction";
 import type {
+	EndpointArgumentEdit,
 	EntryPointLaunchResult,
-	EntryPointSelection,
+	EntryPointLaunchSelection,
 	ListIconSource,
 } from "../entryPointLaunchTypes";
 import { invalidateCaseData } from "./caseDataInvalidation";
@@ -52,10 +56,11 @@ export function useEntryPointLaunch() {
 	return useCallback(
 		async (
 			entryPointUuid: string,
-			selections: readonly EntryPointSelection[],
+			selections: readonly EntryPointLaunchSelection[],
 			personaUuid?: string,
 			creations?: readonly import("@/lib/domain").SuppliedCaseCreation[],
 			listIcon?: ListIconSource,
+			argumentRun?: Uuid,
 		): Promise<EntryPointLaunchResult> => {
 			const request = ++generation.current;
 			const before = session.getState();
@@ -88,6 +93,7 @@ export function useEntryPointLaunch() {
 				personaUuid,
 				listIcon,
 				listIconRun: listIcon ? before.previewSessionId : undefined,
+				...(argumentRun && { argumentRun }),
 				expectedSeq,
 				device: withNavigationWidth(device),
 			});
@@ -176,6 +182,44 @@ export function useEntryPointLaunch() {
 			return result;
 		},
 		[device, doc, navigate, origin, reconciler, session],
+	);
+}
+
+export function useEditEndpointArguments(
+	entryPointUuid: Uuid,
+	personaUuid: Uuid | undefined,
+) {
+	const session = useBuilderSessionApi();
+	const device = usePreviewDevice();
+	const reconciler = useReconcilerContext()?.reconciler;
+	return useCallback(
+		async (moduleUuid: Uuid, run: Uuid, edit: EndpointArgumentEdit) => {
+			const before = session.getState();
+			if (
+				!before.appId ||
+				before.accessPhase !== "authorized" ||
+				!reconciler ||
+				(await reconciler.waitForHumanSaveBarrier()).kind !== "saved"
+			)
+				return {
+					kind: "refused",
+					message: "Wait for the app to finish saving and try again.",
+				} as const;
+			return updateEndpointCaseArgumentsAction({
+				appId: before.appId,
+				entryPointUuid,
+				moduleUuid,
+				personaUuid,
+				run,
+				edit:
+					edit.kind === "append"
+						? { ...edit, caseIds: [...edit.caseIds] }
+						: edit,
+				expectedSeq: reconciler.getSnapshot().baseSeq,
+				device: withNavigationWidth(device),
+			});
+		},
+		[device, entryPointUuid, personaUuid, reconciler, session],
 	);
 }
 

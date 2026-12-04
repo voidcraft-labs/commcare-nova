@@ -4,7 +4,10 @@ import {
 	caseChoiceValueTokens,
 	normalizeCaseScalarTextValue,
 } from "@/lib/domain/caseScalarText";
-import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
+import {
+	APP_TEST_RECORD_LIMIT,
+	CASE_SELECTION_MAXIMUM,
+} from "@/lib/domain/caseSelectionLimits";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
 import { CaptureSubmissionRejectedError } from "../errors";
 import {
@@ -3356,7 +3359,9 @@ export class PostgresCaseStore implements CaseStore {
 					audience,
 					id,
 					revision,
-					ordinary.selection.maximum,
+					audience.endpoint
+						? CASE_SELECTION_MAXIMUM
+						: ordinary.selection.maximum,
 				);
 				if (
 					!selected ||
@@ -4350,7 +4355,11 @@ export class PostgresCaseStore implements CaseStore {
 		readonly alreadyClaimed: readonly string[];
 	}> {
 		const sealed = args.sealedSearches ?? [];
-		if (args.caseIds.length > 0 || sealed.length === 0)
+		const endpointArguments = args.endpointArguments ?? [];
+		if (
+			args.caseIds.length > 0 ||
+			(sealed.length === 0 && endpointArguments.length === 0)
+		)
 			requireClaimCaseIds(
 				args.caseIds,
 				this.appTestNamespace && args.fromSearches !== undefined
@@ -4376,6 +4385,24 @@ export class PostgresCaseStore implements CaseStore {
 				selectedFromSearch?: ReadonlyMap<string, string>;
 			})[] = [...(args.fromSearches ?? [])];
 			const requested = new Set(args.caseIds);
+			for (const { audience, id, revision } of endpointArguments) {
+				if (
+					audience.app !== args.appId ||
+					audience.project !== projectId ||
+					audience.actor !== this.requireActorUserId() ||
+					audience.worker !== ownerId
+				)
+					throw new CaseNotFoundError(id);
+				const selected = await readSealedPreviewSelection(
+					trx,
+					audience,
+					id,
+					revision,
+					CASE_SELECTION_MAXIMUM,
+				);
+				if (!selected) throw new CaseNotFoundError(id);
+				for (const { caseId } of selected.records) requested.add(caseId);
+			}
 			for (const {
 				audience,
 				id,
