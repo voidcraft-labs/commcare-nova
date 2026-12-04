@@ -11,6 +11,7 @@ import "server-only";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
 import { hasEffectiveSearch } from "../derivedProfile";
 import { inventoryIndex } from "../surface/inventory";
+import { withCandidate } from "./candidate";
 import {
 	currentWorkMeter,
 	underMeter,
@@ -141,26 +142,25 @@ const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 		(ctx) => settleMenusSteps(ctx, ctx.draft),
 	],
 	[(ctx) => settleSearchButtonConditions(ctx, ctx.draft)],
+	[settleScalarConstraints],
+	[finishText],
+	[finishForms],
 	[
 		(ctx) => {
+			const doc = ctx.doc;
+			if (doc === undefined || !hasEffectiveSearch(doc)) return;
 			const mode =
 				ctx.input.source.profile.custom_properties?.[
 					"cc-index-case-search-results"
 				];
-			if (
-				(mode !== "yes" || ctx.input.sourceSearchIndexingAvailable === false) &&
-				hasEffectiveSearch(provisionalDocument(ctx))
-			) {
-				ctx.writeDraft(() => {
-					ctx.draft.appSettings.searchResultMode =
+			if (mode !== "yes" || ctx.input.sourceSearchIndexingAvailable === false) {
+				ctx.doc = withCandidate(doc, (candidate) => {
+					candidate.appSettings.searchResultMode =
 						mode === "yes" ? "indexing-unavailable" : "unindexed";
 				});
 			}
 		},
 	],
-	[settleScalarConstraints],
-	[finishText],
-	[finishForms],
 	[assembleDocument, assembleDocumentSteps],
 ];
 
