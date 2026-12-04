@@ -2836,6 +2836,17 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].addressReceiver.fields": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.component": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.suffix": "wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.trailingSpace": "wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].before":
+		"wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.kind":
+		"discriminator",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.source":
+		"search-input-connection",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.namespace":
+		"wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.name":
+		"wire-token",
 	"caseListConfig.searchInputGroups[].uuid": "identity",
 	"caseListConfig.searchInputGroups[].label": "display-text",
 	"caseListConfig.searchInputGroups[].hint": "display-text",

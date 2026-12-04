@@ -1,0 +1,89 @@
+"""The same translated menu can have a missing file in some HQ releases."""
+
+from dataclasses import replace
+from unittest.mock import patch
+
+import pytest
+
+from proof.checks.compare.app_strings import parse_app_strings
+from proof.editors import compare
+from proof.editors.conftest import write_evidence
+from proof.editors.test_first_advanced_parent_write import republish_linked_form
+from proof.hq import operations, redis as hq_redis
+from proof.hq.check import hq_check
+from proof.hq.seams import build_seams
+from proof.hq.test_installation_profiles import offline_download, profile_payload
+from proof.matrix import ops
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases import _pages, case_lists
+from proof.webapps import hq as webapps_hq
+
+ORDINARY_IMAGE = "jr://file/commcare/image/village.png"
+ORDINARY_AUDIO = "jr://file/commcare/audio/village.mp3"
+TRANSLATED_IMAGE = "jr://file/commcare/image/visit.png"
+TRANSLATED_AUDIO = "jr://file/commcare/audio/visit.mp3"
+OVERRIDES = {"modules.m0.icon": TRANSLATED_IMAGE, "modules.m0.audio": TRANSLATED_AUDIO}
+
+
+@pytest.mark.parametrize("carrier", ["unmapped", "map-only", "french"])
+def test_navigation_translation_keeps_the_files_each_installation_holds(hq, editor_driver, carrier):
+    config = replace(
+        case_lists.BASE.configuration,
+        privileges=case_lists.BASE.configuration.privileges | {"BUILD_PROFILES"},
+    )
+    base = replace(case_lists.BASE, configuration=config)
+    with hq_check(config) as (state, record):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        _pages.set_languages(author, app_id, ["en", "fr"])
+        for path in (ORDINARY_IMAGE, ORDINARY_AUDIO):
+            _pages.attach_media(author, app_id, path)
+        _pages.save_menu_media(author, app_id, 0, image=ORDINARY_IMAGE, audio=ORDINARY_AUDIO)
+        if carrier != "unmapped":
+            for path in (TRANSLATED_IMAGE, TRANSLATED_AUDIO):
+                _pages.attach_media(author, app_id, path)
+        if carrier == "french":
+            ops.set_json(author, app_id, "/modules/0/forms/0/media_image", {"fr": TRANSLATED_IMAGE})
+            ops.set_json(author, app_id, "/modules/0/forms/0/media_audio", {"fr": TRANSLATED_AUDIO})
+        kept = operations.held_app(state, app_id).translations.get("en", {})
+        translations = {**kept, **OVERRIDES}
+        _pages.save_ui_translations(author, app_id, {"en": translations})
+        ops.set_json(author, app_id, "/build_profiles", {
+            "english": profile_payload("English", ["en"]),
+            "both": profile_payload("English and French", ["en", "fr"]),
+        })
+
+        def observe(stage):
+            app = operations.held_app(state, app_id)
+            assert app.translations["en"] == translations
+            assert app.modules[0].media_image["en"] == ORDINARY_IMAGE
+            assert app.modules[0].media_audio["en"] == ORDINARY_AUDIO
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            assert all(parse_app_strings(built.files["en/app_strings.txt"].decode())[key] == path
+                       for key, path in OVERRIDES.items())
+            from corehq.apps.app_manager.tasks import create_build_files_for_all_app_profiles
+
+            with build_seams():
+                release = webapps_hq._make_build(state, app)
+            with patch.object(create_build_files_for_all_app_profiles, "delay"):
+                webapps_hq._release(state, app_id, release._id)
+            packages = {}
+            for profile in ("english", "both"):
+                with build_seams(), hq_redis.shared(None), state.committing():
+                    files = offline_download(state, release, profile)
+                expected = carrier == "french" and profile == "both"
+                table = parse_app_strings(files["en/app_strings.txt"].decode())
+                assert {key: table[key] for key in OVERRIDES} == OVERRIDES
+                assert all(path.removeprefix("jr://file/") in files for path in (ORDINARY_IMAGE, ORDINARY_AUDIO))
+                assert all((path.removeprefix("jr://file/") in files) == expected for path in OVERRIDES.values())
+                packages[profile] = {path: path.removeprefix("jr://file/") in files for path in OVERRIDES.values()}
+            write_evidence(f"navigation-file-availability-{stage}", packages)
+
+        observe("hq-source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 1, "/data/visit_note", f"navigation-files-{carrier}",
+            capture_source=lambda source: write_evidence("navigation-file-reader-source", source),
+        )
+        observe("nova-published-and-reopened")
+        later_review()

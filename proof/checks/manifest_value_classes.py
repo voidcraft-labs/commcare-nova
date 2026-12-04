@@ -2665,7 +2665,7 @@ def generated_case_image(use, manifest):
     )
 
 
-def _generated_navigation_address(use, locale_role, media_role, accepts):
+def _generated_navigation_address(use, locale_role, media_role, accepts, *, allow_mapped=False):
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
         return None
@@ -2692,7 +2692,7 @@ def _generated_navigation_address(use, locale_role, media_role, accepts):
                 continue
             if not accepts(value):
                 continue
-            if value in (document.get("multimedia_map") or {}):
+            if not allow_mapped and value in (document.get("multimedia_map") or {}):
                 continue
             ordinary = carrier.get(media_role)
             shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")
@@ -2715,6 +2715,32 @@ def generated_navigation_icon_address(use, manifest):
     return _generated_navigation_address(
         use, "icon", "media_image",
         lambda value: bool(re.fullmatch(r"https?://[^\s/?#\x00]+(?:[/?#][^\r\n\x00]*)?", value, flags=re.IGNORECASE)),
+    )
+
+
+def generated_navigation_local_address_without_file(use, manifest):
+    """An active locale selects a local address absent from the full package."""
+    at = _json(use)
+    if at is None:
+        return None
+    raw = at.app.doc
+    # Document state and all captured authoring XML must lack any ordinary reference.
+    # This secondary class also covers aliased media or non-module navigation.
+    ordinary = json.dumps({key: value for key, value in raw.items()
+                           if key not in ("translations", "multimedia_map", "_attachments")})
+    if any(form.get("doc_type") != "ShadowForm" and form.get("unique_id") not in at.app.forms
+           for module in raw.get("modules") or [] if isinstance(module, dict)
+           for form in module.get("forms", ()) if isinstance(form, dict)):
+        return None
+    forms = [etree.tostring(form.root, encoding="unicode") for form in at.app.forms.values()]
+
+    def absent(value):
+        return (value.startswith("jr://file/") and len(value) > len("jr://file/")
+                and not any(ch in value for ch in ("\x00", "\r", "\n"))
+                and value not in ordinary and not any(value in form for form in forms))
+
+    return _generated_navigation_address(use, "icon", "media_image", absent, allow_mapped=True) or _generated_navigation_address(
+        use, "audio", "media_audio", absent, allow_mapped=True,
     )
 
 
@@ -3459,10 +3485,17 @@ def _basic_form_has_parent_case(form):
 
 custom_index_name = _subcase_reader(
     lambda form, subcase: _basic_form_has_parent_case(form)
-    and _named_basic_index(subcase) and _portable_basic_index(subcase)
+    and _named_basic_index(subcase) and _portable_basic_index(subcase) and subcase["reference_id"].isascii()
 )
 custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
 subcase's portable saved index name other than ``parent``."""
+
+
+unicode_basic_index_name = _subcase_reader(
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and _portable_basic_index(subcase)
+    and not subcase["reference_id"].isascii()
+)
 
 
 invalid_basic_index_name = _subcase_reader(
@@ -6664,7 +6697,25 @@ def address_receive_outside_selector(use, manifest):
     value = prompt.get("receiver_expression")
     return (isinstance(value, str) and bool(value)
             and ADDRESS_RECEIVE_SELECTOR.fullmatch(value) is None
-            and not ADDRESS_TOPIC.fullmatch(value))
+            and not ADDRESS_TOPIC.fullmatch(value)
+            and not address_receiver_combined_events(use, manifest))
+
+
+def address_receiver_combined_events(use, manifest):
+    at, config = _search(use)
+    if config is None:
+        return None
+    prompt = at.nearest("CaseSearchProperty")
+    if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) is None:
+        return False
+    saved = prompt.get("receiver_expression")
+    if not isinstance(saved, str) or any(char in saved for char in '"\\\r\n\f'):
+        return False
+    topic, sep, remaining = saved.partition("-")
+    if not sep or not re.search(r"[.\t ]", topic) or not topic.strip():
+        return False
+    parts = remaining.split("-", 1)[0].split("||")
+    return not ADDRESS_OBJECT_MEMBERS.intersection(parts)
 
 
 def address_receiver_retains_suffix(use, manifest):
@@ -13322,7 +13373,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -16853,6 +16904,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
+    "forms-and-case-writes/subcases-reference-id-unicode-writer": unicode_basic_index_name,
     "forms-and-case-writes/subcases-reference-id-not-xml-name": nonxml_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
@@ -17204,6 +17256,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
     "application-and-settings/translations-generated-case-image": generated_case_image,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
+    "application-and-settings/translations-generated-navigation-local-address-without-file": generated_navigation_local_address_without_file,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference
     ),
@@ -17217,6 +17270,7 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
+    "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,

@@ -1239,6 +1239,79 @@ export const PLATFORM_MODEL_CHECKS = {
 			new Set(["city"]),
 		);
 	},
+	"search-address-event-list-android": () => {
+		const picker = (name: string) =>
+			({
+				kind: "address",
+				type: "address",
+				uuid: testUuid(name),
+				name,
+				label: name,
+			}) as const;
+		const home = picker("home");
+		const office = picker("office");
+		const receiver = simpleSearchInputDef(
+			testUuid("city"),
+			"city",
+			"City",
+			"text",
+			"city",
+			{
+				addressReceiver: {
+					kind: "address-events",
+					subscriptions: [
+						{
+							before: "",
+							event: {
+								kind: "picker",
+								source: home.uuid,
+								namespace: ".lookup",
+							},
+						},
+						{ before: " ", event: { kind: "picker", source: office.uuid } },
+					],
+					trailingSpace: "",
+					parts: ["city", "region"],
+				},
+			},
+		);
+		const inputs = [home, office, receiver];
+		const answers = new Map([["city", "Entered on device"]]);
+		expect(drawnSearchInputs(inputs, ANDROID)).toEqual([receiver]);
+		for (const source of [home.uuid, office.uuid]) {
+			const pick = { region: "Upper valley" };
+			expect(
+				applySearchAddressMessage(
+					answers,
+					inputs,
+					source,
+					pick,
+					undefined,
+					ANDROID,
+				).answers,
+			).toEqual(answers);
+			expect(
+				applySearchAddressMessage(
+					answers,
+					inputs,
+					source,
+					pick,
+					undefined,
+					WEB_APPS,
+				).answers.get("city"),
+			).toBe("Upper valley");
+			expect(
+				applySearchAddressMessage(
+					answers,
+					inputs,
+					source,
+					null,
+					undefined,
+					WEB_APPS,
+				).answers.has("city"),
+			).toBe(false);
+		}
+	},
 	"search-address-clear-android": (on: Platform) => {
 		const picker = {
 			kind: "address",
