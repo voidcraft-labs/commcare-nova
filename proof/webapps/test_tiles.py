@@ -532,12 +532,14 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     "my.parent[contains(@relationship, 'hil')]/@relationship",
     "*[contains(@relationship, 'hil')][1]/@relationship",
     "my.parent[contains(concat(@case_type, ':', @relationship), 'hold:chi')]/@relationship",
+    "*[@relationship = 'child'][position() = 1.0000000000005]/@relationship",
+    "*[@relationship = 'child'][position() = 1.0000000000015]/@relationship",
 ], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
         "wildcard-each-then-filter", "wildcard-filter-then-compare-position", "unicode-index", "jvm-index",
         "connection-text-prefix", "connection-text-suffix", "connection-text-contains", "wildcard-text-position",
-        "connection-combined-text"])
+        "connection-combined-text", "wildcard-position-within-tolerance", "wildcard-position-outside-tolerance"])
 def test_tile_connection_survives_editor_grouping_and_selection(
-    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
+    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier, request,
 ):
     from corehq import privileges
     from lxml import etree
@@ -655,9 +657,9 @@ def test_tile_connection_survives_editor_grouping_and_selection(
             if not jvm_name:
                 source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
             evidence(f"grouped-connection-reader-source-{evidence_slug}", source)
-            request = {"id": "grouped-connection-reader", "mode": "first-read", "input": source,
-                       "holds": [{"key": "app", "pointer": "", "value": None}]}
-            [reading] = retain.run_bundle([request])
+            reading_request = {"id": "grouped-connection-reader", "mode": "first-read", "input": source,
+                               "holds": [{"key": "app", "pointer": "", "value": None}]}
+            [reading] = retain.run_bundle([reading_request])
             assert reading["kind"] == "read", reading.get("findings")
             doc = reading["held"][0]["found"]
             if jvm_name:
@@ -672,12 +674,16 @@ def test_tile_connection_survives_editor_grouping_and_selection(
                 if "[position() <" in identifier:
                     grouping["predicates"].append({"kind": "compare-position", "operation": "<",
                                                    "left": "position", "right": 1.5})
+                elif "[position() =" in identifier:
+                    threshold = 1.0000000000015 if "0000015" in identifier else 1.0000000000005
+                    grouping["predicates"].append({"kind": "compare-position", "operation": "=",
+                                                   "left": "position", "right": threshold})
                 else:
                     grouping["predicates"].append({"kind": "position", "position": 1})
             elif text_test:
                 grouping["test"] = text_test
             assert doc["modules"][module_uuid]["caseListConfig"]["tile"]["grouping"] == grouping
-            [updated] = retain.run_bundle([{**request, "id": "grouped-connection-edit", "emitApplication": {
+            [updated] = retain.run_bundle([{**reading_request, "id": "grouped-connection-edit", "emitApplication": {
                 "appId": app_id, "domain": unit.domain, "mutations": [{
                     "kind": "renameForm", "uuid": doc["formOrder"][module_uuid][0], "newId": "Review the visit",
                 }],
@@ -701,7 +707,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         "*[@relationship = 'child'][position() < 1.5]/@relationship": "wildcard-filter-then-compare-position",
         "café/@relationship": "unicode-index",
         "ʰ/@relationship": "jvm-index",
-    }.get(identifier, identifier)
+    }.get(identifier, request.node.callspec.id)
     evidence(f"tile-grouping-{label}", {
         "screens": run.screens,
         "answers": [exchange.json() for exchange in run.answered("navigate_menu")],
@@ -728,8 +734,10 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     assert [_card(row) for row in listed["list"]["rows"]] == expected_cards
     assert selected["breadcrumbs"][-1] == "Ada"
     assert opened["form"]["title"] == "Follow up"
-    expected = ("household" if group_by_type else "child" if group_by_relationship else riverside)
-    assert [question["label"] for question in opened["form"]["questions"]] == [f"Grouping target {expected}"]
+    expected = ("" if "1.0000000000015" in identifier else
+                "household" if group_by_type else "child" if group_by_relationship else riverside)
+    wording = f"Grouping target {expected}" if expected else "Grouping target"
+    assert [question["label"] for question in opened["form"]["questions"]] == [wording]
     if reopened is not None:
         evidence("grouped-connection-reopened", reopened.screens)
         assert not reopened.page_errors and not reopened.dialogs
@@ -737,7 +745,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         assert [_card(row) for row in relisted["list"]["rows"]] == expected_cards
         assert reselected["breadcrumbs"][-1] == "Ada"
         assert reentered["form"]["title"] == "Review the visit"
-        assert [question["label"] for question in reentered["form"]["questions"]] == [f"Grouping target {expected}"]
+        assert [question["label"] for question in reentered["form"]["questions"]] == [wording]
 
 
 @pytest.mark.parametrize("identifier", [
