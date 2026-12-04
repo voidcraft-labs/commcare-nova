@@ -589,6 +589,13 @@ function buildPlan(
 		const caseProperties = updateMap(op);
 		const identifier = op.links?.[0]?.identifier;
 		const held = op.placement;
+		const untranslatedReference =
+			form.type === "survey" &&
+			identifier === undefined &&
+			held?.kind === "basic" &&
+			(held.slot === "subcase" || held.slot === "subcase-row")
+				? held.unreadReference
+				: undefined;
 		const inactiveExtension =
 			op.condition?.kind === "match-none" &&
 			held?.kind === "basic" &&
@@ -607,7 +614,8 @@ function buildPlan(
 			// app brought in that stores `parent` is stored anew at its first
 			// publish with the same index built (`case-settings-respelled`).
 			reference_id:
-				identifier === undefined || identifier === "parent" ? "" : identifier,
+				untranslatedReference ??
+				(identifier === undefined || identifier === "parent" ? "" : identifier),
 			case_properties: caseProperties,
 			repeat_context: repeat === undefined ? "" : scopeOf(repeat).toXPath(),
 			// A several-case form's field-written child keeps its subcase with

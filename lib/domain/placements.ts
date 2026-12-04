@@ -42,6 +42,8 @@ export const basicPlacementSchema = z.discriminatedUnion("slot", [
 		index: z.number().int().nonnegative(),
 		/** Older inactive actions saved this metadata even though HQ builds a child link. */
 		inactiveExtension: z.literal(true).optional(),
+		/** The saved reference name of a subcase HQ builds without an index. */
+		unreadReference: z.string().optional(),
 	}),
 	/** The one basic subcase of its repeat, written at the row's `case`. Its
 	 *  index in `subcases` reaches no path, so it holds none. */
@@ -49,6 +51,8 @@ export const basicPlacementSchema = z.discriminatedUnion("slot", [
 		kind: z.literal("basic"),
 		slot: z.literal("subcase-row"),
 		inactiveExtension: z.literal(true).optional(),
+		/** The saved reference name of a subcase HQ builds without an index. */
+		unreadReference: z.string().optional(),
 	}),
 ]);
 export type BasicPlacement = z.infer<typeof basicPlacementSchema>;
@@ -155,10 +159,15 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				return a.externalIdCalendarDayField === b.externalIdCalendarDayField;
 			if (a.slot === "subcase" && b.slot === "subcase")
 				return (
-					a.index === b.index && a.inactiveExtension === b.inactiveExtension
+					a.index === b.index &&
+					a.inactiveExtension === b.inactiveExtension &&
+					a.unreadReference === b.unreadReference
 				);
 			if (a.slot === "subcase-row" && b.slot === "subcase-row")
-				return a.inactiveExtension === b.inactiveExtension;
+				return (
+					a.inactiveExtension === b.inactiveExtension &&
+					a.unreadReference === b.unreadReference
+				);
 			return true;
 		case "advanced":
 			return (
