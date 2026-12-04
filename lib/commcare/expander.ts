@@ -131,6 +131,7 @@ import {
 import { wireBuildProfiles } from "./installationProfiles";
 import { hqMenuBadges, projectMenuBadge } from "./menuBadge";
 import { emittedModuleKind } from "./moduleKind";
+import { placedMediaRef, withPlacedMediaFiles } from "./multimedia/placedFiles";
 import { requiredProjectSearchId } from "./suite/case-search/projectSearch";
 import { buildXFormSource } from "./xform/builder";
 import { serializeWire } from "./xpath/wire/serialize";
@@ -252,7 +253,7 @@ function formSourceProjection(
 ) {
 	const { doc } = plan;
 	const identity = opts.identity ?? DERIVED_WIRE_IDENTITY;
-	const assets = opts.assets;
+	const assets = opts.assets && withPlacedMediaFiles(authoredDoc, opts.assets);
 	return (moduleUuid: Uuid, formUuid: Uuid) => {
 		const mod = doc.modules[moduleUuid];
 		const form = doc.forms[formUuid];
@@ -1083,18 +1084,31 @@ function navigationMediaOverrides(
 			const values = byLanguage.get(language) ?? {};
 			if (iconAddress !== undefined) values[`${prefix}.icon`] = iconAddress;
 			else if (icon !== undefined && assets)
-				values[`${prefix}.icon`] = requireAssetRef(
-					icon,
-					assets,
-					"navigation icon translation",
-				);
+				values[`${prefix}.icon`] =
+					placedMediaRef(
+						icon,
+						localization.navigationSourcePath(
+							language,
+							carrier,
+							"icon",
+							"override",
+						),
+						assets,
+					) ?? requireAssetRef(icon, assets, "navigation icon translation");
 			if (audioAddress !== undefined) values[`${prefix}.audio`] = audioAddress;
 			else if (audioLabel !== undefined && assets)
-				values[`${prefix}.audio`] = requireAssetRef(
-					audioLabel,
-					assets,
-					"navigation audio translation",
-				);
+				values[`${prefix}.audio`] =
+					placedMediaRef(
+						audioLabel,
+						localization.navigationSourcePath(
+							language,
+							carrier,
+							"audio",
+							"override",
+						),
+						assets,
+					) ??
+					requireAssetRef(audioLabel, assets, "navigation audio translation");
 			byLanguage.set(language, values);
 		}
 	};

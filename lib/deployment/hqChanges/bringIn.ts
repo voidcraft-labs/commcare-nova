@@ -65,7 +65,7 @@ import {
 	renamedInNovaLine,
 } from "@/lib/publish/hqChangesCopy";
 import type { DeploymentView } from "../actions";
-import { type AdoptedMediaFile, assignMediaPaths } from "../adoption";
+import type { AdoptedMediaFile } from "../adoption";
 import { attachmentUrlTarget } from "../attachmentTarget";
 import {
 	DeploymentAppDeletedError,
@@ -1002,8 +1002,8 @@ async function takenFor(
 
 	/* The file at each path the app publishes: reported by no upload, learned by
 	 * content, the one each file taken was fetched by, else the previous record's. */
-	const keptPaths = assignMediaPaths(mediaPaths).rows.map(
-		(row) => row.wirePath,
+	const keptPaths = [...(boundary.prepared.assets?.values() ?? [])].map(
+		(asset) => asset.wirePath,
 	);
 	const fetchedBy = hqMediaRecordFromSource(
 		keptPaths,

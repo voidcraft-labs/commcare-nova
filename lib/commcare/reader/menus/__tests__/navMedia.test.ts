@@ -31,8 +31,8 @@ import {
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import { contentRunsOn } from "@/lib/domain/platformUses";
-import { previewNavigationMedia } from "@/lib/preview/engine/navigationMedia";
 import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
+import { previewNavigationMedia } from "@/lib/preview/engine/navigationMedia";
 import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
 import { localAppStringTable } from "../../../appStrings";
@@ -2129,4 +2129,54 @@ describe("an override of a generated media key in `translations`", () => {
 			),
 		).toHaveLength(3);
 	});
+});
+
+it("keeps the exact installation paths of one asset and previews the worker's missing file", async () => {
+	const key = "modules.m0.icon";
+	const reading = await readWithMedia(app(), (json) => {
+		json.modules[0].media_image = { en: MENU_ICON };
+		const form = json.modules[0].forms[0] as Record<string, unknown>;
+		form.media_image = { es: MENU_ICON_ALIAS };
+		json.translations = { en: { [key]: MENU_ICON_ALIAS } };
+		json.build_profiles = {
+			english: { name: "English", langs: ["en"] },
+			both: { name: "Both", langs: ["en", "es"] },
+		};
+	});
+	if (reading.kind !== "read")
+		throw new Error(JSON.stringify(reading.findings));
+	expect(reading.defects).toEqual([]);
+	const doc = reading.draft.doc;
+	const menu = doc.modules[doc.moduleOrder[0]];
+	const profiles = Object.values(doc.appSettings.installationProfiles ?? {});
+	const english = profiles.find(({ name }) => name === "English");
+	const both = profiles.find(({ name }) => name === "Both");
+	if (!english || !both) throw Error("Expected both installation profiles.");
+	const asset = testMediaAssetId("menu-icon");
+	const wire = manifestFor(doc);
+	const published = expandDoc(doc, { assets: wire });
+	expect(published.modules[0].media_image.en).toBe(MENU_ICON);
+	expect(published.modules[0].forms[0].media_image.es).toBe(MENU_ICON_ALIAS);
+	expect(published.translations?.en?.[key]).toBe(MENU_ICON_ALIAS);
+	for (const profile of [english, both]) {
+		const selected = profile.uuid === both.uuid;
+		const archive = compileCczParts(published, doc.appName, doc, {
+			assets: wire,
+			installationProfileUuid: profile.uuid,
+			runtimeTarget: {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			},
+		});
+		expect(archive.tables.en.get(key)).toBe(MENU_ICON_ALIAS);
+		const files = new Set(
+			archive.mediaEntries.map(({ path }) => jrFileRef(path)),
+		);
+		expect(files.has(MENU_ICON)).toBe(true);
+		expect(files.has(MENU_ICON_ALIAS)).toBe(selected);
+		expect(
+			previewNavigationMedia(doc, "eng", profile.uuid).projected(menu).icon,
+		).toBe(selected ? asset : undefined);
+	}
 });
