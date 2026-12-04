@@ -136,6 +136,7 @@ export interface ClaimCasesArgs {
 	/** Supplied by every search consumer. A separately authorized entry point has its own admission. */
 	readonly fromSearches?: readonly SearchClaimSelection[];
 	readonly sealedSearches?: readonly SealedSearchClaimSelection[];
+	readonly entryPointRestoreScope?: RestoreScope;
 	readonly endpointArguments?: readonly {
 		readonly audience: import("./postgres/previewCaseSelections").EndpointArgumentAudience;
 		readonly id: Uuid;
@@ -1316,6 +1317,13 @@ export interface CaseStore extends SchemaCaseStore {
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
+	/** The native case-fixture query reads the supplied identities and their
+	 * live hierarchy, independent of the worker's ordinary restore. */
+	readEndpointCaseFixture(args: {
+		readonly appId: string;
+		readonly caseType: string;
+		readonly caseIds: readonly string[];
+	}): Promise<SearchResultInstance>;
 
 	/** The patch a committed submission of this actor's form entry left on the
 	 * device (`SubmissionEnvelopeResult.caseDatabasePatch`), read from its

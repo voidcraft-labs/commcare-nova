@@ -39,8 +39,10 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./engine/caseDataBindingTelemetry";
+import { retainEndpointCaseFixture } from "./engine/endpointCaseFixture";
 import type { SealedPreviewSelection } from "./engine/formOpeningSnapshot";
 import { previewLookupData } from "./engine/lookupEvaluation";
+import { searchResultsSnapshotFromInstance } from "./engine/searchResultsSnapshot";
 import { signReceiptRunTransition } from "./engine/signedFormOpening";
 import { readPreviewLookup } from "./engine/workerLookupScope";
 import { prepareEntryPointLaunch } from "./entryPointLaunch";
@@ -65,7 +67,7 @@ const endpointArgumentEdit = z.strictObject({
 			kind: z.literal("append"),
 			id: uuidSchema,
 			editRevision: uuidSchema,
-			caseIds: z.array(z.string().min(1).max(255)).min(1).max(100),
+			caseIds: z.array(z.string().min(1)).min(1).max(100),
 		}),
 		z.strictObject({
 			kind: z.literal("remove"),
@@ -268,6 +270,18 @@ export async function launchEntryPointAction(input: {
 						"This icon's action changed. You can return to the list and try again.",
 				};
 		}
+		const endpoint = entryPointInventory(doc).find(
+			(item) => item.entryPoint.uuid === args.entryPointUuid,
+		);
+		const requirements =
+			endpoint && entryPointRequirements(doc, endpoint.target);
+		const fixtures =
+			context.device.platform === "web-apps" && requirements?.available
+				? requirements.caseFixtures
+				: [];
+		const argumentRun =
+			args.argumentRun ??
+			(fixtures.length && !icon ? uuidSchema.parse(randomUUID()) : undefined);
 		const selections: EntryPointSelection[] = [];
 		const pending: {
 			audience: EndpointArgumentAudience;
@@ -279,6 +293,35 @@ export async function launchEntryPointAction(input: {
 		for (const selection of args.selections) {
 			if ("caseIds" in selection) {
 				selections.push(selection);
+				if (
+					argumentRun &&
+					selection.caseIds.length > 0 &&
+					fixtures.some(({ moduleUuid }) => moduleUuid === selection.moduleUuid)
+				) {
+					const audience = caseArgumentAudience(context, doc, {
+						...args,
+						moduleUuid: selection.moduleUuid,
+						run: argumentRun,
+					});
+					if (!audience) return entryCaseArgumentsChanged;
+					const db = await getCaseStoreDatabase();
+					const draft = await beginEndpointCaseArguments(
+						db,
+						audience,
+						selection.caseIds.length,
+					);
+					const menu = menuWithInheritedCaseSettings(doc, selection.moduleUuid);
+					if (!draft || !menu?.caseType) return entryCaseArgumentsChanged;
+					const selected = await modifyEndpointCaseArguments(
+						db,
+						audience,
+						draft,
+						{ kind: "append", caseIds: selection.caseIds },
+						menuRecordTypes(menu.caseType, menu.caseListConfig),
+					);
+					if (!selected) return entryCaseArgumentsChanged;
+					pending.push({ audience, draft: selected });
+				}
 				continue;
 			}
 			if (!args.argumentRun || icon || !rules.severalCaseSelection)
@@ -372,7 +415,7 @@ export async function launchEntryPointAction(input: {
 				message:
 					"The app changed while the entry point was loading. Try again.",
 			};
-		if (result.kind === "ready" && pending.length && args.argumentRun) {
+		if (result.kind === "ready" && pending.length && argumentRun) {
 			const db = await getCaseStoreDatabase();
 			const prepared = result.launch;
 			const saved = await db.transaction().execute(async (tx) => {
@@ -388,6 +431,37 @@ export async function launchEntryPointAction(input: {
 				}
 				return refs;
 			});
+			for (const { audience } of pending) {
+				const fixture = fixtures.find(
+					({ moduleUuid }) => moduleUuid === audience.module,
+				);
+				const ref = saved.get(audience.module);
+				const selection = selections.find(
+					({ moduleUuid }) => moduleUuid === audience.module,
+				);
+				if (!fixture || !ref || !selection) continue;
+				const instance = await context.store.readEndpointCaseFixture({
+					appId: args.appId,
+					caseType: fixture.caseType,
+					caseIds: selection.caseIds,
+				});
+				const session = previewSessionValues(context.identity, context.device);
+				const snapshot = searchResultsSnapshotFromInstance(
+					instance,
+					false,
+					rules.indexesCaseSearch &&
+						doc.appSettings.searchResultMode === undefined
+						? true
+						: undefined,
+					{ projectSpace: session.user.commcare_project },
+				);
+				const fixtureDigest = await retainEndpointCaseFixture(
+					audience,
+					ref,
+					snapshot,
+				);
+				saved.set(audience.module, { ...ref, fixtureDigest });
+			}
 			postedArguments = pending.flatMap(({ audience }) => {
 				const ref = saved.get(audience.module);
 				return ref ? [{ audience, id: ref.id, revision: ref.revision }] : [];
@@ -424,7 +498,7 @@ export async function launchEntryPointAction(input: {
 				launch: {
 					...prepared,
 					menuSelections,
-					run: args.argumentRun,
+					run: argumentRun,
 					formTarget,
 					firstMenuSelections:
 						prepared.firstMenuSelections &&
@@ -454,6 +528,7 @@ export async function launchEntryPointAction(input: {
 				appId: args.appId,
 				caseIds: result.claimCaseIds.filter((caseId) => !staged.has(caseId)),
 				endpointArguments: postedArguments,
+				entryPointRestoreScope: context.restoreScope,
 				...(postedArguments.length > 0 && {
 					expectedAppMutationSeq: args.expectedSeq,
 				}),

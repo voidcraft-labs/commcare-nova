@@ -998,8 +998,9 @@ function ReadyFormScreen({
 				?.readsResults === true,
 		[mode, mod, formUuid, menuSource.doc, moduleUuid],
 	);
+	const endpointResults = opening?.projection.endpointSearchResults;
 	const searchResultsRefused =
-		readsSearchResults && searchState?.kind !== "completed";
+		readsSearchResults && !endpointResults && searchState?.kind !== "completed";
 	const searchParentCase = useMemo(
 		() =>
 			parentCaseConstraint(
@@ -1010,7 +1011,7 @@ function ReadyFormScreen({
 		[menuSource.doc, moduleUuid, menuCaseContext.parentCase],
 	);
 	const searchResults = useSearchResultsSnapshot({
-		enabled: readsSearchResults,
+		enabled: readsSearchResults && endpointResults === undefined,
 		formUuid,
 		appId,
 		doc: menuSource.doc,
@@ -1021,9 +1022,10 @@ function ReadyFormScreen({
 		language: language.language,
 	});
 	const searchResultsSnapshot =
-		searchResults.state.kind === "data"
+		endpointResults ??
+		(searchResults.state.kind === "data"
 			? searchResults.state.snapshot
-			: undefined;
+			: undefined);
 	const searchResultsReady =
 		!readsSearchResults || searchResultsSnapshot !== undefined;
 	const formNameUnitId = makeTranslationUnitId(
@@ -2769,6 +2771,7 @@ function ReadyFormScreen({
 									id: saved.id,
 									revision: saved.revision,
 									endpoint: saved.endpoint,
+									fixtureDigest: saved.fixtureDigest,
 									sourceModule: saved.sourceModule ?? submitted.moduleUuid,
 									linkedFrom: {
 										entry: submitted.entryKey,

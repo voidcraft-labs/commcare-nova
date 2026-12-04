@@ -118,6 +118,10 @@ export const sealedPreviewSelectionSchema = z.strictObject({
 	revision: uuidSchema,
 	sourceModule: uuidSchema.optional(),
 	endpoint: uuidSchema.optional(),
+	fixtureDigest: z
+		.string()
+		.regex(/^[0-9a-f]{64}$/)
+		.optional(),
 	linkedFrom: z
 		.strictObject({
 			entry: z.string().min(1),
@@ -134,6 +138,7 @@ export type SealedPreviewSelection = z.infer<
 export interface FormOpeningProjection {
 	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 	readonly recordSelection?: SealedPreviewSelection;
+	readonly endpointSearchResults?: import("./xpathInstances").SearchResultsSnapshot;
 	readonly webActivity?: WebFormActivityEntry;
 	/** A bound restore's start is the conservative proof of when the
 	 * worker could first see the rows. Held through the choice walk. */

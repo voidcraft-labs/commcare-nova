@@ -71,6 +71,7 @@ export function searchResultsSnapshotFromInstance(
 	{ rows, indices, primaryIds }: SearchResultInstance,
 	readsHitScore = false,
 	indexed?: true,
+	caseFixture?: { readonly projectSpace?: string },
 ): SearchResultsSnapshot {
 	if (readsHitScore && primaryIds.length)
 		throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
@@ -95,17 +96,24 @@ export function searchResultsSnapshotFromInstance(
 			opened_on: instantText(row.opened_on),
 			modified_on: instantText(row.modified_on),
 			external_id: row.external_id,
-			properties: primary.has(row.case_id)
-				? Object.fromEntries(
-						Object.entries(row.properties).filter(
-							([name]) => name !== "commcare_search_score",
-						),
-					)
-				: { ...row.properties, commcare_is_related_case: "true" },
+			properties: caseFixture
+				? {
+						...row.properties,
+						...(caseFixture.projectSpace !== undefined && {
+							commcare_project: caseFixture.projectSpace,
+						}),
+					}
+				: primary.has(row.case_id)
+					? Object.fromEntries(
+							Object.entries(row.properties).filter(
+								([name]) => name !== "commcare_search_score",
+							),
+						)
+					: { ...row.properties, commcare_is_related_case: "true" },
 			status: row.status === "closed" ? "closed" : "open",
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
-		totalMatches: primaryIds.length,
+		totalMatches: caseFixture ? rows.length : primaryIds.length,
 		...(indexed && { indexed }),
 	};
 }
