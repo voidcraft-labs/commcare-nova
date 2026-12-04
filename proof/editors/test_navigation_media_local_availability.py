@@ -92,6 +92,19 @@ def test_navigation_translation_keeps_the_files_each_installation_holds(hq, edit
         later_review()
 
 
+def _add_french_form_text(author, app_id):
+    def add_french(root, _form):
+        [english] = root.xpath("//*[local-name()='translation' and @lang='en']")
+        french = deepcopy(english)
+        french.set("lang", "fr")
+        french.attrib.pop("default", None)
+        english.addnext(french)
+
+    for menu, module in enumerate(operations.held_app(author.state, app_id).modules):
+        for form, _ in enumerate(module.forms):
+            ops.set_form_source(author, app_id, menu, form, add_french, what=f"French form text {menu}.{form}")
+
+
 def test_shared_navigation_uses_default_file_even_when_only_the_alias_is_installed(hq, editor_driver):
     from corehq.apps.app_manager.tasks import create_build_files_for_all_app_profiles
 
@@ -102,16 +115,7 @@ def test_shared_navigation_uses_default_file_even_when_only_the_alias_is_install
         app_id = base.build(author)
         _pages.set_languages(author, app_id, ["en", "fr"])
 
-        def add_french(root, _form):
-            [english] = root.xpath("//*[local-name()='translation' and @lang='en']")
-            french = deepcopy(english)
-            french.set("lang", "fr")
-            french.attrib.pop("default", None)
-            english.addnext(french)
-
-        for menu, module in enumerate(operations.held_app(state, app_id).modules):
-            for form, _ in enumerate(module.forms):
-                ops.set_form_source(author, app_id, menu, form, add_french, what=f"French form text {menu}.{form}")
+        _add_french_form_text(author, app_id)
         for field, default, french in (
             ("image", ORDINARY_IMAGE, TRANSLATED_IMAGE),
             ("audio", ORDINARY_AUDIO, TRANSLATED_AUDIO),
@@ -369,13 +373,14 @@ def test_target_uploaded_logo_keeps_a_case_image_in_every_named_installation(hq,
 
     config = replace(
         case_lists.BASE.configuration,
-        privileges=case_lists.BASE.configuration.privileges | {"BUILD_PROFILES"},
+        privileges=case_lists.BASE.configuration.privileges | {"BUILD_PROFILES", "COMMCARE_LOGO_UPLOADER"},
     )
     base = replace(case_lists.BASE, configuration=config)
     with hq_check(config) as (state, _):
         author = Authoring(state, {}, base.id, editor_driver, state.operation)
         app_id = base.build(author)
         _pages.set_languages(author, app_id, ["en", "fr"])
+        _add_french_form_text(author, app_id)
         case_list_icon_column_over_values(author, app_id)
         slot = "hq_logo_android_home"
         logo = _pages.upload_logo(author, app_id, slot)
