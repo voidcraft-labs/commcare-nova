@@ -399,6 +399,12 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
         app_id = BASE.build(authoring)
         for position in BASE.vellum:
             ops.builder_save(authoring, app_id, *position)
+        if native:
+            def hidden_area(text):
+                return text.replace("<notes />", "<native_area /><notes />", 1).replace(
+                    "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" /><itext>', 1,
+                )
+            _edit(authoring, app_id, "constant-area", hidden_area, menu=1)
         if automatic:
             def add_automatic_case(app):
                 form = app.get_module(1).get_form(0)
@@ -410,7 +416,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
                 ))
                 if native:
                     form.actions.open_cases.append(AdvancedOpenCaseAction(
-                        case_tag="open_observation", case_type="observation",
+                        case_tag="open_observation", case_type="member",
                         open_condition=FormActionCondition(type="always"),
                         name_update=ConditionalCaseUpdate(question_path="/data/native_area"),
                         case_indices=[CaseIndex(tag=tag, reference_id="observed", relationship="child")],
@@ -420,13 +426,7 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             form_id = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
             saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
-        if native:
-            def hidden_area(text):
-                return text.replace("<notes />", "<native_area /><notes />", 1).replace(
-                    "<itext>", '<bind nodeset="/data/native_area" calculate="&apos;Cedar district&apos;" /><itext>', 1,
-                )
-            _edit(authoring, app_id, "constant-area", hidden_area, menu=1)
-        else:
+        if not native:
             _edit(authoring, app_id, "record-area-on-selected-household", lambda text: _with_blocks(
                 text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
             ), menu=1)
@@ -483,7 +483,8 @@ def test_save_to_case_uses_the_named_advanced_selection_independently_of_its_edi
             if native:
                 assert selected.type == "district"
                 assert selected.case_json["native_area"] == "Cedar district"
-                [observation] = [entry.case for entry in applied.touched.values() if entry.case.type == "observation"]
+                [observation] = [entry.case for case_id, entry in applied.touched.items()
+                                 if case_id != MEMBER and entry.case.type == "member"]
                 [link] = observation.indices
                 assert (link.identifier, link.referenced_id, link.referenced_type) == ("observed", OTHER, "household")
                 assert observation.name == "Cedar district"

@@ -10084,7 +10084,7 @@ def _navigation_audio_address_shapes():
     return (
         refused("app", app(url), key, "/translations"),
         refused("app", app("legacy audio address"), key, "/translations"),
-        accepted("app", app(url, locale_key="modules.m1.audio"), key, "/translations"),
+        accepted("app", app(url, locale_key="modules.m1.audio"), key, "/translations", standing=manifest_usage.HELD),
         accepted("app", app(local), key, "/translations", standing=manifest_usage.HELD),
     )
 

@@ -15910,13 +15910,21 @@ def _tile_selector_test(node):
 def _tile_connection_step(identifier):
     from proof.checks.xpath_tree import tree
 
-    parsed = tree(identifier)
+    # The common syntax tree ports the Android lexer. Web Apps accepts some
+    # other XML names, so parse the surrounding axes and predicates with an
+    # ASCII first step, then restore the independently checked connection name.
+    visible = identifier.lstrip(" \t\n\r")
+    first = re.split(r"[\[ /\t\n\r]", visible, maxsplit=1)[0]
+    replacement = first and not first.isascii() and _tile_group_connection_name(first)
+    parsed = tree("_nova_connection" + visible[len(first):] if replacement else identifier)
     if parsed is None or parsed[:3] != ("path", None, None):
         return None
     steps = parsed[3]
     if not steps:
         return None
     kind, axis, name, tests = steps[0]
+    if replacement:
+        name = first
     if (kind == "step" and axis == "child" and (name == "*" or _tile_group_connection_name(name))
             and (len(steps) == 1 or len(steps) == 2 and steps[1] in (
                 ("step", "attribute", "case_type", ()), ("step", "attribute", "relationship", ()),
