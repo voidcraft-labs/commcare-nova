@@ -51,6 +51,7 @@ import {
 	type HqFailure,
 	hqReadCircumstance,
 } from "@/lib/commcare/hq/failure";
+import { unheldListFirstSearchPositions } from "@/lib/commcare/hq/listFirstSearch";
 import {
 	locationComparisonSource,
 	sourceCapturesLocation,
@@ -270,6 +271,11 @@ export function reviewMatchingSource(
 	};
 	if (
 		baseline.firstPublishReview === "required" ||
+		unheldListFirstSearchPositions(
+			reference.doc,
+			exportIdentityOf(reference.doc, targetIdentity).identity,
+			basis.source,
+		).length > 0 ||
 		fileReviewMoved(removed, baseline) ||
 		(basis.source.multimediaMap?.length &&
 			basis.head.seq !== baseline.novaRevision &&
@@ -1294,6 +1300,11 @@ async function computeWith(
 			!unownedAndroidSelection &&
 			!legacyLocationDiffers &&
 			baseline.firstPublishReview !== "required" &&
+			unheldListFirstSearchPositions(
+				head.doc,
+				exportIdentityOf(head.doc, targetIdentity).identity,
+				source,
+			).length === 0 &&
 			!fileReviewMoved(
 				removedHqFiles(normalized.normalized, {
 					published: [],
