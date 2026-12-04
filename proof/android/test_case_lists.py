@@ -1327,12 +1327,9 @@ def test_hq_generated_wording_names_an_independent_calculation(hq, editor_driver
                     answer = blobs.get_json(installed["answer"])
                     assert answer["install"] == "Installed", answer["install"]
                     lists = {
-                        walk_name: next(step["list"] for step in walk["steps"] if step["screen"] == LIST)
-                        for walk_name, walk in answer["walks"].items()
-                        if any(step["screen"] == LIST for step in walk.get("steps", ()))
+                        language: _first_list(answer["walks"][path])
+                        for language, path in (("en", "m0/m0-f1"), ("fr", "@language:fr/m0/m0-f1"))
                     }
-                    assert any(name.startswith("@language:fr") for name in lists), lists
-                    assert any(not name.startswith("@language:") for name in lists), lists
                 else:
                     lists = {layout: _list(served, archive, phase, "m0-f1", [])}
                 write_evidence(f"generated-calculated-sort-wording-{layout}-{phase}", {"keys": keys, "lists": lists})
