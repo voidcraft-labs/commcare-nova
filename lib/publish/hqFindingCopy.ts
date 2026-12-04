@@ -742,6 +742,8 @@ function manifestSentence(
 			);
 		return fixInHqSentence(subject, cause);
 	}
+	if (code === "questions/close-the-worker-record-in-save-to-case")
+		return "This form can close a worker’s own record. Nova brings in updates to worker records. You can review the close in CommCare HQ.";
 	const sentence =
 		(standing === "not-yet" ? NOT_YET_ENTRY_SENTENCES[code] : undefined) ??
 		FINDING_COPY[subject][standing];
