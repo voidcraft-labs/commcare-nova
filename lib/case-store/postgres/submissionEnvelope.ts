@@ -3560,11 +3560,14 @@ async function resolveOperationProgram(
 						slot,
 						reason: "case-link-target-is-self",
 					});
-    // An unsynced case can still be held under its signed device ID
-    // after it no longer appears in the current restore.
-    const openedAlias = knownRows.get(directId);
-    const restored = knownRows.get(receivedId) ??
-     (openedAlias?.receivedCaseId === receivedId ? openedAlias : undefined);
+				// An unsynced case can still be held under its signed device ID
+				// after it no longer appears in the current restore.
+				const openedAlias = knownRows.get(directId);
+				const restored =
+					knownRows.get(receivedId) ??
+					(openedAlias?.receivedCaseId === receivedId
+						? openedAlias
+						: undefined);
 				if (
 					restored === undefined &&
 					!entryNamedByCaseId.has(directId) &&
@@ -3753,8 +3756,7 @@ async function resolveOperationProgram(
 		// CommCare HQ's build then leaves
 		// the create block's own owner `-` (`autoset_owner_id_for_*`).
 		const ownerKept =
-			operation.ownerOnlyIfChanged === true &&
-			evaluatedText(bag?.owner) === "";
+			operation.ownerOnlyIfChanged === true && evaluatedText(bag?.owner) === "";
 		let preparedOwner: string | undefined;
 		if (operation.action === "create") {
 			const groupOwner =
@@ -4705,7 +4707,7 @@ async function loadTargetRows(
 			.where("c.app_id", "=", appId)
 			.where("c.project_id", "=", host.projectId)
 			.where(workerRowAvailable(host.actingUserId))
-			.where("c.case_id", "in", storedIds)
+			.where(sql<boolean>`c.case_id = ANY(${storedIds}::text[])`)
 			.orderBy("c.case_id")
 			.forUpdate("c");
 		if (currentAccess && restrict) qb = currentAccess.restrict(qb, "c");
