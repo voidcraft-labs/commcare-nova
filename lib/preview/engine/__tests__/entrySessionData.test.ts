@@ -512,6 +512,42 @@ describe("entrySessionData", () => {
 		expect(several.data.selected_cases_parent_ids).toBe("household ");
 	});
 
+	it("matches Core's space-delimited group companion while keeping the actual case ID selected", () => {
+		const doc = tileFixture("grouped-one");
+		const [module] = doc.moduleOrder;
+		const [form] = doc.formOrder[module];
+		const config = doc.modules[module].caseListConfig;
+		if (!config) throw Error("Expected a case list");
+		config.selection = { kind: "multiple", maximum: 3 };
+		const parent = (caseId: string, ancestor: string) => ({
+			case_id: caseId,
+			ancestor_id: ancestor,
+			identifier: "parent",
+			relationship: "child",
+			depth: 1,
+			target_case_type: "household",
+		});
+		const opened = session(doc, form, {
+			boundCases: [{ caseId: "compound id" }],
+			caseDatabase: {
+				rows: [
+					row("id", "visit"),
+					row("compound id", "visit"),
+					row("other", "visit"),
+				],
+				indices: [
+					parent("id", "second-home"),
+					parent("compound id", "first-home"),
+					parent("other", "other-home"),
+				] as CaseDatabaseSnapshot["indices"],
+			},
+		});
+		expect(opened.selectedCases).toEqual({ selected_cases: ["compound id"] });
+		expect(opened.data.selected_cases_parent_ids).toBe(
+			"second-home first-home",
+		);
+	});
+
 	it("reads the inherited group companion from the aligned form selection", () => {
 		const doc = followupNestedDoc({ sameCaseType: true });
 		const { root, childForm } = nestSecondModule(doc);
