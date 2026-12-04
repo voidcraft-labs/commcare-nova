@@ -612,7 +612,12 @@ export function applyModuleMutation(
 			}
 			if (mut.sortPatch !== undefined) {
 				if (mut.sortPatch === null) delete current.sort;
-				else current.sort = structuredClone(mut.sortPatch);
+				else {
+					const savedFieldSort = current.sort?.savedFieldSort;
+					current.sort = structuredClone(mut.sortPatch);
+					if (savedFieldSort && !current.sort.savedFieldSort)
+						current.sort.savedFieldSort = savedFieldSort;
+				}
 				return;
 			}
 			if (mut.tilePatch !== undefined) {

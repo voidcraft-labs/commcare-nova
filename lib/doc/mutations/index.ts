@@ -36,7 +36,7 @@ import {
 	ReferenceIndexBatch,
 } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
-import { ownRecordValue } from "@/lib/domain";
+import { ownRecordValue, savedFieldSortId } from "@/lib/domain";
 import { assertNever } from "@/lib/utils/assertNever";
 import { normalizeBlueprintOwnRecords } from "../ownRecords";
 import { applyAppMutation } from "./app";
@@ -296,32 +296,40 @@ export function applyMutations(
 	for (const mut of reductionMutations) {
 		results.push(applyOne(draft, mut, batch, above));
 	}
-	// A saved named-tile row repeats an existing sort rule. Drop it if a
-	// completed edit changes those rules or no longer uses the layout.
+	// Keep the relative positions of surviving imported occurrences. The
+	// shared order plan fits new rules around them when publishing or previewing.
 	for (const mod of Object.values(draft.modules)) {
 		const config = mod.caseListConfig;
-		const saved = config?.savedNamedTileSortRows;
-		if (!config || !saved) continue;
-		const last = new Map(saved.map((uuid, index) => [uuid, index]));
-		const rules = [
+		if (config?.tile?.alternatePropertyColumns) {
+			const present = new Set(config.columns.map(({ uuid }) => uuid));
+			const remaining = config.tile.alternatePropertyColumns.filter((uuid) =>
+				present.has(uuid),
+			);
+			if (!config.tile.namedSlots || remaining.length === 0)
+				delete config.tile.alternatePropertyColumns;
+			else if (remaining.length !== config.tile.alternatePropertyColumns.length)
+				config.tile.alternatePropertyColumns = remaining;
+		}
+		if (!config?.savedNamedTileSortRows) continue;
+		const rules = new Set([
 			...config.columns.flatMap((column) =>
 				column.sort
-					? [{ uuid: column.uuid, priority: column.sort.priority }]
+					? [
+							column.uuid,
+							...(column.sort.savedFieldSort
+								? [savedFieldSortId(column.uuid)]
+								: []),
+						]
 					: [],
 			),
-			...(config.calculatedSorts ?? []),
-		].sort((a, b) => a.priority - b.priority);
-		let previous = -1;
-		const matches =
-			last.size === rules.length &&
-			rules.every(({ uuid }) => {
-				const position = last.get(uuid);
-				if (position === undefined || position <= previous) return false;
-				previous = position;
-				return true;
-			});
-		if (!config.tile?.namedSlots || !matches)
+			...(config.calculatedSorts ?? []).map((rule) => rule.uuid),
+		]);
+		const remaining = config.savedNamedTileSortRows.filter((uuid) =>
+			rules.has(uuid),
+		);
+		if (!config.tile?.namedSlots || remaining.length < 2)
 			delete config.savedNamedTileSortRows;
+		else config.savedNamedTileSortRows = remaining;
 	}
 	batch.finish(draft as unknown as BlueprintDoc);
 	// Translation overlays are dependent state of the final structural
