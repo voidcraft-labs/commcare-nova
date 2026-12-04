@@ -277,13 +277,15 @@ it.each(["family", "member"])(
 );
 
 it.each([
-	["always", "before"],
-	["always", "2025-04-06"],
-	["edit", "before"],
-	["edit", "2025-04-06"],
+	["always", "before", true],
+	["always", "2025-04-06", true],
+	["always", "before", false],
+	["edit", "before", true],
+	["edit", "before", false],
+	["edit", "2025-04-06", true],
 ] as const)(
-	"saves the Basic worker calendar day in signed Preview with %s and opening value %s",
-	async (mode, previous) => {
+	"saves the Basic worker calendar day in signed Preview with %s, opening value %s and relevance %s",
+	async (mode, previous, relevant) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic Basic worker calendar day");
 		const sourceInput = JSON.parse(
 			readFileSync(
@@ -293,7 +295,7 @@ it.each([
 		) as LaneReadInput;
 		const imported = await readForLane(sourceInput);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
-		const app = `signed-worker-day-${mode}-${previous}`;
+		const app = `signed-worker-day-${mode}-${previous}-${relevant}`;
 		const source = { ...imported.doc, appId: app };
 		const [module] = source.moduleOrder;
 		const form = source.formOrder[module][3];
@@ -314,7 +316,7 @@ it.each([
 					kind: "updateField",
 					uuid: question,
 					targetKind: "datetime",
-					patch: { label },
+					patch: { label, ...(!relevant && { relevant: matchNone() }) },
 				},
 			],
 			LOOKUP_CONTEXT_UNAVAILABLE,
@@ -398,7 +400,10 @@ it.each([
 				openingLookup: restoreOpeningLookup(opening.projection.lookup),
 			});
 			const instant = "2025-04-06T06:24:47.125Z";
-			expect(await engine.setValueAtAsync("/data/seen_at", instant)).toBe(true);
+			if (relevant)
+				expect(await engine.setValueAtAsync("/data/seen_at", instant)).toBe(
+					true,
+				);
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: request.bound },
 				request.entry,
@@ -436,7 +441,7 @@ it.each([
 				{
 					case_id: "own-worker",
 					day:
-						mode === "edit" && previous === "2025-04-06"
+						!relevant || (mode === "edit" && previous === "2025-04-06")
 							? "changed after opening"
 							: "2025-04-06",
 					kept: null,
@@ -446,7 +451,7 @@ it.each([
 					case_id: "visited-household",
 					day: null,
 					kept: "original note",
-					full_clock: true,
+					full_clock: relevant ? true : null,
 				},
 			]);
 		} finally {
