@@ -2228,9 +2228,18 @@ it("binds an Android Search companion receipt to its Advanced opening and choice
 	});
 });
 
-it.each(["automatic", "shared"] as const)(
-	"signed %s Advanced routes close the actual opening record of another type",
-	async (route) => {
+it.each([
+	["automatic", "close"],
+	["shared", "close"],
+	["automatic", "property"],
+	["shared", "property"],
+	["automatic", "native-property"],
+	["shared", "native-property"],
+	["automatic", "retype"],
+	["shared", "retype"],
+] as const)(
+	"signed %s Advanced routes apply a %s to the actual opening record of another type",
+	async (route, change) => {
 		const shared = testUuid("shared-direct-selection");
 		const alternate = "visitor";
 		const actual = "visitor-opened";
@@ -2255,22 +2264,39 @@ it.each(["automatic", "shared"] as const)(
 						"The Advanced visit needs two choices and two writes.",
 					);
 				const target = earlier.target;
-				visit.caseOperations = visit.caseOperations?.map((action) =>
-					action === earlier
-						? {
-								action: "close",
-								id: "close_first",
-								uuid: earlier.uuid,
-								caseType: earlier.caseType,
-								target,
-								placement: {
-									kind: "save-to-case",
-									path: ["nova_operations", "close_first"],
-									directSelectionId: true,
-								},
-							}
-						: action,
-				);
+				visit.caseOperations = visit.caseOperations?.map((action) => {
+					if (action !== earlier) return action;
+					if (change === "native-property") {
+						return {
+							...earlier,
+							placement: { kind: "advanced", tag: first.tag },
+						};
+					}
+					const id = change === "close" ? "close_first" : "update_first";
+					const placement = {
+						kind: "save-to-case",
+						path: ["nova_operations", id],
+						directSelectionId: true,
+						...(change === "retype" && { noRetypeKeyGuard: true }),
+					} as const;
+					if (change === "close")
+						return {
+							action: "close",
+							id,
+							uuid: earlier.uuid,
+							caseType: earlier.caseType,
+							target,
+							placement: { ...placement, path: [...placement.path] },
+						};
+					return {
+						...earlier,
+						placement: { ...placement, path: [...placement.path] },
+						...(change === "retype" && {
+							retype: earlier.caseType,
+							writes: [],
+						}),
+					};
+				});
 				blueprint.caseTypes?.push({ name: alternate, properties: [] });
 				const incoming = Object.values(blueprint.forms).find(
 					(form) => form.name === "Open the assigned pair",
@@ -2371,14 +2397,32 @@ it.each(["automatic", "shared"] as const)(
 		);
 		expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
 		const { rows } = await pool.query(
-			`SELECT case_id, status, properties->>'second_note' AS note FROM cases
+			`SELECT case_id, status, case_type, properties->>'second_note' AS note, properties->>'first_note' AS earlier FROM cases
 			 WHERE app_id=$1 AND project_id=$2 AND case_id IN ('training-2', $3, 'visitor-absent') ORDER BY case_id`,
 			[app, project, actual],
 		);
 		expect(rows).toEqual([
-			{ case_id: "training-2", status: "open", note: "Visit completed" },
-			{ case_id: "visitor-absent", status: "open", note: null },
-			{ case_id: actual, status: "closed", note: null },
+			{
+				case_id: "training-2",
+				status: "open",
+				case_type: "person",
+				note: "Visit completed",
+				earlier: null,
+			},
+			{
+				case_id: "visitor-absent",
+				status: "open",
+				case_type: alternate,
+				note: null,
+				earlier: null,
+			},
+			{
+				case_id: actual,
+				status: change === "close" ? "closed" : "open",
+				case_type: change === "retype" ? "person" : alternate,
+				note: null,
+				earlier: change.endsWith("property") ? "Visit completed" : null,
+			},
 		]);
 	},
 );
