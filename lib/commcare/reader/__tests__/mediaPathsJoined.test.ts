@@ -25,7 +25,7 @@ import { proseText } from "@/lib/domain";
 import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { mediaManifest } from "../../__tests__/mediaWireFixtures";
 import { expandDoc } from "../../expander";
-import type { AssetManifest } from "../../multimedia/assetWirePath";
+import { type AssetManifest, jrFileRef } from "../../multimedia/assetWirePath";
 import { hqFileReferences } from "../../multimedia/hqFileReferences";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import { matchingResolver } from "../identity";
@@ -313,6 +313,55 @@ describe("one file under two paths", () => {
 				),
 			),
 		);
+	});
+
+	it("keeps a published navigation image when a form reuses it as a question image", async () => {
+		const original = twoMenus();
+		const [first] = original.moduleOrder;
+		const builtIn = builtinIconRef("register");
+		original.forms[original.formOrder[first][0]].icon = builtIn;
+		const assets = new Map(mediaManifest());
+		const picture = assets.get(ICON);
+		if (!picture) throw new Error("The fixture has no image.");
+		assets.set(builtIn, {
+			...picture,
+			assetId: builtIn,
+			wirePath: "commcare/image/published-icon.png",
+		});
+		const path = exported(assets, builtIn);
+		const body = exportedBody(original, { expand: { assets } });
+		const attachments = body._attachments as Record<string, string>;
+		for (const [name, source] of Object.entries(attachments))
+			attachments[name] = source.replaceAll(exported(assets, LABEL), path);
+		const resolved = new Map(
+			[...assets].map(([assetId, media]) => [
+				jrFileRef(media.wirePath),
+				{ kind: "asset", assetId, mediaKind: media.kind } as const,
+			]),
+		);
+		const outcome = await readHqApp(
+			await inputFor(body, {
+				resolver: matchingResolver(
+					original.appId,
+					externalIdentityMap(original, DERIVED_WIRE_IDENTITY),
+				),
+				recordDialect: recordDialectRoundTrip,
+				media: {
+					resolve: (address) => resolved.get(address) ?? { kind: "no-entry" },
+				},
+			}),
+		);
+		const read = clean(outcome);
+		const commit = mutationCommitVerdict(
+			original,
+			diffDocsToMutations(original, read.doc),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!commit.ok) throw new Error(JSON.stringify(commit.findings));
+		const published = expandDoc(commit.nextDoc, { assets });
+		expect(Object.values(published._attachments)).toHaveLength(2);
+		for (const source of Object.values(published._attachments))
+			expect(source).toContain(`<value form="image">${path}</value>`);
 	});
 
 	it("reads the second form's label picture at another path as the same asset", async () => {

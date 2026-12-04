@@ -43,6 +43,7 @@ import {
 	builtinIconRef,
 	type IconSlug,
 	iconCatalogEntry,
+	isBuiltinIconRef,
 	type Media,
 	type MediaAssetId,
 	mediaAssetIdSchema,
@@ -63,7 +64,7 @@ import { type GuardedMutateOutcome, guardedMutate } from "../common";
  * Reuses the domain's bundle schema (`sharedMediaValuesSchema`, the stored
  * `mediaValuesSchema` without the inline video only a question's label
  * plays) so the tool boundary and the stored shape can't drift — strict,
- * optional `mediaAssetIdSchema` slots, none carrying a `.transform()`, so it
+ * optional image and uploaded-media slots, with no `.transform()`, so it
  * lowers cleanly to JSON Schema for the provider tool-input compiler.
  *
  * Clearing a slot is "omit it from the bundle" — an absent key resolves
@@ -146,7 +147,7 @@ export function bundleExpectations(
 	carrierPhrase: string,
 ): MediaAttachExpectation[] {
 	const out: MediaAttachExpectation[] = [];
-	if (media.image !== undefined) {
+	if (media.image !== undefined && !isBuiltinIconRef(media.image)) {
 		out.push({
 			assetId: media.image,
 			kind: "image",
