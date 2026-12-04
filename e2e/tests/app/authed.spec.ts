@@ -2723,6 +2723,45 @@ test.describe("authenticated builder", () => {
 		});
 	});
 
+	test("an ordered tile filter keeps focus while its pattern is edited", {
+		tag: "@seed:workspace",
+	}, async ({ scenario, page }) => {
+		const seed = seedFor(scenario, "workspace");
+		const route = seed.caseWorkspace.routes.groupedResults;
+		await openBuilder(page, route);
+		await expectBuilderDataLoaded(page);
+		await page.getByRole("switch", { name: "Filter the connection" }).click();
+		await page
+			.getByRole("combobox", { name: "Comparison", exact: true })
+			.click();
+		await page.getByRole("option", { name: "Contains", exact: true }).click();
+		await page
+			.getByRole("button", { name: "Choose by position", exact: true })
+			.click();
+		const pattern = page.getByRole("textbox", {
+			name: "Second value text",
+			exact: true,
+		});
+		await expect(pattern).toHaveValue("child");
+		await pattern.fill("");
+		const saved = page.waitForResponse(
+			(response) =>
+				new URL(response.url()).pathname ===
+					`/api/apps/${seed.caseWorkspace.appId}` &&
+				response.request().method() === "PUT" &&
+				(response.request().postData() ?? "").includes('"value":"hil"'),
+		);
+		const [response] = await Promise.all([
+			saved,
+			pattern.pressSequentially("hil"),
+		]);
+		expect(response.ok()).toBe(true);
+		await expect(pattern).toHaveValue("hil");
+		await expect(pattern).toBeFocused();
+		await openBuilder(page, route);
+		await expect(pattern).toHaveValue("hil");
+	});
+
 	/**
 	 * The tile's AUTHORING surface, which the parity test above never
 	 * enters. Everything asserted here is something a state test cannot
