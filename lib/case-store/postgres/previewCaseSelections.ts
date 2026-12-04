@@ -308,6 +308,8 @@ export async function readSealedPreviewSelection(
 	linked?: {
 		readonly entry: string;
 		readonly form: Uuid;
+		readonly module: Uuid;
+		readonly legacyModule: Uuid;
 		readonly openingCarryScope: string;
 	},
 ): Promise<
@@ -333,6 +335,7 @@ export async function readSealedPreviewSelection(
 			WHERE f.app_id = s.app_id AND f.project_id = s.project_id AND f.created_by = s.actor_id
 				AND f.entry_key = ${linked.entry} AND f.form_uuid = ${linked.form}
 				AND f.result->>'openingCarryScope' = ${linked.openingCarryScope}
+				AND coalesce(f.result->>'openingModuleUuid', ${linked.legacyModule}) = ${linked.module}
 				AND f.result->>'blueprintDigest' = s.blueprint_digest
 				AND f.result->'recordSelection' = jsonb_build_object('id', s.id, 'revision', s.sealed_revision)
 		)`

@@ -51,6 +51,7 @@ import { uuidSchema } from "@/lib/domain/uuid";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { workerListDocument } from "@/lib/preview/workerModule";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import { previewMenuCaseContext } from "../../menuProjection";
@@ -3581,10 +3582,14 @@ it("submits the case retained before the first command after Back on Android", a
 	);
 });
 
-it.each([101, 501])(
-	"materializes an authorized selection of %i records, follows links and commits atomically",
+it.each([
+	{ maximum: 101, retype: false },
+	{ maximum: 501, retype: false },
+	{ maximum: 101, retype: true },
+])(
+	"materializes an authorized selection of $maximum records, follows links and commits atomically (changes type: $retype)",
 	{ timeout: 15_000 },
-	async (maximum) => {
+	async ({ maximum, retype }) => {
 		const offered = maximum + 29;
 		const hidden = offered + 1;
 		const lastSelected = `visit-${maximum}`;
@@ -3602,6 +3607,14 @@ it.each([101, 501])(
 						name: "person",
 						properties: [{ name: "visit_note", label: "Visit note" }],
 					},
+					...(retype
+						? [
+								{
+									name: "visit",
+									properties: [{ name: "visit_note", label: "Visit note" }],
+								},
+							]
+						: []),
 				],
 				modules: [
 					{
@@ -3642,19 +3655,45 @@ it.each([101, 501])(
 										kind: "text" as const,
 										id: "note",
 										label: "Note",
-										caseWrite: { caseType: "person", property: "visit_note" },
+										...((!retype || name !== "Review visits") && {
+											caseWrite: { caseType: "person", property: "visit_note" },
+										}),
 									},
 								],
 							},
 						],
 					})),
+					{
+						name: "Shared visit forms",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+					},
 				],
 			},
 			(candidate) => {
-				const [parent, source, destination] = candidate.moduleOrder;
+				const [parent, source, destination, shared] = candidate.moduleOrder;
 				candidate.modules[source].parentModuleUuid = parent;
+				candidate.modules[shared].formsFromMenu = { menuUuid: destination };
 				const form = candidate.forms[candidate.formOrder[source][0]];
 				delete form.postSubmit;
+				if (retype) {
+					const targetList = candidate.modules[destination].caseListConfig;
+					if (!targetList)
+						throw new Error("The linked form needs a case list.");
+					targetList.additionalCaseTypes = ["visit"];
+					form.caseOperations = [
+						...(form.caseOperations ?? []),
+						{
+							uuid: testUuid("retype all checked records"),
+							id: "retype_checked_records",
+							action: "update",
+							caseType: "person",
+							target: { kind: "session" },
+							retype: "visit",
+						},
+					];
+				}
 				const destinationForm = candidate.formOrder[destination][0];
 				candidate.forms[destinationForm].activityKeyText = {
 					carrier: {
@@ -3674,6 +3713,8 @@ it.each([101, 501])(
 				];
 			},
 		);
+		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
 		await h.seedAppWithBlueprint(doc, {
 			id: app,
 			owner: member.id,
@@ -3719,6 +3760,91 @@ it.each([101, 501])(
 				caseListConfig: doc.modules[moduleUuid].caseListConfig,
 				snapshotOf,
 			});
+		const shared = doc.moduleOrder[3];
+		const sharedForm = doc.formOrder[doc.moduleOrder[2]][0];
+		const sharedDoc = workerListDocument(doc, shared);
+		const sharedScope = { ...args, moduleUuid: shared };
+		const readShared = {
+			...sharedScope,
+			blueprint: sharedDoc,
+			caseType: "person",
+			caseListConfig: sharedDoc.modules[shared].caseListConfig,
+		};
+		const sharedDraft = await openPreviewSelectionAction(readShared);
+		if (sharedDraft.kind !== "selection")
+			throw new Error(JSON.stringify(sharedDraft));
+		expect(sharedDraft.selection.maximum).toBe(maximum + 1);
+		const sharedChecked = await updatePreviewSelectionAction({
+			...sharedScope,
+			selection: sharedDraft.selection.id,
+			editRevision: sharedDraft.selection.editRevision,
+			operation: { kind: "choose", caseId: "visit-1", checked: true },
+		});
+		if (sharedChecked.kind !== "selection")
+			throw new Error(JSON.stringify(sharedChecked));
+		const sharedSeal = await openPreviewSelectionAction({
+			...readShared,
+			snapshotOf: {
+				id: sharedChecked.selection.id,
+				editRevision: sharedChecked.selection.editRevision,
+			},
+		});
+		if (sharedSeal.kind !== "selection" || !sharedSeal.selection.revision)
+			throw new Error(JSON.stringify(sharedSeal));
+		const sharedEntry = testUuid("shared menu large selection entry");
+		const sharedOpening = await readFormOpeningAction(
+			{
+				app,
+				form: sharedForm,
+				module: shared,
+				run: args.previewRun,
+				entry: sharedEntry,
+				blueprintDigest: args.blueprintDigest,
+				recordSelection: {
+					id: sharedSeal.selection.id,
+					revision: sharedSeal.selection.revision,
+				},
+			},
+			args.device,
+		);
+		if (sharedOpening.kind !== "opening")
+			throw new Error(JSON.stringify(sharedOpening));
+		expect(sharedOpening.projection.primaryCaseIds).toEqual(["visit-1"]);
+		expect(
+			await submitFormAction(
+				{
+					kind: "followup",
+					selectionFromOpening: true,
+					formUuid: sharedForm,
+					entryKey: sharedEntry,
+					attachmentRefs: [],
+					operationAnswers: {
+						root: [
+							{
+								fieldUuid: doc.fieldOrder[sharedForm][0],
+								value: "Recorded through the shared menu",
+							},
+						],
+						repeats: [],
+					},
+					formOpening: {
+						module: shared,
+						run: args.previewRun,
+						evidence: sharedOpening.evidence,
+					},
+				},
+				app,
+				args.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				args.device,
+			),
+		).toMatchObject({
+			kind: "followup",
+			caseIds: ["visit-1"],
+		});
+
 		const opened = await open();
 		if (opened.kind !== "selection")
 			throw new Error(
@@ -3859,6 +3985,32 @@ it.each([101, 501])(
 				operation: { kind: "page", after: 0, size: 100 },
 			}),
 		).toMatchObject({ kind: "error" });
+		for (let start = 2; start <= maximum; start += 100) {
+			const caseIds = Array.from(
+				{ length: Math.min(100, maximum - start + 1) },
+				(_, index) => `visit-${start + index}`,
+			);
+			expect(await update({ kind: "choose-page", caseIds })).toMatchObject({
+				kind: "selection",
+			});
+		}
+		expect(await open({ id: run.selection, editRevision })).toMatchObject({
+			kind: "error",
+		});
+		expect(
+			await update({
+				kind: "choose",
+				caseId: `visit-${offered}`,
+				checked: false,
+			}),
+		).toMatchObject({
+			kind: "selection",
+			selection: { selected: maximum },
+		});
+		expect(await open({ id: run.selection, editRevision })).toMatchObject({
+			kind: "selection",
+			selection: { selected: maximum, revision: expect.any(String) },
+		});
 		const otherApp = `another-project-selection-${maximum}`;
 		const otherProject = "other-selection-project";
 		const otherDoc = { ...doc, appId: otherApp };
@@ -3928,7 +4080,7 @@ it.each([101, 501])(
 			throw new Error("Expected the signed case collection");
 		const expectedIds = Array.from(
 			{ length: maximum },
-			(_, i) => "visit-" + (i + 1),
+			(_, i) => `visit-${i + 1}`,
 		);
 		expect(opening.projection.primaryCaseIds).toEqual(expectedIds);
 		const child = doc.moduleOrder[1];
@@ -3976,34 +4128,42 @@ it.each([101, 501])(
 				`Expected the inherited collection, got ${childOpening.kind}`,
 			);
 		expect(childOpening.projection.primaryCaseIds).toEqual(expectedIds);
-		expect(
-			await submitFormAction(
-				{
-					kind: "followup",
-					selectionFromOpening: true,
-					formUuid: childForm,
-					entryKey: childRequest.entry,
-					attachmentRefs: [],
-					operationAnswers: {
-						root: [
-							{ fieldUuid: doc.fieldOrder[childForm][0], value: "Followed up" },
-						],
-						repeats: [],
-					},
-					formOpening: {
-						module: child,
-						run: args.previewRun,
-						evidence: childOpening.evidence,
-					},
+		const generation = testUuid("large selection device journal generation");
+		const childReceipt = await submitFormAction(
+			{
+				kind: "followup",
+				selectionFromOpening: true,
+				formUuid: childForm,
+				entryKey: childRequest.entry,
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [
+						{ fieldUuid: doc.fieldOrder[childForm][0], value: "Followed up" },
+					],
+					repeats: [],
 				},
-				app,
-				args.blueprintDigest,
-				undefined,
-				undefined,
-				undefined,
-				args.device,
-			),
-		).toMatchObject({ kind: "followup", caseIds: expectedIds });
+				formOpening: {
+					module: child,
+					run: args.previewRun,
+					evidence: childOpening.evidence,
+				},
+			},
+			app,
+			args.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			args.device,
+			undefined,
+			args.previewRun,
+			undefined,
+			generation,
+		);
+		expect(childReceipt).toMatchObject({
+			kind: "followup",
+			caseIds: expectedIds,
+			deviceJournal: { order: expect.any(String) },
+		});
 		expect(
 			(
 				await pool.query(
@@ -4012,10 +4172,18 @@ it.each([101, 501])(
 					[app],
 				)
 			).rows,
-		).toEqual([{ count: maximum }]);
+		).toEqual([{ count: retype ? 0 : maximum }]);
 
+		expect(
+			await readFormOpeningAction(linkedRequest, args.device),
+		).toMatchObject({
+			kind: "record-unavailable",
+		});
 		const linkedOpening = await readFormOpeningAction(
-			linkedRequest,
+			{
+				...linkedRequest,
+				receiptRange: { generation, last: childRequest.entry },
+			},
 			args.device,
 		);
 		if (linkedOpening.kind !== "opening")
@@ -4078,6 +4246,22 @@ it.each([101, 501])(
 			).rows,
 		).toEqual([{ kind: "submitted" }]);
 
+		if (retype) {
+			const typed = await pool.query(
+				`SELECT case_type, count(*)::int AS count FROM cases
+				 WHERE app_id = $1 AND properties->>'visit_note' = 'Received from link'
+				 GROUP BY case_type`,
+				[app],
+			);
+			expect(typed.rows).toEqual([{ case_type: "visit", count: maximum }]);
+			const unrelatedCases = await pool.query(
+				`SELECT count(*)::int AS count FROM cases
+				 WHERE app_id = $1 AND case_type = 'person' AND status = 'open'`,
+				[app],
+			);
+			expect(unrelatedCases.rows).toEqual([{ count: hidden - maximum }]);
+			return;
+		}
 		const submit = () =>
 			submitFormAction(
 				{

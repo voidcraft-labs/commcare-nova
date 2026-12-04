@@ -121,6 +121,7 @@ export const sealedPreviewSelectionSchema = z.strictObject({
 		.strictObject({
 			entry: z.string().min(1),
 			form: uuidSchema,
+			module: uuidSchema.optional(),
 		})
 		.optional(),
 });
