@@ -413,3 +413,51 @@ def test_advanced_worker_id_keeps_its_effect_when_vellum_labels_the_target_house
                     else:
                         assert not applied.touched
         later_review()
+
+
+def test_native_close_condition_on_an_existing_worker_record(hq, core_runner, editor_driver, tmp_path):
+    """Even an absent close leaf has a body and can reach HQ's case processor."""
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _form_source(form.xmlns).replace(
+            "<update><visits/></update>", "<close/>",
+        ).replace(
+            f'<bind nodeset="{WRAPPER}" relevant="{CONDITION}"/>', "",
+        ).replace(
+            f'<bind nodeset="{PATH}/update/visits" calculate="\'updated\'"/>',
+            f'<bind nodeset="{PATH}/close" relevant="{CONDITION}"/>',
+        )
+        _patched(state, app_id, form.unique_id, source, "conditional worker record close")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal, saved.form_errors)
+        source = etree.fromstring(saved.stored_source.encode())
+        [close] = source.xpath("//*[local-name()='bind'][@nodeset=$path]", path=f"{PATH}/close")
+        assert close.get("relevant") == CONDITION
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(_initial().encode()))
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            for decision in ("keep", "save"):
+                table = load_answer_table()
+                table["novaKinds"]["worker-decision"] = [decision]
+                trace = core_runner.session(
+                    admission["app"], restore=etree.tostring(restore),
+                    answer_table=table, question_kinds={"/data/decision": "worker-decision"},
+                )
+                [run] = [run for run in trace["runs"]
+                         if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                assert run["end"] == "submitted", run
+                payload, _ = unmarked_submission(run)
+                [case] = etree.fromstring(payload).xpath(
+                    "//*[local-name()='case'][@case_id=$key]", key=WORKER_CASE,
+                )
+                closes = decision == "save"
+                assert (case.find(f"{{{CASE}}}close") is not None) is closes
+                known = operations.process_case_blocks(state, _submission(_initial()))
+                assert known.refusal is None
+                after = operations.process_case_blocks(state, payload, cases=[known.touched[WORKER_CASE].case])
+                assert after.refusal is None, after.refusal
+                assert after.touched[WORKER_CASE].case.closed is closes

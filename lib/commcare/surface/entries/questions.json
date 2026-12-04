@@ -5049,6 +5049,32 @@
 		"gates": []
 	},
 	{
+		"id": "questions/close-the-worker-record-in-save-to-case",
+		"area": "questions",
+		"section": "Question types",
+		"item": "Save to Case closes the worker's own record, including a close under a condition",
+		"surfaceKeys": ["vellum-markup:model/instance//*@vellum:case_type"],
+		"valueClass": "worker-record-close",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED** by the Step 7 boundary for worker records. Vellum can keep a conditional close, and CommCare HQ can close the record on submission.",
+		"subject": "worker-record",
+		"reasons": [
+			{
+				"kind": "managed-worker-record-lifecycle",
+				"named": "Step 7 excludes closing a worker’s record. Pinned Vellum, Core and HQ case processing prove a conditional close can run."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/savetocase-create-close-or-link-of-commcare-user-or-type-user",
 		"area": "questions",
 		"section": "Question types",

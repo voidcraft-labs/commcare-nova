@@ -117,6 +117,7 @@ export const REFUSAL_REASON_KINDS = [
 	"not-hq-buildable",
 	"broken-at-runtime",
 	"unrepresentable-identity",
+	"managed-worker-record-lifecycle",
 	"untypeable",
 	"below-commcare-version-floor",
 	"unavailable-on-declared-platform",
