@@ -114,6 +114,7 @@ import {
 	planBasicSubcases,
 	planPlacements,
 } from "@/lib/commcare/placement";
+import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import { resolveAppScope } from "@/lib/db/appAccess";
@@ -3067,6 +3068,14 @@ export function buildCaseOperationProgramFromDoc(args: {
 				)
 			: [],
 	);
+	const advancedOpen = new Map(
+		caseWire.kind === "advanced"
+			? caseWire.actions.open_cases.map(
+					(open) => [open.case_tag, open] as const,
+				)
+			: [],
+	);
+	const openedSessionData = args.opening?.sessionData;
 	const authoredCaseChanges = new Set(
 		caseWire.saveToCase.flatMap(({ subject }) =>
 			subject.kind === "operation" ? [subject.operationUuid] : [],
@@ -3316,6 +3325,21 @@ export function buildCaseOperationProgramFromDoc(args: {
 			placement?.kind === "advanced"
 				? advancedLoads.get(placement.tag)
 				: undefined;
+		const indexDatums =
+			placement?.kind === "advanced"
+				? advancedOpen.get(placement.tag)?.case_indices
+				: undefined;
+		const nativeEntryLinkIds = new Map<number, string>();
+		if (openedSessionData !== undefined) {
+			for (const [index, link] of (indexDatums ?? []).entries()) {
+				if (!advancedLoads.has(link.tag)) continue;
+				// Native Open Case indexes read the original tag. HQ only
+				// adjusts the ID read by the load's own Update or Close.
+				const datum = advancedLoadDatumId(link.tag);
+				if (Object.hasOwn(openedSessionData, datum))
+					nativeEntryLinkIds.set(index, openedSessionData[datum]);
+			}
+		}
 		const loadKeys =
 			load === undefined ? [] : Object.keys(load.case_properties);
 		const advancedLoadBlock: EnvelopeCaseOperation["advancedLoadBlock"] =
@@ -3368,6 +3392,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(usesSavedNameRules(rename) && {
 				allowBlankRename: true as const,
 			}),
+			...(placement !== undefined && { physicalPlacement: placement }),
+			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&

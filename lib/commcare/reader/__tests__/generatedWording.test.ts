@@ -27,6 +27,7 @@ import {
 } from "@/lib/commcare/generatedSearchWording";
 import { generatedWordingKeys } from "@/lib/commcare/generatedWording";
 import { readLocaleFileAsCore } from "@/lib/commcare/localeFile";
+import { calculatedSortMutations } from "@/lib/doc/calculatedSortMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -1234,24 +1235,32 @@ it.each([true, false])(
 			sort_calculation:
 				`${first.sort_calculation} + 1` as typeof first.sort_calculation,
 			type: first.type,
-			display: { en: "Appointment order", ...french },
+			display: { en: "Appointment order", es: "Orden de citas", ...french },
 		};
 		rows.splice(
 			0,
 			2,
 			{ ...first },
-			{ ...first, display: { en: first.display.en ?? "", ...french } },
+			{
+				...first,
+				display: {
+					en: first.display.en ?? "",
+					es: "Número de cita",
+					...french,
+				},
+			},
 			second,
 			writtenName,
 		);
 		Object.assign(body, {
-			langs: ["en", "fr"],
-			build_langs: ["en", "fr"],
+			langs: ["en", "es", "fr"],
+			build_langs: ["en", "es", "fr"],
 			translations: {
 				en: {
 					"m0.case_short.case__3.header": "Visit priority",
 					"m0.case_short.case__4.header": "Appointment sequence",
 				},
+				es: {},
 				fr: {},
 			},
 		});
@@ -1289,6 +1298,66 @@ it.each([true, false])(
 		const sort = sorts?.[0];
 		if (!sort) throw Error("The source needs its first calculation.");
 		const unit = calculatedSortWordingId(sort.uuid, false);
+		const ordinary = makeTranslationUnitId("case-sort", sort.uuid, "label");
+		const apply = (edits: readonly Mutation[]) => {
+			const result = mutationCommitVerdict(
+				doc,
+				edits,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!result.ok) throw Error(JSON.stringify(result.findings));
+			return result.nextDoc;
+		};
+		const rebased = apply([
+			{ kind: "rebaseSourceLanguage", from: "eng", to: "spa" },
+		]);
+		expect(workerWording(rebased, "eng", unit)).toBe("Visit priority");
+		expect(workerWording(rebased, "fra", unit)).toBe(
+			explicitBlank ? "Visit priority" : sort.label,
+		);
+		const withoutSpanish = apply([
+			{
+				kind: "setTranslation",
+				language: "spa",
+				unitId: ordinary,
+				entry: null,
+			},
+		]);
+		expect(workerWording(withoutSpanish, "spa", unit)).toBe(sort.label);
+		const { savedLabelTexts: _saved, ...authorRule } = sort;
+		const edited = apply(
+			calculatedSortMutations(moduleUuid, sorts ?? [], [
+				{
+					...authorRule,
+					direction: sort.direction === "asc" ? "desc" : "asc",
+					blanks: undefined,
+				},
+				...(sorts?.slice(1) ?? []),
+			]),
+		);
+		expect(workerWording(edited, "fra", unit)).toBe(
+			explicitBlank ? "Visit priority" : sort.label,
+		);
+		if (explicitBlank) {
+			const profile = testUuid("french-only-installation");
+			const installed = {
+				...doc,
+				appSettings: {
+					...doc.appSettings,
+					installationProfiles: {
+						[profile]: {
+							uuid: profile,
+							name: "French",
+							languages: ["fra" as const],
+							requiresPracticeWorker: false,
+						},
+					},
+				},
+			};
+			expect(workerWording(installed, "fra", unit, false, profile)).toBe(
+				"\u00a0",
+			);
+		}
 		const patchName = (current: BlueprintDoc, label: string | null) => {
 			const result = mutationCommitVerdict(
 				current,
@@ -1319,6 +1388,7 @@ it.each([true, false])(
 			],
 		).toBeUndefined();
 		const restored = patchName(dormant, sort.label ?? null);
+		expect(workerWording(restored, "spa", unit)).toBe("Número de cita");
 		expect(workerWording(restored, "eng", unit)).toBe("Visit priority");
 		expect(workerWording(restored, "fra", unit)).toBe(
 			explicitBlank ? "Visit priority" : sort.label,
