@@ -1216,6 +1216,24 @@ worker.
 `proof/editors/test_save_to_case_worker_condition.py` covers both the transfer
 and the ordinary update beside it.
 
+An explicit date-and-time bind can keep a calculated clock in a Hidden Value
+while Basic Case Management saves that answer’s calendar day. Core wraps the
+calculated date with its clock in the typed form node and stores the day in
+the untyped leaf of the case block. A restored case property can supply a
+timestamp as text, which Core does not turn into a date when it copies it.
+The writer check uses the native class of the calculation’s possible results.
+An imported calculation can preserve CommCare’s direct reading of timestamp
+text, shown in Nova as `device-date()`. Preview and export keep its argument
+and its native reading when an edit leaves it in place. The same-app Core and
+HQ proofs are in `proof/editors/test_hidden_datetime_day.py`.
+
+A direct Date and time answer can save its calendar day as the case’s
+category or state. In a Basic follow-up with **Save only if changed**, HQ
+compares the day with the value at opening. The other calculations in the
+form still see the full answer. The native proof opens the same app after
+publishing and checks both a changed day and a day already on the case in
+`proof/editors/test_datetime_external_id.py`.
+
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation
 this depends on the branch that ran, including when the form saves the calculation
