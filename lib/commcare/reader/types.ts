@@ -105,6 +105,8 @@ export interface ReaderInput {
 	readonly saveOnlyEditedApplied?: boolean;
 	/** Authenticated source setting for case-list action conditions and parent follow-ups. */
 	readonly caseListActionsApplied?: boolean;
+	/** Authenticated source setting for Settings saves and which Search types are selectable. */
+	readonly advancedCaseSearchApplied?: boolean;
 	/** What Nova already holds about this app's case types that no export carries: the case type
 	 *  each index of a type reaches, consulted only where the app itself fixes none (no child
 	 *  link, no parent selection, no open action's index), and the type its catalog declares for

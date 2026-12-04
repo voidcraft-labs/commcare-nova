@@ -1926,16 +1926,20 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
         check("reopened", title)
 
 
-@pytest.mark.parametrize(("conditional_retype", "selected_type", "menu_state"), [
-    pytest.param(False, "case", "kept", id="two-notes"),
-    pytest.param(True, "case", "kept", id="optional-retype"),
-    pytest.param(True, "household", "kept", id="optional-retype-secondary-case-type"),
-    pytest.param(True, "household", "renamed", id="optional-retype-renamed-type-menu"),
-    pytest.param(True, "household", "mixed", id="mixed-types-settings-lose-unlisted-type"),
+@pytest.mark.parametrize(("conditional_retype", "selected_type", "menu_state", "create_id"), [
+    pytest.param(False, "case", "kept", None, id="two-notes"),
+    pytest.param(True, "case", "kept", None, id="optional-retype"),
+    pytest.param(True, "household", "kept", None, id="optional-retype-secondary-case-type"),
+    pytest.param(True, "household", "kept", "fresh", id="secondary-case-type-with-selected-link"),
+    pytest.param(True, "household", "kept", "fixed", id="selected-link-with-colliding-fixed-id"),
+    pytest.param(True, "household", "renamed", None, id="optional-retype-renamed-type-menu"),
+    pytest.param(True, "household", "mixed", None, id="mixed-types-settings-lose-unlisted-type"),
+    pytest.param(True, "household", "mixed-flag-off", None, id="mixed-types-settings-keep-unlisted-with-flag-off"),
 ])
 def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
-    hq, core_runner, editor_driver, tmp_path, conditional_retype, selected_type, menu_state,
+    hq, core_runner, editor_driver, tmp_path, conditional_retype, selected_type, menu_state, create_id,
 ):
+    from contextlib import ExitStack
     from dataclasses import replace
     from urllib.parse import parse_qsl
 
@@ -1946,7 +1950,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
     from proof.editors.conftest import write_evidence
     from proof.hq import redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
-    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.seams import also_granted, api_rate_limits, flags
     from proof.matrix import retain
     from proof.matrix.bases import _pages
     from proof.matrix.bases.new_app import BASE as CASE_LIST, registration_source
@@ -1960,11 +1964,14 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
         witness += f"-{selected_type}"
     if menu_state != "kept":
         witness += f"-{menu_state}-menu"
+    if create_id is not None:
+        witness += f"-{create_id}-link"
+    linked_id = "retained-selected-link"
     configuration = replace(
         CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"},
         flags={"CASE_SEARCH_ADVANCED"} if selected_type != "case" else set(),
     )
-    with hq_check(configuration) as (state, record):
+    with hq_check(configuration) as (state, record), ExitStack() as source_flags:
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
         if selected_type != "case":
@@ -1972,7 +1979,15 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             for position in (0, 1):
                 ops.upload_form_source(author, app_id, 1, position, registration_source, f"secondary-{position}")
             _pages.save_case_actions(author, app_id, 1, 0, name_path="/data/full_name")
-            requested = ["case", selected_type] if menu_state == "mixed" else [selected_type]
+            if menu_state == "mixed-flag-off":
+                _pages.new_case_module(author, app_id, name="Facilities", case_type="facility")
+                for position in (0, 1):
+                    ops.upload_form_source(author, app_id, 2, position, registration_source, f"facility-{position}")
+                _pages.save_case_actions(author, app_id, 2, 0, name_path="/data/full_name")
+            requested = {
+                "mixed": ["case", selected_type],
+                "mixed-flag-off": ["facility", selected_type],
+            }.get(menu_state, [selected_type])
             _pages.save_module_attributes(author, app_id, 0, [
                 ("additional_case_types", one) for one in requested
             ], "second case type")
@@ -1981,6 +1996,9 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                     ("case_type", "historic_household"),
                 ], "rename the secondary type menu")
             menu_id = operations.held_app(state, app_id).get_module(0).unique_id
+            before = list(operations.held_app(state, app_id).get_module(0).search_config.additional_case_types)
+            if menu_state == "mixed-flag-off":
+                source_flags.enter_context(flags(replace(configuration, flags=set()), record))
             saved = pages.fresh_section_save(editor_driver, state, pages.MODULE_SETTINGS, app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
             sent = [value for key, value in parse_qsl(saved.save.body.decode())
@@ -1990,6 +2008,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 "kept": ([selected_type], [selected_type]),
                 "renamed": ([], [selected_type]),
                 "mixed": (["case"], ["case"]),
+                "mixed-flag-off": ([], before),
             }
             assert (sent, held) == expected[menu_state], (sent, held)
             write_evidence(f"{witness}-settings-save", {"requested": requested, "sent": sent, "held": held})
@@ -2035,11 +2054,34 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 data.find(f"{{*}}{group_name}").extend(etree.fromstring(wrapper.encode())[:])
                 models = f'<nodes xmlns="{etree.QName(model).namespace}">{binds}</nodes>'
                 model.extend(etree.fromstring(models.encode())[:])
+            if create_id is not None:
+                runtime_id = "uuid()" if create_id == "fresh" else f"'{linked_id}'"
+                content, bindings = _block(
+                    "save_link", "case",
+                    "<create><case_type/><case_name/><owner_id/></create>"
+                    '<index><selected case_type="case" relationship="child"/></index>',
+                    runtime_id, [
+                        ("create/case_type", 'calculate="&apos;case&apos;"'),
+                        ("create/case_name", 'calculate="&apos;Linked record&apos;"'),
+                        ("create/owner_id", 'calculate="/data/meta/userID"'),
+                        ("index/selected", f'calculate="{MENU_CASE}"'),
+                    ], group="/data",
+                )
+                data.extend(etree.fromstring(
+                    f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'.encode(),
+                )[:])
+                binds = etree.fromstring(f'<nodes xmlns="{xf[1:-1]}">{bindings}</nodes>'.encode())
+                path = "/data/save_link/case/@case_id"
+                assert binds[-1].get("nodeset") == path
+                model.extend(binds[:-1])
+                etree.SubElement(model, f"{xf}setvalue", {
+                    "ref": path, "value": runtime_id, "event": "jr:instance-first-load",
+                })
 
         ops.set_form_source(author, app_id, 0, 1, add_case_changes, what=witness)
         form = operations.held_app(state, app_id).get_module(0).get_form(1)
         form_id, xmlns = form.unique_id, form.xmlns
-        selected = "scoped-notes"
+        selected = linked_id if create_id == "fixed" else "scoped-notes"
         initial = _case(selected, _create(selected_type, "Earlier name").replace("u-1", "test_uuid"))
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(initial.encode()))
@@ -2073,6 +2115,20 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                     answers,
                     restore=etree.tostring(restore),
                 )
+            if create_id == "fixed":
+                write_evidence(f"{witness}-{stage}-run", run)
+                assert run["end"] == "submitted", run
+                payload, _ = unmarked_submission(run)
+                before = operations.process_case_blocks(state, _submission(initial))
+                received = operations.process_case_blocks(state, payload, cases=[before.touched[selected].case])
+                write_evidence(f"{witness}-{stage}-effect", {
+                    "device_type": etree.fromstring(form_step(run)["caseDb"].encode()).xpath(
+                        "string(case[@case_id=$case_id]/@case_type)", case_id=selected,
+                    ),
+                    "received_type": received.touched[selected].case.type if selected in received.touched else None,
+                    "server_refusal": repr(received.refusal),
+                })
+                return
             assert run["end"] == "submitted", run
             payload, _ = unmarked_submission(run)
             before = operations.process_case_blocks(state, _submission(initial))
@@ -2089,6 +2145,14 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             if decision == "no":
                 assert "arrival_note" not in server.case_json
                 assert device.find("arrival_note") is None
+            if create_id == "fresh":
+                [created_id] = [case_id for case_id in after.touched if case_id != selected]
+                [edge] = after.touched[created_id].case.indices
+                assert (edge.referenced_id, edge.referenced_type) == (selected, "case")
+                [device_link] = etree.fromstring(form_step(run)["caseDb"].encode()).xpath(
+                    "case[@case_id=$case_id]/index/selected", case_id=created_id,
+                )
+                assert (device_link.text, device_link.get("case_type")) == (selected, "case")
             write_evidence(f"{witness}-{stage}", {"caseId": selected, "type": expected_type, "properties": observed})
 
         def exercise(stages):
@@ -2098,6 +2162,8 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
 
         open_and_save()
         exercise("hq-source")
+        if create_id == "fixed":
+            return
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             credential = operations.seed_api_user(state, "scoped-notes@example.invalid", edit_locations=True)
             captured = retain.app_reads(author, app_id, credential)
@@ -2109,6 +2175,11 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             "holds": [{"key": "app", "pointer": "", "value": None}],
         }])
         assert reading["kind"] == "read", reading.get("findings")
+        if create_id == "fresh":
+            [link] = [link for form in reading["held"][0]["found"]["forms"].values()
+                      for change in form.get("caseOperations", []) for link in change.get("links", [])]
+            assert link["targetType"] == "case"
+            assert link["target"] == {"kind": "session"} and link["keepTargetId"] is True
         fields = reading["held"][0]["found"]["fields"]
         arrival = next(uuid for uuid, question in fields.items() if question["id"] == "arrival")
         renamed = "Arrival and check-in"
@@ -2125,4 +2196,9 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert result.status == 200 and result.response["success"], result
         assert renamed in open_and_save()
+        if menu_state == "mixed-flag-off":
+            reopened = pages.fresh_section_save(editor_driver, state, pages.MODULE_SETTINGS, app_id, menu_id)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened
+            held = operations.held_app(state, app_id).get_module(0).search_config.additional_case_types
+            assert sorted(held) == sorted(requested)
         exercise("nova-reopened")

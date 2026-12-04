@@ -679,7 +679,9 @@ export function createHqSourceFlagReader(
 		id:
 			| Extract<
 					HqPrivateFeatureFlagId,
-					"save-only-edited-answers" | "no-matches-registration"
+					| "save-only-edited-answers"
+					| "no-matches-registration"
+					| "advanced-case-search"
 			  >
 			| "HIERARCHICAL_LOCATION_FIXTURE"
 			| "MOBILE_UCR"
@@ -691,7 +693,9 @@ export function createHqSourceFlagReader(
 		if (!visible.some((candidate) => candidate.name === domain))
 			return { kind: "not-a-member" };
 		const flag =
-			id === "save-only-edited-answers" || id === "no-matches-registration"
+			id === "save-only-edited-answers" ||
+			id === "no-matches-registration" ||
+			id === "advanced-case-search"
 				? hqPrivateFeatureFlag(id)
 				: domainFeatureFlag(id);
 		const flagged = await list(flag.slug);
