@@ -1236,6 +1236,11 @@
 			{
 				"check": "source",
 				"artifact": "app.json",
+				"path": "/modules/*/search_config/properties/*/input_"
+			},
+			{
+				"check": "source",
+				"artifact": "app.json",
 				"path": "/modules/*/search_config/properties/*/group_key"
 			},
 			{
@@ -1524,73 +1529,37 @@
 			{
 				"check": "proof2",
 				"artifact": "app_strings:*",
-				"path": "/m*.case_short.case__*.header",
+				"path": "/m*.*.*_*_*.header",
 				"kind": "added"
 			},
 			{
 				"check": "proof2",
 				"artifact": "app_strings:*",
-				"path": "/m*.case_short.case__*.header",
+				"path": "/m*.*.*_*_*.header",
 				"kind": "removed"
 			},
 			{
 				"check": "proof2",
 				"artifact": "app_strings:*",
-				"path": "/m*.case_short.case__*.header",
-				"kind": "changed"
-			},
-			{
-				"check": "proof2",
-				"artifact": "app_strings:*",
-				"path": "/m*.search_short.case__*.header",
-				"kind": "added"
-			},
-			{
-				"check": "proof2",
-				"artifact": "app_strings:*",
-				"path": "/m*.search_short.case__*.header",
-				"kind": "removed"
-			},
-			{
-				"check": "proof2",
-				"artifact": "app_strings:*",
-				"path": "/m*.search_short.case__*.header",
+				"path": "/m*.*.*_*_*.header",
 				"kind": "changed"
 			},
 			{
 				"check": "proof2",
 				"artifact": "*/app_strings:*",
-				"path": "/m*.case_short.case__*.header",
+				"path": "/m*.*.*_*_*.header",
 				"kind": "added"
 			},
 			{
 				"check": "proof2",
 				"artifact": "*/app_strings:*",
-				"path": "/m*.case_short.case__*.header",
+				"path": "/m*.*.*_*_*.header",
 				"kind": "removed"
 			},
 			{
 				"check": "proof2",
 				"artifact": "*/app_strings:*",
-				"path": "/m*.case_short.case__*.header",
-				"kind": "changed"
-			},
-			{
-				"check": "proof2",
-				"artifact": "*/app_strings:*",
-				"path": "/m*.search_short.case__*.header",
-				"kind": "added"
-			},
-			{
-				"check": "proof2",
-				"artifact": "*/app_strings:*",
-				"path": "/m*.search_short.case__*.header",
-				"kind": "removed"
-			},
-			{
-				"check": "proof2",
-				"artifact": "*/app_strings:*",
-				"path": "/m*.search_short.case__*.header",
+				"path": "/m*.*.*_*_*.header",
 				"kind": "changed"
 			}
 		]

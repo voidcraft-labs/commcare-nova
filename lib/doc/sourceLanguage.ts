@@ -22,6 +22,8 @@ import {
 } from "@/lib/domain/localization";
 import { recordFromEntries } from "@/lib/domain/records";
 import {
+	calculatedSortForLabel,
+	calculatedSortLabelTexts,
 	EXTENDED_FIELD_TEXT_SLOT_OF_ROLE,
 	hasGeneratedWording,
 	LABEL_TEXT_SLOT_OF_ROLE,
@@ -265,7 +267,9 @@ export function sourceSlotWriter(
 									makeTranslationUnitId("case-sort", one.uuid, "label") ===
 									unit.id,
 							);
-							if (rule !== undefined) rule.label = text(value);
+							if (rule?.label !== undefined) rule.label = text(value);
+							else if (rule?.inactiveLabel !== undefined)
+								rule.inactiveLabel = text(value);
 						}
 					: undefined;
 		case "case-list-empty-text":
@@ -483,6 +487,10 @@ export function rebaseSourceLanguage(
 			}
 			continue;
 		}
+		const sort = calculatedSortForLabel(doc, unit);
+		const savedSortTexts = sort?.savedLabelTexts
+			? calculatedSortLabelTexts(doc, sort, unit)
+			: undefined;
 		const write = sourceSlotWriter(unit);
 		const read = byLanguage.find(([language]) => language === target)?.[1];
 		const formWordingKey =
@@ -521,6 +529,11 @@ export function rebaseSourceLanguage(
 			};
 		} else if (write !== undefined && !deepEqual(next, unit.source))
 			write(draft, next);
+		if (savedSortTexts !== undefined && typeof next === "string") {
+			const rebased = calculatedSortForLabel(draft, unit);
+			if (rebased)
+				rebased.savedLabelTexts = { source: next, texts: savedSortTexts };
+		}
 		const sourceFingerprint = translationSourceFingerprint(
 			unit.valueKind,
 			next,
@@ -529,6 +542,13 @@ export function rebaseSourceLanguage(
 			const into = translations[language];
 			if (into === undefined) continue;
 			const held = localization.translations[language]?.[unit.id];
+			const wireCode = localization.wireCodes[language];
+			if (
+				savedSortTexts !== undefined &&
+				held === undefined &&
+				(wireCode === undefined || !savedSortTexts[wireCode]?.trim())
+			)
+				continue;
 			const configured = sparse && configuredWording(language);
 			if (sparse && configured === undefined) continue;
 			if (mode === "saved-document" && held !== undefined) {

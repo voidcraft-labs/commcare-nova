@@ -95,7 +95,7 @@ export async function translateLanguage(
 	const exists = localization.languageOrder.includes(tag);
 	let keptWithOwnValues = 0;
 	const units = collectTranslationUnits(doc).flatMap((raw) => {
-		if (raw.generated?.dormant) return [];
+		if (raw.dormant || raw.generated?.dormant) return [];
 		const unit = wordingSourceUnit(doc, raw);
 		const sourceRow = localizeTranslationUnit(
 			doc,

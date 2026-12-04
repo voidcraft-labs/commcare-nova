@@ -10,6 +10,7 @@ import {
 } from "@/lib/commcare/__tests__/menuFormRoutesFixture";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
+import { workerWording } from "@/lib/doc/localizationWorkspace";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	buildReferenceIndex,
@@ -39,6 +40,7 @@ import {
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import { input, literal, term } from "@/lib/domain/expression";
+import { calculatedSortWordingId } from "@/lib/domain/generatedWording";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { navigationFilesInLanguage } from "@/lib/domain/navigationMedia";
 import { proseText } from "@/lib/domain/prose";
@@ -478,11 +480,42 @@ it("gives a listed child's detail, search and wording settings their own identit
 			};
 		}),
 	);
-	const listing = listedFormMenuMutations(localizedSource, {
+	const generated = calculatedSortWordingId(
+		config.calculatedSorts[0].uuid,
+		false,
+	);
+	const withGenerated = (
+		current: BlueprintDoc,
+		language: "eng" | "fra",
+		value: string,
+	) => {
+		const unit = translationUnitsById(current).get(generated);
+		if (!unit) throw new Error("The order needs a worker wording unit.");
+		return apply(current, [
+			{
+				kind: "setTranslation",
+				language,
+				unitId: unit.id,
+				entry: {
+					value,
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
+				},
+			},
+		]);
+	};
+	const withWording = withGenerated(
+		withGenerated(localizedSource, "eng", "Visit priority"),
+		"fra",
+		"Priorité de visite",
+	);
+	const listing = listedFormMenuMutations(withWording, {
 		menuUuid: SOURCE,
 	});
 	if (!listing.ok) throw new Error(listing.message);
-	const result = apply(localizedSource, listing.mutations);
+	const result = apply(withWording, listing.mutations);
 	const id = sharedChildUuid(listing.moduleUuid, scaffold.moduleUuid);
 	const child = projectLocalizedModule(result, "fra", id)?.caseListConfig;
 	if (!child) throw new Error("The listed child needs its own settings.");
@@ -515,7 +548,14 @@ it("gives a listed child's detail, search and wording settings their own identit
 		kind: "case-text",
 		textUuid: childCalculation.texts?.[0].uuid,
 	});
-	expect(child.calculatedSorts?.[0]?.label).toBe("Ordre d'arrivée");
+	const childSort = child.calculatedSorts?.[0];
+	if (!childSort) throw new Error("The listed child needs its order.");
+	expect(childSort.label).toBe("Ordre d'arrivée");
+	const copiedWording = calculatedSortWordingId(childSort.uuid, false);
+	expect(workerWording(result, "eng", copiedWording)).toBe("Visit priority");
+	expect(workerWording(result, "fra", copiedWording)).toBe(
+		"Priorité de visite",
+	);
 	expect(child.searchFilters?.[0]).toMatchObject({
 		value: term(input(child.searchInputs[0].uuid)),
 	});
