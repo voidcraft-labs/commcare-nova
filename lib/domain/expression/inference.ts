@@ -136,6 +136,8 @@ export interface HiddenOpinion {
 	readonly property: string;
 	readonly source: HiddenValueSource | undefined;
 	readonly outputs: readonly HiddenWriterOutput[];
+	/** Every nonblank calculation result is held as a native date. */
+	readonly holdsCalendarValues: boolean;
 	/** The agreed type of its typed outputs, `int` and `decimal` agreeing on
 	 * `decimal` and `text` and `single_select` on `text`; undefined when it
 	 * has none or they disagree. A starting value that reads the case,
@@ -402,6 +404,7 @@ function directHiddenDayWriter(
 	const field = doc.fields[writer.field];
 	if (
 		!keepsHiddenClock(field) ||
+		!writer.holdsCalendarValues ||
 		RESERVED_CASE_OPERATION_TYPES.has(writer.caseType) ||
 		isStandardCaseListProperty(writer.property) ||
 		isWritableStandardCaseProperty(writer.property) ||
@@ -1163,6 +1166,10 @@ class Inference {
 						clockLost: lost,
 					}),
 				),
+				holdsCalendarValues:
+					analysis?.outputs.every(
+						({ blank, node }) => blank || scalarHeldOf(node) === "date",
+					) === true,
 				opinion: analysis?.opinion,
 				outputsDisagree: analysis?.outputsDisagree ?? false,
 				wholeType: analysis?.expressionType,
