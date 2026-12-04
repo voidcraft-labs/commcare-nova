@@ -807,6 +807,8 @@ interface AdvancedReading {
 	readonly closesAlways?: true;
 	/** The chosen loads, in order; empty for a registration or a survey. */
 	readonly chosen: readonly StoredLoad[];
+	/** The manual load that supplies the form's own selected case. */
+	readonly ownSelection?: StoredLoad;
 	/** The worker's load, where HQ holds one. */
 	readonly worker?: StoredLoad;
 	/** The form's own chain of list menus, root first; undefined where a load was a finding. */
@@ -2141,6 +2143,7 @@ function readOrdinaryAdvancedActions(
 		)
 		.filter((i) => i >= 0);
 	const chosen: StoredLoad[] = [];
+	let ownSelection: StoredLoad | undefined;
 	const chain: Uuid[] = [];
 	let chainOk = true;
 	const loadTags = new Map<string, number>();
@@ -2418,13 +2421,15 @@ function readOrdinaryAdvancedActions(
 			properties.name !== undefined ||
 			properties.owner !== undefined ||
 			closes;
-		chosen.push({
+		const storedLoad: StoredLoad = {
 			tag: tag as string,
 			caseType: caseType as string,
 			detailsModule: listMenu?.uniqueId ?? detailsId,
 			...(indexRead !== undefined && { index: indexRead }),
 			changes,
-		});
+		};
+		chosen.push(storedLoad);
+		if (last) ownSelection = storedLoad;
 		if (listMenu !== undefined) chain.push(listMenu.uuid);
 		const placement = tag as string;
 		const selected = explicit?.choices.get(i);
@@ -3132,6 +3137,7 @@ function readOrdinaryAdvancedActions(
 		...(closeCondition !== undefined && { closeCondition }),
 		...(closesAlways ? { closesAlways: true as const } : {}),
 		chosen,
+		...(ownSelection !== undefined && { ownSelection }),
 		...(worker !== undefined && { worker }),
 		...(explicit === undefined &&
 			chainOk &&

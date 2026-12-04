@@ -1178,6 +1178,16 @@ to the editor's label remains an assignment. The Advanced editor and Core
 journeys in `proof/editors/test_first_advanced_parent_write.py` follow the
 selected IDs through a same-app publish and inspect the cases HQ updated.
 
+A form with several Advanced selections uses the manual load that owns the
+form's case. A later choice for another type stays a separate identity. A
+native link to the own case can retain the index's saved type even after an
+earlier action changes the case's type. In a multi-select list, a guarded
+change reads the current row's case ID. Its saved Vellum type label stays
+with the block, while the row's actual type and properties govern the write.
+The Formplayer journey in
+`proof/formplayer/test_guarded_selected_case_facets.py` checks worker effects
+and editor retention after publishing to the original app.
+
 A child menu can inherit an automatic case ID under the same name as one
 of its own loads. HQ aligns the child's load under a different entry name.
 Its update and close use the aligned name. A native Open Case index still

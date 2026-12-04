@@ -26,7 +26,7 @@ BLOCK = "/data/nova_selected_cases/item/nova_operations/nova_condition_update_se
 VALUE = "/data/batch_village"
 
 
-def _shared_update_source(selected_id, destination, facets, relative):
+def _shared_update_source(selected_id, destination, facets, relative, label):
     captured = Path(__file__).resolve().parents[1] / "hq-reads/targeted-migration-case-writes/app-source.json"
     body = json.loads(captured.read_text())["body"]
     if isinstance(body, str):
@@ -36,7 +36,7 @@ def _shared_update_source(selected_id, destination, facets, relative):
     [holder] = root.xpath(
         "//*[local-name()='nova_update_selected_cases' and *[local-name()='case']]",
     )
-    holder.set(f"{{{VELLUM}}}case_type", "sample")
+    holder.set(f"{{{VELLUM}}}case_type", label)
     update = holder.find(f"{CASE}/{CASE_NS}update")
     [model] = root.xpath("//*[local-name()='model']")
     if not facets:
@@ -94,15 +94,16 @@ OWNER = ("owner_id", "'{destination}'")
 NAME = ("case_name", "'Updated sample'")
 
 
-@pytest.mark.parametrize(("facets", "relative"), [
-    ((OWNER,), False),
-    ((NAME,), False),
-    ((OWNER, NAME), False),
-    ((OWNER, NAME), True),
-    ((), False),
-], ids=["owner", "name", "owner-and-name", "relative-owner-and-name", "own-selected-id"])
+@pytest.mark.parametrize(("facets", "relative", "label"), [
+    ((OWNER,), False, "sample"),
+    ((NAME,), False, "sample"),
+    ((OWNER, NAME), False, "sample"),
+    ((OWNER, NAME), True, "sample"),
+    ((), False, "sample"),
+    ((OWNER, NAME), False, "archived-sample"),
+], ids=["owner", "name", "owner-and-name", "relative-owner-and-name", "own-selected-id", "saved-type-label"])
 def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
-    hq, editor_driver, formplayer_runner, formplayer_documents, evidence, facets, relative,
+    hq, editor_driver, formplayer_runner, formplayer_documents, evidence, facets, relative, label,
 ):
     from corehq.apps.users.models import CommCareUser
     from corehq.apps.users.util import format_username
@@ -119,8 +120,13 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
                 unit.domain, format_username("another-owner", unit.domain), "proof-only-owner",
                 created_by=None, created_via=None,
             )
-        source = _shared_update_source(chosen[0], owner._id, facets, relative)
+        source = _shared_update_source(chosen[0], owner._id, facets, relative, label)
         author, app_id, saved = _build_app(unit, editor_driver, source)
+        def assert_editor_label(root):
+            [holder] = root.xpath("//*[local-name()='nova_update_selected_cases' and *[local-name()='case']]")
+            assert holder.get(f"{{{VELLUM}}}case_type") == label
+
+        assert_editor_label(saved)
         for property_id, _ in facets:
             [guard] = saved.xpath(
                 "//*[local-name()='bind' and @nodeset=$path]/@relevant",
@@ -156,6 +162,7 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
                     results = {}
                     for case_id in offered:
                         after = CommCareCase.objects.get_case(case_id, served.domain)
+                        assert after.type == before[case_id].type
                         assert after.owner_id == (owner._id if case_id == chosen[0] and OWNER in facets
                                                   else before[case_id].owner_id)
                         assert after.name == ("Updated sample" if case_id == chosen[0] and NAME in facets
@@ -173,5 +180,7 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
             "guarded-batch-update",
             capture_source=lambda held: evidence("reader-source", {"input": held, "owner": owner._id}),
         )
+        published = ops.builder_save(author, app_id, 0, 0)
+        assert_editor_label(etree.fromstring(published.stored_source.encode()))
         run_worker("published")
         later_review()

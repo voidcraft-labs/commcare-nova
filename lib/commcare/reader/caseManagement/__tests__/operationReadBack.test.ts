@@ -567,6 +567,174 @@ describe("every place Nova keeps a case operation in", () => {
 		);
 	});
 
+	it("keeps the index type label separate from a child menu's final selected case", async () => {
+		const doc = hydrated(advancedChildModule());
+		const plan = Object.values(doc.forms).find((form) =>
+			form.caseOperations?.some(({ id }) => id === "note"),
+		);
+		if (plan === undefined) throw new Error("Missing the child menu's form.");
+		const outcome = await readBack(doc, {
+			xml: (xml) =>
+				xml.replace(
+					'<parent case_type="household" relationship="child"/>',
+					'<parent case_type="visit" relationship="child"/>',
+				),
+		});
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.forms[plan.uuid].caseOperations?.find(
+				({ id }) => id === "note",
+			),
+		).toMatchObject({
+			links: [
+				{
+					identifier: "parent",
+					relationship: "child",
+					targetType: "visit",
+					target: { kind: "session" },
+					keepTargetId: true,
+				},
+			],
+		});
+	});
+
+	it.each(["patient", "clinic"] as const)(
+		"round trips a link to the selected %s when the worker chooses a patient before a clinic",
+		async (destination) => {
+			const patientMenu = id("patients");
+			const clinicMenu = id("clinics");
+			const formUuid = id("visit");
+			const patient = id("chosen-patient");
+			const clinic = id("chosen-clinic");
+			const chosenClinic = term({
+				kind: "session-datum",
+				datum: { kind: "form-selection", selection: clinic },
+			});
+			const doc = buildDoc(
+				{
+					appName: "Clinic visits",
+					caseTypes: ["patient", "clinic", "visit"].map((name) => ({
+						name,
+						properties: [],
+					})),
+					modules: [
+						{
+							uuid: patientMenu,
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListOf([
+								plainColumn(id("patient-name"), "case_name", "Patient"),
+							]),
+							forms: [
+								{
+									uuid: formUuid,
+									name: "Record visit",
+									type: "followup",
+									fields: [
+										f({
+											kind: "text",
+											id: "note",
+											uuid: id("note"),
+											label: proseText("Visit"),
+										}),
+									],
+								},
+							],
+						},
+						{
+							uuid: clinicMenu,
+							name: "Clinics",
+							caseListMenuItem: {},
+							caseType: "clinic",
+							forms: [],
+							caseListConfig: caseListOf([
+								plainColumn(id("clinic-name"), "case_name", "Clinic"),
+							]),
+						},
+					],
+				},
+				(draft) => {
+					draft.forms[formUuid].caseSelections = [
+						{
+							uuid: patient,
+							name: "Patient",
+							tag: "patient",
+							caseType: "patient",
+							source: { kind: "choose", module: patientMenu },
+						},
+						{
+							uuid: clinic,
+							name: "Clinic",
+							tag: "clinic",
+							caseType: "clinic",
+							source: { kind: "choose", module: clinicMenu },
+						},
+					];
+					draft.forms[formUuid].caseOperations = [
+						{
+							uuid: id("record-visit"),
+							id: "record_visit",
+							action: "create",
+							caseType: "visit",
+							target: { kind: "new" },
+							name: answer("note"),
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "record_visit"],
+							},
+							links: [
+								{
+									identifier: "recorded_at",
+									relationship: "child",
+									targetType: destination,
+									...(destination === "patient"
+										? { target: { kind: "session" } }
+										: {
+												target: { kind: "expression", expr: chosenClinic },
+												keepTargetId: true,
+											}),
+								},
+							],
+						},
+					];
+				},
+			);
+			const outcome = await readBack(doc);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const imported = outcome.draft.doc.forms[formUuid];
+			const chosen = imported.caseSelections?.find(
+				(row) => row.caseType === "clinic",
+			);
+			if (chosen === undefined)
+				throw new Error("The clinic selection was lost.");
+			expect(chosen.source).toEqual({ kind: "choose", module: clinicMenu });
+			const link = imported.caseOperations?.find(
+				({ id }) => id === "record_visit",
+			)?.links?.[0];
+			expect(link).toEqual({
+				identifier: "recorded_at",
+				relationship: "child",
+				targetType: destination,
+				...(destination === "patient"
+					? { target: { kind: "session" } }
+					: {
+							target: {
+								kind: "expression",
+								expr: term({
+									kind: "session-datum",
+									datum: { kind: "form-selection", selection: chosen.uuid },
+								}),
+							},
+							keepTargetId: true,
+						}),
+			});
+		},
+	);
+
 	it("puts an operation in every place the plan gives one", () => {
 		const places = new Set<string>();
 		for (const make of Object.values(DOCUMENTS)) {
