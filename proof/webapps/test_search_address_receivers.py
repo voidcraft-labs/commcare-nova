@@ -457,9 +457,16 @@ def test_address_receiver_uses_all_published_events_in_the_saved_subscription(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, expression, from_home, from_office,
 ):
     """A saved receive topic can be an event list, with native jQuery namespaces."""
+    from dataclasses import replace
+
+    from lxml import etree
+
+    from corehq.form_processor.models import CommCareCase
+
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.matrix import registry
     from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
     from proof.observe.search_address import save_search_prompts
 
     def change(app):
@@ -481,13 +488,28 @@ def test_address_receiver_uses_all_published_events_in_the_saved_subscription(
 
     read = {"eval": """() => document.querySelector('input.query-field[id="Village"]').value"""}
     document = webapps_documents["hq-search"]
+    seed = casedata.document_case_database(document)
+    source = next(case for case in seed.cases if case.case_type == "client")
+    selected, unrelated = (
+        replace(
+            source, case_id=case_id, name=village, owner_id=seed.user_id,
+            properties=(("village", village), ("district", "d1"), ("last_visit", "2025-01-01")),
+            indices=(),
+        )
+        for case_id, village in (("shared-address-client", "Upper valley"), ("other-client", "Lower valley"))
+    )
+    database = replace(seed, cases=(selected, unrelated))
+    base = registry.base("hq-search")
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        author = Authoring(project.unit, {}, base.id, editor_driver, project.unit.operation)
+        _pages.save_case_actions(author, project.app_id, 0, 1, updates={"visit_note": "/data/visit_note"})
         menu = save_search_prompts(project, change)
         saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         stored = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu)
         assert next(prompt.receiver_expression for prompt in stored.search_config.properties
                     if prompt.name == "village") == expression
+
         def observe(stage):
             opening = [
                 {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
@@ -498,13 +520,39 @@ def test_address_receiver_uses_all_published_events_in_the_saved_subscription(
                 *choose("home"),
             ]
             after_home = [read, *steps.fill('input.query-field[id="Village"]', "typed again"), *choose("office")]
-            with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
-                run = Session(release, editor_driver).run([
-                    *opening, *after_home, read, *steps.run_search(), steps.SCREEN,
+            actions = [*opening, *after_home, read, *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN]
+            should_submit = from_office == "Upper valley"
+            answer = f"Verified the Upper valley visit in {stage}"
+            if should_submit:
+                actions.extend([
+                    *steps.select_case(selected.case_id), *steps.arrive(form=True), steps.SCREEN,
+                    *steps.answer("0", answer), *steps.submit_form(),
                 ])
+            with project.released(formplayer_runner, database=database, label=stage) as release:
+                with release.run("follow up after filling Search from either address"):
+                    run = Session(release, editor_driver)._run(actions, release.acting, deadline=45)
+                    effects = {}
+                    if should_submit:
+                        [response] = run.answered("submit-all")
+                        assert response.json()["status"] == "success", response.json()
+                        [submission] = release.hq.submissions
+                        posted = etree.fromstring(submission.instance)
+                        assert posted.findtext(".//{*}case/{*}update/{*}visit_note") == answer
+                        effects = {
+                            case.case_id: CommCareCase.objects.get_case(case.case_id, release.domain).case_json.get("visit_note")
+                            for case in (selected, unrelated)
+                        }
             evidence(f"address-event-list-{stage}", {
                 "selector": expression, "outcomes": run.outcomes, "pageErrors": run.page_errors,
+                "screens": run.screens, "effects": effects,
             })
+            if should_submit:
+                result, form = run.screens[-2:]
+                assert [row["id"] for row in result["list"]["rows"]] == [f"row-{selected.case_id}"]
+                assert form["form"]["questions"][0]["label"] == (
+                    "How did the visit go?" if stage == "hq" else "Record the visit for the linked case"
+                )
+                assert effects == {selected.case_id: answer, unrelated.case_id: None}
             assert not run.page_errors, run.page_errors
             assert not any(outcome.get("missed") for outcome in run.outcomes), run.outcomes
             assert run.value(len(opening)) == from_home
@@ -514,8 +562,6 @@ def test_address_receiver_uses_all_published_events_in_the_saved_subscription(
             assert sent["village"] == from_office
 
         observe("hq")
-        base = registry.base("hq-search")
-        author = Authoring(project.unit, {}, base.id, editor_driver, project.unit.operation)
         later_review = republish_linked_form(
             author, base, project.app_id, 0, 1, "/data/visit_note", "address-event-list",
             capture_source=lambda source: evidence("address-event-list-reader-source", source),
