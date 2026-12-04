@@ -36,6 +36,7 @@ import type {
 	SubmissionRejection,
 } from "@/lib/case-store";
 import type { CasePropertyDataType } from "@/lib/domain";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import type { PreviewDataRefusalReason } from "./dataRefusal";
 
@@ -474,6 +475,9 @@ export type PopulateSampleCasesResult =
 export interface SubmissionAnswerEntry {
 	readonly fieldUuid: string;
 	readonly value: string | readonly string[];
+	/** The calculated answer's runtime class. Text that looks like a date,
+	 * number or boolean still has the string class. */
+	readonly untypedAnswerClass?: ScalarHeld;
 	/** The question does not take part in the submission (it, or a group or
 	 *  repeat around it, is not relevant). Its value reads blank; a write that
 	 *  saves its answer as it is to a case the form updates saves nothing. */

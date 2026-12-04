@@ -704,6 +704,10 @@ preserves how CommCare reads that form's timestamp text, including its date
 and time when the Hidden Value has a date-and-time bind. If the form saves
 only the calendar date to a case, the Hidden Value still keeps its clock in
 the submission.
+You may also see `device-datetime-default()` as the starting value of a Hidden
+Value. It keeps how CommCare fills the clock when the form opens. If a
+calculation can return either a clock or text, a case update can keep the
+clock's calendar day or the exact text the worker submitted.
 
 On a device, a case's opened date and last-changed date hold only the day, so
 Nova refuses comparing them with a moment such as `now()`. You can wrap both

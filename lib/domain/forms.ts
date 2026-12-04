@@ -606,6 +606,8 @@ export const caseOperationWriteSchema = z.strictObject({
 	requiresPresentAnswer: z.literal(true).optional(),
 	/** A native Save to Case leaf that bypasses Nova's generated column guard. */
 	nativeScalar: z.enum(["raw", "trimmed"]).optional(),
+	/** An untyped Case Management leaf copies the answer's actual scalar class. */
+	untypedAnswer: z.literal(true).optional(),
 });
 export type CaseOperationWrite = {
 	property: string;
@@ -616,6 +618,7 @@ export type CaseOperationWrite = {
 	onlyIfChanged?: true;
 	requiresPresentAnswer?: true;
 	nativeScalar?: "raw" | "trimmed";
+	untypedAnswer?: true;
 };
 
 /**
@@ -633,7 +636,7 @@ export type CaseWriteKey = {
 };
 
 /** The key of `write`. */
-export function caseWriteKeyOf(write: CaseOperationWrite): CaseWriteKey {
+export function caseWriteKeyOf(write: CaseWriteKey): CaseWriteKey {
 	return write.via === undefined
 		? { property: write.property }
 		: { property: write.property, via: write.via };

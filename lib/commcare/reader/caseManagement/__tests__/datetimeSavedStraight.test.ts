@@ -32,7 +32,13 @@ import {
 import { expandDoc } from "@/lib/commcare/expander";
 import { planPlacements } from "@/lib/commcare/placement";
 import { runValidation } from "@/lib/commcare/validator/runner";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
+import {
+	diffDocsToMutations,
+	HQ_READING_DELTA,
+} from "@/lib/doc/diffDocsToMutations";
+import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type {
 	BlueprintDoc,
@@ -241,7 +247,8 @@ it.each([
 		const doc = imported.draft.doc;
 		const field = Object.values(doc.fields).find(({ id }) => id === "seen");
 		expect(field).toMatchObject({ kind: "hidden", answerType: "datetime" });
-		if (!field) throw new Error("The Hidden Value should keep its identity.");
+		if (field?.kind !== "hidden")
+			throw new Error("The Hidden Value should keep its identity.");
 		expect(field.default_value).toMatchObject(
 			expression === "now()"
 				? { kind: "now" }
@@ -262,6 +269,141 @@ it.each([
 		expect(source(exportedAgain).replaceAll("&apos;", "'")).toContain(
 			`value="${savedExpression}"`,
 		);
+	},
+);
+
+it("keeps a direct typed Hidden Value whose calculation returns a clock or the worker's text", async () => {
+	const expression = "if(/data/note = 'clock', now(), /data/note)";
+	const result = await read(hiddenClockBody(expression));
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const doc = result.draft.doc;
+	const hidden = Object.values(doc.fields).find(({ id }) => id === "seen");
+	expect(hidden).toMatchObject({ answerType: "datetime" });
+	if (!hidden) throw new Error("The Hidden Value should keep its identity.");
+	expect(Object.values(doc.forms)[0]?.caseOperations?.[0]?.writes).toEqual([
+		{
+			property: "seen_on",
+			value: term(formField(hidden.uuid)),
+			untypedAnswer: true,
+		},
+	]);
+	const exported = exportedBody(doc);
+	expect(update(exported.modules).seen_on?.question_path).toBe("/data/seen");
+	expect(source(exported)).not.toContain("nova_datetime_seen");
+	const reopened = await read(exported);
+	if (reopened.kind !== "read")
+		throw new Error(JSON.stringify(reopened.findings));
+	expect(
+		Object.values(reopened.draft.doc.forms)[0]?.caseOperations?.[0]
+			?.writes?.[0],
+	).toMatchObject({ property: "seen_on", untypedAnswer: true });
+
+	const operation = Object.values(doc.forms)[0]?.caseOperations?.[0];
+	if (!operation) throw new Error("Case Management should keep its update.");
+	const plan = planFieldCaseWrite(
+		doc,
+		hidden.uuid,
+		{ caseType: "patient", property: "seen_on", onlyIfChanged: true },
+		{
+			replace: {
+				slot: "write",
+				operationUuid: operation.uuid,
+				key: { property: "seen_on" },
+			},
+		},
+	);
+	if (!plan.ok) throw new Error(plan.message);
+	const committed = mutationCommitVerdict(
+		doc,
+		plan.mutations,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!committed.ok) throw new Error(JSON.stringify(committed.findings));
+	const edited = exportedBody(committed.nextDoc);
+	expect(update(edited.modules).seen_on).toMatchObject({
+		question_path: "/data/seen",
+		update_mode: "edit",
+	});
+	expect(source(edited)).not.toContain("nova_datetime_seen");
+});
+
+it("applies and reverses an HQ edit changing the class of a direct case answer", async () => {
+	const authored = hiddenClockBody("now()");
+	const hqEdited = {
+		...authored,
+		_attachments: Object.fromEntries(
+			Object.entries(authored._attachments as Record<string, string>).map(
+				([file, xml]) => [
+					file,
+					xml.replace(
+						'calculate="now()"',
+						`calculate="if(/data/note = 'clock', now(), /data/note)"`,
+					),
+				],
+			),
+		),
+	};
+	const [before, after] = await Promise.all([read(authored), read(hqEdited)]);
+	if (before.kind !== "read" || after.kind !== "read")
+		throw new Error("Both HQ revisions should be readable.");
+	for (const [from, to, retained] of [
+		[before.draft.doc, after.draft.doc, true],
+		[after.draft.doc, before.draft.doc, null],
+	] as const) {
+		const delta = diffDocsToMutations(from, to, HQ_READING_DELTA);
+		expect(delta).toContainEqual(
+			expect.objectContaining({
+				caseOperationPatch: expect.objectContaining({
+					operation: "update-write",
+					patch: expect.objectContaining({ untypedAnswer: retained }),
+				}),
+			}),
+		);
+		const result = mutationCommitVerdict(
+			from,
+			delta,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!result.ok) throw new Error(JSON.stringify(result.findings));
+		const exported = exportedBody(result.nextDoc);
+		expect(update(exported.modules).seen_on?.question_path).toBe("/data/seen");
+		expect(source(exported)).not.toContain("nova_datetime_seen");
+	}
+});
+
+it.each([
+	"coalesce(/data/note, 7, date('soon'))",
+	"coalesce('pending', date('soon'))",
+	"coalesce(false(), date('soon'))",
+	"if(1, 'yes', date('soon'))",
+])(
+	"retains a direct saved answer when an invalid date sits in an unreachable branch of %s",
+	async (expression) => {
+		const result = await read(hiddenClockBody(expression));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			update(exportedBody(result.draft.doc).modules).seen_on?.question_path,
+		).toBe("/data/seen");
+	},
+);
+
+it.each([
+	"string(date('soon'))",
+	"concat('clock: ', date('soon'))",
+	"string(date(true()))",
+])(
+	"keeps the native invalid-date finding when %s evaluates that argument",
+	async (expression) => {
+		const result = await read(hiddenClockBody(expression));
+		expect(result).toMatchObject({
+			kind: "account",
+			findings: expect.arrayContaining([
+				expect.objectContaining({
+					code: expect.stringMatching(/a-date-and-time-saved-straight/),
+				}),
+			]),
+		});
 	},
 );
 
@@ -295,7 +437,8 @@ it.each([false, true])(
 		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
 		const doc = read.draft.doc;
 		const field = Object.values(doc.fields).find(({ id }) => id === "seen");
-		if (!field) throw new Error("The Hidden Value should keep its identity.");
+		if (field?.kind !== "hidden")
+			throw new Error("The Hidden Value should keep its identity.");
 		expect(field.relevant !== undefined).toBe(hasRelevance);
 		expect(Object.values(doc.forms)[0]?.caseOperations?.[0]?.writes).toEqual([
 			{

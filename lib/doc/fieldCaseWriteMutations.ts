@@ -948,7 +948,6 @@ function viewIsDestination(
 		view.caseType === destination.caseType &&
 		view.fromLinkedRecord === destination.fromLinkedRecord &&
 		view.property === destination.property &&
-		view.onlyIfChanged === (destination.onlyIfChanged === true) &&
 		sameCaseWriteKey(
 			{ property: view.property, ...(view.via && { via: view.via }) },
 			{
@@ -1018,8 +1017,26 @@ export function planFieldCaseWrite(
 		removed.length === 1 &&
 		(replace !== undefined || views.length === 1) &&
 		viewIsDestination(removed[0], destination)
-	)
-		return { ok: true, mutations: [], notes: [] };
+	) {
+		const view = removed[0];
+		if (view.onlyIfChanged === (destination.onlyIfChanged === true))
+			return { ok: true, mutations: [], notes: [] };
+		if (view.slot === "write")
+			return {
+				ok: true,
+				notes: [],
+				mutations: [
+					formEdit(ctx.formUuid, {
+						caseOperationPatch: {
+							operation: "update-write",
+							uuid: view.operationUuid,
+							key: caseWriteKeyOf(view),
+							patch: { onlyIfChanged: destination.onlyIfChanged ?? null },
+						},
+					}),
+				],
+			};
+	}
 
 	const draft = draftFor(ctx);
 	for (const view of removed) removeViewWrite(draft, view);
