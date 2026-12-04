@@ -110,6 +110,7 @@ import {
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
 import {
+	caseWriteCalendarDayRead,
 	caseWriteValueField,
 	isCaseWriteConnection,
 	isLinkedRecordWritePath,
@@ -767,16 +768,21 @@ function validateOperation(
 		operation.target.kind === "op" &&
 		priorCreates.has(operation.target.opUuid);
 	const workerRecord = addressesWorkerRecord(ctx.form, operation);
+	const directWorker =
+		operation.action === "update" && operation.target.kind === "worker-record";
+	const directOpeningChoice = directSelectionId && directlyChosen;
 	if (
 		editorCaseType !== undefined &&
 		(!(
 			directlyCreated ||
 			directlySelected ||
-			(directSelectionId && directlyChosen)
+			directOpeningChoice ||
+			directWorker
 		) ||
-			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
+			(RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) &&
+				!(editorCaseType === USERCASE_CASE_TYPE && directOpeningChoice)) ||
 			(RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
-				!(directSelectionId && directlyChosen && workerRecord)))
+				!(workerRecord && (directOpeningChoice || directWorker))))
 	)
 		errors.push(
 			opError(
@@ -1615,7 +1621,13 @@ function validateWrites(
 			);
 		}
 		const read = caseWriteValueField(write.value);
-		if (write.requiresPresentAnswer && (write.via || read?.link !== false))
+		const presenceSource =
+			read ??
+			caseWriteValueField(caseWriteCalendarDayRead(ctx.doc, write.value));
+		if (
+			write.requiresPresentAnswer &&
+			(write.via || presenceSource?.link !== false)
+		)
 			errors.push(
 				opError(
 					ctx,

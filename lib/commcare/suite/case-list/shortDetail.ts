@@ -110,7 +110,6 @@ import {
 	type Uuid,
 	workerCalculatedListSorts,
 } from "@/lib/domain";
-import type { FormIconRef } from "@/lib/domain/builtinIcons";
 import { simplifyForEmission } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
@@ -134,6 +133,7 @@ import {
 import {
 	buildActionDisplay,
 	type NavigationAudioReference,
+	type NavigationImageReference,
 } from "../../multimedia/navMenuMedia";
 import type { ColumnFieldWordOf } from "../../wireIdentity";
 import type { WireTermBindings } from "../../xpath/wire/fromExpression";
@@ -223,7 +223,7 @@ export interface RegisterActionContext {
 	readonly relevant?: WireExpr;
 	/** `case_list_form.m{H}`, the label's locale and its media locales' base. */
 	readonly labelLocaleId: string;
-	readonly icon?: FormIconRef;
+	readonly icon?: NavigationImageReference;
 	readonly audioLabel?: NavigationAudioReference;
 }
 
