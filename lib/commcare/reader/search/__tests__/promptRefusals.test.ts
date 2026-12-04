@@ -290,6 +290,106 @@ it("keeps a namespaced address event list through a Nova picker rename", async (
 	);
 });
 
+it.each([
+	"unpublished nobody",
+	"unpublished.department",
+	"   ",
+	"unpublished.department nobody-constructor",
+	'unpublished nobody-region"x',
+])(
+	"keeps an exact dormant subscription %j through the HQ writer",
+	async (selector) => {
+		const { doc } = await documentOf((body) => {
+			sharedAddress(body);
+			promptsOf(body)[1].receiver_expression = selector;
+		});
+		const [picker, receiver] =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
+		expect(receiver).toMatchObject({
+			addressReceiver: { kind: "dormant-subscription", selector },
+		});
+		expect(promptsOf(exportedBody(doc))[1].receiver_expression).toBe(selector);
+		if (!selector.startsWith("unpublished")) return;
+		if (picker.kind !== "address")
+			throw new Error("Expected an address picker.");
+		const renamed = produce(doc, (draft) => {
+			applyMutations(draft, [
+				{
+					kind: "updateSearchInput",
+					moduleUuid: doc.moduleOrder[0],
+					uuid: picker.uuid,
+					searchInput: { ...picker, name: "unpublished" },
+				},
+			]);
+		});
+		expect(runValidation(renamed, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					message: expect.stringContaining("clear the link"),
+				}),
+			]),
+		);
+	},
+);
+
+it.each([
+	["mouseenter", "mouseover"],
+	["mouseleave", "mouseout"],
+	["pointerenter", "pointerover"],
+	["pointerleave", "pointerout"],
+])(
+	"keeps both picker identities reachable on %s and %s when one picker changes name",
+	async (alias, direct) => {
+		const selector = `${alias}.group-region`;
+		const { doc } = await documentOf((body) => {
+			sharedAddress(body);
+			const fields = promptsOf(body);
+			fields[0].name = direct;
+			fields.splice(1, 0, {
+				...fields[0],
+				name: alias,
+				label: { en: "Other address" },
+			});
+			fields[2].receiver_expression = selector;
+			fields[3].receiver_expression = `${direct}-region`;
+		});
+		const moduleUuid = doc.moduleOrder[0];
+		const [picker, other, receiver] =
+			doc.modules[moduleUuid].caseListConfig?.searchInputs ?? [];
+		if (picker.kind !== "address")
+			throw new Error("Expected an alias publisher.");
+		expect(receiver).toMatchObject({
+			addressReceiver: {
+				kind: "address-events",
+				subscriptions: [
+					{
+						event: {
+							kind: "picker",
+							source: picker.uuid,
+							otherSources: [other.uuid],
+							eventName: alias,
+						},
+					},
+				],
+			},
+		});
+		expect(promptsOf(exportedBody(doc))[2].receiver_expression).toBe(selector);
+		const renamed = produce(doc, (draft) => {
+			applyMutations(draft, [
+				{
+					kind: "updateSearchInput",
+					moduleUuid,
+					uuid: picker.uuid,
+					searchInput: { ...picker, name: "clinic_address" },
+				},
+			]);
+		});
+		expect(runValidation(renamed, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		expect(promptsOf(exportedBody(renamed))[2].receiver_expression).toBe(
+			`clinic_address.group ${alias}.group-region`,
+		);
+	},
+);
 it.each(["home||city", "home||city||region", "absent", "a||b||c||d||e"])(
 	"keeps the unmatched topic %s beside a live address subscription",
 	async (topic) => {

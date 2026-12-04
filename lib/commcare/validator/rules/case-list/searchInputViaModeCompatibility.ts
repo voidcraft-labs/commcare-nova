@@ -81,7 +81,9 @@ export function searchInputViaModeCompatibility(
 		// as "the property is blank". `searchForBlankRefusal` is the one home of
 		// which shapes ride the bare prompt that match runs on.
 		const blankRefusal =
-			input.allowBlank === true ? searchForBlankRefusal(input) : undefined;
+			input.allowBlank === true
+				? searchForBlankRefusal(input, inputs)
+				: undefined;
 		if (blankRefusal !== undefined)
 			errors.push(
 				validationError(
