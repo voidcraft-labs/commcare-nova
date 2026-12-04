@@ -36,6 +36,8 @@
 
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import type { MediaKind } from "@/lib/domain/multimedia";
+import { isGeneratedMemberPath } from "../cczMembers";
+import { xmlTextIssue } from "../xmlText";
 
 /**
  * The `jr://file/` prefix every CommCare media reference carries. A
@@ -68,6 +70,8 @@ const MEDIA_DIR = "commcare";
  */
 export interface ResolvedMediaAsset {
 	readonly assetId: IconRef;
+	readonly retainedSourcePath?: string;
+	readonly logoOnlyPlacement?: true;
 	/**
 	 * HQ's path without `jr://file/`, a directory and a file name: the path
 	 * the export's target holds for the file, or `commcare/<contentHash><extension>`.
@@ -116,6 +120,59 @@ export function wirePathFor(contentHash: string, extension: string): string {
  */
 export function jrFileRef(wirePath: string): string {
 	return `${JR_FILE_PREFIX}${wirePath}`;
+}
+
+/** The most code points a held path has, the width of HQ's own path columns. */
+const MAX_WIRE_PATH_CODE_POINTS = 255;
+
+/** Any control character: unsafe in a zip entry and in a media suite location. */
+const CONTROL = /\p{Cc}/u;
+
+/**
+ * A character Python's `str.strip()` removes at either end, less the
+ * controls, which `CONTROL` already refuses anywhere. `str.isspace()` holds
+ * for exactly `\p{Zs}`, U+2028 (`\p{Zl}`), U+2029 (`\p{Zp}`) and ten
+ * controls.
+ */
+const STRIPPED_AT_AN_END = /^[\p{Zs}\p{Zl}\p{Zp}]|[\p{Zs}\p{Zl}\p{Zp}]$/u;
+
+/**
+ * Whether a file can keep this path (HQ's path without `jr://file/`) on a
+ * deployment: a directory and a name, no empty, `.` or `..` segment, no
+ * backslash and no control character, at most 255 code points, no character
+ * at either end that CommCare HQ's bulk upload strips from every zip entry
+ * (`CommCareMultimedia.get_form_path`), and text the media suite can serialize
+ * as XML. The path cannot name a `.ccz`'s own file or stand under one
+ * (`cczMembers.ts::isGeneratedMemberPath`: `<any directory>/app_strings.txt`,
+ * `modules-<n>/forms-<n>.xml`, the root files), compared without letter case.
+ * A `.ccz` packs media beside those files, and a language or a form can be
+ * added after the path is held, so the reservation is by shape.
+ */
+export function isHoldableWirePath(path: string): boolean {
+	if (path.length > 2 * MAX_WIRE_PATH_CODE_POINTS) return false;
+	if ([...path].length > MAX_WIRE_PATH_CODE_POINTS) return false;
+	if (path.includes("\\") || CONTROL.test(path) || xmlTextIssue(path))
+		return false;
+	if (STRIPPED_AT_AN_END.test(path)) return false;
+	if (isGeneratedMemberPath(path)) return false;
+	const segments = path.split("/");
+	return (
+		segments.length >= 2 &&
+		segments.every(
+			(segment) => segment !== "" && segment !== "." && segment !== "..",
+		)
+	);
+}
+
+/**
+ * The key two held paths share where CommCare HQ's media upload reads them
+ * as one: the path with its letters lowered (`toLowerCase`), as the upload
+ * matches a path to the app's references. The one key every decision about
+ * held paths compares by, in TypeScript; the database's folded index is a
+ * floor that folds ASCII letters alone, and no writer matches rows by it.
+ */
+export function wirePathKey(path: string): string {
+	return path.toLowerCase();
 }
 
 /**

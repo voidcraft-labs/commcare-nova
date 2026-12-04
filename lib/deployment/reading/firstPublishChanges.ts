@@ -2247,7 +2247,7 @@ export function firstPublishFactsOf(input: {
 		// Keyed by content: a reading names each of HQ's media documents by a
 		// provisional id and a create by its published one, so two documents of
 		// one content are one asset only under an id their bytes give.
-		media: readingMediaPaths(input.mediaFiles),
+		media: readingMediaPaths(input.mediaFiles, input.doc),
 		mediaClaims: input.mediaClaims,
 		choice: input.choice,
 	};
