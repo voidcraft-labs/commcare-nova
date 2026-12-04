@@ -724,7 +724,11 @@ export function ownSlotReasons(
 	reasons.push(
 		...tagged(valueReasons(f, slotValues(operation, f), { kind: "none" })),
 	);
-	if ((operation.writes ?? []).some((write) => write.condition !== undefined))
+	if (
+		(operation.writes ?? []).some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		)
+	)
 		reasons.push({ reason: "write-condition" });
 	if (writesCasePropertyBasicEditorCannotKeep(operation))
 		reasons.push({ reason: "basic-property-name" });
@@ -774,7 +778,9 @@ export function usercaseSlotReasons(
 	);
 	if (
 		operation.condition !== undefined ||
-		(operation.writes ?? []).some((write) => write.condition !== undefined)
+		(operation.writes ?? []).some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		)
 	)
 		reasons.push({ reason: "write-condition" });
 	if (writesCasePropertyBasicEditorCannotKeep(operation))
@@ -838,7 +844,11 @@ export function subcaseReasons(
 			: caseWriteValueField(operation.name);
 	if (name !== undefined && f.repeatOf.get(name.field) !== repeat)
 		reasons.push({ reason: "name-repeat" });
-	if ((operation.writes ?? []).some((write) => write.condition !== undefined))
+	if (
+		(operation.writes ?? []).some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		)
+	)
 		reasons.push({ reason: "write-condition" });
 	if (writesCasePropertyBasicEditorCannotKeep(operation))
 		reasons.push({ reason: "basic-property-name" });

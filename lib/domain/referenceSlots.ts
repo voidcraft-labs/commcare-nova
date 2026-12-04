@@ -2532,6 +2532,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].writes[].onlyIfChanged": "config",
 	"caseOperations[].writes[].fromLinkedRecord": "config",
 	"caseOperations[].writes[].nativeScalar": "config",
+	"caseOperations[].writes[].requiresPresentAnswer": "config",
 	"caseOperations[].nameOnlyIfChanged": "config",
 	"caseOperations[].keepNameText": "config",
 	"caseOperations[].ownerAfterCreate.keepOwnerTextAfterWrites": "config",
@@ -2755,6 +2756,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.detailTile.cells": "config",
 	"caseListConfig.tile.namedSlots": "identity",
 	"caseListConfig.tile.rawSlots[]": "config",
+	"caseListConfig.tile.alternatePropertyColumns[]": "identity",
 	// Which source shows the selected case above a form and whether it
 	// expands; its menu and its line are reference slots.
 	"caseListConfig.contextAboveForm.kind": "discriminator",
