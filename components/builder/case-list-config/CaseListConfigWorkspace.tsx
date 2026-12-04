@@ -134,7 +134,8 @@ import {
 	type TileCell,
 	tileRowLimit,
 	visibleSearchInputs,
-	searchAddressEventType,
+	searchAddressDispatchType,
+	searchAddressSubscriptionTopics,
 } from "@/lib/domain";
 import { formContextPatch } from "@/lib/domain/caseFormContext";
 import type { Expression } from "@/lib/domain/expression";
@@ -1655,16 +1656,20 @@ function useController(target: CaseListWorkspaceTarget | null) {
 				const receiver =
 					input.kind === "address" ? undefined : input.addressReceiver;
 				const unused =
-					receiver?.kind === "unsubscribed" ||
-					receiver?.kind === "unsubscribed-topic"
-						? [receiver.topic]
-						: receiver?.kind === "address-events"
-							? receiver.subscriptions.flatMap(({ event }) =>
-									event.kind === "inactive"
-										? [searchAddressEventType(event.name)]
-										: [],
-								)
-							: [];
+					receiver?.kind === "dormant-subscription"
+						? searchAddressSubscriptionTopics(receiver.selector).map(
+								searchAddressDispatchType,
+							)
+						: receiver?.kind === "unsubscribed" ||
+								receiver?.kind === "unsubscribed-topic"
+							? [searchAddressDispatchType(receiver.topic)]
+							: receiver?.kind === "address-events"
+								? receiver.subscriptions.flatMap(({ event }) =>
+										event.kind === "inactive"
+											? [searchAddressDispatchType(event.name)]
+											: [],
+									)
+								: [];
 				return [input.name, ...unused];
 			}),
 		);

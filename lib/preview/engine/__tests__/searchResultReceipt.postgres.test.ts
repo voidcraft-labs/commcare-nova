@@ -2545,5 +2545,77 @@ it("lets either imported address picker find and open the same signed Postgres c
 			projection: { complete: true, primaryCaseIds: ["upper-valley-client"] },
 			evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
 		});
+		if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+		const snapshot = restoreOpeningCases(opening.projection.cases);
+		const selected = snapshot.rows.find(
+			({ case_id }) => case_id === "upper-valley-client",
+		);
+		if (!selected)
+			throw new Error("The signed opening omitted the selected client.");
+		const authorized = await resolveAuthorizedPreviewContext({
+			appId,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (authorized.kind !== "ready")
+			throw new Error(JSON.stringify(authorized));
+		const documents = createBlueprintDocStore();
+		documents.getState().load(doc);
+		const controller = new EngineController();
+		const note = `Confirmed the visit using ${picker === homeId ? "the renamed home picker" : "the office picker"}`;
+		try {
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(authorized.identity);
+			controller.setDocStore(documents);
+			const faults: unknown[] = [];
+			controller.setFaultReporter((_, error) => faults.push(error));
+			await controller.activateFormAsync(form, undefined, snapshot, undefined, {
+				appId,
+				boundCases: [previewCaseChoiceOf(selected)],
+				menuSelections: {},
+				openedEntryKey: entry,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			expect(await controller.setValueAtAsync("/data/visit_note", note)).toBe(
+				true,
+			);
+			const ready = await controller.computeSubmissionMutationAsync(
+				{ caseIds: [selected.case_id] },
+				entry,
+			);
+			if (faults.length) throw faults[0];
+			if (!ready) throw new Error("Preview did not prepare the visit.");
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: {
+						run: previewRun,
+						module: moduleUuid,
+						evidence: opening.evidence,
+					},
+				},
+				appId,
+				digest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				previewRun,
+			);
+			expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
+		} finally {
+			controller.dispose();
+		}
+		const effects =
+			await sql`SELECT case_id, properties->>'visit_note' AS note FROM cases
+			WHERE app_id=${appId} AND project_id=${PROJECT} AND case_type='client' ORDER BY case_id`.execute(
+				h.db(),
+			);
+		expect(effects.rows).toEqual([
+			{ case_id: "other-village-client", note: null },
+			{ case_id: "upper-valley-client", note },
+		]);
 	}
 });
