@@ -47,14 +47,7 @@ import {
 	placePatch,
 } from "@/lib/commcare/hq/placeTransfer";
 import { sourceCapturesLocation } from "@/lib/commcare/locationCapture";
-import {
-	type LookupWireNaming,
-	lookupWireNaming,
-} from "@/lib/commcare/lookup/naming";
-import {
-	bulkUploadAssets,
-	projectedBulkUploadAssets,
-} from "@/lib/commcare/multimedia/hqJsonExportArchive";
+import { projectedBulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { mediaMembers } from "@/lib/commcare/multimedia/streamMedia";
 import { mediaUploadBatches } from "@/lib/commcare/multimedia/uploadBatches";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
@@ -85,8 +78,7 @@ import { verifyAssignmentWitness } from "@/lib/export/privateAssignments";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { getLookupDefinitions } from "@/lib/lookup/service";
-import type { LookupTableDefinition } from "@/lib/lookup/types";
-import { assetWirePaths, resolveMediaManifest } from "@/lib/media/manifest";
+import { assetWirePaths } from "@/lib/media/manifest";
 import { reportMediaAttach } from "@/lib/media/uploadOutcome";
 import {
 	readOrganization,
@@ -209,6 +201,8 @@ import {
 	runDeploymentPreflight,
 	versionBelowFloorFailure,
 } from "./preflight";
+import { projectedTargetMedia } from "./projectedMedia";
+import { projectLookupNaming } from "./projectLookupNaming";
 import {
 	APP_CHANGED_DURING_PUBLISH_WARNING,
 	APP_PREVIEW_NOTE,
@@ -811,38 +805,6 @@ export async function projectSpaceConfirmations(
 		deployment?.confirmations ?? [],
 		asksSaveToCase(needed) ? saveToCaseOfferView(doc) : null,
 	);
-}
-
-/**
- * What the tables `doc` reads are called on the wire, from the Project's
- * definitions in one snapshot, or `undefined` for an app that reads no
- * table, as `boundaryValidation.ts::prepareWithRegistry` names them, with
- * the definitions it was read from.
- */
-async function projectLookupNaming(
-	scope: DeploymentScope,
-	doc: BlueprintDoc,
-): Promise<
-	| {
-			readonly naming: LookupWireNaming;
-			readonly definitions: readonly LookupTableDefinition[];
-	  }
-	| undefined
-> {
-	const { tableIds } = extractLookupReferenceTargets(doc);
-	if (tableIds.length === 0) return undefined;
-	const snapshot = await getLookupDefinitions(
-		{
-			projectId: scope.projectId,
-			actorId: scope.actorUserId,
-			role: scope.role,
-		},
-		tableIds,
-	);
-	return {
-		naming: lookupWireNaming(snapshot.definitions),
-		definitions: snapshot.definitions,
-	};
 }
 
 /** The document's `save-to-case` move offer as a person sees it, or `null`. */
@@ -5692,17 +5654,14 @@ async function compareWithHq(
 	) {
 		const head = await readOrganizationAuthoringSnapshot(scope);
 		const identity = await readTargetIdentity(scope, existing.deployment);
-		const manifest = await resolveMediaManifest(
-			head.blueprint,
-			scope.projectId,
-			{
-				withBytes: false,
-				heldPaths: exportIdentityOf(head.blueprint, identity).heldMediaPaths,
-			},
-		);
-		const published = publishedMediaFiles(
-			bulkUploadAssets(head.blueprint, manifest),
-		);
+		const manifest = await projectedTargetMedia({
+			doc: head.blueprint,
+			scope,
+			target: existing.deployment,
+			heldPaths: exportIdentityOf(head.blueprint, identity).heldMediaPaths,
+		});
+		if (manifest === null) return { kind: "changed-in-hq" };
+		const published = publishedMediaFiles(manifest);
 		const removed = removedHqFiles(normalized.normalized, {
 			published,
 			recorded: baseline.mediaFiles,

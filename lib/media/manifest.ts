@@ -54,6 +54,8 @@ export interface ResolveManifestOptions {
 	 */
 	withBytes: boolean;
 	streamBytes?: boolean;
+	/** A reading can add staged files before assigning physical paths. */
+	applyRetainedPlacements?: false;
 	/**
 	 * The paths the export's target holds for its uploaded files, by asset:
 	 * a file that came in from CommCare HQ keeps the path HQ holds it under
@@ -179,7 +181,9 @@ export async function resolveMediaManifest(
 	const manifest = new Map<IconRef, ResolvedMediaAsset>();
 	for (const [id, asset] of entries) manifest.set(id, asset);
 	for (const [id, asset] of builtinEntries) manifest.set(id, asset);
-	return withPlacedMediaFiles(doc, manifest);
+	return options.applyRetainedPlacements === false
+		? manifest
+		: withPlacedMediaFiles(doc, manifest);
 }
 
 /**

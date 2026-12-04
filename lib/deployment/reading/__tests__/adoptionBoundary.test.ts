@@ -133,6 +133,79 @@ describe("adoptionExportBoundary", () => {
 		},
 	);
 
+	it("keeps the case-folded path winner and content path across Project asset remapping", () => {
+		const { doc, lookup } = tableAndPictures();
+		const questions = Object.values(doc.fields).filter(
+			(field) => field.kind !== "hidden" && !isContainer(field),
+		);
+		const lower = "jr://file/commcare/image/name.png";
+		const upper = "jr://file/commcare/image/Name.png";
+		const canonical = "jr://file/commcare/" + "a".repeat(64) + ".png";
+		const project = [
+			testMediaAssetId("boundary-b"),
+			testMediaAssetId("boundary-a"),
+		];
+		function projection(ids: readonly MediaAssetId[]) {
+			const placed = structuredClone(doc);
+			const files = ids.map((assetId, index) => ({
+				assetId,
+				extension: ".png",
+				contentHash: (index === 0 ? "a" : "b").repeat(64),
+				hqPath: index === 0 ? upper : lower,
+			}));
+			placed.appSettings.retainedMediaPlacements = files.map(
+				({ hqPath, assetId }, index) => {
+					const field = placed.fields[questions[index].uuid];
+					if (!field || !("label_media" in field))
+						throw new Error("A picture needs a question.");
+					field.label_media = { image: assetId };
+					return {
+						asset: assetId,
+						sourcePath: hqPath,
+						site: {
+							kind: "question",
+							owner: field.uuid,
+							role: "image",
+							slot: "label",
+							language: "en",
+						},
+					};
+				},
+			);
+			placed.logo = ids[0];
+			placed.appSettings.retainedMediaPlacements.push({
+				site: { kind: "logo" },
+				asset: ids[0],
+				sourcePath: canonical,
+			});
+			const { assets } = adoptionExportBoundary(
+				placed,
+				lookup.definitions,
+				files,
+				{ origin: NOVA_ORIGIN, domain: NOVA_DOMAIN },
+			);
+			return new Map(
+				[...assets.values()].flatMap((asset) =>
+					asset.retainedSourcePath
+						? [
+								[
+									asset.retainedSourcePath,
+									"jr://file/" + asset.wirePath,
+								] as const,
+							]
+						: [],
+				),
+			);
+		}
+		const incoming = projection(PICTURES);
+		expect(projection(project)).toEqual(incoming);
+		expect(incoming.get(upper)).toBe(upper);
+		expect(incoming.get(lower)).toMatch(
+			/^jr:\/\/file\/commcare\/b{64}-[-a-f0-9]+\.png$/,
+		);
+		expect(incoming.get(canonical)).toBe(canonical);
+	});
+
 	it("prints the body the first publish to the adopted deployment prints", async () => {
 		const { doc, lookup } = tableAndPictures();
 		const served = servedExport(doc, { lookup });

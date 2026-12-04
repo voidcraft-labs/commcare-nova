@@ -443,24 +443,57 @@ function navigationPlacement(
 	};
 }
 
+const installationSignatures = new WeakMap<
+	ReadContext,
+	{
+		readonly byAsset: ReadonlyMap<string, ReadonlySet<string>>;
+		readonly byPath: ReadonlyMap<string, string>;
+	}
+>();
+
+function sourceInstallationSignatures(ctx: ReadContext) {
+	const cached = installationSignatures.get(ctx);
+	if (cached) return cached;
+	const inventory = ordinarySourcePaths(ctx);
+	const languages = new Map<string, string[]>();
+	for (const [language, paths] of inventory.byLanguage) {
+		for (const path of paths) {
+			const included = languages.get(path) ?? [];
+			included.push(language);
+			languages.set(path, included);
+		}
+	}
+	const byPath = new Map<string, string>();
+	for (const path of new Set([...inventory.full, ...languages.keys()]))
+		byPath.set(
+			path,
+			JSON.stringify([
+				inventory.full.has(path),
+				...(languages.get(path) ?? []),
+			]),
+		);
+	const byAsset = new Map<string, Set<string>>();
+	for (const { assetId, path } of ctx.facts.mediaReferences) {
+		if (assetId === undefined) continue;
+		const signatures = byAsset.get(assetId) ?? new Set<string>();
+		signatures.add(byPath.get(path) ?? "[false]");
+		byAsset.set(assetId, signatures);
+	}
+	const result = { byAsset, byPath };
+	installationSignatures.set(ctx, result);
+	return result;
+}
+
 export function separateInstallationPaths(
 	ctx: ReadContext,
 	asset: MediaAssetId,
 	path: string,
 ): boolean {
-	const inventory = ordinarySourcePaths(ctx);
-	const packaged = (address: string) => [
-		inventory.full.has(address),
-		...[...inventory.byLanguage].flatMap(([lang, paths]) =>
-			paths.has(address) ? [lang] : [],
-		),
-	];
-	const original = JSON.stringify(packaged(path));
-	return ctx.facts.mediaReferences.some(
-		(ref) =>
-			ref.assetId === asset &&
-			ref.path !== path &&
-			JSON.stringify(packaged(ref.path)) !== original,
+	const { byAsset, byPath } = sourceInstallationSignatures(ctx);
+	const signatures = byAsset.get(asset);
+	return Boolean(
+		signatures?.size &&
+			(signatures.size > 1 || !signatures.has(byPath.get(path) ?? "[false]")),
 	);
 }
 
@@ -852,7 +885,9 @@ export function withReadNavigationMediaFiles(
 			continue;
 		}
 		if (resolution.mediaKind !== occurrence.mediaKind) continue;
-		const assetId = mediaAssetIdSchema.parse(resolution.assetId);
+		const parsed = mediaAssetIdSchema.safeParse(resolution.assetId);
+		if (!parsed.success) continue;
+		const assetId = parsed.data;
 		const carrier = adoptedNavigationCarrier(ctx, doc, override);
 		if (
 			!carrier ||
@@ -1296,10 +1331,10 @@ function readMap(
 	}
 	const placements = ordinaryNavigationFiles.get(ctx) ?? [];
 	for (const [code, path] of Object.entries(printed)) {
-		const file = resolved.get(path);
-		if (file === undefined) continue;
+		const file = mediaAssetIdSchema.safeParse(resolved.get(path));
+		if (!file.success) continue;
 		placements.push({
-			asset: mediaAssetIdSchema.parse(file),
+			asset: file.data,
 			sourcePath: path,
 			place,
 			carrierClass: node.cls,

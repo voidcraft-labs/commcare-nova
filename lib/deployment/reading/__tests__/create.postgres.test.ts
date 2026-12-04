@@ -33,6 +33,7 @@ import {
 } from "@/__tests__/helpers/retainedHqReads";
 import { parseAppMaterializationReceipt } from "@/components/chat/chatLifecycle";
 import { decrypt } from "@/lib/commcare/encryption";
+import { projectedBulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { commitGuardedBatch, softDeleteApp } from "@/lib/db/apps";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -73,6 +74,7 @@ import {
 	fixtureResource,
 	fixtureSource,
 	fixtureSourceWithXml,
+	navigationSource,
 	reviewOf,
 	seedFixtureConnection,
 	serveAnswer,
@@ -83,6 +85,16 @@ import {
 import { keyedPrefixIn, servedKeyedApp, serveHqApp } from "./servedHqApp";
 
 const seam = vi.hoisted(() => ({
+	observeMedia: undefined as
+		| undefined
+		| ((value: {
+				input: Parameters<
+					typeof import("../adoptionBoundary").adoptionExportBoundary
+				>;
+				output: ReturnType<
+					typeof import("../adoptionBoundary").adoptionExportBoundary
+				>;
+		  }) => void),
 	beforeBirth: null as
 		| null
 		| ((birth: AdoptionBirth) => Promise<AdoptionBirth | undefined>),
@@ -97,6 +109,19 @@ vi.mock("../birth", async (importOriginal) => {
 		) => {
 			const changed = (await seam.beforeBirth?.(birth)) ?? birth;
 			return actual.adoptHqAppInTransaction(tx, changed);
+		},
+	};
+});
+vi.mock("../adoptionBoundary", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../adoptionBoundary")>();
+	return {
+		...actual,
+		adoptionExportBoundary: (
+			...input: Parameters<typeof actual.adoptionExportBoundary>
+		) => {
+			const output = actual.adoptionExportBoundary(...input);
+			seam.observeMedia?.({ input, output });
+			return output;
 		},
 	};
 });
@@ -801,6 +826,93 @@ describe("createFromReview", () => {
 				sql`SELECT count(*)::text AS count FROM media_assets WHERE project_id = ${PROJECT}`,
 			),
 		).toBe(1);
+	});
+
+	it("adopts separate HQ installation paths into one Project asset and records both paths", async () => {
+		const defaultPath = "commcare/image/menuicon.png";
+		const alternatePath = "commcare/image/formicon.png";
+		const source = changedAnswer(
+			withIcons(navigationSource(), ["menuicon", "formicon"]),
+			(body) => {
+				const [menu] = body.modules as Record<string, unknown>[];
+				const [form] = menu.forms as Record<string, unknown>[];
+				const map = body.multimedia_map as Record<
+					string,
+					Record<string, unknown>
+				>;
+				form.media_image = { fr: `jr://file/${alternatePath}` };
+				map[`jr://file/${alternatePath}`].multimedia_id = "menuicon";
+				body.langs = ["en", "fr"];
+				body.build_profiles = {
+					english: { name: "English", langs: ["en"], doc_type: "BuildProfile" },
+					both: {
+						name: "English and French",
+						langs: ["en", "fr"],
+						doc_type: "BuildProfile",
+					},
+				};
+				body.translations = {
+					en: { "modules.m0.icon": `jr://file/${alternatePath}` },
+				};
+				return body;
+			},
+		);
+		const readShapes: unknown[] = [];
+		const answer = await withHttpPeer(async (peer) => {
+			serveFixtureApp(peer, { source, app: "navigation", times: 2 });
+			servePng(peer, "menuicon", 2);
+			seam.observeMedia = ({ input, output }) => {
+				readShapes.push({
+					placements: input[0].appSettings.retainedMediaPlacements,
+					files: input[2].map(({ hqPath }) => hqPath),
+					wire: [
+						...projectedBulkUploadAssets(
+							output.doc,
+							output.assets,
+							output,
+						).values(),
+					].map(({ wirePath }) => wirePath),
+					languages: input[0].localization,
+				});
+			};
+			try {
+				const review = await read();
+				expect(
+					review.review.runsOn.find((choice) => choice.preselected)
+						?.removesFiles ?? [],
+					JSON.stringify(readShapes),
+				).toEqual([]);
+				return await create(createInputFor(KEY, review));
+			} finally {
+				seam.observeMedia = undefined;
+			}
+		});
+		const receipt = receiptOf(answer);
+		const doc = hydratePersistedBlueprint(receipt.blueprint);
+		const assetIds = new Set([...walkAssetRefs(doc)].map((ref) => ref.assetId));
+		expect(assetIds.size).toBe(1);
+		expect(
+			new Set(
+				doc.appSettings.retainedMediaPlacements?.map((file) => file.sourcePath),
+			),
+		).toEqual(
+			new Set([`jr://file/${defaultPath}`, `jr://file/${alternatePath}`]),
+		);
+		const baseline = await h
+			.db()
+			.selectFrom("app_deployment_baselines")
+			.innerJoin(
+				"app_deployments",
+				"app_deployments.id",
+				"app_deployment_baselines.deployment_id",
+			)
+			.select("media_files")
+			.where("app_deployments.app_id", "=", receipt.appId)
+			.executeTakeFirstOrThrow();
+		expect(baseline.media_files).toEqual({
+			[defaultPath]: "menuicon",
+			[alternatePath]: "menuicon",
+		});
 	});
 
 	it("names the file the Project already holds where it holds the same bytes", async () => {
