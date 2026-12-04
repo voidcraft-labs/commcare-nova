@@ -32,6 +32,7 @@ import {
 	type HqFailure,
 	type HqFailureKind,
 } from "@/lib/commcare/hq/failure";
+import { unheldListFirstSearchPositions } from "@/lib/commcare/hq/listFirstSearch";
 import { readHqPlaceInventory } from "@/lib/commcare/hq/locationInventory";
 import {
 	type HqLocation,
@@ -2306,7 +2307,13 @@ export async function runDeploymentPreflight(
 			appBaseline?.origin === "cutover"
 				? read.source.langs.filter((code) => !emittedLanguages.includes(code))
 				: [];
+		const listFirstSearches = unheldListFirstSearchPositions(
+			boundary.prepared.doc,
+			targetExport.identity,
+			read.source,
+		);
 		const change = appRemoteChange({
+			listFirstSearchRemoval: listFirstSearches.length > 0,
 			legacyLanguageRemoval:
 				legacyLanguagesRemoved.length > 0
 					? `Publishing would remove ${legacyLanguagesRemoved.map(buildProfileLanguageLabel).join(", ")} from this app in CommCare HQ.`

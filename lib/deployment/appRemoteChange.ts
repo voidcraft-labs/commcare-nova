@@ -46,6 +46,8 @@ export function appRemoteChange(input: {
 	readonly locationChange?: string;
 	/** Languages the older cutover baseline could not attest as part of the Nova document. */
 	readonly legacyLanguageRemoval?: string;
+	/** The current HQ menus hold a saved Search setting the prepared Nova app would drop. */
+	readonly listFirstSearchRemoval?: boolean;
 	/** A completed review may disclose a removal the shorter publish preview cannot show. */
 	readonly discards?: readonly RemoteChangeDiscard[];
 	readonly appName: string;
@@ -98,6 +100,11 @@ export function appRemoteChange(input: {
 		baseline !== null && baseline.origin !== "unread" ? baseline.source : null;
 	const layouts = input.layoutReplacements ?? [];
 	const lines = [
+		...(input.listFirstSearchRemoval
+			? [
+					"Publishing would remove a saved setting for forms that use Search results.",
+				]
+			: []),
 		...layouts,
 		...removed.map((file) =>
 			removedHqFileLine(file, removedHqFileReplaced(file, earlier)),
