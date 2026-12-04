@@ -1136,7 +1136,7 @@ function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
 		xform === undefined ||
 		bind?.logic.calculate === undefined ||
 		bind.logic.relevant !== undefined ||
-		field.node.initial !== undefined
+		field.node.text !== ""
 	)
 		return false;
 	const parsed = sharedFormSyntax(bind.logic.calculate);
@@ -1176,20 +1176,47 @@ function nativeDateOrBlank(
 			return (
 				syntax.args.length === 1 && !impossibleDateArgument(syntax.args[0])
 			);
-		case "if":
-			return syntax.args.length === 3 && syntax.args.slice(1).every(keepsDate);
-		case "cond":
-			return (
-				syntax.args.length >= 3 &&
-				syntax.args.length % 2 === 1 &&
-				syntax.args
-					.filter((_, at) => at % 2 === 1 || at === syntax.args.length - 1)
-					.every(keepsDate)
-			);
+		case "if": {
+			const [test, yes, no] = syntax.args;
+			if (syntax.args.length !== 3 || !yes || !no) return false;
+			const truth = literalTruth(test);
+			return truth === undefined
+				? keepsDate(yes) && keepsDate(no)
+				: keepsDate(truth ? yes : no);
+		}
+		case "cond": {
+			const args = syntax.args;
+			if (args.length < 3 || args.length % 2 !== 1) return false;
+			for (let i = 0; i < args.length - 1; i += 2) {
+				const truth = literalTruth(args[i]);
+				if (truth === false) continue;
+				if (!keepsDate(args[i + 1])) return false;
+				if (truth === true) return true;
+			}
+			return keepsDate(args[args.length - 1]);
+		}
 		case "coalesce":
-			return syntax.args.length > 0 && syntax.args.every(keepsDate);
+			for (let child of syntax.args) {
+				if (!keepsDate(child)) return false;
+				while (child.kind === "group") child = child.value;
+				if (
+					child.kind === "call" &&
+					(child.name === "now" || child.name === "today")
+				)
+					return true;
+			}
+			return syntax.args.length > 0;
 		default:
 			return isDateAnswer(syntax);
+	}
+}
+
+/** The fixed yes/no values that can make a lazy branch unreachable. */
+function literalTruth(syntax: FormSyntax | undefined): boolean | undefined {
+	while (syntax?.kind === "group") syntax = syntax.value;
+	if (syntax?.kind === "call" && syntax.args.length === 0) {
+		if (syntax.name === "true") return true;
+		if (syntax.name === "false") return false;
 	}
 }
 
