@@ -26,7 +26,10 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
         tables = AuthoredTables(document.root / "authored" / "tables.json")
         restore, restored = hq_restore(unit, document_case_database(document), tables, "fingerprint-query")
         assert restore == {"served": True} and restored
-        for label in ("guarded", "canonical", "bare", "indexed", "indexed-size", "singleton", "two-unavailable"):
+        for label in (
+            "guarded", "guarded-position", "guarded-inverse", "canonical",
+            "bare", "indexed", "indexed-size", "singleton", "two-unavailable",
+        ):
             with unit.fork():
                 authoring = Authoring(unit, {}, label, operation=unit.operation)
                 expression = {
@@ -34,6 +37,8 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
                     "indexed": f"string({PATH}[1])",
                     "indexed-size": f"count({PATH}[1])",
                     "guarded": f"if(count({PATH}) = 0, '{FALLBACK}', string({PATH}[1]))",
+                    "guarded-position": f"if(count({PATH}[1]) < 1, '{FALLBACK}', string({PATH}[3]))",
+                    "guarded-inverse": f"if(2 <= count({PATH}), number({PATH}[2]), '{FALLBACK}')",
                     "canonical": f"'{FALLBACK}'",
                     "singleton": f"if(count({PATH}) = 1, '{FALLBACK}', string({PATH}[2]))",
                     "two-unavailable": f"if(count({PATH}) = 2, '{FALLBACK}', string({PATH}[2]))",
@@ -63,6 +68,11 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
     assert guarded["end"] == "submitted", guarded
     submission = etree.fromstring(guarded["step"]["submission"].encode())
     assert submission.findtext("{*}language") == FALLBACK
+    for label in ("guarded-position", "guarded-inverse"):
+        result = observed[label]
+        assert result["end"] == "submitted", result
+        value = etree.fromstring(result["step"]["submission"].encode())
+        assert value.findtext("{*}language") == FALLBACK
     canonical = observed["canonical"]
     assert canonical["script"] == guarded["script"] and canonical["end"] == "submitted", canonical
     normalized = etree.fromstring(canonical["step"]["submission"].encode())

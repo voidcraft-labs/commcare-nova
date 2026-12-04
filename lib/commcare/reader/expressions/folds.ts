@@ -24,6 +24,7 @@ import {
 } from "@/lib/domain/expression/geopoint";
 import {
 	type InstantSpelling,
+	instantOperand,
 	instantSpellingMember,
 	instantTextOfMicros,
 	literalInstantMicros,
@@ -64,6 +65,7 @@ import {
 	visitSyntax,
 } from "../../xpath/formSyntax";
 import { formUserProperty } from "../../xpath/referenceBindings";
+import { mayHoldInstantText } from "../../xpath/wire/instant";
 import { sameJson } from "../jsonCursor";
 
 /** One member per fold of the three tables, in table order. */
@@ -88,6 +90,7 @@ export type FoldId =
 	| "checklist-guard"
 	| "instant-comparison"
 	| "device-instant-text"
+	| "native-date-reading"
 	| "is-blank"
 	| "normalize-space"
 	| "quotient"
@@ -2034,24 +2037,51 @@ function momentBranches(node: Expression): Expression {
 	return node;
 }
 
+function deviceInstantOperand(node: FormSyntax): FormSyntax | undefined {
+	const branch = call(node, "if", 3);
+	if (branch === undefined) return undefined;
+	const [first] = clauses(branch.args[0] as FormSyntax, "and");
+	const test = binary(first, "=");
+	const separator = call(test?.left, "substr", 3);
+	const operand = branch.args[2];
+	if (
+		separator === undefined ||
+		stringValue(test?.right) !== "T" ||
+		numberValue(separator.args[1]) !== 10 ||
+		numberValue(separator.args[2]) !== 11 ||
+		!same(separator.args[0], operand)
+	)
+		return undefined;
+	return operand;
+}
+
+const nativeDateReading: Fold = {
+	id: "native-date-reading",
+	ruleSets: ["form"],
+	propose(node, context, api) {
+		const argument = call(node, "date", 1)?.args[0];
+		if (argument === undefined || deviceInstantOperand(argument) !== undefined)
+			return;
+		const value = api.bind(argument, context);
+		if (
+			!mayHoldInstantText(
+				instantOperand(value, context, { literals: "shaped" }),
+			)
+		)
+			return;
+		return api.remember(
+			{ kind: "date-coerce", value, deviceReading: true },
+			node,
+		);
+	},
+};
+
 const deviceInstantText: Fold = {
 	id: "device-instant-text",
 	ruleSets: ["form", "record"],
 	propose(node, context, api) {
-		const branch = call(node, "if", 3);
-		if (branch === undefined) return undefined;
-		const [first] = clauses(branch.args[0] as FormSyntax, "and");
-		const test = binary(first, "=");
-		const separator = call(test?.left, "substr", 3);
-		const operand = branch.args[2];
-		if (
-			separator === undefined ||
-			stringValue(test?.right) !== "T" ||
-			numberValue(separator.args[1]) !== 10 ||
-			numberValue(separator.args[2]) !== 11 ||
-			!same(separator.args[0], operand)
-		)
-			return undefined;
+		const operand = deviceInstantOperand(node);
+		if (operand === undefined) return;
 		// A record literal is read in the device's own date only where it is
 		// a typed date and time: the text of an untyped one prints as it is.
 		// So is each literal spelled as a date and time a branch gives.
@@ -3352,6 +3382,7 @@ export const EXPRESSION_FOLDS: readonly Fold[] = [
 	condFold,
 	checklistGuard,
 	instantComparison,
+	nativeDateReading,
 	deviceInstantText,
 	isBlank,
 	normalizeSpace,

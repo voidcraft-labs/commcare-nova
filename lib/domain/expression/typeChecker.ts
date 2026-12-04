@@ -2994,6 +2994,17 @@ function inferNode(
 		case "datetime-coerce":
 		case "double": {
 			const inner = readScalar(expression.value, ["value"]);
+			if (
+				expression.kind === "date-coerce" &&
+				expression.deviceReading &&
+				ctx.ruleSet !== "form"
+			)
+				errors.push({
+					path: [],
+					code: "arm-unavailable",
+					message:
+						"device-date() preserves the date reading of a form calculation. You can use date() in a record expression.",
+				});
 			if (expression.kind === "datetime-coerce") {
 				datetimeLiteralPrecision(expression.value, ["value"], errors, true);
 				// A device prints the moment a literal names, which one naming

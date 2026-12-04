@@ -349,6 +349,10 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   `fingerprintquery`, and supplies no selection identity. A 1-based position
   addresses that result sequence. A filter over the sequence reads its
   current result as a numeric node.
+  A root Hidden Value in a direct Android survey with no lookup supplier
+  can use a count comparison to select literal fallback text. Nova saves
+  that text as the calculation. Core cannot open the form if the chosen
+  branch reads an absent lookup node.
 - An entry can put a computed opening value in the same session
   slot. Core writes that value first and appends every returned count in
   selection order. `case-list-lookup-values()` addresses this shared slot
@@ -385,7 +389,13 @@ readers read what the question held: `instantOperand.ts::byType` classes it
 `typed` and its comparisons lower by instant. Form logic has no spelling of
 `datetime-coerce`, whose only Core spelling is `date()`, already `date-coerce`'s;
 the record rule set keeps its own `datetime-coerce` and types every `date()` a
-date.
+date. A form brought in from HQ can already use Core's direct reading of
+timestamp text. `date-coerce.deviceReading` preserves that expression through
+Preview, expression editing and publishing. Nova displays it as
+`device-date(...)` in the form editor and emits CommCare's plain `date(...)`
+with the same argument. The presentation spelling is only a form-authoring
+function. An explicit date-and-time bind preserves a calculated clock, and a
+direct Basic calendar-day case write keeps the day in its separate case leaf.
 
 ## Blank semantics: a locked invariant
 

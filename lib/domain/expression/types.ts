@@ -803,7 +803,7 @@ export type ValueArm =
 			interval: DateAddInterval;
 			quantity: Expression;
 	  }
-	| { kind: "date-coerce"; value: Expression }
+	| { kind: "date-coerce"; value: Expression; deviceReading?: true }
 	| { kind: "datetime-coerce"; value: Expression }
 	| { kind: "double"; value: Expression }
 	| { kind: "arith"; op: ArithOp; left: Expression; right: Expression }
@@ -1179,7 +1179,11 @@ const valueSchemas = [
 		interval: z.enum(DATE_ADD_INTERVALS),
 		quantity: E,
 	}),
-	z.strictObject({ kind: z.literal("date-coerce"), value: E }),
+	z.strictObject({
+		kind: z.literal("date-coerce"),
+		value: E,
+		deviceReading: z.literal(true).optional(),
+	}),
 	z.strictObject({ kind: z.literal("datetime-coerce"), value: E }),
 	z.strictObject({ kind: z.literal("double"), value: E }),
 	z.strictObject({

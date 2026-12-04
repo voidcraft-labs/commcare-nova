@@ -6527,11 +6527,12 @@ it.each([
 );
 
 it.each([
-	["guarded-selected-case-facets", false],
-	["own-selected-case-id", true],
+	["guarded-selected-case-facets", false, undefined],
+	["guarded-selected-case-editor-label", false, "archived-sample"],
+	["own-selected-case-id", true, undefined],
 ] as const)(
 	"runs HQ-authored row-local case changes in signed Preview (%s)",
-	async (witness, ownId) => {
+	async (witness, ownId, editorCaseType) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic selected case facet signing");
 		const fixture = JSON.parse(
 			readFileSync(
@@ -6545,6 +6546,15 @@ it.each([
 		const original = { ...imported.doc, appId: app };
 		const [module] = original.moduleOrder;
 		const [form] = original.formOrder[module];
+		if (editorCaseType !== undefined)
+			expect(original.forms[form].caseOperations).toContainEqual(
+				expect.objectContaining({
+					placement: expect.objectContaining({
+						kind: "save-to-case",
+						editorCaseType,
+					}),
+				}),
+			);
 		const question = original.fieldOrder[form].find(
 			(uuid) => original.fields[uuid]?.id === "batch_village",
 		);
@@ -6681,6 +6691,7 @@ it.each([
 			]);
 		} finally {
 			controller.dispose();
+			await controller.awaitSettled();
 		}
 	},
 );

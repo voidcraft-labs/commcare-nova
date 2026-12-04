@@ -699,6 +699,12 @@ device would compare it or turn it into a date and time. Text that names no mome
 such as `'soon'`, can't stand in for one either, for example as one branch of
 an `if()` compared with a date and time.
 
+A form brought in from HQ can show `device-date()` in a calculation. It
+preserves how CommCare reads that form's timestamp text, including its date
+and time when the Hidden Value has a date-and-time bind. If the form saves
+only the calendar date to a case, the Hidden Value still keeps its clock in
+the submission.
+
 On a device, a case's opened date and last-changed date hold only the day, so
 Nova refuses comparing them with a moment such as `now()`. You can wrap both
 sides in `date()` to compare days instead, for example

@@ -172,7 +172,12 @@ import {
 } from "../syntaxRead";
 import type { ReadSourceNames, SourceNodeRef } from "../xform";
 import type { SlotPrint } from "./canonical";
-import { bareLookupCountCalculate, visitSyntax } from "./findings";
+import {
+	bareLookupCountCalculate,
+	emptyFingerprintBranches,
+	readsFingerprintValue,
+	visitSyntax,
+} from "./findings";
 import {
 	core,
 	EXPRESSION_FOLDS,
@@ -2110,21 +2115,9 @@ function explicitTextOrder(
 	};
 }
 
-const fingerprintPath =
-	"instance('commcaresession')/session/data/fingerprintquery";
-const emptyFingerprintGuardKeys = new Set(
-	[1, 2].flatMap((position) => {
-		const parsed = readFormSyntax(
-			`if(count(${fingerprintPath}) = 0, '', string(${fingerprintPath}[${position}]))`,
-		);
-		return parsed.ok && parsed.node !== undefined
-			? [formSyntaxKey(parsed.node)]
-			: [];
-	}),
-);
-
 /** The direct Android survey has no producer for this session datum.
- * Compare the entire guarded shape before reducing it to its fallback. */
+ * Fold a comparison of the empty nodeset only when the reached value is
+ * literal text and the skipped branch would read an absent node. */
 export function missingFingerprintFallback(
 	doc: BlueprintDoc,
 	pending: PendingExpression,
@@ -2145,17 +2138,10 @@ export function missingFingerprintFallback(
 			"jr://instance/session"
 	)
 		return undefined;
-	const node = core(syntax);
-	if (node.kind !== "call" || node.name !== "if" || node.args.length !== 3)
-		return undefined;
-	const [test, fallback, present] = node.args;
-	if (fallback.kind !== "string" || fallback.value === "") return undefined;
-	const normalized = {
-		...node,
-		args: [test, { ...fallback, value: "" }, present],
-	};
-	return emptyFingerprintGuardKeys.has(formSyntaxKey(normalized))
-		? fallback
+	const branches = emptyFingerprintBranches(syntax);
+	return branches?.reached.kind === "string" &&
+		readsFingerprintValue(branches.skipped)
+		? branches.reached
 		: undefined;
 }
 

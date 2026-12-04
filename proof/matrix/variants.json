@@ -25140,8 +25140,8 @@
 	{
 		"id": "hq-expressions/fingerprint-query-two-result-guard",
 		"base": "hq-expressions",
-		"entry": "expressions-and-data/session-data-fingerprintquery",
-		"standing": "not-yet",
+		"entry": "expressions-and-data/bare-fingerprint-query-without-a-supplier",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "question",
 			"menu": 0,
