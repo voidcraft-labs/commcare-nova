@@ -1199,6 +1199,13 @@ live row runs in submission order. A Basic Case Management worker update can
 follow those authored updates. A present blank value in that last update
 overwrites an earlier value in Core, HQ case processing, and signed Preview.
 
+The worker profile in HQ owns the identity and owner of its worker record.
+Pinned Vellum, Core and HQ accept a conditional update to that owner.
+On profile sync, HQ generates a case change that restores ownership to the
+worker.
+`proof/editors/test_save_to_case_worker_condition.py` covers both the transfer
+and the ordinary update beside it.
+
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation
 this depends on the branch that ran, including when the form saves the calculation
