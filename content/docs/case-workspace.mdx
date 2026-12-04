@@ -823,11 +823,10 @@ Each choice says what workers see:
   list, or change where this app runs in App settings.** For an Android-only
   app, **Request default search results** keeps that preference when you publish.
   On Android workers still open the search fields and press **Search All Cases**.
-- **Forms read the search**: each form runs the search as it opens, so it can
-  read what was searched for and what was found. In an app that runs on Android
-  the switch says **Not available on Android. You can change where this app runs
-  in App settings.** Where something else in the menu keeps it off, the switch
-  says what and how to change it.
+- **Forms read the search**: a Basic form that opens a case from Search can
+  use the worker’s answers and the cases Search found. This route runs in Web
+  Apps. An Advanced form can still choose cases from the worker’s device on
+  Android. Nova explains why a choice is unavailable beside the switch.
 
 In Preview, **Search again** returns to the search fields. Choosing a field
 keeps your typing there, even while the screen finishes opening.
@@ -859,21 +858,20 @@ every form that shows the list returns to it with the chosen case, and Nova
 asks you to change it anywhere else, since the list wouldn't open once the app
 is on CommCare HQ.
 
-**Forms read the search** is offered when every form on the menu works on an
-existing case, or when the menu is a case list with no forms. A menu with a
-registration form on it can't use it, because its first
-screen doesn't choose a case; the one exception is a registration form offered
-only after an empty search (below), which is on no menu. While the menu's forms
-read the search, two settings go away: there is no Search button to show or
-hide, so **When Search is available** has no effect, and **Previous screen** is
-not an after-submit destination for the menu's forms, because the previous
-screen was the search itself. After submitting, those forms return to the menu
-by default, which reopens Search.
+A registration or survey that opens without selecting a case can share a menu
+with forms that read Search. For a form that opens from Search, workers go
+straight to Search, so there’s no Search button to show or hide. **Previous
+screen** is unavailable after submission. The form returns to the menu by
+default and opens Search again.
 
 When you bring in an Advanced menu from CommCare HQ, Nova keeps its inline
 Search setting. Workers opening an Advanced form choose from the cases on
 their device first. CommCare then checks whether the selected case needs
 to sync. Preview follows the same steps.
+
+If an earlier import left out a saved Search setting, publishing lists the
+setting it would remove. Use **Review changes from CommCare HQ** to bring it
+into Nova before publishing to the same app.
 
 A form can read the search that helped a worker choose its parent record. For
 example, a worker might search for a household by village, choose a household,
