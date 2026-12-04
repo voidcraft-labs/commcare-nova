@@ -533,6 +533,7 @@ function authoredCasePlacement(
 			...(held.editorCaseType !== undefined && {
 				editorCaseType: held.editorCaseType,
 			}),
+			...(held.directSelectionId && { directSelectionId: true as const }),
 			...(held.noImplicitUpdate !== undefined && {
 				noImplicitUpdate: held.noImplicitUpdate,
 			}),
