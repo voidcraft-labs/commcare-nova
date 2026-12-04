@@ -877,7 +877,10 @@ export function readSearchSettings(
 					values as string[],
 					choices,
 				);
-				if (missing !== undefined) {
+				if (
+					missing !== undefined &&
+					ctx.input.advancedCaseSearchApplied !== false
+				) {
 					cursor.refuse("additional_case_types", T.additionalTypeWithoutMenu, {
 						name: missing,
 					});
@@ -888,6 +891,12 @@ export function readSearchSettings(
 						T.additionalTypes,
 						() => additional,
 					).value;
+					if (
+						offers &&
+						ctx.input.advancedCaseSearchApplied === false &&
+						config.projectSearch === undefined
+					)
+						config.resultRecordTypes = "primary-only";
 					ctx.writeDraft(() => {
 						const target = module.module as { caseListConfig?: CaseListConfig };
 						target.caseListConfig ??= emptyCaseListConfig();

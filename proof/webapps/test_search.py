@@ -956,6 +956,97 @@ TYPED = "Amina"
 HQ_SEARCH = "/phone/search/"
 
 
+@pytest.mark.parametrize("advanced", [False, True], ids=["primary-result-choices", "all-result-choices"])
+def test_search_requests_additional_types_even_when_its_selection_shows_only_the_primary_type(
+    advanced, hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq import privileges
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits, flags
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.new_app import registration_source
+
+    document = webapps_documents[DEFAULT_SEARCH]
+    baseline = casedata.document_case_database(document)
+    source_case = next(row for row in baseline.cases if row.case_type == "patient")
+    cases = (
+        dataclasses.replace(source_case, case_id="mixed-patient", name="Patient", indices=()),
+        dataclasses.replace(source_case, case_id="mixed-clinic", name="Clinic", case_type="clinic", indices=()),
+    )
+    database = dataclasses.replace(baseline, cases=cases)
+    with webapps_hq.project(document, "maximum") as project:
+        unit, app_id = project.unit, project.app_id
+        authored = project.export.configuration.hq()
+        configured = dataclasses.replace(authored, flags=authored.flags | {"CASE_SEARCH_ADVANCED"})
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        with flags(configured, unit.record):
+            _pages.new_case_module(author, app_id, name="Clinics", case_type="clinic")
+            ops.upload_form_source(author, app_id, 3, 0, registration_source, "clinic-registration")
+            _pages.save_case_actions(author, app_id, 3, 0, name_path="/data/full_name")
+            _pages.save_module_attributes(author, app_id, 2, [("additional_case_types", "clinic")], "choose clinics")
+
+        target = configured if advanced else dataclasses.replace(configured, flags=configured.flags - {"CASE_SEARCH_ADVANCED"})
+        with flags(target, unit.record):
+            menu = operations.held_app(unit, app_id).get_module(2)
+            form = menu.get_form(0)
+            identity = (menu.unique_id, form.unique_id, form.xmlns)
+
+            def check(stage, worker_database):
+                with project.released(formplayer_runner, database=worker_database, label=stage) as release:
+                    release.hq.capture_search_fixtures = True
+                    run = Session(release, editor_driver).run([*TO_RECENT, steps.SCREEN])
+                    assert not run.page_errors and not run.dialogs, run.screens
+                    [request] = [item for item in release.hq.searches if item.fixture]
+                    [shown] = run.screens
+                    hits = set(etree.fromstring(request.fixture).xpath("//*[local-name()='case']/@case_id"))
+                    choices = {row["id"] for row in shown["list"]["rows"]}
+                    evidence(stage, {"parameters": request.params, "hits": sorted(hits), "choices": sorted(choices)})
+                    assert set(request.values("case_type")) == {"clinic", "patient"}
+                    assert hits == {"mixed-clinic", "mixed-patient"}
+                    assert choices == ({"row-mixed-clinic", "row-mixed-patient"} if advanced else {"row-mixed-patient"})
+
+            check("original-mixed-type-search", database)
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                credential = operations.seed_api_user(unit, "mixed-search@example.invalid", edit_locations=True)
+                replies = retain.app_reads(author, app_id, credential)
+                data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(replies, data, media, registry.base("hq-case-lists"), claims="full")
+            source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+            evidence("mixed-type-search-source", source)
+            request = {"id": "mixed-type-search", "mode": "first-read", "input": source,
+                       "holds": [{"key": "app", "pointer": "", "value": None}]}
+            [reading] = retain.run_bundle([request])
+            assert reading["kind"] == "read", reading.get("findings")
+            doc = reading["held"][0]["found"]
+            menu_uuid = doc["moduleOrder"][2]
+            settings = doc["modules"][menu_uuid].get("caseSearchConfig", {})
+            assert settings.get("resultRecordTypes") == (None if advanced else "primary-only")
+            [publication] = retain.run_bundle([{**request, "emitApplication": {
+                "appId": app_id, "domain": unit.domain, "mutations": [{
+                    "kind": "renameForm", "uuid": doc["formOrder"][menu_uuid][0], "newId": "Review records",
+                }],
+            }}])
+            application = publication["application"]
+            with author.step("publish-mixed-type-search"):
+                result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert result.status == 200 and result.response["success"], result
+            saved = pages.fresh_section_save(editor_driver, unit, pages.MODULE_SETTINGS, app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            reopened = operations.held_app(unit, app_id).get_module(2)
+            current = reopened.get_form(0)
+            assert (reopened.unique_id, current.unique_id, current.xmlns) == identity
+            assert current.name["en"] == "Review records"
+            other_worker = f"{database.user_id}-after"
+            check("reopened-mixed-type-search", dataclasses.replace(
+                database, user_id=other_worker, username=f"{database.username}-after",
+                cases=tuple(dataclasses.replace(case, owner_id=other_worker) for case in cases),
+            ))
+
+
 def _menu_requests(run):
     """Each menu navigation the client asked of Formplayer: its query data, what Formplayer answered, and whether
     Formplayer searched HQ to answer it."""

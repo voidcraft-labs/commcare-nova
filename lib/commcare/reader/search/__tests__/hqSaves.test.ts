@@ -44,6 +44,7 @@ import {
 	whenInput,
 } from "@/lib/domain/expression/builders";
 import { plainColumn } from "@/lib/domain/modules";
+import { projectSpaceCompatibilityProbePlan } from "../../../projectSpaceCompatibility";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import {
 	type AppJson,
@@ -230,6 +231,42 @@ describe("additional case types", () => {
 			"case-search/additional-record-type-without-menu",
 		);
 	});
+
+	it.each([false, true])(
+		"keeps additional types when HQ hides the Settings picker (Search: %s)",
+		async (search) => {
+			const reading = await readLists(
+				patients(COLUMNS, { searchInputs: search ? [NOTES] : [] }),
+				{
+					input: (input) => ({ ...input, advancedCaseSearchApplied: false }),
+					edit: (app) => {
+						searchConfig(app).additional_case_types = ["patient", "household"];
+					},
+				},
+			);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).additionalCaseTypes).toEqual(["household"]);
+			const doc = reading.ctx.doc as BlueprintDoc;
+			const plan = projectSpaceCompatibilityProbePlan(doc).capabilities.find(
+				({ capability }) => capability.id === "mixed-record-case-lists",
+			);
+			expect(plan?.featureFlags).toEqual([]);
+			if (search) {
+				expect(searchOf(reading)).toMatchObject({
+					resultRecordTypes: "primary-only",
+				});
+				expect(plan?.featureFlagsOff).toMatchObject([
+					{ id: "advanced-case-search" },
+				]);
+			} else {
+				expect(searchOf(reading)).toBeUndefined();
+				expect(plan?.featureFlagsOff).toEqual([]);
+			}
+			expect(searchConfig(await emittedApp(doc)).additional_case_types).toEqual(
+				["household"],
+			);
+		},
+	);
 
 	it.each([
 		["a menu that offers no search", false, ["patient"]],
