@@ -96,14 +96,20 @@ export function columnsReadHere(
 		order?.calculations.map(({ sort }) => sort) ?? config.calculatedSorts;
 	if (
 		screen === "list" &&
-		calculations?.some((rule) => expressionReadsHere(rule.expression))
+		(calculations?.some((rule) => expressionReadsHere(rule.expression)) ||
+			[...(order?.fields ?? []), ...(order?.carriers ?? [])].some(
+				({ key }) =>
+					key?.kind === "distance-property" ||
+					key?.kind === "distance-calculated",
+			))
 	)
 		return true;
 	return config.columns.some(
 		(column) =>
 			(screen === "list" &&
+				order === undefined &&
 				column.sort?.comparator === "distance" &&
-				columnSortRuns(column, order)) ||
+				columnSortRuns(column)) ||
 			(column.kind === "worker-distance" &&
 				columnShowsOn(column, config, screen, order) &&
 				(screen === "detail" ||

@@ -145,6 +145,7 @@ import {
 	type ColumnVia,
 	caseListColumnRuns,
 	caseListSingleFieldOrder,
+	caseListSortPick,
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
 	caseSelectionMaximum,
@@ -181,7 +182,9 @@ import { walkExpressionTerms } from "@/lib/domain/expression";
 import {
 	ancestorPath,
 	concat,
+	dateCoerce,
 	eq,
+	formatDate,
 	ifExpr,
 	isBlank,
 	isIn,
@@ -1534,7 +1537,8 @@ function buildCaseStoreSortKeys(
 		),
 	);
 	const picked = (order.choice?.picks ?? []).flatMap((pick) => {
-		if (unavailableIds.has(pick.column)) return [];
+		const { column } = caseListSortPick(order.plan, pick.column);
+		if (unavailableIds.has(column)) return [];
 		const alone = caseListSingleFieldOrder(
 			order.plan,
 			pick.column,
@@ -1719,6 +1723,17 @@ function sortKeysForRule(
 	}
 	if (column.kind === "calculated") return [];
 	const raw = read(column.field, column.via);
+	if (key.kind === "date-display" && column.kind === "date")
+		return [
+			expressionKey(
+				ifExpr(
+					isBlank(raw),
+					textLiteral(""),
+					formatDate(dateCoerce(term(raw)), column.pattern),
+				),
+				"text",
+			),
+		];
 	if (key.kind === "mapping-label" || key.kind === "mapping-position") {
 		if (column.kind !== "id-mapping" && column.kind !== "image-map") return [];
 		return [

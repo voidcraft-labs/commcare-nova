@@ -965,6 +965,27 @@ function imageMapDisplayXpath(
 	}, w.str(""));
 }
 
+/** HQ's named tile joins fields by the display XPath before resolving
+ * enum variables to localized paths. Different images on the same mapping
+ * conditions therefore share one physical ordering slot. */
+export function namedTileImageOrderKey(
+	column: Extract<Column, { kind: "image-map" }>,
+	ctx: CaseListEmitContext,
+): string {
+	const field = columnPropertyPath(column, instanceRootFor(ctx));
+	const keys = suiteMappingKeys(column.uuid, column.mapping, ctx);
+	const symbolic = column.mapping.reduceRight<WireExpr>(
+		(rest, row, index) =>
+			w.call("if", [
+				suiteMappingCondition(column.uuid, row, field, ctx),
+				w.imageMappingVariable(keys[index]),
+				rest,
+			]),
+		w.str(""),
+	);
+	return serializeWire(symbolic, { target: "suite" }).text;
+}
+
 /**
  * The HQ JSON key of one image-map entry, `selected(., <value>)`: HQ's
  * `EnumImage` reads a key holding punctuation as an expression and
