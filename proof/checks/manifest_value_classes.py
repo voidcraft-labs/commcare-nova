@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+import hashlib
 import json
 import html
 import re
@@ -2612,6 +2613,49 @@ def translation_key_not_its_own(use, manifest):
                 return True
     return False
 
+
+
+def generated_case_image(use, manifest):
+    """A generated locale names a file on the exact saved image rule."""
+    at = _json(use)
+    if at is None or at.key != "translations" or not isinstance(at.value, dict):
+        return None
+    document = at.app.doc
+    languages = document.get("langs") or []
+    images = {}
+    for menu, module in enumerate(document.get("modules") or []):
+        if not isinstance(module, dict) or not module.get("case_type"):
+            continue
+        details = module.get("case_details") or {}
+        if not isinstance(details, dict):
+            continue
+        for side in ("short", "long"):
+            detail = details.get(side)
+            if not isinstance(detail, dict):
+                continue
+            for position, column in enumerate(detail.get("columns") or [], start=1):
+                if not isinstance(column, dict) or column.get("model") != "case":
+                    continue
+                if column.get("format") not in ("enum-image", "clickable-icon"):
+                    continue
+                field = str(column.get("field", "")).replace("#", "").replace("=", "")
+                prefix = f"m{menu}.case_{side}.case_{field}_{position}.enum"
+                for item in column.get("enum") or []:
+                    if not isinstance(item, dict) or not isinstance(raw := item.get("key"), str):
+                        continue
+                    variable = (
+                        f"k{raw}" if re.fullmatch(r"\w*", raw)
+                        else f"h{hashlib.md5(raw.encode()).hexdigest()[:8]}"
+                    )
+                    files = item.get("value")
+                    images[f"{prefix}.{variable}"] = files if isinstance(files, dict) else {}
+    return any(
+        isinstance(path, str) and path and path != images[key].get(language)
+        for language, translations in at.value.items()
+        if language in languages and isinstance(translations, dict)
+        for key, path in translations.items()
+        if key in images
+    )
 
 
 def _generated_navigation_address(use, locale_role, media_role, accepts):
@@ -13271,7 +13315,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -17151,6 +17195,7 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
+    "application-and-settings/translations-generated-case-image": generated_case_image,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference
