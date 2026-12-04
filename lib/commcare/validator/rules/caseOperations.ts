@@ -1953,14 +1953,16 @@ function validateVia(
 			);
 	}
 	if (write.fromLinkedRecord) {
-		const answer = caseWriteValueField(write.value);
+		const day = caseWriteCalendarDayRead(ctx.doc, write.value);
+		const answer = caseWriteValueField(day ?? write.value);
 		const placement = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		)?.placement;
-		const answerType =
-			answer &&
-			formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
-				?.type;
+		const answerType = day
+			? "date"
+			: answer &&
+				formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
+					?.type;
 		const basic =
 			operation.action === "own" &&
 			(ctx.form.type === "followup" || ctx.form.type === "close") &&
