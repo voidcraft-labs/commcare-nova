@@ -114,6 +114,67 @@ def test_vellum_and_native_workers_keep_one_conditional_worker_record_update(hq,
                 _observe(state, core_runner, admission["app"], form, decision, worker_present)
 
 
+def test_worker_record_owner_guard_runs_beside_an_unconditional_case_write(
+    hq, core_runner, editor_driver, tmp_path, evidence,
+):
+    """Isolate the owner leaf from a whole-block guard and keep the worker ID."""
+    config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
+    with hq_check(config) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        source = _form_source(form.xmlns).replace(
+            f'<bind nodeset="{WRAPPER}" relevant="{CONDITION}"/>', "",
+        ).replace(
+            "<update><visits/></update>", "<update><visits/><owner_id/></update>",
+        ).replace(
+            f'<bind nodeset="{PATH}/update/visits" calculate="\'updated\'"/>',
+            f'<bind nodeset="{PATH}/update/visits" calculate="\'updated\'"/>'
+            f'<bind nodeset="{PATH}/update/owner_id" calculate="\'next-worker\'" relevant="{CONDITION}"/>',
+        )
+        _patched(state, app_id, form.unique_id, source, "guard the owner of the worker record")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal)
+        tree = etree.fromstring(saved.stored_source.encode())
+        [owner_bind] = tree.xpath("//*[local-name()='bind'][@nodeset=$path]", path=f"{PATH}/update/owner_id")
+        assert owner_bind.get("relevant") == CONDITION
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        results = {}
+        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            for decision, expected_owner in (("keep", WORKER), ("save", "next-worker")):
+                restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                restore.append(etree.fromstring(_initial().encode()))
+                seed = operations.process_case_blocks(state, _submission(_initial()))
+                assert seed.refusal is None
+                table = load_answer_table()
+                table["novaKinds"]["worker-decision"] = [decision]
+                trace = core_runner.session(admission["app"], restore=etree.tostring(restore), answer_table=table,
+                                            question_kinds={"/data/decision": "worker-decision"})
+                run, = (run for run in trace["runs"]
+                        if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted")
+                step = form_step(run)
+                instance = etree.fromstring(step["submission"].encode())
+                [transaction] = instance.iter(f"{{{CASE}}}case")
+                assert transaction.get("case_id") == WORKER_CASE
+                assert transaction.findtext(f"{{{CASE}}}update/{{{CASE}}}owner_id") == (
+                    expected_owner if decision == "save" else None
+                )
+                [device] = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{WORKER_CASE}']")
+                submission, _ = unmarked_submission(run)
+                applied = operations.process_case_blocks(
+                    state, submission, cases=[seed.touched[WORKER_CASE].case],
+                )
+                assert applied.refusal is None
+                worker = applied.touched[WORKER_CASE].case
+                assert worker.case_json["visits"] == device.findtext("visits") == "updated"
+                assert worker.case_json["hq_user_id"] == device.findtext("hq_user_id") == WORKER
+                assert worker.owner_id == device.get("owner_id") == expected_owner
+                results[decision] = {"submission": step["submission"], "deviceOwner": device.get("owner_id"),
+                                     "serverOwner": worker.owner_id}
+        evidence("worker-record-owner-effect", results)
+
+
 def _new_worker_survey(state, driver, base):
     from proof.matrix.bases import _pages
 
