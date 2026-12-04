@@ -24,6 +24,7 @@ import { testMediaAssetId } from "@/__tests__/helpers/uuid";
 import type { HqMediaMapItem } from "@/lib/commcare/hq/appSource";
 import {
 	type HqMediaPath,
+	hqMediaRecordFromObservedFiles,
 	hqMediaRecordFromSource,
 	hqMediaRecordMoves,
 	hqMediaRecordSchema,
@@ -89,6 +90,23 @@ describe("hqMediaRecordFromSource", () => {
 			hqMediaRecordFromSource(["commcare/image/gone.png"], MAP),
 		).not.toThrow(/gone/);
 	});
+});
+
+it("learns only paths the outgoing document uses with the fetched content", () => {
+	expect(
+		hqMediaRecordFromObservedFiles(
+			[
+				{ wirePath: "commcare/audio/hello.mp3", contentHash: "sound" },
+				{ wirePath: "commcare/image/logo.png", contentHash: "another-image" },
+				{ wirePath: "commcare/image/new.png", contentHash: "image" },
+			],
+			[
+				{ hqPath: "jr://file/commcare/audio/hello.mp3", contentHash: "sound" },
+				{ hqPath: "jr://file/commcare/image/logo.png", contentHash: "image" },
+			],
+			MAP,
+		),
+	).toEqual({ "commcare/audio/hello.mp3": "d4e5f6" });
 });
 
 /** A published image at `wirePath`. */
