@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ToggleRow } from "@/components/builder/inspector/inspectorChrome";
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { NavigationDefaultFileSwitch } from "@/components/builder/media/NavigationDefaultFileSwitch";
 import { useNavigationFileLens } from "@/components/builder/media/useNavigationFileLens";
 import { RejectionInline } from "@/components/builder/RejectionNotice";
 import {
@@ -89,6 +90,19 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 							])
 						}
 					/>
+					<NavigationDefaultFileSwitch
+						role="icon"
+						lens={lens}
+						onChange={(checked) =>
+							commitMany([
+								{
+									kind: "setFormMedia",
+									uuid,
+									useDefaultFile: { icon: checked },
+								},
+							])
+						}
+					/>
 				</div>
 				<div>
 					<span className="text-xs text-nova-text-muted mb-1 block">
@@ -110,6 +124,19 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 									uuid,
 									language: lens.language,
 									audioLabel: audioLabel ?? null,
+								},
+							])
+						}
+					/>
+					<NavigationDefaultFileSwitch
+						role="audioLabel"
+						lens={lens}
+						onChange={(checked) =>
+							commitMany([
+								{
+									kind: "setFormMedia",
+									uuid,
+									useDefaultFile: { audioLabel: checked },
 								},
 							])
 						}

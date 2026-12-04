@@ -25,7 +25,10 @@ import {
 } from "@/lib/domain";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { replaceMediaLanguageEntry } from "@/lib/domain/multimedia";
-import { editNavigationInLanguage } from "@/lib/domain/navigationMedia";
+import {
+	editNavigationDefaultFiles,
+	editNavigationInLanguage,
+} from "@/lib/domain/navigationMedia";
 import {
 	replaceCaseConditions,
 	searchContentWithoutInputs,
@@ -475,6 +478,8 @@ export function applyModuleMutation(
 			const mod = draft.modules[mut.uuid];
 			const carrier = mut.caseListItem ? mod?.caseListMenuItem : mod;
 			if (!carrier) return;
+			if (mut.useDefaultFile !== undefined)
+				editNavigationDefaultFiles(carrier, mut.useDefaultFile);
 			if (mut.languageEntry !== undefined && mut.language) {
 				replaceMediaLanguageEntry(carrier, mut.language, mut.languageEntry);
 				return;

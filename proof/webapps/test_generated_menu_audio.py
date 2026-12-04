@@ -25,14 +25,21 @@ def test_a_menu_audio_override_needs_an_ordinary_carrier(hq, webapps_documents, 
     def with_build_profiles(configuration):
         return replace(configuration, privileges=configuration.privileges | {"BUILD_PROFILES"})
 
-    for carrier in [None, "en", "fr"]:
+    for carrier in [None, "en", "fr", "masked-fr"]:
         with webapps_hq.authored_project(document, "A", configure=with_build_profiles) as project:
             assert accounting.domain_has_privilege(project.unit.domain, privileges.BUILD_PROFILES)
             author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             registry.named_change("menu_audio_override_with_only_a_map_entry")(author, project.app_id)
             if carrier is not None:
                 ops.set_json(author, project.app_id, "/langs", ["en", "fr", "es"])
-                ops.set_json(author, project.app_id, "/modules/0/forms/0/media_audio", {carrier: path})
+                if carrier == "masked-fr":
+                    from proof.matrix.bases.hq_media import FORM_AUDIO
+                    ops.set_json(author, project.app_id, "/modules/0/forms/0/media_audio", {
+                        "en": FORM_AUDIO, "fr": path,
+                    })
+                    ops.set_json(author, project.app_id, "/modules/0/forms/0/use_default_audio_for_all", True)
+                else:
+                    ops.set_json(author, project.app_id, "/modules/0/forms/0/media_audio", {carrier: path})
             profiles = {
                 "both": {"doc_type": "BuildProfile", "name": "Both", "langs": ["en", "fr"]},
                 "english": {"doc_type": "BuildProfile", "name": "English", "langs": ["en"]},
@@ -42,6 +49,10 @@ def test_a_menu_audio_override_needs_an_ordinary_carrier(hq, webapps_documents, 
                 ops.set_json(author, project.app_id, "/build_profiles", profiles)
             native = operations.held_app(project.unit, project.app_id)
             locale = parse_app_strings(native.create_app_strings("en"))[key]
+            if carrier == "masked-fr":
+                from proof.matrix.bases.hq_media import FORM_AUDIO
+                form_audio = "forms.m0f0.audio"
+                assert parse_app_strings(native.create_app_strings("fr"))[form_audio] == FORM_AUDIO
             if carrier is not None:
                 for profile, expected in profiles.items():
                     assert native.get_build_langs(profile) == expected["langs"]
@@ -98,7 +109,7 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
         return replace(configuration, privileges=configuration.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
 
     editor_driver.start()
-    for name in ("ordinary", "no-file", "http-address", "https-address-without-mapping"):
+    for name in ("ordinary", "no-file", "http-address", "https-address-without-mapping", "cr-suffix", "blank-address"):
         with webapps_hq.authored_project(document, "A", configure=web_apps) as project:
             author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
@@ -107,6 +118,8 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
                 address = ordinary
             elif name == "no-file":
                 address = invalid
+            elif name == "blank-address":
+                address = " \t"
             else:
                 from proof.hq import operations
 
@@ -116,9 +129,10 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
                 assert address.startswith("http://")
                 if name == "https-address-without-mapping":
                     address = "https://" + address.removeprefix("http://")
-            ops.set_json(author, project.app_id, "/translations", {"en": {"modules.m0.audio": address}})
+            stored = f"{address}\rsource note" if name == "cr-suffix" else address
+            ops.set_json(author, project.app_id, "/translations", {"en": {"modules.m0.audio": stored}})
             with project.released(formplayer_runner, label=name) as release:
-                assert release.doc["translations"]["en"]["modules.m0.audio"] == address
+                assert release.doc["translations"]["en"]["modules.m0.audio"] == stored
                 assert ordinary in release.doc["multimedia_map"]
                 with release.run("generated-menu-audio:listed"):
                     listed = get_web_apps_available_to_user(release.domain, release.worker)
@@ -136,7 +150,7 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
                 observed[name] = actual
                 if name == "ordinary":
                     assert any(src.endswith("/animal_name.mp3") for src in actual if src), actual
-                elif name == "http-address":
+                elif name in ("http-address", "cr-suffix"):
                     assert address in actual, actual
                 else:
                     assert "" in actual, actual

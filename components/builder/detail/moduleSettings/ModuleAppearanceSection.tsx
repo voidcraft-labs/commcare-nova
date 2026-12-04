@@ -1,6 +1,7 @@
 "use client";
 
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { NavigationDefaultFileSwitch } from "@/components/builder/media/NavigationDefaultFileSwitch";
 import { useNavigationFileLens } from "@/components/builder/media/useNavigationFileLens";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useModule, useStoredModule } from "@/lib/doc/hooks/useEntity";
@@ -83,6 +84,19 @@ export function ModuleAppearanceSection({
 								])
 							}
 						/>
+						<NavigationDefaultFileSwitch
+							role="icon"
+							lens={lens}
+							onChange={(checked) =>
+								commitMany([
+									{
+										kind: "setModuleMedia",
+										uuid,
+										useDefaultFile: { icon: checked },
+									},
+								])
+							}
+						/>
 					</div>
 					<div>
 						<span className="mb-1 block text-xs text-nova-text-muted">
@@ -104,6 +118,19 @@ export function ModuleAppearanceSection({
 										uuid,
 										language: lens.language,
 										audioLabel: audioLabel ?? null,
+									},
+								])
+							}
+						/>
+						<NavigationDefaultFileSwitch
+							role="audioLabel"
+							lens={lens}
+							onChange={(checked) =>
+								commitMany([
+									{
+										kind: "setModuleMedia",
+										uuid,
+										useDefaultFile: { audioLabel: checked },
 									},
 								])
 							}

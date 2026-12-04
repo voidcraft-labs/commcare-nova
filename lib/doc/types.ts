@@ -3,7 +3,10 @@ import {
 	LABEL_ONLY_MEDIA_MESSAGE,
 	translatedMediaSchema,
 } from "@/lib/domain/multimedia";
-import { navigationLanguageEntrySchema } from "@/lib/domain/navigationMedia";
+import {
+	navigationDefaultFileEditSchema,
+	navigationLanguageEntrySchema,
+} from "@/lib/domain/navigationMedia";
 
 // lib/doc/types.ts
 //
@@ -1993,6 +1996,7 @@ function createMutationSchema({
 			),
 		z.object({
 			kind: z.literal("setModuleMedia"),
+			useDefaultFile: navigationDefaultFileEditSchema.optional(),
 			language: languageTagSchema.optional(),
 			caseListItem: z.literal(true).optional(),
 			languageEntry: navigationLanguageEntrySchema(moduleIconRefSchema)
@@ -2004,6 +2008,7 @@ function createMutationSchema({
 		}),
 		z.object({
 			kind: z.literal("setFormMedia"),
+			useDefaultFile: navigationDefaultFileEditSchema.optional(),
 			language: languageTagSchema.optional(),
 			registrationOf: uuidSchema.optional(),
 			languageEntry: navigationLanguageEntrySchema(formIconRefSchema)

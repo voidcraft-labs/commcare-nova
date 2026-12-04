@@ -21,11 +21,20 @@ export function useNavigationFileLens<T extends IconRef>(
 		carrier === undefined
 			? undefined
 			: navigationMediaOverride(carrier, role, language);
-	const projected = navigationFilesInLanguage(carrier ?? {}, language, app);
+	const projected = navigationFilesInLanguage(
+		{ ...carrier, sharedMediaInAllLanguages: undefined },
+		language,
+		app,
+	);
 	return {
 		language,
+		showDefaultFileSwitch: isSource && app.languageOrder.length > 1,
+		usesDefaultFile: (role: "icon" | "audioLabel") =>
+			carrier?.sharedMediaInAllLanguages?.[role] === true,
 		reading: (role: "icon" | "audioLabel") => {
 			if (isSource || override(role) !== undefined) return undefined;
+			if (carrier?.sharedMediaInAllLanguages?.[role] === true)
+				return "Workers use the default language’s file";
 			const own = carrier?.mediaByLanguage?.[language]?.[role];
 			if (own === undefined) return "Shared file";
 			return own === null || own === "blank"

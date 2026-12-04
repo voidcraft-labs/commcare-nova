@@ -11,7 +11,10 @@ import {
 import { routeContainsForm } from "@/lib/domain/listedForms";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { replaceMediaLanguageEntry } from "@/lib/domain/multimedia";
-import { editNavigationInLanguage } from "@/lib/domain/navigationMedia";
+import {
+	editNavigationDefaultFiles,
+	editNavigationInLanguage,
+} from "@/lib/domain/navigationMedia";
 import { applyFormEntryChange } from "../formEntryMutations";
 import { cascadeDeleteForm, dropCaseListRegistrationsNaming } from "./helpers";
 import { postSubmitBefore, reconcilePostSubmitWithMenuShape } from "./modules";
@@ -629,6 +632,8 @@ export function applyFormMutation(
 						? registration
 						: undefined;
 			if (!carrier) return;
+			if (mut.useDefaultFile !== undefined)
+				editNavigationDefaultFiles(carrier, mut.useDefaultFile);
 			if (mut.languageEntry !== undefined && mut.language) {
 				replaceMediaLanguageEntry(carrier, mut.language, mut.languageEntry);
 				return;

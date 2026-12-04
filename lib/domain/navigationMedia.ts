@@ -79,6 +79,11 @@ export function formerNavigationMediaSchema<T extends IconRef>(
 	);
 }
 
+export const navigationDefaultFileEditSchema = z.strictObject({
+	icon: z.boolean().optional(),
+	audioLabel: z.boolean().optional(),
+});
+
 export const sharedNavigationMediaSchema = z.strictObject({
 	icon: z.literal(true).optional(),
 	audioLabel: z.literal(true).optional(),
@@ -263,6 +268,21 @@ export function navigationFilesInLanguage<T extends IconRef>(
 	};
 }
 
+/** Changing which file is shown leaves every saved language slot in place. */
+export function editNavigationDefaultFiles(
+	carrier: NavigationMedia,
+	changes: z.infer<typeof navigationDefaultFileEditSchema>,
+): void {
+	const current = { ...carrier.sharedMediaInAllLanguages };
+	for (const role of ["icon", "audioLabel"] as const) {
+		if (changes[role] === true) current[role] = true;
+		else if (changes[role] === false) delete current[role];
+	}
+	if (Object.keys(current).length > 0)
+		carrier.sharedMediaInAllLanguages = current;
+	else delete carrier.sharedMediaInAllLanguages;
+}
+
 /** Apply a scoped edit to the current carrier so concurrent edits to other
  * languages survive. A clear in a translation restores the shared file. */
 export function editNavigationInLanguage<T extends IconRef>(
@@ -272,7 +292,11 @@ export function editNavigationInLanguage<T extends IconRef>(
 	app: EffectiveAppLocalization,
 ): void {
 	const sourceLanguage = app.sourceLanguage;
-	const previous = navigationFilesInLanguage(carrier, language, app);
+	const previous = navigationFilesInLanguage(
+		{ ...carrier, sharedMediaInAllLanguages: undefined },
+		language,
+		app,
+	);
 	const translated = { ...ownRecordValue(carrier.mediaByLanguage, language) };
 	for (const role of ["icon", "audioLabel"] as const) {
 		const file = files[role];

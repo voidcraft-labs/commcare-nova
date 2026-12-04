@@ -7,6 +7,7 @@ import { useCallback, useId, useState } from "react";
 import { InlineField } from "@/components/builder/detail/formSettings/InlineField";
 import { SegmentedRow } from "@/components/builder/inspector/inspectorChrome";
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { NavigationDefaultFileSwitch } from "@/components/builder/media/NavigationDefaultFileSwitch";
 import { useNavigationFileLens } from "@/components/builder/media/useNavigationFileLens";
 import { PlatformNoteRow } from "@/components/builder/shared/PlatformNoteRow";
 import { PredicateSlotCard } from "@/components/builder/shared/PredicateSlotCard";
@@ -425,6 +426,20 @@ export function RegisterFromListSetting({
 												])
 											}
 										/>
+										<NavigationDefaultFileSwitch
+											role="icon"
+											lens={lens}
+											onChange={(checked) =>
+												commitMany([
+													{
+														kind: "setFormMedia",
+														uuid: stored.formUuid,
+														registrationOf: moduleUuid,
+														useDefaultFile: { icon: checked },
+													},
+												])
+											}
+										/>
 									</div>
 									<div>
 										<span className="mb-1 block text-xs text-nova-text-muted">
@@ -447,6 +462,20 @@ export function RegisterFromListSetting({
 														registrationOf: moduleUuid,
 														language: lens.language,
 														audioLabel: audioLabel ?? null,
+													},
+												])
+											}
+										/>
+										<NavigationDefaultFileSwitch
+											role="audioLabel"
+											lens={lens}
+											onChange={(checked) =>
+												commitMany([
+													{
+														kind: "setFormMedia",
+														uuid: stored.formUuid,
+														registrationOf: moduleUuid,
+														useDefaultFile: { audioLabel: checked },
 													},
 												])
 											}
