@@ -1502,7 +1502,7 @@
 	},
 	{
 		"change": "calculated-sort-wording-rekeyed",
-		"placeKinds": ["app", "menu"],
+		"placeKinds": ["app"],
 		"rows": [
 			{
 				"check": "source",
@@ -1510,9 +1510,88 @@
 				"path": "/translations/*/*"
 			},
 			{
-				"check": "source",
-				"artifact": "app.json",
-				"path": "/modules/*/case_details/short/sort_elements/*"
+				"check": "proof2",
+				"artifact": "suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/header[*]/text[*]/locale[*]/@id",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/header[*]/text[*]/locale[*]/@id",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.case_short.case__*.header",
+				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.case_short.case__*.header",
+				"kind": "removed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.case_short.case__*.header",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.search_short.case__*.header",
+				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.search_short.case__*.header",
+				"kind": "removed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.search_short.case__*.header",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.case_short.case__*.header",
+				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.case_short.case__*.header",
+				"kind": "removed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.case_short.case__*.header",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.search_short.case__*.header",
+				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.search_short.case__*.header",
+				"kind": "removed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.search_short.case__*.header",
+				"kind": "changed"
 			}
 		]
 	},

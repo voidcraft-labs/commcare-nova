@@ -2059,7 +2059,9 @@ function decideGeneratedKeys(
 				const movedTo = moved.get(held);
 				if (movedTo !== undefined)
 					for (const path of [
-						movedTo.owner,
+						...(movedTo.register === "legacy-search-group-wording-rekeyed"
+							? [movedTo.owner]
+							: []),
 						`${held.json.pointer}/${pointerToken(held.key)}`,
 						`${held.json.pointer}/${pointerToken(movedTo.destination)}`,
 					])

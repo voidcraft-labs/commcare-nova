@@ -772,7 +772,13 @@ export function readSortElements(
 					menu: module.index,
 					row: index,
 					pointer: cursor.pointer,
-					display: shown,
+					display: isJsonObject(storedDisplay)
+						? recordFromEntries(
+								Object.entries(storedDisplay).flatMap(([code, value]) =>
+									typeof value === "string" ? [[code, value] as const] : [],
+								),
+							)
+						: NO_ENTRIES,
 				});
 				ctx.translations.set(
 					makeTranslationUnitId("case-sort", independent.uuid, "label"),

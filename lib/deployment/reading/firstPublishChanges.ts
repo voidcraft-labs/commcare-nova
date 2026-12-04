@@ -1635,14 +1635,11 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 		scope: "reading",
 		applies: sameStateRecorded("calculated-sort-wording-rekeyed"),
 		at: {
-			kinds: ["app", "menu"],
+			kinds: ["app"],
 			places: (facts) =>
 				recordedPlaces(facts, "calculated-sort-wording-rekeyed"),
 		},
-		paths: [
-			"/translations/*/*",
-			"/modules/*/case_details/short/sort_elements/*",
-		],
+		paths: ["/translations/*/*"],
 	},
 	/** A search's filter kept as one with the case list's, recorded by `search/rows.ts`. */
 	"search-filter-joined-to-list": {
@@ -1961,14 +1958,8 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 		],
 	},
 
-	/**
-	 * A navigation media map Nova writes with other paths than HQ stores:
-	 * one read under a "use for all" switch, written as each language's file
-	 * with the switches off (`multimedia/navMenuMedia.ts::buildNavMediaDicts`).
-	 * A sparse map, a blank entry and a former language's file are held as
-	 * stored, so they predict no change. Recorded by
-	 * `menus/navMedia.ts::recordRespelling`.
-	 */
+	/** An older null navigation dictionary is written as an empty map.
+	 * Saved values and the language switch retain their own paths. */
 	"media-maps-respelled": {
 		touchesWorkers: false,
 		scope: "reading",
