@@ -321,8 +321,16 @@ def test_results_and_details_keep_independent_paths_to_the_same_case_image(hq, e
 
         def observe(stage):
             app = operations.held_app(state, app_id)
-            assert len({app.multimedia_map[path].multimedia_id
-                        for path in (active, ORDINARY_IMAGE, TRANSLATED_IMAGE)}) == 1
+            full_paths = set(app.all_media_paths())
+            assert {active, ORDINARY_IMAGE} <= full_paths
+            assert TRANSLATED_IMAGE not in full_paths
+            assert TRANSLATED_IMAGE in app.all_media_paths(lang="fr")
+            assert app.multimedia_map[active].multimedia_id == app.multimedia_map[ORDINARY_IMAGE].multimedia_id
+            if stage == "hq-source":
+                assert app.multimedia_map[active].multimedia_id == app.multimedia_map[TRANSLATED_IMAGE].multimedia_id
+            else:
+                # HQ's in-place uploader removes files the full build never installs.
+                assert TRANSLATED_IMAGE not in app.multimedia_map
             with build_seams():
                 release = webapps_hq._make_build(state, app)
             with patch.object(create_build_files_for_all_app_profiles, "delay"):
