@@ -167,6 +167,47 @@ describe("suite wire parser checks and explicit static joins", () => {
 		).toEqual([]);
 		expect(codes(suiteWire(fixture + detail + entryWire()))).toEqual([]);
 	});
+	it("reads only companion extras Android evaluates and accepts the declaring direct route", () => {
+		const lookup = (extras: string) =>
+			detailWire(
+				fieldWire() +
+					`<lookup action="org.example.SCAN"><text>Scan</text>${extras}</lookup>`,
+			);
+		const extra = (key: string, value: string) =>
+			`<extra key="${key}" value="${value}"/>`;
+		const select =
+			'<session><datum id="d" nodeset="/x" value="./@id" detail-select="d"/></session>';
+		const entries = entryWire(select) + entryWire(select, "second");
+		const table = "instance('item-list:regions')/regions_list/regions";
+		expect(
+			codes(
+				suiteWire(
+					lookup(
+						extra("regions", `count(${table})`) +
+							extra("regions", "'North'") +
+							extra("unused", `if(false(), count(${table}), 11)`),
+					) + entries,
+				),
+			),
+		).toEqual([]);
+		expect(
+			codes(suiteWire(lookup(extra("regions", `count(${table})`)) + entries)),
+		).toContain("SUITE_MISSING_INSTANCE");
+		expect(
+			codes(
+				suiteWire(
+					lookup(extra("regions", `count(${table})`)) +
+						entryWire(select) +
+						entryWire(
+							'<instance id="item-list:regions" src="jr://fixture/item-list:regions"/>' +
+								select,
+							"second",
+						) +
+						'<fixture id="item-list:regions"><regions_list/></fixture>',
+				),
+			),
+		).toEqual([]);
+	});
 	it("reports duplicate declarations in the actual entry and menu scopes", () => {
 		expect(
 			codes(

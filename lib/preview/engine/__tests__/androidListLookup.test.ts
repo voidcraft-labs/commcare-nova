@@ -21,6 +21,7 @@ import {
 	rankAndroidCalloutFormulaRows,
 } from "../androidListLookup";
 import { previewLookupData } from "../lookupEvaluation";
+import { secondaryXPathInstances } from "../xpathInstances";
 
 it("keeps the Android marker and the ordered fallback semantics", () => {
 	const responseKeys = ["first", "second", "third"];
@@ -290,86 +291,130 @@ it("uses the current remote row without adding it to the restored case database"
 	]);
 });
 
-it("loads the lookup table for the current menu command and refuses it for the direct form command", async () => {
-	const module = testUuid("companion-regions");
-	const form = testUuid("companion-region-visit");
-	const table = wireTable("regions", [{ name: "code", type: "text" }]);
-	const formula = count({ kind: "table-rows", tableId: table.id, where: [] });
-	const lookup: CaseListDeviceLookup = {
-		action: "org.example.SCAN",
-		label: "Scan",
-		responses: [],
-		extras: [
-			{ name: "regions", uuid: testUuid("companion-regions-extra"), formula },
-		],
-	};
-	const doc = buildDoc(
-		{
-			modules: [
-				{
-					uuid: module,
-					name: "Regions",
-					caseType: "region",
-					caseListConfig: {
-						columns: [],
-						searchInputs: [],
-						deviceLookup: lookup,
-					},
-					forms: [
-						{
-							uuid: form,
-							name: "Visit",
-							type: "followup",
-							fields: [f({ kind: "text", id: "notes" })],
+it.each([undefined, "assigned"] as const)(
+	"uses %s worker access without treating a menu's fixture as an app-wide declaration",
+	async (workerAccess) => {
+		const module = testUuid("companion-regions");
+		const form = testUuid("companion-region-visit");
+		const table = {
+			...wireTable("regions", [{ name: "code", type: "text" }]),
+			workerAccess,
+		};
+		const formula = count({ kind: "table-rows", tableId: table.id, where: [] });
+		const lookup: CaseListDeviceLookup = {
+			action: "org.example.SCAN",
+			label: "Scan",
+			responses: [],
+			extras: [
+				{ name: "regions", uuid: testUuid("companion-regions-extra"), formula },
+			],
+		};
+		const doc = buildDoc(
+			{
+				modules: [
+					{
+						uuid: module,
+						name: "Regions",
+						caseType: "region",
+						caseListConfig: {
+							columns: [],
+							searchInputs: [],
+							deviceLookup: lookup,
 						},
-					],
-				},
-			],
-		},
-		(app) => {
-			app.appSettings.runsOnlyOn = "android";
-			app.modules[module].displayCondition = gt(formula, literal(0));
-		},
-	);
-	const data = previewLookupData({
-		projectRevision: "1",
-		definitions: [table],
-		rowsByTable: new Map([
-			[
-				table.id,
-				[
-					wireRow(table, "north", { code: "north" }),
-					wireRow(table, "south", { code: "south" }),
+						forms: [
+							{
+								uuid: form,
+								name: "Visit",
+								type: "followup",
+								fields: [f({ kind: "text", id: "notes" })],
+							},
+						],
+					},
 				],
-			],
+			},
+			(app) => {
+				app.appSettings.runsOnlyOn = "android";
+				app.modules[module].displayCondition = gt(formula, literal(0));
+			},
+		);
+		const data = previewLookupData({
+			projectRevision: "1",
+			definitions: [table],
+			rowsByTable: new Map([
+				[
+					table.id,
+					[
+						wireRow(table, "north", { code: "north" }),
+						wireRow(table, "south", { code: "south" }),
+					],
+				],
+			]),
+		});
+		const run = (suiteScope: ReadonlyMap<string, string>) =>
+			androidListLookupExtraValues({
+				lookup,
+				doc,
+				moduleUuid: module,
+				lookupData: data,
+				suiteScope,
+				session: { context: {}, user: {}, userPropertySlugs: {} },
+				sessionData: {},
+				caseDatabase: null,
+				legacyPlainText: false,
+				evaluate: async ({ source, instances }) =>
+					evaluate(source, {
+						getValue: () => undefined,
+						contextPath: "",
+						position: undefined,
+						resolveXPathInstance: (id) => instances.get(id),
+					}),
+			});
+		const scopeFor = compileCalloutInstanceScopes(doc, data.definitions);
+		const menuScope = scopeFor({ kind: "menu", module });
+		const directScope = scopeFor({ kind: "form", module, form });
+		expect(menuScope.get("item-list:regions")).toBe(
+			"jr://fixture/item-list:regions",
+		);
+		expect(directScope.has("item-list:regions")).toBe(false);
+		await expect(run(menuScope)).resolves.toEqual([["regions", "2"]]);
+		await expect(run(directScope)).rejects.toThrow("item-list:regions");
+	},
+);
+
+it("uses declared built-in instances and keeps the current query outside the entry declarations", () => {
+	const session = { context: {}, user: {}, userPropertySlugs: {} };
+	const data = {
+		session,
+		caseDatabase: {
+			rows: [],
+			indices: [],
+			workerGroups: [{ id: "worker-group", name: "Group", details: [] }],
+		},
+		lookupData: null,
+		searchResults: { rows: [], totalMatches: 0 },
+		searchResultsName: "districts",
+	};
+	const allowed = secondaryXPathInstances({
+		...data,
+		suiteScope: new Map([
+			["groups", "jr://fixture/user-groups"],
+			["casedb", "jr://instance/casedb"],
 		]),
 	});
-	const run = (suiteScope: ReadonlyMap<string, string>) =>
-		androidListLookupExtraValues({
-			lookup,
-			doc,
-			moduleUuid: module,
-			lookupData: data,
-			suiteScope,
-			session: { context: {}, user: {}, userPropertySlugs: {} },
-			sessionData: {},
-			caseDatabase: null,
-			legacyPlainText: false,
-			evaluate: async ({ source, instances }) =>
-				evaluate(source, {
-					getValue: () => undefined,
-					contextPath: "",
-					position: undefined,
-					resolveXPathInstance: (id) => instances.get(id),
-				}),
-		});
-	const scopeFor = compileCalloutInstanceScopes(doc, data.definitions);
-	const menuScope = scopeFor({ kind: "menu", module });
-	const directScope = scopeFor({ kind: "form", module, form });
-	expect(menuScope.get("item-list:regions")).toBe(
-		"jr://fixture/item-list:regions",
-	);
-	expect(directScope.has("item-list:regions")).toBe(false);
-	await expect(run(menuScope)).resolves.toEqual([["regions", "2"]]);
-	await expect(run(directScope)).rejects.toThrow("item-list:regions");
+	const unavailable = secondaryXPathInstances({
+		...data,
+		suiteScope: new Map([
+			["groups", "jr://fixture/a-different-table"],
+			["commcaresession", "jr://instance/session"],
+		]),
+	});
+	expect([...allowed.keys()]).toEqual([
+		"casedb",
+		"groups",
+		"results:districts",
+	]);
+	expect([...unavailable.keys()]).toEqual([
+		"commcaresession",
+		"results:districts",
+	]);
 });

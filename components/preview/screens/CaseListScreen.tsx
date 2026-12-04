@@ -146,6 +146,7 @@ import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import {
 	searchResultDetailColumns,
@@ -211,6 +212,7 @@ import {
 import { readAndroidCalloutInstanceScope } from "@/lib/preview/engine/androidCalloutInstanceAction";
 import {
 	ANDROID_COMPANION_VERSION,
+	type AndroidCompanionLaunch,
 	androidCompanionListFrame,
 	androidCompanionListFrameTexts,
 } from "@/lib/preview/engine/androidCompanionProtocol";
@@ -296,6 +298,7 @@ import {
 	useSubmittedSearchDeviceValues,
 } from "@/lib/preview/hooks/useSearchCsqlRuntime";
 import { useSearchInputRunState } from "@/lib/preview/hooks/useSearchInputRunState";
+import { useSearchResultsSnapshot } from "@/lib/preview/hooks/useSearchResultsSnapshot";
 import { useSelectedPreviewIdentity } from "@/lib/preview/hooks/useSelectedPreviewIdentity";
 import { useViewerPositionWatch } from "@/lib/preview/hooks/useViewerPosition";
 import {
@@ -1606,63 +1609,156 @@ export function CaseListScreen({
 		(expression) =>
 			!expressionLookupsCovered(expression, searchEnvironment.lookup),
 	);
-	const lookupWaiting = lookupWaitsForCases || lookupWaitsForTables;
+	const selectedParentCases = menuCaseContext?.parentCase;
+	const parentCaseConstraint = useMemo(
+		() =>
+			selectedParentConstraint(menuSource.doc, moduleUuid, selectedParentCases),
+		[menuSource.doc, moduleUuid, selectedParentCases],
+	);
+	const lookupReadsResults = lookupArgumentFormulas.some((formula) => {
+		let reads = false;
+		walkExpressionNodes(formula, (node) => {
+			if (node.kind === "cases" && node.source === "search-results")
+				reads = true;
+		});
+		return reads;
+	});
+	const companionResults = useSearchResultsSnapshot({
+		enabled:
+			lookupReadsResults && formsReadSearch && step === "results" && current,
+		appId,
+		doc: menuSource.doc,
+		moduleUuid,
+		searchState,
+		parentCase: parentCaseConstraint,
+		caseTypes: menuSource.caseTypes,
+		language: language.language,
+	});
+	const lookupResults =
+		companionResults.state.kind === "data"
+			? companionResults.state.snapshot
+			: undefined;
+	const lookupResultsFailed =
+		companionResults.state.kind === "error" ||
+		companionResults.state.kind === "invalid-search";
+	const lookupWaiting =
+		lookupWaitsForCases ||
+		lookupWaitsForTables ||
+		(lookupReadsResults &&
+			formsReadSearch &&
+			step === "results" &&
+			lookupResults === undefined &&
+			!lookupResultsFailed);
 	const lookupCasesFailed =
 		lookupWaitsForCases && deviceCaseLoad.status === "error";
 	const lookupTablesFailed =
 		lookupWaitsForTables && lookupStatus.kind === "error";
 
+	// Android constructs the Intent when the entity list opens. Freeze its
+	// extras for that visit, including a failed instance resolution.
+	const [retryLookupSetup, setRetryLookupSetup] = useState(0);
+	const prepareLookup = useEffectEvent(
+		async (signal: AbortSignal): Promise<AndroidCompanionLaunch> => {
+			if (!lookup || !moduleUuid || !command || !appId)
+				throw new Error("Open the case list again to use this lookup.");
+			if (lookupResultsFailed)
+				throw new Error("Run Search again to use this lookup.");
+			const suiteScope = androidLookupEvaluatesArguments(
+				lookup,
+				legacyPlainText,
+			)
+				? new Map(
+						await readAndroidCalloutInstanceScope({
+							app: appId,
+							persona: previewPersonaUuid,
+							device,
+							command,
+							list: moduleUuid,
+							profile: language.profileUuid,
+						}),
+					)
+				: undefined;
+			signal.throwIfAborted();
+			return {
+				protocol: ANDROID_COMPANION_VERSION,
+				kind: "case-list",
+				action: lookup.action,
+				extras: await androidListLookupExtraValues({
+					lookup,
+					doc: menuSource.doc,
+					moduleUuid,
+					session: searchSession,
+					sessionData: stepSession.data,
+					caseDatabase: navigationDeviceCases.snapshot,
+					lookupData: searchEnvironment.lookup,
+					searchResults: lookupResults,
+					searchAnswers:
+						searchState?.kind === "completed"
+							? new Map(Object.entries(searchState.answers))
+							: undefined,
+					suiteScope,
+					legacyPlainText,
+					evaluate: (xpath) =>
+						engine.evaluateSearchScreenXPath(moduleUuid, xpath, signal),
+				}),
+				responseKeys: lookup.responses,
+			};
+		},
+	);
+	const lookupOpensHere =
+		lookup !== undefined &&
+		current &&
+		previewing &&
+		platformRules.caseListDeviceLookup &&
+		(step === "browse" || step === "results");
+	const lookupSetupKey =
+		lookupOpensHere && lookupFrame && lookupRun && identity
+			? JSON.stringify([
+					lookupRun,
+					lookupFrame,
+					lookupVisit,
+					step,
+					submittedSearchOf(searchState)?.submission,
+					retryLookupSetup,
+				])
+			: undefined;
+	const [lookupSetup, setLookupSetup] = useState<
+		| { key: string; launch: AndroidCompanionLaunch }
+		| { key: string; error: true }
+	>();
+	const activeLookupSetup =
+		lookupSetup?.key === lookupSetupKey ? lookupSetup : undefined;
+	useEffect(() => {
+		if (lookupSetupKey === undefined || activeLookupSetup || lookupWaiting)
+			return;
+		const controller = new AbortController();
+		void prepareLookup(controller.signal).then(
+			(launch) => {
+				if (!controller.signal.aborted)
+					setLookupSetup({ key: lookupSetupKey, launch });
+			},
+			() => {
+				if (!controller.signal.aborted)
+					setLookupSetup({ key: lookupSetupKey, error: true });
+			},
+		);
+		return () => controller.abort();
+	}, [lookupSetupKey, activeLookupSetup, lookupWaiting]);
+
 	const requestLookup = async () => {
 		if (
 			!lookup ||
 			!moduleUuid ||
-			!command ||
-			!appId ||
 			!lookupFrame ||
 			!lookupRun ||
-			!identity ||
-			lookupWaiting ||
+			!activeLookupSetup ||
+			!("launch" in activeLookupSetup) ||
 			handoff.pending
 		)
 			return;
 		await handoff.start(
 			moduleUuid,
-			async (signal) => {
-				const suiteScope = lookupArgumentFormulas.some(
-					(formula) => !expressionLookupsCovered(formula, undefined),
-				)
-					? new Map(
-							await readAndroidCalloutInstanceScope({
-								app: appId,
-								persona: previewPersonaUuid,
-								device,
-								command,
-								list: moduleUuid,
-								profile: language.profileUuid,
-							}),
-						)
-					: undefined;
-				signal.throwIfAborted();
-				return {
-					protocol: ANDROID_COMPANION_VERSION,
-					kind: "case-list",
-					action: lookup.action,
-					extras: await androidListLookupExtraValues({
-						lookup,
-						doc: menuSource.doc,
-						moduleUuid,
-						session: searchSession,
-						sessionData: stepSession.data,
-						caseDatabase: navigationDeviceCases.snapshot,
-						lookupData: searchEnvironment.lookup,
-						suiteScope,
-						legacyPlainText,
-						evaluate: (xpath) =>
-							engine.evaluateSearchScreenXPath(moduleUuid, xpath, signal),
-					}),
-					responseKeys: lookup.responses,
-				};
-			},
+			activeLookupSetup.launch,
 			async (result, signal, receipt) => {
 				if (result.kind === "unavailable") {
 					if (result.reason === "cancelled") return;
@@ -1699,7 +1795,8 @@ export function CaseListScreen({
 	const startAutomaticLookup = useEffectEvent(requestLookup);
 	const automaticLookupKey =
 		lookup?.automatic &&
-		!lookupWaiting &&
+		activeLookupSetup !== undefined &&
+		"launch" in activeLookupSetup &&
 		lookupFrame &&
 		lookupRun &&
 		identity &&
@@ -1868,12 +1965,6 @@ export function CaseListScreen({
 		setSelectionAnnouncement(undefined);
 		setReviewSelection(false);
 	}, [previewing, selectionScopeKey]);
-	const selectedParentCases = menuCaseContext?.parentCase;
-	const parentCaseConstraint = useMemo(
-		() =>
-			selectedParentConstraint(menuSource.doc, moduleUuid, selectedParentCases),
-		[menuSource.doc, moduleUuid, selectedParentCases],
-	);
 	/* A search action's claim is its remote request's own post, posted as
 	 * soon as a result is chosen; a menu whose forms read the search posts
 	 * as the form opens. */
@@ -3211,6 +3302,8 @@ export function CaseListScreen({
 		if (
 			!automaticSelection ||
 			!current ||
+			(lookupOpensHere &&
+				(!activeLookupSetup || "error" in activeLookupSetup)) ||
 			heldMenuShown ||
 			fetching ||
 			state.kind !== "rows" ||
@@ -3233,6 +3326,8 @@ export function CaseListScreen({
 	}, [
 		automaticSelection,
 		current,
+		activeLookupSetup,
+		lookupOpensHere,
 		heldMenuShown,
 		fetching,
 		state,
@@ -3241,6 +3336,39 @@ export function CaseListScreen({
 		selectionScopeKey,
 		selectionConfiguration,
 	]);
+
+	if (
+		lookupOpensHere &&
+		activeLookupSetup === undefined &&
+		(identity !== undefined || lookupRun !== undefined) &&
+		!lookupCasesFailed &&
+		!lookupTablesFailed
+	) {
+		return (
+			<ContentFrame width="5xl" className="px-6 pt-6 pb-24">
+				<CasesLoading />
+			</ContentFrame>
+		);
+	}
+	if (activeLookupSetup !== undefined && "error" in activeLookupSetup) {
+		return (
+			<ContentFrame width="5xl" className="px-6 pt-6 pb-24">
+				<CaseListEmptyNotice
+					headingLevel={1}
+					title="This list couldn’t open"
+					description="The Android lookup couldn’t read the data available from this route."
+					tone="error"
+					action={{
+						label: message("tryAgain"),
+						onClick: () => {
+							companionResults.retry();
+							setRetryLookupSetup((attempt) => attempt + 1);
+						},
+					}}
+				/>
+			</ContentFrame>
+		);
+	}
 
 	if (mod === undefined) {
 		return (
@@ -4673,7 +4801,9 @@ export function CaseListScreen({
 								type="button"
 								variant="outline"
 								disabled={
-									!handoff.available || handoff.pending || lookupWaiting
+									!handoff.available ||
+									handoff.pending ||
+									activeLookupSetup === undefined
 								}
 								onClick={requestLookup}
 							>
