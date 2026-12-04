@@ -5580,7 +5580,7 @@
 		"surfaceKeys": [],
 		"noSurfaceKey": "The question and the case update each have their own surface row. Their combination determines the calendar-day storage.",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: An ordinary one-case follow-up’s name update uses the answer’s calendar day. The direct question path stays on the Basic action. Other reads of the question keep the full date and time.",
+		"dispositionCell": "**HELD**: An ordinary one-case follow-up’s name update uses the answer’s calendar day. The direct question path stays on the Basic action, including Save only if changed. Other reads of the question keep the full date and time.",
 		"slotChanges": [],
 		"platforms": { "kind": "not-applicable", "cell": "n/a" },
 		"emission": {
@@ -5621,7 +5621,7 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "An ordinary follow-up saves a root Date and time answer as the case category or state",
+		"item": "An ordinary follow-up saves a Date and time answer outside a repeat as the case category or state.",
 		"surfaceKeys": [],
 		"noSurfaceKey": "The question type and its untyped basic case update together determine the stored calendar day.",
 		"disposition": "HELD",
@@ -5635,15 +5635,33 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/basic-worker-record-stores-a-datetime-calendar-day",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"subsection": "Case-property typing",
+		"item": "Basic Case Management saves the calendar day of a Date and time answer or a typed Hidden Value to a worker property",
+		"surfaceKeys": [],
+		"noSurfaceKey": "The untyped worker case update and the typed answer together determine the value kept.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The worker property holds the calendar day as text. Other reads of the question keep the full time. Save only if changed compares the calendar day to the restored worker property when the form opened.",
+		"slotChanges": [],
+		"platforms": { "kind": "not-applicable", "cell": "n/a" },
+		"emission": {
+			"cell": "direct question path in the Basic worker action",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "a Hidden Value bound `xsd:dateTime` saved straight outside the basic hidden clock class, and a DateTime question saved straight to a case's name, other owner writes, external id outside the direct basic follow-up above, `location_id`, `hq_user_id`, `category` or `state` outside the root follow-up above, to the worker's record, or through an index segment outside the single parent class (a property another writer gives something other than a day is `any-other-mixed-writer-pair`)",
+		"item": "a Hidden Value bound `xsd:dateTime` saved straight outside the basic hidden clock class, and a DateTime question saved straight to a case's name, other owner writes, external id outside the direct basic follow-up above, `location_id`, `hq_user_id`, `category` or `state` outside the single-case follow-up above, or through an index segment outside the single parent class (a property another writer gives something other than a day is `any-other-mixed-writer-pair`)",
 		"surfaceKeys": [],
 		"noSurfaceKey": "A relation between a writer and the case property it writes (the type a date-and-time writer gives it), which no single surface item holds; the writer and the case write are named by their own rows.",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: the day of a date and time where Nova holds no `date` property for it: other hidden calculations and opening assignments need their own native conversion proof, and a case's name, owner and standard keys, other linked-case writes and worker properties are outside the date-property reading (`reader/caseManagement/catalog.ts::declareDays`)",
+		"dispositionCell": "**HELD-NEW**: the day of a date and time where Nova holds no `date` property for it: other hidden calculations and opening assignments need their own native conversion proof, and a case's name, owner and standard keys, and other linked-case writes are outside the date-property reading (`reader/caseManagement/catalog.ts::declareDays`)",
 		"subject": "writer-types",
 		"owner": "forms-and-case-management",
 		"platforms": {

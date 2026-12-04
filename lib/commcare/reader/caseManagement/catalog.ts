@@ -612,13 +612,19 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 					if (write.fromLinkedRecord) continue;
 					const reached = write.via?.at(-1)?.throughCaseType;
 					const collection = reached === undefined ? writes : linkedWrites;
+					const workerDay =
+						write.value.day === true &&
+						op.action === "update" &&
+						op.target === "worker-record";
 					collection.push({
 						caseType: reached ?? caseType,
 						property: write.property,
 						field: write.value.field,
 						...(boundDateTime(form, write.value.field) && { dateTime: true }),
 						...(write.value.day === true && { day: true }),
+						...(workerDay && { explicitDay: true }),
 						...(write.value.day === true &&
+							!workerDay &&
 							write.value.field.uuid !== undefined && {
 								retainedDay: {
 									form,

@@ -1209,6 +1209,15 @@ live row runs in submission order. A Basic Case Management worker update can
 follow those authored updates. A present blank value in that last update
 overwrites an earlier value in Core, HQ case processing, and signed Preview.
 
+When a Basic worker action reads a Date and time answer directly, Core's
+untyped worker case leaf stores the calendar day as text. The answer's
+typed node keeps its clock for other calculations and writes. For
+**Save only if changed**, the signed submission compares the day with the
+worker property at opening. A later update to the Postgres row does not
+change that comparison. The disclosed Date and time split keeps the
+original answer's clock on its Hidden Value. Its two component questions and
+the original answer each keep their published identities on later saves.
+
 The worker profile in HQ owns the identity and owner of its worker record.
 Pinned Vellum, Core and HQ accept a conditional update to that owner.
 On profile sync, HQ generates a case change that restores ownership to the

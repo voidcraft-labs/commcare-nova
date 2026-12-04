@@ -532,6 +532,11 @@ export function planDatetimeSplit(
 			uuid: fieldUuid,
 			targetKind: "hidden",
 			patch: {
+				// A calendar-day projection keeps the clock on its source even
+				// when the destination gives Hidden Values a different bind.
+				...(writes.some((write) => write.calendarDay) && {
+					answerType: "datetime" as const,
+				}),
 				calculate: clockKeepingJoin(fieldRead(dateUuid), fieldRead(timeUuid)),
 				...(original.default_value !== undefined && { default_value: null }),
 			},

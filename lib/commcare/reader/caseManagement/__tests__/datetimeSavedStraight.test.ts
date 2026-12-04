@@ -43,10 +43,9 @@ import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
-
-const F = "forms-and-case-writes";
 
 type Modules = {
 	forms: {
@@ -638,34 +637,67 @@ describe("a date-and-time question saved straight to a case", () => {
 			update(exportedBody(nameReading.draft.doc).modules, 3),
 		).toHaveProperty("name.question_path", "/data/seen_at");
 	});
-	it("to the worker's record is refused under its own entry", async () => {
-		const body = exportedBody(visits("date"));
-		// HQ's build binds the usercase leaf untyped too, so a device keeps the
-		// day there; Nova's worker properties are text and would get the moment.
-		const toWorker = {
-			...body,
-			modules: produce(body.modules as Modules, (draft) => {
-				const form = draft[0]?.forms[0];
-				if (form === undefined) throw new Error("The menu keeps its form.");
-				form.actions.usercase_update.update.last_seen = {
-					question_path: "/data/seen",
-					update_mode: "always",
-					doc_type: "ConditionalCaseUpdate",
-				};
-				form.actions.usercase_update.condition = {
-					type: "always",
-					question: null,
-					answer: null,
-					operator: "=",
-					doc_type: "FormActionCondition",
-				};
-			}),
-		};
-		const outcome = await read(toWorker);
-		expect(
-			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
-		).toContain(`${F}/a-date-and-time-saved-straight-in-no-shape-nova-keeps`);
-	});
+	it.each(["always", "edit"])(
+		"keeps the worker’s calendar day and its %s mode independently of the case write",
+		async (mode) => {
+			const body = exportedBody(visits("date"));
+			// The worker's property holds text, and its update names the question
+			// directly so Core writes the day.
+			const toWorker = {
+				...body,
+				modules: produce(body.modules as Modules, (draft) => {
+					const form = draft[0]?.forms[0];
+					if (form === undefined) throw new Error("The menu keeps its form.");
+					form.actions.usercase_update.update.last_seen = {
+						question_path: "/data/seen",
+						update_mode: mode,
+						doc_type: "ConditionalCaseUpdate",
+					};
+					form.actions.usercase_update.condition = {
+						type: "always",
+						question: null,
+						answer: null,
+						operator: "=",
+						doc_type: "FormActionCondition",
+					};
+				}),
+			};
+			const outcome = await readHqApp(
+				await inputFor(toWorker, { saveOnlyEditedApplied: true }),
+			);
+			expect(outcome.kind).toBe("read");
+			if (outcome.kind !== "read") return;
+			const doc = outcome.draft.doc;
+			const caseForm = Object.values(doc.forms)[0];
+			const source = Object.values(doc.fields).find(({ id }) => id === "seen");
+			expect(source?.kind).toBe("datetime");
+			if (!source) throw new Error("The original question was lost.");
+			expect(caseForm?.caseOperations).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						placement: { kind: "basic", slot: "usercase" },
+						target: { kind: "worker-record" },
+						writes: [
+							{
+								property: "last_seen",
+								value: dateCoerce(term(formField(source.uuid))),
+								...(mode === "edit" && { onlyIfChanged: true }),
+							},
+						],
+					}),
+				]),
+			);
+			const exported = (exportedBody(doc).modules as Modules)[0]?.forms[0]
+				?.actions;
+			expect(exported?.usercase_update.update.last_seen).toMatchObject({
+				question_path: "/data/seen",
+				update_mode: mode,
+			});
+			expect(exported?.update_case.update.seen_on?.question_path).toBe(
+				"/data/seen",
+			);
+		},
+	);
 });
 
 /**
@@ -834,3 +866,41 @@ describe("a date-and-time answer copied through a single parent index", () => {
 		).toBe("/data/status_note");
 	});
 });
+
+it.each([
+	"hidden-timestamp-source-copy-a-clock-answer",
+	"worker-day-always-source",
+	"worker-day-edit-source",
+])(
+	"keeps both platform choices when the pinned editor saves %s",
+	async (capture) => {
+		const source = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${capture}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const original = await readForLane(source);
+		if (original.kind !== "read") throw new Error(JSON.stringify(original));
+		expect(original.offered).toEqual(
+			expect.arrayContaining([
+				{ runsOnlyOn: "android", splitDatetime: false },
+				expect.objectContaining({ splitDatetime: true }),
+			]),
+		);
+		const offered = original.offered.find(({ splitDatetime }) => splitDatetime);
+		if (!offered)
+			throw new Error("The Android question should offer the disclosed split.");
+		const split = await readForLane({ ...source, declaration: offered });
+		if (split.kind !== "read") throw new Error(JSON.stringify(split));
+		expect(split.firstPublish).toContain("date-and-time-questions-split");
+		const clock = Object.values(split.doc.fields).find(
+			({ id }) =>
+				id === (capture.startsWith("worker") ? "seen_at" : "visit_at"),
+		);
+		expect(clock).toMatchObject({
+			kind: "hidden",
+			calculate: { kind: "date-coerce" },
+		});
+	},
+);
