@@ -134,3 +134,59 @@ def test_advanced_inline_flag_keeps_the_restored_selection_and_case_update(
                         "members": members, "opened": opened,
                     })
         later_review()
+
+
+def test_advanced_inline_settings_keep_the_android_case_entry(hq, editor_driver):
+    from dataclasses import replace
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer.hq import serve
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix.bases.hq_advanced import BASE
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+
+    configuration = replace(BASE.configuration, flags={*BASE.configuration.flags, "CASE_SEARCH_ADVANCED"},
+                            case_search_enabled=True)
+    stamp = "2025-12-01T08:00:00.000Z"
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        casedata.CaseRecord("home", "household", "The selected home", casedata.USER_ID, stamp, stamp, None, ()),
+        casedata.CaseRecord("member", "member", "The selected member", casedata.USER_ID, stamp, stamp, None,
+                            (("age", "9"),), (("parent", "household", "home", "child"),)),
+    ))
+    with hq_check(configuration) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        for position in BASE.vellum:
+            ops.builder_save(author, app_id, *position)
+        registry.named_change("advanced_inline_search_with_automatic_start")(author, app_id)
+        module = operations.held_app(unit, app_id).get_module(1)
+        assert not module.get_app().cloudcare_enabled
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(
+                    author, BASE, app_id, 1, 0, "/data/notes", "advanced-inline-android",
+                )
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            with serve(unit, None, app_id, database=database, label=phase) as served:
+                built = observe.release_archive(served)
+                path = ["m1", "m1-f0", "@case:home", "@case:member"]
+                blobs, sent = Blobs(), []
+                observation = nav(served, blobs, label=f"advanced-inline-android-{phase}", archive=built, paths=[path], sent=sent)
+                walked = blobs.get_json(observation["answer"])["navs"]["path:" + "/".join(path)]
+                write_evidence(f"advanced-inline-android-worker-{phase}", walked)
+                assert "raised" not in walked, walked
+                cases = [step["list"]["order"] for step in walked["steps"] if step.get("list")]
+                assert cases[:2] == [["home"], ["member"]], walked
+                assert sent
+                assert {
+                    block.get("case_id") for body in sent for block in etree.fromstring(body).xpath(
+                        "//*[local-name()='case'][@case_id]"
+                    )
+                } >= {"home", "member"}, walked
+        later_review()

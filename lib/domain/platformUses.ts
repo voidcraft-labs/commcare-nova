@@ -42,8 +42,9 @@ import { walkExpressionNodes } from "./expression/walk";
 import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
 import { inlineOptionsOf } from "./fields/selectOptionsSource";
-import { formBehaviorRoles } from "./forms";
+import { CASE_LOADING_FORM_TYPES, formBehaviorRoles } from "./forms";
 import { generatedWordingId } from "./generatedWording";
+import { basicMenuSelectionPath, menuFormUuidsOf } from "./listedForms";
 import {
 	effectiveAppLocalization,
 	languageEntries,
@@ -675,6 +676,30 @@ function searchTitleTranslated(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 	});
 }
 
+/** A Basic entry can use an Advanced menu's list as a Search source. */
+function basicEntryQueriesMenu(doc: BlueprintDoc, supplying: Uuid): boolean {
+	return doc.moduleOrder.some((route) => {
+		const owner = doc.modules[route];
+		if (
+			!owner ||
+			menuEmittedAdvanced(doc, owner.formsFromMenu?.menuUuid ?? route)
+		)
+			return false;
+		const showsCases =
+			moduleHasCaseListMenuItem(owner) ||
+			menuFormUuidsOf(doc, route).some((form) => {
+				const entry = doc.forms[form];
+				return entry !== undefined && CASE_LOADING_FORM_TYPES.has(entry.type);
+			});
+		return (
+			showsCases &&
+			basicMenuSelectionPath(doc, route).some(
+				({ detail }) => detail === supplying,
+			)
+		);
+	});
+}
+
 function moduleUses(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
@@ -698,7 +723,11 @@ function moduleUses(
 		own.push(
 			slotUse("case-list-android-lookup", owner, "caseListConfig.deviceLookup"),
 		);
-	if (formsReadSearch && wanted("forms-read-search"))
+	if (
+		formsReadSearch &&
+		wanted("forms-read-search") &&
+		(module.heldKind !== "advanced" || basicEntryQueriesMenu(doc, moduleUuid))
+	)
 		own.push(
 			slotUse("forms-read-search", owner, "caseSearchConfig.formsReadSearch"),
 		);

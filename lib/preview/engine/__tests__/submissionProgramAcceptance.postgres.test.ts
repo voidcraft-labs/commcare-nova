@@ -55,6 +55,10 @@ import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
+	entryDatumSupplies,
+	loadedSearchModules,
+} from "@/lib/domain/entryDatumSupplies";
+import {
 	ancestorPath,
 	and,
 	arith,
@@ -1760,7 +1764,7 @@ describe("engine → builder → executor acceptance", () => {
 				doc.modules[moduleUuid].caseType === "member" ? member : household;
 			const advanced = id.startsWith("hq-advanced/");
 			const origin = advanced ? household : selected;
-			const device = androidDevice();
+
 			for (const [caseId, type] of [
 				["district-a", "district"],
 				["district-b", "district"],
@@ -1822,8 +1826,12 @@ describe("engine → builder → executor acceptance", () => {
 					edited?: boolean;
 					lexical?: true | "missing-witness";
 					declaredRoute?: string;
+					device?:
+						| ReturnType<typeof androidDevice>
+						| ReturnType<typeof webAppsDevice>;
 				} = {},
 			) => {
+				const device = options.device ?? androidDevice();
 				const sourceField = Object.values(doc.fields).find(
 					(field) =>
 						field.id === path.split("/").at(-1) &&
@@ -2424,6 +2432,72 @@ describe("engine → builder → executor acceptance", () => {
 						(row) => row.case_id === "text-row",
 					)?.properties[property],
 				).toBe(answer);
+			}
+			if (id === "hq-advanced/first-load-writes-through-an-unbound-parent") {
+				const source = await readLinkedExample(
+					id,
+					APP_ID,
+					undefined,
+					undefined,
+					"hq-advanced/advanced-inline-search-with-an-excluded-prompt",
+				);
+				expect(source.modules[moduleUuid].heldKind).toBe("advanced");
+				expect(source.modules[moduleUuid].caseSearchConfig).toMatchObject({
+					formsReadSearch: true,
+				});
+				expect(
+					loadedSearchModules(
+						entryDatumSupplies(source, {
+							kind: "form",
+							module: moduleUuid,
+							form,
+						}),
+					),
+				).toEqual([]);
+				const question = Object.values(source.fields).find(
+					({ id }) => id === "visited_on",
+				);
+				if (question?.kind !== "date")
+					throw new Error("Expected the retained visit date question.");
+				const edit = mutationCommitVerdict(
+					source,
+					[
+						{
+							kind: "updateField",
+							uuid: question.uuid,
+							targetKind: "date",
+							patch: { label: proseText("Visit date for the linked case") },
+						},
+					],
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+				const selection = "district-advanced-search";
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: selection,
+						case_type: "district",
+						case_name: "District",
+						status: "open",
+						properties: {},
+					},
+				});
+				await connect(selection, "district");
+				const updated = await submit(
+					"advanced-search-keeps-restored-choice",
+					undefined,
+					{
+						source: edit.nextDoc,
+						device: webAppsDevice(),
+						answer: { path, text: "2027-02-01" },
+					},
+				);
+				expect(
+					updated.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === selection,
+					)?.properties[property],
+				).toBe("2027-02-01");
 			}
 			if (
 				id === "hq-case-management/write-through-user-then-parent" ||
