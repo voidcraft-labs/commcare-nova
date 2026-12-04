@@ -77,7 +77,7 @@ import { suiteMappingCondition } from "./columns";
 // (present) and the same fixture's `detail[@id='m0_search_short']`
 // (no `<action>` child).
 
-import type { Element } from "domhandler";
+import { type Element, isTag } from "domhandler";
 import {
 	el,
 	type WireElementContext,
@@ -107,6 +107,8 @@ import {
 	effectiveCaseTypes,
 	type Module,
 	moduleShowsFormsInMenuAbove,
+	NAMED_TILE_SLOTS,
+	type NamedTileSlot,
 	type TranslationUnitId,
 	type Uuid,
 	workerCalculatedListSorts,
@@ -610,6 +612,35 @@ export function buildShortDetail(args: {
 		wordingUnits,
 		instances: instances.declarations(),
 	};
+}
+
+/** Results and Sort by use the physical fields of a built named tile.
+ * The same displayed XPath can move a sort to an earlier slot. */
+export function namedTileOrderFields(
+	args: Parameters<typeof buildShortDetail>[0],
+): readonly {
+	readonly slot?: NamedTileSlot;
+	readonly rank?: number;
+	readonly hasHeading: boolean;
+}[] {
+	const { element } = buildShortDetail(args);
+	const firstChild = (node: Element | undefined, tag: string) =>
+		node?.children.find(
+			(child): child is Element => isTag(child) && child.name === tag,
+		);
+	return element.children
+		.filter((child): child is Element => isTag(child) && child.name === "field")
+		.map((field, index) => {
+			const rank = firstChild(field, "sort")?.attribs.order;
+			const heading = firstChild(firstChild(field, "header"), "text");
+			return {
+				...(NAMED_TILE_SLOTS[index] !== undefined && {
+					slot: NAMED_TILE_SLOTS[index],
+				}),
+				...(rank !== undefined && { rank: Number(rank) }),
+				hasHeading: firstChild(heading, "locale") !== undefined,
+			};
+		});
 }
 
 /**
