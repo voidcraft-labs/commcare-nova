@@ -536,7 +536,9 @@ def test_formplayer_reads_basic_registration_connection_names(
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         form = operations.held_app(state, app_id).get_form(form.unique_id)
         assert form.actions.subcases[0].reference_id == name
-        with serve(state, None, app_id, runner=formplayer_runner, platforms={"web-apps"}) as release:
+        with serve(
+            state, None, app_id, runner=formplayer_runner, database=_worker_database(), platforms={"web-apps"},
+        ) as release:
             with ZipFile(io.BytesIO(release.archive())) as archive:
                 source = etree.fromstring(archive.read("modules-0/forms-0.xml"))
             [built] = source.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
