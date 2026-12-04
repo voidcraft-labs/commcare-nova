@@ -915,8 +915,10 @@ export interface ProposedBlock {
 		readonly position: number;
 		readonly raw?: true;
 		readonly guarded?: true;
+		readonly requiresPresentAnswer?: true;
 	};
 	readonly noRenameGuard?: true;
+	readonly renameRequiresPresentAnswer?: true;
 	readonly renameIndex?: number;
 	readonly noRetypeKeyGuard?: true;
 	readonly keepRetypeKeyGuard?: true;
@@ -1639,10 +1641,10 @@ function rowCondition(
  * - on the worker's record, whose writes the gate holds to a worker property
  *   the reading declares (`validateWorkerRecordProperty`), every other name
  *   but one (`worldEntities.ts::holdsWorkerRecordWrite`): a key HQ's user-case
- *   sync writes over (`USERCASE_BUILT_IN_KEYS`), the block's own `case_type`,
- *   `case_name` and `owner_id` rows among them (the sync writes the case's
- *   type, name and owner, `callcenter/sync_usercase.py::_get_user_case_fields`,
- *   and the gate gives the worker's record no retype, rename or owner), or a
+ *   sync writes over (`USERCASE_BUILT_IN_KEYS`), including `case_type`.
+ *   A direct worker-record block can update `case_name` and `owner_id` as
+ *   case facets. A profile sync can later write the profile name and owner
+ *   again (`callcenter/sync_usercase.py::_get_user_case_fields`). A
  *   name no worker property takes (`validator/userPropertySlug.ts`):
  *   `workerKey`;
  * - on any other case, the block's own facets are none: `case_type` (a
@@ -1658,9 +1660,14 @@ function rowCondition(
  */
 function refusedRowKey(
 	property: string,
-	workerRecord: boolean,
+	target: ProposedTarget,
 ): Claim<"refuse"> | "outside" | undefined {
-	if (workerRecord)
+	if (
+		(property === "case_name" || property === "owner_id") &&
+		target.kind === "worker-record"
+	)
+		return undefined;
+	if (targetsWorkerRecord(target))
 		return holdsWorkerRecordWrite(property)
 			? undefined
 			: SAVE_TO_CASE_CLAIMS.workerKey;
@@ -2272,6 +2279,7 @@ function readBlock(
 	let renameIndex: number | undefined;
 	let updateOwner: ProposedBlock["updateOwner"];
 	let renameCondition: ProposedBlock["renameCondition"];
+	let renameRequiresPresentAnswer = false;
 	let retype: string | undefined;
 	let retypeIndex: number | undefined;
 	let retypeExpression: ProposedBlock["retypeExpression"];
@@ -2334,7 +2342,7 @@ function readBlock(
 					retype = literal;
 				continue;
 			}
-			const keyClaim = refusedRowKey(property, targetsWorkerRecord(target));
+			const keyClaim = refusedRowKey(property, target);
 			if (keyClaim === "outside") return { ok: false };
 			if (keyClaim !== undefined)
 				return fail(keyClaim, { name: property }, row);
@@ -2370,9 +2378,20 @@ function readBlock(
 					text: untrimmed(text).text,
 					site: { element: bind, attribute: "calculate" },
 				};
-				if (bind.attribs.relevant !== undefined)
+				const renameNode = parse(rename.text);
+				const renameAnswer =
+					renameNode && resolveContextPath(renameNode, rowPath, root);
+				const renameRelevant = rowCondition(
+					bind.attribs.relevant,
+					rename.text,
+					target.kind === "worker-record" &&
+						renameAnswer !== undefined &&
+						fieldAt(xform, renameAnswer) !== undefined,
+				);
+				renameRequiresPresentAnswer = renameRelevant !== bind.attribs.relevant;
+				if (renameRelevant !== undefined)
 					renameCondition = {
-						text: bind.attribs.relevant,
+						text: renameRelevant,
 						site: { element: bind, attribute: "relevant" },
 					};
 				continue;
@@ -2421,24 +2440,29 @@ function readBlock(
 					};
 					continue;
 				}
-				if (bind.attribs.relevant !== undefined) {
-					if (targetsWorkerRecord(target))
-						return {
-							ok: false,
-							claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-							at: { element: bind, attribute: "relevant" },
-						};
+				const value = untrimmed(text);
+				const ownerNode = parse(value.text);
+				const ownerAnswer =
+					ownerNode && resolveContextPath(ownerNode, rowPath, root);
+				const ownerRelevant = rowCondition(
+					relevant,
+					value.text,
+					target.kind === "worker-record" &&
+						ownerAnswer !== undefined &&
+						fieldAt(xform, ownerAnswer) !== undefined,
+				);
+				if (ownerRelevant !== undefined) {
 					ownerCondition = {
-						text: bind.attribs.relevant,
+						text: ownerRelevant,
 						site: { element: bind, attribute: "relevant" },
 					};
 				}
-				const value = untrimmed(text);
 				const guarded = laterOwnerGuardIsHeld(xform, block, relevant);
 				updateOwner = {
 					position: index,
 					...(!value.trimmed && { raw: true }),
 					...(guarded && { guarded: true }),
+					...(ownerRelevant !== relevant && { requiresPresentAnswer: true }),
 				};
 				owner = readOwner(value.text, root, {
 					element: bind,
@@ -2818,6 +2842,7 @@ function readBlock(
 			...(renameIndex !== undefined && { renameIndex }),
 			...(updateOwner !== undefined && { updateOwner }),
 			...(renameCondition !== undefined && { renameCondition }),
+			...(renameRequiresPresentAnswer && { renameRequiresPresentAnswer: true }),
 			...(retype !== undefined && { retype }),
 			...(retypeExpression !== undefined && { retypeExpression }),
 			...(retypeCondition !== undefined && { retypeCondition }),
@@ -5303,6 +5328,9 @@ function operationOf(
 		...(one.rawRename && { rawRename: true as const }),
 		...(one.action !== "own" &&
 			one.noRenameGuard && { noRenameGuard: true as const }),
+		...(one.renameRequiresPresentAnswer && {
+			renameRequiresPresentAnswer: true as const,
+		}),
 		...(one.renameIndex !== undefined && { renameIndex: one.renameIndex }),
 		...(one.action === "update" &&
 			one.updateOwner !== undefined && {
