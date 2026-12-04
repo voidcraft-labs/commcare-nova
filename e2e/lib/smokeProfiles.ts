@@ -22,6 +22,7 @@ export const SMOKE_PROFILES = [
 	"deep-links",
 	"list-icon-action",
 	"forms-read-search",
+	"advanced-inline-search",
 	"form-refused",
 	"menu-held-case",
 	"independent-form-choices",

@@ -1566,10 +1566,11 @@ function compileArchive(
 				{ ...definition, instances: instances.declarations() },
 				commandDisplay,
 			);
-			assertDetailConditionData(
-				entry,
-				ids.flatMap((id) => detailConditionReads.get(id) ?? []),
-			);
+			if (mode === "archive")
+				assertDetailConditionData(
+					entry,
+					ids.flatMap((id) => detailConditionReads.get(id) ?? []),
+				);
 			return entry;
 		},
 	);
