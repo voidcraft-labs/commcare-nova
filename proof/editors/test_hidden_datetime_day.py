@@ -26,9 +26,9 @@ DAY = CLOCK.split("T", 1)[0]
 NEXT_CLOCK = "2025-04-06T01:30:00.000Z"
 CLOCK_CALCULATIONS = [
     pytest.param("now()", CLOCK, id="current-time"),
-    pytest.param(f"date-time('{NEXT_CLOCK}')", NEXT_CLOCK, id="fixed-instant"),
+    pytest.param(f"date('{NEXT_CLOCK}')", NEXT_CLOCK, id="fixed-instant"),
     pytest.param(
-        f"if(string-length(/data/note) > 0, date-time('{NEXT_CLOCK}'), now())",
+        f"if(string-length(/data/note) > 0, date('{NEXT_CLOCK}'), now())",
         NEXT_CLOCK,
         id="answer-selects-an-instant",
     ),
@@ -122,7 +122,7 @@ def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
             run for run in trace["runs"]
             if (step := form_step(run)) and step.get("xmlns") == xmlns
         )
-        assert run["end"] == "submitted", run.get("refusal")
+        assert run["end"] == "submitted", run
         submission, tokens = unmarked_submission(run)
         assert_hidden_day_payload(submission, expected_clock)
         expected_day = expected_clock.split("T", 1)[0]

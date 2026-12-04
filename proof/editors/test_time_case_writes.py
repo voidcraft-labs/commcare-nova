@@ -371,7 +371,7 @@ def test_a_linked_calendar_day_and_direct_text_share_the_property(
     hq, core_runner, editor_driver, tmp_path,
 ):
     from proof.editors.test_first_advanced_parent_write import (
-        HOUSEHOLD, MEMBER, OTHER, republish_linked_form,
+        HOUSEHOLD, MEMBER, OTHER, republish_linked_form, worker_record,
     )
     from proof.matrix.bases.hq_case_management import BASE, _source
 
@@ -384,6 +384,7 @@ def test_a_linked_calendar_day_and_direct_text_share_the_property(
         _case(MEMBER, _create("member", "Selected member") +
               f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
         _case(OTHER, _create("household", "Unrelated household")),
+        worker_record(),
     ]
     with hq_check(BASE.configuration) as (unit, record):
         author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
@@ -430,7 +431,10 @@ def test_a_linked_calendar_day_and_direct_text_share_the_property(
                     run for run in trace["runs"]
                     if (step := form_step(run)) and step.get("xmlns") == namespace
                 ]
-                assert selected, namespace
+                assert selected, {
+                    "expected": namespace,
+                    "runs": [(run.get("command"), run["end"], form_step(run)) for run in trace["runs"]],
+                }
                 for walk in selected:
                     assert walk["end"] == "submitted", form_step(walk).get("processing", walk)
                 path = f"{CASE}update/{CASE}{PROPERTY}"
