@@ -1690,18 +1690,28 @@ export function buildCaseOperations(
 					renamePath,
 					ownSlot(own ? "case_operation_name" : "case_operation_rename"),
 				);
+				let relevant =
+					renameCondition === undefined
+						? undefined
+						: emitExpression(
+								renameCondition,
+								renamePath,
+								ownSlot("case_operation_rename_condition"),
+							);
+				if (
+					saved?.renameRequiresPresentAnswer &&
+					caseWriteValueField(rename)?.link === false
+				) {
+					const present = w.gt(w.call("count", [value]), w.num(0));
+					relevant =
+						relevant === undefined ? present : w.and(present, relevant);
+				}
 				renameBind = xel(
 					"bind",
 					{
 						xpath: {
 							nodeset: renamePath.toWire(),
-							...(renameCondition !== undefined && {
-								relevant: emitExpression(
-									renameCondition,
-									renamePath,
-									ownSlot("case_operation_rename_condition"),
-								),
-							}),
+							...(relevant !== undefined && { relevant }),
 							calculate: saved?.rawRename
 								? value
 								: caseScalarTextValueCalculation(value),
@@ -1769,18 +1779,27 @@ export function buildCaseOperations(
 						create ? "case_operation_later_owner" : "case_operation_owner",
 					),
 				);
+				let ownerRelevant =
+					ownerCondition === undefined
+						? undefined
+						: emitExpression(ownerCondition, ownerPath, ownSlot(slot));
+				if (
+					!create &&
+					savedPosition?.updateOwner?.requiresPresentAnswer &&
+					caseWriteValueField(owner)?.link === false
+				) {
+					const present = w.gt(w.call("count", [value]), w.num(0));
+					ownerRelevant =
+						ownerRelevant === undefined
+							? present
+							: w.and(present, ownerRelevant);
+				}
 				const bind = xel(
 					"bind",
 					{
 						xpath: {
 							nodeset: ownerPath.toWire(),
-							...(ownerCondition !== undefined && {
-								relevant: emitExpression(
-									ownerCondition,
-									ownerPath,
-									ownSlot(slot),
-								),
-							}),
+							...(ownerRelevant !== undefined && { relevant: ownerRelevant }),
 							calculate:
 								keepLaterOwnerTextAfterWrites || nativeOwner?.raw
 									? value

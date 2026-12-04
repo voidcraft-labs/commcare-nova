@@ -1082,10 +1082,7 @@ function validateOperation(
 				? "fresh-id"
 				: operation.action === "update" && operation.owner === undefined
 					? "missing-owner"
-					: operation.action === "update" &&
-							operation.target.kind === "worker-record"
-						? "worker-record"
-						: undefined;
+					: undefined;
 		if (reason !== undefined)
 			errors.push(
 				opError(
@@ -2506,6 +2503,12 @@ function workerRecordFindings(
 		for (const [facet, words] of WORKER_RECORD_FACETS) {
 			// Only a direct worker-record target can carry its own condition.
 			if (facet === "condition" && directWorkerRecordUpdate(operation))
+				continue;
+			// The native facets can change the same row without changing its worker ID.
+			if (
+				(facet === "owner" || facet === "rename") &&
+				isWorkerRecordUpdate(operation)
+			)
 				continue;
 			if (
 				facet === "forEach" &&

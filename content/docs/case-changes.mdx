@@ -304,8 +304,15 @@ Choose **Add a change** and say what it does:
   as a dependency. A close can still save final values, and server history remains.
   A business stage such as approved or delivered belongs in a separate property.
 - **Update the worker's record**: saves answers onto the record of the worker
-  filling in the form. It's offered when the app has worker information, and a
-  form holds one such change.
+  filling in the form. It's offered when the app has worker information.
+
+**Owner** can transfer the worker's record when the workflow calls for it.
+Set a condition under **When to assign the owner** to transfer it only for
+matching submissions. The other saves on the change still run. The record
+keeps the same worker identity. A transfer can change who receives the record
+on their next sync. A later sync from the worker's profile can restore the
+worker as the owner of that same record. **Give the case a new name**
+changes the case's display name. A later sync can restore its profile name.
 
 The two choices for the case this form opened are only offered when the module
 picks a case before opening its forms. When it does not, the choice says so
