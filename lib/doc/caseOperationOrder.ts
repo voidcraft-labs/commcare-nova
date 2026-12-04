@@ -10,6 +10,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	caseIdOriginPrefix,
 	fixedRetypeGuardType,
+	isSelectedEntryCaseTarget,
 	orderedCaseOperations,
 	skippedRetypeGuardType,
 	targetsCaseIdWithoutTypeAssertion,
@@ -1201,8 +1202,12 @@ function directOpeningSelection(
 	if (
 		operation.action === "create" ||
 		operation.target.kind !== "expression" ||
-		operation.placement?.kind !== "save-to-case" ||
-		operation.placement.directSelectionId !== true
+		!(
+			(operation.placement?.kind === "save-to-case" &&
+				operation.placement.directSelectionId === true) ||
+			(operation.placement?.kind === "advanced" &&
+				isSelectedEntryCaseTarget(operation.target))
+		)
 	)
 		return undefined;
 	const index = chainLoadOfTarget(doc, formUuid, operation.target);
@@ -1441,6 +1446,9 @@ export function analyzeCaseOperationTargetOrder(
 			})
 		);
 	};
+	const targetsProvablyDistinct = (left: KnownTarget, right: KnownTarget) =>
+		differentManualOpeningTypes(left, right) ||
+		caseOperationTargetsProvablyDistinct(left, right, createsByUuid);
 	const directSelections = new Set<Uuid>();
 	for (const operation of targetedOperations(physical)) {
 		const selection = directOpeningSelection(doc, formUuid, operation);
@@ -1537,12 +1545,7 @@ export function analyzeCaseOperationTargetOrder(
 					(change) =>
 						change.caseType !== expectedType &&
 						!sameCaseOperationTargetIdentity(change.target, target) &&
-						!differentManualOpeningTypes(change.target, target) &&
-						!caseOperationTargetsProvablyDistinct(
-							change.target,
-							target,
-							createsByUuid,
-						) &&
+						!targetsProvablyDistinct(change.target, target) &&
 						!disjointCaseOperationConditions(
 							conditions.get(change.operationUuid),
 							conditions.get(operationUuid),
@@ -1754,6 +1757,7 @@ export function analyzeCaseOperationTargetOrder(
 		const sessionTarget: KnownTarget = { kind: "session" };
 		for (const change of typeChangingTargets) {
 			if (change.caseType === moduleCaseType) continue;
+			if (directSelections.has(change.operationUuid)) continue;
 			if (sameCaseOperationTargetIdentity(change.target, sessionTarget)) {
 				violations.push({
 					operationUuid: change.operationUuid,
@@ -1763,13 +1767,7 @@ export function analyzeCaseOperationTargetOrder(
 					kind: "known-identity",
 					retyped: true,
 				});
-			} else if (
-				!caseOperationTargetsProvablyDistinct(
-					change.target,
-					sessionTarget,
-					createsByUuid,
-				)
-			) {
+			} else if (!targetsProvablyDistinct(change.target, sessionTarget)) {
 				violations.push({
 					operationUuid: change.operationUuid,
 					slot: "ordinary",

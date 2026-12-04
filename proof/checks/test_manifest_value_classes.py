@@ -8327,7 +8327,7 @@ def _held_new():
             open_condition={"doc_type": "FormActionCondition", "type": condition},
         )])
 
-    def question_relationship(constraint):
+    def question_relationship(constraint, kind="string"):
         index = _index(
             "load_household_0", reference_id="parent", relationship="question",
             relationship_question="/data/q",
@@ -8341,7 +8341,7 @@ def _held_new():
         constraint_attr = "" if constraint is None else f" constraint={quoteattr(constraint)}"
         form = _form(
             data="<q/>",
-            model=f'<bind nodeset="/data/q" required="true()"{constraint_attr}/>',
+            model=f'<bind nodeset="/data/q" required="true()" type="xsd:{kind}"{constraint_attr}/>',
             body='<input ref="/data/q"/>',
         )
         return _with_forms(app, f=form)
@@ -8350,6 +8350,8 @@ def _held_new():
     relationship_place = f"{opens}/0/case_indices/0/relationship"
     finite_relationship = question_relationship(". = 'child' or . = 'extension'")
     unrestricted_relationship = question_relationship(None)
+    text_relationship = question_relationship(". = 'child'")
+    integer_relationship = question_relationship(None, "int")
 
     def load_indexed(identifier):
         index = _index("load_household_0", reference_id=identifier)
@@ -8423,12 +8425,20 @@ def _held_new():
         ),
         "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
             refused("app", unrestricted_relationship, relationship, relationship_place),
-            accepted("app", finite_relationship, relationship, relationship_place),
+            accepted("app", finite_relationship, relationship, relationship_place,
+                     standing=manifest_usage.HELD),
+            accepted("app", integer_relationship, relationship, relationship_place,
+                     standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
             refused("app", finite_relationship, relationship, relationship_place),
             accepted("app", unrestricted_relationship, relationship, relationship_place,
-                     standing=manifest_usage.REFUSED),
+                     standing=manifest_usage.HELD),
+        ),
+        "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": (
+            refused("app", text_relationship, relationship, relationship_place),
+            accepted("app", integer_relationship, relationship, relationship_place,
+                     standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": (
             refused("app", own_update("n名字"), update_map, updates),
@@ -8692,6 +8702,21 @@ def _held_new():
             accepted("app", tile("parent/*"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
                      standing=manifest_usage.REFUSED),
             accepted("app", tile("*[@not_supported = 'child']"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+        ),
+        "menus-and-case-lists/case-tile-group-web-apps-connection-name": (
+            refused("app", tile("ʰ"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("ʰ[@relationship = 'child']"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("café"), "schema:CaseTileGroupConfig.index_identifier",
+                     f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
+        ),
+        "menus-and-case-lists/case-tile-group-uses-last-position": (
+            refused("app", tile("parent[last()]"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[position() = last()]/@case_type"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("*[position() = 1]/@case_type"), "schema:CaseTileGroupConfig.index_identifier",
+                     f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
         ),
         "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": (
             refused(
@@ -10024,7 +10049,49 @@ def _search_case_choice_editor_source():
     }
 
 
+def _inline_preference_shapes():
+    key, where = "schema:CaseSearch.inline_search", "/modules/0/search_config/inline_search"
+
+    def source(*, automatic=False, prompt=False):
+        return _app(
+            [_search_module(inline_search=True, auto_launch=automatic,
+                            properties=[_prompt("case_name")] if prompt else [])],
+            cloudcare_enabled=False,
+        )
+
+    return {
+        "case-search/inline-preference-without-search-rows": (
+            refused("app", source(), key, where),
+            refused("app", source(automatic=True), key, where),
+            accepted("app", source(prompt=True), key, where, standing=manifest_usage.HELD),
+        ),
+        "case-search/inline-search-true-with-auto-launch-false": (
+            refused("app", source(prompt=True), key, where),
+            accepted("app", source(automatic=True, prompt=True), key, where, standing=manifest_usage.HELD),
+        ),
+    }
+
+
+def _navigation_audio_address_shapes():
+    local = "jr://file/commcare/audio/data/default.mp3"
+    url = "https://example.org/audio/visit.mp3"
+    key = "schema:Application.translations"
+
+    def app(value, locale_key="modules.m0.audio"):
+        return _app([_module([_form_json("none")], media_audio={"en": local})],
+                    langs=["en"], translations={"en": {locale_key: value}})
+
+    return (
+        refused("app", app(url), key, "/translations"),
+        refused("app", app("legacy audio address"), key, "/translations"),
+        accepted("app", app(url, locale_key="modules.m1.audio"), key, "/translations"),
+        accepted("app", app(local), key, "/translations", standing=manifest_usage.HELD),
+    )
+
+
 SHAPES = {
+    "application-and-settings/translations-generated-navigation-audio-without-local-reference": _navigation_audio_address_shapes(),
+    **_inline_preference_shapes(),
     "menus-and-case-lists/advanced-inline-search-without-entry-query": _root_advanced_inline_search_shapes(),
     "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer": _basic_root_datetime_owner_shapes(),
     "menus-and-case-lists/detail-auto-select-true-on-a-single-select-basic-list": _basic_auto_select_shapes(),

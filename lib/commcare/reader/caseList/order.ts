@@ -748,7 +748,13 @@ export function readSortElements(
 		// (`detail_screen.py::Invisible.header`).
 		const nameIn = (shown: Readonly<Record<string, string>>) => {
 			if (column === undefined && independent === undefined) return;
-			const text = sourceText(ctx, shown);
+			const own = sourceText(ctx, shown);
+			const text =
+				pythonBlank(own) && independent !== undefined
+					? (appCodes(ctx)
+							.map((code) => shown[code] ?? "")
+							.find((name) => !pythonBlank(name)) ?? "")
+					: own;
 			if (pythonBlank(text)) return false;
 			// A name is never blank in a language: HQ's build fills a blank one from another
 			// language's (`clean_trans`), and the name's translation takes the source's there.
@@ -760,6 +766,20 @@ export function readSortElements(
 			);
 			if (independent !== undefined) {
 				independent.label = text;
+				ctx.facts.calculatedSortOwners ??= [];
+				ctx.facts.calculatedSortOwners.push({
+					uuid: independent.uuid,
+					menu: module.index,
+					row: index,
+					pointer: cursor.pointer,
+					display: isJsonObject(storedDisplay)
+						? recordFromEntries(
+								Object.entries(storedDisplay).flatMap(([code, value]) =>
+									typeof value === "string" ? [[code, value] as const] : [],
+								),
+							)
+						: NO_ENTRIES,
+				});
 				ctx.translations.set(
 					makeTranslationUnitId("case-sort", independent.uuid, "label"),
 					"text",

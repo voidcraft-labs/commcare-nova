@@ -34,8 +34,10 @@ import type { ReadXForm } from "./xform";
 
 /** `ReadFacts` while the stages fill it: every list appendable, every scalar assignable. */
 export type MutableReadFacts = {
-	-readonly [K in keyof ReadFacts]: ReadFacts[K] extends readonly (infer E)[]
-		? E[]
+	-readonly [K in keyof ReadFacts]: NonNullable<
+		ReadFacts[K]
+	> extends readonly (infer E)[]
+		? E[] | Extract<ReadFacts[K], undefined>
 		: ReadFacts[K];
 };
 
@@ -152,6 +154,7 @@ function emptyFacts(input: ReaderInput): MutableReadFacts {
 		forms: [],
 		sameStateRewrites: [],
 		detailColumnOwners: [],
+		calculatedSortOwners: [],
 		formLinkOwners: [],
 		entryFactsRefused: [],
 		childCasesUnread: [],

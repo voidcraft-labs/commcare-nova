@@ -292,6 +292,22 @@ export interface CaseListOrderPlan {
 	}[];
 }
 
+/** HQ's named tile treats every independent calculation as one invisible
+ * field with an empty source key. The lowest sort order supplies that field. */
+export function workerCalculatedListSorts(
+	config: CaseListConfig,
+	plan: CaseListOrderPlan,
+): CaseListOrderPlan["calculations"] {
+	if (!config.tile?.namedSlots || plan.calculations.length < 2)
+		return plan.calculations;
+	const [first, ...remaining] = plan.calculations;
+	const chosen = remaining.reduce(
+		(best, next) => (next.order < best.order ? next : best),
+		first,
+	);
+	return [chosen];
+}
+
 /** A menu without a case list contributes no worker choices or sort elements. */
 export const EMPTY_CASE_LIST_ORDER_PLAN: CaseListOrderPlan = {
 	fields: [],
