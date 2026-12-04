@@ -34,6 +34,7 @@ import {
 } from "@/lib/domain/expression/builders";
 import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
+import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets";
 import {
 	CASEDB_READING,
 	type CaseReading,
@@ -160,7 +161,11 @@ test("keeps the explicit offset in device reads and compares Time leaves as text
 		{ kind: "property", value: "wall" },
 	] as const) {
 		const matches = (property: string) =>
-			restoredTypeRows(ctx, "visit", undefined, { property, comparison: "eq", match })
+			restoredTypeRows(ctx, "visit", undefined, {
+				property,
+				comparison: "eq",
+				match,
+			})
 				.select("restored_type_case.case_id")
 				.execute();
 		expect(await matches("legacy")).toEqual([{ case_id: CHILD }]);
@@ -228,6 +233,27 @@ test("reads retained choice, text, date and decimal values using the restored ty
 			],
 		]),
 	};
+	const visibleCount = async (
+		property: string,
+		match: RestoredColumnCountMatch["match"],
+	) =>
+		restoredTypeRows(ctx, "visit", { property, comparison: "eq", match })
+			.select("restored_type_case.case_id")
+			.orderBy("restored_type_case.case_id")
+			.execute();
+	const both = [{ case_id: CHILD }, { case_id: SECOND }];
+	expect(
+		await visibleCount("choices", { kind: "text", value: "red blue" }),
+	).toEqual(both);
+	expect(
+		await visibleCount("choices", {
+			kind: "property",
+			value: "former_choices",
+		}),
+	).toEqual(both);
+	expect(
+		await visibleCount("decimal_value", { kind: "text", value: "1.0" }),
+	).toEqual([{ case_id: CHILD }]);
 	const formerChoices = prop("visit", "former_choices");
 	const seenOn = prop("visit", "seen_on");
 	const rows = await db

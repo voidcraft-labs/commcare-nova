@@ -64,7 +64,11 @@ import {
 	readsSubmittedDeviceCases,
 } from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
-import { caseTypeAt, legacyWallClockText } from "./restoredCaseText";
+import {
+	caseTypeAt,
+	type RestoredPropertyTypes,
+	restoredPropertyText,
+} from "./restoredCaseText";
 
 /**
  * Canonical depth-0 leaf alias. Deeper nestings get
@@ -310,7 +314,7 @@ function whereVisible<QB>(
 
 /** The worker's restored population for a count or existence test. */
 export function restoredTypeRows(
-	ctx: RelationPathContextSource,
+	ctx: RelationPathContextSource & RestoredPropertyTypes,
 	caseType: string | undefined,
 	alias = "restored_type_case",
 	match?: RestoredColumnCountMatch,
@@ -324,8 +328,14 @@ export function restoredTypeRows(
 	if (match === undefined) return whereVisible(ctx, rows, alias);
 	// Missing case properties expose the same empty text as an explicitly blank answer.
 	const property = (name: string) => {
-		const value = sql`${sql.ref(`${alias}.properties`)} -> ${name}::text`;
-		return sql<string>`coalesce(${legacyWallClockText(alias, name, value)}, ${value} #>> '{}', '')`;
+		const column = (member: string) => sql.ref(`${alias}.${member}`);
+		const raw =
+			name === "case_name" || name === "external_id" || name === "location_id"
+				? column(name)
+				: name === "date_opened" || name === "last_modified"
+					? sql`to_char(timezone('UTC', ${column(name === "date_opened" ? "opened_on" : "modified_on")}), 'YYYY-MM-DD')`
+					: undefined;
+		return sql<string>`coalesce(${restoredPropertyText(alias, name, ctx, raw)}, '')`;
 	};
 	const comparand =
 		match.match.kind === "property"

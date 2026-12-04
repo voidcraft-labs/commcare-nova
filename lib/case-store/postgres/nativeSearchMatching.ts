@@ -13,7 +13,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "../sql/compileRelationPath";
-import { storedJsonbText } from "../sql/compileTerm";
+import { storedJsonbText } from "../sql/restoredCaseText";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
 
 type Truth = RawBuilder<boolean | null>;

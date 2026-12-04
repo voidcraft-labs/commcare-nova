@@ -63,7 +63,6 @@ import {
 	typeCheckerBypassMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
-import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	type CaseReading,
@@ -89,11 +88,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
-import {
-	coreNumber,
-	coreSortNumber,
-	JAVA_TRIMMED_CHARACTERS,
-} from "./coreSortNumber";
+import { coreNumber, coreSortNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,
@@ -106,7 +101,8 @@ import {
 import {
 	caseTypeAt,
 	compileStoredDate,
-	legacyWallClockText,
+	restoredPropertyText,
+	storedJsonbText,
 } from "./restoredCaseText";
 import { resolveViewerTimeZone } from "./viewerTimeZone";
 
@@ -1338,44 +1334,12 @@ function compileStoredInstant(
  */
 type PropertyRead = "typed" | "stored-text";
 
-/**
- * A JSONB property's stored text: `->>`, uncast, so `'5'` stays `'5'` and
- * `'5.0'` is not it. A multi-select's stored JSONB array reads as its
- * choices joined by single spaces, the text a device stores for one (and a
- * scalar string under that key, from a row written before the property was a
- * multi-select, reads as itself).
- */
-export function storedJsonbText(
-	propertiesRef: string,
-	property: string,
-	readArray: boolean,
-): AliasableExpression<unknown> {
-	const text = (eb as DynamicExprBuilder)
-		.ref(propertiesRef, "->>")
-		.key(property);
-	if (!readArray) return text;
-	const json = (eb as DynamicExprBuilder)
-		.ref(propertiesRef, "->")
-		.key(property);
-	return eb
-		.case()
-		.when(eb(eb.fn("jsonb_typeof", [json]), "=", eb.val("array")))
-		.then(
-			sql<string>`(select coalesce(string_agg(choice, ' ' order by ordinality), '') from jsonb_array_elements_text(${json}) with ordinality as listed(choice, ordinality))`,
-		)
-		.else(text)
-		.end();
-}
-
 type DeviceTextTypes = Pick<
 	TermCompileContext,
 	"appId" | "caseTypeSchemas" | "devicePropertyTypes"
 >;
 
-/** HQ search keeps the stored spelling. Core reads a trimmed XML leaf,
- * with its own special slots for a case's ID and user. */
-const STORED_DECIMAL_SCHEMA = JSON.stringify(schemaForDataType("decimal"));
-
+/** HQ Search keeps the stored spelling. Core reads the restored XML leaf. */
 function casePropertyText(
 	alias: string,
 	property: string,
@@ -1386,42 +1350,9 @@ function casePropertyText(
 ): AliasableExpression<unknown> {
 	if (reading === "results" && property === "owner_id")
 		return sql`coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")})`;
-	if (reading !== "casedb") return raw;
-	const properties = scalarColumnRef(alias, "properties");
-	let value = raw;
-	if (property === "case-id") {
-		return sql`case when jsonb_exists(${properties}, 'case-id') then ${scalarColumnRef(alias, "case_id")} end`;
-	}
-	const owner =
-		(property === "owner_id" && !literalOwnerChild) || property === "userid";
-	const key = owner ? "userid" : property;
-	if (owner) value = storedJsonbText(`${alias}.properties`, key, true);
-	const decimalTypes = [...types.caseTypeSchemas.values()]
-		.filter((type) =>
-			type.properties.some(
-				(field) => field.name === key && field.data_type === "decimal",
-			),
-		)
-		.map((type) => type.name);
-	const json = (eb as DynamicExprBuilder)
-		.ref(`${alias}.properties`, "->")
-		.key(key);
-	const caseType = caseTypeAt(alias, reading);
-	const isDecimal =
-		types.devicePropertyTypes === undefined
-			? sql`(select (decl.schema->'properties'->${key}::text) in
-    ('{"type":"number"}'::jsonb, ${sql.lit(STORED_DECIMAL_SCHEMA)}::jsonb)
-			from case_type_schemas decl where decl.app_id = ${types.appId} and decl.case_type = ${caseType})`
-			: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
-	value = sql`case when jsonb_typeof(${json}) = 'number' and
-		coalesce(${isDecimal}, ${caseType} = any(${decimalTypes}::text[]))
-		then public.nova_device_decimal_text((${json})::float8)
-		else coalesce(${legacyWallClockText(alias, key, json)}, ${value}) end`;
-	if (owner) {
-		value = sql`case when jsonb_exists(${properties}, 'userid') then ${value}
-			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;
-	}
-	return eb.fn("btrim", [value, eb.val(JAVA_TRIMMED_CHARACTERS)]);
+	return reading === "casedb"
+		? restoredPropertyText(alias, property, types, raw, literalOwnerChild)
+		: raw;
 }
 
 /** A reserved column as the read asks for it. Only a text column has stored
