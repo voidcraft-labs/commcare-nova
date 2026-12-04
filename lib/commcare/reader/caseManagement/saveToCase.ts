@@ -3664,6 +3664,7 @@ function retainUntypedSelectedLinks(
 	xform: ReadXForm,
 	proposal: NonNullable<BlockRead["proposal"]>,
 	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
+	basicMenuTypes: readonly string[],
 ): NonNullable<BlockRead["proposal"]> {
 	let changed = false;
 	const links = proposal.links.map((link): ProposedLink => {
@@ -3673,7 +3674,10 @@ function retainUntypedSelectedLinks(
 		const text = link.target.text;
 		const types = caseTypesAfterChanges(
 			xform,
-			[caseType],
+			basicMenuTypes.includes(caseType) &&
+				(row !== undefined || targetsSelectedCase(link.target))
+				? basicMenuTypes
+				: [caseType],
 			proposal.block,
 			earlier.flatMap(({ read }) => {
 				const target = read.target;
@@ -3911,33 +3915,35 @@ export function readSaveToCaseBlocks(
 		const otherTypes = isJsonObject(search)
 			? search.additional_case_types
 			: undefined;
-		const selectedTypes =
-			(addressesSelectedCase || indexesSelectedCase) &&
-			selectedType !== undefined
-				? caseTypesAfterChanges(
-						xform,
-						[
-							selectedType,
-							...new Set(
-								Array.isArray(otherTypes)
-									? otherTypes.filter(
-											(type): type is string =>
-												typeof type === "string" && type !== selectedType,
-										)
-									: [],
-							),
-						],
-						proposal.block,
-						proposed
-							.map(({ read }) => read)
-							.filter((earlier) =>
-								selectedRow === undefined
-									? targetsSelectedCase(earlier.target)
-									: selectedRowTarget(xform, earlier.block, earlier.target) ===
-										selectedRow,
-							),
-					)
-				: [];
+		const listedTypes =
+			selectedType === undefined
+				? []
+				: [
+						selectedType,
+						...new Set(
+							Array.isArray(otherTypes)
+								? otherTypes.filter(
+										(type): type is string =>
+											typeof type === "string" && type !== selectedType,
+									)
+								: [],
+						),
+					];
+		const selectedTypes = addressesSelectedCase
+			? caseTypesAfterChanges(
+					xform,
+					listedTypes,
+					proposal.block,
+					proposed
+						.map(({ read }) => read)
+						.filter((earlier) =>
+							selectedRow === undefined
+								? targetsSelectedCase(earlier.target)
+								: selectedRowTarget(xform, earlier.block, earlier.target) ===
+									selectedRow,
+						),
+				)
+			: [];
 		const advancedTarget =
 			proposal.target.kind === "expression" &&
 			proposal.target.selectionCaseType !== undefined
@@ -3973,7 +3979,12 @@ export function readSaveToCaseBlocks(
 								)
 							: [];
 		const typed = withTargetTypes(
-			retainUntypedSelectedLinks(xform, proposal, proposed),
+			retainUntypedSelectedLinks(
+				xform,
+				proposal,
+				proposed,
+				module.json.peek("doc_type") === "Module" ? listedTypes : [],
+			),
 			reachableTypes,
 		);
 		proposed.push({

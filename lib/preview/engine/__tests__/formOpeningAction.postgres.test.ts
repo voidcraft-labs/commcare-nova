@@ -6627,6 +6627,10 @@ it.each([
 	["case", "yes", "without-secondary-menu"],
 	["household", "no", "without-secondary-menu"],
 	["household", "yes", "without-secondary-menu"],
+	["facility", "no", "mixed-settings-hidden"],
+	["facility", "yes", "mixed-settings-hidden"],
+	["household", "no", "mixed-settings-hidden"],
+	["household", "yes", "mixed-settings-hidden"],
 ] as const)(
 	"keeps later case writes after optional HQ group retype of %s (%s, %s)",
 	async (selectedType, decision, sourceType) => {
@@ -6643,9 +6647,11 @@ it.each([
 		const [module] = imported.doc.moduleOrder;
 		const [, form] = imported.doc.formOrder[module];
 		const source = { ...imported.doc, appId: app };
-		expect(source.modules[module].caseListConfig?.additionalCaseTypes).toEqual([
-			"household",
-		]);
+		expect(source.modules[module].caseListConfig?.additionalCaseTypes).toEqual(
+			sourceType === "mixed-settings-hidden"
+				? ["facility", "household"]
+				: ["household"],
+		);
 		expect(
 			Object.values(source.modules).some(
 				(menu) => menu.caseType === "household",
