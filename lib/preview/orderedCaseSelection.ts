@@ -24,27 +24,19 @@ export function togglePreviewCaseChoice(
 	return [...current, choice];
 }
 
+/** Keep the worker's explicit checks. Continue applies the authored maximum. */
 export function addVisiblePreviewCaseChoices(
 	current: readonly PreviewCaseChoice[],
 	visible: readonly PreviewCaseChoice[],
-	maximum: number,
-): {
-	readonly choices: readonly PreviewCaseChoice[];
-	readonly skipped: number;
-} {
+): readonly PreviewCaseChoice[] {
 	const seen = new Set(current.map((choice) => choice.caseId));
 	const choices = [...current];
-	let skipped = 0;
 	for (const choice of visible) {
 		if (seen.has(choice.caseId)) continue;
-		if (choices.length >= maximum) {
-			skipped += 1;
-			continue;
-		}
 		seen.add(choice.caseId);
 		choices.push(choice);
 	}
-	return { choices, skipped };
+	return choices;
 }
 
 /** Keep only authoritative rows while restoring the worker's selection order. */
