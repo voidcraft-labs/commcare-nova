@@ -5,7 +5,10 @@ import { type Field, fieldSchema, type Uuid } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { DataInstance } from "../../engine/dataInstance";
 import { buildFieldTree } from "../../engine/fieldTree";
-import { xpathNodeAtPath } from "../../engine/xpathInstances";
+import {
+	searchResultsXPathInstance,
+	xpathNodeAtPath,
+} from "../../engine/xpathInstances";
 import { evaluateAsync } from "../asyncEvaluator";
 import { evaluate, evaluateRuntime } from "../evaluator";
 import { isXPathNodeSet } from "../runtimeValues";
@@ -199,6 +202,57 @@ describe("structural XPath evaluation", () => {
 		expect(
 			evaluate("/data/items/rank", context(data, "/data/items[1]/value")),
 		).toBe(20);
+	});
+
+	it("anchors the named query to the active row unless that step has a predicate", async () => {
+		const name = "results:districts";
+		const match = (case_id: string) => ({
+			case_id,
+			case_type: "visit",
+			case_name: case_id,
+			owner_id: "worker",
+			opened_on: null,
+			modified_on: null,
+			external_id: null,
+			properties: {},
+			indices: [],
+		});
+		const rows = [match("cedar"), match("juniper")];
+		const frame = searchResultsXPathInstance(rows, [], name);
+		const outside = searchResultsXPathInstance(rows, [], "results:other");
+		const node = frame.root().children("results")[0].children("case")[1];
+		const ctx: EvalContext = {
+			contextPath: node.path,
+			contextNode: node,
+			getValue: () => undefined,
+			resolveXPathInstance: (id) => (id === name ? frame : outside),
+		};
+		for (const run of [evaluate, evaluateAsync]) {
+			expect(
+				await run("count(instance('results:districts')/results/case)", ctx),
+			).toBe(1);
+			expect(
+				await run(
+					"string(instance('results:districts')/results/case/@case_id)",
+					ctx,
+				),
+			).toBe("juniper");
+			expect(
+				await run(
+					"count(instance('results:districts')/results/case[true()])",
+					ctx,
+				),
+			).toBe(2);
+			expect(
+				await run("count(instance('results:other')/results/case)", ctx),
+			).toBe(2);
+			expect(
+				await run("count(instance('results:districts')/results/case)", {
+					...ctx,
+					contextNode: undefined,
+				}),
+			).toBe(2);
+		}
 	});
 
 	it("keeps every filtered row when reading its scalar child from another row", async () => {
