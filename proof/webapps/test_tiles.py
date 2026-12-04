@@ -947,11 +947,13 @@ def test_search_grouping_reads_the_relationship_of_the_installed_result_tree(
                     }],
                 }}])
                 application = edited["application"]
-                properties = application.get("profile", {}).get("custom_properties", {})
-                assert properties.get("cc-index-case-search-results") == ("yes" if indexed else None)
                 with author.step(f"publish-search-result-tile-{mode}"):
                     upload = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
                 assert upload.status == 200 and upload.response["success"], upload
+                held_profile = operations.held_app(unit, app_id).to_json()["profile"]
+                assert held_profile.get("custom_properties", {}).get("cc-index-case-search-results") == (
+                    "yes" if indexed else None
+                )
                 reopened_worker = f"{database.user_id}-reopened"
                 reopened_database = replace(
                     database, user_id=reopened_worker, username=f"{database.username}-reopened",

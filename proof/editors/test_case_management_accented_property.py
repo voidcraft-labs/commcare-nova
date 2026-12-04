@@ -32,7 +32,7 @@ MENU_NAME = "Members"
 FORM_NAME = "Visit"
 
 
-def _author_basic_mapping(state, *, key=ACCENTED, web_apps=False, mode="always"):
+def _author_basic_mapping(state, *, key=ACCENTED, web_apps=False, mode="always", additional=()):
     from corehq.apps.app_manager.form_action_diff import make_multi
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, DetailColumn
 
@@ -59,11 +59,12 @@ def _author_basic_mapping(state, *, key=ACCENTED, web_apps=False, mode="always")
         ("requires", "case"),
         ("actions", json.dumps(make_multi(form.actions.to_json()))),
         ("case_mapping_diff", json.dumps({"update_case": {"add": {
-            key: [{"question_path": "/data/note", "update_mode": mode}],
+            prop: [{"question_path": "/data/note", "update_mode": mode}]
+            for prop in (key, *additional)
         }}})),
     ])
     kept = operations.held_app(state, app_id).get_form(form.unique_id).actions.update_case.update
-    assert {name: write.question_path for name, write in kept.items()} == {key: "/data/note"}
+    assert {name: write.question_path for name, write in kept.items()} == {prop: "/data/note" for prop in (key, *additional)}
     assert kept[key].update_mode == mode
     if web_apps:
         from proof.observe.hqside import app_attributes
@@ -432,3 +433,48 @@ def test_vellum_marks_the_same_case_property_in_edit_only_mode(hq, editor_driver
         kept = native.modules[0].forms[0].actions.update_case.update[property_key]
         assert kept.update_mode == "edit"
         write_evidence(f"basic-accented-edit-only-{property_key}", {"messages": result, "mode": kept.update_mode})
+
+
+@pytest.mark.parametrize("unicode_first", [False, True], ids=["ascii-first", "non-ascii-first"])
+def test_vellum_checks_the_primary_mapping_when_one_question_updates_two_properties(
+    hq, editor_driver, core_runner, tmp_path, unicode_first,
+):
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+
+    unicode_key, ascii_key = "aЖ", "z_note" if unicode_first else "a_note"
+    first, second = (unicode_key, ascii_key) if unicode_first else (ascii_key, unicode_key)
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id, xmlns = _author_basic_mapping(state, key=first, additional=(second,))
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        [question] = [question for question in saved.questions if question["path"] == "/data/note"]
+        errors = [message for message in question["messages"] if message["level"] == "error"]
+        write_evidence(f"vellum-shared-mapping-{first}", {
+            "question": question,
+            "mappings": list(_kept_basic_mapping(state, app_id, form.unique_id)),
+        })
+        assert _kept_basic_mapping(state, app_id, form.unique_id) == {first: "/data/note", second: "/data/note"}
+        assert [message["key"] for message in errors] == (["mug-caseProperty-error"] if unicode_first else [])
+        assert any(message["level"] == "info" and message["attribute"] == "caseProperty"
+                   for message in question["messages"]), question
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        table = load_answer_table()
+        table["novaKinds"]["mapping-note"] = [ANSWER]
+        with admitted(core_runner, arrange(built.files, tmp_path)) as installation:
+            assert installation["admitted"], installation["problems"]
+            trace = core_runner.session(
+                installation["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [SELECTED]),
+                answer_table=table, question_kinds={"/data/note": "mapping-note"},
+            )
+        run, = (item for item in trace["runs"] if (step := form_step(item)) and step.get("xmlns") == xmlns)
+        assert run["end"] == "submitted", run
+        submission, _ = unmarked_submission(run)
+        case, = etree.fromstring(submission).iter(f"{{{CASE}}}case")
+        assert case.get("case_id") == SELECTED
+        assert {etree.QName(leaf).localname: leaf.text for leaf in case.find(f"{{{CASE}}}update")} == {
+            unicode_key: ANSWER, ascii_key: ANSWER,
+        }
+        write_evidence(f"vellum-shared-mapping-submission-{first}", submission.decode())
