@@ -241,6 +241,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/attachment-inside-a-savetocase-block`,
 		"xform:model/instance//*",
 	),
+	workerRecordClose: refuse(
+		`${Q}/close-the-worker-record-in-save-to-case`,
+		"vellum-markup:model/instance//*@vellum:case_type",
+	),
 	reservedType: refuse(
 		`${Q}/savetocase-create-close-or-link-of-commcare-user-or-type-user`,
 		"vellum-markup:model/instance//*@vellum:case_type",
@@ -1904,12 +1908,11 @@ function readBlock(
 		(creates && caseType === "" && typeExpression === undefined)
 	)
 		return { ok: false };
-	// The worker's record is a case a block only updates: a create, a close or
-	// a link of it, and any block of HQ's owner mapping, is the reserved entry.
+	// The selected editor label is separate from the case ID of an update
+	// or close. Creating either managed type still stands at the boundary.
 	if (
 		caseType === "user-owner-mapping-case" ||
-		(caseType === "commcare-user" &&
-			(parts.has("create") || parts.has("close") || parts.has("index")))
+		(caseType === USERCASE_CASE_TYPE && (creates || parts.has("index")))
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 	// A case type the gate refuses by its name (`CASE_OPERATION_INVALID_CASE_TYPE`,
@@ -1943,8 +1946,6 @@ function readBlock(
 	};
 	const casePath = [...block.path, "case"];
 	const idPath = [...casePath, "@case_id"];
-	if (block.authoredScopeLength !== undefined && caseType === "commcare-user")
-		return { ok: false };
 	const segments: SaveToCaseBlockSegment[] = [];
 	for (const wrapper of block.wrappers) {
 		const role = xform.roles.get(wrapper);
@@ -2083,16 +2084,26 @@ function readBlock(
 					selectionCaseType: selection.caseType,
 				};
 		}
+		if (parts.has("close")) {
+			if (targetsWorkerRecord(target))
+				return fail(SAVE_TO_CASE_CLAIMS.workerRecordClose);
+			if (caseType === USERCASE_CASE_TYPE)
+				return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
+		}
+		if (block.authoredScopeLength !== undefined && targetsWorkerRecord(target))
+			return { ok: false };
 		// A stored selection or the canonical worker XPath supplies the
 		// record independently of Vellum's case type label.
 		const typedSelection =
 			target.kind === "expression" && target.selectionCaseType !== undefined;
 		if (
-			caseType === "commcare-user" &&
+			RESERVED_CASE_OPERATION_TYPES.has(caseType) &&
 			!typedSelection &&
-			!targetsWorkerRecord(target)
+			!targetsWorkerRecord(target) &&
+			target.kind !== "op" &&
+			!targetsSelectedCase(target)
 		)
-			return { ok: false };
+			return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 		// One top-level repeat can update the same worker's record in row order.
 		if (
 			targetsWorkerRecord(target) &&
@@ -3680,7 +3691,6 @@ export function readSaveToCaseBlocks(
 		const addressesSelectedCase =
 			selectedType !== undefined &&
 			!RESERVED_CASE_OPERATION_TYPES.has(selectedType) &&
-			!RESERVED_CASE_OPERATION_TYPES.has(proposal.caseType) &&
 			module.json.peek("doc_type") === "Module" &&
 			(form.form.type === "followup" || form.form.type === "close") &&
 			!isMultiSelectMenu({

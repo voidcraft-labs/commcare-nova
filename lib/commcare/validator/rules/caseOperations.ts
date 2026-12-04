@@ -11,7 +11,6 @@ import {
 } from "@/lib/commcare/ownCaseOperationFindings";
 import {
 	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
 	placementIneligibility,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -760,7 +759,12 @@ function validateOperation(
 			directWorker
 		) ||
 			(RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) &&
-				!(editorCaseType === USERCASE_CASE_TYPE && directOpeningChoice)) ||
+				!(
+					editorCaseType === USERCASE_CASE_TYPE &&
+					operation.action === "update" &&
+					!operation.closeAfter &&
+					!operation.links?.length
+				)) ||
 			(RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
 				!(workerRecord && (directOpeningChoice || directWorker))))
 	)
@@ -2389,14 +2393,14 @@ function workerRecordFindings(
 		addressesWorkerRecord(ctx.form, operation, ctx.module.caseType),
 	);
 	const repeatedWorker = workerOperations.find(isRepeatedWorkerUpdate);
-	const orderedOverlap =
-		workerOperations.length === 2
-			? basicWorkerTextOverlap(ctx.doc, ctx.formUuid)
-			: undefined;
 	const canCoexist =
-		(orderedOverlap !== undefined &&
-			orderedOverlap.authored === workerOperations[0]?.uuid) ||
-		disjointDirectWorkerUpdates(workerOperations);
+		disjointDirectWorkerUpdates(workerOperations) ||
+		workerOperations.every(
+			(op) =>
+				isWorkerRecordUpdate(op) &&
+				op.forEach === undefined &&
+				(op.writes ?? []).every(({ via }) => via === undefined),
+		);
 	let first: CaseOperation | undefined;
 	for (const operation of workerOperations) {
 		// A repeated direct block cannot also reach the worker through an
