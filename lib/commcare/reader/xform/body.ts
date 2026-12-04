@@ -338,7 +338,14 @@ export function readControls(input: ReadControlsInput): ReadControls {
 				);
 				continue;
 			}
-			if (node !== undefined && byNode.has(node)) node = undefined;
+			if (node !== undefined && byNode.has(node)) {
+				// Vellum can save both the collapsing wrapper and its repeat on
+				// the same nodeset. The repeat owns that node; the wrapper still
+				// supplies its label and relative binding base.
+				const repeatSharesWrapperNode =
+					isRepeat && parent?.node === node && byNode.get(node) === parent;
+				if (!repeatSharesWrapperNode) node = undefined;
+			}
 			const kids: ControlNode[] = [];
 			const control: ControlNode = {
 				element,
