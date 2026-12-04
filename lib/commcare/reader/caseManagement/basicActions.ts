@@ -18,6 +18,7 @@ import {
 	captureFieldKinds,
 	type Expression,
 	type FormType,
+	advancedCaseIndexNameProblem,
 	isAdvancedCaseIndexIdentifier,
 	isAdvancedWriteConnection,
 	isCaseScalarTextProperty,
@@ -485,6 +486,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 	),
 	subcaseNamedReference: take(
 		`${F}/subcases-reference-id-any-other-value`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseInvalidXmlReference: refuse(
+		`${F}/subcases-reference-id-not-xml-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseReferenceOther: refuse(
@@ -2865,7 +2870,13 @@ function readSubcases(
 				),
 			);
 		else {
-			S.refuse("reference_id", BASIC_CLAIMS.subcaseReferenceOther);
+			S.refuse(
+				"reference_id",
+				typeof reference === "string" &&
+					advancedCaseIndexNameProblem(reference) === "invalid-xml"
+					? BASIC_CLAIMS.subcaseInvalidXmlReference
+					: BASIC_CLAIMS.subcaseReferenceOther,
+			);
 			ok = false;
 		}
 		const conditionClaim = inactive

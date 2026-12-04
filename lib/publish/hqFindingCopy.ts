@@ -580,6 +580,11 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
  * get past it. `findingLine` adds the name itself ("In CommCare HQ: …").
  */
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	"forms-and-case-writes/form-requires-none-with-child-cases-but-no-open":
+		"Saving this form in CommCare HQ’s Case Management makes workers select an existing case. To open an independent case, move the create into a Save to Case question.",
+	"forms-and-case-writes/subcases-reference-id-not-xml-name":
+		"CommCare HQ cannot build the child case connection with this name. Use a name such as parent_record.",
+
 	"menus-and-case-lists/case-tile-group-uses-last-position":
 		"CommCare cannot use last() to open the grouped case list. In CommCare HQ’s Case List settings, you can choose a named connection or select it by a specific position.",
 	"case-search/name-check-allows-both-quote-delimiters":

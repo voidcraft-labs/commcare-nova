@@ -19079,6 +19079,41 @@
 		]
 	},
 	{
+		"id": "hq-case-management/child-case-index-is-not-xml",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-not-xml-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": "invalid/child"
+		}
+	},
+	{
+		"id": "hq-case-management/independent-basic-child-changes-the-selection-on-save",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "basic_subcase_without_primary_case"
+		}
+	},
+	{
 		"id": "hq-case-management/child-case-never",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-condition-never",

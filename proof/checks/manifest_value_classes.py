@@ -3401,24 +3401,30 @@ def _portable_basic_index(subcase):
     return _index_is_xml_name(name) and all(_worker_name_acceptance(name))
 
 
+def _basic_form_has_parent_case(form):
+    own = (form.get("actions") or {}).get("open_case") or {}
+    return form.get("requires") != "none" or _condition(own) != "never"
+
+
 custom_index_name = _subcase_reader(
-    lambda form, subcase: _named_basic_index(subcase) and _portable_basic_index(subcase)
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and _portable_basic_index(subcase)
 )
 custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
 subcase's portable saved index name other than ``parent``."""
 
+
 invalid_basic_index_name = _subcase_reader(
-    lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and _index_is_xml_name(subcase["reference_id"])
+    and not _portable_basic_index(subcase)
 )
 
-# The retired manifest entry also read dormant rows. Frozen controls
-# carrying that entry still exercise the exact old predicate.
-stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
 
-extension = _subcase_reader(
-    lambda form, subcase: subcase.get("relationship") == "extension" and _condition(subcase) != "never"
+nonxml_basic_index_name = _subcase_reader(
+    lambda form, subcase: _basic_form_has_parent_case(form)
+    and _named_basic_index(subcase) and not _index_is_xml_name(subcase["reference_id"])
 )
-extension.__doc__ = """``forms-and-case-writes/subcases-relationship-extension``: ``relationship: extension``."""
 
 
 def not_name_question_repeat(use, manifest):
@@ -16755,6 +16761,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
+    "forms-and-case-writes/subcases-reference-id-not-xml-name": nonxml_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
         not_name_question_repeat

@@ -3539,6 +3539,12 @@ def save_to_case_keyed_beside_root_close(authoring, app_id):
 # household's ``note`` under a condition.
 
 
+def basic_subcase_without_primary_case(authoring, app_id):
+    """The saved Basic form opens a subcase without choosing or opening its parent."""
+    for action in ("open_case", "update_case", "case_preload"):
+        ops.set_json(authoring, app_id, f"/modules/0/forms/0/actions/{action}/condition/type", "never")
+
+
 def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, value="'yes'"):
     """Add a root Save to Case worker update beside the basic managed block."""
     block = _block(
