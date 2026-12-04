@@ -19,6 +19,7 @@
 
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { inactiveInlineSearchSettings } from "@/lib/commcare/hq/listFirstSearch";
 import { unreadableMediaIdentity } from "@/lib/commcare/hq/mediaMap";
 import { projectCaseListForHq } from "@/lib/commcare/hqJson/caseList";
 import { pythonStrip } from "@/lib/commcare/localeFile";
@@ -549,6 +550,7 @@ function inactiveAutoLaunchRespelled(facts: FirstPublishFacts): boolean {
 				? (module as { search_config?: unknown }).search_config
 				: undefined;
 		if (typeof config !== "object" || config === null) return false;
+		if (inactiveInlineSearchSettings(config)) return false;
 		const search = config as {
 			readonly properties?: unknown;
 			readonly default_properties?: unknown;
@@ -1137,6 +1139,7 @@ function inactiveAutoLaunchMenus(facts: FirstPublishFacts): number[] {
 	(Array.isArray(modules) ? modules : []).forEach((module, m) => {
 		const search = at(module, "search_config");
 		if (typeof search !== "object" || search === null) return;
+		if (inactiveInlineSearchSettings(search)) return;
 		const holds = (rows: unknown) => Array.isArray(rows) && rows.length > 0;
 		if (
 			holds(at(search, "properties")) ||

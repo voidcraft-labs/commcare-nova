@@ -593,7 +593,13 @@ function ConfiguredFormEntry({
 							module: screen.moduleUuid,
 							form: screen.formUuid,
 						},
+						opening: {
+							entry: opening.entry,
+							blueprintDigest: opening.blueprintDigest,
+							evidence: opening.binding.evidence,
+						},
 						sessionData: projection.sessionData,
+						selectedCases: projection.selectedCases,
 						onChoose: (row, automatic) => {
 							void choose(row, automatic);
 						},

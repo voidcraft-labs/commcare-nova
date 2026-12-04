@@ -30,6 +30,8 @@
 		"hq-advanced/household-chosen-by-worker-data",
 		"hq-advanced/index-to-a-load-before-the-last",
 		"hq-advanced/indexed-load-preload-through-parent",
+		"hq-advanced/inline-preference-without-search-rows",
+		"hq-advanced/inline-preference-without-search-rows-with-automatic-start",
 		"hq-advanced/load-from-lookup-row",
 		"hq-advanced/load-with-a-blank-product-program",
 		"hq-advanced/load-writes-a-banner",

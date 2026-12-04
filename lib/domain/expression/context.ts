@@ -43,6 +43,7 @@ import {
 import { formRouteBeforeCase } from "../menuScreens";
 import {
 	effectiveCaseSearchConfig,
+	moduleFormsReadSearch,
 	moduleOwnFormsReadSearch,
 	parentPathSearchRequestKey,
 	projectSearchOf,
@@ -330,6 +331,8 @@ function ancestorHopsUnresolvedOf(
 export interface ExpressionContext {
 	/** A list-owned expression reads this menu’s named inline query. */
 	readonly searchResultsName?: string;
+	/** The query instance a companion formula can read when its result list is open. */
+	readonly companionSearchStorage?: "results" | `results:${string}`;
 	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
 	readonly slot: SlotContextRef;
 	readonly ruleSet: RuleSet;
@@ -909,6 +912,7 @@ export function slotContext(
 		}),
 	);
 	let profile: SlotProfile;
+	let companionSearchStorage: ExpressionContext["companionSearchStorage"];
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
 	let projectedNode: ExpressionContext["projectedNode"];
@@ -1452,6 +1456,10 @@ export function slotContext(
 		const deviceLookup =
 			slot.slot === "device_lookup_result_key" ||
 			slot.slot === "device_lookup_extra_value";
+		if (deviceLookup && searchable)
+			companionSearchStorage = moduleFormsReadSearch(module)
+				? `results:${module.searchResultsName ?? "inline"}`
+				: "results";
 		const targets: readonly import("./profiles").ExpressionTarget[] =
 			deviceLookup
 				? ["HQ", "SU"]
@@ -1491,16 +1499,17 @@ export function slotContext(
 					: deviceLookup
 						? { formAnswers: false, caseData: true }
 						: {}),
-				searchInputs: searchResultCalculation
-					? (module.caseListConfig?.searchInputs ?? []).map((input) => ({
-							uuid: input.uuid,
-							name: input.name,
-							wireName: searchInputRequestKey(input),
-							data_type: searchInputRuntimeValueType(input),
-						}))
-					: admitsInputs
-						? searchInputs
-						: [],
+				searchInputs:
+					searchResultCalculation || companionSearchStorage !== undefined
+						? (module.caseListConfig?.searchInputs ?? []).map((input) => ({
+								uuid: input.uuid,
+								name: input.name,
+								wireName: searchInputRequestKey(input),
+								data_type: searchInputRuntimeValueType(input),
+							}))
+						: admitsInputs
+							? searchInputs
+							: [],
 				patternMatching:
 					slot.slot === "search_input_required_when" ||
 					slot.slot === "search_input_validation_rule",
@@ -1602,6 +1611,11 @@ export function slotContext(
 			// selector. An inline search also supplies the rows from which its
 			// worker just chose a case on every path into its detail.
 			supplies = detailEntrySupplies(doc, moduleUuid);
+			if (companionSearchStorage !== undefined)
+				supplies = {
+					...supplies,
+					searchResults: { module: moduleUuid },
+				};
 		}
 		if (
 			slot.slot === "search_input_predicate" ||
@@ -1675,6 +1689,7 @@ export function slotContext(
 			module.searchResultsName !== undefined && {
 				searchResultsName: module.searchResultsName,
 			}),
+		...(companionSearchStorage !== undefined && { companionSearchStorage }),
 		...(lookupCountSource && { caseListLookupCountSource: lookupCountSource }),
 		...(slot.entity === "module" &&
 			slot.slot === "case_detail_tab_condition" &&

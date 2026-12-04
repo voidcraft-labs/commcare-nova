@@ -68,6 +68,10 @@ export const WORKFLOW_CLAIMS = {
 			),
 		},
 	),
+	noSearchRows: defineClaims(
+		"search.workflow.noSearchRows",
+		triple("inline-preference-without-search-rows"),
+	),
 	other: defineClaims("search.workflow.other", {
 		classic: refuse(
 			`${S}workflow-legacy-classic-auto-launch-false-in-an-app-with`,
