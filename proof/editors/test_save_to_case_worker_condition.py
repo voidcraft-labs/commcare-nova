@@ -7,7 +7,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE, XFORMS
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare, vellum
-from proof.editors.conftest import TWO_LANGUAGE_APP, publish_hq_app
+from proof.editors.conftest import TWO_LANGUAGE_APP, publish_hq_app, write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -115,7 +115,7 @@ def test_vellum_and_native_workers_keep_one_conditional_worker_record_update(hq,
 
 
 def test_worker_record_owner_guard_runs_beside_an_unconditional_case_write(
-    hq, core_runner, editor_driver, tmp_path, evidence,
+    hq, core_runner, editor_driver, tmp_path,
 ):
     """Isolate the owner leaf from a whole-block guard and keep the worker ID."""
     config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
@@ -172,7 +172,7 @@ def test_worker_record_owner_guard_runs_beside_an_unconditional_case_write(
                 assert worker.owner_id == device.get("owner_id") == expected_owner
                 results[decision] = {"submission": step["submission"], "deviceOwner": device.get("owner_id"),
                                      "serverOwner": worker.owner_id}
-        evidence("worker-record-owner-effect", results)
+        write_evidence("worker-record-owner-effect", results)
 
 
 def _new_worker_survey(state, driver, base):

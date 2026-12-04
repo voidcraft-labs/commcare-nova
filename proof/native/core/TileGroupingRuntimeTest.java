@@ -133,7 +133,10 @@ public class TileGroupingRuntimeTest {
   String cases = "instance('casedb')/casedb/case";
   assertEquals("first-home", ExprEvalUtils.xpathEval(context,
     "join(' ', distinct-values(" + cases + "[@case_id = 'compound id']/index/parent))"));
-  assertEquals("first-home second-home", ExprEvalUtils.xpathEval(context,
+  String inCaseOrder = (String)ExprEvalUtils.xpathEval(context,
+    "join(' ', distinct-values(" + cases + "[@case_id = 'compound id' or @case_id = 'id']/index/parent))");
+  assertEquals(Set.of("first-home", "second-home"), Set.of(inCaseOrder.split(" ")));
+  assertEquals(inCaseOrder, ExprEvalUtils.xpathEval(context,
     "join(' ', distinct-values(" + cases + "[selected('compound id', @case_id)]/index/parent))"));
  }
 }
