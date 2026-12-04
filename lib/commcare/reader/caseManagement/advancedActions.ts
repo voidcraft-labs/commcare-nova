@@ -1106,8 +1106,7 @@ function readProperties(
 			Record<Exclude<PropertyNameClass, "too-long">, Claim<"refuse">>
 		>;
 		/** The worker's load's row of a key the worker's record takes no write to
-		 *  (`worldEntities.ts::holdsWorkerRecordWrite`), `name` and `owner_id`
-		 *  among them; absent on every other action. */
+		 *  (`worldEntities.ts::holdsWorkerRecordWrite`); absent on every other action. */
 		readonly worker?: Claim<"refuse">;
 	},
 	slashes: SlashKeys,
@@ -1278,12 +1277,12 @@ function readProperties(
 			out.refused = true;
 			continue;
 		}
-		// The worker's record takes a write only to a worker property the
-		// reading declares; HQ's build writes `name` as its `case_name` and
-		// `owner_id` as its owner, which HQ's user-case sync writes over. A key
-		// read from an upload names an attachment, the upload question's row.
+		// The worker's case name and owner are native action facets. Other
+		// properties use the worker catalog, and an upload names an attachment.
 		if (
 			claims.worker !== undefined &&
+			key !== "name" &&
+			key !== "owner_id" &&
 			!holdsWorkerRecordWrite(key) &&
 			!namesAttachment(r.form, cursor.peek("question_path"))
 		) {
