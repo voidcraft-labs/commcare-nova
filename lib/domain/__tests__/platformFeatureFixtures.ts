@@ -517,6 +517,30 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"caseListConfig.deviceLookup",
 		),
 	},
+	"network-navigation-icon": {
+		with: () => {
+			const doc = caseApp();
+			const module = doc.modules[FIXTURE_MODULE];
+			return {
+				...doc,
+				appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
+				modules: {
+					...doc.modules,
+					[module.uuid]: {
+						...module,
+						icon: ASSET,
+						mediaByLanguage: {
+							eng: {
+								iconAddressOverride: "http://media.example.invalid/clinic.png",
+							},
+						},
+					},
+				},
+			};
+		},
+		without: () => caseApp(),
+		use: slotUse("network-navigation-icon", MODULE_OWNER, "mediaByLanguage"),
+	},
 	"case-list-icon-actions": {
 		with: () =>
 			caseApp({
