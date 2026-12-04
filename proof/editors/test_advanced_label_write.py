@@ -222,6 +222,54 @@ def test_web_apps_confirms_a_passive_label_before_the_advanced_member_update(
             _received(unit, submission.instance)
 
 
+@pytest.mark.reader("android")
+def test_android_republishes_an_advanced_floating_banner_write_and_close(hq, editor_driver):
+    from proof.android import observe
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer import hq as forms_hq
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+
+    with hq_check(BASE.configuration) as (unit, _):
+        authoring, app_id, original = _authored_label(unit, editor_driver, "load_writes_a_banner_and_closes")
+        database = casedata.database_of_restore(_restore())
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(authoring, BASE, app_id, 1, 0, "/data/notes", "banner-close")
+            form = operations.held_app(unit, app_id).get_module(1).get_form(0)
+            assert form.unique_id == original.unique_id and form.xmlns == original.xmlns
+            saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
+            assert saved.save is not None and not saved.refused, (saved.alerts, saved.unsent, saved.response)
+            with forms_hq.serve(unit, None, app_id, database=database) as release:
+                blobs, sent, stored = Blobs(), [], []
+                result = observe.app(
+                    release, blobs, label=f"advanced-banner-close-{phase}", archive=observe.release_archive(release),
+                    commands=["m1-f0"], questions={"/data/notes": [TEXT]}, views=True, sent=sent, stored=stored,
+                )
+                walk = blobs.get_json(result["answer"])["walks"]["m1-f0"]
+                write_evidence(f"advanced-banner-close-{phase}", {"walk": walk, "stored": stored})
+                [submission] = sent
+                root = etree.fromstring(submission)
+                assert root.findtext("{*}seen_label") == ""
+                selected = root.find(f".//{{{CASE}}}case[@case_id='{MEMBER}']")
+                assert selected is not None
+                assert selected.find(f"{{{CASE}}}close") is not None
+                assert selected.findtext(f"{{{CASE}}}update/{{{CASE}}}seen") == ""
+                assert selected.findtext(f"{{{CASE}}}update/{{{CASE}}}notes") == TEXT
+                [kept] = stored
+                assert "raised" not in kept, kept
+                assert MEMBER in kept["cases"] and OTHER not in kept["cases"], kept
+                seeded = operations.process_case_blocks(unit, _submission(*_seed()))
+                assert seeded.refusal is None
+                applied = operations.process_case_blocks(unit, submission, cases=[case.case for case in seeded.touched.values()])
+                assert applied.refusal is None
+                assert applied.touched[MEMBER].case.closed
+                assert applied.touched[MEMBER].case.case_json["seen"] == ""
+                assert applied.touched[MEMBER].case.case_json["notes"] == TEXT
+                assert OTHER not in applied.touched
+        later_review()
+
+
 @pytest.mark.reader("webapps")
 def test_web_apps_keeps_the_opening_value_without_android_companion_results(
     hq, formplayer_runner, editor_driver,

@@ -19,7 +19,6 @@ import { w } from "../../xpath/wire/builders";
 import { sessionContextPath, toWire } from "../../xpath/wire/fromExpression";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
-import { inlineSearchInstance } from "../case-search/types";
 
 export const lookupEvaluateExtrasControl = {
 	key: "force_xpath_parsing",
@@ -193,7 +192,11 @@ export function deviceLookupExtraFormulaWire(
 		target,
 		types,
 		bindings: {
-			searchResultInstance: inlineSearchInstance(types.searchResultsName),
+			searchResultInstance: types.companionSearchStorage,
+			searchInputInstanceId:
+				types.companionSearchStorage === undefined
+					? undefined
+					: `search-input:${types.companionSearchStorage}`,
 			lookup: {
 				naming: naming ?? identityLookupWireNaming(),
 				instanceScope: "suite",
@@ -214,7 +217,11 @@ export function deviceLookupResultFormulaWire(
 		target,
 		types,
 		bindings: {
-			searchResultInstance: inlineSearchInstance(types.searchResultsName),
+			searchResultInstance: types.companionSearchStorage,
+			searchInputInstanceId:
+				types.companionSearchStorage === undefined
+					? undefined
+					: `search-input:${types.companionSearchStorage}`,
 			lookup: {
 				naming: naming ?? identityLookupWireNaming(),
 				instanceScope: "suite",

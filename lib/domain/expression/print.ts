@@ -792,7 +792,7 @@ function printWith(
 				emit(
 					node.source === "casedb"
 						? "instance('casedb')/casedb/case"
-						: ctx.projectSearchResults
+						: ctx.projectSearchResults || node.includeRelatedSearchRows
 							? `instance('${id}')/results/case`
 							: `instance('${id}')/results/case[not(commcare_is_related_case = true())]`,
 				);

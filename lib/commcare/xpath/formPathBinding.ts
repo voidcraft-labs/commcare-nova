@@ -735,7 +735,8 @@ function instancePath(
 			`This form doesn't open with a session value at this path. You can read a question or a case property instead.`,
 		);
 	}
-	if (id === "results") {
+	const companionSearch = context.companionSearchStorage;
+	if (id === "results" && companionSearch !== id) {
 		const ownType =
 			form === undefined
 				? undefined
@@ -778,9 +779,15 @@ function instancePath(
 		// app, a menu's own slot (its filter, a Search field's condition) reads
 		// the fields its profile holds. Without the reading hook a slot with
 		// no form finds no field here.
+		if (companionSearch && id !== `search-input:${companionSearch}`)
+			refuse(
+				"search-answer-unloaded",
+				whole,
+				"This lookup reads the answers from its own Search.",
+			);
 		const fields =
 			form?.searchInputs ??
-			(binder.scope.reading === undefined
+			(binder.scope.reading === undefined && companionSearch === undefined
 				? undefined
 				: context.profile.searchInputs);
 		const supplier = form?.searchSuppliers?.find(
@@ -832,7 +839,14 @@ function instancePath(
 	let predicates: readonly FormSyntax[];
 	const consumed = 2;
 	const rowsStep = steps[1];
-	if (id === "casedb" || id.startsWith("results:")) {
+	if (id === "casedb" || id === companionSearch || id.startsWith("results:")) {
+		const companionResults = id === companionSearch;
+		if (companionSearch && id !== "casedb" && !companionResults)
+			refuse(
+				"search-results-remote",
+				whole,
+				"This lookup reads the results from its own Search.",
+			);
 		if (
 			!plain(steps[0], id === "casedb" ? "casedb" : "results") ||
 			rowsStep === undefined ||
@@ -861,8 +875,9 @@ function instancePath(
 		const resultSupplier = form?.searchSuppliers?.find(
 			(search) => inlineSearchInstance(search.resultsName) === id,
 		);
+		let includeRelated = false;
 		if (
-			id.startsWith("results:") &&
+			(companionResults || id.startsWith("results:")) &&
 			!readsProjectSearchResults(context, resultSupplier?.module)
 		) {
 			const guard = predicates[0];
@@ -880,13 +895,14 @@ function instancePath(
 				expected.right.kind === "call" &&
 				expected.right.name === "true" &&
 				expected.right.args.length === 0;
-			if (!excluded)
+			if (!excluded && !companionResults)
 				refuse(
 					"search-results-unexcluded",
 					whole,
 					`Search results also hold cases CommCare adds to show related details. You can read the cases the search found with instance('${id}')/results/case[not(commcare_is_related_case = true())].`,
 				);
-			predicates = predicates.slice(1);
+			if (excluded) predicates = predicates.slice(1);
+			else includeRelated = companionResults;
 		}
 		if (id.startsWith("results:") && form && resultSupplier === undefined)
 			refuse(
@@ -902,6 +918,7 @@ function instancePath(
 				}),
 			source: id === "casedb" ? "casedb" : "search-results",
 			where: [],
+			...(includeRelated && { includeRelatedSearchRows: true }),
 			...(position === 1 && { first: true }),
 			...(position !== undefined &&
 				position > 1 && { restoredPosition: position }),
@@ -952,6 +969,7 @@ function instancePath(
 		const searched =
 			id.startsWith("results:") &&
 			typed.caseType === undefined &&
+			!includeRelated &&
 			source !== undefined &&
 			!readsProjectSearchResults(context, source)
 				? context.facts.moduleCaseTypes.get(source)
