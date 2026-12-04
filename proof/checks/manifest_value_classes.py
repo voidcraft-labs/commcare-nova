@@ -16146,6 +16146,16 @@ def _tile_selector_field(node):
     )
 
 
+def _tile_text_operand(node):
+    if _tile_selector_field(node) or node[0] == "str":
+        return True
+    if node[0] != "call":
+        return False
+    if node[1] == "string" and len(node[2]) == 1:
+        return _tile_text_operand(node[2][0])
+    return node[1] == "concat" and all(_tile_text_operand(part) for part in node[2])
+
+
 def _tile_selector_test(node):
     if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE") and all(_tile_position(side) for side in node[1:]):
         return True
@@ -16156,6 +16166,8 @@ def _tile_selector_test(node):
     if node[0] in ("AND", "OR"):
         return all(_tile_selector_test(part) for part in node[1])
     if node[0] == "call":
+        if node[1] in ("starts-with", "ends-with", "contains") and len(node[2]) == 2:
+            return all(_tile_text_operand(part) for part in node[2])
         if node[1] == "not" and len(node[2]) == 1:
             return _tile_selector_test(node[2][0])
         return node[1] in ("true", "false") and not node[2]

@@ -3,6 +3,8 @@ import {
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
+	type CaseTileTextOperand,
+	caseTileConnectionMatches,
 	isTilePositionTest,
 	tileConnectionPosition,
 	tileConnectionPredicates,
@@ -29,15 +31,44 @@ function positionRead(operand: CaseTilePositionOperand) {
 	return sql`${operand}::double precision`;
 }
 
+function textRead(operand: CaseTileTextOperand): RawBuilder<string> {
+	switch (operand.kind) {
+		case "text":
+			return sql`${operand.value}::text`;
+		case "connection":
+			return sql`${sql.ref(INDEX_COLUMNS[operand.field])}::text`;
+		case "concat":
+			return sql`array_to_string(array[${sql.join(operand.parts.map(textRead))}], '')`;
+	}
+}
+
 /** Read the same direct edge in query grouping and in the builder's count. */
 function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
 	switch (test.kind) {
-		case "compare-position":
+		case "compare-position": {
+			if (typeof test.left === "number" && typeof test.right === "number")
+				return sql<boolean>`${caseTileConnectionMatches(test, () => "", 0)}::boolean`;
+			if (test.operation === "=" || test.operation === "!=") {
+				const equal = sql`abs(${positionRead(test.left)} - ${positionRead(test.right)}) < 1e-12`;
+				return test.operation === "="
+					? sql<boolean>`(${equal})`
+					: sql<boolean>`not (${equal})`;
+			}
 			return sql<boolean>`${positionRead(test.left)} ${POSITION_OPERATORS[test.operation]} ${positionRead(test.right)}`;
+		}
 		case "is":
 			return sql<boolean>`${sql.ref(INDEX_COLUMNS[test.field])} = ${test.value}`;
 		case "is-not":
 			return sql<boolean>`${sql.ref(INDEX_COLUMNS[test.field])} <> ${test.value}`;
+		case "match-text": {
+			const value = textRead(test.value);
+			const pattern = textRead(test.pattern);
+			if (test.operation === "starts-with")
+				return sql<boolean>`left(${value}, char_length(${pattern})) collate "C" = ${pattern}`;
+			if (test.operation === "ends-with")
+				return sql<boolean>`right(${value}, char_length(${pattern})) collate "C" = ${pattern}`;
+			return sql<boolean>`strpos(${value} collate "C", ${pattern}) > 0`;
+		}
 		case "all":
 		case "any": {
 			const op = test.kind === "all" ? sql` and ` : sql` or `;

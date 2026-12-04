@@ -41,6 +41,7 @@ import type { CaseTileGrouping } from "@/lib/domain";
 import type {
 	CaseTileConnectionTest,
 	CaseTilePositionOperand,
+	CaseTileTextOperand,
 } from "@/lib/domain/caseTileConnectionTest";
 
 type GroupingKey = Pick<
@@ -53,6 +54,23 @@ const INDEX_ATTRIBUTES = {
 	relationship: "relationship",
 } as const;
 
+function textWire(operand: CaseTileTextOperand): WireExpr {
+	if (operand.kind === "text") {
+		const literal = w.str(operand.value);
+		// Keep a quoted literal's generated concat separate from a builder's join.
+		return operand.value.includes("'") && operand.value.includes('"')
+			? w.paren(literal)
+			: literal;
+	}
+	if (operand.kind === "concat")
+		return w.call("concat", operand.parts.map(textWire));
+	return w.context([
+		operand.field === "connected-case"
+			? w.self()
+			: w.attr(INDEX_ATTRIBUTES[operand.field]),
+	]);
+}
+
 function conditionWire(test: CaseTileConnectionTest): WireExpr {
 	switch (test.kind) {
 		case "compare-position": {
@@ -64,13 +82,14 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 		case "is-not":
 			return w.cmp(
 				test.kind === "is" ? "=" : "!=",
-				w.context([
-					test.field === "connected-case"
-						? w.self()
-						: w.attr(INDEX_ATTRIBUTES[test.field]),
-				]),
+				textWire({ kind: "connection", field: test.field }),
 				w.str(test.value),
 			);
+		case "match-text":
+			return w.call(test.operation, [
+				textWire(test.value),
+				textWire(test.pattern),
+			]);
 		case "all":
 			return w.and(...test.tests.map(conditionWire));
 		case "any":
