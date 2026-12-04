@@ -1,11 +1,10 @@
 import { resolve } from "node:path";
-import { componentPeer } from "../../lib/componentPeer";
-import { closePageWithUnload } from "../../lib/errorGuard";
-import { expect, test } from "../../lib/fixtures";
+import type { Page } from "@playwright/test";
+import { componentPeer } from "./componentPeer";
+import { closePageWithUnload } from "./errorGuard";
+import { expect } from "./fixtures";
 
-test("Android Preview stops only when the current screen draws a web icon", async ({
-	page,
-}) => {
+export async function verifyAndroidMenuIcons(page: Page) {
 	const peer = await componentPeer("e2e/lib/preview-menu-icons-client.tsx", []);
 	try {
 		await page.route("**/api/media/**", (route) =>
@@ -44,4 +43,4 @@ test("Android Preview stops only when the current screen draws a web icon", asyn
 			await peer.close();
 		}
 	}
-});
+}

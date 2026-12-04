@@ -10,6 +10,28 @@ from proof.matrix import ops
 WEB_APPS_LOGO = "hq_logo_web_apps"
 
 
+def case_list_image_override(authoring, app_id):
+    from lxml import etree
+
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+    from proof.matrix.variants.menus_and_case_lists import case_list_icon_column_over_values
+
+    case_list_icon_column_over_values(authoring, app_id)
+    path = "jr://file/commcare/image/status-override.png"
+    _pages.attach_media(authoring, app_id, path)
+    _pages.save_form_media(authoring, app_id, 0, 0, image=path)
+    app = operations.held_app(authoring.state, app_id)
+    suite = etree.fromstring(app.create_suite())
+    [key] = suite.xpath("./detail[@id='m0_case_short']/field/template[@form='image']//variable[@name='ka']/locale/@id")
+    _pages.save_ui_translations(authoring, app_id, {"en": {**app.translations.get("en", {}), key: path}})
+    kept = operations.held_app(authoring.state, app_id)
+    assert parse_app_strings(kept.create_app_strings("en"))[key] == path
+    assert path in kept.all_media_paths()
+    assert kept.modules[0].case_details.short.columns[5].enum[1].value["en"].endswith("/active.png")
+
+
 def menu_icon_override_with_only_a_map_entry(authoring, app_id):
     _menu_icon_override_with_form_carrier(authoring, app_id, None)
 

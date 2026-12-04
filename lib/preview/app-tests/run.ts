@@ -12,7 +12,10 @@ import {
 } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { caseMapSources } from "@/lib/domain/caseMap";
-import { APP_TEST_RECORD_LIMIT, previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
+import {
+	APP_TEST_RECORD_LIMIT,
+	previewCaseSelectionMaximum,
+} from "@/lib/domain/caseSelectionLimits";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import {
@@ -29,7 +32,8 @@ import {
 	projectLocalizedAppName,
 	projectLocalizedForm,
 } from "@/lib/domain/localizedBlueprintProjection";
-import { PLATFORM_LABELS } from "@/lib/domain/platforms";
+import type { NavigationMedia } from "@/lib/domain/navigationMedia";
+import { PLATFORM_LABELS, type Platform } from "@/lib/domain/platforms";
 import {
 	androidAppName,
 	missingAndroidApps,
@@ -51,6 +55,7 @@ import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
 import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
+import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
@@ -126,6 +131,22 @@ type Scope = AppTestScope & {
 	blueprintDigest: string;
 };
 type Observation = Record<string, unknown>;
+
+/** Choosing a row requires Android to draw it even in a journey without a viewport. */
+function requireAndroidChoiceIcon(
+	context: AppTestContext,
+	platform: Platform,
+	carrier: NavigationMedia | undefined,
+): void {
+	if (
+		platform === "android" &&
+		previewNavigationMedia(context.doc, context.language).iconAddressAt(carrier)
+	)
+		throw new AppTestActionError(
+			"CommCare for Android cannot open this choice because its icon uses a web address.",
+		);
+}
+
 type FormScreen = Extract<AppTestScreen, { kind: "form" }>;
 type CompletedFormObservation = {
 	readonly screen: FormScreen;
@@ -1414,6 +1435,11 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError(
 					"This menu is not available on the current screen.",
 				);
+			requireAndroidChoiceIcon(
+				context,
+				state.platform,
+				context.doc.modules[action.moduleUuid],
+			);
 			next = {
 				...state,
 				screen: enterAppTestMenu(context, state, action.moduleUuid),
@@ -1461,6 +1487,12 @@ async function advanceAppTestOnScreen(
 			 * list, whose choice takes the entry's route. A list that asks for
 			 * its parent case asks for it first, then opens. */
 			const entry = appTestCaseListMenuEntry(context, state, named);
+			if (listedEntry !== undefined)
+				requireAndroidChoiceIcon(
+					context,
+					state.platform,
+					context.doc.modules[named]?.caseListMenuItem,
+				);
 			next = {
 				...state,
 				screen: appTestCaseListScreen(context, state, {
@@ -1498,6 +1530,12 @@ async function advanceAppTestOnScreen(
 					throw new AppTestActionError(
 						"This form is not available on the current menu.",
 					);
+				if (listed.visibility === "shown")
+					requireAndroidChoiceIcon(
+						context,
+						state.platform,
+						context.doc.forms[action.formUuid],
+					);
 				next = {
 					...state,
 					screen: enterAppTestForm(
@@ -1530,6 +1568,10 @@ async function advanceAppTestOnScreen(
 					throw new AppTestActionError(
 						"This form is not offered by the current record list.",
 					);
+				const carrier =
+					context.doc.modules[screen.moduleUuid]?.caseListRegistrationForm;
+				if (registration.arm === "always" && carrier?.kind === "always")
+					requireAndroidChoiceIcon(context, state.platform, carrier);
 				const supplied = caseListActionChoices(
 					context.doc,
 					screen.moduleUuid,

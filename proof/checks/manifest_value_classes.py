@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+import hashlib
 import json
 import html
 import re
@@ -2612,6 +2613,56 @@ def translation_key_not_its_own(use, manifest):
                 return True
     return False
 
+
+
+def generated_case_image(use, manifest):
+    """A generated locale supplies a file for the saved image rule of an active view."""
+    at = _json(use)
+    if at is None or at.key != "translations" or not isinstance(at.value, dict):
+        return None
+    document = at.app.doc
+    languages = document.get("langs") or []
+    images = set()
+    for menu, module in enumerate(document.get("modules") or []):
+        if not isinstance(module, dict) or not module.get("case_type"):
+            continue
+        details = module.get("case_details")
+        if not isinstance(details, dict):
+            continue
+        search = module.get("search_config") or {}
+        separate_search = (
+            isinstance(search, dict)
+            and (search.get("properties") or search.get("default_properties"))
+            and not (search.get("auto_launch") and search.get("inline_search"))
+            and not (details.get("short") or {}).get("custom_xml")
+        )
+        surfaces = ("case", "search") if separate_search else ("case",)
+        for side in ("short", "long"):
+            detail = details.get(side)
+            if not isinstance(detail, dict):
+                continue
+            for position, column in enumerate(detail.get("columns") or [], start=1):
+                if not isinstance(column, dict) or column.get("model") != "case":
+                    continue
+                if column.get("format") not in ("enum-image", "clickable-icon"):
+                    continue
+                field = str(column.get("field", "")).replace("#", "").replace("=", "")
+                for item in column.get("enum") or []:
+                    if not isinstance(item, dict) or not isinstance(raw := item.get("key"), str):
+                        continue
+                    variable = (
+                        f"k{raw}" if re.fullmatch(r"\w*", raw)
+                        else f"h{hashlib.md5(raw.encode()).hexdigest()[:8]}"
+                    )
+                    for surface in surfaces:
+                        images.add(f"m{menu}.{surface}_{side}.case_{field}_{position}.enum.{variable}")
+    return any(
+        isinstance(path, str) and path and "\x00" not in path and _key_defined_after_line_end(path) is None
+        for language, translations in at.value.items()
+        if language in languages and isinstance(translations, dict)
+        for key, path in translations.items()
+        if key in images
+    )
 
 
 def _generated_navigation_address(use, locale_role, media_role, accepts):
@@ -13271,7 +13322,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -14999,14 +15050,14 @@ def data_parent_on_a_group_or_repeat(use, manifest):
 # The keys a class does not declare that the inventory's rows name, by class (``menus-and-case-lists/
 # module-display-separately``, ``module-referral-label-case-label`` (HQ's agriculture template app carries both on
 # every menu), ``display-style-on-an-advanced-or-shadow-module``,
-# ``legacy-detail-custom-variables-key``, ``detail-print-template``, ``ui-bookkeeping-keys-…``;
+# ``legacy-detail-type-key``, ``legacy-detail-custom-variables-key``, ``detail-print-template``, ``ui-bookkeeping-keys-…``;
 # ``forms-and-case-writes/no-vellum-removed-field-dynamic-key``, ``put-in-root-on-a-form-dynamic-key``,
 # ``update-multi-name-update-multi``); the rows' own items spell them, which a test holds the map to.
 ROW_UNDECLARED_KEYS = {
     "Module": frozenset({"display_separately", "referral_label", "case_label"}),
     "AdvancedModule": frozenset({"display_style"}),
     "ShadowModule": frozenset({"display_style"}),
-    "Detail": frozenset({"custom_variables", "print_template"}),
+    "Detail": frozenset({"type", "custom_variables", "print_template"}),
     "DetailColumn": frozenset(
         {
             "hasAutocomplete",
@@ -17151,6 +17202,7 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/advanced-inline-search-without-entry-query": root_advanced_inline_search_without_query,
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
+    "application-and-settings/translations-generated-case-image": generated_case_image,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference

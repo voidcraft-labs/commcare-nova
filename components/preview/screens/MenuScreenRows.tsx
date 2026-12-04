@@ -39,65 +39,80 @@ export function PreviewNavigationIcon({
 	address,
 	className,
 	fallback,
+	loadWithScreen = false,
 }: {
 	readonly assetId?: IconRef;
 	readonly address?: string;
 	readonly className: string;
 	readonly fallback: ReactNode;
+	readonly loadWithScreen?: boolean;
 }) {
 	const platform = usePreviewPlatform();
-	const [failed, setFailed] = useState<string>();
 	const stopAndroidMenu = useContext(AndroidNavigationIconScope);
 	if (platform === "android" && address && stopAndroidMenu !== undefined)
 		return (
-			<AndroidNetworkIcon className={className} onVisible={stopAndroidMenu} />
+			<AndroidNetworkIcon
+				className={className}
+				report={stopAndroidMenu}
+				loadWithScreen={loadWithScreen}
+			/>
 		);
 	if (assetId)
 		return <ProjectMediaImage assetId={assetId} alt="" className={className} />;
 	if (!address || platform !== "web-apps" || !address.startsWith("http://"))
 		return fallback;
-	if (address === failed)
-		return <span className={className} aria-hidden="true" />;
+	// Web Apps paints a direct address as a menu background, including
+	// the browser's loading and blank result when the image is unavailable.
 	return (
-		// biome-ignore lint/performance/noImgElement: Load the worker’s image in the browser without a Nova server fetch.
-		<img
-			src={address}
-			referrerPolicy="no-referrer"
-			alt=""
-			className={className}
-			onError={() => setFailed(address)}
+		<span
+			aria-hidden="true"
+			className={`${className} inline-block bg-cover bg-center bg-no-repeat`}
+			style={{ backgroundImage: `url('${address}')` }}
 		/>
 	);
 }
 
-const AndroidNavigationIconScope = createContext<(() => void) | undefined>(
-	undefined,
-);
+type ReportAndroidNetworkIcon = (icon: symbol, failed: boolean) => void;
+const AndroidNavigationIconScope = createContext<
+	ReportAndroidNetworkIcon | undefined
+>(undefined);
 
-/** Android binds list and grid rows as they enter the rendered viewport.
- * Keep the worker's other screens and off-screen choices available. */
+/** Menus bind a whole row when it enters the viewport. The case list can
+ * load the Register icon sooner, when it assembles the screen's options. */
 function AndroidNetworkIcon({
 	className,
-	onVisible,
+	report,
+	loadWithScreen,
 }: {
 	readonly className: string;
-	readonly onVisible: () => void;
+	readonly report: ReportAndroidNetworkIcon;
+	readonly loadWithScreen: boolean;
 }) {
 	const element = useRef<HTMLSpanElement>(null);
 	useEffect(() => {
 		const marker = element.current;
 		if (!marker) return;
+		const icon = Symbol();
+		if (loadWithScreen) {
+			report(icon, true);
+			return () => report(icon, false);
+		}
+		let bound = false;
 		let observing = true;
 		const observer = new IntersectionObserver((entries) => {
-			if (observing && entries.some((entry) => entry.isIntersecting))
-				onVisible();
+			if (!observing || bound || !entries.some((entry) => entry.isIntersecting))
+				return;
+			bound = true;
+			report(icon, true);
+			observer.disconnect();
 		});
-		observer.observe(marker);
+		observer.observe(marker.closest("button") ?? marker);
 		return () => {
 			observing = false;
 			observer.disconnect();
+			if (bound) report(icon, false);
 		};
-	}, [onVisible]);
+	}, [report, loadWithScreen]);
 	return <span ref={element} className={className} aria-hidden="true" />;
 }
 
@@ -130,26 +145,44 @@ export function PreviewNetworkIconScope({
 		}),
 		[observing, screenKey, worker, language, profileUuid, mediaSource],
 	);
-	const [stopped, setStopped] = useState<typeof context>();
-	const onVisible = useCallback(() => setStopped(context), [context]);
-	if (observing && stopped === context) {
-		return (
-			<section className="mx-auto my-8 max-w-sm space-y-3 px-4" role="status">
-				<h2 className="text-sm font-medium">
-					CommCare for Android can’t open this screen
-				</h2>
-				<p className="text-sm text-nova-text-muted">
-					An icon on this screen uses a web address. You can replace the icon
-					with an uploaded image.
-				</p>
-			</section>
-		);
-	}
+	const [failedIcons, setFailedIcons] = useState(
+		() => new Map<symbol, typeof context>(),
+	);
+	const report = useCallback<ReportAndroidNetworkIcon>(
+		(icon, failed) =>
+			setFailedIcons((previous) => {
+				if (!failed && !previous.has(icon)) return previous;
+				const next = new Map(previous);
+				if (failed) next.set(icon, context);
+				else next.delete(icon);
+				return next;
+			}),
+		[context],
+	);
+	const stopped = observing && [...failedIcons.values()].includes(context);
 	return (
-		<AndroidNavigationIconScope.Provider
-			value={observing ? onVisible : undefined}
-		>
-			{children}
+		<AndroidNavigationIconScope.Provider value={observing ? report : undefined}>
+			{stopped && (
+				<section
+					className="sticky top-0 mx-auto max-w-sm space-y-3 bg-pv-bg px-4 py-8"
+					role="status"
+				>
+					<h2 className="text-sm font-medium">
+						CommCare for Android can’t open this screen
+					</h2>
+					<p className="text-sm text-nova-text-muted">
+						An icon on this screen uses a web address. You can replace the icon
+						with an uploaded image.
+					</p>
+				</section>
+			)}
+			<div
+				className="contents"
+				inert={stopped}
+				style={stopped ? { visibility: "hidden" } : undefined}
+			>
+				{children}
+			</div>
 		</AndroidNavigationIconScope.Provider>
 	);
 }
