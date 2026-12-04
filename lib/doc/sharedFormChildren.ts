@@ -80,6 +80,7 @@ export function initialSharedChild(
 			const old = rule.uuid;
 			rule.uuid = mint("case-sort", old);
 			binding("case-sort", old, rule.uuid);
+			binding("generated", old, rule.uuid);
 		}
 		for (const tab of config.detailTabs ?? []) {
 			const old = tab.uuid;
@@ -91,6 +92,8 @@ export function initialSharedChild(
 		for (const filter of config.searchFilters ?? [])
 			filter.uuid = mint("search-filter", filter.uuid);
 		config.listColumnOrder = config.listColumnOrder.map(mapped);
+		if (config.savedNamedTileSortRows)
+			config.savedNamedTileSortRows = config.savedNamedTileSortRows.map(mapped);
 		config.detailColumnOrder = config.detailColumnOrder.map(mapped);
 		if (config.detailTile)
 			config.detailTile.cells = Object.fromEntries(
@@ -150,8 +153,8 @@ export function initialSharedChild(
 		},
 	);
 	const mutations: Mutation[] = [];
-	const localizations = doc.localization?.translations;
-	if (!localizations || !Object.keys(localizations).length) return mutations;
+	const localization = doc.localization;
+	if (localization === undefined) return mutations;
 	// A legacy rule can derive its row identity from its predicate. Compute
 	// its translated wording address after the copied predicate is rewritten.
 	for (const [index, column] of (
@@ -177,10 +180,12 @@ export function initialSharedChild(
 		formOrder: { ...doc.formOrder, [route.uuid]: [] },
 	};
 	const units = translationUnitsById(copied);
-	for (const language of doc.localization?.languageOrder ?? []) {
-		for (const [unit, entry] of Object.entries(
-			doc.localization?.translations?.[language] ?? {},
-		)) {
+	for (const language of localization.languageOrder) {
+		const translations =
+			language === localization.sourceLanguage
+				? localization.generatedSourceWording
+				: localization.translations[language];
+		for (const [unit, entry] of Object.entries(translations ?? {})) {
 			for (const [before, after] of prefixes) {
 				if (!unit.startsWith(before)) continue;
 				// A route cannot have an independent case-list menu item.

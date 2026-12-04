@@ -1852,6 +1852,7 @@ function createMutationSchema({
 				comparator: calculatedSortSchema.shape.comparator.nullable(),
 				blanks: calculatedSortSchema.shape.blanks.nullable(),
 				label: calculatedSortSchema.shape.label.nullable(),
+				savedLabelTexts: calculatedSortSchema.shape.savedLabelTexts.nullable(),
 			}),
 		}),
 		z.strictObject({

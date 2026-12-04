@@ -3664,7 +3664,10 @@ export class PostgresCaseStore implements CaseStore {
 		)
 			throw new SchemaNotSyncedError(appId, caseType);
 		if (existing) {
-			if (!isWriteAssignable(answerType, existing, false))
+			if (
+				!isWriteAssignable(answerType, existing, false) &&
+				!(write.keepsSubmittedText && acceptsRetainedCaseText(existing))
+			)
 				throw new CaptureSubmissionRejectedError(
 					"The linked record's property takes a different kind of answer.",
 				);

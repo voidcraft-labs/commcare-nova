@@ -767,24 +767,38 @@ export function readSortElements(
 			);
 			if (independent !== undefined) {
 				independent.label = text;
+				const saved = isJsonObject(storedDisplay)
+					? recordFromEntries(
+							Object.entries(storedDisplay).flatMap(([code, value]) =>
+								typeof value === "string" ? [[code, value] as const] : [],
+							),
+						)
+					: NO_ENTRIES;
+				if (
+					Object.keys(saved).length !== codes.length ||
+					codes.some(
+						(code) => !Object.hasOwn(saved, code) || pythonBlank(saved[code]),
+					)
+				)
+					independent.savedLabelTexts = { source: text, texts: saved };
 				ctx.facts.calculatedSortOwners ??= [];
 				ctx.facts.calculatedSortOwners.push({
 					uuid: independent.uuid,
 					menu: module.index,
 					row: index,
 					pointer: cursor.pointer,
-					display: isJsonObject(storedDisplay)
-						? recordFromEntries(
-								Object.entries(storedDisplay).flatMap(([code, value]) =>
-									typeof value === "string" ? [[code, value] as const] : [],
-								),
-							)
-						: NO_ENTRIES,
 				});
 				ctx.translations.set(
 					makeTranslationUnitId("case-sort", independent.uuid, "label"),
 					"text",
-					translatedTexts(ctx, texts),
+					translatedTexts(
+						ctx,
+						recordFromEntries(
+							Object.entries(saved).flatMap(([code, one]) =>
+								pythonBlank(one) ? [] : [[code, texts[code] ?? one]],
+							),
+						),
+					),
 				);
 				return true;
 			}
@@ -1083,9 +1097,18 @@ export function retainSortComparisons(
 			return rule === undefined ? [] : [rule];
 		},
 	);
+	const effective = reading.kept.map((index) => keptIdentities.get(index));
+	const dense = [
+		...plan.introductionOrders.map(
+			(order) => effective[order - plan.introductionOrders.length - 1],
+		),
+		...effective,
+	];
 	const keepsPhysicalOrder =
 		savedNamedTileSortRows !== undefined &&
-		savedNamedTileSortRows.length === reading.namedTileOccurrences?.length;
+		savedNamedTileSortRows.length === reading.namedTileOccurrences?.length &&
+		(savedNamedTileSortRows.length !== dense.length ||
+			savedNamedTileSortRows.some((uuid, index) => uuid !== dense[index]));
 	if (!overrides.size && !derivedCalculations.size && !keepsPhysicalOrder)
 		return doc;
 	return withCandidate(doc, (draft) => {

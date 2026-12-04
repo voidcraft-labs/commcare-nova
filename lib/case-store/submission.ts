@@ -135,6 +135,9 @@ export interface OperationScopeIterations {
  */
 export interface EnvelopeCaseOperation {
 	readonly operation: CaseOperation;
+	/** Where the exporter puts the operation, including a native block
+	 * shared by several logical operations or created by the own arm. */
+	readonly physicalPlacement?: CaseOperation["placement"];
 	/**
 	 * Inherited producer conditions from
 	 * `caseOperationConditionalGuardUuids`, resolved to their predicate

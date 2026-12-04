@@ -37,6 +37,7 @@ import {
 } from "./localization";
 import { collectAssetRefs } from "./mediaRefs";
 import {
+	type CalculatedSort,
 	caseListColumnTextShows,
 	columnSortLabelShows,
 	effectiveCaseSearchConfig,
@@ -1643,6 +1644,10 @@ export function defaultWording(
 		snapshotTranslationUnits(doc).get(unit.generated.base);
 	const group = base ? searchGroupBaseWording(doc, base, language) : undefined;
 	if (group !== undefined) return group;
+	const sort = base
+		? calculatedSortBaseWording(doc, base, language)
+		: undefined;
+	if (sort !== undefined) return sort;
 	const value = base
 		? storedTranslation(doc, language, base).effective
 		: unit.source;
@@ -1721,6 +1726,61 @@ export function storedTranslationValue(
 	unitValue: TranslationUnit,
 ): LocalizedValue {
 	return storedTranslation(doc, language, unitValue).effective;
+}
+
+/** A saved Sort by name can leave ordinary locale text absent, blank or
+ * present. An authored source or translation supersedes its saved spelling. */
+export function calculatedSortLabelTexts(
+	doc: BlueprintDoc,
+	sort: CalculatedSort,
+	unit: TranslationUnit,
+): Record<string, string> {
+	const localization = effectiveAppLocalization(doc.localization);
+	const saved = sort.savedLabelTexts;
+	const texts = new Map(Object.entries(saved?.texts ?? {}));
+	for (const language of localization.languageOrder) {
+		const code = localization.wireCodes[language];
+		if (code === undefined) continue;
+		const stored = storedTranslation(doc, language, unit);
+		const current = stored.effective;
+		if (typeof current !== "string") continue;
+		if (
+			saved === undefined ||
+			sort.label !== saved.source ||
+			(stored.explicit !== undefined && stored.status !== "out-of-date")
+		)
+			texts.set(code, current);
+	}
+	return Object.fromEntries(texts);
+}
+
+/** Select the ordinary saved name for a locale before applying overrides. */
+export function calculatedSortBaseWording(
+	doc: BlueprintDoc,
+	unit: TranslationUnit,
+	language: LanguageTag,
+	buildOrder?: readonly LanguageTag[],
+): string | undefined {
+	if (unit.role !== "case-list-sort-label" || unit.owner.kind !== "module")
+		return undefined;
+	const sort = doc.modules[
+		unit.owner.moduleUuid
+	]?.caseListConfig?.calculatedSorts?.find(
+		(rule) =>
+			makeTranslationUnitId("case-sort", rule.uuid, "label") === unit.id,
+	);
+	if (!sort?.savedLabelTexts) return undefined;
+	const localization = effectiveAppLocalization(doc.localization);
+	const labels = calculatedSortLabelTexts(doc, sort, unit);
+	for (const candidate of [
+		language,
+		...(buildOrder ?? localization.languageOrder),
+	]) {
+		const code = localization.wireCodes[candidate];
+		if (code !== undefined && Object.hasOwn(labels, code)) return labels[code];
+	}
+	const first = Object.keys(labels).sort()[0];
+	return first === undefined ? "" : labels[first];
 }
 
 /** A sparse Search heading's base wording before the locale overlay. */
