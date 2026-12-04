@@ -1,5 +1,6 @@
 """Root Advanced form openings skip the inline Search query even with automatic start."""
 
+import pytest
 from lxml import etree
 
 from proof.editors import compare
@@ -42,3 +43,92 @@ def test_retained_root_advanced_automatic_search_has_no_opening_query(hq):
         assert basic_entry.xpath("./session/query[@default_search='true']"), evidence
         assert not advanced_entry.xpath("./session/query"), evidence
         assert advanced_entry.xpath("./session/datum[contains(@nodeset, 'casedb')]"), evidence
+
+
+@pytest.mark.parametrize("variant_id", ["advanced-menu-whose-forms-read-the-search", "advanced-inline-search-with-an-excluded-prompt"])
+def test_advanced_inline_flag_keeps_the_restored_selection_and_case_update(
+    hq, editor_driver, formplayer_runner, variant_id,
+):
+    from dataclasses import replace
+
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer import apps
+    from proof.formplayer.hq import serve
+    from proof.formplayer.walk import questions, screen_kind
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix.bases.hq_advanced import BASE
+    from proof.observe import casedata
+
+    variant = next(row for row in registry.load_variants()
+                   if row.id == f"hq-advanced/{variant_id}")
+    configuration = replace(BASE.configuration, flags={*BASE.configuration.flags, "CASE_SEARCH_ADVANCED"},
+                            privileges={*BASE.configuration.privileges, "CLOUDCARE"}, case_search_enabled=True)
+    stamp = "2025-12-01T08:00:00.000Z"
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        casedata.CaseRecord("home", "household", "The selected home", casedata.USER_ID, stamp, stamp, None, ()),
+        casedata.CaseRecord("member", "member", "The selected member", casedata.USER_ID, stamp, stamp, None,
+                            (("age", "9"),), (("parent", "household", "home", "child"),)),
+    ))
+    with hq_check(configuration) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        for position in BASE.vellum:
+            ops.builder_save(author, app_id, *position)
+        ops.set_json(author, app_id, "/cloudcare_enabled", True)
+        ops.set_json(author, app_id, variant.change["pointer"], variant.change["value"])
+        menu, form_index = 1, 0
+        module_id = operations.held_app(unit, app_id).get_module(menu).unique_id
+        for phase in ("source", "published"):
+            if phase == "published":
+                later_review = republish_linked_form(author, BASE, app_id, menu, form_index, "/data/notes",
+                                                     f"advanced-inline-{variant_id}")
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            module = operations.held_app(unit, app_id).get_module(menu)
+            form = module.get_form(form_index)
+            assert module.search_config.inline_search and module.search_config.auto_launch
+            assert module.search_config.properties[0].exclude == variant.change["value"]["properties"][0]["exclude"]
+            built = compare.build(unit, app_id, unit.record)
+            assert not built.errors, built.errors
+            suite = etree.fromstring(built.files["suite.xml"])
+            entry, = suite.xpath("./entry[form=$xmlns]", xmlns=form.xmlns)
+            assert not entry.xpath("./session/query")
+            assert len(entry.xpath("./session/datum[contains(@nodeset, 'casedb')]")) == 2
+            [last_case] = entry.xpath("./session/datum[contains(@nodeset, 'casedb')][last()]/@id")
+            claim, = entry.xpath("./post/data[@key='case_id']/@ref")
+            assert claim.endswith(f"/{last_case}")
+            with serve(unit, None, app_id, runner=formplayer_runner, database=database, label=phase) as served:
+                with served.run(f"{variant_id}-{phase}"):
+                    web = apps.web(formplayer_runner, served)
+                    houses = web.navigate([str(menu)])
+                    if screen_kind(houses) == "commands":
+                        assert len(houses["commands"]) == 1
+                        houses = web.navigate([*houses["selections"], "0"])
+                    assert screen_kind(houses) == "entities", houses
+                    assert [row["id"] for row in houses["entities"]] == ["home"]
+                    members = web.navigate([*houses["selections"], "home"])
+                    assert screen_kind(members) == "entities", members
+                    assert [row["id"] for row in members["entities"]] == ["member"]
+                    opened = web.navigate([*members["selections"], "member"])
+                    assert screen_kind(opened) == "form", opened
+                    notes = next(q for q in questions(opened["tree"]) if q.get("binding") == "/data/notes")
+                    expected = "Notes" if phase == "source" else "Record the visit for the linked case"
+                    assert notes["caption"] == expected, notes
+                    date_question = next(q for q in questions(opened["tree"]) if q.get("binding") == "/data/visited_on")
+                    submitted = web.submit(opened["session_id"], {notes["ix"]: "Visited", date_question["ix"]: "2026-01-30"})
+                    assert submitted["status"] == "success", submitted
+                    member = CommCareCase.objects.get_case("member", unit.domain)
+                    home = CommCareCase.objects.get_case("home", unit.domain)
+                    assert member.case_json["notes"] == "Visited" and member.case_json["age"] == "9"
+                    assert home.case_json["last_member_visit"] == "2026-01-30"
+                    assert not served.hq.searches and not served.hq.claims and not served.hq.failures()
+                    write_evidence(f"advanced-inline-{variant_id}-{phase}", {
+                        "appId": app_id, "formId": form.unique_id, "xmlns": form.xmlns,
+                        "entry": etree.tostring(entry, encoding="unicode"), "houses": houses,
+                        "members": members, "opened": opened,
+                    })
+        later_review()

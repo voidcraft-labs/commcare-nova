@@ -30,8 +30,10 @@ import type { Uuid } from "./uuid";
  * - `several-cases`: the menu lets a worker choose several cases. HQ's
  *   advanced entry asks for one (`AdvancedModule.is_multi_select` is false).
  * - `forms-read-search`: the menu's forms read the search
- *   (`caseSearchConfig.formsReadSearch`). HQ's advanced entry adds no query datum
- *   (`entries.py::configure_entry_advanced_form`).
+ *   (`caseSearchConfig.formsReadSearch`). An existing Advanced menu can retain
+ *   this setting. Its form opens on the restored list and its case sync follows
+ *   selection. An ordinary menu with an opening query cannot be promoted
+ *   without changing that navigation.
  * - `case-list-menu-item-narrowed`: the menu has its case list as a menu
  *   item, and that list is narrowed by a filter (`filter`), by hidden
  *   owners (`hidden-owners`), or by a case chosen before it
@@ -464,7 +466,7 @@ export function advancedKindBlockers(
 		blockers.push({ kind: "several-cases" });
 	// Additional Search result types belong to the remote request. Advanced
 	// form datums independently choose each load's declared case type.
-	if (moduleFormsReadSearch(module))
+	if (module.heldKind !== "advanced" && moduleFormsReadSearch(module))
 		blockers.push({ kind: "forms-read-search" });
 	if (module.menuLayout === "grid") blockers.push({ kind: "individual-grid" });
 	const formEntryList =

@@ -881,7 +881,9 @@ export function detailEntrySupplies(
 		module: moduleUuid,
 	});
 	const module = doc.modules[moduleUuid];
-	return module && moduleFormsReadSearch(module)
+	return module &&
+		!menuEmittedAdvanced(doc, moduleUuid) &&
+		moduleFormsReadSearch(module)
 		? { ...earlier, searchResults: { module: moduleUuid } }
 		: earlier;
 }

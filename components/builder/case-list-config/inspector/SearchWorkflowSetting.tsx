@@ -15,6 +15,7 @@ import { PlatformNoteRow } from "@/components/builder/shared/PlatformNoteRow";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
+import { useModule } from "@/lib/doc/hooks/useEntity";
 import { useOfferedBatchRefusals } from "@/lib/doc/hooks/useOfferedBatchRefusals";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
@@ -75,6 +76,7 @@ export function SearchWorkflowSetting({
 		current === "listFirstWithDefaultResults"
 			? "listFirst"
 			: "listFirstWithDefaultResults";
+	const heldAdvanced = useModule(moduleUuid)?.heldKind === "advanced";
 	const formsOn = value.formsReadSearch === true;
 	const searchOnClear = value.searchOnClear === true;
 
@@ -232,7 +234,11 @@ export function SearchWorkflowSetting({
 				<div data-forms-read-search={formsOn ? "true" : "false"}>
 					<ToggleRow
 						label={FORMS_READ_SEARCH_LABEL}
-						description={FORMS_READ_SEARCH_LINE}
+						description={
+							heldAdvanced
+								? "CommCare keeps this setting. Workers opening an advanced form still choose from the cases on their device, then CommCare checks whether that case needs to sync."
+								: FORMS_READ_SEARCH_LINE
+						}
 						checked={formsOn}
 						onChange={setFormsReadSearch}
 						disabledReason={switchRefusal}
