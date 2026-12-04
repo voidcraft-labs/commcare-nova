@@ -326,16 +326,16 @@ export function generatedWordingUnits(
 			);
 		}
 		for (const rule of mod.caseListConfig?.calculatedSorts ?? []) {
-			if (!rule.label) continue;
 			const base = makeTranslationUnitId("case-sort", rule.uuid, "label");
 			for (const searchView of [false, true])
 				add(
-					searchView && (!search || search.formsReadSearch === true),
+					!rule.label ||
+						(searchView && (!search || search.formsReadSearch === true)),
 					owner,
 					rule.uuid,
 					searchView ? "searchSortName" : "caseSortName",
-					[...path, "Default order", rule.label],
-					rule.label,
+					[...path, "Default order", rule.label ?? "Calculated order"],
+					rule.label ?? "",
 					base,
 				);
 		}

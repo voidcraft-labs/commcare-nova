@@ -84,6 +84,7 @@ import { w } from "@/lib/commcare/xpath/wire/builders";
 import { typedInstantValue } from "@/lib/commcare/xpath/wire/instant";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
@@ -134,6 +135,7 @@ import {
 	retiredSearchFilterNotices,
 } from "@/lib/publish/firstPublishChangeIds";
 import { connectDeliverRename } from "@/proof/targeted/documents/connectApps";
+import { independentCaseOrder } from "@/proof/targeted/documents/sortKeys";
 import {
 	type AdoptedMediaFile,
 	adoptedAppBaselineWrite,
@@ -3126,6 +3128,20 @@ const PAIRS: Readonly<
 			},
 		},
 		{ appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE) },
+	),
+	"calculated-sort-wording-rekeyed": editedPair(
+		() => hydratePersistedBlueprint(independentCaseOrder().doc),
+		{
+			...onMenu((menu) => {
+				const rows = menu.case_details.short.sort_elements;
+				rows.unshift({ ...rows[0] });
+			}),
+			root: {
+				translations: {
+					en: { "m0.case_short.case__3.header": "Visit priority" },
+				},
+			},
+		},
 	),
 	// A row that reads no field on a menu whose forms read the search.
 	"search-filter-joined-to-list": editedPair(
