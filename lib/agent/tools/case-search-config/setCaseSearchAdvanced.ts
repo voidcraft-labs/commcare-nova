@@ -46,6 +46,7 @@ import {
 	collapseUnauthoredCaseSearchConfig,
 	pickAdvancedCluster,
 	pickDisplayCluster,
+	pickSearchDestinationSettings,
 	setCaseSearchAdvancedBodySchema,
 	snapshotCaseSearchConfig,
 	storedSearchWorkflow,
@@ -173,11 +174,7 @@ export const setCaseSearchAdvancedTool = {
 					: {
 							...pickDisplayCluster(existing),
 							...(requestOrder !== undefined && { requestOrder }),
-							...(existing &&
-								"projectSearch" in existing &&
-								existing.projectSearch && {
-									projectSearch: existing.projectSearch,
-								}),
+							...pickSearchDestinationSettings(existing),
 							...(excludedOwnerIds !== undefined && { excludedOwnerIds }),
 							...(workflow !== undefined && { workflow }),
 							...(formsReadSearch && { formsReadSearch: true as const }),

@@ -1257,6 +1257,9 @@ export class PostgresCaseStore implements CaseStore {
 			const device = this.buildCaseSelect(
 				{
 					...args,
+					...(request.offersPrimaryTypeOnly && {
+						additionalCaseTypes: undefined,
+					}),
 					reading: { filter: "results", columns: "results" },
 					predicate: request.resultCondition,
 				},
