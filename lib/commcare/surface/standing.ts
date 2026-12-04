@@ -21,6 +21,7 @@ export const NEVER_REASON_KINDS = [
 	"freeform",
 	"untypeable",
 	"unrepresentable-identity",
+	"managed-worker-record-lifecycle",
 ] as const satisfies readonly RefusalReasonKind[];
 
 /** The reason kinds a change in CommCare HQ lifts. */
