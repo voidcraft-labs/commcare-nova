@@ -87,6 +87,7 @@ export function localAppStringTable(
 				]),
 		),
 		units: parts.appStringUnits,
+		imageLocales: parts.imageLocales,
 		wordingUnits: parts.wordingUnits,
 	};
 }

@@ -241,6 +241,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/attachment-inside-a-savetocase-block`,
 		"xform:model/instance//*",
 	),
+	workerRecordClose: refuse(
+		`${Q}/close-the-worker-record-in-save-to-case`,
+		"vellum-markup:model/instance//*@vellum:case_type",
+	),
 	reservedType: refuse(
 		`${Q}/savetocase-create-close-or-link-of-commcare-user-or-type-user`,
 		"vellum-markup:model/instance//*@vellum:case_type",
@@ -1904,12 +1908,12 @@ function readBlock(
 		(creates && caseType === "" && typeExpression === undefined)
 	)
 		return { ok: false };
-	// The worker's record is a case a block only updates: a create, a close or
-	// a link of it, and any block of HQ's owner mapping, is the reserved entry.
+	// A worker-record create or link and HQ's owner mapping meet the
+	// reserved-type rule. A close checks its actual target below.
 	if (
 		caseType === "user-owner-mapping-case" ||
 		(caseType === "commcare-user" &&
-			(parts.has("create") || parts.has("close") || parts.has("index")))
+			(parts.has("create") || parts.has("index")))
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 	// A case type the gate refuses by its name (`CASE_OPERATION_INVALID_CASE_TYPE`,
@@ -1943,8 +1947,6 @@ function readBlock(
 	};
 	const casePath = [...block.path, "case"];
 	const idPath = [...casePath, "@case_id"];
-	if (block.authoredScopeLength !== undefined && caseType === "commcare-user")
-		return { ok: false };
 	const segments: SaveToCaseBlockSegment[] = [];
 	for (const wrapper of block.wrappers) {
 		const role = xform.roles.get(wrapper);
@@ -2083,6 +2085,10 @@ function readBlock(
 					selectionCaseType: selection.caseType,
 				};
 		}
+		if (parts.has("close") && targetsWorkerRecord(target))
+			return fail(SAVE_TO_CASE_CLAIMS.workerRecordClose);
+		if (block.authoredScopeLength !== undefined && targetsWorkerRecord(target))
+			return { ok: false };
 		// A stored selection or the canonical worker XPath supplies the
 		// record independently of Vellum's case type label.
 		const typedSelection =
@@ -3339,11 +3345,12 @@ function keyedRetypeWithoutGuardTarget(
  * A root create is visible inside a repeat. A fixed unconditional later
  * write establishes the type even when an earlier calculation was open. */
 function createdTargetTypes(
-	root: string,
+	xform: ReadXForm,
 	path: string,
 	block: ReadSaveToCaseBlock,
 	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
 ): readonly string[] {
+	const root = xform.parsed.dataRoot.name;
 	const appliesInScope = (one: NonNullable<BlockRead["proposal"]>) =>
 		one.block.repeat === null || one.block.repeat.uuid === block.repeat?.uuid;
 	const made = earlier.find(
@@ -3366,7 +3373,7 @@ function createdTargetTypes(
 				: made.caseType === ""
 					? []
 					: [made.caseType];
-	return caseTypesAfterChanges(types, block, [made, ...changes]);
+	return caseTypesAfterChanges(xform, types, block, [made, ...changes]);
 }
 
 function namedCaseTypesOf(text: string): readonly string[] {
@@ -3380,15 +3387,65 @@ function namedCaseTypesOf(text: string): readonly string[] {
 		: [];
 }
 
+/** Data ancestors shared by two placed blocks are evaluated together. */
+function sourceGroupConditions(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+): { path: string; never: boolean }[] {
+	const result: { path: string; never: boolean }[] = [];
+	for (let length = 1; length < block.path.length; length++) {
+		const steps = block.path.slice(0, length);
+		const path = steps.join("/");
+		const node = xform.nodes.get(path);
+		const role = node === undefined ? undefined : xform.roles.get(node);
+		if (
+			role?.kind !== "field" ||
+			(role.field.kind !== "group" && role.field.kind !== "section")
+		)
+			continue;
+		const relevant = bindsUnder(xform, steps).get("")?.attribs.relevant;
+		if (relevant === undefined || isCall(relevant, "true")) continue;
+		result.push({ path, never: isCall(relevant, "false") });
+	}
+	return result;
+}
+
+function joinCaseTypes(left: readonly string[], right: readonly string[]) {
+	return left.length > 0 && right.length > 0
+		? [...new Set([...left, ...right])]
+		: [];
+}
+
 /** Keep every type a direct ID can hold when a prior block or its type
  * leaf may be absent. An empty set means the possible types are open. */
 function caseTypesAfterChanges(
+	xform: ReadXForm,
 	initial: readonly string[],
 	block: ReadSaveToCaseBlock,
 	changes: readonly NonNullable<BlockRead["proposal"]>[],
 ): readonly string[] {
 	let actual = initial;
+	const entered: { path: string; never: boolean; before: readonly string[] }[] =
+		[];
+	const moveTo = (groups: ReturnType<typeof sourceGroupConditions>) => {
+		let shared = 0;
+		while (
+			shared < entered.length &&
+			entered[shared].path === groups[shared]?.path
+		)
+			shared++;
+		while (entered.length > shared) {
+			const exited = entered.pop();
+			if (exited !== undefined)
+				actual = exited.never
+					? exited.before
+					: joinCaseTypes(exited.before, actual);
+		}
+		for (const group of groups.slice(shared))
+			entered.push({ ...group, before: actual });
+	};
 	for (const change of changes) {
+		moveTo(sourceGroupConditions(xform, change.block));
 		const active =
 			change.retypeExpression !== undefined
 				? namedCaseTypesOf(change.retypeExpression.text)
@@ -3425,12 +3482,9 @@ function caseTypesAfterChanges(
 				change.condition === undefined ||
 				isCall(change.condition.text, "true")) &&
 			(alwaysChanges || fallback !== undefined);
-		actual = alwaysRetypes
-			? result
-			: actual.length > 0 && result.length > 0
-				? [...new Set([...actual, ...result])]
-				: [];
+		actual = alwaysRetypes ? result : joinCaseTypes(actual, result);
 	}
+	moveTo(sourceGroupConditions(xform, block));
 	return actual;
 }
 
@@ -3648,6 +3702,7 @@ export function readSaveToCaseBlocks(
 		const selectedTypes =
 			addressesSelectedCase && selectedType !== undefined
 				? caseTypesAfterChanges(
+						xform,
 						[
 							selectedType,
 							...new Set(
@@ -3673,6 +3728,7 @@ export function readSaveToCaseBlocks(
 		const reachableTypes =
 			advancedTarget?.selectionCaseType !== undefined
 				? caseTypesAfterChanges(
+						xform,
 						[advancedTarget.selectionCaseType],
 						proposal.block,
 						proposed
@@ -3692,7 +3748,7 @@ export function readSaveToCaseBlocks(
 						? selectedTypes
 						: proposal.target.kind === "op" && proposal.kind !== "create"
 							? createdTargetTypes(
-									root,
+									xform,
 									proposal.target.path,
 									proposal.block,
 									proposed,

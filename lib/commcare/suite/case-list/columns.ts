@@ -150,9 +150,13 @@ import {
 	type TranslationUnitId,
 	tileCellFor,
 } from "@/lib/domain";
+import { caseImageView } from "@/lib/domain/caseImageFiles";
 import type { CaseListOrderPlan } from "@/lib/domain/caseListOrder";
 import type { CaseMappingRow } from "@/lib/domain/caseMappingRows";
-import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
+import {
+	caseMappingRowUuid,
+	caseMappingTextUnit,
+} from "@/lib/domain/caseMappingRows";
 import {
 	columnWordingRole,
 	imageDescriptionWordingId,
@@ -1075,6 +1079,13 @@ export function imageDescriptions(
 			id: imageDescriptionWordingId(column.uuid, role, entry),
 			name,
 			localeId: `${idBase}.alt_text.${name}`,
+			imageLocaleId: `${idBase}.enum.${name}`,
+			imageLocale: {
+				columnUuid: column.uuid,
+				rowUuid: caseMappingRowUuid(column.uuid, entry),
+				view: caseImageView(ctx.target === "search", ctx.detailKind === "long"),
+				entry,
+			},
 		};
 	});
 }
@@ -1432,10 +1443,17 @@ function propertyDisplayProjection(
 			const strings: Record<string, string> = {};
 			const xpath = imageMapDisplayXpath(column, field, ctx, (index) => {
 				const entry = column.mapping[index];
-				if (entry.filesByCode === undefined) return undefined;
+				const view = caseImageView(
+					ctx.target === "search",
+					ctx.detailKind === "long",
+				);
+				if (
+					entry.filesByCode === undefined &&
+					entry.imageOverrides?.[view] === undefined
+				)
+					return undefined;
 				const name = keyAsVariable(keys[index]);
 				const id = `${stem}.enum.${name}`;
-				ctx.imageMappingLocales?.set(id, entry);
 				variables.push(el("variable", { name }, [el("locale", { id })]));
 				strings[id] = "";
 				return w.imageMappingVariable(keys[index]);

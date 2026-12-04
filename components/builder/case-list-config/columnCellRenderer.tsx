@@ -200,11 +200,21 @@ function renderPreviewValue(
 	if (value.kind === "image") {
 		return (
 			<SimpleTooltip content={value.text}>
-				<ProjectMediaImage
-					assetId={value.assetId}
-					alt={value.altText ?? value.text}
-					className="inline-block size-5 rounded-sm object-cover"
-				/>
+				{value.assetId ? (
+					<ProjectMediaImage
+						assetId={value.assetId}
+						alt={value.altText ?? value.text}
+						className="inline-block size-5 rounded-sm object-cover"
+					/>
+				) : (
+					// biome-ignore lint/performance/noImgElement: Resolve the worker’s image in the browser.
+					<img
+						src={value.address}
+						referrerPolicy="no-referrer"
+						alt={value.altText ?? value.text}
+						className="inline-block size-5 rounded-sm object-cover"
+					/>
+				)}
 			</SimpleTooltip>
 		);
 	}

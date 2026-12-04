@@ -555,8 +555,10 @@ export function buildShortDetail(args: {
 				field.column,
 				field.position + 1,
 				ctx,
-			))
+			)) {
 				wordingUnits[key.localeId] = key.id;
+				ctx.imageMappingLocales?.set(key.imageLocaleId, key.imageLocale);
+			}
 		mergeFieldStrings(strings, translationUnits, emission);
 		Object.assign(
 			wordingUnits,

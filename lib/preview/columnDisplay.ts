@@ -8,6 +8,7 @@ import { isCalendarCaseProperty } from "@/lib/domain/standardCaseProperties";
 
 type ProseProjector = (template: ProseTemplate) => string;
 
+import type { ImageMapEntry } from "@/lib/domain";
 import {
 	type CaseProperty,
 	type Column,
@@ -16,6 +17,7 @@ import {
 	type PropertyColumn,
 	TIME_SINCE_UNIT_DAYS,
 } from "@/lib/domain";
+import type { CaseImageOverride } from "@/lib/domain/caseImageFiles";
 import type { ExpressionContext } from "@/lib/domain/expression";
 import {
 	type CaseReading,
@@ -55,6 +57,10 @@ export type ColumnDisplayContext = {
 		column: Column["uuid"],
 		row: CaseMappingRow,
 	) => string | undefined;
+	readonly imageFile?: (row: ImageMapEntry) => {
+		readonly reference?: CaseImageOverride;
+		readonly visible?: CaseImageOverride;
+	};
 	readonly caseProperties: readonly CaseProperty[];
 	/** The catalog entry of the property each column read through a relation
 	 *  shows, from the case type its walk reaches, by column. Absent or
@@ -216,6 +222,7 @@ export function projectColumnDisplay(
 				context.projectProse,
 				context.readsCaseImageDescriptions !== false,
 				(row) => context.imageDescription?.(column.uuid, row),
+				context.imageFile,
 			);
 		case "calculated":
 			return projectCalculatedValue(
@@ -445,6 +452,7 @@ function projectImageMappedValue(
 	projectProse: ProseProjector,
 	readsDescription: boolean,
 	description: (row: CaseMappingRow) => string | undefined,
+	imageFile: ColumnDisplayContext["imageFile"],
 ): PreviewFormattedValue {
 	const index = firstMatchingRuleIndex(mapping, source, row);
 	if (index === undefined) return unsupportedStoredValue();
@@ -456,7 +464,13 @@ function projectImageMappedValue(
 	const altText = !readsDescription
 		? undefined
 		: match && (description(match) ?? match.altText);
-	return match?.assetId === undefined
+	const file =
+		match === undefined
+			? undefined
+			: imageFile
+				? imageFile(match).visible
+				: match.assetId;
+	return match === undefined || file === undefined
 		? {
 				kind: "value",
 				text: readsDescription && match ? altText || "\u00a0" : "",
@@ -467,7 +481,9 @@ function projectImageMappedValue(
 					? projectProse(option.label)
 					: (match.value ?? match.altText ?? ""),
 				...(altText !== undefined && { altText }),
-				assetId: match.assetId,
+				...(typeof file === "string"
+					? { assetId: file }
+					: { address: file.address }),
 			};
 }
 
@@ -658,14 +674,17 @@ export type PreviewFormattedValue =
 			readonly text: string;
 			readonly dateTime?: string;
 	  }
-	| {
+	| ({
 			readonly kind: "image";
 			readonly altText?: string;
 			readonly text: string;
-			readonly assetId: NonNullable<
-				Extract<Column, { kind: "image-map" }>["mapping"][number]["assetId"]
-			>;
-	  }
+	  } & (
+			| {
+					readonly assetId: NonNullable<ImageMapEntry["assetId"]>;
+					readonly address?: never;
+			  }
+			| { readonly address: string; readonly assetId?: never }
+	  ))
 	| {
 			readonly kind: "fallback";
 			readonly text: string;

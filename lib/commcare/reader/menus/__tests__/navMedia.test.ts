@@ -29,6 +29,7 @@ import {
 	navigationFilesInLanguage,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
+import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
 import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
 import { localAppStringTable } from "../../../appStrings";
@@ -1486,6 +1487,73 @@ describe("an override of a generated media key in `translations`", () => {
 			);
 		},
 	);
+
+	it("keeps the same image rule's independent Results and Details files", async () => {
+		const result = await readWithMedia(caseListApp(), (json) => {
+			const menu = json.modules[1];
+			menu.media_image = { en: OTHER_ICON, es: OTHER_ICON };
+			const details = menu.case_details as Record<
+				string,
+				Record<string, unknown>
+			>;
+			for (const view of ["short", "long"])
+				details[view].columns = [
+					{
+						model: "case",
+						field: "name",
+						format: "enum-image",
+						header: { en: "Status" },
+						enum: [{ key: "Ready", value: { en: MENU_ICON, es: MENU_ICON } }],
+					},
+				];
+			json.translations = {
+				en: {
+					"m1.case_short.case_name_1.enum.kReady": OTHER_ICON,
+					"m1.case_short.case_name_1.enum.kMissing": OTHER_ICON,
+				},
+				es: { "m1.case_long.case_name_1.enum.kReady": OTHER_ICON },
+			};
+		});
+		expect(findings(result)).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error("The localized case list did not read.");
+		expect(result.draft.facts.unusedTranslationKeys).toContain(
+			"/translations/en/m1.case_short.case_name_1.enum.kMissing",
+		);
+		const doc = result.draft.doc;
+		const asset = testMediaAssetId("other-icon");
+		const [column] =
+			doc.modules[doc.moduleOrder[1]].caseListConfig?.columns ?? [];
+		if (column?.kind !== "image-map")
+			throw new Error("Expected the case image map.");
+		const row = column.mapping[0];
+		expect(row.imageOverrides).toEqual({
+			caseRows: { en: asset },
+			caseDetails: { es: asset },
+		});
+		const image = workerCaseImageFile(doc, "eng");
+		expect(image(row, "caseRows").visible).toBe(asset);
+		expect(image(row, "caseDetails").visible).toBe(
+			testMediaAssetId("menu-icon"),
+		);
+		const assets = manifestFor(doc);
+		const emitted = expandDoc(doc, { assets });
+		const next = jrFileRef(assets.get(asset)?.wirePath ?? "");
+		const firstKey = "m1.case_short.case_name_1.enum.kReady";
+		const secondKey = "m1.case_long.case_name_1.enum.kReady";
+		expect(emitted.translations?.en?.[firstKey]).toBe(next);
+		expect(emitted.translations?.es?.[secondKey]).toBe(next);
+		const { tables } = compileCczParts(emitted, doc.appName, doc, {
+			assets,
+			runtimeTarget: {
+				server: "production",
+				domain: "case-image-proof",
+				appId: doc.appId,
+			},
+		});
+		expect(tables.en.get(firstKey)).toBe(next);
+		expect(tables.es.get(secondKey)).toBe(next);
+	});
 
 	it("keeps an HTTP icon when the ordinary icon activates the locale but has no file", async () => {
 		const missing = "jr://file/commcare/image/original-unmapped.png";

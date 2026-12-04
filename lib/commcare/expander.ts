@@ -91,6 +91,7 @@ import {
 import { projectSearchOf } from "@/lib/domain/modules";
 import type { NavigationMedia } from "@/lib/domain/navigationMedia";
 import { advancedActionsWithEntry } from "./advancedEntryValues";
+import { caseImageOverridesForHq } from "./caseImageOverrides";
 import { type FormCaseWirePlan, planFormCaseWire } from "./casePlacementPlan";
 import {
 	caseListFormLabelUnit,
@@ -1151,6 +1152,14 @@ function appLevelValues(
 					localization,
 					projection.options.assets,
 				);
+	const caseImageOverrides =
+		projection === undefined
+			? undefined
+			: caseImageOverridesForHq(
+					projection.plan,
+					localization,
+					projection.options,
+				);
 	const appNameByLanguage = localization.textMap(
 		makeTranslationUnitId("app", "name"),
 	);
@@ -1186,6 +1195,7 @@ function appLevelValues(
 						),
 						...overrides[language],
 						...mediaOverrides?.get(language),
+						...caseImageOverrides?.get(language),
 					},
 				];
 			}),

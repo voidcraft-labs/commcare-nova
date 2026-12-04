@@ -1107,6 +1107,10 @@ it("round-trips two independently placed owner effects on a fresh case", async (
 	expect(outcome.draft.doc.forms[FORM].caseOperations).toEqual([
 		{
 			...change,
+			ownerAfterCreate: {
+				...change.ownerAfterCreate,
+				nativeUpdate: { guarded: true, position: 0 },
+			},
 			placement: { kind: "save-to-case", path: ["nova_operations", "mk"] },
 		},
 	]);
