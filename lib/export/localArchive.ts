@@ -141,7 +141,10 @@ export function streamLocalArchive(
 				: textMember(path, text),
 		),
 		...Object.entries(parts.tables).map(([dir, table]) =>
-			textMember(appStringsMemberPath(dir), localeFileText(table)),
+			textMember(
+				appStringsMemberPath(dir),
+				localeFileText(table, parts.retainedAudioLocales),
+			),
 		),
 		...mediaMembers(options.assets),
 	]);

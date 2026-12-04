@@ -433,7 +433,10 @@ export function isLocaleFileValue(value: string): boolean {
  * project space's text where it reads it (`targetFacts.ts::targetFactsFromSource`)
  * and builds its own keys from indexes and identifiers, and throws.
  */
-export function localeFileText(table: ReadonlyMap<string, string>): string {
+export function localeFileText(
+	table: ReadonlyMap<string, string>,
+	retainedAudioLocales?: ReadonlySet<string>,
+): string {
 	const lines: string[] = [];
 	/* The messages name neither the key nor the value: either can be text the
 	 * project space holds, and a thrown error reaches the logs. */
@@ -446,6 +449,16 @@ export function localeFileText(table: ReadonlyMap<string, string>): string {
 			);
 		}
 		if (!isLocaleFileValue(value)) {
+			if (retainedAudioLocales?.has(key)) {
+				// HQ keeps the raw override. This archive carries only the one
+				// record Core loads if its address runs over a physical line.
+				const [first, ...rest] = localeFileLines(hqLocaleFileValue(value));
+				if (!rest.some((line) => readLocaleLineAsCore(line) !== undefined)) {
+					const line = `${key}=${first ?? ""}`;
+					if (readLocaleLineAsCore(line) !== undefined) lines.push(line);
+					continue;
+				}
+			}
 			throw new Error(
 				"Nova's compiler was about to write an app string a device reads as no one record: one holding a carriage return, which ends its line, or only control characters, which leave the line defining nothing. " +
 					"Nova's gate admits neither in an app string, and the project space's text is left out where it holds one, so look at what put this value in the app-string table.",

@@ -114,7 +114,7 @@ import {
 	selectedCaseSessionDatum,
 	sessionDataRef,
 } from "@/lib/commcare/formLinkProjection";
-import { localeFileText } from "@/lib/commcare/localeFile";
+import { isLocaleFileValue, localeFileText } from "@/lib/commcare/localeFile";
 import {
 	type CommCareLocalization,
 	commCareLocalization,
@@ -339,6 +339,7 @@ export type CompilePartsOptions = Omit<CompileOptions, "lookup"> & {
 
 /** An archive's content before its app-string tables are serialized. */
 export interface CczParts {
+	readonly retainedAudioLocales: ReadonlySet<string>;
 	/** Every text entry of the archive but each language's `app_strings.txt`, by its path. */
 	readonly files: Readonly<Record<string, string>>;
 	/** The media bundle's byte entries, as `packageCcz` takes them. */
@@ -417,7 +418,10 @@ export function compileCcz(
 	});
 	const files: Record<string, string> = { ...parts.files };
 	for (const [dir, table] of Object.entries(parts.tables)) {
-		files[appStringsMemberPath(dir)] = localeFileText(table);
+		files[appStringsMemberPath(dir)] = localeFileText(
+			table,
+			parts.retainedAudioLocales,
+		);
 	}
 	return packageCcz(files, parts.mediaEntries);
 }
@@ -1694,35 +1698,40 @@ export function compileCczParts(
 					generatedText,
 				);
 	const tables: Record<string, ReadonlyMap<string, string>> = {};
+	const retainedAudioLocales = new Set<string>();
 	for (const [language, dir] of langDirs) {
 		const table = new Map<string, string>();
 		for (const [localeId, source] of Object.entries(appStrings)) {
 			const menuFile = menuMediaLocales.get(localeId);
 			if (menuFile && assets) {
-				const configured =
-					dir === "default"
-						? localization.navigationMedia(language, menuFile.carrier)
-						: localization.menuMediaOverride(language, menuFile.carrier);
-				const ordinary =
-					dir === "default"
-						? undefined
-						: localization.ordinaryMenuMedia(language, menuFile.carrier);
 				if (menuFile.role === "audioLabel") {
-					const address =
-						configured.audioAddress ??
-						(configured.audioLabel === undefined
-							? ordinary?.audioAddress
-							: undefined);
-					if (address !== undefined) {
-						table.set(localeId, address);
-						continue;
+					const audio = localization.menuAudioLocale(
+						language,
+						menuFile.carrier,
+						dir === "default",
+					);
+					if (audio !== undefined) {
+						if (typeof audio !== "string" && !isLocaleFileValue(audio.address))
+							retainedAudioLocales.add(localeId);
+						table.set(
+							localeId,
+							typeof audio === "string"
+								? requireAssetRef(audio, assets, "local menu translation")
+								: audio.address,
+						);
 					}
+					continue;
 				}
-				const value = configured[menuFile.role] ?? ordinary?.[menuFile.role];
-				if (value && value !== "blank")
+				const icon =
+					dir === "default"
+						? localization.navigationMedia(language, menuFile.carrier).icon
+						: (localization.menuMediaOverride(language, menuFile.carrier)
+								.icon ??
+							localization.ordinaryMenuMedia(language, menuFile.carrier).icon);
+				if (icon && icon !== "blank")
 					table.set(
 						localeId,
-						requireAssetRef(value, assets, "local menu translation"),
+						requireAssetRef(icon, assets, "local menu translation"),
 					);
 				continue;
 			}
@@ -1782,6 +1791,7 @@ export function compileCczParts(
 	return {
 		files,
 		mediaEntries: mediaBundle.cczEntries,
+		retainedAudioLocales,
 		tables,
 		appStringUnits,
 		wordingUnits: Object.fromEntries(wording),
