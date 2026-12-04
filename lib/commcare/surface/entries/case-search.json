@@ -4403,6 +4403,29 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/address-receiver-combined-event-subscriptions",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address receiver subscribes to several picker events or a namespaced event",
+		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
+		"valueClass": "address-receiver-combined-event-subscriptions",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps fills the answer on any matching address event. The receiver retains the picker identities and the whole selector, which also groups recipients with the same spelling.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (prompt absent)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "prompt absent" }
+		},
+		"emission": {
+			"cell": "The saved event list with current names for its linked address inputs",
+			"markers": []
+		},
+		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
+	},
+	{
 		"id": "case-search/receiver-expression",
 		"area": "case-search",
 		"section": "Case search",

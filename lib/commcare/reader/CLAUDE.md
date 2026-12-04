@@ -1161,6 +1161,13 @@ default out before the query manager seeds answers.
 When a text receiver uses a reserved object member as an address part, the
 reader offers a repair because the picker publishes no part under that name.
 
+The receiver's event list can name several pickers or a namespaced
+subscription. Bind each active event to its picker UUID independently.
+Keep inactive events, event spacing, namespaces, the address parts and
+the suffix. Web Apps groups recipients by the exact complete string.
+Preview uses the same grouping and either active picker can update it.
+
+
 A Save to Case survey can retype its freshly created, unlinked case. The one
 property reads a root Text question before the retype and a root Date question
 in the unconditional replacement. The required Date stays visible. An optional

@@ -51344,6 +51344,29 @@
 		]
 	},
 	{
+		"id": "hq-search/two-address-fields-fill-one-answer",
+		"base": "hq-search",
+		"entry": "case-search/address-receiver-combined-event-subscriptions",
+		"change": { "op": "named", "name": "address_picker_with_two_topics" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/3/addressReceiver/kind",
+				"value": "address-events"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/3/addressReceiver/subscriptions/0/event/namespace",
+				"value": ".area"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/3/addressReceiver/subscriptions/1/event/kind",
+				"value": "picker"
+			}
+		]
+	},
+	{
 		"id": "hq-search/two-fields-receive-from-the-address-picker",
 		"base": "hq-search",
 		"entry": "case-search/address-picker-receiver-on-a-search-screen",

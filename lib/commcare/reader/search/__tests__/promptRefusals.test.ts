@@ -242,6 +242,54 @@ it.each([
 	},
 );
 
+it("keeps a namespaced address event list through a Nova picker rename", async () => {
+	const selector = " home.area  office absent -region||city-saved-group";
+	const { doc } = await documentOf((body) => {
+		sharedAddress(body);
+		const fields = promptsOf(body);
+		fields.splice(1, 0, {
+			...fields[0],
+			name: "office",
+			label: { en: "Office" },
+		});
+		fields[2].receiver_expression = selector;
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const [home, office, village] =
+		doc.modules[moduleUuid].caseListConfig?.searchInputs ?? [];
+	if (office?.kind !== "address")
+		throw new Error("Expected the original address picker");
+	expect(village.addressReceiver).toEqual({
+		kind: "address-events",
+		subscriptions: [
+			{
+				before: " ",
+				event: { kind: "picker", source: home.uuid, namespace: ".area" },
+			},
+			{ before: "  ", event: { kind: "picker", source: office.uuid } },
+			{ before: " ", event: { kind: "inactive", name: "absent" } },
+		],
+		trailingSpace: " ",
+		parts: ["region", "city"],
+		suffix: "saved-group",
+	});
+	expect(promptsOf(exportedBody(doc))[2].receiver_expression).toBe(selector);
+	const changed = produce(doc, (draft) => {
+		applyMutations(draft, [
+			{
+				kind: "updateSearchInput",
+				moduleUuid,
+				uuid: office.uuid,
+				searchInput: { ...office, name: "office_address" },
+			},
+		]);
+	});
+	expect(runValidation(changed, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	expect(promptsOf(exportedBody(changed))[2].receiver_expression).toBe(
+		selector.replace("office", "office_address"),
+	);
+});
+
 it.each(["home||city", "home||city||region", "absent", "a||b||c||d||e"])(
 	"keeps the unmatched topic %s beside a live address subscription",
 	async (topic) => {

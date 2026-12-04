@@ -522,11 +522,12 @@ Workers in CommCare use their device’s stored case order.
 
 **Address search** lets workers choose a place in Web Apps. A text field or
 a choice field can fill from part of that address. Its
-**Fill from an address** setting lets you pick the address field and the
-parts to try in order. A multiple-choice field adds a choice when exactly one label
+**Fill from an address** setting lets you pick an address field and the
+parts to try in order. **Add another address field** lets the same answer
+fill from either picker. Each new address selection uses those same parts. A multiple-choice field adds a choice when exactly one label
 matches. A single-choice field uses the matched option’s displayed position as its saved value. For example, keys `0` and `1` work when both options appear. If a filter leaves only the second option, its position becomes `0`. Web Apps fills the option whose saved value is that position, which can select a different label or clear the field. If there is no unique match or the worker clears the address, Web Apps selects the option coded `-1` when present. Preview shows the same result. In Web Apps, rows with the same choice value share one option and the last row supplies its label. Clearing the address keeps choices already added to a multiple-choice field. Workers can also enter or change those answers themselves.
 
-When several fields use the same address field, parts, and saved suffix, Web Apps updates them together. Fields brought in with different suffixes keep their selections separate. If any is a text field, every field receives the component text as its value. For a group of choice fields, Web Apps looks for one matching label across the entire group. The first field determines whether Web Apps adds a value to the selection or assigns a position.
+When several fields share exactly the same address subscription, Web Apps updates them together. This includes the address fields, their saved order, the parts, and any suffix from HQ. Fields brought in with different suffixes keep their selections separate. If any is a text field, every field receives the component text as its value. For a group of choice fields, Web Apps looks for one matching label across the entire group. The first field determines whether Web Apps adds a value to the selection or assigns a position.
 On Android, a single-choice Search field can show only one selected row. If two rows a worker can see together have the same saved value, choosing that value stops the Search screen. The rows can share a value when a filter offers them separately. Web Apps can display shared values in its single-choice field.
 
 A hidden text field can also receive part of an address. In Web Apps, its answer can change which choices another Search field offers. Clearing Search also clears that hidden answer.

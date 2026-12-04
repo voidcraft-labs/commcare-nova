@@ -455,6 +455,9 @@ export const PLATFORM_CELLS: Readonly<
 	"case-search/address-receiver-shared-with-a-choice-field@android": model(
 		"search-single-address-android",
 	),
+	"case-search/address-receiver-combined-event-subscriptions@android": model(
+		"search-address-event-list-android",
+	),
 	"case-search/address-receiver-single-choice-lookup-position@android": model(
 		"search-single-address-android",
 	),
