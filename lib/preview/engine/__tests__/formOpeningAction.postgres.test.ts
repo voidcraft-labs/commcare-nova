@@ -277,13 +277,15 @@ it.each(["family", "member"])(
 );
 
 it.each([
-	["always", "before"],
-	["always", "2025-04-06"],
-	["edit", "before"],
-	["edit", "2025-04-06"],
+	["always", "before", true],
+	["always", "2025-04-06", true],
+	["always", "before", false],
+	["edit", "before", true],
+	["edit", "before", false],
+	["edit", "2025-04-06", true],
 ] as const)(
-	"saves the Basic worker calendar day in signed Preview with %s and opening value %s",
-	async (mode, previous) => {
+	"saves the Basic worker calendar day in signed Preview with %s, opening value %s and relevance %s",
+	async (mode, previous, relevant) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic Basic worker calendar day");
 		const sourceInput = JSON.parse(
 			readFileSync(
@@ -293,7 +295,7 @@ it.each([
 		) as LaneReadInput;
 		const imported = await readForLane(sourceInput);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
-		const app = `signed-worker-day-${mode}-${previous}`;
+		const app = `signed-worker-day-${mode}-${previous}-${relevant}`;
 		const source = { ...imported.doc, appId: app };
 		const [module] = source.moduleOrder;
 		const form = source.formOrder[module][3];
@@ -314,7 +316,7 @@ it.each([
 					kind: "updateField",
 					uuid: question,
 					targetKind: "datetime",
-					patch: { label },
+					patch: { label, ...(!relevant && { relevant: matchNone() }) },
 				},
 			],
 			LOOKUP_CONTEXT_UNAVAILABLE,
@@ -398,7 +400,10 @@ it.each([
 				openingLookup: restoreOpeningLookup(opening.projection.lookup),
 			});
 			const instant = "2025-04-06T06:24:47.125Z";
-			expect(await engine.setValueAtAsync("/data/seen_at", instant)).toBe(true);
+			if (relevant)
+				expect(await engine.setValueAtAsync("/data/seen_at", instant)).toBe(
+					true,
+				);
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: request.bound },
 				request.entry,
@@ -436,7 +441,7 @@ it.each([
 				{
 					case_id: "own-worker",
 					day:
-						mode === "edit" && previous === "2025-04-06"
+						!relevant || (mode === "edit" && previous === "2025-04-06")
 							? "changed after opening"
 							: "2025-04-06",
 					kept: null,
@@ -446,9 +451,265 @@ it.each([
 					case_id: "visited-household",
 					day: null,
 					kept: "original note",
-					full_clock: true,
+					full_clock: relevant ? true : null,
 				},
 			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
+
+it.each([
+	["calculation", "clock", "date", "prior", undefined],
+	["calculation", "pending", "string", "prior", "pending"],
+	["calculation", "007", "string", "7", "007"],
+	[
+		"calculation",
+		"2025-04-06T01:30:00.000Z",
+		"string",
+		"prior",
+		"2025-04-06T01:30:00.000000Z",
+	],
+	["edited-only", "number", "number", "007", "007"],
+	["edited-only", "number", "number", "8", "7"],
+	["edited-only", "true", "boolean", "pending", "pending"],
+	["edited-only", "true", "boolean", "", "1"],
+	["edited-only", "false", "boolean", "", ""],
+	["edited-only", "false", "boolean", "pending", "0"],
+	["edited-only", "007", "string", "7", "007"],
+	["basic-parent", "clock", "date", "prior", undefined],
+	["basic-parent", "007", "string", "7", "007"],
+	["advanced-parent", "clock", "date", "prior", undefined],
+	["advanced-parent", "007", "string", "7", "007"],
+] as const)(
+	"keeps the native Hidden Value result class in signed Preview with %s, answer %s (%s), and prior value %s",
+	async (sourceKind, note, scalar, prior, receivedText) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic typed Hidden Value opening");
+		const advanced = sourceKind === "advanced-parent";
+		const linked = advanced || sourceKind === "basic-parent";
+		const inputName = linked
+			? `linked-case-update-${sourceKind}-hidden-clock-source`
+			: `typed-hidden-mixed-${sourceKind}-source`;
+		const property = advanced
+			? "last_member_visit"
+			: linked
+				? "status_note"
+				: "visit_day";
+		const questionId = advanced ? "notes" : linked ? "status_note" : "note";
+		const destination = advanced
+			? "selected-district"
+			: linked
+				? "selected-household"
+				: "visited-person";
+		const input = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${inputName}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(input);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = "signed-native-hidden-scalar";
+		const source = { ...imported.doc, appId: app };
+		const module = source.moduleOrder[linked ? 1 : 0];
+		const [form] = source.formOrder[module];
+		const field = (id: string) =>
+			source.fieldOrder[form].find((uuid) => source.fields[uuid]?.id === id);
+		const question = field(questionId);
+		const hidden = field("recorded_at");
+		if (!question || !hidden) throw new Error("The HQ form lost a question.");
+		const label = {
+			parts: [{ kind: "text" as const, text: "Record the household visit" }],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: question,
+					targetKind: "text",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'visited-person',$4,'Visited person','open',$3,'{"kept":"original note"}')`,
+			[app, project, member.id, linked ? "member" : "person"],
+		);
+		if (linked) {
+			await pool.query(
+				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+				VALUES ($1,$2,'selected-household','household','Selected household','open',$3,'{"kept":"original note"}'),
+				 ($1,$2,'other-household','household','Another household','open',$3,'{}'),
+				 ($1,$2,'selected-district','district','Selected district','open',$3,'{"kept":"original note"}'),
+				 ($1,$2,'other-district','outreach','Another district','open',$3,'{}')`,
+				[app, project, member.id],
+			);
+			await pool.query(
+				`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+				VALUES ('visited-person','selected-household','household','parent','child',1),
+				 ('selected-household','selected-district','district','parent','child',1)`,
+			);
+		}
+		await pool.query(
+			`UPDATE cases SET properties=properties||jsonb_build_object($4::text,$5::text)
+			WHERE app_id=$1 AND project_id=$2 AND case_id=$3`,
+			[app, project, destination, property, prior],
+		);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const saved = hydratePersistedBlueprint(context.blueprint);
+		expect(saved.fields[question]).toMatchObject({ label });
+		const parent = saved.modules[module].parentCaseModuleUuid;
+		const request = {
+			app,
+			module,
+			form,
+			run: v7(),
+			entry: v7(),
+			blueprintDigest: await blueprintRevisionDigest(saved),
+			bound: ["visited-person"],
+			...(parent && { parentChoices: { [parent]: ["selected-household"] } }),
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw new Error(JSON.stringify(opening));
+		const cases = restoreOpeningCases(
+			opening.projection.cases,
+			saved.caseTypes,
+		);
+		const person = cases.rows.find(
+			({ case_id }) => case_id === "visited-person",
+		);
+		if (!person)
+			throw new Error("The signed restore omitted the visited person.");
+		const household = cases.rows.find(
+			({ case_id }) => case_id === "selected-household",
+		);
+		if (linked) {
+			await pool.query(
+				`UPDATE case_indices SET ancestor_id=$2,target_case_type=$3
+				WHERE case_id=$1 AND identifier='parent'`,
+				advanced
+					? ["selected-household", "other-district", "outreach"]
+					: ["visited-person", "other-household", "household"],
+			);
+		}
+		const docs = createBlueprintDocStore();
+		docs.getState().load(saved);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(docs);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(person)],
+				menuSelections:
+					parent && household
+						? {
+								[parent]: {
+									caseType: "household",
+									cases: [previewCaseChoiceOf(household)],
+								},
+							}
+						: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			expect(await engine.setValueAtAsync(`/data/${questionId}`, note)).toBe(
+				true,
+			);
+			if (advanced)
+				expect(
+					await engine.setValueAtAsync("/data/visited_on", "2026-01-30"),
+				).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: request.bound },
+				request.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not prepare the signed visit.");
+			const answer = ready.mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === hidden,
+			);
+			expect(answer?.untypedAnswerClass).toBe(scalar);
+			expect(typeof answer?.value).toBe("string");
+			const deviceValue =
+				scalar === "date" ? String(answer?.value).slice(0, 10) : answer?.value;
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opening.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			if (result.kind !== "followup") throw new Error(JSON.stringify(result));
+			const expected = receivedText ?? deviceValue;
+			if (expected !== prior)
+				expect(
+					result.caseDatabasePatch?.rows.find(
+						({ case_id }) => case_id === destination,
+					)?.properties,
+				).toMatchObject({ kept: "original note", [property]: deviceValue });
+			const { rows } = await pool.query(
+				"SELECT properties FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
+				[app, project, destination],
+			);
+			expect(rows).toEqual([
+				{
+					properties: {
+						kept: "original note",
+						[property]: expected,
+					},
+				},
+			]);
+			if (linked) {
+				const untouched = await pool.query(
+					"SELECT properties FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
+					[app, project, advanced ? "other-district" : "other-household"],
+				);
+				expect(untouched.rows).toEqual([{ properties: {} }]);
+			}
+			if (advanced) {
+				const householdWrite = await pool.query(
+					"SELECT properties->>'last_member_visit' AS visit FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id='selected-household'",
+					[app, project],
+				);
+				expect(householdWrite.rows).toEqual([{ visit: "2026-01-30" }]);
+			}
 		} finally {
 			engine.dispose();
 			await engine.awaitSettled();

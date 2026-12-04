@@ -204,6 +204,19 @@ export function sessionContextPath(field: SessionContextField): WirePath {
 
 /** Lower admitted domain expressions once. Serializers own every lexical choice. */
 export function toWire(expr: Expression, ctx: WireBuildContext): WireExpr {
+	if (expr.kind === "call" && expr.fn === "device-datetime-default") {
+		const slot = ctx.types.slot;
+		if (
+			expr.args.length !== 1 ||
+			ctx.types.ruleSet !== "form" ||
+			slot.entity !== "field" ||
+			slot.slot !== "default_value"
+		)
+			throw new Error(
+				"The device's starting value needs a Date and time bind.",
+			);
+		expr = expr.args[0];
+	}
 	const { normalized, context } = prepareWire(expr, ctx);
 	// Core parses each itemset expression with XPathReference.getPathExpr.
 	if (isQueriedChoiceSlot(ctx.types.slot.slot)) {
@@ -257,6 +270,8 @@ export function startingDatetimeWire(
 	expr: Expression,
 	ctx: WireBuildContext,
 ): WireExpr {
+	if (expr.kind === "call" && expr.fn === "device-datetime-default")
+		return toWire(expr, ctx);
 	const { normalized, context } = prepareWire(expr, ctx);
 	return deviceTemporalValue(normalized, context);
 }
@@ -1032,7 +1047,7 @@ const NODE_SET_ARGUMENT: Partial<
 };
 
 function emitCall(
-	fn: Exclude<CallFunction, "normalize-space">,
+	fn: Exclude<CallFunction, "normalize-space" | "device-datetime-default">,
 	callArgs: readonly Expression[],
 	ctx: Context,
 	use: Use,
@@ -1135,6 +1150,10 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "negate":
 			return w.neg(emit(expr.value));
 		case "call": {
+			if (expr.fn === "device-datetime-default")
+				throw new Error(
+					"The device's starting value needs a Date and time bind.",
+				);
 			const repeat = formPositionField(expr);
 			const positioned =
 				repeat === undefined

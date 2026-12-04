@@ -16364,6 +16364,28 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/tile-grouped-by-missing-connection-attribute",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/case-tile-group-by-missing-connection-attribute",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 1, "name": "Follow-ups" },
+		"change": {
+			"op": "named",
+			"name": "tile_grouped_by_missing_connection_attribute"
+		}
+	},
+	{
+		"id": "hq-case-lists/tile-grouped-by-missing-filtered-attribute",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/case-tile-group-by-missing-connection-attribute",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 1, "name": "Follow-ups" },
+		"change": {
+			"op": "named",
+			"name": "tile_grouped_by_missing_filtered_attribute"
+		}
+	},
+	{
 		"id": "hq-case-lists/tile-grouped-by-last-position",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-tile-group-uses-last-position",

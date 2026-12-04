@@ -3505,12 +3505,6 @@ invalid_basic_index_name = _subcase_reader(
 )
 
 
-nonxml_basic_index_name = _subcase_reader(
-    lambda form, subcase: _basic_form_has_parent_case(form)
-    and _named_basic_index(subcase) and not _index_is_xml_name(subcase["reference_id"])
-)
-
-
 # The retired manifest entry also read dormant rows. Frozen controls
 # carrying that entry still exercise the exact old predicate.
 stored_extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
@@ -16193,6 +16187,33 @@ def _tile_connection_step(identifier):
         return (name, tests)
 
 
+def _tile_missing_attribute(identifier):
+    match = re.search(r"/\s*@\s*([^\s/]+)\s*$", identifier)
+    if match is None:
+        return None
+    name = match.group(1)
+    if name in {"case_type", "relationship"} or not _tile_group_connection_name(name):
+        return None
+    connection = _tile_connection_step(identifier[:match.start()])
+    if not connection or not all(
+        _tile_position(test) or _tile_selector_test(test) for test in connection[1]
+    ):
+        return None
+    return connection[0], name
+
+
+def tile_group_by_missing_connection_attribute(use, manifest):
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    group, _ = tile
+    identifier = group.get("index_identifier")
+    missing = _tile_missing_attribute(identifier) if isinstance(identifier, str) else None
+    return bool(missing and all(name == "*" or _worker_name_acceptance(name) == (True, True) for name in missing))
+
+
 def _tile_filtered_connection(identifier):
     step = _tile_connection_step(identifier)
     return bool(step and step[0] != "*" and step[1] and all(_tile_selector_test(test) for test in step[1]))
@@ -16241,7 +16262,12 @@ def tile_group_web_apps_connection_name(use, manifest):
         return False
     group, _ = tile
     identifier = group.get("index_identifier")
-    step = _tile_connection_step(identifier) if isinstance(identifier, str) else None
+    if not isinstance(identifier, str):
+        return False
+    missing = _tile_missing_attribute(identifier)
+    if missing:
+        return any(name != "*" and _worker_name_acceptance(name) == (True, False) for name in missing)
+    step = _tile_connection_step(identifier)
     return bool(step and step[0] != "*" and _worker_name_acceptance(step[0]) == (True, False)
                 and all(_tile_position(test) or _tile_selector_test(test) for test in step[1]))
 
@@ -16325,6 +16351,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
     return (isinstance(identifier, str) and identifier != ""
             and not _tile_group_connection_name(identifier)
             and not _tile_group_connection_attribute(identifier)
+            and not _tile_missing_attribute(identifier)
             and not _tile_filtered_connection(identifier)
             and not _tile_wildcard_or_position(identifier)
             and not _tile_group_connection_with_interior_space(identifier)
@@ -16950,11 +16977,6 @@ VALUE_CLASSES = {
     "application-and-settings/34p-hq-build-spec-below-nova-s-floor": below_floor,
     "application-and-settings/50pp-hq-location-fixture-restore-only-hierarchical-fixture": only_hierarchical_fixture,
     "application-and-settings/a-non-empty-langs-code-outside-that-grammar-or-repeated": invalid_or_repeated_code,
-    "application-and-settings/translations-generated-menu-icon-without-mapping": generated_menu_icon_without_mapping,
-    "application-and-settings/translations-generated-menu-icon-only-in-media-map": generated_menu_icon_only_in_media_map,
-    "application-and-settings/translations-generated-menu-audio-only-in-media-map": generated_menu_audio_only_in_media_map,
-    "application-and-settings/translations-generated-menu-audio-outside-installation-languages": generated_menu_audio_outside_installation_languages,
-    "application-and-settings/translations-generated-menu-icon-outside-installation-languages": generated_menu_icon_outside_installation_languages,
     "application-and-settings/translations-key-that-is-no-locale-record-under-its-own-name": (
         translation_key_not_its_own
     ),
@@ -16971,8 +16993,6 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
-    "forms-and-case-writes/subcases-reference-id-unicode-writer": unicode_basic_index_name,
-    "forms-and-case-writes/subcases-reference-id-not-xml-name": nonxml_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
         not_name_question_repeat
@@ -17096,6 +17116,7 @@ VALUE_CLASSES = {
     "case-search/input-no-runtime-names": input_no_runtime_names,
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
+    "case-search/address-subscription-prevents-web-search-from-opening": address_subscription_prevents_web_search_opening,
     "case-search/receiver-expression": address_receive_outside_selector,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
     "case-search/address-receiver-matching-a-picker-without-a-component": address_receive_without_component,
@@ -17296,6 +17317,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": tile_group_index_starts_with_hyphen,
     "menus-and-case-lists/case-tile-group-identifier-with-interior-space": tile_group_index_has_interior_space,
     "menus-and-case-lists/case-tile-group-path-through-a-scalar-index": tile_group_index_traverses_scalar,
+    "menus-and-case-lists/case-tile-group-by-missing-connection-attribute": tile_group_by_missing_connection_attribute,
     "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
         tile_group_identifier_outside_supported_connections
     ),
@@ -17312,6 +17334,12 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "application-and-settings/translations-generated-menu-icon-without-mapping": generated_menu_icon_without_mapping,
+    "application-and-settings/translations-generated-menu-icon-only-in-media-map": generated_menu_icon_only_in_media_map,
+    "application-and-settings/translations-generated-menu-audio-only-in-media-map": generated_menu_audio_only_in_media_map,
+    "application-and-settings/translations-generated-menu-audio-outside-installation-languages": generated_menu_audio_outside_installation_languages,
+    "application-and-settings/translations-generated-menu-icon-outside-installation-languages": generated_menu_icon_outside_installation_languages,
+    "forms-and-case-writes/subcases-reference-id-unicode-writer": unicode_basic_index_name,
     "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": open_relationship_from_text_or_choice_answer,
     "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
         open_relationship_from_unrestricted_text
@@ -17339,7 +17367,6 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,
     "case-search/address-receiver-dormant-subscription": address_receiver_dormant_subscription,
-    "address-subscription-prevents-web-search-from-opening": address_subscription_prevents_web_search_opening,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,

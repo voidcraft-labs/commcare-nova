@@ -396,6 +396,10 @@ Preview, expression editing and publishing. Nova displays it as
 with the same argument. The presentation spelling is only a form-authoring
 function. An explicit date-and-time bind preserves a calculated clock, and a
 direct Basic calendar-day case write keeps the day in its separate case leaf.
+`device-datetime-default(...)` preserves the native cast of an opening
+assignment. It supplies the whole Date and time starting value. The emitter
+prints the argument itself, which the device assigns to the typed answer.
+The checker validates the argument and the starting-value position.
 
 ## Blank semantics: a locked invariant
 

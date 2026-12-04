@@ -2299,11 +2299,18 @@ export function bindSlot(
 		parsed.expression,
 		prepared.syntax,
 	);
-	const candidate =
+	const typed =
 		explicit?.candidate ??
 		(context === undefined
 			? parsed.expression
 			: typedWhereRequired(parsed.expression, context));
+	const candidate = retainDeviceDatetimeDefault(
+		doc,
+		pending,
+		env,
+		typed,
+		prepared.syntax,
+	);
 	// A name of plain ASCII letters can still be one a slot refuses (a form's
 	// read of a table tagged __proto__, which HQ's form builder drops).
 	if (env.lookup.size > 0 && catalogNeedsNameDiagnostics(env)) {
@@ -2329,6 +2336,49 @@ export function bindSlot(
 			...(sites.listedCaseInQuery && { listedCaseInQuery: true }),
 		},
 	};
+}
+
+/** Keep a native starting expression when its own cast preserves a clock
+ * differently from Nova's normalized starting value. */
+function retainDeviceDatetimeDefault(
+	doc: BlueprintDoc,
+	pending: PendingExpression,
+	env: ExpressionReadEnv,
+	expression: Expression,
+	source: FormSyntax,
+): Expression {
+	const ref = pending.ref;
+	if (ref.entity !== "field" || ref.slot !== "default_value") return expression;
+	const field = doc.fields[ref.uuid];
+	if (field?.kind !== "hidden" || field.answerType !== "datetime")
+		return expression;
+	const compare = compareOptionsFor(doc, pending, env, "form");
+	const sameStartingValue = (
+		candidate: Expression,
+		rewrites?: RewriteControl,
+	) => {
+		const printed = printedSyntax(doc, pending, candidate, env, rewrites);
+		return (
+			printed !== undefined &&
+			firstDifference(source, printed, compare) === undefined
+		);
+	};
+	if (sameStartingValue(expression)) return expression;
+	const retained: Expression = {
+		kind: "call",
+		fn: "device-datetime-default",
+		args: [expression],
+	};
+	// The reader already proves that a starting value reads the same answer
+	// through either its absolute path or current(). Compare both cast forms
+	// with that spelling rule so it cannot mask an actual change to the cast.
+	const unrelocated: RewriteControl = {
+		withhold: new Set(["default-reads-current"]),
+	};
+	if (sameStartingValue(expression, unrelocated)) return expression;
+	return sameStartingValue(retained) || sameStartingValue(retained, unrelocated)
+		? retained
+		: expression;
 }
 
 /** Print a bound candidate in its slot of `doc` and compare the print with

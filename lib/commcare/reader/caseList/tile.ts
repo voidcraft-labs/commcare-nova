@@ -49,6 +49,7 @@ import { claimRestUnderFinding } from "./refusedWhole";
 
 import {
 	parseTileGroupSourceIdentifier,
+	tileGroupMissingAttribute,
 	tileGroupUsesLastPosition,
 } from "./tileGroupingSyntax";
 
@@ -157,6 +158,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 	),
 	groupIdentifierUsesLast: refuse(
 		`${A}case-tile-group-uses-last-position`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupMissingAttribute: refuse(
+		`${A}case-tile-group-by-missing-connection-attribute`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupIdentifierOutside: refuse(
@@ -700,9 +705,11 @@ export function readTile(
 		if (groupKey === undefined) {
 			const claim = tileGroupUsesLastPosition(identifier)
 				? T.groupIdentifierUsesLast
-				: named
-					? T.groupIdentifierOutside
-					: customGroupIndexRefusal(identifier);
+				: tileGroupMissingAttribute(identifier) !== undefined
+					? T.groupMissingAttribute
+					: named
+						? T.groupIdentifierOutside
+						: customGroupIndexRefusal(identifier);
 			cursor.refuse("index_identifier", claim, { name: identifier });
 			claimRestUnderFinding(
 				ctx,

@@ -110,6 +110,8 @@ export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
  */
 export interface OperationIterationBindings {
 	readonly formFields: ReadonlyMap<Uuid, string | readonly string[]>;
+	/** Answer classes supplied for direct untyped Case Management leaves. */
+	readonly untypedAnswerClasses?: ReadonlyMap<Uuid, ScalarHeld>;
 	/** Core's zero-based position within each enclosing repeat. */
 	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Non-relevant fields are blank for expressions but absent from the submission. */

@@ -2247,12 +2247,27 @@ function caseOperationAnswerScopes(
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		for (const { fieldUuid, value, absent } of entries) {
+		const untypedAnswerClasses = new Map<
+			Uuid,
+			NonNullable<SubmissionAnswerEntry["untypedAnswerClass"]>
+		>();
+		for (const { fieldUuid, value, absent, untypedAnswerClass } of entries) {
 			const field = asUuid(fieldUuid);
 			formFields.set(field, value);
 			if (absent) absentFields.add(field);
+			if (
+				untypedAnswerClass === "date" ||
+				untypedAnswerClass === "number" ||
+				untypedAnswerClass === "boolean" ||
+				untypedAnswerClass === "string"
+			)
+				untypedAnswerClasses.set(field, untypedAnswerClass);
 		}
-		return { formFields, ...(absentFields.size > 0 && { absentFields }) };
+		return {
+			formFields,
+			...(absentFields.size > 0 && { absentFields }),
+			...(untypedAnswerClasses.size > 0 && { untypedAnswerClasses }),
+		};
 	};
 	const repeats = caseOperationRepeatScopes(doc, formUuid);
 	const supplied = new Map(
@@ -3271,8 +3286,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 					propertyDay === undefined ? undefined : bareRead(propertyDay);
 				if (field !== undefined) return !absentRootFields.has(field);
 			}
+			const savesToWorker =
+				operation.action === "update" &&
+				operation.target.kind === "worker-record";
 			const answer = caseWriteValueField(
-				write.requiresPresentAnswer
+				write.requiresPresentAnswer || savesToWorker
 					? (caseWriteCalendarDayRead(doc, write.value) ?? write.value)
 					: write.value,
 			);

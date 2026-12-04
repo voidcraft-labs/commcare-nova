@@ -69,7 +69,7 @@ def _source(xmlns, calculation):
     </h:html>"""
 
 
-def prepare_hidden_day(state, calculation="now()"):
+def prepare_hidden_day(state, calculation="now()", *, update_mode="always"):
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, DetailColumn
 
     app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
@@ -88,7 +88,7 @@ def prepare_hidden_day(state, calculation="now()"):
     form.actions.open_case.name_update = ConditionalCaseUpdate()
     form.actions.update_case.condition.type = "always"
     form.actions.update_case.update = {
-        "visit_day": ConditionalCaseUpdate(question_path="/data/recorded_at", update_mode="always"),
+        "visit_day": ConditionalCaseUpdate(question_path="/data/recorded_at", update_mode=update_mode),
     }
     app.save()
     _patched(state, app_id, form.unique_id, _source(form.xmlns, calculation), "save the day of the hidden timestamp")
@@ -181,6 +181,59 @@ def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
         review()
 
 
+def test_own_calendar_day_from_a_hidden_clock_compares_the_saved_day(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from proof.editors.conftest import write_evidence
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_case_management import BASE
+
+    with hq_check(Configuration(flags={"SAVE_ONLY_EDITED_FORM_FIELDS"})) as (state, record):
+        app_id, xmlns = prepare_hidden_day(state, update_mode="edit")
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        kept = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        assert kept.save and kept.save.status == 200 and not kept.refused, kept
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def observe(stage, prior):
+            initial_case = _case(PERSON, _create("person", "Person") +
+                                 f"<update><visit_day>{prior}</visit_day></update>")
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            restore.append(etree.fromstring(initial_case.encode()))
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                trace = core_runner.session(admission["app"], restore=etree.tostring(restore), clock=CLOCK)
+
+            [submitted] = [run for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == xmlns]
+            assert submitted["end"] == "submitted", submitted
+            payload, _ = unmarked_submission(submitted)
+            tree = etree.fromstring(payload)
+            assert datetime.fromisoformat(tree.findtext("{*}recorded_at")) == datetime.fromisoformat(CLOCK)
+            written = tree.findtext(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}visit_day")
+            assert written == (None if prior == DAY else DAY)
+            before = operations.process_case_blocks(state, _submission(initial_case))
+            assert before.refusal is None
+            after = operations.process_case_blocks(state, payload, cases=[before.touched[PERSON].case])
+            assert after.refusal is None
+            saved = after.touched.get(PERSON) or before.touched[PERSON]
+            assert saved.case.case_json == {"visit_day": DAY}
+            write_evidence(f"hidden-clock-edited-day-{stage}", {"prior": prior, "written": written})
+
+        observe("native-new-day", "2025-04-04")
+        observe("native-same-day", DAY)
+        review = republish_linked_form(
+            author, BASE, app_id, 0, 0, "/data/note", "hidden-clock-edited-day",
+            capture_source=lambda source: write_evidence("hidden-clock-edited-day-source", source),
+        )
+        observe("reopened-new-day", "2025-04-04")
+        observe("reopened-same-day", DAY)
+        review()
+
+
 @pytest.mark.parametrize(("calculation", "expected_clock"), CLOCK_CALCULATIONS)
 def test_vellum_keeps_the_hidden_clock_and_direct_day_mapping(
     hq, editor_driver, calculation, expected_clock,
@@ -209,6 +262,13 @@ def test_vellum_keeps_the_hidden_clock_and_direct_day_mapping(
     "date('2025-04-06T25:00Z')",
     "date(-2147483649)",
     "date(2147483648)",
+    "string(date('soon'))",
+    "concat('clock: ', date('soon'))",
+    "string(date(true()))",
+    "coalesce(7, date('soon'))",
+    "coalesce('pending', date('soon'))",
+    "coalesce(false(), date('soon'))",
+    "coalesce('', now(), date('soon'))",
 ])
 def test_hq_keeps_a_calculation_core_refuses(hq, core_runner, editor_driver, calculation):
     from base64 import b64encode
@@ -232,3 +292,146 @@ def test_hq_keeps_a_calculation_core_refuses(hq, core_runner, editor_driver, cal
         expressions=[calculation],
     )["values"]
     assert evaluated["error"]["class"] == "org.javarosa.xpath.XPathTypeMismatchException", evaluated
+
+
+@pytest.mark.parametrize("source_kind", [
+    "mixed-calculation", "mixed-edited-only", "mixed-lazy", "opening-assignment", "opening-offset",
+    "opening-restored-text",
+])
+def test_a_typed_hidden_clock_retains_the_class_of_its_actual_answer(
+    hq, core_runner, editor_driver, tmp_path, source_kind,
+):
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.editors.hq import HQAnswers
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_case_management import BASE
+
+    from xml.sax.saxutils import escape
+    from proof.editors import pages
+
+    changed = source_kind == "mixed-edited-only"
+    lazy = source_kind == "mixed-lazy"
+    mixed = source_kind in ("mixed-calculation", "mixed-edited-only", "mixed-lazy")
+    offset = source_kind == "opening-offset"
+    restored = source_kind == "opening-restored-text"
+    case_clock = "2025-04-05T06:24:47.125000Z"
+    case_read = ("instance('casedb')/casedb/case"
+                 "[@case_id = instance('commcaresession')/session/data/case_id]/prior_clock")
+    value = case_read if restored else f"'{FOREIGN_TEXT}'" if offset else "now()"
+    calculate = (
+        "cond(/data/note = 'clock', now(), /data/note = 'number', 7, "
+        "/data/note = 'true', true(), /data/note = 'false', false(), /data/note)"
+        if changed else
+        "cond(/data/note = 'clock', now(), /data/note = 'fixed', if(1, 'yes', date('soon')), "
+        "coalesce(/data/note, 'fallback', 'later'))"
+        if lazy else "if(/data/note = 'clock', now(), /data/note)"
+    )
+    flags = {"SAVE_ONLY_EDITED_FORM_FIELDS"} if changed else set()
+    with hq_check(Configuration(flags=flags)) as (state, record):
+        app_id, xmlns = prepare_hidden_day(
+            state, calculate if mixed else "now()", update_mode="edit" if changed else "always",
+        )
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        if changed:
+            actions = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+            assert actions.save and actions.save.status == 200 and not actions.refused, actions
+        if not mixed:
+            authored = _source(xmlns, "now()")
+            assert authored.count('calculate="now()"') == 1
+            authored = authored.replace('calculate="now()"', "").replace(
+                "</model>",
+                f'<setvalue event="xforms-ready" ref="/data/recorded_at" value="{value}"/></model>',
+            )
+            if restored:
+                authored = authored.replace(
+                    "</instance>",
+                    '</instance><instance id="casedb" src="jr://instance/casedb"/>'
+                    '<instance id="commcaresession" src="jr://instance/session"/>',
+                    1,
+                )
+            _patched(state, app_id, form.unique_id, authored, "initialize the clock when the visit opens")
+        saved = vellum.fresh_open_and_save(editor_driver, HQAnswers(state, state), app_id, form.unique_id)
+        assert saved.loaded and saved.saved and saved.stored_source, saved
+        tree = etree.fromstring(saved.stored_source.encode())
+        [bind] = tree.xpath("//*[local-name()='bind'][@nodeset='/data/recorded_at']")
+        assert bind.get("type") == "xsd:dateTime"
+        if mixed:
+            assert bind.get("calculate") == calculate
+        else:
+            assert "calculate" not in bind.attrib
+            [assignment] = tree.xpath("//*[local-name()='setvalue'][@ref='/data/recorded_at']")
+            assert assignment.get("event") == "xforms-ready" and assignment.get("value") == value
+
+        def observe(stage):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            recorded = [
+                ("clock", DAY, CLOCK, None),
+                ("clock", "prior", CLOCK, DAY),
+                ("number", "007", "7", None),
+                ("number", "8", "7", "7"),
+                ("true", "pending", "1", None),
+                ("true", "", "1", "1"),
+                ("false", "", "0", None),
+                ("false", "pending", "0", "0"),
+                ("007", "7", "007", "007"),
+            ] if changed else [
+                ("clock", "", FOREIGN_READ if offset or restored else CLOCK, DAY),
+                *((sample, "", sample, sample) for sample in (
+                    "pending", "007", "2025-04-06T01:30:00.000Z",
+                ) if mixed),
+                *([("fixed", "", "yes", "yes"), ("", "", "fallback", "fallback")] if lazy else []),
+            ]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for sample, (note, prior, hidden_value, case_value) in enumerate(recorded):
+                    initial = _case(
+                        PERSON,
+                        _create("person", "Person") +
+                        f"<update><visit_day>{escape(prior)}</visit_day>"
+                        + (f"<prior_clock>{case_clock}</prior_clock>" if restored else "")
+                        + "</update>",
+                    )
+                    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                    restore.append(etree.fromstring(initial.encode()))
+                    table = load_answer_table()
+                    table["novaKinds"]["visit-note"] = [note]
+                    trace = core_runner.session(
+                        admission["app"], restore=etree.tostring(restore),
+                        clock=CLOCK, answer_table=table, question_kinds={"/data/note": "visit-note"},
+                    )
+                    [run] = [run for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == xmlns]
+                    assert run["end"] == "submitted", run
+                    payload, _ = unmarked_submission(run)
+                    submitted = etree.fromstring(payload)
+                    hidden = submitted.findtext("{*}recorded_at")
+                    if note == "clock":
+                        assert datetime.fromisoformat(hidden) == datetime.fromisoformat(hidden_value)
+                    else:
+                        assert hidden == hidden_value
+                    assert submitted.findtext(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}visit_day") == case_value
+                    before = operations.process_case_blocks(state, _submission(initial))
+                    assert before.refusal is None
+                    after = operations.process_case_blocks(state, payload, cases=[before.touched[PERSON].case])
+                    assert after.refusal is None
+                    server_value = (
+                        "2025-04-06T01:30:00.000000Z" if note == "2025-04-06T01:30:00.000Z"
+                        else prior if case_value is None
+                        else case_value
+                    )
+                    saved = after.touched.get(PERSON) or before.touched[PERSON]
+                    assert saved.case.case_json["visit_day"] == server_value
+                    write_evidence(f"typed-hidden-class-{stage}-{sample}", {
+                        "answer": note, "prior": prior, "hidden": hidden, "caseValue": case_value, "hqValue": server_value,
+                    })
+
+        observe(f"{source_kind}-source")
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        review = republish_linked_form(
+            author, BASE, app_id, 0, 0, "/data/note", f"typed-hidden-{source_kind}",
+            capture_source=lambda source: write_evidence(f"typed-hidden-{source_kind}-source", source),
+        )
+        observe(f"{source_kind}-reopened")
+        review()

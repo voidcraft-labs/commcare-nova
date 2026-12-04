@@ -425,6 +425,7 @@ interface PhysicalInstance {
 	readonly perSelectedCase: boolean;
 	readonly sessionCaseId: string | undefined;
 	readonly formFields: ReadonlyMap<Uuid, FormFieldBindingValue>;
+	readonly untypedAnswerClasses?: OperationIterationBindings["untypedAnswerClasses"];
 	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
@@ -558,6 +559,7 @@ function planPhysicalInstances(
 					scopeRepeat: repeat,
 					iteration,
 					formFields: bindings.formFields,
+					untypedAnswerClasses: bindings.untypedAnswerClasses,
 					repeatPositions: bindings.repeatPositions,
 					absentFields: bindings.absentFields,
 				};
@@ -2711,6 +2713,9 @@ async function resolveOperationProgram(
 			if (
 				(write.requiresPresentAnswer ||
 					write.fromLinkedRecord ||
+					(write.untypedAnswer &&
+						((instance.envelope.own && operation.action !== "create") ||
+							operation.target.kind === "worker-record")) ||
 					(write.via &&
 						program.openingReads &&
 						((instance.envelope.own && operation.action !== "create") ||
@@ -2875,10 +2880,11 @@ async function resolveOperationProgram(
 						acceptsRetainedCaseText(
 							writeDataType(program, instance.envelope, writeIndex),
 						),
-					...(!write.fromLinkedRecord &&
-						!isScalarColumnWrite(write.property) &&
-						writeDataType(program, instance.envelope, writeIndex) ===
-							"text" && { savedAsText: true as const }),
+					...((write.untypedAnswer ||
+						(!write.fromLinkedRecord &&
+							!isScalarColumnWrite(write.property) &&
+							writeDataType(program, instance.envelope, writeIndex) === "text")) &&
+						{ savedAsText: true as const }),
 				},
 			);
 		}
@@ -3925,12 +3931,14 @@ async function resolveOperationProgram(
 					const answer = caseWriteValueField(write.value);
 					const fieldType =
 						answer && !answer.link && program.formFieldTypes?.get(answer.field);
-					const answerType = day
-						? "date"
-						: write.fromLinkedRecord
-							? fieldType
-							: fieldType ||
-								writeDataType(program, instance.envelope, writeIndex);
+					const answerType = write.untypedAnswer
+						? "text"
+						: day
+							? "date"
+							: write.fromLinkedRecord
+								? fieldType
+								: fieldType ||
+									writeDataType(program, instance.envelope, writeIndex);
 					if (!answerType)
 						throw new CaptureSubmissionRejectedError(
 							"The answer type could not be verified. Reopen the form.",
@@ -3941,7 +3949,7 @@ async function resolveOperationProgram(
 						caseId: linked.receivedCaseId ?? destinationCaseId,
 						property: write.property,
 						answerType,
-						...(day && { keepsSubmittedText: true }),
+						...((day || write.untypedAnswer) && { keepsSubmittedText: true }),
 						catalog: program.caseTypeSchemas.get(actualType),
 					};
 					linkedType = await host.linkedPropertyType(
@@ -4074,6 +4082,10 @@ async function resolveOperationProgram(
 				answerField && !answerField.link
 					? program.formFieldTypes?.get(answerField.field)
 					: undefined;
+			const untypedClass =
+				write.untypedAnswer && answerField?.link === false
+					? instance.untypedAnswerClasses?.get(answerField.field)
+					: undefined;
 			const numericAnswer =
 				!calculatedAnswer &&
 				(numericQuestion ||
@@ -4127,17 +4139,35 @@ async function resolveOperationProgram(
 						: (linkedType ??
 							writeDataType(program, instance.envelope, writeIndex));
 				const submittedType =
-					dataType === "text" && sourceType === "datetime"
+					dataType === "text" &&
+					sourceType === "datetime" &&
+					!write.untypedAnswer
 						? "datetime"
 						: dataType;
-				value =
-					copiedCaseLeaf && typeof evaluated === "string"
-						? evaluated
-						: storageValueFromEvaluation(
-								numericAnswer,
-								submittedType,
-								program.viewerTimeZone ?? "UTC",
-							);
+				if (write.untypedAnswer) {
+					// The commit gate checked the bind. A calculation with
+					// heterogeneous branches deliberately has no one inferred type.
+					if (
+						!calculatedAnswer ||
+						untypedClass === undefined ||
+						typeof evaluated !== "string"
+					)
+						throw new CaptureSubmissionRejectedError(
+							"The submitted form is missing the value of a calculated question. Reopen the form and try again.",
+						);
+					value =
+						untypedClass === "date"
+							? dayText(evaluated, program.viewerTimeZone ?? "UTC")
+							: evaluated;
+				} else
+					value =
+						copiedCaseLeaf && typeof evaluated === "string"
+							? evaluated
+							: storageValueFromEvaluation(
+									numericAnswer,
+									submittedType,
+									program.viewerTimeZone ?? "UTC",
+								);
 				// An untyped case bind submits the JavaRosa answer's lexical
 				// value. Retain it on the durable row so the next restore reads
 				// the same value as the device that submitted it.
@@ -4207,17 +4237,21 @@ async function resolveOperationProgram(
 					!isFacetWriteThroughIndex(write) &&
 					(answerField === undefined || numericQuestion) &&
 					typeof numericAnswer === "number";
-				if (numericComparison) {
+				const compareAs =
+					untypedClass === "number"
+						? Number(evaluated)
+						: untypedClass === "boolean"
+							? evaluated === "1"
+							: numericComparison
+								? numericAnswer
+								: undefined;
+				if (typeof compareAs === "number" || typeof compareAs === "boolean") {
 					numericComparisonZone ??= resolveViewerTimeZone(
 						program.viewerTimeZone,
 					);
 					if (
 						evaluateInDeviceZone(numericComparisonZone, () =>
-							compareEqual(
-								before,
-								numericAnswer,
-								program.dayNumberEpoch ?? "utc",
-							),
+							compareEqual(before, compareAs, program.dayNumberEpoch ?? "utc"),
 						)
 					)
 						continue;

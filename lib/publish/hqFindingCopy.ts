@@ -578,6 +578,8 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
  * get past it. `findingLine` adds the name itself ("In CommCare HQ: …").
  */
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	"forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare":
+		"CommCare stops this form because a Hidden Value tries to convert an input it can't read as a date. Check the input to date() in the Hidden Value's calculation in CommCare HQ.",
 	"forms-and-case-writes/form-requires-none-with-child-cases-but-no-open":
 		"Saving this form in CommCare HQ’s Case Management makes workers select an existing case. To open an independent case, move the create into a Save to Case question.",
 	"forms-and-case-writes/subcases-reference-id-not-xml-name":

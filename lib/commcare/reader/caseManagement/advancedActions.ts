@@ -1388,7 +1388,7 @@ function readProperties(
 		}
 		const read: QuestionValue =
 			label === undefined
-				? questionValue(r.ctx, r.form, path, property)
+				? questionValue(r.ctx, r.form, path, property, { hiddenClock: true })
 				: {
 						kind: "value",
 						value: { field: label, link: false },
@@ -1404,7 +1404,11 @@ function readProperties(
 		}
 		// A linked update names the answer directly, so the untyped case leaf
 		// keeps its calendar day regardless of the linked record's type.
-		if (claims.worker !== undefined && read.value.day === true) {
+		if (
+			claims.worker !== undefined &&
+			read.value.day === true &&
+			read.value.field.kind !== "hidden"
+		) {
 			r.ctx.accounting.finding(BASIC_CLAIMS.datetimeStraight, r.form.place, {
 				name: key,
 			});
@@ -3553,7 +3557,11 @@ export function writeAdvancedOperations(
 				writes.push({
 					property: write.property,
 					value:
-						write.via && write.value.day === true ? dateCoerce(value) : value,
+						write.value.day &&
+						(write.via || write.value.field.kind === "hidden")
+							? dateCoerce(value)
+							: value,
+					...(write.value.untypedAnswer && { untypedAnswer: true }),
 					...(write.via !== undefined && { via: write.via }),
 					...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 					...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),

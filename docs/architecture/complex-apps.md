@@ -1235,6 +1235,18 @@ An imported calculation can preserve CommCare’s direct reading of timestamp
 text, shown in Nova as `device-date()`. Preview and export keep its argument
 and its native reading when an edit leaves it in place. The same-app Core and
 HQ proofs are in `proof/editors/test_hidden_datetime_day.py`.
+A typed Hidden Value's opening assignment instead casts its result to the
+bind. Nova preserves the original assignment in `device-datetime-default()`
+where its input needs the native cast. The same lowering applies when
+inspecting project-space dependencies and when compiling the form.
+
+A Basic case write that reads a Hidden Value with more than one result
+class uses its actual class in the form instance. A date class saves the
+worker's calendar day. A string keeps its spelling, including a timestamp
+written as text. Preview supplies the answer class with the corresponding
+answer in each participating row. The committed case operation determines
+whether to use that class. The Postgres row keeps HQ's received value and
+the device view keeps the submitted spelling until the next restore.
 
 A direct Date and time answer can save its calendar day as the case’s
 category or state. In a Basic follow-up with **Save only if changed**, HQ

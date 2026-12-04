@@ -80,8 +80,11 @@ function literalNumber(node: FormSyntax): number | undefined {
 }
 
 /** Decide literal conditions that JavaRosa evaluates the same way for every worker. */
-function staticBoolean(node: FormSyntax): boolean | undefined {
+export function staticBoolean(node: FormSyntax): boolean | undefined {
 	if (node.kind === "group") return staticBoolean(node.value);
+	if (node.kind === "string") return node.value.length > 0;
+	const number = literalNumber(node);
+	if (number !== undefined) return Math.abs(number) > 1e-12;
 	if (node.kind === "call") {
 		if (node.args.length === 0 && node.name === "true") return true;
 		if (node.args.length === 0 && node.name === "false") return false;
@@ -91,14 +94,19 @@ function staticBoolean(node: FormSyntax): boolean | undefined {
 		}
 	}
 	if (node.kind !== "binary") return undefined;
+	if (node.op === "and" || node.op === "or") {
+		const left = staticBoolean(node.left);
+		if (left === undefined || left === (node.op === "or")) return left;
+		return staticBoolean(node.right);
+	}
 	const left = literalNumber(node.left);
 	const right = literalNumber(node.right);
 	if (left === undefined || right === undefined) return undefined;
 	switch (node.op) {
 		case "=":
-			return left === right;
+			return Math.abs(left - right) < 1e-12;
 		case "!=":
-			return left !== right;
+			return !(Math.abs(left - right) < 1e-12);
 		case "<":
 			return left < right;
 		case "<=":
