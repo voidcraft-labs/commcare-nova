@@ -18,4 +18,4 @@ adb reverse tcp:3000 tcp:3000
 adb reverse tcp:3009 tcp:3009
 
 export SMOKE_LANE=app SMOKE_WORKERS=1 NOVA_PROOF_ANDROID_DEVICE_ORIGIN=http://127.0.0.1:3000
-npm run test:smoke -- --project=authed e2e/tests/app/preview-android-device-lookup.spec.ts --fail-on-flaky-tests
+npm run test:smoke -- --project=authed e2e/tests/app/preview-android-device-lookup.spec.ts e2e/tests/app/search-workflow.spec.ts --fail-on-flaky-tests

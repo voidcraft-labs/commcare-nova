@@ -651,12 +651,10 @@ export function CaseListScreen({
 		moduleUuid,
 		language.profileUuid,
 	);
-	const requestingModuleUuid = selectsForParentRequest
-		? previewParentCaseRequest?.returnModuleUuids.at(-1)
-		: moduleUuid;
+	const routeModuleUuid = requestingModuleUuid ?? moduleUuid;
 	const advancedSelection =
-		requestingModuleUuid !== undefined &&
-		menuEntriesAreAdvanced(menuSource.doc, requestingModuleUuid);
+		routeModuleUuid !== undefined &&
+		menuEntriesAreAdvanced(menuSource.doc, routeModuleUuid);
 	const listPurpose: WorkerListPurpose | undefined =
 		openedFromCaseListMenuItem &&
 		moduleUuid &&
