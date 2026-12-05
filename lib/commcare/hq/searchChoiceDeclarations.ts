@@ -1,6 +1,6 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
-import { compileSuiteNavigation } from "../compiler";
+import { compileSuiteNavigation } from "../compileParts";
 import { el } from "../elementBuilders";
 import { expandDoc } from "../expander";
 import {

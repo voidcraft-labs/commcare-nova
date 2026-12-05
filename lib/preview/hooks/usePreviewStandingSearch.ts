@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
+import type { BlueprintDoc } from "@/lib/domain";
 import {
 	previewSearchesOnEntry,
 	type RecordedPreviewSearch,
@@ -22,6 +23,7 @@ import type {
 	PreviewSearchAnswers,
 	PreviewSearchState,
 } from "@/lib/session/types";
+import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import { previewStandingSearch } from "../searchStanding";
 
 /** A module's search as the screen on show holds it: the session's context
@@ -48,10 +50,9 @@ export function usePreviewStandingSearchState(
 }
 
 /** Completed query data retained by this navigation entry. */
-export function useCompletedStandingSearchAnswers(): ReadonlyMap<
-	RecordedPreviewSearch["moduleUuid"],
-	PreviewSearchAnswers
-> {
+export function useCompletedStandingSearchAnswers(
+	doc: BlueprintDoc,
+): ReadonlyMap<RecordedPreviewSearch["moduleUuid"], PreviewSearchAnswers> {
 	const session = usePreviewSessionId();
 	const contexts = usePreviewSearchContexts(session);
 	return useMemo(
@@ -59,11 +60,22 @@ export function useCompletedStandingSearchAnswers(): ReadonlyMap<
 			new Map(
 				Object.values(contexts).flatMap(({ moduleUuid, state }) =>
 					state.kind === "completed"
-						? [[moduleUuid, state.answers] as const]
+						? [
+								[
+									moduleUuid,
+									Object.fromEntries(
+										searchInputInstanceValues(
+											doc.modules[moduleUuid]?.caseListConfig?.searchInputs ??
+												[],
+											new Map(Object.entries(state.answers)),
+										),
+									),
+								] as const,
+							]
 						: [],
 				),
 			),
-		[contexts],
+		[contexts, doc],
 	);
 }
 

@@ -932,7 +932,7 @@ it.each([false, true])(
 					},
 				},
 			}),
-		).rejects.toThrow("answers from this Search");
+		).rejects.toThrow("hasn't run on every route to this screen");
 		expect(await read()).toEqual({ ...before, label: "Choose a client name" });
 	},
 );
