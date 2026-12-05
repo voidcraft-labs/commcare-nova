@@ -430,6 +430,12 @@ change's position must all agree. Separate HQ targets can supply evidence
 for separate groups of forms. A later publication can add members under
 the same key while retaining the original membership.
 
+An HQ edit can move a form to a different key. When the old source or
+import identities prove that change, the form follows the new key and its
+old Preview cases stay under the earlier key. When existing cases could
+belong to either history, the scan asks for the earlier source or import
+identities before applying the repair.
+
 If a later HQ edit removed the last ledger override, the scan can recover
 the old group from a successful import receipt. It accepts reconstructed
 identities only when their complete digest matches the same HQ app claim.
@@ -451,6 +457,10 @@ database as `NOVA_KEY_ORIGIN_CHECKPOINT_URL` for both the scan and repair.
 The checkpoint connection reads the archived source in a read-only
 transaction. Its binding to the same Project, app claim and immutable Nova
 revision is checked before the source supplies old case-key membership.
+When an app moved Projects, the scan follows the recorded Project at each
+historical revision and repairs the app in its current Project. An HQ
+source refresh can keep its original fold certificate. The archive must
+hold both that certificate and the verified refreshed source digest.
 The source can supply only the case changes this HQ target held. A Nova
 edit made after the target's last possible read does not supply evidence
 for the target.

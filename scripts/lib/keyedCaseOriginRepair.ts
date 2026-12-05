@@ -239,22 +239,28 @@ export function keyedCaseOriginRepair(
 				projectAt,
 				archivedIdentities,
 			);
-			const known = new Set(
-				current.map((row) =>
-					JSON.stringify([row.mappingId, caseKeyMember(row)]),
-				),
-			);
+			const witnesses = new Set<string>();
 			const additionalRows = [];
 			for (const row of [
 				...imports.evidence,
 				...(checkpointFacts?.rows ?? []),
-			]) {
-				const key = JSON.stringify([row.mappingId, caseKeyMember(row)]);
-				if (known.has(key)) continue;
-				known.add(key);
+			].sort((left, right) =>
+				right.priorObservedAt.localeCompare(left.priorObservedAt),
+			)) {
+				const key = JSON.stringify([
+					row.mappingId,
+					caseKeyMember(row),
+					row.prefix,
+					row.priorObservedAt,
+				]);
+				if (witnesses.has(key)) continue;
+				witnesses.add(key);
 				additionalRows.push(row);
 			}
 			const rows = [...current, ...additionalRows];
+			const known = new Set(
+				rows.map((row) => JSON.stringify([row.mappingId, caseKeyMember(row)])),
+			);
 			const facts = keyedCaseOriginFactsSchema.parse({
 				rows,
 				digest: canonicalJsonDigest({ rows, receipts: imports.receipts }),
@@ -500,10 +506,49 @@ export function keyedCaseOriginRepair(
 				);
 				const histories = new Map<string, KeyedCaseScope[]>();
 				const prefixes = new Set<string>();
+				const unprovenJoins = new Set<string>();
+				const liveScopes = heldKeyedScopes(before);
 				for (const claim of claims) {
 					const { mappingId } = claim;
 					const revision = readRevisions.get(mappingId);
 					if (revision === undefined) continue;
+					const mapped = current.filter((row) => row.mappingId === mappingId);
+					const mappedPrefixes = new Set(mapped.map(({ prefix }) => prefix));
+					const memberPrefixes = liveScopes.map((scope) => {
+						const derived = authoredCaseIdPrefix({
+							appId: coordinate.appId,
+							...scope,
+						});
+						const member = caseKeyMember(scope);
+						const override = mapped.find(
+							(row) => caseKeyMember(row) === member,
+						);
+						return {
+							member,
+							derived,
+							prefix:
+								override?.prefix ??
+								(mappedPrefixes.has(derived) ? derived : undefined),
+						};
+					});
+					for (const { member, derived, prefix } of memberPrefixes) {
+						if (
+							prefix === undefined ||
+							prefix === derived ||
+							!scopes.get(member)?.needed ||
+							!memberPrefixes.some(
+								(other) => other.member !== member && other.prefix === prefix,
+							) ||
+							additionalRows.some(
+								(row) =>
+									row.mappingId === mappingId && caseKeyMember(row) === member,
+							)
+						)
+							continue;
+						// A prior case written under this block's old Nova ID can
+						// belong to a separate namespace before HQ joined the block.
+						unprovenJoins.add(derived);
+					}
 					const shellOpenedAt = await authenticatedShellOpenedAt(tx, claim);
 					const first =
 						shellOpenedAt === undefined
@@ -651,7 +696,7 @@ export function keyedCaseOriginRepair(
 							prefixes.add(prefix);
 					}
 				}
-				if (prefixes.size) {
+				if (prefixes.size || unprovenJoins.size) {
 					const {
 						rows: [ledger],
 					} = await sql<{ schema: string }>`
@@ -662,12 +707,17 @@ export function keyedCaseOriginRepair(
 						throw new Error(
 							"The case-key recovery scan could not find the case table.",
 						);
-					const { rows: stored } = await sql<{ present: boolean }>`
-						SELECT EXISTS (SELECT 1 FROM ${sql.id(ledger.schema, "cases")}
+					const { rows: stored } = await sql<{ prefix: string }>`
+						SELECT DISTINCT left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) AS prefix
+							FROM ${sql.id(ledger.schema, "cases")}
 							WHERE app_id = ${coordinate.appId} AND project_id = ${coordinate.projectId}
-							AND left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) = ANY(${[...prefixes]}::text[])) AS present
+							AND left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) = ANY(${[...new Set([...prefixes, ...unprovenJoins])]}::text[])
 					`.execute(tx);
-					if (stored[0]?.present)
+					if (stored.some(({ prefix }) => unprovenJoins.has(prefix)))
+						throw new Error(
+							`App ${coordinate.appId} has existing cases for a form whose HQ key may have changed. Supply the original HQ source or a verified identity archive before combining the case keys.`,
+						);
+					if (stored.some(({ prefix }) => prefixes.has(prefix)))
 						throw new Error(
 							`App ${coordinate.appId} has cases written by a removed case change. Supply a verified checkpoint with its original HQ source.`,
 						);
