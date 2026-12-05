@@ -26,7 +26,7 @@ export function compileDetailCaseCollection(
 	if (source.kind === "cases") {
 		const readsResults = source.source === "search-results";
 		const collectionContext: ExpressionCompileContext = readsResults
-			? { ...context, reading: "results" }
+			? { ...context, reading: "results", searchResultIds: resultIds }
 			: {
 					...context,
 					reading: "casedb",
@@ -38,17 +38,11 @@ export function compileDetailCaseCollection(
 		const id = sql.ref(`${rowAlias}.case_id`);
 		let query = selection.query;
 		const position = restoredCasePosition(source);
-		if (position !== undefined) {
-			let positioned = query.select(sql<string>`${id}`.as("positioned_id"));
-			if (readsResults && resultIds !== undefined)
-				positioned = positioned.orderBy(
-					sql`array_position(${resultIds}::text[], ${id})`,
-					"asc",
-				);
-			else
-				positioned = positioned
-					.orderBy(sql.ref(`${rowAlias}.opened_on`), "asc")
-					.orderBy(id, "asc");
+		if (!readsResults && position !== undefined) {
+			const positioned = query
+				.select(sql<string>`${id}`.as("positioned_id"))
+				.orderBy(sql.ref(`${rowAlias}.opened_on`), "asc")
+				.orderBy(id, "asc");
 			query = query.where(
 				sql<boolean>`${id} = (${positioned.offset(position - 1).limit(1)})`,
 			);
@@ -60,6 +54,8 @@ export function compileDetailCaseCollection(
 		{
 			kind: "cases",
 			source: context.reading === "results" ? "search-results" : "casedb",
+			// Children can arrive as supporting rows in the same Search reply.
+			...(context.reading === "results" && { includeRelatedSearchRows: true }),
 			where: [],
 		},
 		context,

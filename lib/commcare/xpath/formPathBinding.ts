@@ -956,16 +956,22 @@ function instancePath(
 			);
 		predicates = rowsStep.where;
 		const last = predicates.at(-1);
+		const inResultColumn =
+			id !== "casedb" &&
+			context.slot.slot === "case_list_column_expression" &&
+			context.slot.member.branch === "search-result";
 		const position =
-			id === "casedb" &&
-			context.ruleSet === "record" &&
-			(serverOnlySearchSlot(context.profile) ||
-				(binder.scope.reading !== undefined && predicates.length === 2)) &&
+			(inResultColumn ||
+				(id === "casedb" &&
+					context.ruleSet === "record" &&
+					(serverOnlySearchSlot(context.profile) ||
+						(binder.scope.reading !== undefined &&
+							predicates.length === 2)))) &&
 			last?.kind === "number" &&
 			Number.isInteger(last.value) &&
 			last.value >= 1 &&
 			last.value <= 2_147_483_647 &&
-			steps.length === consumed + 1
+			(inResultColumn || steps.length === consumed + 1)
 				? last.value
 				: undefined;
 		if (position !== undefined) predicates = predicates.slice(0, -1);
@@ -1053,19 +1059,7 @@ function instancePath(
 			inferred?.kind === "case"
 				? inferred
 				: { kind: "case", root: id === "casedb" ? "casedb" : "results:inline" };
-		// A search's rows are the searched module's case type, so a custom
-		// property binds to that type even where another type declares it too.
-		const source =
-			resultSupplier?.module ?? context.supplies.searchResults?.module;
-		const searched =
-			id.startsWith("results:") &&
-			typed.caseType === undefined &&
-			!includeRelated &&
-			source !== undefined &&
-			!readsProjectSearchResults(context, source)
-				? context.facts.moduleCaseTypes.get(source)
-				: undefined;
-		row = searched === undefined ? typed : { ...typed, caseType: searched };
+		row = typed;
 	} else if (
 		(id === "groups" || id === "locations") &&
 		steps.length === 1 &&

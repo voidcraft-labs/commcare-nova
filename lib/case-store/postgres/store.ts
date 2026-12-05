@@ -999,6 +999,7 @@ export class PostgresCaseStore implements CaseStore {
 			sealedResults?: true;
 			deviceCaseMetadata?: true;
 		},
+		searchResultSupportingIds?: readonly string[],
 	) {
 		const calculated = args.calculated ?? [];
 		const distances = new Map(
@@ -1076,6 +1077,10 @@ export class PostgresCaseStore implements CaseStore {
 			...(detail?.sealedResults && {
 				sealedSearchResults: detail.sealedResults,
 			}),
+			...(searchResultSupportingIds !== undefined && {
+				searchResultSupportingIds,
+			}),
+			...(resultIds !== undefined && { searchResultIds: resultIds }),
 			...(deviceGroups !== undefined &&
 				(related.some((read) => read.showOwner) ||
 					args.sort?.some((key) => key.showOwner)) && {
@@ -1454,6 +1459,8 @@ export class PostgresCaseStore implements CaseStore {
 			},
 			tx,
 			[...ids, ...supporting],
+			undefined,
+			supporting,
 		);
 		// The worker's datum excludes every returned case marked related.
 		// A primary hit can itself carry an author-written property of

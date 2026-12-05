@@ -257,9 +257,8 @@ export function isRestoredCaseCountSource(
 	);
 }
 
-/** A result's case ID is unique in the returned roster. An ID predicate can
- * be combined with filters that further restrict that one case. */
-export function searchResultPropertyById(expression: Expression) {
+/** A property as it exists on each case inside the completed Search. */
+export function searchResultPropertyRows(expression: Expression) {
 	if (
 		expression.kind !== "project" ||
 		expression.of.kind !== "cases" ||
@@ -269,6 +268,15 @@ export function searchResultPropertyById(expression: Expression) {
 		expression.value.via
 	)
 		return;
+	return { rows: expression.of, value: expression.value };
+}
+
+/** A result's case ID is unique in the returned roster. An ID predicate can
+ * be combined with filters that further restrict that one case. */
+export function singleSearchResultProperty(expression: Expression) {
+	const projected = searchResultPropertyRows(expression);
+	if (!projected) return;
+	if (restoredCasePosition(projected.rows) !== undefined) return projected;
 	function selectsId(test: Expression): boolean {
 		if (test.kind === "and") return test.clauses.some(selectsId);
 		if (test.kind !== "eq") return false;
@@ -284,11 +292,14 @@ export function searchResultPropertyById(expression: Expression) {
 				!key.term.via &&
 				value.kind === "term" &&
 				((value.term.kind === "prop" && value.term.listedCase) ||
-					(value.term.kind === "literal" && value.term.data_type === "text")),
+					value.term.kind === "input" ||
+					(value.term.kind === "literal" &&
+						typeof value.term.value === "string" &&
+						(value.term.data_type === undefined ||
+							value.term.data_type === "text"))),
 		);
 	}
-	if (!expression.of.where.some(selectsId)) return;
-	return { rows: expression.of, value: expression.value };
+	if (projected.rows.where.some(selectsId)) return projected;
 }
 
 /** One case from a literal position in the full restore or in one case type. */

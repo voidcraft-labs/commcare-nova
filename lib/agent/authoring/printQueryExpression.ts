@@ -370,6 +370,7 @@ export function queryPrinter(context: QueryPrintContext) {
 					);
 				if (
 					value.fn === "position" ||
+					value.fn === "sum" ||
 					value.fn === "string-length" ||
 					value.fn === "normalize-space" ||
 					value.fn === "string"
@@ -456,22 +457,20 @@ export function queryPrinter(context: QueryPrintContext) {
 						: expression(value.pattern),
 				);
 			case "cases": {
+				const position = restoredCasePosition(value);
 				if (value.source === "search-results") {
-					if (
-						value.supplier !== undefined ||
-						restoredCasePosition(value) !== undefined
-					)
+					if (value.supplier !== undefined)
 						throw new Error(
 							"This expression needs the current Search's results.",
 						);
 					return call(
-						"search-results",
+						position === undefined ? "search-results" : "search-result-at",
 						quote(value.includeRelatedSearchRows ? "all" : "matches"),
+						...(position === undefined ? [] : [String(position)]),
 						...value.where.map(printerForRows(value).predicate),
 					);
 				}
 				const caseType = rowCaseType(value);
-				const position = restoredCasePosition(value);
 				if (position !== undefined)
 					return call(
 						"device-record-at",

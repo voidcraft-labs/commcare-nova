@@ -634,7 +634,7 @@ function compiler(bindings: QueryBindings) {
 				),
 			};
 		}
-		if (name === "position") {
+		if (name === "position" || name === "sum") {
 			arity(name, args);
 			return { kind: "call", fn: name, args: args.map(value) };
 		}
@@ -774,18 +774,32 @@ function compiler(bindings: QueryBindings) {
 				fallback: value(args[args.length - 1]),
 			};
 		}
-		if (name === "search-results") {
+		if (name === "search-results" || name === "search-result-at") {
 			arity(name, args);
 			const scope = string(args[0]);
 			if (scope !== "all" && scope !== "matches")
 				throw new AuthoringInputError(
 					"Choose all Search results or only the matches.",
 				);
-			const filters = args.slice(1);
+			const positioned = name === "search-result-at";
+			const position = positioned ? number(args[1]) : undefined;
+			if (
+				position !== undefined &&
+				(!Number.isInteger(position) ||
+					position < 1 ||
+					position > 2_147_483_647)
+			)
+				throw new AuthoringInputError(
+					"Choose a whole Search result position from 1 through 2,147,483,647.",
+				);
+			const filters = args.slice(positioned ? 2 : 1);
 			return {
 				kind: "cases",
 				source: "search-results",
 				...(scope === "all" && { includeRelatedSearchRows: true }),
+				...(position === 1 && { first: true }),
+				...(position !== undefined &&
+					position > 1 && { restoredPosition: position }),
 				where: filters.map(
 					compiler(bindings.forDeviceRecords(guardedRecordType(filters)))
 						.predicate,
@@ -841,6 +855,8 @@ function compiler(bindings: QueryBindings) {
 					[
 						"device-records",
 						"search-results",
+						"search-result-at",
+						"row-value",
 						"device-record-at",
 						"cases",
 						"table-rows",

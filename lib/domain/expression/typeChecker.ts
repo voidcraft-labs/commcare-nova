@@ -64,6 +64,7 @@ import {
 	type RecordQueryRowScope,
 	type RowScope,
 	readsProjectSearchResults,
+	searchResultTypesFor,
 	type TypingContext,
 	withFormContextNode,
 	withProjectedNode,
@@ -113,7 +114,8 @@ import {
 	positionedRestoredSearchProperty,
 	type RecordPosition,
 	recordPositionVerdict,
-	searchResultPropertyById,
+	searchResultPropertyRows,
+	singleSearchResultProperty,
 	TEXT_SHAPED_TYPES,
 	TIME_ORDERING_MESSAGE,
 	typesCompatible,
@@ -1003,15 +1005,44 @@ export function checkExpression(
 		slot.slot === "case_list_column_expression"
 	) {
 		const projections = new Set<string>();
+		const consumed = new Set<string>();
+		const resultColumn =
+			slot.slot === "case_list_column_expression" &&
+			slot.member.branch === "search-result";
 		walkExpression(expression, {
 			visitExpression(node, path) {
+				if (resultColumn) {
+					if (
+						node.kind === "count" &&
+						!isRelationPath(node.via) &&
+						searchResultPropertyRows(node.via)
+					)
+						consumed.add(JSON.stringify([...path, "count", "via"]));
+					if (
+						node.kind === "call" &&
+						node.fn === "sum" &&
+						node.args[0] &&
+						searchResultPropertyRows(node.args[0])
+					)
+						consumed.add(JSON.stringify([...path, "call", "args", 0]));
+				}
+				const resultProjection = resultColumn && searchResultPropertyRows(node);
+				const many = resultProjection && !singleSearchResultProperty(node);
+				if (many && !consumed.has(JSON.stringify(path))) {
+					errors.push({
+						...refusal(
+							"arm-unavailable",
+							"Count or add the returned property values, or choose one case by ID or position.",
+							"search-result-scalar",
+						),
+						path,
+					});
+				}
 				if (
 					node.kind === "project" &&
 					(restoredPropertyById(node) ||
 						chosenCaseProject(node, ctx) ||
-						(slot.slot === "case_list_column_expression" &&
-							slot.member.branch === "search-result" &&
-							searchResultPropertyById(node)))
+						resultProjection)
 				)
 					projections.add(JSON.stringify([...path, "project", "of"]));
 				if (
@@ -1322,11 +1353,14 @@ function admission(
 	if (
 		expression.kind === "cases" &&
 		restoredCasePosition(expression) !== undefined &&
-		ctx.slot.slot !== "case_search_filter"
+		!(expression.source === "casedb"
+			? ctx.slot.slot === "case_search_filter"
+			: ctx.slot.slot === "case_list_column_expression" &&
+				ctx.slot.member.branch === "search-result")
 	)
 		return refusal(
 			"arm-unavailable",
-			"A restored case chosen by position is only available as a value in Search.",
+			"Choose a restored record by position in a Search value, or a returned record in a Search result column.",
 			"restored-case-position-search-only",
 		);
 	if (expression.kind === "call") {
@@ -1605,7 +1639,11 @@ function admission(
 			if (
 				(collection.kind === "cases" &&
 					collection.source === "search-results") ||
-				searchResultPropertyById(expression)
+				(!isRelationPath(collection) && searchResultPropertyRows(collection)) ||
+				(expression.kind === "call" &&
+					expression.fn === "sum" &&
+					expression.args[0] &&
+					searchResultPropertyRows(expression.args[0]))
 			)
 				return undefined;
 		}
@@ -1698,7 +1736,7 @@ function admission(
 			return undefined;
 		if (
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
-					!(
+				!(
 					expression.kind === "call" &&
 					workerSearchValue(ctx.slot.slot) &&
 					(expression.fn === "number" ||
@@ -2516,14 +2554,9 @@ function searchResultsRowFindings(
 	whereTypes: readonly (NodeType | undefined)[],
 	errors: CheckError[],
 ): void {
-	const searched =
-		ctx.supplies.searchResults === undefined ||
-		expression.includeRelatedSearchRows ||
-		readsProjectSearchResults(ctx, expression.supplier)
-			? undefined
-			: ctx.facts.moduleCaseTypes.get(
-					expression.supplier ?? ctx.supplies.searchResults.module,
-				);
+	const searched = expression.includeRelatedSearchRows
+		? []
+		: searchResultTypesFor(ctx, expression.supplier);
 	for (const [index, where] of expression.where.entries()) {
 		const path: CheckPath = ["cases", "where", index];
 		const data = scalarDataType(whereTypes[index]?.data);
@@ -2534,7 +2567,7 @@ function searchResultsRowFindings(
 				...searchResultsOrder(),
 				path,
 			});
-		if (searched === undefined) continue;
+		if (!searched.length) continue;
 		const conjuncts: Expression[] = [];
 		const add = (node: Expression): void => {
 			if (node.kind === "and") for (const clause of node.clauses) add(clause);
@@ -2552,13 +2585,13 @@ function searchResultsRowFindings(
 					left.term.kind === "case-row-type" &&
 					right.kind === "term" &&
 					right.term.kind === "case-type" &&
-					right.term.caseType !== searched
+					!searched.includes(right.term.caseType)
 				)
 					errors.push({
 						path,
 						code: "search-results-other-type",
 						reason: "other-type",
-						message: `This search only finds ${searched} cases, so no result is a ${right.term.caseType} case.`,
+						message: `This search only finds ${searched.join(" and ")} cases, so no result is a ${right.term.caseType} case.`,
 					});
 		}
 	}
@@ -2670,17 +2703,13 @@ export function expressionRowScope(
 		else conjuncts.push(node);
 	};
 	for (const predicate of expression.where) add(predicate);
-	const searched =
+	const resultTypes =
 		expression.source === "search-results" &&
 		"supplies" in ctx &&
-		!expression.includeRelatedSearchRows &&
-		!readsProjectSearchResults(ctx) &&
-		ctx.supplies.searchResults !== undefined
-			? ctx.facts.moduleCaseTypes.get(
-					expression.supplier ?? ctx.supplies.searchResults.module,
-				)
-			: undefined;
-	let caseType: string | undefined = searched;
+		!expression.includeRelatedSearchRows
+			? searchResultTypesFor(ctx, expression.supplier)
+			: [];
+	let caseType = resultTypes.length === 1 ? resultTypes[0] : undefined;
 	if (caseType === undefined)
 		for (const predicate of conjuncts) {
 			if (predicate.kind !== "eq") continue;
@@ -3448,7 +3477,7 @@ function inferNode(
 				ctx.slot.slot === "case_list_column_expression" &&
 				ctx.slot.member.branch === "search-result"
 			) {
-				const result = searchResultPropertyById(expression);
+				const result = searchResultPropertyRows(expression);
 				if (result) {
 					read(result.rows, ["project", "of"]);
 					const row = expressionRowScope(result.rows, ctx);
@@ -3465,7 +3494,7 @@ function inferNode(
 							typeof value?.held === "object"
 								? value.held.nodes
 								: scalarHeld(data),
-							"one",
+							singleSearchResultProperty(expression) ? "one" : "many",
 						);
 					return value;
 				}
@@ -4107,12 +4136,7 @@ function inferTerm(
 					(term.via === undefined || term.via.kind === "self")
 				) {
 					if (isSearchOnlyCaseProperty(term.property))
-						return searchOnlyProperty(
-							term.property,
-							ctx,
-							fail,
-							rowRoot,
-						);
+						return searchOnlyProperty(term.property, ctx, fail, rowRoot);
 					const type = Object.hasOwn(
 						STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 						term.property,
@@ -4126,11 +4150,7 @@ function inferTerm(
 								"unknown-property",
 								`Property '${term.property}' needs a known record type.`,
 							)
-						: systemDateNode(
-								nodes(type, "string"),
-								term.property,
-								rowRoot,
-							);
+						: systemDateNode(nodes(type, "string"), term.property, rowRoot);
 				}
 				return fail(destination.code, destination.message);
 			}

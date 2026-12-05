@@ -1335,17 +1335,11 @@ const instanceSchemas = [
 				message: "Related search rows belong to a completed search.",
 			},
 		)
-		.refine((rows) => rows.first === undefined || rows.source === "casedb", {
-			path: ["first"],
-			message: "A first restored case comes from the worker’s case database.",
-		})
 		.refine(
-			(rows) =>
-				rows.restoredPosition === undefined ||
-				(rows.source === "casedb" && rows.first === undefined),
+			(rows) => rows.restoredPosition === undefined || rows.first === undefined,
 			{
 				path: ["restoredPosition"],
-				message: "Choose one position in the worker’s case database.",
+				message: "Choose one position in the collection.",
 			},
 		),
 	z.strictObject({

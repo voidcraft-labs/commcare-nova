@@ -1504,9 +1504,70 @@ describe("a completed search's snapshot", () => {
 			["second-child", "closed"],
 		]);
 
-		const page = await store.querySearchResults(args);
+		const matches = testUuid("count-primary-search-hits");
+		const returned = testUuid("count-all-search-records");
+		const secondHit = testUuid("second-search-hit");
+		const lastDelivered = testUuid("last-delivered-search-record");
+		const page = await store.querySearchResults({
+			...args,
+			calculated: [
+				{
+					uuid: matches,
+					expression: {
+						kind: "count",
+						via: { kind: "cases", source: "search-results", where: [] },
+					},
+				},
+				{
+					uuid: returned,
+					expression: {
+						kind: "count",
+						via: {
+							kind: "cases",
+							source: "search-results",
+							where: [],
+							includeRelatedSearchRows: true,
+						},
+					},
+				},
+				{
+					uuid: secondHit,
+					expression: {
+						kind: "project",
+						of: {
+							kind: "cases",
+							source: "search-results",
+							where: [],
+							restoredPosition: 2,
+						},
+						value: { kind: "prop", property: "case_name" },
+					},
+				},
+				{
+					uuid: lastDelivered,
+					expression: {
+						kind: "project",
+						of: {
+							kind: "cases",
+							source: "search-results",
+							where: [],
+							includeRelatedSearchRows: true,
+							restoredPosition: fixture.rows.length,
+						},
+						value: { kind: "prop", property: "case_name" },
+					},
+				},
+			],
+		});
 		expect(page.primaryCount).toBe(3);
 		expect(page.totalRows).toBe(2);
+		for (const row of page.rows)
+			expect(row.calculated).toMatchObject({
+				[matches]: "3",
+				[returned]: String(fixture.rows.length),
+				[secondHit]: "house-a",
+				[lastDelivered]: fixture.rows.at(-1)?.case_name,
+			});
 		expect(page.rows.map((row) => row.case_id).sort()).toEqual([
 			"house-a",
 			"patient-a",

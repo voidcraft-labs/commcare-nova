@@ -60,7 +60,8 @@ import {
 	isRestoredCaseCountSource,
 	readsRestoredCaseCount,
 	restoredColumnCountMatch,
-	searchResultPropertyById,
+	searchResultPropertyRows,
+	singleSearchResultProperty,
 } from "@/lib/domain/expression/ruleSets";
 import {
 	asTemporalType,
@@ -86,6 +87,7 @@ import {
 	formPositionField,
 	isConditionArm,
 	isRelationPath,
+	restoredCasePosition,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
@@ -288,6 +290,13 @@ export function compileExpression(
 					undefined,
 					match,
 				).select(eb.fn.countAll<number>().as("n"));
+			if (ctx.reading === "results" && !isRelationPath(expr.via)) {
+				const result = searchResultPropertyRows(expr.via);
+				if (result)
+					return compileSearchResultPropertyRows(result, ctx).query.select(
+						eb.fn.countAll<number>().as("n"),
+					);
+			}
 			if (
 				expr.via.kind === "cases" &&
 				expr.via.source === "search-results" &&
@@ -323,7 +332,7 @@ export function compileExpression(
 		case "table-lookup":
 			return compileTableLookup(expr, ctx);
 		case "project": {
-			const result = searchResultPropertyById(expr);
+			const result = singleSearchResultProperty(expr);
 			if (result && ctx.reading === "results") {
 				const { query, rowContext } = compileRestoredCaseCollection(
 					result.rows,
@@ -379,6 +388,21 @@ export function compileExpression(
 		case "case-list-lookup-count":
 		case "case-list-lookup-counts":
 		case "call": {
+			if (
+				expr.kind === "call" &&
+				expr.fn === "sum" &&
+				expr.args[0] &&
+				ctx.reading === "results"
+			) {
+				const result = searchResultPropertyRows(expr.args[0]);
+				if (result) {
+					const { query, value } = compileSearchResultPropertyRows(result, ctx);
+					const number = coreNumber(value, ctx.bindings.viewerTimeZone);
+					return query.select(
+						sql<number>`coalesce(sum(${number}), 0::float8)`.as("n"),
+					);
+				}
+			}
 			if (expr.kind === "call" && expr.fn === "string") {
 				const answer = submittedAnswerOperand(expr);
 				if (answer !== undefined)
@@ -1703,6 +1727,25 @@ function compileCount(
 		) as unknown as AliasableExpression<unknown>;
 }
 
+function compileSearchResultPropertyRows(
+	projection: NonNullable<ReturnType<typeof searchResultPropertyRows>>,
+	ctx: ExpressionCompileContext,
+) {
+	const { query, rowAlias, rowContext } = compileRestoredCaseCollection(
+		projection.rows,
+		ctx,
+	);
+	const value = compileDeviceTextExpression(
+		{ kind: "term", term: projection.value },
+		rowContext,
+	);
+	const property = projection.value.property;
+	const present = RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(property)
+		? sql<boolean>`${compileTerm(projection.value, rowContext)} is not null`
+		: sql<boolean>`${sql.ref(`${rowAlias}.properties`)} -> ${property} is not null`;
+	return { query: query.where(present), value };
+}
+
 function compileRestoredCaseCount(
 	source: Extract<DomainExpression, { kind: "cases" }>,
 	ctx: ExpressionCompileContext,
@@ -1726,6 +1769,10 @@ export function compileRestoredCaseCollection(
 		query = query.where(
 			sql<boolean>`coalesce(${sql.ref(`${rowAlias}.properties`)} ->> 'commcare_is_related_case', '') = ''`,
 		);
+		if (ctx.searchResultSupportingIds?.length)
+			query = query.where(
+				sql<boolean>`not (${sql.ref(`${rowAlias}.case_id`)} = any(${ctx.searchResultSupportingIds}::text[]))`,
+			);
 	}
 	const rowContext = {
 		...ctx,
@@ -1746,6 +1793,16 @@ export function compileRestoredCaseCollection(
 		query = query.where(
 			ctx.compilePredicate(filter, rowContext) as Expression<SqlBool>,
 		);
+	}
+	const position = restoredCasePosition(source);
+	if (source.source === "search-results" && position !== undefined) {
+		const id = sql.ref(`${rowAlias}.case_id`);
+		const positioned = query
+			.select(id.as("positioned_id"))
+			.orderBy(sql`array_position(${ctx.searchResultIds ?? []}::text[], ${id})`)
+			.offset(position - 1)
+			.limit(1);
+		query = query.where(sql<boolean>`${id} = (${positioned})`);
 	}
 	return { query, rowAlias, rowContext };
 }

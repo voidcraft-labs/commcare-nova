@@ -140,6 +140,8 @@ export function searchResultCalculationCanRun(
 ): boolean {
 	const result = column.searchResultCalculation;
 	const config = module.caseListConfig;
+	const onList = column.visibleInList !== false && column.notOnList !== true;
+	const onDetail = column.visibleInDetail !== false;
 	if (
 		!result ||
 		!config ||
@@ -148,16 +150,15 @@ export function searchResultCalculationCanRun(
 		column.searchResultDetail ||
 		column.sort ||
 		column.rowField ||
-		config.detailTile ||
-		config.tile
+		(config.detailTile && onDetail) ||
+		(config.tile && onList)
 	)
 		return false;
 	return (
 		!result.searchOnly ||
 		(startsWithSearch(module) &&
 			module.caseListMenuItem === undefined &&
-			(column.visibleInDetail !== false ||
-				(column.visibleInList !== false && column.notOnList !== true)))
+			(onDetail || onList))
 	);
 }
 

@@ -47,6 +47,9 @@ describe("Search result formula scope", () => {
 		["not(count(current()/../../results) = 0)", false],
 		["count(current()/../../results) <= 0", true],
 		["0 >= count(current()/../../results)", true],
+		["count(current()/../../results) >= 1", false],
+		["1 > count(current()/../../results)", true],
+		["count(current()/../../results) >= 0.5", false],
 	])("keeps the branch selected by the roster test %s", (guard, inverted) => {
 		const branches = inverted ? [local, result] : [result, local];
 		expect(
@@ -56,6 +59,17 @@ describe("Search result formula scope", () => {
 			local,
 		});
 	});
+	it.each([">= 2", "= 1", "< 0"])(
+		"does not split a test that is not an availability guard (%s)",
+		(test) => {
+			expect(
+				readSearchResultFormula(
+					`if(count(current()/../../results) ${test}, ${result}, ${local})`,
+					options,
+				),
+			).toBeUndefined();
+		},
+	);
 	it("keeps different case-only values for Search and ordinary openings", () => {
 		const result = "concat('Found: ', ./case_name)";
 		const local = "concat('Local: ', ./case_name)";

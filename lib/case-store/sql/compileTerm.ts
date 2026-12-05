@@ -257,6 +257,10 @@ export interface TermCompileContext {
 	reading: CaseReading;
 	/** Completed remote results are a separate instance within the same query. */
 	sealedSearchResults?: true;
+	/** In a live Results page, the records delivered only to support the primary hits. */
+	readonly searchResultSupportingIds?: readonly string[];
+	/** The cases in this Search response, in fixture order before the menu sorts them. */
+	readonly searchResultIds?: readonly string[];
 	/** A surrounding statement supplies the submitted-device metadata column. */
 	deviceCaseMetadata?: true;
 	db: Kysely<Database>;
@@ -979,6 +983,24 @@ function compilePropertyRef(
 ): AliasableExpression<unknown> {
 	const { property, via } = term;
 	const caseType = term.caseType ?? ctx.currentCaseType;
+	const isSelfVia = via === undefined || via.kind === "self";
+	const reserved =
+		caseType === undefined && isSelfVia
+			? reservedColumnFor(property, ctx)
+			: undefined;
+	if (reserved !== undefined)
+		return compileReadingDate(
+			reservedColumnRead(
+				ctx.anchorAlias,
+				reserved,
+				property,
+				"typed",
+				ctx.reading,
+				ctx,
+			),
+			property,
+			ctx,
+		);
 	if (caseType === undefined)
 		throw new Error(
 			compilerBugMessage({
@@ -986,7 +1008,6 @@ function compilePropertyRef(
 				invariant: "a server property read compiled without its record type",
 			}),
 		);
-	const isSelfVia = via === undefined || via.kind === "self";
 
 	const value = isSelfVia
 		? compileSelfViaPropertyRef({

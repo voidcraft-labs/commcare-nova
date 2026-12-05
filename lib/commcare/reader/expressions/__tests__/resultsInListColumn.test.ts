@@ -320,6 +320,32 @@ describe("a list column that reads a search's results", () => {
 		expect(emitted[0].case_details.long.columns[0].field).toBe(formula);
 	});
 
+	it.each([
+		"count(instance('results')/results/case/village)",
+		"sum(instance('results')/results/case/village)",
+		"count(instance('results')/results/case[@status = 'open'])",
+		"instance('results')/results/case[@case_id = 'known-id']/case_name",
+		"instance('results')/results/case[1]/case_name",
+		"instance('results')/results/case[@status = 'open'][2]/case_name",
+		"count(instance('results')/results/case[2147483647])",
+	])(
+		"keeps the result roster expression %s through the production dialect",
+		async (formula) => {
+			const body = withColumn(app(false), formula, "long");
+			body.cloudcare_enabled = true;
+			const outcome = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const emitted = exportedBody(outcome.draft.doc).modules as Array<{
+				case_details: { long: { columns: Array<{ field: string }> } };
+			}>;
+			expect(emitted[0].case_details.long.columns[0].field).toBe(formula);
+		},
+	);
+
 	it("reads the selected result's property from the result roster", async () => {
 		const formula =
 			"instance('results')/results/case[@case_id = current()/@case_id]/village";

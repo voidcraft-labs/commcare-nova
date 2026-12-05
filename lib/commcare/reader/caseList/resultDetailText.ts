@@ -90,22 +90,32 @@ function rosterBranch(
 	if (!left || !right) return;
 	const leftCounts = sameSyntax(left, count);
 	const operand = leftCounts ? right : left;
-	if (operand.kind !== "number" || operand.value !== 0) return;
-	if (!(leftCounts || sameSyntax(right, count))) return;
-	switch (node.op) {
-		case "=":
-			return "else";
-		case "!=":
-			return "then";
-		case ">":
-			return leftCounts ? "then" : undefined;
-		case "<":
-			return leftCounts ? undefined : "then";
-		case "<=":
-			return leftCounts ? "else" : undefined;
-		case ">=":
-			return leftCounts ? undefined : "else";
+	if (operand.kind !== "number" || (!leftCounts && !sameSyntax(right, count)))
+		return;
+	const threshold = operand.value;
+	if (node.op === "=" || node.op === "!=") {
+		if (threshold === 0) return node.op === "=" ? "else" : "then";
+		return;
 	}
+	const comparison = node.op;
+	const evaluate = (size: number) => {
+		const a = leftCounts ? size : threshold;
+		const b = leftCounts ? threshold : size;
+		switch (comparison) {
+			case ">":
+				return a > b;
+			case "<":
+				return a < b;
+			case ">=":
+				return a >= b;
+			case "<=":
+				return a <= b;
+		}
+	};
+	// The comparison is monotone over the nonnegative integers.
+	const positive = evaluate(1);
+	if (positive === evaluate(Infinity) && positive !== evaluate(0))
+		return positive ? "then" : "else";
 }
 
 function splitRosterFormula(

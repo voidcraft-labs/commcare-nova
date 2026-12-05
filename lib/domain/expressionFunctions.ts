@@ -375,6 +375,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"coalesce",
 		"if",
 		"cond",
+		"sum",
 		"starts-with",
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);
@@ -409,6 +410,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"worker-record": [1, 1],
 		"device-records": [0, -1],
 		"search-results": [1, -1],
+		"search-result-at": [2, -1],
 		"listed-case-property": [1, 2],
 		"record-property": [1, 2],
 		"record-id": [0, 0],
