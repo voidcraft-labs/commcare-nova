@@ -4,6 +4,7 @@ import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationF
 import type { AppDatabase } from "@/lib/db/pg";
 import { readCutoverTargetIdentityRows } from "@/lib/deployment/store";
 import type { TargetIdentity } from "@/lib/deployment/targetIdentity";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
@@ -11,7 +12,10 @@ import {
 	caseKeyMember,
 	heldKeyedScopes,
 } from "../migrations/step7-keyed-cases";
-import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
+import {
+	type CaseKeyProjectAt,
+	projectKeyedCaseHistory,
+} from "./keyedCaseOriginHistory";
 import { caseKeysFromImportReceipt } from "./keyedCaseOriginReceipt";
 
 export function historicalCaseKeyImports(
@@ -24,7 +28,6 @@ export function historicalCaseKeyImports(
 			join
 				.onRef("d.id", "=", "w.deployment_id")
 				.onRef("d.app_id", "=", "w.app_id")
-				.onRef("d.project_id", "=", "w.project_id")
 				.onRef("d.server", "=", "w.server")
 				.onRef("d.domain", "=", "w.domain"),
 		)
@@ -82,6 +85,7 @@ export function historicalCaseKeyImports(
 		.select([
 			"a.id as appId",
 			"a.project_id as projectId",
+			"w.project_id as receiptProjectId",
 			"d.id as deploymentId",
 			"d.server",
 			"r.id as mappingId",
@@ -104,6 +108,7 @@ export async function keyedCaseOriginsFromImportHistory(
 	doc: BlueprintDoc,
 	projectId: string,
 	headSeq: number,
+	projectAt: CaseKeyProjectAt,
 	archivedIdentities: Readonly<Record<string, unknown>>,
 ) {
 	const live = new Set(heldKeyedScopes(doc).map(caseKeyMember));
@@ -144,12 +149,16 @@ export async function keyedCaseOriginsFromImportHistory(
 			.executeTakeFirstOrThrow();
 		if (coordinate.seq == null) continue;
 		const revision = safePersistedSequence(coordinate.seq);
+		if (row.receiptProjectId !== projectAt(revision))
+			throw new Error(
+				"The prior case-key import belongs to a different Project.",
+			);
 		let historical = coordinates.get(revision);
 		if (historical === undefined) {
 			historical = await publishedCaseKeyCandidates(
 				tx,
 				doc.appId,
-				projectId,
+				projectAt,
 				revision,
 			);
 			coordinates.set(revision, historical);
@@ -237,12 +246,13 @@ export async function keyedCaseOriginsFromImportHistory(
 export async function publishedCaseKeyCandidates(
 	tx: Transaction<AppDatabase>,
 	appId: string,
-	projectId: string,
+	projectAt: CaseKeyProjectAt,
 	revision: number,
 	observe?: (
 		doc: BlueprintDoc,
 		scopes: readonly ReturnType<typeof heldKeyedScopes>[number][],
 	) => void,
+	firstRevision = 0,
 ) {
 	const boundaries = await tx
 		.selectFrom("app_change_fold_baselines")
@@ -253,22 +263,46 @@ export async function publishedCaseKeyCandidates(
 		.execute();
 	const scopes = new Map<string, ReturnType<typeof heldKeyedScopes>[number]>();
 	let edge = revision;
-	for (const { seq } of boundaries) {
-		let previous: BlueprintDoc["forms"] | undefined;
-		foldCanonicalAppChangeSuffixBounded(
-			await readCanonicalFoldInputs(tx, { appId, seq: edge }),
-			{
-				projectBaseline: projectKeyedCaseHistory(appId),
-				observe(snapshot, heldProject) {
-					if (heldProject !== projectId || snapshot.forms === previous) return;
-					previous = snapshot.forms;
-					const heldScopes = heldKeyedScopes(snapshot);
-					observe?.(snapshot, heldScopes);
-					for (const scope of heldScopes)
-						scopes.set(JSON.stringify(scope), scope);
-				},
-			},
+	if (firstRevision > 0 && firstRevision <= revision) {
+		const start = foldCanonicalAppChangeSuffixBounded(
+			await readCanonicalFoldInputs(tx, { appId, seq: firstRevision }),
+			{ projectBaseline: projectKeyedCaseHistory(appId) },
 		);
+		if (
+			start.snapshot.appId !== appId ||
+			start.projectId !== projectAt(firstRevision)
+		)
+			throw new Error(
+				"The case-key claim begins in a different app or Project.",
+			);
+		const held = heldKeyedScopes(start.snapshot);
+		observe?.(hydratePersistedBlueprint(start.snapshot), held);
+		for (const scope of held) scopes.set(JSON.stringify(scope), scope);
+	}
+	for (const { seq } of boundaries) {
+		if (edge < firstRevision) break;
+		let previous: BlueprintDoc["forms"] | undefined;
+		const inputs = await readCanonicalFoldInputs(tx, { appId, seq: edge });
+		if (inputs.baselineProjectId !== projectAt(safePersistedSequence(seq)))
+			throw new Error(
+				"The case-key fold baseline belongs to a different Project.",
+			);
+		const result = foldCanonicalAppChangeSuffixBounded(inputs, {
+			projectBaseline: projectKeyedCaseHistory(appId),
+			observe(snapshot, _project, seq) {
+				if (seq < firstRevision) return;
+				if (snapshot.appId !== appId)
+					throw new Error("The case-key history belongs to a different app.");
+				if (snapshot.forms === previous) return;
+				previous = snapshot.forms;
+				const heldScopes = heldKeyedScopes(snapshot);
+				observe?.(snapshot, heldScopes);
+				for (const scope of heldScopes)
+					scopes.set(JSON.stringify(scope), scope);
+			},
+		});
+		if (result.projectId !== projectAt(edge))
+			throw new Error("The case-key fold ended in a different Project.");
 		edge = safePersistedSequence(seq) - 1;
 	}
 	return [...scopes.values()];

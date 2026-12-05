@@ -101,6 +101,7 @@ interface FoldSuffixCoreResult {
 type ObserveFoldState = (
 	doc: FoldSuffixCoreResult["folded"],
 	projectId: string,
+	revision: number,
 ) => void;
 
 interface FoldOptions {
@@ -178,7 +179,7 @@ function foldSuffixCore(
 		throw new Error("canonical app-change suffix does not reach its target.");
 	}
 
-	observe?.(folded, foldedProjectId);
+	observe?.(folded, foldedProjectId, safePersistedSequence(input.baselineSeq));
 	for (const change of admitted) {
 		if (change.kind === "project-move") {
 			if (foldedProjectId !== change.fromProjectId) {
@@ -194,7 +195,7 @@ function foldSuffixCore(
 			});
 		}
 		if (change.kind === "project-move" || change.mutations.length > 0)
-			observe?.(folded, foldedProjectId);
+			observe?.(folded, foldedProjectId, change.seq);
 	}
 
 	return { folded, foldedProjectId, endSeq: expectedSeq, mutationCount };

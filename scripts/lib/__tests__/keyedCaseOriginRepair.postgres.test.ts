@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { produce } from "immer";
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -12,6 +12,7 @@ import { buildCaseTypeMap } from "@/lib/case-store/store";
 import { planPlacements } from "@/lib/commcare/placement";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
+	commitAppProjectMoveInTransaction,
 	commitGuardedBatch,
 	loadApp,
 	restoreApp,
@@ -449,6 +450,151 @@ it.each([
 	},
 );
 
+it("leaves a removed local case out of a target that started with an empty shell later", async () => {
+	const previous = {
+		id: "previous_visit",
+		formUuid: testUuid("previous visit form"),
+		fieldUuid: testUuid("previous visit code"),
+		operationUuid: testUuid("previous visit case change"),
+	};
+	const appId = await h.seedAppWithBlueprint(fixture([...forms, previous]), {
+		owner: actor,
+		projectId: project,
+	});
+	await h.seedProjectMember(actor, project, "owner");
+	await repairAuthoringBaseline(appId);
+	const legacy = deriveAuthoredCaseId(
+		{ appId, ...previous, caseType: "sample" },
+		"L17",
+	);
+	if (!legacy.ok) throw new Error("Expected the old Nova case ID.");
+	await h.pool().query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,owner_id,status,properties)
+		 VALUES ($1,$2,$3,'sample','An earlier sample',$4,'open','{}')`,
+		[appId, project, legacy.caseId, actor],
+	);
+	const removed = await commitGuardedBatch({
+		appId,
+		actorUserId: actor,
+		expectedProjectId: project,
+		kind: "autosave",
+		batchId: testUuid("remove the local change before creating another target"),
+		mutations: admitMutationBatch([
+			{ kind: "removeForm", uuid: previous.formUuid },
+		]),
+	});
+	const scope = {
+		appId,
+		projectId: project,
+		actorUserId: actor,
+		role: "owner",
+	} as const;
+	const target = { server: "production", domain: "a-second-target" } as const;
+	const remoteAppId = "e".repeat(32);
+	const at = new Date().toISOString();
+	await foldDeploymentAttempt(
+		scope,
+		target,
+		"preflight",
+		{ status: "succeeded", at },
+		{ ensure: true, expectedEndings: 0 },
+	);
+	const start = await admitAppCreate(scope, target, { expectedEndings: 0 });
+	await recordCreatedRemoteApp(
+		scope,
+		target,
+		{
+			remoteId: remoteAppId,
+			expectedEndings: 0,
+			baseline: {
+				origin: "unread",
+				remoteAppId,
+				novaRevision: null,
+				ownership: null,
+				observedAt: at,
+				sourceGzip: null,
+				sourceBytes: null,
+				sourceDigest: null,
+				discard: null,
+				mediaFiles: { kind: "keep" },
+				firstPublish: { kind: "set", list: null },
+			},
+		},
+		{
+			writeIds: [start],
+			settle: [
+				{
+					writeIds: [start],
+					how: { kind: "settled", resourceId: remoteAppId },
+				},
+			],
+		},
+	);
+	const deployment = await h
+		.db()
+		.selectFrom("app_deployments")
+		.select("id")
+		.where("app_id", "=", appId)
+		.where("domain", "=", target.domain)
+		.executeTakeFirstOrThrow();
+	const newRead = await commitGuardedBatch({
+		appId,
+		actorUserId: actor,
+		expectedProjectId: project,
+		kind: "autosave",
+		batchId: testUuid("change the name in both editors"),
+		mutations: admitMutationBatch([
+			{ kind: "setAppName", name: "Second site observations" },
+		]),
+	});
+	expect(newRead.seq).toBeGreaterThan(removed.seq);
+	const source = publishedSource(newRead.committedDoc, prefix);
+	await h
+		.db()
+		.updateTable("app_deployment_baselines")
+		.set({
+			origin: "changes",
+			nova_revision: newRead.seq,
+			ownership: JSON.stringify(OWNERSHIP),
+			source_gzip: gzipSync(source),
+			source_bytes: Buffer.byteLength(source),
+			source_digest: createHash("sha256").update(source).digest("hex"),
+		})
+		.where("deployment_id", "=", deployment.id)
+		.execute();
+	await h
+		.db()
+		.insertInto("app_deployment_keyed_case_ids")
+		.values(
+			forms.map(({ operationUuid }) => ({
+				deployment_id: deployment.id,
+				nova_operation_uuid: operationUuid,
+				case_type: "sample",
+				case_id_prefix: prefix,
+			})),
+		)
+		.execute();
+	const repair = keyedCaseOriginRepair();
+	const [plan] = repair.verify(await repair.scan(appId)).entries;
+	if (!plan) throw new Error("Expected the second target's own shared key.");
+	expect(await repair.apply(plan)).toBe("repaired");
+	const saved = await loadApp(appId);
+	expect(
+		saved?.blueprint.forms[forms[0].formUuid]?.caseOperations?.[0].placement,
+	).toMatchObject({
+		keyedCaseOrigin: {
+			prefix,
+			legacyScopes: expect.not.arrayContaining([
+				expect.objectContaining({ operationUuid: previous.operationUuid }),
+			]),
+		},
+	});
+	const { rows } = await h
+		.pool()
+		.query("SELECT case_id FROM cases WHERE app_id = $1", [appId]);
+	expect(rows).toEqual([{ case_id: legacy.caseId }]);
+});
+
 function publishedSource(
 	doc: ReturnType<typeof fixture>,
 	caseIdPrefix: string,
@@ -495,6 +641,16 @@ it.each([
 		caseType: "sample",
 	},
 	{ ownership: "adopted", baselineAfterRemoval: "changes", caseType: "visit" },
+	{
+		ownership: "adopted",
+		baselineAfterRemoval: "changes and move",
+		caseType: "sample",
+	},
+	{
+		ownership: "adopted",
+		baselineAfterRemoval: "changes in the runtime schema",
+		caseType: "sample",
+	},
 ] as const)(
 	"recovers the removed $caseType member of an $ownership HQ claim after $baselineAfterRemoval",
 	async ({ ownership, baselineAfterRemoval, caseType }) => {
@@ -577,7 +733,7 @@ it.each([
 					{ kind: "removeForm", uuid: member.formUuid },
 				]),
 			});
-			if (baselineAfterRemoval !== "changes") {
+			if (baselineAfterRemoval.startsWith("push")) {
 				// A no-mutation take still sets this coordinate. A subsequent
 				// same-claim publish replaces the baseline without clearing it.
 				await h
@@ -607,7 +763,9 @@ it.each([
 				.db()
 				.updateTable("app_deployment_baselines")
 				.set({
-					origin: baselineAfterRemoval === "changes" ? "changes" : "push",
+					origin: baselineAfterRemoval.startsWith("changes")
+						? "changes"
+						: "push",
 					nova_revision: saved.seq,
 					source_gzip: gzipSync(newSource),
 					source_bytes: Buffer.byteLength(newSource),
@@ -658,6 +816,46 @@ it.each([
 						.execute();
 				}
 			}
+			if (baselineAfterRemoval === "changes and move") {
+				const destination = "moved-keyed-case-project";
+				await h.seedProjectMember(actor, destination, "owner");
+				const moved = await h
+					.db()
+					.transaction()
+					.execute((tx) =>
+						commitAppProjectMoveInTransaction(
+							tx,
+							{
+								appId,
+								expectedFromProjectId: project,
+								toProjectId: destination,
+								actorUserId: actor,
+								assetIdMap: new Map(),
+							},
+							{
+								batchId: testUuid(
+									"move the same keyed cases and HQ deployment",
+								),
+							},
+						),
+					);
+				expect(moved).toMatchObject({ kind: "moved" });
+				const { rows } = await h
+					.pool()
+					.query(
+						"SELECT project_id FROM cases WHERE app_id = $1 AND case_id = $2",
+						[appId, old.caseId],
+					);
+				expect(rows).toEqual([{ project_id: destination }]);
+			}
+			if (baselineAfterRemoval === "changes in the runtime schema") {
+				await sql`CREATE SCHEMA IF NOT EXISTS nova_case_runtime`.execute(
+					h.db(),
+				);
+				await sql`ALTER TABLE public.cases SET SCHEMA nova_case_runtime`.execute(
+					h.db(),
+				);
+			}
 			await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
 				"original HQ source",
 			);
@@ -686,6 +884,10 @@ it.each([
 			});
 		} finally {
 			await checkpoint.rollback().execute();
+			if (baselineAfterRemoval === "changes in the runtime schema")
+				await sql`ALTER TABLE IF EXISTS nova_case_runtime.cases SET SCHEMA public`.execute(
+					h.db(),
+				);
 		}
 	},
 );

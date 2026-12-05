@@ -10,7 +10,10 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { keyedCaseOriginFactsSchema } from "../migrations/step7-keyed-cases";
-import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
+import {
+	type CaseKeyProjectAt,
+	projectKeyedCaseHistory,
+} from "./keyedCaseOriginHistory";
 
 export function endedCaseKeySources(
 	tx: Transaction<AppDatabase>,
@@ -73,6 +76,7 @@ export async function endedKeyedCaseOriginFacts(
 		readonly projectId: string;
 		readonly headSeq: number;
 	},
+	projectAt: CaseKeyProjectAt,
 ) {
 	const evidence = [];
 	const published = new Map<string, BlueprintDoc>();
@@ -113,7 +117,7 @@ export async function endedKeyedCaseOriginFacts(
 		});
 		if (
 			reference.snapshot.appId !== scope.appId ||
-			reference.projectId !== scope.projectId
+			reference.projectId !== projectAt(baseline.novaRevision)
 		)
 			throw new Error(
 				"The stopped case-key revision belongs to a different app or Project.",

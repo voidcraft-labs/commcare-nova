@@ -11,6 +11,7 @@ import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { loadFoldOperatorReference } from "@/lib/deployment/hqChanges/reference";
 import { readFoldOperatorBaseline } from "@/lib/deployment/store";
 import { isDeploymentServer } from "@/lib/deployment/types";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
 	AUTHORED_CASE_ID_PREFIX_LENGTH,
@@ -30,10 +31,15 @@ import {
 } from "../migrations/step7-keyed-cases";
 import { hqAdoptionRepair } from "./hqAdoptionRepair";
 import {
+	authenticatedShellOpenedAt,
 	historicalCaseKeyClaims,
 	keyedCaseOriginsFromCheckpoint,
 } from "./keyedCaseOriginCheckpoint";
-import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
+import {
+	type CaseKeyProjectAt,
+	caseKeyProjectTimeline,
+	projectKeyedCaseHistory,
+} from "./keyedCaseOriginHistory";
 import {
 	historicalCaseKeyImports,
 	keyedCaseOriginsFromImportHistory,
@@ -64,7 +70,8 @@ const historicKeyedOperation = z.object({
  * dialect that the current authoring schema no longer accepts. */
 async function findHistoricScopes(
 	tx: Transaction<AppDatabase>,
-	scope: { appId: string; projectId: string; revision: number },
+	scope: { appId: string; revision: number },
+	projectAt: CaseKeyProjectAt,
 	prefixes: Set<string>,
 	members: Set<string>,
 ): Promise<KeyedCaseScope[]> {
@@ -91,7 +98,10 @@ async function findHistoricScopes(
 		if (anchorMatch || memberMatch) found.set(member, keyScope);
 	};
 	for (const row of rows) {
-		if (row.project_id !== scope.projectId) continue;
+		if (row.project_id !== projectAt(safePersistedSequence(row.seq)))
+			throw new Error(
+				"The historical case-key snapshot belongs to a different Project.",
+			);
 		if (row.snapshot_app_id !== scope.appId)
 			throw new Error(
 				"The historical case-key snapshot belongs to a different app.",
@@ -127,8 +137,8 @@ async function findHistoricScopes(
 			let previousForms: BlueprintDoc["forms"] | undefined;
 			foldCanonicalAppChangeSuffixBounded(inputs, {
 				projectBaseline: projectKeyedCaseHistory(scope.appId),
-				observe(doc, projectId) {
-					if (projectId !== scope.projectId || complete()) return;
+				observe(doc) {
+					if (complete()) return;
 					if (doc.appId !== scope.appId)
 						throw new Error(
 							"The historical case-key fold belongs to a different app.",
@@ -203,8 +213,9 @@ export function keyedCaseOriginRepair(
 			);
 			if (![...scopes.values()].some(({ needed }) => needed))
 				return { doc: before, basisDigest: canonicalJsonDigest([]) };
+			const projectAt = await caseKeyProjectTimeline(tx, coordinate);
 			const live = await keyedCaseOriginFacts(tx, coordinate);
-			const ended = await endedKeyedCaseOriginFacts(tx, coordinate);
+			const ended = await endedKeyedCaseOriginFacts(tx, coordinate, projectAt);
 			const current = [...live.rows, ...ended.rows];
 			const claims = await historicalCaseKeyClaims(
 				tx,
@@ -217,6 +228,7 @@ export function keyedCaseOriginRepair(
 							checkpoint,
 							claims,
 							coordinate.headSeq,
+							projectAt,
 						)
 					: undefined;
 			const imports = await keyedCaseOriginsFromImportHistory(
@@ -224,6 +236,7 @@ export function keyedCaseOriginRepair(
 				before,
 				coordinate.projectId,
 				coordinate.headSeq,
+				projectAt,
 				archivedIdentities,
 			);
 			const known = new Set(
@@ -309,11 +322,32 @@ export function keyedCaseOriginRepair(
 						headSeq: coordinate.headSeq,
 						binding,
 					});
-					if (reference.kind !== "ok" || reference.projectId !== row.projectId)
-						throw new Error(
-							"The original case-key publication cannot be compared.",
+					if (reference.kind === "app-moved") {
+						const historical = foldCanonicalAppChangeSuffixBounded(
+							await readCanonicalFoldInputs(tx, {
+								appId: row.appId,
+								seq: novaRevision,
+							}),
+							{ projectBaseline: projectKeyedCaseHistory(row.appId) },
 						);
-					referenceDoc = reference.doc;
+						if (
+							historical.snapshot.appId !== row.appId ||
+							historical.projectId !== projectAt(novaRevision)
+						)
+							throw new Error(
+								"The original case-key publication belongs to a different app or Project.",
+							);
+						referenceDoc = hydratePersistedBlueprint(historical.snapshot);
+					} else {
+						if (
+							reference.kind !== "ok" ||
+							reference.projectId !== row.projectId
+						)
+							throw new Error(
+								"The original case-key publication cannot be compared.",
+							);
+						referenceDoc = reference.doc;
+					}
 					published.set(row.mappingId, referenceDoc);
 				}
 				const referenceScopes = heldKeyedScopes(referenceDoc);
@@ -350,9 +384,9 @@ export function keyedCaseOriginRepair(
 						tx,
 						{
 							appId: row.appId,
-							projectId: row.projectId,
 							revision: novaRevision,
 						},
+						projectAt,
 						missingPrefixes,
 						missingMembers,
 					)),
@@ -464,12 +498,26 @@ export function keyedCaseOriginRepair(
 						JSON.stringify([mappingId, prefix]),
 					),
 				);
-				const histories = new Map<number, KeyedCaseScope[]>();
+				const histories = new Map<string, KeyedCaseScope[]>();
 				const prefixes = new Set<string>();
 				for (const claim of claims) {
 					const { mappingId } = claim;
 					const revision = readRevisions.get(mappingId);
 					if (revision === undefined) continue;
+					const shellOpenedAt = await authenticatedShellOpenedAt(tx, claim);
+					const first =
+						shellOpenedAt === undefined
+							? undefined
+							: await tx
+									.selectFrom("app_changes")
+									.select("seq")
+									.where("app_id", "=", coordinate.appId)
+									.where("ts", "<", sql<Date>`${shellOpenedAt}::timestamptz`)
+									.where("seq", "<=", revision)
+									.orderBy("seq", "desc")
+									.executeTakeFirst();
+					const firstRevision =
+						first === undefined ? 0 : safePersistedSequence(first.seq);
 					const comparison = checkpointFacts?.comparisons.get(mappingId);
 					const earlierOperations = new Set<string>();
 					let currentSource: ReturnType<typeof sourceFromBaseline> | undefined;
@@ -503,25 +551,29 @@ export function keyedCaseOriginRepair(
 							await publishedCaseKeyCandidates(
 								tx,
 								coordinate.appId,
-								coordinate.projectId,
+								projectAt,
 								comparison.revision,
 								(doc) => {
 									for (const form of Object.values(doc.forms))
 										for (const operation of form.caseOperations ?? [])
 											earlierOperations.add(operation.uuid);
 								},
+								firstRevision,
 							);
 						}
 					}
-					let historical = histories.get(revision);
+					const historyKey = JSON.stringify([firstRevision, revision]);
+					let historical = histories.get(historyKey);
 					if (historical === undefined) {
 						historical = await publishedCaseKeyCandidates(
 							tx,
 							coordinate.appId,
-							coordinate.projectId,
+							projectAt,
 							revision,
+							undefined,
+							firstRevision,
 						);
-						histories.set(revision, historical);
+						histories.set(historyKey, historical);
 					}
 					const missingScopes = historical.filter((scope) => {
 						const member = caseKeyMember(scope);
@@ -542,7 +594,7 @@ export function keyedCaseOriginRepair(
 							await publishedCaseKeyCandidates(
 								tx,
 								coordinate.appId,
-								coordinate.projectId,
+								projectAt,
 								revision,
 								(doc, held) => {
 									for (const scope of held) {
@@ -552,6 +604,7 @@ export function keyedCaseOriginRepair(
 										found.set(JSON.stringify(path ?? null), path);
 									}
 								},
+								firstRevision,
 							);
 					}
 					for (const scope of missingScopes) {
@@ -599,8 +652,18 @@ export function keyedCaseOriginRepair(
 					}
 				}
 				if (prefixes.size) {
+					const {
+						rows: [ledger],
+					} = await sql<{ schema: string }>`
+						SELECT n.nspname AS schema FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+						WHERE c.oid = coalesce(to_regclass('nova_case_runtime.cases'), to_regclass('public.cases'))
+					`.execute(tx);
+					if (!ledger)
+						throw new Error(
+							"The case-key recovery scan could not find the case table.",
+						);
 					const { rows: stored } = await sql<{ present: boolean }>`
-						SELECT EXISTS (SELECT 1 FROM public.cases
+						SELECT EXISTS (SELECT 1 FROM ${sql.id(ledger.schema, "cases")}
 							WHERE app_id = ${coordinate.appId} AND project_id = ${coordinate.projectId}
 							AND left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) = ANY(${[...prefixes]}::text[])) AS present
 					`.execute(tx);
