@@ -1418,7 +1418,7 @@ interface ResolvedInstance {
 	readonly neutralTextProperties?: ReadonlySet<string>;
 	/** Core trims the type even when HQ received the original text. */
 	readonly deviceCaseType?: string;
-	/** The emitted guard repeats the declared type after a skipped type leaf. */
+	/** The physical sibling guard's type assignment. The server orders it independently. */
 	readonly retypeFromGuard?: string;
 	/** A create with the exact id it calculated. */
 	readonly exactCreateId?: boolean;
@@ -1984,7 +1984,7 @@ export async function executeSubmissionEnvelope(
 				);
 			}),
 		);
-		await applyOperationEffects(
+		const reorderedIds = await applyOperationEffects(
 			trx,
 			host,
 			args.appId,
@@ -1999,6 +1999,7 @@ export async function executeSubmissionEnvelope(
 		);
 		if (
 			receivedIds.size > 0 ||
+			reorderedIds.size > 0 ||
 			program.resolved.some(hasReceivedLinkIdentity)
 		) {
 			const { submittedOn } = await trx
@@ -2012,6 +2013,7 @@ export async function executeSubmissionEnvelope(
 				program.resolved,
 				receivedIds,
 				deviceOwners,
+				reorderedIds,
 			);
 		}
 	}
@@ -2122,13 +2124,14 @@ function projectReceivedCaseIdentities(
 	resolved: readonly ResolvedInstance[],
 	identities: ReadonlyMap<string, string>,
 	deviceOwners: ReadonlyMap<string, DeviceOwner>,
+	reorderedIds: ReadonlySet<string>,
 ): ReceivedCaseDevicePatch {
 	const cases = new Map(opened.map((row) => [row.case_id, row]));
 	const changed = new Set<string>();
 	const usedIds = new Set(identities.values());
 	const sawOnDevice = new Set(cases.keys());
 	const projectsIndependently = (id: string) =>
-		usedIds.has(id) || identities.has(id);
+		usedIds.has(id) || identities.has(id) || reorderedIds.has(id);
 	const linkSources = new Set(
 		resolved.flatMap((entry) =>
 			entry.executed &&
@@ -4135,6 +4138,9 @@ async function resolveOperationProgram(
 			fixedRetypeGuardType(authored) ??
 			(skippedRetypes.has(index)
 				? skippedRetypeGuardType(authored)
+				: undefined) ??
+			(instance.envelope.assignsTypeInGuard
+				? (operation.retype ?? operation.caseType)
 				: undefined);
 		if (
 			operation.action === "create" ||
@@ -4450,6 +4456,38 @@ async function loadTargetRows(
 // Effects
 // ---------------------------------------------------------------
 
+const serverCaseBlockRank = {
+	create: 0,
+	update: 1,
+	index: 2,
+	close: 3,
+} as const;
+
+interface ServerCaseBlock {
+	readonly caseId: string;
+	readonly rank: keyof typeof serverCaseBlockRank;
+	readonly apply: () => Promise<void>;
+}
+
+/** HQ orders the blocks for each received ID by their first action rank.
+ * Equal ranks keep document order, including the order of repeat rows. */
+async function applyServerCaseBlocks(
+	blocks: readonly ServerCaseBlock[],
+): Promise<ReadonlySet<string>> {
+	const reordered = new Map<string, IterableIterator<ServerCaseBlock>>();
+	for (const [caseId, group] of Map.groupBy(blocks, (block) => block.caseId)) {
+		const rankOf = (block: ServerCaseBlock) => serverCaseBlockRank[block.rank];
+		if (group.some((block, i) => i > 0 && rankOf(group[i - 1]) > rankOf(block)))
+			reordered.set(
+				caseId,
+				group.sort((left, right) => rankOf(left) - rankOf(right)).values(),
+			);
+	}
+	for (const block of blocks)
+		await (reordered.get(block.caseId)?.next().value ?? block).apply();
+	return new Set(reordered.keys());
+}
+
 async function applyOperationEffects(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -4462,7 +4500,7 @@ async function applyOperationEffects(
 	devicePropertySpellings: DevicePropertySpellings,
 	receivedIds: ReadonlyMap<string, string>,
 	receivedRows: ReadonlyMap<string, SessionAnchor>,
-): Promise<void> {
+) {
 	// Ids this envelope has already created: a later duplicate-key
 	// create of the SAME submission (duplicate repeat values) merges
 	// onto the in-transaction row exactly as it would merge onto a
@@ -4485,6 +4523,7 @@ async function applyOperationEffects(
 			if (!kept) devicePropertySpellings.set(caseId, spellings);
 		} else if (kept) delete kept[property];
 	};
+	const blocks: ServerCaseBlock[] = [];
 	for (const submitted of resolved) {
 		const entry =
 			receivedIds.size === 0 && !hasReceivedLinkIdentity(submitted)
@@ -4495,7 +4534,11 @@ async function applyOperationEffects(
 
 		if (!entry.executed) {
 			if (entry.childlessBlock && entry.snapshotCaseType !== undefined)
-				await stampModified(trx, host, appId, entry.caseId);
+				blocks.push({
+					caseId: entry.caseId,
+					rank: "update",
+					apply: () => stampModified(trx, host, appId, entry.caseId),
+				});
 			continue;
 		}
 		const operation = entry.instance.envelope.operation;
@@ -4559,121 +4602,147 @@ async function applyOperationEffects(
 		if (ownerAfterWrites && entry.preparedLaterOwner !== undefined)
 			deviceOwners.set(localId, { value: entry.preparedLaterOwner });
 
-		if (operation.action === "create") {
-			await applyCreateEffect(
-				trx,
-				host,
-				appId,
-				entry,
-				operation,
-				createdInEnvelope,
-				externalIds,
-			);
-			if (entry.preparedLaterOwner !== undefined)
-				await setOwner(
-					trx,
-					host,
-					appId,
-					entry.caseId,
-					entry.preparedLaterOwner,
-				);
-		} else {
-			const overwrite =
-				entry.instance.envelope.requiredDateRetypeProperty ??
-				entry.instance.envelope.optionalDateRetypeProperty;
-			if (
-				overwrite !== undefined &&
-				(!createdInEnvelope.has(entry.caseId) || operation.target.kind !== "op")
-			) {
-				throw new SubmissionRejectedError({
-					kind: "retype-not-portable",
-					operationUuid: operation.uuid,
-					caseId: entry.caseId,
-					toCaseType: operation.retype ?? operation.caseType,
-					failures: [
-						{
-							path: `/${overwrite}`,
-							message: "The case was not created by this submission.",
-						},
-					],
-				});
-			}
-			await applyMutationEffect(
-				trx,
-				host,
-				appId,
-				entry,
-				operation,
-				externalIds,
-			);
-		}
+		const rank =
+			operation.action === "create"
+				? "create"
+				: entry.writes.length > 0 ||
+						entry.preparedRename !== undefined ||
+						entry.preparedOwner !== undefined ||
+						operation.retype !== undefined
+					? "update"
+					: entry.links.length > 0
+						? "index"
+						: entry.closes
+							? "close"
+							: "update";
+		blocks.push({
+			caseId: entry.caseId,
+			rank,
+			apply: async () => {
+				if (operation.action === "create") {
+					await applyCreateEffect(
+						trx,
+						host,
+						appId,
+						entry,
+						operation,
+						createdInEnvelope,
+						externalIds,
+					);
+					if (entry.preparedLaterOwner !== undefined)
+						await setOwner(
+							trx,
+							host,
+							appId,
+							entry.caseId,
+							entry.preparedLaterOwner,
+						);
+				} else {
+					const overwrite =
+						entry.instance.envelope.requiredDateRetypeProperty ??
+						entry.instance.envelope.optionalDateRetypeProperty;
+					if (
+						overwrite !== undefined &&
+						(!createdInEnvelope.has(entry.caseId) ||
+							operation.target.kind !== "op")
+					) {
+						throw new SubmissionRejectedError({
+							kind: "retype-not-portable",
+							operationUuid: operation.uuid,
+							caseId: entry.caseId,
+							toCaseType: operation.retype ?? operation.caseType,
+							failures: [
+								{
+									path: `/${overwrite}`,
+									message: "The case was not created by this submission.",
+								},
+							],
+						});
+					}
+					await applyMutationEffect(
+						trx,
+						host,
+						appId,
+						entry,
+						operation,
+						externalIds,
+					);
+				}
 
-		if (entry.closes) {
-			await host.closeCase(trx, {
-				appId,
-				caseId: entry.caseId,
-				...(entry.neutralTextProperties !== undefined && {
-					neutralCaseType: operation.retype ?? operation.caseType,
-				}),
-			});
-		}
+				if (entry.closes) {
+					await host.closeCase(trx, {
+						appId,
+						caseId: entry.caseId,
+						...(entry.neutralTextProperties !== undefined && {
+							neutralCaseType: operation.retype ?? operation.caseType,
+						}),
+					});
+				}
 
-		for (const link of entry.links) {
-			await applyLinkEffect(trx, host, appId, entry.caseId, link);
-		}
+				for (const link of entry.links) {
+					await applyLinkEffect(trx, host, appId, entry.caseId, link);
+				}
+
+				// A recognized targeted action advances its timestamp even when
+				// every update leaf is irrelevant. The submitted update element
+				// remains present in Core, and a separate close can be idempotent.
+				// Preserve the existing own-case behavior: one selected case gets
+				// HQ's history timestamp; a several-case form stamps what it saves.
+				const writesNothing =
+					entry.writes.length === 0 &&
+					entry.preparedRename === undefined &&
+					entry.preparedOwner === undefined &&
+					(operation.retype === undefined ||
+						operation.retype === operation.caseType);
+				const own = entry.instance.envelope.own;
+				const advancedLoadBlock = entry.instance.envelope.advancedLoadBlock;
+				if (
+					writesNothing &&
+					(advancedLoadBlock === undefined
+						? !own ||
+							(operation.action === "update" &&
+								!entry.closes &&
+								(entry.links.length > 0 ||
+									oneCaseForm ||
+									entry.deviceCaseAction === true))
+						: advancedLoadBlock !== "omitted" && !entry.closes)
+				) {
+					await stampModified(trx, host, appId, entry.caseId);
+				}
+			},
+		});
 
 		if (entry.retypeFromGuard !== undefined) {
+			const caseType = entry.retypeFromGuard;
 			keepDeviceText(localId, "case_type", undefined);
-			await trx
-				.updateTable("cases as c")
-				.set({
-					case_type: entry.retypeFromGuard,
-					...submittedCaseStamp(host.actingUserId),
-				})
-				.where("c.app_id", "=", appId)
-				.where("c.case_id", "=", entry.caseId)
-				.where("c.project_id", "=", host.projectId)
-				.execute();
-		}
-
-		// A recognized targeted action advances its timestamp even when
-		// every update leaf is irrelevant. The submitted update element
-		// remains present in Core, and a separate close can be idempotent.
-		// Preserve the existing own-case behavior: one selected case gets
-		// HQ's history timestamp; a several-case form stamps what it saves.
-		const writesNothing =
-			entry.writes.length === 0 &&
-			entry.preparedRename === undefined &&
-			entry.preparedOwner === undefined &&
-			(operation.retype === undefined ||
-				operation.retype === operation.caseType);
-		const own = entry.instance.envelope.own;
-		const advancedLoadBlock = entry.instance.envelope.advancedLoadBlock;
-		if (
-			writesNothing &&
-			(advancedLoadBlock === undefined
-				? !own ||
-					(operation.action === "update" &&
-						!entry.closes &&
-						(entry.links.length > 0 ||
-							oneCaseForm ||
-							entry.deviceCaseAction === true))
-				: advancedLoadBlock !== "omitted" && !entry.closes)
-		) {
-			await stampModified(trx, host, appId, entry.caseId);
+			blocks.push({
+				caseId: entry.caseId,
+				rank: "update",
+				apply: async () => {
+					await trx
+						.updateTable("cases as c")
+						.set({
+							case_type: caseType,
+							...submittedCaseStamp(host.actingUserId),
+						})
+						.where("c.app_id", "=", appId)
+						.where("c.case_id", "=", entry.caseId)
+						.where("c.project_id", "=", host.projectId)
+						.execute();
+				},
+			});
 		}
 
 		// HQ emits one block per index path in lexical order. Different paths
 		// can reach the same row and write the same key in consecutive blocks.
 		for (const id of entry.emptyLinkedCaseIds ?? [])
-			await stampModified(trx, host, appId, id);
-		const blocks = new Map<string, ResolvedViaWrite[]>();
-		for (const write of submitted.viaWrites) {
-			const block = blocks.get(write.path);
-			if (block) block.push(write);
-			else blocks.set(write.path, [write]);
-		}
-		for (const writes of blocks.values()) {
+			blocks.push({
+				caseId: id,
+				rank: "update",
+				apply: () => stampModified(trx, host, appId, id),
+			});
+		const viaBlocks = Map.groupBy(submitted.viaWrites, (write) => write.path);
+		for (const writes of viaBlocks.values()) {
 			const localTargetId = writes[0].caseId;
 			const caseId = receivedIds.get(localTargetId) ?? localTargetId;
 			for (const write of writes) {
@@ -4684,45 +4753,56 @@ async function applyOperationEffects(
 						value: storedText(write.deviceValue ?? write.value),
 					});
 			}
-			const named = writes.findLast((write) => write.property === "case_name");
-			const owned = writes.findLast((write) => write.property === "owner_id");
-			const part = partitionWrites(
-				writes.filter(
-					(write) =>
-						write.property !== "case_name" && write.property !== "owner_id",
-				),
-			);
-			const { patch, scalars } = part;
-			if (caseId === localTargetId)
-				await noteDeviceExternalId(trx, host, appId, caseId, part, device);
-			if (
-				Object.keys(patch).length > 0 ||
-				Object.keys(scalars).length > 0 ||
-				named !== undefined
-			) {
-				await host.updateCase(trx, {
-					appId,
-					caseId,
-					...(receivedIds.has(localTargetId) && {
-						submittedCaseType: writes[0].submittedCaseType,
-					}),
-					preserveExistingProperties: writes.some(
-						(write) => write.linkedCaseType !== undefined,
-					),
-					...(named?.value === "" && { allowBlankName: true }),
-					patch: {
-						...(named !== undefined && {
-							case_name: storedText(named.value),
-						}),
-						...scalars,
-						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
-					},
-				});
-			}
-			if (owned !== undefined)
-				await setOwner(trx, host, appId, caseId, storedText(owned.value));
+			blocks.push({
+				caseId,
+				rank: "update",
+				apply: async () => {
+					const named = writes.findLast(
+						(write) => write.property === "case_name",
+					);
+					const owned = writes.findLast(
+						(write) => write.property === "owner_id",
+					);
+					const part = partitionWrites(
+						writes.filter(
+							(write) =>
+								write.property !== "case_name" && write.property !== "owner_id",
+						),
+					);
+					const { patch, scalars } = part;
+					if (caseId === localTargetId)
+						await noteDeviceExternalId(trx, host, appId, caseId, part, device);
+					if (
+						Object.keys(patch).length > 0 ||
+						Object.keys(scalars).length > 0 ||
+						named !== undefined
+					) {
+						await host.updateCase(trx, {
+							appId,
+							caseId,
+							...(receivedIds.has(localTargetId) && {
+								submittedCaseType: writes[0].submittedCaseType,
+							}),
+							preserveExistingProperties: writes.some(
+								(write) => write.linkedCaseType !== undefined,
+							),
+							...(named?.value === "" && { allowBlankName: true }),
+							patch: {
+								...(named !== undefined && {
+									case_name: storedText(named.value),
+								}),
+								...scalars,
+								...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+							},
+						});
+					}
+					if (owned !== undefined)
+						await setOwner(trx, host, appId, caseId, storedText(owned.value));
+				},
+			});
 		}
 	}
+	return applyServerCaseBlocks(blocks);
 }
 
 /**
