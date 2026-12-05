@@ -368,6 +368,8 @@ function ancestorHopsUnresolvedOf(
 export interface ExpressionContext {
 	/** A list-owned expression reads this menu’s named inline query. */
 	readonly searchResultsName?: string;
+	/** Completed inline queries whose answers remain visible on this Search. */
+	readonly searchChoiceSuppliers?: ReadonlyMap<Uuid, string>;
 	/** The query instance a companion formula can read when its result list is open. */
 	readonly companionSearchStorage?: "results" | `results:${string}`;
 	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
@@ -951,6 +953,7 @@ export function slotContext(
 	);
 	let profile: SlotProfile;
 	let companionSearchStorage: ExpressionContext["companionSearchStorage"];
+	let searchChoiceSuppliers: ExpressionContext["searchChoiceSuppliers"];
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
 	let projectedNode: ExpressionContext["projectedNode"];
@@ -1683,6 +1686,37 @@ export function slotContext(
 				input.options?.kind !== "query"
 			)
 				return undefined;
+			supplies = entryDatumSupplies(doc, {
+				kind: "search",
+				module: moduleUuid,
+			});
+			const ownName = moduleFormsReadSearch(module)
+				? (module.searchResultsName ?? "inline")
+				: undefined;
+			searchChoiceSuppliers = new Map(
+				loadedSearchModules(supplies).flatMap((supplier) => {
+					const name = doc.modules[supplier].searchResultsName ?? "inline";
+					return name === ownName ? [] : [[supplier, name] as const];
+				}),
+			);
+			const addresses = searchChoiceSuppliers.size
+				? searchSupplierAddresses(doc.modules)
+				: undefined;
+			const earlierInputs = [...searchChoiceSuppliers.keys()].flatMap(
+				(supplier) =>
+					(doc.modules[supplier].caseListConfig?.searchInputs ?? []).map(
+						(input) => ({
+							uuid: input.uuid,
+							name: input.name,
+							supplier,
+							supplierId: addresses?.get(supplier),
+							data_type: searchInputRuntimeValueType(input),
+							...(parentPathSearchRequestKey(input) !== undefined && {
+								matchingOnly: true as const,
+							}),
+						}),
+					),
+			);
 			profile = slotProfile(
 				"form",
 				"global",
@@ -1690,7 +1724,11 @@ export function slotContext(
 				slot.slot === "search_choice_rows"
 					? { kind: "value", many: true }
 					: { kind: "value" },
-				{ formAnswers: false, caseData: true, searchInputs },
+				{
+					formAnswers: false,
+					caseData: true,
+					searchInputs: [...searchInputs, ...earlierInputs],
+				},
 			);
 			if (
 				slot.slot !== "search_choice_rows" &&
@@ -1779,6 +1817,7 @@ export function slotContext(
 				searchResultsName: module.searchResultsName,
 			}),
 		...(companionSearchStorage !== undefined && { companionSearchStorage }),
+		...(searchChoiceSuppliers?.size && { searchChoiceSuppliers }),
 		...(lookupCountSource && { caseListLookupCountSource: lookupCountSource }),
 		...(slot.entity === "module" &&
 			slot.slot === "case_detail_tab_condition" &&
