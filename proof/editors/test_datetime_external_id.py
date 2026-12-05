@@ -331,3 +331,83 @@ def test_basic_worker_record_receives_the_calendar_day(hq, core_runner, editor_d
         observe("worker-reopened", "before", True)
         observe("worker-reopened-already-current", DAY, mode == "always")
         review()
+
+
+@pytest.mark.parametrize("mode", ["always", "edit"])
+def test_advanced_worker_load_receives_the_calendar_day(hq, core_runner, editor_driver, tmp_path, mode):
+    from dataclasses import replace
+
+    from corehq.apps.app_manager.models import AutoSelectCase, ConditionalCaseUpdate, LoadUpdateAction
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.editors.test_save_to_case_worker_condition import WORKER_CASE
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_advanced import BASE as ADVANCED
+
+    config = replace(ADVANCED.configuration, privileges=ADVANCED.configuration.privileges | {"USERCASE"},
+                     flags={"SAVE_ONLY_EDITED_FORM_FIELDS"})
+    with hq_check(config) as (unit, record):
+        author = Authoring(unit, {}, ADVANCED.id, editor_driver, unit.operation)
+        app_id = ADVANCED.build(author)
+
+        def source(name):
+            form = XFormBuilder(name)
+            form.new_question("seen_at", "When was the visit?", "dateTime")
+            return form.tostring(xml_declaration=True).decode()
+
+        def worker_only(app):
+            actions = app.get_module(1).get_form(0).actions
+            actions.load_update_cases = [LoadUpdateAction(
+                case_tag="worker_clock", case_type="commcare-user",
+                auto_select=AutoSelectCase(mode="usercase", value_key=""),
+                case_properties={"visits": ConditionalCaseUpdate(question_path=QUESTION, update_mode=mode)},
+            )]
+
+        ops.upload_form_source(author, app_id, 1, 0, source, "advanced-worker-clock")
+        _pages.change_app_model(author, app_id, "save the visit time on the worker record", worker_only)
+        form = operations.held_app(unit, app_id).get_module(1).get_form(0)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        ops.builder_save(author, app_id, 1, 0)
+
+        def observe(stage):
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            xml = etree.fromstring(built.files["modules-1/forms-0.xml"])
+            [bind] = xml.xpath("//*[local-name()='bind'][contains(@nodeset, '/case_worker_clock/case/update/visits')]")
+            assert bind.get("calculate") == QUESTION and bind.get("type") is None
+            assert ("/visits !=" in bind.get("relevant")) == (mode == "edit")
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as opened:
+                assert opened["admitted"], opened["problems"]
+                for previous in ("before", DAY):
+                    block = worker_record().replace("<visits>before</visits>", f"<visits>{previous}</visits>")
+                    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                    restore.append(etree.fromstring(block.encode()))
+                    table = load_answer_table()
+                    table["novaKinds"]["worker-clock"] = [MOMENT]
+                    trace = core_runner.session(opened["app"], restore=etree.tostring(restore), answer_table=table,
+                                                clock=MOMENT, question_kinds={QUESTION: "worker-clock"})
+                    [run] = [run for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                    assert run["end"] == "submitted", run
+                    submission, _ = unmarked_submission(run)
+                    payload = etree.fromstring(submission)
+                    assert datetime.fromisoformat(payload.findtext("{*}seen_at")) == datetime.fromisoformat(MOMENT)
+                    effect = payload.xpath("//*[local-name()='case'][@case_id=$case]"
+                                           "/*[local-name()='update']/*[local-name()='visits']/text()", case=WORKER_CASE)
+                    assert effect == ([DAY] if mode == "always" or previous != DAY else [])
+                    initial = operations.process_case_blocks(unit, _submission(block))
+                    assert initial.refusal is None
+                    applied = operations.process_case_blocks(unit, submission, cases=[initial.touched[WORKER_CASE].case])
+                    assert applied.refusal is None and set(applied.touched) <= {WORKER_CASE}
+                    received = applied.touched.get(WORKER_CASE) or initial.touched[WORKER_CASE]
+                    assert received.case.case_json["visits"] == DAY
+
+        observe("advanced-worker-hq-source")
+        review = republish_linked_form(
+            author, ADVANCED, app_id, 1, 0, QUESTION, f"advanced-worker-day-{mode}",
+            capture_source=lambda source: write_evidence(f"advanced-worker-day-{mode}-source", source),
+        )
+        observe("advanced-worker-nova-published")
+        review()

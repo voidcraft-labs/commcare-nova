@@ -1224,8 +1224,7 @@ export function managedOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 		facts.form.shadowOf !== undefined ||
 		facts.severalCases ||
 		own === undefined ||
-		caseType === undefined ||
-		Object.values(doc.forms).some((form) => form.shadowOf?.form === formUuid)
+		caseType === undefined
 	)
 		return undefined;
 	const properties = new Set(

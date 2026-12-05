@@ -699,7 +699,8 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 						...(write.value.day === true && { day: true }),
 						...(write.value.day === true &&
 							(write.via !== undefined ||
-								write.value.field.kind === "hidden") && { explicitDay: true }),
+								write.value.field.kind === "hidden" ||
+								op.target?.kind === "worker-record") && { explicitDay: true }),
 						...(write.value.day === true &&
 							write.value.field.uuid !== undefined && {
 								retainedDay: {

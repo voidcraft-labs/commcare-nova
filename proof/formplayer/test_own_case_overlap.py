@@ -490,18 +490,20 @@ def test_editor_keeps_date_and_worker_attribution_on_an_authored_close(
         worker("nova-republished-close-attribution", title)
 
 
-@pytest.mark.parametrize(("advanced", "direct"), [
-    pytest.param(False, False, id="basic"),
-    pytest.param(True, False, id="advanced"),
-    pytest.param(True, True, id="advanced-selected-close"),
+@pytest.mark.parametrize(("advanced", "direct", "shared"), [
+    pytest.param(False, False, False, id="basic"),
+    pytest.param(True, False, False, id="advanced"),
+    pytest.param(True, True, False, id="advanced-selected-close"),
+    pytest.param(True, True, True, id="advanced-shared-selected-close"),
 ])
 def test_positioned_expression_target_runs_before_managed_case_update(
-    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, advanced, direct,
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, advanced, direct, shared,
 ):
     from corehq.form_processor.models import CommCareCase
 
     from proof.hq import operations
     from proof.matrix import ops
+    from proof.matrix.bases import _pages
     from proof.matrix.registry import base
     from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
     from proof.matrix.variants.questions import SESSION_INSTANCE, _block, _change
@@ -514,6 +516,7 @@ def test_positioned_expression_target_runs_before_managed_case_update(
     choice_path = "/data/notes" if advanced else "/data/new_member"
     menu_title = "Member visits" if advanced else "Households"
     form_title = "Visit with a case update"
+    shared_title = "Start the same visit again"
     datum = "case_id_load_member1" if advanced else "case_id"
     selected, other, parent = "overlap-selected", "overlap-other", "overlap-parent"
     different = "overlap-different-type"
@@ -534,13 +537,15 @@ def test_positioned_expression_target_runs_before_managed_case_update(
         cases = (record(parent, "household", ()), *cases)
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), cases)
 
-    def open_form(web, title):
+    def open_form(web, title, chosen_case):
         remaining = [menu_title, title]
         screen = web.navigate()
         for _ in range(6):
             kind = screen_kind(screen)
             if kind == "form":
-                assert screen["title"] == title, screen
+                if title != shared_title:
+                    assert screen["title"] == title, screen
+                assert chosen_case in screen["selections"], screen
                 return screen
             if kind == "commands":
                 command, = [index for index, value in enumerate(screen["commands"])
@@ -549,7 +554,7 @@ def test_positioned_expression_target_runs_before_managed_case_update(
                 screen = web.navigate([*screen["selections"], str(command)])
             elif kind == "entities":
                 ids = {entity["id"] for entity in screen["entities"]}
-                case_id = selected if selected in ids else parent
+                case_id = chosen_case if chosen_case in ids else parent
                 assert case_id in ids, screen
                 screen = web.navigate([*screen["selections"], case_id])
             else:
@@ -590,12 +595,21 @@ def test_positioned_expression_target_runs_before_managed_case_update(
             menu=menu, form=form_index,
         )
 
+        if shared:
+            parent_form = operations.held_app(unit, app_id).modules[menu].forms[form_index]
+            _pages.new_form(author, app_id, menu, form_type="shadow")
+            _pages.save_form_attributes(author, app_id, menu, form_index + 1,
+                                        [("shadow_parent", parent_form.unique_id)], "reuse the existing visit")
+            ops.set_json(author, app_id, f"/modules/{menu}/forms/{form_index + 1}/name/en", shared_title)
+
         def observe(stage, title):
             for choice in ("same", "other", "different", "skip"):
                 with formplayer.serve(unit, document, app_id, runner=formplayer_runner,
                                       database=database, label=f"{stage}-{choice}") as served, served.run(choice):
                     web = apps.web(formplayer_runner, served)
-                    screen = open_form(web, title)
+                    chosen = other if shared and choice == "same" else selected
+                    command = shared_title if shared and choice == "same" else title
+                    screen = open_form(web, command, chosen)
                     fields = {node.get("binding"): node for node in questions(screen["tree"])}
                     answers = {fields[choice_path]["ix"]: choice}
                     managed = choice if advanced else "Managed response"
@@ -616,19 +630,21 @@ def test_positioned_expression_target_runs_before_managed_case_update(
                         for value in block.findall(f"{CASE_NS}update/{CASE_NS}{property_name}")
                         if block.get("case_id") in {selected, other, different}
                     ]
-                    target = selected if direct else {"other": other, "different": different}.get(choice, selected)
+                    target = chosen if direct else {"other": other, "different": different}.get(choice, chosen)
                     expected = [] if choice == "skip" else [(target, f"Authored: {choice}")]
-                    assert updates == [*expected, (selected, managed)], submission.instance
+                    assert updates == [*expected, (chosen, managed)], submission.instance
                     stored = {
                         case_id: CommCareCase.objects.get_case(case_id, served.domain).get_case_property(property_name)
                         for case_id in (selected, other, different)
                     }
-                    assert stored == {
-                        selected: managed,
-                        other: "Authored: other" if not direct and choice == "other" else "Before",
-                        different: "Authored: different" if not direct and choice == "different" else "Before",
-                    }, (updates, stored)
-                    assert CommCareCase.objects.get_case(selected, served.domain).closed is (direct and choice == "same")
+                    expected_rows = {selected: "Before", other: "Before", different: "Before"}
+                    expected_rows.update(expected)
+                    expected_rows[chosen] = managed
+                    assert stored == expected_rows, (updates, stored)
+                    assert CommCareCase.objects.get_case(chosen, served.domain).closed is (direct and choice == "same")
+                    if shared:
+                        payload = etree.fromstring(submission.instance)
+                        assert etree.QName(payload).namespace == parent_form.xmlns
                     evidence(f"positioned-expression-{stage}-{choice}", {"updates": updates, "cases": stored})
 
         observe("source", form_title)
