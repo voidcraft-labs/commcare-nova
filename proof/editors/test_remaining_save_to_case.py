@@ -615,8 +615,9 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     (True, True, False, "visit"),
     (True, True, True, "visit"),
     (True, False, False, "household"),
+    (True, False, True, "household"),
 ], ids=["name-only", "with-property", "both-close-name-only", "both-close-with-property",
-        "both-close-with-disjoint-properties", "close-before-type-replacement"])
+        "both-close-with-disjoint-properties", "close-before-type-replacement", "property-before-type-replacement"])
 def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
     hq, core_runner, editor_driver, tmp_path, write_note, close_after, root_writes_reason, initial_type,
 ):
@@ -633,7 +634,7 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
         variant = ("save_to_case_keyed_beside_root_close" if initial_type == "visit"
                    else "save_to_case_keyed_beside_a_close_of_another_type")
         app_id, form = _survey_with_case_change(state, editor_driver, variant)
-        if write_note or close_after:
+        if write_note or close_after or root_writes_reason:
             author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
 
             def edit(root, _form):
@@ -706,6 +707,83 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                     assert result.case_json["note"] == device_case.findtext("note") == "Unrelated note from the create"
                 if root_writes_reason:
                     assert result.case_json["closed_reason"] == device_case.findtext("closed_reason") == "Last visit completed"
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["fresh-key", "existing-key"])
+def test_repeat_rows_can_each_close_the_case_created_under_their_shared_key(
+    hq, core_runner, editor_driver, tmp_path, existing,
+):
+    from dataclasses import replace
+
+    from proof.editors import vellum
+
+    key = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:7"
+    earlier_case = _case(key, _create("household", "Earlier name"))
+    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+    if existing:
+        restore.append(etree.fromstring(earlier_case.encode()))
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_by_number_from_outside_its_row")
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def close_each(root, _form):
+            [kid] = root.xpath("//*[local-name()='kid']")
+            close = etree.SubElement(kid.getparent(), f"{{{etree.QName(kid).namespace}}}complete")
+            close.attrib.update(kid.attrib)
+            case = etree.SubElement(close, f"{CASE}case", case_id="", date_modified="", user_id="")
+            etree.SubElement(etree.SubElement(case, f"{CASE}update"), f"{CASE}closed_reason")
+            etree.SubElement(case, f"{CASE}close")
+            [model] = root.xpath("//*[local-name()='model']")
+            path = "/data/members/nova_operations/complete/case"
+            for suffix, calculation in [
+                ("@case_id", "current()/../../../kid/case/@case_id"),
+                ("@date_modified", "/data/meta/timeEnd"),
+                ("@user_id", "/data/meta/userID"),
+                ("update/closed_reason", "'Reached the same case'"),
+            ]:
+                bind = etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind",
+                                        nodeset=f"{path}/{suffix}", calculate=calculation)
+                if suffix == "@date_modified":
+                    bind.set("type", "xsd:dateTime")
+
+        ops.set_form_source(author, app_id, 0, 0, close_each, what="close the repeated case")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        assert "complete/case/@case_id" in saved.stored_source
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        for stage in ("hq-source", "nova-reopened"):
+            if stage == "nova-reopened":
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"repeat-closes-shared-key-{existing}")
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                run = _survey_run(core_runner, application["app"], form, {
+                    "/data/age": "7", "/data/full_name": "Two rows", "/data/household_size": "2",
+                    "/data/members/member_name": "Same member",
+                }, restore=etree.tostring(restore))
+            assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
+            submitted, _ = unmarked_submission(run)
+            changes = [block for block in etree.fromstring(submitted).iter(f"{CASE}case") if block.get("case_id") == key]
+            assert [etree.QName(block.getparent()).localname for block in changes] == [
+                "kid", "nova_guard_kid_text", "complete", "kid", "nova_guard_kid_text", "complete",
+            ]
+            seeded = operations.process_case_blocks(state, _submission(earlier_case)) if existing else None
+            applied = operations.process_case_blocks(
+                state, submitted, cases=[seeded.touched[key].case] if seeded else [],
+            )
+            assert applied.refusal is None
+            result = applied.touched[key].case
+            casedb = etree.fromstring(form_step(run)["caseDb"].encode())
+            [device_case] = casedb.xpath("case[@case_id=$key]", key=key)
+            assert (result.closed, result.type, result.name, result.case_json["closed_reason"]) == (
+                True, "visit", "Same member", "Reached the same case",
+            )
+            assert (device_case.get("status"), device_case.get("case_type"),
+                    device_case.findtext("case_name"), device_case.findtext("closed_reason")) == (
+                "closed", "visit", "Same member", "Reached the same case",
+            )
 
 
 @pytest.mark.parametrize(("variant", "block_name", "saved_type", "actual_type"), [
