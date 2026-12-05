@@ -56,6 +56,7 @@ import {
 } from "@/lib/domain/caseScalarTextGuard";
 import { columnReadsDetailTabRow } from "@/lib/domain/detailTabs";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
+import { operationGuardKinds } from "@/lib/domain/forms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { FormOpeningProjection } from "./formOpeningSnapshot";
 import {
@@ -3508,6 +3509,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(advancedWorkerLoad && { advancedWorkerLoad: true as const }),
+			...(authoredCaseChanges.has(operation.uuid) &&
+				boundOperation.action !== "own" &&
+				operationGuardKinds(boundOperation).length > 0 && {
+					assignsTypeInGuard: true as const,
+				}),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
 				(ownSaveToCase ||

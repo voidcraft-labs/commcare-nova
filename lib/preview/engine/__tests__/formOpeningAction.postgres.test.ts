@@ -335,6 +335,217 @@ it.each([
 	},
 );
 
+it("keeps HQ's case block order and the device's physical order over a repeated key", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case block order opening");
+	const fixture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/repeated-key-native-case-order.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane(fixture);
+	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+	const app = "signed-repeated-native-case-order";
+	const source = { ...imported.doc, appId: app };
+	const [module] = source.moduleOrder;
+	const [, form] = source.formOrder[module];
+	const decision = source.fieldOrder[form].find(
+		(uuid) => source.fields[uuid].id === "decision",
+	);
+	if (!decision)
+		throw new Error("The source did not retain its decision question.");
+	const edited = mutationCommitVerdict(
+		source,
+		[
+			{
+				kind: "updateField",
+				uuid: decision,
+				targetKind: "text",
+				patch: {
+					label: {
+						parts: [{ kind: "text", text: "Apply the second change?" }],
+					},
+				},
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+	const create = edited.nextDoc.forms[form].caseOperations?.find(
+		(operation) =>
+			operation.action === "create" && operation.id === "first_change",
+	);
+	if (create?.action !== "create")
+		throw new Error("Expected a retained keyed create.");
+	const key = deriveAuthoredCaseId(
+		{
+			appId: app,
+			formUuid: form,
+			operationUuid: create.uuid,
+			caseType: create.caseType,
+		},
+		"one",
+	);
+	if (!key.ok) throw new Error(JSON.stringify(key));
+	const { caseId } = key;
+	const anchor = "selected-existing-case";
+	await h.seedProjectMember(member.id, project, "editor");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		 VALUES ($1,$2,$3,'case','Before the keyed create','open',$4,now(),'{"retained_text":"Kept from the previous type"}'),
+			($1,$2,$5,'case','Selected anchor','open',$4,now(),'{}'),
+			($1,$2,'untouched','case','Independent record','open',$4,now(),'{}')`,
+		[app, project, caseId, member.id, anchor],
+	);
+	const device = androidDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error(JSON.stringify(context));
+	const saved = hydratePersistedBlueprint(context.blueprint);
+	const opening = {
+		app,
+		module,
+		form,
+		bound: [anchor],
+		run: testUuid("signed-repeated-order-run"),
+		entry: testUuid("signed-repeated-order-entry"),
+		blueprintDigest: await blueprintRevisionDigest(saved),
+	};
+	const opened = await readFormOpeningAction(opening, device);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	const docs = createBlueprintDocStore();
+	docs.getState().load(saved);
+	const engine = new EngineController();
+	try {
+		engine.setDocStore(docs);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		await engine.activateFormAsync(
+			form,
+			undefined,
+			restoreOpeningCases(opened.projection.cases, saved.caseTypes),
+			undefined,
+			{
+				appId: app,
+				boundCases: [{ caseId: anchor, caseName: "Selected anchor" }],
+				openedEntryKey: opening.entry,
+				menuSelections: {},
+				heldEntryValues: opened.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+			},
+		);
+		for (const [path, answer] of [
+			["/data/decision", "yes"],
+			["/data/row_count", "2"],
+			["/data/changes[0]/seed_key", "one"],
+			["/data/changes[1]/seed_key", "one"],
+		])
+			expect(await engine.setValueAtAsync(path, answer)).toBe(true);
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: [anchor] },
+			opening.entry,
+		);
+		if (!ready)
+			throw new Error(
+				"Preview could not prepare the repeated case submission.",
+			);
+		const sent = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: opening.run, module, evidence: opened.evidence },
+			},
+			app,
+			opening.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			opening.run,
+		);
+		if (sent.kind !== "followup") throw new Error(JSON.stringify(sent));
+		const deviceCase = {
+			case_id: caseId,
+			case_type: "visit",
+			case_name: "New record",
+			properties: {
+				retained_text: "Kept from the previous type",
+				priority_note: "Value from the create block",
+			},
+		};
+		expect(
+			sent.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+		).toMatchObject(deviceCase);
+		const continued = await readFormOpeningAction(
+			{
+				...opening,
+				entry: testUuid("signed-repeated-order-next-entry"),
+				afterSubmission: [opening.entry],
+			},
+			device,
+		);
+		if (continued.kind !== "opening")
+			throw new Error(JSON.stringify(continued));
+		expect(
+			continued.projection.cases.rows.find((row) => row.case_id === caseId),
+		).toMatchObject(deviceCase);
+		const serverCase = {
+			case_id: caseId,
+			case_type: "case",
+			case_name: "Name from the update block",
+			properties: {
+				retained_text: "Kept from the previous type",
+				priority_note: "Value from the update block",
+			},
+		};
+		const stored = await pool.query(
+			`SELECT case_id,case_type,case_name,properties FROM cases WHERE app_id = $1 AND case_id IN ($2,'untouched') ORDER BY case_id`,
+			[app, caseId],
+		);
+		expect(stored.rows).toEqual([
+			serverCase,
+			{
+				case_id: "untouched",
+				case_type: "case",
+				case_name: "Independent record",
+				properties: {},
+			},
+		]);
+		const fresh = await readFormOpeningAction(
+			{
+				...opening,
+				run: testUuid("signed-repeated-order-fresh-run"),
+				entry: testUuid("signed-repeated-order-fresh-entry"),
+			},
+			device,
+		);
+		if (fresh.kind !== "opening") throw new Error(JSON.stringify(fresh));
+		expect(
+			fresh.projection.cases.rows.find((row) => row.case_id === caseId),
+		).toMatchObject(serverCase);
+	} finally {
+		engine.dispose();
+		await engine.awaitSettled();
+	}
+});
+
 it.each(["family", "member"])(
 	"runs the retained HQ clock-ID journey in signed Preview (second type %s)",
 	async (secondType) => {

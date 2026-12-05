@@ -182,6 +182,8 @@ export interface EnvelopeCaseOperation {
 	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** The native load takes the current worker record from its authenticated opening. */
 	readonly advancedWorkerLoad?: true;
+	/** Save to Case emits a sibling that writes the effective case type. */
+	readonly assignsTypeInGuard?: true;
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
