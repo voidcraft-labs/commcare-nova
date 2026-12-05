@@ -1,4 +1,7 @@
-import { routeContainsForm } from "@/lib/domain/listedForms";
+import {
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "@/lib/domain/listedForms";
 /**
  * Builder URL location — path serializer, parser, validator, and recovery.
  *
@@ -640,7 +643,9 @@ export function recoverLocation(loc: Location, doc: LocationDoc): Location {
 		loc.kind === "detail-config" ||
 		loc.kind === "data-review"
 	) {
-		if (doc.modules[loc.moduleUuid]?.caseType === undefined) {
+		if (
+			menuWithInheritedCaseSettings(doc, loc.moduleUuid)?.caseType === undefined
+		) {
 			return { kind: "module", moduleUuid: loc.moduleUuid };
 		}
 		return loc;

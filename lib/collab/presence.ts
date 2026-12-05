@@ -246,6 +246,8 @@ function samePeers(a: readonly Peer[], b: readonly Peer[]): boolean {
 			pa.image === pb.image &&
 			pa.email === pb.email &&
 			pa.color === pb.color &&
+			("moduleUuid" in pa.location ? pa.location.moduleUuid : undefined) ===
+				("moduleUuid" in pb.location ? pb.location.moduleUuid : undefined) &&
 			serializePath(pa.location).join("/") ===
 				serializePath(pb.location).join("/")
 		);
