@@ -106,7 +106,7 @@ export function useSearchInputRunState(args: {
 	 *  data it holds covers rather than waiting for data that will not
 	 *  arrive. */
 	readonly lookupLoadFailed?: boolean;
-	readonly waitsForRequiredCases?: boolean;
+	readonly waitsForConstraintCases?: boolean;
 }): SearchInputRunState {
 	/* The screen reads what Core's query manager reads as it opens (its
 	 * starting values, hidden values, choice lists, required conditions and
@@ -125,7 +125,7 @@ export function useSearchInputRunState(args: {
 	);
 	const pending =
 		waitingForWorker ||
-		args.waitsForRequiredCases === true ||
+		args.waitsForConstraintCases === true ||
 		ranges.pending ||
 		ranges.retry !== undefined ||
 		(args.lookupLoadFailed !== true &&

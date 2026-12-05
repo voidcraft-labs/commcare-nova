@@ -1839,8 +1839,11 @@ screen works out when it opens (`lib/domain/modules.ts::searchInputDefSchema`,
 seven arms; `lib/commcare/suite/case-search/searchPrompts.ts::searchPromptWire`
 is the one lowering both wire paths read). The required condition and the check
 use the search-screen predicate scope. They read the input and its siblings,
-session values, and literals. Requirements can also count the worker's
-restored records. These predicates are the only home of the `matches-pattern`
+session values, and literals. Both can count the worker's restored records
+and restrict the count with a record type or row conditions. A Search check
+preserves a period in a literal relationship name. HQ interpolates periods in
+required expressions during build, so those expressions cannot address dotted
+relationship names. These predicates are the only home of the `matches-pattern`
 leaf (JavaRosa `regex()`, evaluated in Preview's dedicated Search worker
 runtime). Enforcement is Web Apps only; where an app also runs on Android, the
 Search field's platform note says Android searches without checking the
@@ -1857,14 +1860,17 @@ reads that function name as a path after a comma. Native Core-to-HQ payload
 proofs cover the conversion, calendar result and nested argument structure;
 `lib/commcare/CLAUDE.md` owns the emission detail.
 
-An HQ Search value can project a named property from a literal position in
-the worker's restored cases, with an optional case-type predicate before
-the position. Preview applies the same predicate and position to its
-ordered case snapshot. Pinned HQ batches IDs through an unordered server
-query and the installed clients read their own local case storage, so
-an ordinal is local to the restore. The published XPath keeps both the
-filter and the position. Search requirements can count the full restore
-or count within a case type.
+An HQ Search value can project a case property, attribute or related record ID
+from a literal position in the worker's restored cases. Preview applies the
+predicates and then the position to its ordered case snapshot. Pinned HQ
+batches IDs through an unordered server query and the installed clients read
+their own local case storage, so an ordinal is local to the restore. The
+published XPath keeps the filter and the position. Preview's destination
+settings include the project's worker-record availability. An explicitly
+absent worker record stays out of the restore, including when a previously
+materialized profile row exists. Standalone authored cases keep their normal
+restore rules. Existing saved settings retain the default when no confirmed
+setting specifies availability.
 
 A simple text Search prompt can use a comparison of two session identities to choose its starting value. Core and Preview compare the worker name, worker ID and device ID numerically.
 
