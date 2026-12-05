@@ -224,6 +224,84 @@ def test_an_entry_point_to_a_case_the_phone_lacks_opens_blank_and_its_completion
     assert FORM_RECORD_QUARANTINED in record["landed"]["notifications"], record["landed"]
 
 
+def test_an_inline_search_link_uses_the_supplied_case_fixture_on_android(
+    android_documents, hq, android_walk_evidence,
+):
+    """An installed form reads the stack query that carries its supplied case."""
+    import json
+    from dataclasses import replace
+    from urllib.parse import parse_qs, urlsplit
+
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe.casedata import document_case_database
+    from proof.observe.record import Blobs
+    from proof.webapps.hq import authored_project
+
+    document = android_documents[RENDERS]
+    database = document_case_database(document)
+    selected = next(case for case in database.cases if case.case_type == "visit")
+    other = replace(selected, case_id="other-inline-visit", name="Other visit")
+    database = replace(database, cases=(selected, other))
+
+    def configure(config):
+        return replace(config, flags=config.flags | {"SESSION_ENDPOINTS", "CASE_SEARCH_ADVANCED"},
+                       case_search_enabled=True)
+
+    def read_results(root, _form):
+        [model] = root.xpath("//*[local-name()='model']")
+        [data] = model.xpath("./*[local-name()='instance'][1]/*")
+        xf = f"{{{etree.QName(model).namespace}}}"
+        ns = f"{{{etree.QName(data).namespace}}}"
+        etree.SubElement(data, f"{ns}fixture_members")
+        etree.SubElement(model, f"{xf}instance", id="results:inline", src="jr://instance/remote/results:inline")
+        etree.SubElement(model, f"{xf}bind", nodeset="/data/fixture_members",
+                         calculate="join(' ', instance('results:inline')/results/case/@case_id)",
+                         type="xsd:string")
+
+    with authored_project(document, "A", configure=configure) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        module = operations.held_app(project.unit, project.app_id).get_module(1)
+        search = {
+            "properties": [{"name": "name", "label": "Name", "appearance": ""}],
+            "default_properties": [],
+            "custom_sort_properties": [],
+            "auto_launch": True,
+            "inline_search": True,
+        }
+        body, content_type = ops.form_body([
+            ("type", json.dumps("visit")), ("search_properties", json.dumps(search)),
+        ])
+        ops.post(author, "edit_module_detail_screens", [project.app_id, module.unique_id],
+                 body, content_type, "turn on inline Search in the app editor")
+        ops.set_form_source(author, project.app_id, 1, 0, read_results, what="read the inline query in the form")
+        with project.released(None, database=database, label="android-inline-endpoint") as release:
+            blobs, sent = Blobs(), []
+            run = nav(release, blobs, label="android-inline-endpoint",
+                      archive=observe.release_archive(release), sent=sent, endpoints=[
+                          {"id": "update_visit", "arguments": [selected.case_id], "complete": True},
+                      ])
+            answer = blobs.get_json(run["answer"])
+            exchanges = blobs.get_json(run["hq"])
+            requests = [request for request in exchanges if "/phone/case_fixture/" in request["url"]]
+            android_walk_evidence({"answer": answer, "queries": requests, "exchanges": exchanges})
+            assert answer["install"] == "Installed", answer
+            opened = answer["navs"]["endpoint:update_visit"]["landed"]["steps"][0]
+            assert opened["screen"] == FORM_ENTRY and opened["form"]["loaded"], opened
+            assert not [request for request in exchanges if "/phone/search/" in request["url"]], exchanges
+            assert any(request["status"] == 200
+                       and selected.case_id in parse_qs(urlsplit(request["url"]).query).get("case_id", ())
+                       for request in requests), requests
+            [receipt] = sent
+            [members] = etree.fromstring(receipt).xpath("./*[local-name()='fixture_members']/text()")
+            assert selected.case_id in members.split() and other.case_id not in members.split(), members
+
+
 def test_reaching_shared_forms_by_android_intent_keeps_each_routes_command_and_breadcrumb(android_documents, hq):
     routes = {
         "visit": ("m0-f1", "Visits", "Visit notes"),
