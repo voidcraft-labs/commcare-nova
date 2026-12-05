@@ -2594,6 +2594,106 @@ it.each([
 	25_000,
 );
 
+it("reads an HQ inline Search answer directly in the signed result list after renaming the menu", async () => {
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/inline-short-search-answer.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...source, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const lookup = await seedRetainedDistricts(reading.lookup);
+	const appId = "signed-inline-short-search-answer";
+	const original = { ...reading.doc, appId };
+	const moduleUuid = original.moduleOrder.find(
+		(uuid) => original.modules[uuid].name === "Visits",
+	);
+	if (!moduleUuid) throw new Error("Missing the HQ Visits menu.");
+	const edit = mutationCommitVerdict(
+		original,
+		[{ kind: "renameModule", uuid: moduleUuid, newId: "Visits by village" }],
+		{ kind: "available", ...lookup, projectId: PROJECT },
+	);
+	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+	const doc = edit.nextDoc;
+	const config = doc.modules[moduleUuid].caseListConfig;
+	const column = config?.columns.find(
+		({ header }) => header === "Village searched",
+	);
+	if (
+		column?.kind !== "calculated" ||
+		!column.searchResultCalculation?.searchOnly
+	)
+		throw new Error("Missing the column that reads the submitted village.");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now())`.execute(
+		h.db(),
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "client",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	await store.insert({
+		appId,
+		row: {
+			case_id: "inline-short-answer",
+			case_type: "client",
+			case_name: "Juniper",
+			properties: { village: "north", standing: "open" },
+		},
+	});
+	const settings = await setPreviewSearchSettings(
+		{ appId, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (settings.kind !== "saved")
+		throw new Error("Could not configure Preview Search.");
+	const revision = resolvePreviewSearchFacts(settings.catalog, LOCAL).revision;
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: { target: LOCAL, revision },
+	};
+	const blueprint = toRscSerializableDoc(doc);
+	for (const village of ["north", ""]) {
+		const result = await loadCasesAction({
+			appId,
+			moduleUuid,
+			caseType: "client",
+			blueprint,
+			caseListConfig: config,
+			search: true,
+			previewRun: crypto.randomUUID(),
+			searchSubmission: crypto.randomUUID(),
+			device,
+			inputValues: village ? { village } : {},
+			page: { offset: 0, limit: 25 },
+		});
+		if (result.kind !== "rows" || !result.resultReceipt)
+			throw new Error(JSON.stringify(result));
+		expect(result.rows).toMatchObject([
+			{
+				case_id: "inline-short-answer",
+				case_name: "Juniper",
+				calculated: { [column.uuid]: village },
+			},
+		]);
+	}
+}, 25_000);
+
 it("opens only a held Android inline Search result in signed Preview", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic Android inline Search secret");
 	const source = JSON.parse(

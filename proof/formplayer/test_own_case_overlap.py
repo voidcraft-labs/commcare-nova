@@ -118,6 +118,7 @@ def _republish_overlap(unit, app_id, stage, editor_driver, evidence, *, base=BAS
     from proof.matrix import retain, registry
 
     original = operations.held_app(unit, app_id)
+    original_menus = [one.unique_id for one in original.modules]
     original_ids = [(form.unique_id, form.xmlns) for form in original.get_forms()]
     form_id = original.modules[menu].forms[form_index].unique_id
     advanced = original.modules[menu].forms[form_index].doc_type == "AdvancedForm"
@@ -150,10 +151,14 @@ def _republish_overlap(unit, app_id, stage, editor_driver, evidence, *, base=BAS
     evidence(f"{stage}-published-form", imported.source)
     saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id)
     assert saved.loaded and saved.saved and not saved.page_errors, saved
-    page = pages.ADVANCED_CASE_MANAGEMENT if advanced else pages.CASE_MANAGEMENT
-    saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
-    assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+    # Survey forms can hold native Save to Case in Vellum. HQ only presents
+    # the separate Case Management tab for forms whose menu uses cases.
+    if original.modules[menu].forms[form_index].uses_cases:
+        page = pages.ADVANCED_CASE_MANAGEMENT if advanced else pages.CASE_MANAGEMENT
+        saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
     reopened = operations.held_app(unit, app_id)
+    assert [one.unique_id for one in reopened.modules] == original_menus
     assert [(form.unique_id, form.xmlns) for form in reopened.get_forms()] == original_ids
     assert reopened.modules[menu].forms[form_index].name["en"] == title
     evidence(f"{stage}-reopened-form", reopened.modules[menu].forms[form_index].source)
@@ -354,6 +359,8 @@ def test_hq_applies_managed_updates_after_an_authored_conditional_close(
     pytest.param(False, "offset", "literal", id="close-only"),
     pytest.param(True, "offset", "literal", id="write-and-close"),
     pytest.param(False, "unzoned", "literal", id="text-without-a-zone"),
+    pytest.param(False, "unpadded", "literal", id="unpadded-calendar-day"),
+    pytest.param(False, "crossing-offset", "literal", id="offset-crosses-midnight"),
     pytest.param(False, "start", "literal", id="time-of-opening"),
     pytest.param(False, "offset", "cleared", id="no-attributed-worker"),
     pytest.param(False, "offset", "session", id="worker-from-session"),
@@ -375,10 +382,13 @@ def test_editor_keeps_date_and_worker_attribution_on_an_authored_close(
     document = formplayer_documents[BASE]
     minimum = document.exports["minimum"].configuration.hq()
     configuration = replace(minimum, privileges=minimum.privileges | {"VELLUM_SAVE_TO_CASE"})
-    attributed_at = "2026-04-05T12:34:56.000"
+    attributed_at = ("2026-04-05T01:34:56.000+05:30" if date_source == "crossing-offset"
+                     else "2026-04-05T12:34:56.000")
     date_calculation = {
         "offset": f"'{attributed_at}Z'",
         "unzoned": f"'{attributed_at}'",
+        "unpadded": "'2026-4-5T12:34:56.000Z'",
+        "crossing-offset": f"'{attributed_at}'",
         "start": "/data/meta/timeStart",
         "now": "now()",
         "completion": "/data/meta/timeEnd",
@@ -453,7 +463,11 @@ def test_editor_keeps_date_and_worker_attribution_on_an_authored_close(
                     meta_end = root.xpath("*[local-name()='meta']/*[local-name()='timeEnd']/text()")[0]
                     assert instant(meta_start) == instant(opening_clock), root
                     assert instant(meta_end) == instant(completion_clock), root
-                    assert instant(closed.get("date_modified")) == instant(expected), etree.tostring(root)
+                    emitted = closed.get("date_modified")
+                    if date_source == "unpadded":
+                        assert emitted == "2026-4-5T12:34:56.000Z"
+                    else:
+                        assert instant(emitted) == instant(expected), etree.tostring(root)
                     row = CommCareCase.objects.get_case(CASE_ID, served.domain)
                     observation = {
                         "instance": submitted.instance.decode(), "closed": row.closed,

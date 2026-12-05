@@ -840,6 +840,121 @@ def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, edit
                     write_evidence(f"{request.node.callspec.id}-{stage}-{name.split()[0].lower()}", {"id": case_id, "form": submitted.decode()})
 
 
+@pytest.mark.parametrize(("length", "computed_type"), [
+    pytest.param(255, False, id="dictionary-limit"),
+    pytest.param(256, False, id="dictionary-too-long"),
+    pytest.param(1024, False, id="dictionary-much-too-long"),
+    pytest.param(256, True, id="computed-type-beyond-dictionary-limit"),
+    pytest.param(1024, True, id="computed-type-much-beyond-dictionary-limit"),
+])
+def test_save_to_case_editor_and_hq_submission_read_the_property_name(
+    hq, core_runner, editor_driver, tmp_path, length, computed_type,
+):
+    """A case type label controls whether a Save to Case name must fit the dictionary."""
+    from contextlib import nullcontext
+    from dataclasses import replace
+    from unittest.mock import patch
+
+    from corehq.apps.app_manager.tasks import refresh_data_dictionary_from_app
+    from django.db import DataError, transaction
+
+    from proof.editors import vellum
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    key = "field_" + "x" * (length - 6)
+    variant = "save_to_case_type_expression" if computed_type else "save_to_case_id_calculates_a_prefixed_uuid"
+    process_dictionary_later = length > 255 and not computed_type
+    # Production enqueues this task. Proof HQ executes Celery eagerly. Hold
+    # this one task at its normal handoff and run its actual body after the
+    # response so the editor and dictionary outcomes can be measured separately.
+    queue = patch.object(refresh_data_dictionary_from_app, "apply_async") if process_dictionary_later else nullcontext()
+    with hq_check(config) as (state, record), queue as scheduled:
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def edit(root, _form):
+            [value] = root.xpath("//*[local-name()='update']/*[local-name()='head']")
+            namespace = etree.QName(value).namespace
+            value.tag = f"{{{namespace}}}{key}" if namespace else key
+            [binding] = root.xpath("//*[local-name()='bind' and contains(@nodeset, '/update/head')]")
+            binding.set("nodeset", binding.get("nodeset").removesuffix("head") + key)
+
+        ops.set_form_source(author, app_id, 0, 0, edit, what="set the exact case property name in Form Builder")
+        if scheduled is not None:
+            scheduled.reset_mock()
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        assert etree.fromstring(form.source.encode()).xpath(
+            "//*[local-name()='update']/*[local-name()=$property]", property=key,
+        )
+        dictionary_error = None
+        if scheduled is not None:
+            [task] = [call for call in scheduled.call_args_list if call.args[0] == (state.domain, app_id)]
+            assert key in form.get_save_to_case_updates()["household"]
+            with pytest.raises(DataError, match=r"character varying\(255\)") as refused, transaction.atomic():
+                refresh_data_dictionary_from_app.run(*task.args[0])
+            dictionary_error = str(refused.value)
+        def worker(stage):
+            with state.fork():
+                stored = operations.held_app(state, app_id).get_module(0).get_form(0)
+                build = compare.build(state, app_id, record)
+                assert not build.errors, build.errors
+                with admitted(core_runner, arrange(build.files, tmp_path / stage)) as application:
+                    assert application["admitted"], application["problems"]
+                    run = _survey_run(core_runner, application["app"], stored, {"/data/full_name": "Long property answer"})
+                    assert run["end"] == "submitted", run["trace"][-1]
+                    submitted, _ = unmarked_submission(run)
+                root = etree.fromstring(submitted)
+                [leaf] = root.xpath("//*[local-name()='update']/*[local-name()=$property]", property=key)
+                case_id = leaf.getparent().getparent().get("case_id")
+                assert leaf.text == "Long property answer"
+                applied = operations.process_case_blocks(state, submitted)
+                assert applied.refusal is None
+                received = applied.touched[case_id].case
+                assert (received.type, received.get_case_property(key)) == ("household", leaf.text)
+                write_evidence(f"save-to-case-property-name-{length}-{variant}-{stage}", {
+                    "source": stored.source, "caseId": case_id,
+                    "property": key, "value": received.get_case_property(key), "dictionaryError": dictionary_error,
+                })
+
+        worker("source")
+        if length > 255:
+            from proof.formplayer.test_own_case_overlap import _republish_overlap
+
+            _republish_overlap(state, app_id, f"property-name-{length}", editor_driver, write_evidence,
+                               base=BASE.id, menu=0, form_index=0)
+            worker("nova-edit")
+
+
+@pytest.mark.parametrize(("tail", "limit"), [("x", 50_000), ("é", 50_000)], ids=["ascii", "utf8"])
+def test_hq_xform_reader_bounds_the_qualified_update_name_in_bytes(hq, tail, limit):
+    """A dynamic case key passes through HQ's XForm XML parser as an element name."""
+    from corehq.apps.app_manager.exceptions import XFormException
+    from corehq.apps.app_manager.xform import parse_xml
+
+    # HQ's build can qualify the transaction name. Its XML parser counts the
+    # complete QName, which has a different byte length from the case JSON key.
+    prefix = "tx:"
+    unit = len(tail.encode())
+    before = "a" + tail * ((limit - len(prefix) - 1) // unit)
+    before += "a" * (limit - len(prefix) - len(before.encode()))
+    after = before + "a"
+    evidence = {}
+    for name in (before, after):
+        framed = f'<case xmlns:tx="http://commcarehq.org/case/transaction/v2"><update><tx:{name}/></update></case>'
+        size = len((prefix + name).encode())
+        if size == limit:
+            [leaf] = parse_xml(framed)[0]
+            assert etree.QName(leaf).localname == name
+            evidence[str(size)] = "read"
+        else:
+            with pytest.raises(XFormException) as refused:
+                parse_xml(framed)
+            evidence[str(size)] = str(refused.value)
+    write_evidence("case-xml-name-byte-boundary", evidence)
+
+
 @pytest.mark.parametrize("placement", ["after-assignment", "before-assignment", "between-groups", "volatile-answer"])
 def test_case_id_reads_a_calculation_at_its_native_ready_position(
     hq, core_runner, editor_driver, tmp_path, placement,
