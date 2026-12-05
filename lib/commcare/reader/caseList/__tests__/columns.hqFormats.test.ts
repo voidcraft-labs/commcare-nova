@@ -374,7 +374,7 @@ describe("CommCare HQ's column formats", () => {
 				});
 		}, false);
 	}
-	it("binds translated text over a worker record to the worker property", async () => {
+	it("reads translated worker-case text without declaring a profile field", async () => {
 		const reading = await readTranslatedProperty("user/district");
 		expect(closedCodes(reading)).toEqual([]);
 		const column = listOf(reading).columns.find(
@@ -390,13 +390,9 @@ describe("CommCare HQ's column formats", () => {
 		const district = reading.ctx.draft.userProperties.find(
 			(property) => property.slug === "district",
 		);
-		expect(district).toBeDefined();
+		expect(district).toBeUndefined();
 		expect(terms).toEqual([
-			{
-				kind: "session-user-property",
-				userPropertyUuid: district?.uuid,
-				source: "worker-record",
-			},
+			{ kind: "session-user", field: "district", source: "worker-record" },
 		]);
 		expect(column.texts?.map(({ label }) => label)).toEqual(["North"]);
 	});
