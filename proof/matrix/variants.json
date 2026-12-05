@@ -44156,8 +44156,8 @@
 	{
 		"id": "hq-search/choices-read-from-a-child-of-the-editor-itemset",
 		"base": "hq-search",
-		"entry": "case-search/itemset-nodeset-other-than-a-table-s-item-list",
-		"standing": "not-yet",
+		"entry": "case-search/choice-nodes-from-a-missing-lookup-column",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "search",
 			"menu": 0,
@@ -44178,6 +44178,234 @@
 					"value": "case_name",
 					"sort": "case_name",
 					"label": "case_name",
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts"
+				},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
+		"id": "hq-search/choices-lookup-root-is-a-wildcard",
+		"base": "hq-search",
+		"entry": "case-search/choice-binding-does-not-name-the-lookup-root",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"input_": "select1",
+				"itemset": {
+					"nodeset": "instance('item-list:districts')/*/districts",
+					"value": "id",
+					"sort": "name",
+					"label": "name",
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts"
+				},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		}
+	},
+	{
+		"id": "hq-search/choices-lookup-rows-are-a-wildcard",
+		"base": "hq-search",
+		"entry": "case-search/queried-search-choice-rows",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"input_": "select1",
+				"itemset": {
+					"nodeset": "instance('item-list:districts')/districts_list/*",
+					"value": "id",
+					"sort": "name",
+					"label": "name",
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts"
+				},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/rows/anyChildRow",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-search/choices-select-lookup-values",
+		"base": "hq-search",
+		"entry": "case-search/queried-search-choice-rows",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"input_": "select1",
+				"itemset": {
+					"nodeset": "instance('item-list:districts')/districts_list/districts/id",
+					"value": ".",
+					"sort": ".",
+					"label": ".",
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts"
+				},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/rows/kind",
+				"value": "project"
+			}
+		]
+	},
+	{
+		"id": "hq-search/choices-filter-selected-lookup-values",
+		"base": "hq-search",
+		"entry": "case-search/queried-search-choice-rows",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"input_": "select1",
+				"itemset": {
+					"nodeset": "instance('item-list:districts')/districts_list/districts/id[. = 'd2']",
+					"value": ".",
+					"sort": ".",
+					"label": ".",
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts"
+				},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"is_group": false,
+				"doc_type": "CaseSearchProperty"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/rows/kind",
+				"value": "filtered-nodes"
+			}
+		]
+	},
+	{
+		"id": "hq-search/choices-with-an-unavailable-parent-label",
+		"base": "hq-search",
+		"entry": "case-search/choice-binding-climbs-to-a-parent",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"name": "district",
+				"label": {
+					"en": "District"
+				},
+				"hint": {},
+				"input_": "select1",
+				"itemset": {
+					"nodeset": "instance('item-list:districts')/districts_list/districts/id",
+					"value": ".",
+					"sort": "../name",
+					"label": "../name",
 					"doc_type": "Itemset",
 					"instance_id": "item-list:districts"
 				},

@@ -640,6 +640,7 @@ function checkRuntimeNode(
 		case "form-case":
 		case "restored-links":
 		case "choice-row-node":
+		case "search-field-nodes":
 		case "restored-property":
 			issues.push({
 				reason: "form-context-value-not-csql",

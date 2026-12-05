@@ -1470,6 +1470,22 @@ function printSlotWith(
 						return text(wire.required?.test);
 					case "search_input_validation_rule":
 						return text(wire.validation?.test);
+					case "search_choice_rows":
+						return text(wire.itemset?.nodeset);
+					case "search_choice_label": {
+						const label = wire.itemset?.label;
+						// The prompt reader owns the translation marker, so the binding
+						// round trip compares the path inside it.
+						return text(
+							label?.k === "call" && label.fn === "jr:itext"
+								? label.args[0]
+								: label,
+						);
+					}
+					case "search_choice_value":
+						return text(wire.itemset?.value);
+					case "search_choice_sort":
+						return text(wire.itemset?.sort);
 					case "search_input_options":
 						return text(
 							wire.itemset === undefined
@@ -1723,6 +1739,26 @@ function withSearchSlot<
 			return {
 				...record,
 				options: { ...(record.options as object), filter: expression },
+			};
+		case "search_choice_rows":
+			return {
+				...record,
+				options: { ...(record.options as object), rows: expression },
+			};
+		case "search_choice_label":
+			return {
+				...record,
+				options: { ...(record.options as object), rowLabel: expression },
+			};
+		case "search_choice_value":
+			return {
+				...record,
+				options: { ...(record.options as object), rowValue: expression },
+			};
+		case "search_choice_sort":
+			return {
+				...record,
+				options: { ...(record.options as object), rowSort: expression },
 			};
 		default:
 			return input;

@@ -1081,6 +1081,24 @@ function collectModuleConfigReferences(
 				}
 				break;
 			}
+			case "search_choice_rows":
+			case "search_choice_label":
+			case "search_choice_value":
+			case "search_choice_sort": {
+				for (const input of list?.searchInputs ?? []) {
+					const source = "options" in input ? input.options : undefined;
+					if (source?.kind !== "query") continue;
+					const expression = {
+						search_choice_rows: source.rows,
+						search_choice_label: source.rowLabel,
+						search_choice_value: source.rowValue,
+						search_choice_sort: source.rowSort,
+					}[slot.slot];
+					if (expression !== undefined && expressionRefsCaseType(expression, caseType))
+						out.push(sameRef(`the choice query for ${searchField(input)} reads "${caseType}" information`));
+				}
+				break;
+			}
 			case "search_input_required_when": {
 				for (const input of list?.searchInputs ?? []) {
 					if (
@@ -1204,6 +1222,7 @@ function termRefsCaseType(term: Term, caseType: string): boolean {
 		case "form-node":
 		case "restored-links":
 		case "choice-row-node":
+		case "search-field-nodes":
 		case "restored-property":
 		case "search-result-field":
 		case "case-row-type":
