@@ -712,8 +712,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 		);
 	});
 
-	const NON_ASCII = `${F}/update-key-holding-a-non-ascii-core-name-character`;
-	it("refuses a key holding a non-ASCII name character, recorded at the map and the keys above it", async () => {
+	it("keeps the exact Unicode key in a Basic action", async () => {
 		const reading = await readCases(app([visit]), {
 			edit: (json) => {
 				const update = actionsOf(json).update_case.update as Record<
@@ -723,30 +722,10 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 				update.aΩ = { question_path: "/data/other" };
 			},
 		});
-		expect(codes(reading)).toContain(NON_ASCII);
-		// The refusal names the map's own key, whose value is the map, so it is
-		// recorded at the map, where the map's held claim stands too, and where the
-		// lane's manifest check reads the key's use; and at each key above it the
-		// entry names, which its class is a fact about too (`Accounting.findingAt`'s
-		// `#recordAround`). The refusal's own record also names the key it reads.
-		const refusal = [...reading.ctx.close().claims.records()].filter(
-			(one) => one.entry === NON_ASCII,
+		expect(codes(reading)).toEqual([]);
+		expect(reading.doc?.forms[FORM].caseOperations?.[0].writes).toEqual(
+			expect.arrayContaining([expect.objectContaining({ property: "aΩ" })]),
 		);
-		const at = (where: string, key: string) => ({
-			artifact: "app.json",
-			where: `/modules/0/forms/0/${where}`,
-			key,
-			entry: NON_ASCII,
-			standing: "not-yet",
-		});
-		expect(refusal).toEqual([
-			at("actions", "schema:Form.actions"),
-			at("actions/update_case", "schema:FormActions.update_case"),
-			{
-				...at("actions/update_case/update", "schema:UpdateCaseAction.update"),
-				at: "/modules/0/forms/0/actions/update_case/update/aΩ",
-			},
-		]);
 	});
 
 	describe("a write through an index", () => {
@@ -1931,6 +1910,14 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		};
 		for (const [label, edit] of Object.entries(edits)) {
 			const reading = await readMenusOf(doc, (json) => edit(json as AppJson));
+			if (label === "never, an extension of a host") {
+				// The Case Management editor saves this action as a child
+				// (native inactive-action export proof in test_remaining_save_to_case).
+				expect(codesOf(reading)).toEqual([
+					"forms-and-case-writes/subcases-relationship-extension",
+				]);
+				continue;
+			}
 			expect(reading.findings, label).toEqual([]);
 			if (reading.outcome.kind !== "read") throw new Error(label);
 			const held = Object.values(reading.outcome.draft.doc.forms).find(
@@ -1944,8 +1931,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 				placement: { kind: "basic", slot: "subcase", index: 0 },
 				links: [
 					{
-						identifier:
-							label === "never, an extension of a host" ? "host" : "parent",
+						identifier: "parent",
 						relationship: "child",
 						targetType: "patient",
 					},
@@ -2090,7 +2076,6 @@ describe("a key HQ's server stores apart from a case's properties, wherever a ba
 	// external id wherever a block holds them (`update_strategy.py::_apply_update_action`).
 	// Nova writes both as HQ's server stores them, so a reading holds each as a write of its
 	// key, but `hq_user_id` on the worker's record, which HQ's user-case sync keeps in step.
-	const WORKER_KEY = `${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`;
 
 	/** Every finding a whole reading raises at a form's case actions. */
 	function atActions(reading: Awaited<ReturnType<typeof readMenusOf>>) {
@@ -2314,11 +2299,6 @@ describe("a key HQ's server stores apart from a case's properties, wherever a ba
 					renameKey(site.map(json as AppJson), site.from, stored),
 				);
 				expect(reading.outcome.defects, key).toEqual([]);
-				if (site.where === "the worker's record" && key === "hq_user_id") {
-					expect(atActions(reading), key).toEqual([WORKER_KEY]);
-					expect(reading.doc, key).toBeUndefined();
-					continue;
-				}
 				expect(atActions(reading), key).toEqual([]);
 				expect(writtenProperties(reading.doc), key).toContain(key);
 			}

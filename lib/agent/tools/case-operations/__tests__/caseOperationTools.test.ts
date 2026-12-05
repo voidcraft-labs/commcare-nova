@@ -28,6 +28,8 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperationWrite, Uuid } from "@/lib/domain";
 import {
+	CASE_CLAIM_CASE_TYPE,
+	CASE_CLAIM_HOST_INDEX,
 	caseOperationSchema,
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -376,9 +378,7 @@ describe("case-operation canonical author boundary", () => {
 		// These names require committed placement, which the input schema lacks.
 		expect(link("close")).toEqual([]);
 		expect(link("create")).toEqual([]);
-		expect(link("bind")).toEqual([
-			'"bind" is a name CommCare HQ\'s form builder can\'t open a form with. You could call it "q_bind" instead.',
-		]);
+		expect(link("bind")).toEqual([]);
 		expect(link("update")).toEqual([]);
 	});
 
@@ -468,6 +468,41 @@ describe("case-operation canonical author boundary", () => {
 });
 
 describe("shared case-operation tools", () => {
+	it("claims a case created earlier in the form without declaring a system case type", async () => {
+		const { doc, moduleUuid, formUuid } = fixture();
+		const h = makeToolWorkspaceHarness(doc);
+		const claim: CaseOperationInput = {
+			id: "claim_visit",
+			action: "create",
+			caseType: CASE_CLAIM_CASE_TYPE,
+			target: { kind: "new" },
+			name: term(literal("Case claim")),
+			links: [
+				{
+					identifier: CASE_CLAIM_HOST_INDEX,
+					targetType: "visit",
+					target: { kind: "op", opUuid: CREATE_UUID },
+					relationship: "extension",
+				},
+			],
+		};
+		const result = await h.runTool(addCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+			operations: [item(createVisit, CREATE_UUID), item(claim, UPDATE_UUID)],
+		});
+		expect(result.result).toMatchObject({
+			operationUuids: [CREATE_UUID, UPDATE_UUID],
+		});
+		expect(h.currentDoc().forms[formUuid].caseOperations).toContainEqual({
+			...claim,
+			uuid: UPDATE_UUID,
+		});
+		expect(h.currentDoc().caseTypes?.map(({ name }) => name)).not.toContain(
+			CASE_CLAIM_CASE_TYPE,
+		);
+	});
+
 	it("adds a UUID-predeclared dependent batch atomically", async () => {
 		const { doc, moduleUuid, formUuid } = fixture();
 		const h = makeToolWorkspaceHarness(doc);
