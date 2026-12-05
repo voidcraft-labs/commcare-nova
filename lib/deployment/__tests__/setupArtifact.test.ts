@@ -17,8 +17,10 @@ import {
 	type LevelCaseFlow,
 	type OrganizationLevel,
 } from "@/lib/domain";
+import { entryDatumSupplies } from "@/lib/domain/entryDatumSupplies";
 import {
 	ancestorPath,
+	formField,
 	input,
 	literal,
 	prop,
@@ -1016,6 +1018,50 @@ it("includes worker-record writes even when the form reads no worker information
 	]);
 	expect(section(artifact({ doc }), "worker-record").steps).toHaveLength(1);
 });
+
+it.each(["rename", "owner"] as const)(
+	"sets up a worker case when the only update is %s",
+	(facet) => {
+		const field = testUuid("worker-facet-answer");
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Workers",
+					forms: [
+						{
+							name: "Update worker",
+							type: "survey",
+							fields: [
+								f({ uuid: field, kind: "text", id: "value", label: "Value" }),
+							],
+						},
+					],
+				},
+			],
+		});
+		const [module] = doc.moduleOrder;
+		const [form] = doc.formOrder[module];
+		doc.forms[form].caseOperations = [
+			{
+				action: "update",
+				id: "worker",
+				uuid: testUuid("worker-facet-operation"),
+				caseType: "commcare-user",
+				target: { kind: "worker-record" },
+				[facet]: term(formField(field)),
+			},
+		];
+		expect(workerRecordRequirements(doc)).toEqual([
+			{ formUuid: form, name: "Update worker", reads: false, writes: true },
+		]);
+		expect(section(artifact({ doc }), "worker-record").steps).toHaveLength(1);
+		const entry = { kind: "form", module, form } as const;
+		expect(entryDatumSupplies(doc, entry).refs).toContainEqual({
+			ref: { kind: "worker-record" },
+			scalar: true,
+		});
+	},
+);
 
 describe("the distance search section", () => {
 	const NEAR = testUuid("distance-near"),

@@ -64,7 +64,6 @@ import {
 import { useCaseOperations } from "@/lib/doc/hooks/useCaseOperations";
 import { useSharedFormOrigin } from "@/lib/doc/hooks/useFormEntryChoices";
 import { useFormFieldEntries } from "@/lib/doc/hooks/useFormFieldEntries";
-import { useUserProperties } from "@/lib/doc/hooks/useUserCollections";
 import { asUuid, type Uuid } from "@/lib/doc/types";
 import {
 	type CaseOperation,
@@ -79,11 +78,7 @@ import { operationFormFieldDecls } from "./formFieldScope";
 import { planKeyboardMove, type ReorderKey } from "./keyboardMove";
 import { OpeningCasesSection } from "./OpeningCasesSection";
 import { moveRefusalReason } from "./refusalCopy";
-import {
-	seedCaseOperation,
-	takenOperationIds,
-	workerRecordSeed,
-} from "./seeds";
+import { seedCaseOperation, takenOperationIds } from "./seeds";
 import { useOperationSentenceContext } from "./useOperationSentenceContext";
 import { WritePropertyPicker } from "./WritePropertyPicker";
 
@@ -430,7 +425,6 @@ export function CaseOperationsCanvas({
 					formUuid={formUuid}
 					operations={operations}
 					addVerdict={view.addVerdict}
-					writeValueType={view.writeValueType}
 					open={addOpen}
 					onOpenChange={setAddOpen}
 					onAdd={add}
@@ -490,7 +484,6 @@ function AddChangeControl({
 	formUuid,
 	operations,
 	addVerdict,
-	writeValueType,
 	open,
 	onOpenChange,
 	onAdd,
@@ -499,9 +492,7 @@ function AddChangeControl({
 	readonly formUuid: Uuid;
 	readonly operations: readonly CaseOperation[];
 	readonly addVerdict: ReturnType<typeof useCaseOperations>["addVerdict"];
-	readonly writeValueType: ReturnType<
-		typeof useCaseOperations
-	>["writeValueType"];
+
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
 	readonly onAdd: (operation: CaseOperation) => void;
@@ -557,34 +548,7 @@ function AddChangeControl({
 			close: choice("close-session"),
 		};
 	}, [addVerdict, operations, sessionCaseType, sessionReason]);
-	/* Update the worker's record is offered only where the app declares
-	 * worker properties; there it is the seed or the gate's reason. A form
-	 * holds one such update, so a second is refused by the gate in its own
-	 * words. */
-	const workerProperties = useUserProperties();
 	const fieldEntries = useFormFieldEntries(formUuid);
-	const workerChoice = useMemo<SessionChangeChoice | undefined>(() => {
-		const seed = workerRecordSeed(
-			workerProperties,
-			// The form's uuid names no case change, so every writer of the
-			// property counts toward the type its value must fit.
-			(property) => writeValueType(formUuid, USERCASE_CASE_TYPE, property),
-			operationFormFieldDecls(fieldEntries, undefined),
-		);
-		if (seed === undefined) return undefined;
-		const operation = seedCaseOperation(seed, takenOperationIds(operations));
-		const verdict = addVerdict(operation);
-		return verdict.ok
-			? { available: true, operation }
-			: { available: false, reason: verdict.reason };
-	}, [
-		addVerdict,
-		fieldEntries,
-		formUuid,
-		operations,
-		workerProperties,
-		writeValueType,
-	]);
 	/* Stable so `CaseTypePickerContent` can memoize the whole verdict map: it
 	 * asks once per offered case type, each ask is a whole-document validation,
 	 * and the picker re-renders on every keystroke in its create-new box. The
@@ -637,14 +601,15 @@ function AddChangeControl({
 							caseTypeName={USERCASE_CASE_TYPE}
 							alreadyWritten={new Set()}
 							formFields={operationFormFieldDecls(fieldEntries, undefined)}
-							onChoose={(property, value) =>
-								onAdd(
-									seedCaseOperation(
-										{ kind: "update-worker-record", property, value },
-										takenOperationIds(operations),
-									),
-								)
-							}
+							onChoose={(property, value) => {
+								const operation = seedCaseOperation(
+									{ kind: "update-worker-record", property, value },
+									takenOperationIds(operations),
+								);
+								const verdict = addVerdict(operation);
+								if (!verdict.ok) return verdict.reason;
+								onAdd(operation);
+							}}
 						/>
 						<Button
 							type="button"
@@ -722,21 +687,9 @@ function AddChangeControl({
 						<IntentRow
 							icon={tablerUser}
 							title="Update the worker's record"
-							detail={
-								workerChoice?.available === false
-									? workerChoice.reason
-									: "Save answers onto the record of the worker filling in the form"
-							}
-							disabledReason={
-								workerChoice?.available === false
-									? workerChoice.reason
-									: undefined
-							}
+							detail="Save answers onto the record of the worker filling in the form"
 							dataAttribute="worker-record"
-							onClick={() => {
-								if (workerChoice?.available) onAdd(workerChoice.operation);
-								else if (workerChoice === undefined) setMode("worker-property");
-							}}
+							onClick={() => setMode("worker-property")}
 						/>
 					</div>
 				)}

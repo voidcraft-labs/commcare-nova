@@ -50,7 +50,7 @@ import type { CaseType, PersistableDoc } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { inferExpressionTypes } from "./expression/inference";
 import { isStandardCaseListProperty } from "./standardCaseProperties";
-import { USERCASE_CASE_TYPE, usercaseCaseType } from "./usercase";
+import { USERCASE_CASE_TYPE } from "./usercase";
 
 const MATERIALIZABLE_CASE_TYPES_CACHE = new WeakMap<
 	PersistableDoc,
@@ -71,6 +71,11 @@ const MATERIALIZABLE_CASE_TYPES_CACHE = new WeakMap<
  */
 export function effectiveCaseTypes(doc: PersistableDoc): readonly CaseType[] {
 	return inferExpressionTypes(doc).caseTypes;
+}
+
+/** The worker case schema shared by storage and authoring. */
+export function effectiveWorkerCaseType(doc: PersistableDoc): CaseType {
+	return inferExpressionTypes(doc).workerCaseType;
 }
 
 /**
@@ -126,7 +131,7 @@ export function entryCaseTypes(doc: PersistableDoc): readonly CaseType[] {
 	const types = Object.values(doc.modules).some(
 		(menu) => menu.caseType === USERCASE_CASE_TYPE,
 	)
-		? [...catalog, usercaseCaseType(doc)]
+		? [...catalog, effectiveWorkerCaseType(doc)]
 		: catalog;
 	entryTypes.set(doc, types);
 	return types;

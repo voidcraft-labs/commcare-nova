@@ -22,7 +22,6 @@ import { and } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
-import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
 import { planFormCaseWire } from "../../casePlacementPlan";
 import {
 	entryFactsDifference,
@@ -75,7 +74,6 @@ import { appPlace } from "../place";
 import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
-import { holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
 import { absolutePath } from "../xform/generated";
 import {
@@ -174,39 +172,6 @@ export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
 	writeAdvancedChains(ctx);
 	readSharedEntries(ctx);
 	readCaseCatalog(ctx, app);
-}
-
-/** The pre-bind draft still has a placeholder for the session term.
- * The Save to Case reader sets directSelectionId and the actual worker
- * type only after recognizing the exact selected datum. */
-function draftTargetsWorkerRecord(
-	form: Pick<Form, "caseSelections">,
-	operation: CaseOperation,
-	menuCaseType: string | undefined,
-): boolean {
-	return (
-		addressesWorkerRecord(form, operation, menuCaseType) ||
-		(operation.action === "update" &&
-			operation.caseType === "commcare-user" &&
-			operation.placement?.kind === "save-to-case" &&
-			operation.placement.directSelectionId === true)
-	);
-}
-
-/** The exact keys form updates add to the worker case. Used during reading
- * to avoid inferring a project worker profile from a case-only property. */
-export function workerRecordWriteSlugs(ctx: ReadContext): string[] {
-	const slugs: string[] = [];
-	for (const module of ctx.draft.modules)
-		for (const form of module.forms)
-			for (const operation of form.form.caseOperations ?? [])
-				if (
-					draftTargetsWorkerRecord(form.form, operation, module.module.caseType)
-				)
-					for (const write of operation.writes ?? [])
-						if (holdsWorkerRecordWrite(write.property))
-							slugs.push(write.property);
-	return slugs;
 }
 
 /** `form`'s operations in the order the gate admits (`operationOrder.ts::

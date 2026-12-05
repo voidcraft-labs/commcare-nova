@@ -63,13 +63,14 @@ export function WritePropertyPicker({
 	readonly alreadyWritten: ReadonlySet<string>;
 	/** The answers this change may read: what a write can be seeded from. */
 	readonly formFields: readonly EditorFormFieldDecl[];
-	readonly onChoose: (property: string, value: Expression) => void;
+	readonly onChoose: (property: string, value: Expression) => string | void;
 }) {
 	const caseTypes = useEffectiveCaseTypes();
 	const workerCase = caseTypeName === USERCASE_CASE_TYPE;
 	const workerType = useWorkerRecordCaseType(workerCase);
 	const [open, setOpen] = useState(false);
 	const [draft, setDraft] = useState("");
+	const [choiceRefusal, setChoiceRefusal] = useState<string>();
 	const inputId = useId();
 	const errorId = `${inputId}-error`;
 	/* The name can be refused AND its type can be unseedable at the same time
@@ -139,9 +140,11 @@ export function WritePropertyPicker({
 			: undefined;
 
 	const choose = (property: string, value: Expression) => {
+		const refusal = onChoose(property, value);
+		setChoiceRefusal(refusal || undefined);
+		if (refusal) return;
 		setOpen(false);
 		setDraft("");
-		onChoose(property, value);
 	};
 
 	const content = (
@@ -199,7 +202,10 @@ export function WritePropertyPicker({
 				<Input
 					id={inputId}
 					value={draft}
-					onChange={(event) => setDraft(event.target.value)}
+					onChange={(event) => {
+						setDraft(event.target.value);
+						setChoiceRefusal(undefined);
+					}}
 					placeholder="visit_outcome"
 					autoComplete="off"
 					data-1p-ignore
@@ -222,6 +228,11 @@ export function WritePropertyPicker({
 					<FieldError id={seedErrorId} className="text-[13px] text-nova-rose">
 						{casePropertyLabel(candidate)} already exists on this case.{" "}
 						{candidateSeedReason}
+					</FieldError>
+				)}
+				{choiceRefusal !== undefined && (
+					<FieldError className="text-[13px] text-nova-rose">
+						{choiceRefusal}
 					</FieldError>
 				)}
 				<Button
@@ -248,7 +259,10 @@ export function WritePropertyPicker({
 			open={open}
 			onOpenChange={(next) => {
 				setOpen(next);
-				if (!next) setDraft("");
+				if (!next) {
+					setDraft("");
+					setChoiceRefusal(undefined);
+				}
 			}}
 		>
 			<PopoverTrigger

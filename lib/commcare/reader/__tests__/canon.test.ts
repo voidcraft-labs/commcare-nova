@@ -2152,7 +2152,13 @@ const PAIRS: readonly Pair[] = [
 		id: "worker-fields-read-by-name-are-properties",
 		name: "a worker field read by name that no worker property names",
 		other: () =>
-			survey([f({ kind: "hidden", id: "role", calculate: "#user/role" })]),
+			survey([
+				f({
+					kind: "hidden",
+					id: "role",
+					calculate: term({ kind: "session-user", field: "role" }),
+				}),
+			]),
 	},
 	{
 		id: "world-properties-as-read",
@@ -2285,7 +2291,7 @@ describe("each canonicalization's pair", () => {
 			}
 		});
 
-	it("carries a current translation of a text whose read by name becomes a worker property's", () => {
+	it("keeps the exact worker case key in the source and its current translation", () => {
 		const doc = namedReadTranslated();
 		const canon = canonDocument(doc);
 		const note = fieldNamed(canon, "note").uuid as Uuid;
@@ -2299,8 +2305,8 @@ describe("each canonicalization's pair", () => {
 		});
 		expect(
 			(fieldNamed(canon, "note").label as { parts: { kind: string }[] })
-				.parts[1]?.kind,
-		).toBe("user-property-ref");
+				.parts[1],
+		).toEqual({ kind: "user-ref", property: "role" });
 		expect(entry?.sourceFingerprint).toBe(
 			translationUnitsById(canon).get(unit)?.sourceFingerprint,
 		);

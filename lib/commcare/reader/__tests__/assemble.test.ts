@@ -1843,7 +1843,11 @@ describe("the reader's canonical choices", () => {
 								name: "Check",
 								type: "survey",
 								fields: [
-									f({ kind: "hidden", id: "role", calculate: "#user/role" }),
+									f({
+										kind: "hidden",
+										id: "role",
+										calculate: term({ kind: "session-user", field: "role" }),
+									}),
 									f({ kind: "text", id: "note", label: "Note" }),
 								],
 							},

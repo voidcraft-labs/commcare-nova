@@ -43,7 +43,12 @@ import { term } from "@/lib/domain/expression";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
 import { expandDoc } from "../../expander";
 import type { HqLocationType } from "../../hq/locations";
-import { claimsUnder, mintingResolver } from "../identity";
+import {
+	claimsUnder,
+	externalKey,
+	matchingResolver,
+	mintingResolver,
+} from "../identity";
 import { knownCaseTypesOf, knownLanguageCodesOf, readHqApp } from "../index";
 import {
 	levelsFromHq,
@@ -142,7 +147,7 @@ function workerReads(doc: BlueprintDoc): Record<string, unknown> {
 }
 
 describe("worker names that differ only in capitalization", () => {
-	it("reads both from the worker's own case into one property and one read by name, which the gate admits", async () => {
+	it("keeps both exact worker case reads without declaring a profile field", async () => {
 		const outcome = await readSurvey(
 			`${WORKER_CASE}region`,
 			`${WORKER_CASE}Region`,
@@ -151,8 +156,7 @@ describe("worker names that differ only in capitalization", () => {
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
 		if (outcome.kind !== "read") throw new Error("The survey did not read.");
 		const read = outcome.draft.doc;
-		const properties = Object.values(read.userProperties ?? {});
-		expect(properties.map((one) => one.slug)).toEqual(["Region"]);
+		expect(Object.values(read.userProperties ?? {})).toEqual([]);
 		expect(workerReads(read)).toEqual({
 			first: term({
 				kind: "session-user",
@@ -160,8 +164,8 @@ describe("worker names that differ only in capitalization", () => {
 				source: "worker-record",
 			}),
 			second: term({
-				kind: "session-user-property",
-				userPropertyUuid: properties[0]?.uuid as Uuid,
+				kind: "session-user",
+				field: "Region",
 				source: "worker-record",
 			}),
 		});
@@ -273,11 +277,12 @@ describe("location data names that differ only in capitalization", () => {
 });
 
 describe("worker names a write and a read spell in other letters", () => {
-	it("keeps the case write independent of the profile lookup", () => {
+	it("declares session data and known profile fields independently of other case keys", () => {
 		const { userProperties } = worldEntitiesFromReads(
 			{
-				userFields: ["Region", "district"],
-				writtenUserFields: ["region", "zz_region"],
+				userFields: ["Region", "region", "district", "team_note"],
+				sessionUserFields: ["district"],
+				knownWorkerFields: ["Region"],
 				locationDataSlugs: [],
 			},
 			claimsUnder(mintingResolver("app-1")),
@@ -408,25 +413,12 @@ describe("Nova's own document reading a property and its slug in other letters b
 		).toEqual(["undeclared-worker-field"]);
 	});
 
-	it("reads back to the canonical member: the reading's one property, the export unchanged", async () => {
+	it("keeps a declared profile identity on Review and preserves both exact case reads", async () => {
 		const doc = authored();
 		const canonical = worldPropertiesAsRead(namedWorkerReadsAreProperties(doc));
-		expect(
-			Object.values(canonical.userProperties ?? {}).map((one) => one.slug),
-		).toEqual(["Region"]);
 		const held = Object.values(canonical.userProperties ?? {})[0];
-		expect(workerReads(canonical)).toEqual({
-			first: term({
-				kind: "session-user",
-				field: "region",
-				source: "worker-record",
-			}),
-			second: term({
-				kind: "session-user-property",
-				userPropertyUuid: held?.uuid as Uuid,
-				source: "worker-record",
-			}),
-		});
+		expect(held?.slug).toBe("region");
+		expect(workerReads(canonical)).toEqual(workerReads(doc));
 		expect(JSON.stringify(expandDoc(canonical))).toBe(
 			JSON.stringify(expandDoc(doc)),
 		);
@@ -434,15 +426,14 @@ describe("Nova's own document reading a property and its slug in other letters b
 		const outcome = readHqApp(
 			await inputFor(exportedBody(doc), {
 				knownCaseTypes: knownCaseTypesOf(doc),
+				resolver: matchingResolver(doc.appId, [
+					{ ...externalKey.userProperty("region"), uuid: held.uuid },
+				]),
 			}),
 		);
 		expect(outcome.defects).toEqual([]);
 		if (outcome.kind !== "read") throw new Error("The document did not read.");
-		expect(
-			Object.values(outcome.draft.doc.userProperties ?? {}).map(
-				(one) => one.slug,
-			),
-		).toEqual(["Region"]);
+		expect(workerReads(outcome.draft.doc)).toEqual(workerReads(canonical));
 		expect(gateFindings(outcome.draft.doc)).toEqual([]);
 	});
 
@@ -451,7 +442,7 @@ describe("Nova's own document reading a property and its slug in other letters b
 	 * canonical row that rebinds a read rewrites a current translation alike
 	 * and keeps it current, and the reading's text in that language is the
 	 * row's. */
-	it("rebinds the reads a second language's text makes and keeps it current", async () => {
+	it("keeps exact case reads and their translation current", async () => {
 		const uuid = "11111111-1111-4111-8111-111111111111" as Uuid;
 		const placeLabel = (draft: BlueprintDoc) =>
 			Object.values(draft.fields).find((field) => field.id === "place");
@@ -510,13 +501,13 @@ describe("Nova's own document reading a property and its slug in other letters b
 
 		const canonical = worldPropertiesAsRead(namedWorkerReadsAreProperties(doc));
 		const held = Object.values(canonical.userProperties ?? {});
-		expect(held.map((one) => one.slug)).toEqual(["Region"]);
+		expect(held.map((one) => one.slug)).toEqual(["region"]);
 		const translated = canonical.localization?.translations.fra?.[unit.id];
 		expect(translated?.value).toEqual({
 			parts: [
-				{ kind: "user-property-ref", userPropertyUuid: held[0]?.uuid },
+				{ kind: "user-ref", property: "Region" },
 				{ kind: "text", text: " ou lieu à " },
-				{ kind: "user-ref", property: "region" },
+				{ kind: "user-property-ref", userPropertyUuid: uuid },
 			],
 		});
 		expect(
@@ -534,6 +525,9 @@ describe("Nova's own document reading a property and its slug in other letters b
 			await inputFor(exportedBody(doc), {
 				knownCaseTypes: knownCaseTypesOf(doc),
 				knownLanguageCodes: knownLanguageCodesOf(doc),
+				resolver: matchingResolver(doc.appId, [
+					{ ...externalKey.userProperty("region"), uuid },
+				]),
 			}),
 		);
 		expect(outcome.defects).toEqual([]);
@@ -549,9 +543,9 @@ describe("Nova's own document reading a property and its slug in other letters b
 		expect(
 			slugOf(read.localization?.translations.fra?.[labelUnit(read).id]?.value),
 		).toEqual([
-			{ slug: "Region" },
+			{ kind: "user-ref", property: "Region" },
 			{ kind: "text", text: " ou lieu à " },
-			{ kind: "user-ref", property: "region" },
+			{ slug: "region" },
 		]);
 	});
 
@@ -600,7 +594,7 @@ describe("Nova's own document reading a property and its slug in other letters b
 		expect(workerReads(read)).toEqual({
 			first: term({
 				kind: "session-user-property",
-				userPropertyUuid: properties[0]?.uuid as Uuid,
+				userPropertyUuid: properties[0].uuid,
 			}),
 			second: term({
 				kind: "session-user",

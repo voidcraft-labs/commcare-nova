@@ -162,6 +162,7 @@ describe("worldEntitiesFromReads", () => {
 		const { userProperties, locationProperties } = worldEntitiesFromReads(
 			{
 				userFields: ["district_name", "rank", "district_name"],
+				sessionUserFields: ["district_name", "rank", "district_name"],
 				locationDataSlugs: ["catchment", "beds"],
 			},
 			resolver,
@@ -204,7 +205,8 @@ describe("worldEntitiesFromReads", () => {
 		const resolver = claimsUnder(mintingResolver("app-1"));
 		const { userProperties, locationProperties } = worldEntitiesFromReads(
 			{
-				userFields: [
+				userFields: [],
+				sessionUserFields: [
 					builtIn ?? "commcare_first_name",
 					"2fa",
 					"has space",
@@ -231,7 +233,11 @@ describe("namedWorkerReadsAreProperties", () => {
 							name: "Check",
 							type: "survey",
 							fields: [
-								f({ kind: "hidden", id: "role", calculate: "#user/role" }),
+								f({
+									kind: "hidden",
+									id: "role",
+									calculate: term({ kind: "session-user", field: "role" }),
+								}),
 							],
 						},
 					],
@@ -269,7 +275,6 @@ describe("namedWorkerReadsAreProperties", () => {
 			term({
 				kind: "session-user-property",
 				userPropertyUuid: reread.uuid,
-				source: "worker-record",
 			}),
 		);
 	});

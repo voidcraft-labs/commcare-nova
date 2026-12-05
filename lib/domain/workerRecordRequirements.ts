@@ -3,7 +3,11 @@ import type { BlueprintDoc } from "./blueprint";
 import { isExpression } from "./expression/types";
 import { walkExpressionTerms } from "./expression/walk";
 import { entrySelectionSettings } from "./formEntryCases";
-import type { Form } from "./forms";
+import {
+	type CaseOperation,
+	type Form,
+	hasUpdateOnlyCaseFacets,
+} from "./forms";
 import { isProseTemplate } from "./prose";
 import {
 	FORM_REFERENCE_SLOTS,
@@ -54,19 +58,21 @@ export function readsWorkerRecord(value: unknown): boolean {
 	return reads;
 }
 
+function changesWorkerRecord(operation: CaseOperation): boolean {
+	return (
+		(operation.writes?.length ?? 0) > 0 ||
+		hasUpdateOnlyCaseFacets(operation) ||
+		(operation.action === "own" && operation.name !== undefined)
+	);
+}
+
 /** Whether one of the form's case operations saves to the worker's record. */
-export function savesToWorkerRecord(
-	form: Pick<Form, "caseOperations" | "caseSelections">,
-	execution: "any" | "root-unconditional" = "any",
-): boolean {
+function savesToWorkerRecord(form: Form, menuCaseType?: string): boolean {
 	return (form.caseOperations ?? []).some(
 		(operation) =>
-			operation.action === "update" &&
-			(execution === "any" ||
-				(operation.condition === undefined &&
-					operation.forEach === undefined)) &&
-			addressesWorkerRecord(form, operation) &&
-			(operation.writes?.length ?? 0) > 0,
+			(operation.action === "update" || operation.action === "own") &&
+			addressesWorkerRecord(form, operation, menuCaseType) &&
+			changesWorkerRecord(operation),
 	);
 }
 
@@ -139,16 +145,10 @@ export function workerRecordRequirements(
 				Boolean(
 					parent?.caseOperations?.some(
 						(op) =>
-							(op.writes?.length ?? 0) > 0 &&
+							changesWorkerRecord(op) &&
 							entryOperationCaseType(doc, formUuid, op) === USERCASE_CASE_TYPE,
 					),
-				) ||
-				savesToWorkerRecord(form) ||
-				(module.caseType === USERCASE_CASE_TYPE &&
-					form.caseOperations?.some(
-						(operation) =>
-							operation.action === "own" && (operation.writes?.length ?? 0) > 0,
-					) === true);
+				) || savesToWorkerRecord(form, module.caseType);
 			if (reads || writes)
 				requirements.push({
 					formUuid,

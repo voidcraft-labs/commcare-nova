@@ -50,9 +50,9 @@ import {
 	type BlueprintDoc,
 	type CaseProperty,
 	type CaseType,
+	effectiveWorkerCaseType,
 	materializableCaseTypes,
 	USERCASE_CASE_TYPE,
-	usercaseCaseType,
 } from "@/lib/domain";
 
 /**
@@ -140,8 +140,8 @@ export function classifyCaseTypeChanges(
 	// never removed.
 	if (
 		caseTypePropertySurfaceDiffers(
-			usercaseCaseType(args.prior),
-			usercaseCaseType(args.prospective),
+			effectiveWorkerCaseType(args.prior),
+			effectiveWorkerCaseType(args.prospective),
 		)
 	) {
 		entries.push({ kind: "sync", caseType: USERCASE_CASE_TYPE });

@@ -40,7 +40,6 @@ import {
 	USERCASE_BUILT_IN_KEYS,
 	workerRecordWriteNameAllowed,
 } from "@/lib/domain/usercase";
-import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
 import { circumstanceFinding, type Finding } from "@/lib/publish/hqFindings";
 import type { HqLocationType } from "../hq/locations";
 import { userPropertySlugVerdict } from "../validator/userPropertySlug";
@@ -301,7 +300,7 @@ export function worldEntitiesFromReads(
 	worldReads: {
 		readonly userFields: readonly string[];
 		readonly sessionUserFields?: readonly string[];
-		readonly writtenUserFields?: readonly string[];
+		readonly knownWorkerFields?: readonly string[];
 		readonly locationDataSlugs: readonly string[];
 	},
 	claims: IdentityClaims,
@@ -310,11 +309,11 @@ export function worldEntitiesFromReads(
 	readonly locationProperties: readonly LocationProperty[];
 } {
 	const userProperties: UserProperty[] = [];
+	const session = worldReads.sessionUserFields ?? [];
+	const known = new Set(worldReads.knownWorkerFields);
 	for (const slug of heldWorkerSlugs(
-		worldReads.userFields.filter(
-			(slug) => !worldReads.writtenUserFields?.includes(slug),
-		),
-		worldReads.sessionUserFields ?? [],
+		worldReads.userFields.filter((slug) => known.has(slug)),
+		session,
 	)) {
 		const claim = claims.claim(externalKey.userProperty(slug), whereText(APP));
 		if (!claim.ok) continue;
@@ -423,24 +422,11 @@ function worldReadsOf(doc: BlueprintDoc): {
 	readonly byName: readonly string[];
 	readonly userFields: readonly string[];
 	readonly sessionUserFields: readonly string[];
-	readonly writtenUserFields: readonly string[];
 	readonly locationDataSlugs: readonly string[];
 } {
 	const byName: string[] = [];
 	const userFields: string[] = [];
 	const sessionUserFields: string[] = [];
-	const writtenUserFields = doc.moduleOrder.flatMap((module) =>
-		(doc.formOrder[module] ?? []).flatMap((uuid) => {
-			const form = doc.forms[uuid];
-			return (form?.caseOperations ?? []).flatMap((operation) =>
-				addressesWorkerRecord(form, operation, doc.modules[module]?.caseType)
-					? (operation.writes ?? []).flatMap((write) =>
-							holdsWorkerRecordWrite(write.property) ? [write.property] : [],
-						)
-					: [],
-			);
-		}),
-	);
 	const locationDataSlugs: string[] = [];
 	const worker = (slug: string, source: unknown, named: boolean) => {
 		if (source === "worker-record" && USERCASE_BUILT_IN_KEYS.includes(slug))
@@ -496,13 +482,12 @@ function worldReadsOf(doc: BlueprintDoc): {
 		byName,
 		userFields,
 		sessionUserFields,
-		writtenUserFields,
 		locationDataSlugs,
 	};
 }
 
 /**
- * `doc` with a worker property for each field its logic reads by name that no property of its
+ * `doc` with a worker property for each session field its logic reads by name that no property of its
  * names, even in other letters: the name-backed read and the read of a property of that slug
  * print one source, and a reading mints the property, labelled with its slug, under the UUID a
  * re-read of the app gives it, which is none the document's own properties hold
@@ -518,11 +503,10 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
 		Object.values(doc.userProperties ?? {}).map((one) => foldKey(one.slug)),
 	);
 	const reads = worldReadsOf(doc);
-	const caseOnly = new Set(reads.writtenUserFields);
-	for (const slug of reads.sessionUserFields) caseOnly.delete(slug);
+	const named = new Set(reads.byName);
 	const minted = onePerKey(
-		reads.byName.filter(
-			(slug) => !caseOnly.has(slug) && holdsWorkerProperty(slug),
+		reads.sessionUserFields.filter(
+			(slug) => named.has(slug) && holdsWorkerProperty(slug),
 		),
 	).filter((slug) => !held.has(foldKey(slug)));
 	if (minted.length === 0) return doc;
@@ -551,7 +535,7 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
 /**
  * `doc` with its worker and location properties as a reading gives them
  * (`worldEntitiesFromReads` over what its logic reads): no export carries a property, only the
- * slug a read prints, so each property its logic reads is labelled with its slug and has no
+ * slug a read prints, so each known property its logic reads is labelled with its slug and has no
  * choices and no requirement, one nothing reads is absent, and they stand in the order of their
  * slugs. Where its logic reads a property and, by name, a field whose slug differs from it only
  * in capitalization, the reading holds the one `heldWorkerSlugs` gives, so a property that is not
@@ -560,14 +544,17 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
  * property it holds is the read of that property.
  */
 export function worldPropertiesAsRead(doc: BlueprintDoc): BlueprintDoc {
-	const {
-		userFields,
-		sessionUserFields,
-		writtenUserFields,
-		locationDataSlugs,
-	} = worldReadsOf(doc);
+	const { userFields, sessionUserFields, locationDataSlugs } =
+		worldReadsOf(doc);
 	const { userProperties, locationProperties } = worldEntitiesFromReads(
-		{ userFields, sessionUserFields, writtenUserFields, locationDataSlugs },
+		{
+			userFields,
+			sessionUserFields,
+			knownWorkerFields: Object.values(doc.userProperties ?? {}).map(
+				({ slug }) => slug,
+			),
+			locationDataSlugs,
+		},
 		claimsUnder(heldResolver(doc)),
 	);
 	const same = <T extends { readonly uuid: Uuid }>(

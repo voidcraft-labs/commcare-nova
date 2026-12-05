@@ -53,33 +53,6 @@ export type CaseOperationSeedKind =
 	  };
 
 /**
- * The "Update the worker's record" seed for a form, or `undefined` where the
- * app declares no worker properties, which is the only place the chooser
- * leaves the item out.
- *
- * The change is born with one write, of the first declared worker property,
- * from the first answer that can be stored as it. Worker information is text
- * on the worker's record (HQ keeps custom user data as strings), so an
- * undeclared property type reads as text here, and with no answer that fits
- * the write starts from an empty text value, which the gate admits.
- */
-export function workerRecordSeed(
-	workerProperties: readonly { readonly slug: string }[],
-	dataTypeOf: (property: string) => CasePropertyDataType | undefined,
-	formFields: readonly {
-		readonly uuid: Uuid;
-		readonly dataType: CasePropertyDataType | undefined;
-	}[],
-): CaseOperationSeedKind | undefined {
-	const first = workerProperties[0];
-	if (first === undefined) return undefined;
-	const value =
-		seedWriteValue(dataTypeOf(first.slug) ?? "text", formFields) ??
-		term(literal(""));
-	return { kind: "update-worker-record", property: first.slug, value };
-}
-
-/**
  * An XML-safe, form-unique slug for a new operation.
  *
  * The id is the author-facing handle the refusal copy and the wire both

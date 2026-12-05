@@ -39,7 +39,6 @@ import {
 	seedCaseOperationWrite,
 	seedWriteValue,
 	takenOperationIds,
-	workerRecordSeed,
 	writeSeedUnavailableReason,
 } from "../seeds";
 
@@ -550,29 +549,24 @@ describe("updating the worker's record", () => {
 		{ uuid: ANSWER, dataType: "int" as const },
 	];
 
-	it("is offered only where the app declares worker properties", () => {
-		expect(workerRecordSeed([], () => undefined, answers)).toBeUndefined();
-	});
-
-	it("is born an update of the worker's record saving the first property from the first answer that fits, and the gate admits it", () => {
-		const { doc, formUuid } = workerDoc();
-		const seed = workerRecordSeed(
-			[{ slug: "favorite_color" }, { slug: "mood" }],
-			() => undefined,
-			[
-				{ uuid: ANSWER, dataType: "int" },
-				{ uuid: NAME, dataType: "text" },
-			],
+	it("can save a case-only key from the first compatible answer without a profile declaration", () => {
+		const { doc, formUuid } = caseFirstDoc();
+		const value = seedWriteValue("text", [
+			{ uuid: ANSWER, dataType: "int" },
+			{ uuid: NAME, dataType: "text" },
+		]);
+		if (value === undefined) throw new Error("Expected a text value.");
+		const operation = seedCaseOperation(
+			{ kind: "update-worker-record", property: "Region", value },
+			new Set(),
 		);
-		if (seed === undefined) throw new Error("Expected a seed");
-		const operation = seedCaseOperation(seed, new Set());
 		expect(operation).toMatchObject({
 			action: "update",
 			caseType: "commcare-user",
 			target: { kind: "worker-record" },
 			writes: [
 				{
-					property: "favorite_color",
+					property: "Region",
 					value: { kind: "term", term: { kind: "field", uuid: NAME } },
 				},
 			],
@@ -584,19 +578,15 @@ describe("updating the worker's record", () => {
 	});
 
 	it("starts from an empty value where no answer can be stored as text", () => {
-		const seed = workerRecordSeed([{ slug: "mood" }], () => undefined, [
-			{ uuid: ANSWER, dataType: "geopoint" },
-		]);
-		expect(seed).toMatchObject({
-			property: "mood",
-			value: { kind: "term", term: { kind: "literal", value: "" } },
-		});
+		expect(seedWriteValue("text", [{ uuid: ANSWER, dataType: "geopoint" }]))
+			.toEqual({ kind: "term", term: { kind: "literal", value: "" } });
 	});
 
 	it("is refused with the gate's reason once the form already updates the worker's record", () => {
 		const { doc, formUuid } = workerDoc();
-		const seed = workerRecordSeed([{ slug: "mood" }], () => undefined, answers);
-		if (seed === undefined) throw new Error("Expected a seed");
+		const value = seedWriteValue("text", answers);
+		if (value === undefined) throw new Error("Expected a text value.");
+		const seed = { kind: "update-worker-record", property: "mood", value } as const;
 		const first = seedCaseOperation(seed, new Set());
 		const landed = produce(doc, (draft) => {
 			applyMutations(draft, addCaseOperationMutations(doc, formUuid, first));
