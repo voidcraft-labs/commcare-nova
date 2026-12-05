@@ -302,10 +302,30 @@ describe("additional case types", () => {
 		},
 	);
 
-	it("still refuse an unavailable type beside the menu’s own", async () => {
+	it("drops a redundant primary type and retains the other results", async () => {
 		const reading = await readLists(patients(COLUMNS), {
 			edit: (app) => {
 				searchConfig(app).additional_case_types = ["patient", "household"];
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).additionalCaseTypes).toEqual(["household"]);
+		expect(
+			searchConfig(await emittedApp(reading.ctx.doc as BlueprintDoc))
+				.additional_case_types,
+		).toEqual(["household"]);
+	});
+
+	it("reports a saved type the editor drops when another additional type is visible", async () => {
+		const reading = await readLists(patients(COLUMNS), {
+			edit: (app) => {
+				app.modules.push({
+					...app.modules[0],
+					unique_id: "a".repeat(32),
+					case_type: "facility",
+					forms: [],
+				});
+				searchConfig(app).additional_case_types = ["facility", "household"];
 			},
 			firstPassOnly: true,
 		});

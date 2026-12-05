@@ -25,6 +25,16 @@ SESSION = "instance('commcaresession')/session"
 _ACTIVE_CLIENTS = {"$menu": 1}
 
 
+def additional_search_type_that_the_settings_editor_would_drop(authoring, app_id):
+    from proof.matrix.bases.search import one_question_source, registration_source
+
+    _pages.new_case_module(authoring, app_id, name="Facilities", case_type="facility")
+    ops.upload_form_source(authoring, app_id, 5, 0, registration_source, "facility-registration")
+    _pages.save_case_actions(authoring, app_id, 5, 0, name_path="/data/client_name")
+    ops.upload_form_source(authoring, app_id, 5, 1, one_question_source("note", "Note"), "facility-followup")
+    ops.set_json(authoring, app_id, "/modules/0/search_config/additional_case_types", ["facility", "household"])
+
+
 def default_filter_resets_earlier_sort(authoring, app_id):
     """The blank comparison resets earlier order and sorts by three indexed representations."""
     for term in ("-visit:date", "+priority::ignored", "-visit:date"):
