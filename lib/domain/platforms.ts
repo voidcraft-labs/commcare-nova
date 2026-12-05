@@ -336,7 +336,6 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"case-list-here",
 	"worker-distance",
 	"sort-by-distance",
-	"forms-read-search",
 	"list-first",
 	"several-cases",
 	"auto-select-confirm",
@@ -530,16 +529,8 @@ export const PLATFORM_FEATURES: Readonly<
 			note: "a form opened from a link or an entry point reads each Search field's starting value, not what the worker searched for",
 		},
 		android: {
-			reading: "unavailable",
-			note: "a worker can open only a case the phone already holds",
-			remedy:
-				"You can let the menu search first without its forms reading the search.",
-		},
-		refusal: {
-			what: "has its forms read the search",
-			why: 'On Android a worker can open only a case the phone already holds, and choosing any other case stops with "Session Refresh Required".',
-			alternative:
-				"turn off Forms read the search, so the menu searches first and each form reads the case it opens",
+			reading: "different",
+			note: 'a form opens for a case the phone already holds. Choosing another case ends the session with "Session Refresh Required"',
 		},
 	},
 	"search-on-clear": {

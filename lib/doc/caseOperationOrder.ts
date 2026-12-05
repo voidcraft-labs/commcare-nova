@@ -10,10 +10,14 @@ import {
 	advancedIndexHoldsSelectedId,
 	CASE_LOADING_FORM_TYPES,
 	caseIdOriginPrefix,
+	caseOperationRunsPerSelectedCase,
+	caseSelectionCardinality,
 	fixedRetypeGuardType,
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
+	moduleUuidOfForm,
 	orderedCaseOperations,
+	orderHeldCaseChangeSiblings,
 	skippedRetypeGuardType,
 	targetsCaseIdWithoutTypeAssertion,
 } from "@/lib/domain";
@@ -226,8 +230,15 @@ export function caseEffectLayout(
 	const positioned = new Map<Uuid, CaseOperation>();
 	const generated = new Map<
 		Uuid,
-		Map<Uuid | "end" | undefined, CaseOperation[]>
+		Map<Uuid | "end" | undefined, Map<string, CaseOperation[]>>
 	>();
+	const module = moduleUuidOfForm(doc, formUuid);
+	const form = doc.forms[formUuid];
+	const selectsSeveral =
+		form !== undefined &&
+		CASE_LOADING_FORM_TYPES.has(form.type) &&
+		module !== undefined &&
+		caseSelectionCardinality(doc.modules[module]) === "multiple";
 	const groupsByParent = new Map<Uuid, (typeof groupPositions)[number][]>();
 	for (const group of groupPositions) {
 		const parent = group.parent ?? formUuid;
@@ -247,28 +258,66 @@ export function caseEffectLayout(
 			operation.placement?.kind === "save-to-case"
 				? operation.placement.path
 				: [];
-		const group = groupsByParent
-			.get(parent)
-			?.find(({ group }) => path.includes(group));
+		const perSelected =
+			selectsSeveral && caseOperationRunsPerSelectedCase(operation);
+		const candidates = groupsByParent.get(parent);
+		const group =
+			candidates?.find(({ group }) => path[0] === group) ??
+			(path.length === 0 && perSelected
+				? candidates?.find(
+						({ selectedRowGroups }) => selectedRowGroups !== undefined,
+					)
+				: undefined);
 		const anchor =
 			group?.beforeDataField ??
-			(group?.defaultPosition === "last" || parent !== formUuid
+			(group?.defaultPosition === "last" || parent !== formUuid || perSelected
 				? "end"
 				: undefined);
 		const byAnchor =
 			generated.get(parent) ??
-			new Map<Uuid | "end" | undefined, CaseOperation[]>();
-		const list = byAnchor.get(anchor) ?? [];
+			new Map<Uuid | "end" | undefined, Map<string, CaseOperation[]>>();
+		const groups = byAnchor.get(anchor) ?? new Map<string, CaseOperation[]>();
+		const key =
+			group?.group ??
+			path[0] ??
+			(perSelected ? "nova_selected_cases" : "nova_operations");
+		const list = groups.get(key) ?? [];
 		list.push(operation);
-		byAnchor.set(anchor, list);
+		groups.set(key, list);
+		byAnchor.set(anchor, groups);
 		generated.set(parent, byAnchor);
 	}
 	const generatedAt = (
 		parent: Uuid,
 		anchor?: Uuid | "end",
 	): CaseEffectLayoutNode[] => {
-		const operations = generated.get(parent)?.get(anchor);
-		return operations ? [{ kind: "generated", operations }] : [];
+		const entries = generated.get(parent)?.get(anchor);
+		if (!entries) return [];
+		const held = groupsByParent.get(parent);
+		return orderHeldCaseChangeSiblings(
+			[...entries],
+			held?.map(({ group }) => group),
+			([group]) => group,
+		).map(([group, operations]) => {
+			const rowGroups = held?.find(
+				({ group: name }) => name === group,
+			)?.selectedRowGroups;
+			if (!rowGroups) return { kind: "generated", operations };
+			const siblingOrder = rowGroups.flatMap(({ group: name, children }) =>
+				children.map((child) => `${name}/${child}`),
+			);
+			return {
+				kind: "generated",
+				operations: orderHeldCaseChangeSiblings(
+					operations,
+					siblingOrder,
+					({ placement }) =>
+						placement?.kind === "save-to-case"
+							? placement.path.slice(2, 4).join("/")
+							: undefined,
+				),
+			};
+		});
 	};
 	const walk = (parent: Uuid): CaseEffectLayoutNode[] => {
 		const nodes = generatedAt(parent);
