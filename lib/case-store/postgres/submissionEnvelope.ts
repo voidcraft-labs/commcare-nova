@@ -103,7 +103,6 @@ import {
 	compilerBugMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
-import { literalStoredInstantText } from "@/lib/domain/expression/instantOperand";
 import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import {
@@ -144,7 +143,10 @@ import {
 	FLAT_CLOSE_CASE_EFFECTS,
 	FLAT_CLOSE_SELECTED_RECORDS,
 } from "../flatCloseBudget";
-import { receivedCaseDatetimeText } from "../receivedDatetime";
+import {
+	receivedCaseDatetimeText,
+	receivedCaseModifiedAt,
+} from "../receivedDatetime";
 import {
 	restoredCasePropertyText,
 	restoredCaseValue,
@@ -3637,7 +3639,7 @@ async function resolveOperationProgram(
 		// HQ receives a naive date as UTC. Core parses an unzoned clock in
 		// the device’s zone, and holds milliseconds rather than HQ’s microseconds.
 		const at =
-			dateText === undefined ? undefined : literalStoredInstantText(dateText);
+		dateText === undefined ? undefined : receivedCaseModifiedAt(dateText);
 		const deviceAt =
 			dateText === undefined
 				? undefined

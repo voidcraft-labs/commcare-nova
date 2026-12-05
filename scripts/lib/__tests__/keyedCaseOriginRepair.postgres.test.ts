@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
+import { produce } from "immer";
 import type { Kysely } from "kysely";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -16,10 +17,19 @@ import {
 	restoreApp,
 	softDeleteApp,
 } from "@/lib/db/apps";
+import { endDeploymentInTransaction } from "@/lib/db/hqAppClaims";
 import { OWNERSHIP } from "@/lib/deployment/__tests__/adoptedBirth";
 import { loadReferenceDocument } from "@/lib/deployment/hqChanges/reference";
+import {
+	hqSourceBaselineText,
+	normalizeHqAppSource,
+} from "@/lib/deployment/hqSourceBaseline";
+import { recordPublishPlacements } from "@/lib/deployment/placements";
+import { servedHqApp } from "@/lib/deployment/reading/__tests__/servedHqApp";
+import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { applyMutations } from "@/lib/doc/mutations";
 import {
 	authoredCaseIdPrefix,
 	caseIdScopeWithOrigin,
@@ -122,10 +132,37 @@ function fixture() {
 	return doc;
 }
 
+function publishedSource(
+	doc: ReturnType<typeof fixture>,
+	caseIdPrefix: string,
+) {
+	const { source } = servedHqApp(doc, 1, (xml) =>
+		forms.reduce(
+			(text, scope) =>
+				text.replaceAll(
+					authoredCaseIdPrefix({
+						appId: doc.appId,
+						...scope,
+						caseType: "sample",
+					}),
+					caseIdPrefix,
+				),
+			xml,
+		),
+	);
+	if (typeof source.body !== "string")
+		throw new Error("Missing the HQ source.");
+	const normalized = normalizeHqAppSource(JSON.parse(source.body));
+	if ("malformed" in normalized)
+		throw new Error(`The published source is missing ${normalized.malformed}.`);
+	return normalized.text;
+}
+
 async function adopted(
 	appId: string,
 	novaRevision: number,
 	caseIdPrefix: string,
+	source: string,
 ) {
 	const db = h.db();
 	const remoteAppId = "b".repeat(32);
@@ -154,7 +191,6 @@ async function adopted(
 			adopted_at: new Date(),
 		})
 		.execute();
-	const source = JSON.stringify({ name: "Samples", modules: [] });
 	await db
 		.insertInto("app_deployment_baselines")
 		.values({
@@ -185,18 +221,86 @@ async function adopted(
 	return deployment.id;
 }
 
-it.each(["both-forms", "removed-locally", "published-removal"] as const)(
+it.each([
+	"both-forms",
+	"removed-locally",
+	"published-removal",
+	"between-snapshots",
+	"removed-non-anchor",
+	"stopped-origin",
+	"displaced-origin",
+] as const)(
 	"recovers shared keys across upgrade and restore: %s",
 	async (history) => {
-		const appId = await h.seedAppWithBlueprint(fixture(), {
+		const withBoth = fixture();
+		const initial =
+			history === "between-snapshots"
+				? produce(withBoth, (draft) => {
+						applyMutations(draft, [
+							{ kind: "removeForm", uuid: forms[0].formUuid },
+						]);
+					})
+				: withBoth;
+		const appId = await h.seedAppWithBlueprint(initial, {
 			owner: actor,
 			projectId: project,
 		});
 		await repairAuthoringBaseline(appId);
+		if (history === "between-snapshots") {
+			const addedForm = withBoth.forms[forms[0].formUuid];
+			const operation = addedForm.caseOperations?.[0];
+			if (!operation?.placement)
+				throw new Error("The original form has no publication placement.");
+			const edited = produce(withBoth, (draft) => {
+				const create = draft.forms[addedForm.uuid].caseOperations?.[0];
+				if (create) delete create.placement;
+			});
+			const saved = await commitGuardedBatch({
+				appId,
+				actorUserId: actor,
+				expectedProjectId: project,
+				kind: "autosave",
+				batchId: testUuid("add the registration between snapshots"),
+				mutations: admitMutationBatch(
+					diffDocsToMutations({ ...initial, appId }, { ...edited, appId }),
+				),
+			});
+			expect(
+				await recordPublishPlacements({
+					scope: {
+						appId,
+						projectId: project,
+						actorUserId: actor,
+						role: "owner",
+					},
+					expectedHeadSeq: saved.seq,
+					holds: [
+						{
+							target: "case-operation",
+							formUuid: addedForm.uuid,
+							operationUuid: operation.uuid,
+							placement: operation.placement,
+						},
+					],
+				}),
+			).toMatchObject({ kind: "recorded" });
+		}
 		const base = await loadApp(appId);
 		if (!base) throw new Error("The app fixture is missing.");
-		const removeFirstForm = history !== "both-forms";
-		const publishedRemoval = history === "published-removal";
+		const endedReason =
+			history === "stopped-origin"
+				? "stopped"
+				: history === "displaced-origin"
+					? "claimed-elsewhere"
+					: undefined;
+		const stopped = endedReason !== undefined;
+		const removeFirstForm = history !== "both-forms" && !stopped;
+		const publishedRemoval = removeFirstForm && history !== "removed-locally";
+		const removedMember =
+			history === "removed-non-anchor" ? forms[1] : forms[0];
+		const survivingForms = removeFirstForm
+			? forms.filter((form) => form !== removedMember)
+			: forms;
 		const firstScope = {
 			formUuid: forms[0].formUuid,
 			operationUuid: forms[0].operationUuid,
@@ -206,7 +310,15 @@ it.each(["both-forms", "removed-locally", "published-removal"] as const)(
 			? authoredCaseIdPrefix({ appId, ...firstScope })
 			: prefix;
 		let publishedRevision = base.mutation_seq;
-		const deployment = await adopted(appId, publishedRevision, heldPrefix);
+		const source = stopped
+			? publishedSource(hydratePersistedBlueprint(base.blueprint), heldPrefix)
+			: JSON.stringify({ name: "Samples", modules: [] });
+		const deployment = await adopted(
+			appId,
+			publishedRevision,
+			heldPrefix,
+			source,
+		);
 		let appMutationSeq = base.mutation_seq;
 		const caseDb = h.db() as unknown as Kysely<Database>;
 		const store = new PostgresCaseStore({
@@ -291,16 +403,54 @@ it.each(["both-forms", "removed-locally", "published-removal"] as const)(
 		}
 
 		const created = [];
-		if (removeFirstForm) {
+		if (stopped) {
 			created.push(await submit(base, forms[0]));
+			await h
+				.db()
+				.transaction()
+				.execute(async (tx) => {
+					await tx
+						.selectFrom("apps")
+						.select("id")
+						.where("id", "=", appId)
+						.forUpdate()
+						.executeTakeFirstOrThrow();
+					await tx
+						.selectFrom("app_deployments")
+						.select("id")
+						.where("id", "=", deployment)
+						.forUpdate()
+						.executeTakeFirstOrThrow();
+					expect(
+						await endDeploymentInTransaction(tx, {
+							appId,
+							deploymentId: deployment,
+							remoteAppId: "b".repeat(32),
+							byUserId: actor,
+							reason: endedReason,
+							at: new Date(),
+						}),
+					).toEqual({ ended: true });
+				});
+			expect(
+				await h
+					.db()
+					.selectFrom("app_deployment_keyed_case_ids")
+					.select("deployment_id")
+					.where("deployment_id", "=", deployment)
+					.execute(),
+			).toEqual([]);
+		}
+		if (removeFirstForm) {
+			created.push(await submit(base, removedMember));
 			await commitGuardedBatch({
 				appId,
 				actorUserId: actor,
 				expectedProjectId: project,
 				kind: "autosave",
-				batchId: testUuid("remove the original registration form"),
+				batchId: testUuid("remove a published keyed form"),
 				mutations: admitMutationBatch([
-					{ kind: "removeForm", uuid: forms[0].formUuid },
+					{ kind: "removeForm", uuid: removedMember.formUuid },
 				]),
 			});
 		}
@@ -315,22 +465,31 @@ it.each(["both-forms", "removed-locally", "published-removal"] as const)(
 				.set({ nova_revision: publishedRevision })
 				.where("deployment_id", "=", deployment)
 				.execute();
-			await h
-				.db()
-				.deleteFrom("app_deployment_keyed_case_ids")
-				.where("deployment_id", "=", deployment)
-				.where("nova_operation_uuid", "=", forms[0].operationUuid)
-				.execute();
+			if (history !== "removed-non-anchor")
+				await h
+					.db()
+					.deleteFrom("app_deployment_keyed_case_ids")
+					.where("deployment_id", "=", deployment)
+					.where("nova_operation_uuid", "=", removedMember.operationUuid)
+					.execute();
 		}
 		await softDeleteApp(appId, actor);
 		const {
 			entries: [stale],
 		} = verifyKeyedCaseOriginRepair(await scanKeyedCaseOriginRepair(appId));
 		if (!stale) throw new Error("The released app must still be in the scan.");
+		const revisedSource = hqSourceBaselineText({
+			...JSON.parse(source),
+			name: "Updated HQ title",
+		});
 		await h
 			.db()
 			.updateTable("app_deployment_baselines")
-			.set({ source_digest: "e".repeat(64) })
+			.set({
+				source_gzip: gzipSync(revisedSource),
+				source_bytes: Buffer.byteLength(revisedSource),
+				source_digest: createHash("sha256").update(revisedSource).digest("hex"),
+			})
 			.where("deployment_id", "=", deployment)
 			.execute();
 		await expect(applyKeyedCaseOriginRepair(stale)).rejects.toThrow(
@@ -340,9 +499,9 @@ it.each(["both-forms", "removed-locally", "published-removal"] as const)(
 			.db()
 			.updateTable("app_deployment_baselines")
 			.set({
-				source_digest: createHash("sha256")
-					.update(JSON.stringify({ name: "Samples", modules: [] }))
-					.digest("hex"),
+				source_gzip: gzipSync(source),
+				source_bytes: Buffer.byteLength(source),
+				source_digest: createHash("sha256").update(source).digest("hex"),
 			})
 			.where("deployment_id", "=", deployment)
 			.execute();
@@ -365,12 +524,12 @@ it.each(["both-forms", "removed-locally", "published-removal"] as const)(
 		expect(reference.kind).toBe("ok");
 		if (reference.kind !== "ok")
 			throw new Error("The HQ comparison became unavailable.");
-		expect(reference.doc.forms[forms[0].formUuid] !== undefined).toBe(
+		expect(reference.doc.forms[removedMember.formUuid] !== undefined).toBe(
 			!publishedRemoval,
 		);
-		if (removeFirstForm) expect(doc.forms[forms[0].formUuid]).toBeUndefined();
-		const repairedForms = forms.slice(removeFirstForm ? 1 : 0);
-		for (const form of repairedForms)
+		if (removeFirstForm)
+			expect(doc.forms[removedMember.formUuid]).toBeUndefined();
+		for (const form of survivingForms)
 			created.push(await submit(repaired, form));
 		const saved = await caseDb
 			.selectFrom("cases")
@@ -378,10 +537,12 @@ it.each(["both-forms", "removed-locally", "published-removal"] as const)(
 			.where("app_id", "=", appId)
 			.where("case_type", "=", "sample")
 			.execute();
-		expect(saved).toEqual([{ case_id: created[0], case_name: "continue" }]);
+		expect(saved).toEqual([
+			{ case_id: created[0], case_name: survivingForms.at(-1)?.id },
+		]);
 		expect(created[1]).toBe(created[0]);
 		for (const snapshot of [doc, reference.doc]) {
-			const identities = repairedForms.map(({ formUuid, operationUuid }) => {
+			const identities = survivingForms.map(({ formUuid, operationUuid }) => {
 				const placement =
 					snapshot.forms[formUuid].caseOperations?.[0].placement;
 				if (placement?.kind !== "save-to-case")
