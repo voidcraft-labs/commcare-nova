@@ -73,6 +73,7 @@ import {
 	applySearchAddressMessage,
 	changeSearchRunDraft,
 	openSearchRunState,
+	refreshSearchChoices,
 	webSearchOpeningState,
 } from "../searchRunState";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
@@ -1875,6 +1876,203 @@ async function seedRetainedDistricts(
 		});
 	return lookup;
 }
+
+it.each([
+	{
+		shape: "lookup-row-wildcard",
+		choices: [
+			{ label: "Lower valley", value: "d2" },
+			{ label: "Upper valley", value: "d1" },
+		],
+	},
+	{
+		shape: "lookup-value-wildcard",
+		choices: [{ label: "d2", value: "d2" }],
+	},
+	{
+		shape: "search-input-collection",
+		choices: [{ label: "seed", value: "d2" }],
+	},
+])(
+	"searches real cases from the HQ $shape choices after a Nova edit",
+	async ({ shape, choices }) => {
+		const input = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/search-choice-${shape}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const reading = await readForLane({ ...input, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const lookup = await seedRetainedDistricts(reading.lookup);
+		const appId = `signed-search-choice-${shape}`;
+		const original = { ...reading.doc, appId };
+		const [moduleUuid] = original.moduleOrder;
+		const prompt = original.modules[
+			moduleUuid
+		].caseListConfig?.searchInputs.find((input) => input.name === "district");
+		if (!prompt || !("options" in prompt) || prompt.options.kind !== "query")
+			throw new Error(
+				"The HQ Search field should keep a calculated choice source.",
+			);
+		const { uuid, ...searchInput } = prompt;
+		const label = "District for this visit";
+		const edit = mutationCommitVerdict(
+			original,
+			[
+				{
+					kind: "updateSearchInput",
+					moduleUuid,
+					uuid,
+					searchInput: { ...searchInput, label },
+				},
+			],
+			{ kind: "available", ...lookup, projectId: PROJECT },
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		const doc = edit.nextDoc;
+		const config = doc.modules[moduleUuid].caseListConfig;
+		if (!config) throw new Error("The imported list has no Search settings.");
+		expect(config.searchInputs.find((input) => input.uuid === uuid)).toEqual({
+			...prompt,
+			label,
+		});
+
+		vi.stubEnv(
+			"BETTER_AUTH_SECRET",
+			"synthetic calculated search choice secret",
+		);
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+	VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+			h.db(),
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: appId,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		await store.applySchemaChange({
+			appId,
+			caseType: "client",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		for (const [id, district] of [
+			["selected-district-client", "d2"],
+			["other-district-client", "d1"],
+		]) {
+			await store.insert({
+				appId,
+				row: {
+					case_id: id,
+					case_type: "client",
+					case_name: "Amina",
+					status: "open",
+					properties: { district, last_visit: "2025-01-01" },
+				},
+			});
+		}
+		const saved = await setPreviewSearchSettings(
+			{ appId, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{
+				maximum: 500,
+				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+			},
+		);
+		if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+		const device = {
+			...webAppsDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+			},
+		};
+		const session = previewSessionValues(
+			previewAsMe({ id: ACTOR, name: "Amara", email: "amara@dimagi.com" }),
+			device,
+		);
+		const environment = {
+			doc,
+			moduleUuid,
+			lookup: previewLookupData({
+				definitions: lookup.definitions,
+				rowsByTable: lookup.rowsByTable,
+				projectRevision: "1",
+			}),
+		};
+		const inputs = config.searchInputs;
+		const opened = webSearchOpeningState(
+			inputs,
+			openSearchRunState(moduleUuid, inputs, session, environment),
+		);
+		const draft = new Map(opened.draft).set(prompt.name, "d2");
+		const refreshed = refreshSearchChoices(inputs, draft, session, environment);
+		expect(
+			refreshed.choices
+				.get(uuid)
+				?.map(({ label, value }) => ({ label, value })),
+		).toEqual(choices);
+		const searched = changeSearchRunDraft(
+			opened,
+			opened,
+			refreshed.answers,
+			true,
+		);
+		expect(searched.submitted.get(prompt.name)).toBe("d2");
+		const blueprint = toRscSerializableDoc(doc);
+		const previewRun = crypto.randomUUID();
+		const result = await loadCasesAction({
+			appId,
+			moduleUuid,
+			caseType: "client",
+			blueprint,
+			caseListConfig: config,
+			search: true,
+			previewRun,
+			searchSubmission: crypto.randomUUID(),
+			device,
+			inputValues: Object.fromEntries(searched.submitted),
+			page: { offset: 0, limit: 10 },
+		});
+		if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+		expect(result.rows.map(({ case_id }) => case_id)).toEqual([
+			"selected-district-client",
+		]);
+		const [, form] = doc.formOrder[moduleUuid];
+		const opening = await readFormOpeningAction(
+			{
+				app: appId,
+				module: moduleUuid,
+				form,
+				run: previewRun,
+				entry: crypto.randomUUID(),
+				bound: ["selected-district-client"],
+				blueprintDigest: await blueprintRevisionDigest(doc),
+			},
+			device,
+		);
+		expect(opening).toMatchObject({
+			kind: "opening",
+			projection: {
+				complete: true,
+				primaryCaseIds: ["selected-district-client"],
+			},
+			evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
+		});
+		if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+		expect(restoreOpeningCases(opening.projection.cases).rows).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					case_id: "selected-district-client",
+					properties: expect.objectContaining({ district: "d2" }),
+				}),
+			]),
+		);
+	},
+);
 
 it.each([
 	[1, false],
