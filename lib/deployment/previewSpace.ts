@@ -44,6 +44,16 @@ export async function previewProjectSpaceFor(
 	scope: DeploymentScope,
 	selection?: { readonly target?: PreviewSearchTarget },
 ): Promise<string | null> {
+	return (await previewRestoreSettingsFor(scope, selection)).projectSpace;
+}
+
+export async function previewRestoreSettingsFor(
+	scope: DeploymentScope,
+	selection?: { readonly target?: PreviewSearchTarget },
+): Promise<{
+	readonly projectSpace: string | null;
+	readonly workerRecords: boolean | null;
+}> {
 	try {
 		if (selection !== undefined) {
 			const catalog = await readAuthorizedPreviewSearchCatalog(
@@ -51,31 +61,43 @@ export async function previewProjectSpaceFor(
 				scope.projectId,
 				scope.actorUserId,
 			);
-			return (
-				resolvePreviewSearchFacts(catalog, selection.target).projectSpace ??
-				null
-			);
+			const facts = resolvePreviewSearchFacts(catalog, selection.target);
+			return {
+				projectSpace: facts.projectSpace ?? null,
+				workerRecords: facts.workerRecords ?? null,
+			};
 		}
 		const deployments = await readDeploymentPreviewRecords(scope);
-		return previewProjectSpace(resolvePreviewDeploymentTarget(deployments));
+		return {
+			projectSpace: previewProjectSpace(
+				resolvePreviewDeploymentTarget(deployments),
+			),
+			workerRecords: null,
+		};
 	} catch (error) {
 		log.warn("[deployment] preview project space unavailable", {
 			appId: scope.appId,
 			error: error instanceof Error ? error.message : String(error),
 		});
-		return null;
+		return { projectSpace: null, workerRecords: null };
 	}
 }
 
 /** A new submission must use the same destination context as the form entry. */
-export async function previewProjectSpaceForSubmission(
+export async function previewRestoreSettingsForSubmission(
 	scope: DeploymentScope,
 	selection?: {
 		readonly target?: PreviewSearchTarget;
 		readonly revision: string;
 	},
-): Promise<string | null | undefined> {
-	if (selection === undefined) return previewProjectSpaceFor(scope);
+): Promise<
+	| {
+			readonly projectSpace: string | null;
+			readonly workerRecords: boolean | null;
+	  }
+	| undefined
+> {
+	if (selection === undefined) return previewRestoreSettingsFor(scope);
 	const catalog = await readAuthorizedPreviewSearchCatalog(
 		scope.appId,
 		scope.projectId,
@@ -92,7 +114,10 @@ export async function previewProjectSpaceForSubmission(
 	}
 	const facts = resolvePreviewSearchFacts(catalog, selection.target);
 	if (facts.revision !== selection.revision) return undefined;
-	return facts.projectSpace ?? null;
+	return {
+		projectSpace: facts.projectSpace ?? null,
+		workerRecords: facts.workerRecords ?? null,
+	};
 }
 
 /**

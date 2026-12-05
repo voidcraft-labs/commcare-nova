@@ -19,7 +19,11 @@ import {
 import { declaredPlatforms, type Platform } from "@/lib/domain/platforms";
 import { memberOwnerIds, personaOwnerIds } from "@/lib/organization/ownerSets";
 import { viewerTimeZone } from "../engine/caseDataBindingClient";
-import { previewAsMe, previewAsPersona } from "../engine/identity";
+import {
+	previewAsMe,
+	previewAsPersona,
+	withoutWorkerProfileRecords,
+} from "../engine/identity";
 import { previewLookupData } from "../engine/lookupEvaluation";
 import {
 	previewAppLanguage,
@@ -172,22 +176,28 @@ async function contextFor(
 		ownerIds = [...new Set([persona.uuid, ...groupRows.map((g) => g.id)])];
 	}
 	const memberName = identity.session.context.username ?? identity.ownerId;
-	const { stored } = await syncUsercaseRow(store, {
-		appId: scope.appId,
-		worker: persona
-			? workerFromPersona(persona)
-			: {
-					id: identity.ownerId,
-					username: memberName,
-					personName: memberName,
-					email: "",
-					locationIds: [],
-				},
-		authored: persona ? personaUserData(persona, doc) : {},
-		doc,
-		projectSpace: snapshot.projectSpace,
-		ensureOnly: true,
-	});
+	const workerRecords = snapshot.searchFacts?.workerRecords;
+	const stored =
+		workerRecords === false
+			? undefined
+			: (
+					await syncUsercaseRow(store, {
+						appId: scope.appId,
+						worker: persona
+							? workerFromPersona(persona)
+							: {
+									id: identity.ownerId,
+									username: memberName,
+									personName: memberName,
+									email: "",
+									locationIds: [],
+								},
+						authored: persona ? personaUserData(persona, doc) : {},
+						doc,
+						projectSpace: snapshot.projectSpace,
+						ensureOnly: true,
+					})
+				).stored;
 	const language = resolveAppLanguage(doc.localization, state.language);
 	return {
 		language,
@@ -211,15 +221,20 @@ async function contextFor(
 		testAssignmentPersonaIds: snapshot.testAssignmentPersonaIds,
 		doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
 		store,
-		identity: {
-			...identity,
-			usercase: stored ?? identity.usercase,
-		},
+		identity:
+			workerRecords === false
+				? withoutWorkerProfileRecords(identity)
+				: { ...identity, usercase: stored ?? identity.usercase },
 		caseTypeSchemas: buildCaseTypeMap(doc),
 		/* The worker's claims are claim rows in the journey's namespace that
 		 * the worker owns, so the owned seed reaches them and their hosts. */
 		workerGroups: groupRows,
-		restoreScope: { ownerIds },
+		restoreScope: {
+			ownerIds,
+			...(workerRecords === false && {
+				withoutWorkerProfileRecords: true as const,
+			}),
+		},
 		lookup: previewLookupData({
 			...snapshot.lookup,
 			...lookupForTestWorker(snapshot.lookup, state.personaUuid),

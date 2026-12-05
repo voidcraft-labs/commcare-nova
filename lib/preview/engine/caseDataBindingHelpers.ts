@@ -3059,6 +3059,9 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const openingReads: OpeningReadSet | undefined = args.opening
 		? {
 				currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
+				...(args.identity.withoutWorkerProfileRecords && {
+					withoutWorkerProfileRecords: true,
+				}),
 				aliasLinks: args.opening.aliasLinks,
 				submittedCaseIds: args.opening.submittedCaseIds,
 				androidEndpointBlankCases: args.opening.androidEndpointBlankCases,

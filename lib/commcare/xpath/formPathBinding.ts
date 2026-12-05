@@ -13,7 +13,10 @@ import {
 	withFormContextNode,
 	withProjectedNode,
 } from "@/lib/domain/expression/context";
-import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
+import {
+	isSearchPromptConstraint,
+	serverOnlySearchSlot,
+} from "@/lib/domain/expression/profiles";
 import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
@@ -378,6 +381,16 @@ function rowValue(
 		) {
 			return { kind: "restored-property", name: named.name };
 		}
+		if (
+			row.root === "casedb" &&
+			row.caseType === undefined &&
+			isSearchPromptConstraint(context.slot.slot)
+		)
+			return {
+				kind: "restored-property",
+				name: named.name,
+				...(named.attribute && { attribute: true }),
+			};
 		const property =
 			!named.attribute &&
 			named.name === "name" &&
