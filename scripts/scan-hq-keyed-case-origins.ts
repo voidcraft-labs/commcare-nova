@@ -2,7 +2,11 @@ import "./lib/loadEnv";
 import { writeFile } from "node:fs/promises";
 import { Command } from "commander";
 import { closeCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
-import { scanKeyedCaseOriginRepair } from "./lib/keyedCaseOriginRepair";
+import {
+	exportKeyedCaseIdentityArchive,
+	readKeyedCaseIdentityArchive,
+} from "./lib/keyedCaseIdentityArchive";
+import { keyedCaseOriginRepair } from "./lib/keyedCaseOriginRepair";
 import { runMain } from "./lib/main";
 import { targetProdDb } from "./lib/prodDb";
 
@@ -10,20 +14,37 @@ const options = new Command()
 	.description("Scan saved HQ case-key evidence without changing any app.")
 	.requiredOption("--out <path>")
 	.option("--app <id>")
+	.option("--identity-archive <path>")
+	.option("--export-receipt <id>")
 	.option("--prod")
 	.parse()
-	.opts<{ out: string; app?: string; prod?: boolean }>();
+	.opts<{
+		out: string;
+		app?: string;
+		prod?: boolean;
+		identityArchive?: string;
+		exportReceipt?: string;
+	}>();
 if (options.prod) targetProdDb();
 runMain(async () => {
 	try {
-		const plan = await scanKeyedCaseOriginRepair(options.app);
-		await writeFile(options.out, JSON.stringify(plan, null, 2), {
+		const result = options.exportReceipt
+			? await exportKeyedCaseIdentityArchive(options.exportReceipt)
+			: await keyedCaseOriginRepair(
+					await readKeyedCaseIdentityArchive(options.identityArchive),
+				).scan(options.app);
+		await writeFile(options.out, JSON.stringify(result, null, 2), {
 			mode: 0o600,
 			flag: "wx",
 		});
-		console.log(
-			JSON.stringify({ apps: plan.entries.length, digest: plan.digest }),
-		);
+		if (
+			"entries" in result &&
+			"digest" in result &&
+			Array.isArray(result.entries)
+		)
+			console.log(
+				JSON.stringify({ apps: result.entries.length, digest: result.digest }),
+			);
 	} finally {
 		await closeCaseStoreDatabase();
 	}
