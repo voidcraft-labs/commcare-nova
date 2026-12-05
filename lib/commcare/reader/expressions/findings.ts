@@ -139,6 +139,38 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"case-search/blacklisted-owner-ids-expression-outside-valueexpression",
 		"schema:CaseSearch.blacklisted_owner_ids_expression",
 	),
+	"choice-reads-an-unavailable-search-answer-instance@schema:Itemset.nodeset":
+		refuse(
+			"case-search/choice-reads-an-unavailable-search-answer-instance",
+			"schema:Itemset.nodeset",
+		),
+	"choice-reads-an-unavailable-search-answer-instance@schema:Itemset.label":
+		refuse(
+			"case-search/choice-reads-an-unavailable-search-answer-instance",
+			"schema:Itemset.label",
+		),
+	"choice-reads-an-unavailable-search-answer-instance@schema:Itemset.value":
+		refuse(
+			"case-search/choice-reads-an-unavailable-search-answer-instance",
+			"schema:Itemset.value",
+		),
+	"choice-reads-an-unavailable-search-answer-instance@schema:Itemset.sort":
+		refuse(
+			"case-search/choice-reads-an-unavailable-search-answer-instance",
+			"schema:Itemset.sort",
+		),
+	"choice-projection-fixture-is-not-loaded@schema:Itemset.label": refuse(
+		"case-search/choice-projection-fixture-is-not-loaded",
+		"schema:Itemset.label",
+	),
+	"choice-projection-fixture-is-not-loaded@schema:Itemset.value": refuse(
+		"case-search/choice-projection-fixture-is-not-loaded",
+		"schema:Itemset.value",
+	),
+	"choice-projection-fixture-is-not-loaded@schema:Itemset.sort": refuse(
+		"case-search/choice-projection-fixture-is-not-loaded",
+		"schema:Itemset.sort",
+	),
 	"itemset-nodeset-filter-predicate-lifting-into-predicate": take(
 		"case-search/itemset-nodeset-filter-predicate-lifting-into-predicate",
 		"schema:Itemset.nodeset",
@@ -2895,6 +2927,10 @@ export function parseIssueEntry(
 					)
 				: answer("slot-default");
 		case "search-answer-unloaded":
+			if (ref.entity === "module" && isSearchChoiceSlot(ref.slot))
+				return answer(
+					"case-search/choice-reads-an-unavailable-search-answer-instance",
+				);
 			return ref.entity === "form" || ref.entity === "field"
 				? answer(
 						C["search-input-read-in-form-expressions-reached-through-a-search"]

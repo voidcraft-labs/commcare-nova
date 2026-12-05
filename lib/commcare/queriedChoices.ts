@@ -4,8 +4,23 @@ import type {
 	FieldExpressionSlotRef,
 } from "@/lib/domain/expression/types";
 import type { QueriedSearchInputOptions } from "@/lib/domain/modules";
+import { GROUPS_INSTANCE } from "./workerGroupsWire";
 import { w } from "./xpath/wire/builders";
 import type { WireExpr, WirePath, WireStep } from "./xpath/wire/tree";
+
+/** Fixture declarations HQ normally discovers on a Search entry. Cases,
+ * session data and the active query's answers use device instances instead. */
+export function isSearchChoiceFixture(id: string): boolean {
+	return (
+		id.startsWith("item-list:") ||
+		id === GROUPS_INSTANCE.id ||
+		id === "locations"
+	);
+}
+
+export function searchChoiceFixtureSource(id: string): string {
+	return id === GROUPS_INSTANCE.id ? GROUPS_INSTANCE.src : `jr://fixture/${id}`;
+}
 
 /** Lower each expression in the context the device uses for it. */
 export function queriedChoicePaths<T>(

@@ -10,6 +10,7 @@ import {
 	type ExpressionContext,
 	pushRowScope,
 	readsProjectSearchResults,
+	withProjectedNode,
 } from "@/lib/domain/expression/context";
 import {
 	DISTANCE_UNITS,
@@ -537,6 +538,21 @@ function rowLeafSteps(input: Term, ctx: Context): readonly WireStep[] {
 				lookup.naming.tableFor(input.tableId),
 				input.columnId,
 			);
+			if (input.lookupRowParentDepth) {
+				const source = ctx.types.projectedLookupColumn;
+				if (
+					!source ||
+					source.tableId !== input.tableId ||
+					source.parentRowDepth !== input.lookupRowParentDepth
+				)
+					throw new Error(
+						"A sibling lookup path needs the row that supplied its selected value.",
+					);
+				return [
+					...Array.from({ length: source.parentRowDepth }, () => w.parent()),
+					...path,
+				];
+			}
 			return input.relativeToValue ? path.slice(-1) : path;
 		}
 		case "worker-group-field":
@@ -873,7 +889,8 @@ function term(input: Term, ctx: Context): WireExpr {
 			};
 		}
 		case "table-column": {
-			if (input.relativeToValue) return w.context(rowLeafSteps(input, ctx));
+			if (input.relativeToValue || input.lookupRowParentDepth)
+				return w.context(rowLeafSteps(input, ctx));
 			const lookup = bindings.lookup;
 			const row = activeRowScope(ctx.types);
 			if (lookup === undefined || row?.kind !== "table")
@@ -907,6 +924,17 @@ function guardRows(read: WireExpr, ctx: Context): WireExpr {
 }
 
 function queryContext(expression: Expression, ctx: Context): Context {
+	if (
+		(expression.kind === "worker-groups" || expression.kind === "locations") &&
+		expression.rootOnly
+	) {
+		return {
+			...ctx,
+			types: withProjectedNode(ctx.types, expression),
+			anchor: { kind: "unaddressable" },
+			bindings: clearLookupRowScope(ctx.bindings),
+		};
+	}
 	const row = expressionRowScope(expression, ctx.types);
 	if (row === undefined)
 		throw new Error(
@@ -1325,22 +1353,22 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		}
 		case "worker-groups": {
 			const child = queryContext(expr, ctx);
+			const filters = expr.where.map((where) => emitExpression(where, child));
+			if (expr.rootOnly)
+				return w.instance(GROUPS_INSTANCE, [w.step("groups", filters)]);
 			return w.instance(GROUPS_INSTANCE, [
 				w.step("groups"),
-				w.step(
-					"group",
-					expr.where.map((x) => emitExpression(x, child)),
-				),
+				w.step("group", filters),
 			]);
 		}
 		case "locations": {
 			const child = queryContext(expr, ctx);
+			const filters = expr.where.map((where) => emitExpression(where, child));
+			if (expr.rootOnly)
+				return w.instance(locationsInstance(), [w.step("locations", filters)]);
 			return w.instance(locationsInstance(), [
 				w.step("locations"),
-				w.step(
-					"location",
-					expr.where.map((where) => emitExpression(where, child)),
-				),
+				w.step("location", filters),
 			]);
 		}
 		case "selected-cases": {
@@ -1364,7 +1392,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				throw new Error("A choice filter needs a named path step.");
 			const selected = {
 				...ctx,
-				types: { ...ctx.types, rows: [], contextNode: undefined },
+				types: withProjectedNode(ctx.types, expr.of),
 				anchor: { kind: "unaddressable" } as const,
 			};
 			return {

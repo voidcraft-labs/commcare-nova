@@ -273,6 +273,7 @@ import {
 	type SearchScreenXPath,
 	searchChoicesReadRestoredCases,
 	searchConstraintsReadRestoredCases,
+	searchDefaultsReadRestoredCases,
 } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { searchOutcomeFromLoad } from "@/lib/preview/engine/searchPhase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
@@ -793,6 +794,7 @@ export function CaseListScreen({
 			...(lookupStatus.kind === "data" && { lookup: lookupStatus.data }),
 			sessionData: stepSession.data,
 			caseDatabase: navigationDeviceCases.snapshot,
+			installationProfileUuid: language.profileUuid,
 		}),
 		[
 			menuSource.doc,
@@ -800,6 +802,7 @@ export function CaseListScreen({
 			lookupStatus,
 			stepSession.data,
 			navigationDeviceCases.snapshot,
+			language.profileUuid,
 		],
 	);
 
@@ -929,7 +932,8 @@ export function CaseListScreen({
 		navigationDeviceCases.snapshot === null &&
 		((platformRules.searchFieldChecks &&
 			searchConstraintsReadRestoredCases(config?.searchInputs ?? [])) ||
-			searchChoicesReadRestoredCases(config?.searchInputs ?? []));
+			searchChoicesReadRestoredCases(config?.searchInputs ?? []) ||
+			searchDefaultsReadRestoredCases(config?.searchInputs ?? []));
 	const constraintCasesFailed =
 		waitsForConstraintCases && deviceCaseLoad.status === "error";
 	const searchRun = useSearchInputRunState({

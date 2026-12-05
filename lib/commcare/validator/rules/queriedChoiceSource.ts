@@ -1,28 +1,27 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { uuidSchema } from "@/lib/domain/uuid";
-import { compileSuiteNavigation } from "../../compiler";
-import { el } from "../../elementBuilders";
-import { expandDoc } from "../../expander";
 import { moduleExpressionContexts } from "../../expressionContext";
-import {
-	readSuiteDetailSources,
-	suiteSearchScope,
-} from "../../hq/suiteDetailSources";
+import { searchChoiceDeclarations } from "../../hq/searchChoiceDeclarations";
 import type { LookupWireNaming } from "../../lookup/naming";
 import { recognizedChoiceRef } from "../../lookup/readPath";
 import {
 	choiceBindingProblem,
 	conflictingChoiceRepeatPaths,
+	isSearchChoiceFixture,
 	namedMainChoicePath,
 	queriedChoicePaths,
 	searchChoiceBindingProblem,
+	searchChoiceFixtureSource,
 } from "../../queriedChoices";
-import { serializeXml } from "../../serializeXml";
 import { searchPromptWire } from "../../suite/case-search/searchPrompts";
 import { rethrowWorkStop } from "../../workMeter";
 import { formEmission } from "../../xform/documentFormEmission";
 import type { FormExpressionEmission } from "../../xform/formExpressions";
+import {
+	alwaysReadLookupInstances,
+	readFormSyntax,
+} from "../../xpath/formSyntax";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { type ValidationError, validationError } from "../errors";
 
@@ -194,12 +193,15 @@ export function validateQueriedSearchChoiceSources(
 				);
 				const other = [
 					...new Set(
-						[paths.label, paths.value, paths.sort]
-							.flatMap((path) => [
-								...serializeWire(path, { target: "suite" }).instances,
-							])
-							.map(({ id }) => id)
-							.filter((id) => id.startsWith("item-list:") && !rowRefs.has(id)),
+						[paths.label, paths.value, paths.sort].flatMap((path) => {
+							const parsed = readFormSyntax(
+								serializeWire(path, { target: "suite" }).text,
+							);
+							if (!parsed.ok || !parsed.node) return [];
+							return [...alwaysReadLookupInstances(parsed.node)].filter(
+								(id) => isSearchChoiceFixture(id) && !rowRefs.has(id),
+							);
+						}),
 					),
 				];
 				if (other.length) required.set(index, other);
@@ -212,18 +214,26 @@ export function validateQueriedSearchChoiceSources(
 		if (problem) errors.push(invalid(index, problem));
 	}
 	if (required.size && !errors.length) {
-		const scope = suiteSearchScope(doc.moduleOrder.indexOf(moduleUuid));
 		const needed = new Set([...required.values()].flat());
 		try {
-			const missing = missingSearchChoiceFixtures(doc, naming(), scope, needed);
+			const missing = missingSearchChoiceFixtures(
+				doc,
+				naming(),
+				moduleUuid,
+				needed,
+			);
 			for (const [index, ids] of required) {
 				const id = ids.find((id) => missing.has(id));
 				if (id) {
-					const tag = id.slice("item-list:".length);
+					const source = id.startsWith("item-list:")
+						? `“${id.slice("item-list:".length)}”`
+						: id === "groups"
+							? "worker groups"
+							: "places";
 					errors.push(
 						invalid(
 							index,
-							`Search’s choice label, code or order reads “${tag}”. CommCare needs another part of the same Search entry to load that table, such as a starting value or its choice rows.`,
+							`Search’s choice label, code or order reads ${source}. CommCare needs another part of the same Search entry to load those data, such as a starting value or its choice rows.`,
 						),
 					);
 				}
@@ -241,35 +251,28 @@ export function validateQueriedSearchChoiceSources(
 function missingSearchChoiceFixtures(
 	doc: BlueprintDoc,
 	lookupNaming: LookupWireNaming,
-	scope: string,
+	moduleUuid: Uuid,
 	needed: ReadonlySet<string>,
 ): ReadonlySet<string> {
-	const reads = new Map([[scope, needed]]);
-	const runtimeTarget = {
-		server: "production",
-		appId: doc.appId,
-		domain: "nova-search-validation",
-	} as const;
 	const profiles = Object.keys(doc.appSettings.installationProfiles ?? {}).map(
 		(id) => uuidSchema.parse(id),
 	);
 	const missing = new Set<string>();
 	for (const installationProfileUuid of [undefined, ...profiles]) {
-		const options = {
-			runtimeTarget,
+		const declarations = searchChoiceDeclarations(
+			doc,
 			lookupNaming,
+			moduleUuid,
+			needed,
 			installationProfileUuid,
-			entryMetadataOnly: true as const,
-		};
-		const app = expandDoc(doc, options);
-		const suite = compileSuiteNavigation(app, doc, options);
-		const declarations = readSuiteDetailSources(
-			serializeXml(el("suite", {}, [...suite])),
-			reads,
-		)?.get(scope);
+		);
 		if (declarations)
 			for (const [id, source] of declarations)
-				if (source !== `jr://fixture/${id}`) missing.add(id);
+				if (
+					source !== searchChoiceFixtureSource(id) &&
+					!(id === "locations" && source === "jr://fixture/commtrack:locations")
+				)
+					missing.add(id);
 	}
 	return missing;
 }

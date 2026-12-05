@@ -461,7 +461,11 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		// The records a Details tab lists: the device's cases of one type, a
 		// data table's rows or every place the worker can see.
 		cases: [1, -1],
-		places: [0, 0],
+		places: [0, -1],
+		"places-root": [0, -1],
+		"worker-groups": [0, -1],
+		"worker-groups-root": [0, -1],
+		"worker-group-field": [1, 2],
 		// A field of the place a Details tab of places lists: a built-in
 		// field, an organization level's place, or a place property.
 		"place-field": [1, 1],

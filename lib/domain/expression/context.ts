@@ -208,8 +208,8 @@ export function projectedNodeKind(
 		return "search-field";
 	return "value";
 }
-/** The identified lookup value selected by the surrounding binding. A
- *  projection of its own attribute is already a scalar and has no details. */
+/** The lookup row and value that supplied a projected node. A table
+ * attribute has no value details of its own, but still has a parent row. */
 function projectedTableColumn(source: Expression) {
 	while (source.kind === "filtered-nodes") source = source.of;
 	const leaf =
@@ -218,18 +218,17 @@ function projectedTableColumn(source: Expression) {
 			: source.kind === "term"
 				? source.term
 				: undefined;
-	if (
-		leaf?.kind !== "table-column" ||
-		leaf.relativeToValue ||
-		(typeof leaf.columnId !== "string" &&
-			("attributeId" in leaf.columnId ||
-				leaf.columnId.propertyId !== undefined))
-	)
-		return undefined;
-	const columnId = readColumnId(leaf.columnId);
-	return columnId === undefined
-		? undefined
-		: { tableId: leaf.tableId, columnId };
+	if (leaf?.kind !== "table-column") return undefined;
+	const read = leaf.columnId;
+	const valueDetail =
+		typeof read !== "string" &&
+		"propertyId" in read &&
+		read.propertyId !== undefined;
+	return {
+		tableId: leaf.tableId,
+		columnId: valueDetail ? undefined : readColumnId(read),
+		parentRowDepth: valueDetail ? (2 as const) : (1 as const),
+	};
 }
 
 export function withProjectedNode(

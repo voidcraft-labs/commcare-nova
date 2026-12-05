@@ -270,6 +270,16 @@ export function queryPrinter(context: QueryPrintContext) {
 				);
 			case "fixed-location":
 				return call("location", identity("location", value.locationUuid));
+			case "worker-group-field":
+				return call(
+					"worker-group-field",
+					quote(
+						typeof value.field === "string" ? value.field : value.field.detail,
+					),
+					...(typeof value.field === "object" && value.field.key !== undefined
+						? [quote(value.field.key)]
+						: []),
+				);
 			case "location-field":
 				// A field of the place a Details tab of places lists.
 				return typeof value.field === "string"
@@ -476,11 +486,14 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "value-list":
 				return call("list", ...value.items.map(expression));
 			case "locations":
-				if (value.where.length > 0)
-					throw new Error(
-						"The saved places tree has no record value spelling: only every place the worker can see has one.",
-					);
-				return call("places");
+			case "worker-groups": {
+				const collection =
+					value.kind === "locations" ? "places" : "worker-groups";
+				return call(
+					value.rootOnly ? `${collection}-root` : collection,
+					...value.where.map(predicate),
+				);
+			}
 			default:
 				// `selected-cases` and a `project` that is no chosen case's
 				// property have no record spelling. No authoring surface stores one

@@ -15,9 +15,17 @@
 // against a selected case.
 
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
-import { lookupTypeIndexFromNaming } from "@/lib/commcare/lookup/naming";
+import { searchChoiceDeclarations } from "@/lib/commcare/hq/searchChoiceDeclarations";
+import {
+	identityLookupWireNaming,
+	type LookupWireNaming,
+	lookupTypeIndexFromNaming,
+} from "@/lib/commcare/lookup/naming";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
-import { searchChoicePaths } from "@/lib/commcare/queriedChoices";
+import {
+	isSearchChoiceFixture,
+	searchChoicePaths,
+} from "@/lib/commcare/queriedChoices";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
@@ -91,6 +99,46 @@ export interface PreviewSearchEnvironment {
 	 * browser does; the server's Results read does not). `null` while the
 	 * snapshot loads. */
 	readonly caseDatabase?: CaseDatabaseSnapshot | null;
+	readonly installationProfileUuid?: Uuid;
+}
+
+const searchProjectionDeclarations = new WeakMap<
+	BlueprintDoc,
+	WeakMap<
+		LookupWireNaming,
+		Map<string, ReadonlyMap<string, string | null> | undefined>
+	>
+>();
+const identitySearchFixtureNaming = identityLookupWireNaming();
+
+function projectionDeclarations(
+	environment: PreviewSearchEnvironment,
+	needed: ReadonlySet<string>,
+): ReadonlyMap<string, string | null> | undefined {
+	if (!needed.size) return undefined;
+	const { doc, moduleUuid, installationProfileUuid } = environment;
+	const naming = environment.lookup?.naming ?? identitySearchFixtureNaming;
+	const byNaming = searchProjectionDeclarations.get(doc) ?? new WeakMap();
+	searchProjectionDeclarations.set(doc, byNaming);
+	const answers = byNaming.get(naming) ?? new Map();
+	byNaming.set(naming, answers);
+	const key = JSON.stringify([
+		moduleUuid,
+		installationProfileUuid,
+		[...needed].sort(),
+	]);
+	if (!answers.has(key))
+		answers.set(
+			key,
+			searchChoiceDeclarations(
+				doc,
+				naming,
+				moduleUuid,
+				needed,
+				installationProfileUuid,
+			),
+		);
+	return answers.get(key);
 }
 
 /**
@@ -147,6 +195,28 @@ export function searchScreenWorkerInstances(
  * suite fixture ids. */
 function printSearchScreenTree(wire: WireExpr): string {
 	return serializeWire(wire, { target: "preview" }).text;
+}
+
+export function searchDefaultsReadRestoredCases(
+	inputs: readonly SearchInputDef[],
+): boolean {
+	return inputs.some((input) => {
+		const value =
+			input.kind === "hidden" ? input.value : searchInputDefault(input);
+		return value !== undefined && expressionReadsCaseDatabase(value);
+	});
+}
+
+function searchRestoredInstances(
+	environment:
+		| Pick<PreviewSearchEnvironment, "doc" | "caseDatabase">
+		| undefined,
+) {
+	return {
+		caseDatabase: environment?.caseDatabase ?? undefined,
+		caseTypes: environment?.doc.caseTypes ?? undefined,
+		organization: environment?.doc,
+	};
 }
 
 export function searchChoicesReadRestoredCases(
@@ -231,10 +301,12 @@ export function evaluatePreviewSearchExpression(
 	searchInputs: readonly SearchInputDef[] = [],
 	lookupData?: PreviewLookupData,
 	sessionData?: Readonly<Record<string, string>>,
+	environment?: Pick<PreviewSearchEnvironment, "doc" | "caseDatabase">,
 ): string {
 	const instances = searchScreenXPathInstances({
 		session,
 		answers: searchInputInstanceValues(searchInputs, inputValues),
+		...searchRestoredInstances(environment),
 		...(lookupData === undefined ? {} : { lookupData }),
 		...(sessionData === undefined ? {} : { sessionData }),
 	});
@@ -484,6 +556,7 @@ export function resolveSearchInputDefaults(
 				answers: new Map(),
 				lookupData,
 				sessionData: environment.sessionData,
+				...searchRestoredInstances(environment),
 			}),
 			session,
 		);
@@ -550,6 +623,7 @@ export function resolveSearchHiddenValues(
 			undefined,
 			lookupData,
 			environment.sessionData,
+			environment,
 		);
 		values.set(input.name, value);
 	}
@@ -599,16 +673,26 @@ export function resolveSearchInputChoices(
 		)
 			return undefined;
 		const query = searchChoicePaths(options, (expression, slot) =>
-			printSearchScreenTree(
+			serializeWire(
 				searchScreenTree(
 					expression,
 					searchInputContext(environment, input.uuid, slot),
 					session,
 					lookup,
 				),
+				{ target: "preview" },
 			),
 		);
-		const context = searchScreenEvalContext(
+		const rowIds = new Set([...query.rows.instances].map(({ id }) => id));
+		const projected = new Set(
+			[query.label, query.value, query.sort].flatMap(({ instances }) =>
+				[...instances]
+					.map(({ id }) => id)
+					.filter((id) => isSearchChoiceFixture(id) && !rowIds.has(id)),
+			),
+		);
+		const declared = projectionDeclarations(environment, projected);
+		const available = new Map(
 			searchScreenXPathInstances({
 				session,
 				answers,
@@ -618,16 +702,18 @@ export function resolveSearchInputChoices(
 				caseTypes: doc.caseTypes ?? undefined,
 				organization: doc,
 			}),
-			session,
 		);
+		for (const [id, declaration] of declared ?? [])
+			if (declaration === null) available.delete(id);
+		const context = searchScreenEvalContext(available, session);
 		const reads = projectChoices(
-			evaluateRuntime(query.rows, context),
+			evaluateRuntime(query.rows.text, context),
 			context,
 			{
 				kind: "choice-rows",
-				label: query.label,
-				value: query.value,
-				sort: query.sort,
+				label: query.label.text,
+				value: query.value.text,
+				sort: query.sort.text,
 				labelAsTranslationId: options.labelAsTranslationId,
 			},
 		);

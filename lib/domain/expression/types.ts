@@ -427,6 +427,8 @@ export const tableColumnTermSchema = z.strictObject({
 	tableId: lookupTableIdSchema,
 	columnId: lookupReadSchema,
 	relativeToValue: z.literal(true).optional(),
+	/** Read another column from the row that supplied the selected value. */
+	lookupRowParentDepth: z.union([z.literal(1), z.literal(2)]).optional(),
 });
 export type TableColumnTerm = z.infer<typeof tableColumnTermSchema>;
 /** The CommCare HQ address of the file a capture question (image, audio,
@@ -878,8 +880,8 @@ export type InstanceArm =
 			anyChildRow?: true;
 			where: Expression[];
 	  }
-	| { kind: "locations"; where: Expression[] }
-	| { kind: "worker-groups"; where: Expression[] }
+	| { kind: "locations"; rootOnly?: true; where: Expression[] }
+	| { kind: "worker-groups"; rootOnly?: true; where: Expression[] }
 	| { kind: "selected-cases"; module: Uuid }
 	/** The session slot for companion results in physical order. An opening
 	 * value stored in that slot appears before the numeric counts. */
@@ -1330,8 +1332,16 @@ const instanceSchemas = [
 		anyChildRow: z.literal(true).optional(),
 		where: z.array(E),
 	}),
-	z.strictObject({ kind: z.literal("locations"), where: z.array(E) }),
-	z.strictObject({ kind: z.literal("worker-groups"), where: z.array(E) }),
+	z.strictObject({
+		kind: z.literal("locations"),
+		rootOnly: z.literal(true).optional(),
+		where: z.array(E),
+	}),
+	z.strictObject({
+		kind: z.literal("worker-groups"),
+		rootOnly: z.literal(true).optional(),
+		where: z.array(E),
+	}),
 	z.strictObject({ kind: z.literal("selected-cases"), module: uuidSchema }),
 	z.strictObject({
 		kind: z.literal("project"),

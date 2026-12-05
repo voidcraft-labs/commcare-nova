@@ -39,6 +39,7 @@ import { moduleSearchReadsCaseDatabase } from "./searchCsqlRuntime";
 import {
 	searchChoicesReadRestoredCases,
 	searchConstraintsReadRestoredCases,
+	searchDefaultsReadRestoredCases,
 } from "./searchExpressionEvaluation";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
@@ -147,6 +148,7 @@ export function caseDatabaseRequirements(
 				expressionReadsCaseDatabase(condition, doc)) ||
 			moduleSearchReadsCaseDatabase(module) ||
 			searchConstraintsReadRestoredCases(inputs) ||
+			searchDefaultsReadRestoredCases(inputs) ||
 			searchChoicesReadRestoredCases(inputs)
 		);
 	});
