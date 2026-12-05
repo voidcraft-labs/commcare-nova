@@ -242,10 +242,11 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
     from proof.android import observe
     from proof.editors import pages, vellum
     from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.formplayer import hq as forms_hq
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.matrix.registry import base
+    from proof.matrix.registry import Declaration, base
     from proof.observe import casedata
     from proof.observe.record import Blobs
 
@@ -253,7 +254,7 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
     position = 0 if target == "child" else 1
     question = "/data/first_member" if target == "child" else "/data/visit_note"
     target_type = "member" if target == "child" else "commcare-user"
-    source = base("hq-case-management")
+    source = replace(base("hq-case-management"), declaration=Declaration("android"))
 
     def change(actions):
         mapping = {"question_path": question, "update_mode": "always", "doc_type": "ConditionalCaseUpdate"}
@@ -291,33 +292,45 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(_case(SELECTED, _create("household", "Member household")).encode()))
         database = casedata.database_of_restore(etree.tostring(restore))
-        submitted, stored = [], []
-        command = f"m0-f{position}"
-        with forms_hq.serve(state, None, app_id, database=database) as release:
-            blobs = Blobs()
-            observed = observe.app(
-                release, blobs, label=f"unicode-basic-{target}", archive=observe.release_archive(release),
-                installation_languages=("en",), delivered=True, commands=[command], sent=submitted, stored=stored,
-                questions={question: [ANSWER], "/data/head_name": ["Family"], "/data/household_ref": ["family-1"],
-                           "/data/members": ["2"]},
+
+        def observe_submission(stage):
+            submitted, stored = [], []
+            command = f"m0-f{position}"
+            with forms_hq.serve(state, None, app_id, database=database) as release:
+                blobs = Blobs()
+                observed = observe.app(
+                    release, blobs, label=f"unicode-basic-{target}-{stage}", archive=observe.release_archive(release),
+                    installation_languages=("en",), delivered=True, commands=[command], sent=submitted, stored=stored,
+                    questions={question: [ANSWER], "/data/head_name": ["Family"], "/data/household_ref": ["family-1"],
+                               "/data/members": ["2"]},
+                )
+                write_evidence(f"unicode-{target}-{stage}-receipt", {
+                    "device": blobs.get_json(observed["answer"]), "hq": stored,
+                })
+                [submission] = submitted
+                [receipt] = stored
+                assert receipt["form"]["normal"] and receipt["form"]["xmlns"] == form.xmlns, receipt
+                [block] = [
+                    item for item in etree.fromstring(submission).iter(f"{{{CASE}}}case")
+                    if item.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == ANSWER
+                ]
+                case_id = block.get("case_id")
+                row = receipt["cases"][case_id]
+                assert row["type"] == target_type and row["properties"][key] == ANSWER, receipt
+                if target == "worker":
+                    assert case_id == release.usercase_id
+                else:
+                    assert block.findtext(f"{{{CASE}}}index/{{{CASE}}}parent") in receipt["cases"]
+
+        observe_submission("hq")
+        if target == "child":
+            later_review = republish_linked_form(
+                author, source, app_id, 0, position, question, "unicode-basic-child-case",
+                capture_source=lambda value: write_evidence("unicode-basic-child-reader-source", value),
             )
-            write_evidence(f"unicode-{target}-receipt", {
-                "device": blobs.get_json(observed["answer"]), "hq": stored,
-            })
-            [submission] = submitted
-            [receipt] = stored
-            assert receipt["form"]["normal"] and receipt["form"]["xmlns"] == form.xmlns, receipt
-            [block] = [
-                item for item in etree.fromstring(submission).iter(f"{{{CASE}}}case")
-                if item.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == ANSWER
-            ]
-            case_id = block.get("case_id")
-            row = receipt["cases"][case_id]
-            assert row["type"] == target_type and row["properties"][key] == ANSWER, receipt
-            if target == "worker":
-                assert case_id == release.usercase_id
-            else:
-                assert block.findtext(f"{{{CASE}}}index/{{{CASE}}}parent") in receipt["cases"]
+            assert stored_mapping(state, app_id)[key].question_path == question
+            observe_submission("nova-reopened")
+            later_review()
 
 
 def _kept_basic_mapping(state, app_id, form_id):

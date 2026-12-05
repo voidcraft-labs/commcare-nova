@@ -318,6 +318,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/basic-android-case-property-name`,
 		"schema:UpdateCaseAction.update",
 	),
+	androidChildKey: take(
+		`${F}/basic-child-android-case-property-name`,
+		"schema:OpenSubCaseAction.case_properties",
+	),
 	uncasedUpdateKey: refuse(
 		`${F}/basic-update-key-with-an-unaddressable-uncased-letter`,
 		"schema:UpdateCaseAction.update",
@@ -3286,8 +3290,13 @@ function readSubcases(
 				ok = false;
 				continue;
 			}
+			const androidKey =
+				key.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
+				advancedCasePropertyNeedsAndroid(key);
 			const named =
-				key === "owner_id" ? undefined : propertyNameFinding(key, true);
+				key === "owner_id" || androidKey
+					? undefined
+					: propertyNameFinding(key, true);
 			if (named === "unrecognized") {
 				unrecognizedEntry(
 					r,
@@ -3310,7 +3319,7 @@ function readSubcases(
 					? BASIC_CLAIMS.editFacet
 					: BASIC_CLAIMS.editElsewhere,
 				BASIC_CLAIMS.subcaseQuestionPath,
-				undefined,
+				androidKey ? BASIC_CLAIMS.androidChildKey : undefined,
 				{ hiddenClock: true, parent: false },
 			);
 			if (!read.ok || read.value === undefined) {
