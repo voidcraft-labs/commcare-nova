@@ -190,6 +190,20 @@ export async function keyedCaseOriginsFromCheckpoint(
 				target,
 				schema,
 			);
+			const readable = baseline?.origin === "unread" ? undefined : baseline;
+			const binding = readable?.foldBinding;
+			const certificate =
+				binding && binding.sourceDigest === readable?.sourceDigest
+					? await archive
+							.selectFrom("app_deployment_fold_references")
+							.select(["fold_seq", "original_source_digest"])
+							.where("deployment_id", "=", claim.deploymentId)
+							.where("app_id", "=", claim.appId)
+							.where("mapping_id", "=", claim.mappingId)
+							.where("fold_seq", "=", binding.foldSeq)
+							.where("published_revision", "=", binding.novaRevision)
+							.executeTakeFirst()
+					: undefined;
 			const comparison =
 				schema === "certificates" && baseline?.origin === "changes"
 					? await archive
@@ -199,7 +213,11 @@ export async function keyedCaseOriginsFromCheckpoint(
 							.where("remote_app_id", "=", claim.remoteAppId)
 							.executeTakeFirst()
 					: undefined;
-			return { baseline, version: comparison?.reviewed_remote_revision };
+			return {
+				baseline,
+				certificate,
+				version: comparison?.reviewed_remote_revision,
+			};
 		};
 		const saved = checkpoint.isTransaction
 			? await read(checkpoint as Transaction<AppDatabase>)
@@ -209,6 +227,7 @@ export async function keyedCaseOriginsFromCheckpoint(
 					.setIsolationLevel("repeatable read")
 					.execute(read);
 		const baseline = saved?.baseline;
+		const certificate = saved?.certificate;
 		if (
 			!baseline ||
 			baseline.origin === "unread" ||
@@ -219,7 +238,8 @@ export async function keyedCaseOriginsFromCheckpoint(
 			continue;
 		const found = await tx
 			.selectFrom("app_deployment_fold_references")
-			.select("original_source_digest")
+			.select(["fold_seq", "original_source_digest"])
+			.where("deployment_id", "=", claim.deploymentId)
 			.where("app_id", "=", claim.appId)
 			.where("mapping_id", "=", claim.mappingId)
 			.where("published_revision", "=", baseline.novaRevision)
@@ -227,8 +247,12 @@ export async function keyedCaseOriginsFromCheckpoint(
 		if (
 			found.length &&
 			!found.some(
-				({ original_source_digest }) =>
-					original_source_digest === baseline.sourceDigest,
+				({ fold_seq, original_source_digest }) =>
+					original_source_digest === baseline.sourceDigest ||
+					(certificate !== undefined &&
+						safePersistedSequence(fold_seq) ===
+							safePersistedSequence(certificate.fold_seq) &&
+						original_source_digest === certificate.original_source_digest),
 			)
 		)
 			throw new Error(
@@ -263,6 +287,7 @@ export async function keyedCaseOriginsFromCheckpoint(
 				baselineDigest: baseline.sourceDigest,
 				baselineRevision: String(baseline.novaRevision),
 				baselineRemoteAppId: baseline.remoteAppId,
+				priorObservedAt: baseline.observedAt,
 				operationUuid,
 				caseType,
 				prefix,

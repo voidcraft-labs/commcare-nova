@@ -200,6 +200,39 @@ it.each(["adopted", "nova-created"] as const)(
 			]),
 		});
 		expect(convertKeyedCaseOrigins(converted, facts, scope)).toEqual(converted);
+		const oldNamespace = authoredCaseIdPrefix({
+			...scope,
+			...{
+				formUuid: otherForm,
+				operationUuid: otherCreate,
+				caseType: operation.caseType,
+			},
+		});
+		const joined = convertKeyedCaseOrigins(
+			saved,
+			{
+				...facts,
+				rows: [
+					...facts.rows,
+					{
+						...common,
+						operationUuid: otherCreate,
+						prefix: oldNamespace,
+						priorObservedAt: "2025-01-01T09:00:00.000Z",
+					},
+					{
+						...common,
+						operationUuid: otherCreate,
+						priorObservedAt: "2025-02-01T09:00:00.000Z",
+					},
+				],
+			},
+			scope,
+		);
+		for (const uuid of [source.uuid, otherForm])
+			expect(joined.forms[uuid].caseOperations?.[0]?.placement).toMatchObject({
+				keyedCaseOrigin: { prefix, legacyScopes: [anchor] },
+			});
 		const additional = ["third", "fourth"].map((label) => ({
 			formUuid: testUuid(`${label}-keyed-form`),
 			operationUuid: testUuid(`${label}-keyed-create`),

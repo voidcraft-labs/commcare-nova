@@ -10,6 +10,7 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import {
 	caseKeyMember,
+	caseKeyMemberAtPrefix,
 	heldKeyedScopes,
 } from "../migrations/step7-keyed-cases";
 import {
@@ -22,6 +23,9 @@ export function historicalCaseKeyImports(
 	tx: Transaction<AppDatabase>,
 	appId?: string,
 ) {
+	// A Project move updates the deployment, while the receipt still names
+	// the Project that authorized the write. The canonical fold checks that
+	// historical Project at the admitted revision below.
 	return tx
 		.selectFrom("hq_remote_writes as w")
 		.innerJoin("app_deployments as d", (join) =>
@@ -33,8 +37,8 @@ export function historicalCaseKeyImports(
 		)
 		.innerJoin("apps as a", (join) =>
 			join
-				.onRef("a.id", "=", "w.app_id")
-				.onRef("a.project_id", "=", "w.project_id"),
+				.onRef("a.id", "=", "d.app_id")
+				.onRef("a.project_id", "=", "d.project_id"),
 		)
 		.innerJoin("app_deployment_resources as r", (join) =>
 			join
@@ -167,14 +171,14 @@ export async function keyedCaseOriginsFromImportHistory(
 		const removed = historical.filter(
 			(scope) => !live.has(caseKeyMember(scope)),
 		);
-		if (!removed.length) continue;
+		const archive = Object.hasOwn(archivedIdentities, row.receiptId)
+			? archivedIdentities[row.receiptId]
+			: undefined;
+		if (!removed.length && archive === undefined) continue;
 		const identity = await readCutoverTargetIdentityRows(tx, row.deploymentId, {
 			appId: doc.appId,
 			server: row.server,
 		});
-		const archive = Object.hasOwn(archivedIdentities, row.receiptId)
-			? archivedIdentities[row.receiptId]
-			: undefined;
 		if (
 			archive !== undefined &&
 			canonicalJsonDigest(archive) !== row.identityDigest
@@ -209,7 +213,9 @@ export async function keyedCaseOriginsFromImportHistory(
 			continue;
 		}
 		const prior = witnessed.get(row.mappingId) ?? new Set<string>();
-		const additions = keys.filter((key) => !prior.has(caseKeyMember(key)));
+		const additions = keys.filter(
+			(key) => !prior.has(caseKeyMemberAtPrefix(key)),
+		);
 		if (!additions.length) continue;
 		scopes.set(row.mappingId, [
 			...(scopes.get(row.mappingId) ?? []),
@@ -222,7 +228,7 @@ export async function keyedCaseOriginsFromImportHistory(
 			revision,
 		});
 		for (const key of additions) {
-			prior.add(caseKeyMember(key));
+			prior.add(caseKeyMemberAtPrefix(key));
 			evidence.push({
 				appId: doc.appId,
 				projectId,
@@ -232,6 +238,7 @@ export async function keyedCaseOriginsFromImportHistory(
 				ownership: row.ownership,
 				...(row.endedAt !== null && { ended: true as const }),
 				baselineDigest: row.identityDigest,
+				priorObservedAt: new Date(row.admittedAt).toISOString(),
 				...key,
 			});
 		}

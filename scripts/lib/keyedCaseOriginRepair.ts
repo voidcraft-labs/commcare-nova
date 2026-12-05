@@ -239,17 +239,20 @@ export function keyedCaseOriginRepair(
 				projectAt,
 				archivedIdentities,
 			);
-			const known = new Set(
-				current.map((row) =>
-					JSON.stringify([row.mappingId, caseKeyMember(row)]),
-				),
-			);
+			const known = new Set<string>();
 			const additionalRows = [];
 			for (const row of [
 				...imports.evidence,
 				...(checkpointFacts?.rows ?? []),
-			]) {
-				const key = JSON.stringify([row.mappingId, caseKeyMember(row)]);
+			].sort((left, right) =>
+				right.priorObservedAt.localeCompare(left.priorObservedAt),
+			)) {
+				const key = JSON.stringify([
+					row.mappingId,
+					caseKeyMember(row),
+					row.prefix,
+					row.priorObservedAt,
+				]);
 				if (known.has(key)) continue;
 				known.add(key);
 				additionalRows.push(row);
