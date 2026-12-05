@@ -600,6 +600,7 @@ def test_search_itemset_over_lookup_nodes(
     "nested-translation-label",
     "search-input-shared-alias", "group-sort-unavailable", "group-sort-declared",
     "conditional-projection-fixture", "conditional-projection-fixture-declared", "lookup-child-sibling-filter",
+    "search-choice-case-write",
 ])
 def test_search_choice_paths_share_the_devices_instances(
     hq, editor_driver, formplayer_runner, evidence, scenario,
@@ -610,6 +611,13 @@ def test_search_choice_paths_share_the_devices_instances(
             if variant.id == "hq-search/choices-read-from-a-child-of-the-editor-itemset"]
     source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
     source["cloudcare_enabled"] = True
+    writes_case = scenario == "search-choice-case-write"
+    if writes_case:
+        followup = source["modules"][0]["forms"][1]
+        followup["actions"]["update_case"]["update"]["visit_note"] = {
+            "question_path": "/data/visit_note", "update_mode": "always",
+            "doc_type": "ConditionalCaseUpdate",
+        }
     if scenario == "search-input-named-inline":
         configuration = source["modules"][0]["search_config"]
         configuration.update(inline_search=True, auto_launch=True, instance_name="client_results")
@@ -629,7 +637,7 @@ def test_search_choice_paths_share_the_devices_instances(
         itemset["nodeset"] = wards
     if scenario == "lookup-root-wildcard":
         itemset["nodeset"] = "instance('item-list:districts')/*/districts"
-    if scenario == "lookup-row-wildcard":
+    if scenario in {"lookup-row-wildcard", "search-choice-case-write"}:
         itemset["nodeset"] = "instance('item-list:districts')/districts_list/*"
     if scenario.startswith("no-editor-source-"):
         del itemset["instance_id"]
@@ -710,7 +718,17 @@ def test_search_choice_paths_share_the_devices_instances(
         ("wards", ("UID", "Delete(Y/N)", "field: id", "field: name"),
          [(None, "N", "w1", "Coastal ward"), (None, "N", "w2", "Inland ward")]),
     ])
-    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), ())
+    targets = ()
+    if writes_case:
+        stamp = "2025-01-01T08:00:00.000Z"
+        targets = tuple(
+            casedata.CaseRecord(
+                case_id, "client", "Amina", casedata.USER_ID, stamp, stamp, None,
+                (("district", district), ("last_visit", "2025-01-01"), ("visit_note", "Original")), (),
+            )
+            for case_id, district in (("selected-district-client", "d2"), ("other-district-client", "d1"))
+        )
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), targets)
     with hq_check(config) as (unit, _):
         with unit.operation("author device instance choices", scenario.encode()):
             assert operations.upload_lookup_workbook(unit, fixtures, replace=False).errors == []
@@ -787,7 +805,7 @@ def test_search_choice_paths_share_the_devices_instances(
                     assert field["itemsetChoices"] == ["seed"]
                     assert field["itemsetChoicesKey"] == ["d2"]
                     selected = "d2"
-                elif scenario in {"lookup-row-wildcard", "conditional-projection-fixture", "conditional-projection-fixture-declared"}:
+                elif scenario in {"lookup-row-wildcard", "conditional-projection-fixture", "conditional-projection-fixture-declared", "search-choice-case-write"}:
                     assert field["itemsetChoices"] == ["Lower valley", "Upper valley"]
                     assert field["itemsetChoicesKey"] == ["d2", "d1"]
                     selected = "d2"
@@ -800,13 +818,45 @@ def test_search_choice_paths_share_the_devices_instances(
                     inputs.update(a="d2", b="d2" if scenario == "search-input-tied-sort" else "d1")
                 elif scenario.startswith("search-input-"):
                     inputs["seed"] = "d2"
-                executed = web.navigate(path, query_data={search["queryKey"]: {"inputs": inputs, "execute": True}})
+                query_data = {search["queryKey"]: {"inputs": inputs, "execute": True}}
+                executed = web.navigate(path, query_data=query_data)
                 evidence(f"search-instances-completed-{stage}", executed)
                 if scenario == "search-input-named-inline":
                     assert served.hq.searches, executed
                 [request] = served.hq.searches
                 assert request.values("district") == (selected,), request.params
                 evidence(f"search-instances-request-{stage}", request.params)
+                if writes_case:
+                    from corehq.form_processor.models import CommCareCase, XFormInstance
+
+                    chosen, control = targets
+                    assert screen_kind(executed) == "entities", executed
+                    assert [entity["id"] for entity in executed["entities"]] == [chosen.case_id]
+                    opened = web.navigate([*map(str, executed["selections"]), chosen.case_id], query_data=query_data)
+                    assert screen_kind(opened) == "form" and opened["title"] == "Followup Form", opened
+                    [question] = [
+                        node for node in opened["tree"]
+                        if node["type"] == "question" and node["caption"] == "How did the visit go?"
+                    ]
+                    answer = f"Follow-up from {stage}"
+                    submitted = web.submit(opened["session_id"], {question["ix"]: answer})
+                    assert submitted["status"] == "success", submitted
+                    [receipt] = served.hq.submissions
+                    payload = ElementTree.fromstring(receipt.instance)
+                    case = payload.find("{http://commcarehq.org/case/transaction/v2}case")
+                    assert case is not None and case.get("case_id") == chosen.case_id
+                    assert case.findtext("{*}update/{*}visit_note") == answer
+                    actual = {
+                        target.case_id: CommCareCase.objects.get_case(target.case_id, served.domain).get_case_property("visit_note")
+                        for target in targets
+                    }
+                    assert actual == {chosen.case_id: answer, control.case_id: "Original"}, actual
+                    instance_id = payload.findtext("{*}meta/{*}instanceID")
+                    stored = XFormInstance.objects.get_form(instance_id, served.domain)
+                    assert stored.is_normal and stored.xmlns == operations.held_app(unit, app_id).modules[0].forms[1].xmlns
+                    evidence(f"search-write-{stage}", {
+                        "form": stored.xmlns, "selections": opened["selections"], "actual": actual,
+                    })
 
         if scenario == "search-input-wrong-instance":
             from proof.webapps.hq import ReleaseRefused
@@ -828,6 +878,6 @@ def test_search_choice_paths_share_the_devices_instances(
         }.get(scenario)
         _republish_search(unit, editor_driver, app_id, module, 0, "Clients with device choices", evidence=evidence,
                           expected_finding=expected_finding,
-                          review_prompt="district" if scenario == "lookup-row-wildcard" else None)
+                          review_prompt="district" if scenario in {"lookup-row-wildcard", "search-choice-case-write"} else None)
         if expected_finding is None:
             observe("reopened")

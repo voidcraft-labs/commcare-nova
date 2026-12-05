@@ -1893,9 +1893,17 @@ it.each([
 		shape: "search-input-collection",
 		choices: [{ label: "seed", value: "d2" }],
 	},
+	{
+		shape: "case-write",
+		choices: [
+			{ label: "Lower valley", value: "d2" },
+			{ label: "Upper valley", value: "d1" },
+		],
+	},
 ])(
 	"searches real cases from the HQ $shape choices after a Nova edit",
 	async ({ shape, choices }) => {
+		const writesVisit = shape === "case-write";
 		const input = JSON.parse(
 			readFileSync(
 				`proof/hq-reads/worker-choice-journeys/search-choice-${shape}.json`,
@@ -1926,6 +1934,15 @@ it.each([
 					uuid,
 					searchInput: { ...searchInput, label },
 				},
+				...(writesVisit
+					? [
+							{
+								kind: "renameModule" as const,
+								uuid: moduleUuid,
+								newId: "Clients with device choices",
+							},
+						]
+					: []),
 			],
 			{ kind: "available", ...lookup, projectId: PROJECT },
 		);
@@ -1968,7 +1985,11 @@ it.each([
 					case_type: "client",
 					case_name: "Amina",
 					status: "open",
-					properties: { district, last_visit: "2025-01-01" },
+					properties: {
+						district,
+						last_visit: "2025-01-01",
+						...(writesVisit && { visit_note: "Original" }),
+					},
 				},
 			});
 		}
@@ -2042,15 +2063,17 @@ it.each([
 			"selected-district-client",
 		]);
 		const [, form] = doc.formOrder[moduleUuid];
+		const entry = crypto.randomUUID();
+		const digest = await blueprintRevisionDigest(doc);
 		const opening = await readFormOpeningAction(
 			{
 				app: appId,
 				module: moduleUuid,
 				form,
 				run: previewRun,
-				entry: crypto.randomUUID(),
+				entry,
 				bound: ["selected-district-client"],
-				blueprintDigest: await blueprintRevisionDigest(doc),
+				blueprintDigest: digest,
 			},
 			device,
 		);
@@ -2063,7 +2086,8 @@ it.each([
 			evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
 		});
 		if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
-		expect(restoreOpeningCases(opening.projection.cases).rows).toEqual(
+		const snapshot = restoreOpeningCases(opening.projection.cases);
+		expect(snapshot.rows).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
 					case_id: "selected-district-client",
@@ -2071,7 +2095,80 @@ it.each([
 				}),
 			]),
 		);
+		if (!writesVisit) return;
+		const selected = snapshot.rows.find(
+			({ case_id }) => case_id === "selected-district-client",
+		);
+		if (!selected)
+			throw new Error("The signed opening omitted the selected client.");
+		const authorized = await resolveAuthorizedPreviewContext({
+			appId,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (authorized.kind !== "ready")
+			throw new Error(JSON.stringify(authorized));
+		const documents = createBlueprintDocStore();
+		documents.getState().load(doc);
+		const controller = new EngineController();
+		const note = "Follow-up from the republished app";
+		try {
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(authorized.identity);
+			controller.setDocStore(documents);
+			const faults: unknown[] = [];
+			controller.setFaultReporter((_, error) => faults.push(error));
+			await controller.activateFormAsync(form, undefined, snapshot, undefined, {
+				appId,
+				boundCases: [previewCaseChoiceOf(selected)],
+				menuSelections: {},
+				openedEntryKey: entry,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			expect(await controller.setValueAtAsync("/data/visit_note", note)).toBe(
+				true,
+			);
+			const ready = await controller.computeSubmissionMutationAsync(
+				{ caseIds: [selected.case_id] },
+				entry,
+			);
+			if (faults.length) throw faults[0];
+			if (!ready) throw new Error("Preview did not prepare the visit.");
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: {
+						run: previewRun,
+						module: moduleUuid,
+						evidence: opening.evidence,
+					},
+				},
+				appId,
+				digest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				previewRun,
+			);
+			expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+		const effects =
+			await sql`SELECT case_id, properties->>'visit_note' AS note FROM cases
+			WHERE app_id=${appId} AND project_id=${PROJECT} AND case_type='client' ORDER BY case_id`.execute(
+				h.db(),
+			);
+		expect(effects.rows).toEqual([
+			{ case_id: "other-district-client", note: "Original" },
+			{ case_id: "selected-district-client", note },
+		]);
 	},
+	20_000,
 );
 
 it.each([
