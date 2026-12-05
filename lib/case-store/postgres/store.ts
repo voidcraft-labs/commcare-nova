@@ -1622,7 +1622,7 @@ export class PostgresCaseStore implements CaseStore {
 			);
 			const selectable = await datum.qb
 				.where(sql<boolean>`c.case_id = any(${delivered}::text[])`)
-				.where("c.status", "=", "open")
+				.where("c.status", "is distinct from", "closed")
 				.where(
 					sql<boolean>`coalesce(c.properties ->> 'commcare_is_related_case', '') = ''`,
 				)

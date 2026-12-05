@@ -662,11 +662,11 @@ export function tileCellFor(
 }
 
 /** Web Apps reads the heading cell at the same index as the tapped body cell. */
-export function groupedTileHeaderForBodyColumn(
-	headingColumns: readonly Uuid[],
-	bodyColumns: readonly Uuid[],
-	bodyColumn: Uuid,
-): Uuid | undefined {
+export function groupedTileHeaderForBodyColumn<T extends string>(
+	headingColumns: readonly T[],
+	bodyColumns: readonly T[],
+	bodyColumn: T,
+): T | undefined {
 	return headingColumns[bodyColumns.indexOf(bodyColumn)];
 }
 
