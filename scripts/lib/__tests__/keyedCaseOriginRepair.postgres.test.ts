@@ -27,8 +27,12 @@ import {
 import { recordPublishPlacements } from "@/lib/deployment/placements";
 import { servedHqApp } from "@/lib/deployment/reading/__tests__/servedHqApp";
 import {
+	admitAppWrite,
 	applyDeploymentObservation,
 	foldDeploymentAttempt,
+	readTargetIdentity,
+	recordImportAcknowledgement,
+	settleRemoteWrites,
 } from "@/lib/deployment/store";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -56,11 +60,8 @@ import {
 	verifyFormOpening,
 } from "@/lib/preview/engine/signedFormOpening";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import {
-	applyKeyedCaseOriginRepair,
-	scanKeyedCaseOriginRepair,
-	verifyKeyedCaseOriginRepair,
-} from "../keyedCaseOriginRepair";
+import { exportKeyedCaseIdentityArchive } from "../keyedCaseIdentityArchive";
+import { keyedCaseOriginRepair } from "../keyedCaseOriginRepair";
 import { repairAuthoringBaseline } from "../repairAuthoringBaselines";
 
 const h = setupAppStateTestDb("hq_keyed_origins_", { authSchema: "migrated" });
@@ -231,6 +232,8 @@ it.each([
 	"published-removal",
 	"between-snapshots",
 	"removed-non-anchor",
+	"removed-last-row-after-import",
+	"removed-last-row-with-archive",
 	"stopped-origin",
 	"displaced-origin",
 	"stopped-preflight",
@@ -311,8 +314,13 @@ it.each([
 			history !== "remote-missing" &&
 			(!stopped || history.endsWith("-after-republish"));
 		const publishedRemoval = removeFirstForm && history !== "removed-locally";
+		const recoverFromArchive = history === "removed-last-row-with-archive";
+		const recoverFromImport =
+			history === "removed-last-row-after-import" || recoverFromArchive;
 		const removedMember =
-			history === "removed-non-anchor" ? forms[1] : forms[0];
+			history === "removed-non-anchor" || recoverFromImport
+				? forms[1]
+				: forms[0];
 		const survivingForms = removeFirstForm
 			? forms.filter((form) => form !== removedMember)
 			: forms;
@@ -334,6 +342,59 @@ it.each([
 			heldPrefix,
 			source,
 		);
+		let archived: Awaited<ReturnType<typeof exportKeyedCaseIdentityArchive>> =
+			{};
+		if (recoverFromImport) {
+			// A released publisher omitted the operation whose namespace was
+			// already its derivation. Its sibling still had a ledger override.
+			await h
+				.db()
+				.deleteFrom("app_deployment_keyed_case_ids")
+				.where("deployment_id", "=", deployment)
+				.where("nova_operation_uuid", "=", firstScope.operationUuid)
+				.execute();
+			const beforeImport = await h
+				.db()
+				.selectFrom("app_deployment_resources")
+				.select(["remote_id", "push_token"])
+				.where("deployment_id", "=", deployment)
+				.where("kind", "=", "app")
+				.executeTakeFirstOrThrow();
+			const scope = {
+				appId,
+				projectId: project,
+				actorUserId: actor,
+				role: "owner",
+			} as const;
+			const target = {
+				server: "production",
+				domain: "synthetic-samples",
+			} as const;
+			const admitted = await admitAppWrite(scope, target, {
+				remoteAppId: beforeImport.remote_id,
+				observedPushToken: beforeImport.push_token,
+				compiledIdentity: await readTargetIdentity(scope, target),
+				compiledAtSeq: publishedRevision,
+				expectedEndings: 0,
+				writeKind: "import",
+			});
+			if (admitted.kind !== "admitted")
+				throw new Error(`The original import was ${admitted.kind}.`);
+			await recordImportAcknowledgement(
+				scope,
+				target,
+				admitted.writeId,
+				beforeImport.remote_id,
+				{
+					version: 5,
+					acceptedVersion: 5,
+					managesInstallations: false,
+				},
+			);
+			await settleRemoteWrites([admitted.writeId], { kind: "settled" });
+			if (recoverFromArchive)
+				archived = await exportKeyedCaseIdentityArchive(admitted.writeId);
+		}
 		let appMutationSeq = base.mutation_seq;
 		const caseDb = h.db() as unknown as Kysely<Database>;
 		const store = new PostgresCaseStore({
@@ -437,7 +498,7 @@ it.each([
 			if (!newer)
 				throw new Error("The app with one remaining form is missing.");
 			publishedRevision = newer.mutation_seq;
-			if (stopped)
+			if (stopped || recoverFromImport)
 				source = publishedSource(
 					hydratePersistedBlueprint(newer.blueprint),
 					heldPrefix,
@@ -450,6 +511,10 @@ it.each([
 					source_gzip: gzipSync(source),
 					source_bytes: Buffer.byteLength(source),
 					source_digest: createHash("sha256").update(source).digest("hex"),
+					...(recoverFromImport && {
+						observed_at: new Date(),
+						origin: "changes",
+					}),
 				})
 				.where("deployment_id", "=", deployment)
 				.execute();
@@ -460,6 +525,26 @@ it.each([
 					.where("deployment_id", "=", deployment)
 					.where("nova_operation_uuid", "=", removedMember.operationUuid)
 					.execute();
+			if (recoverFromArchive) {
+				await h
+					.db()
+					.insertInto("app_deployment_identities")
+					.values({
+						deployment_id: deployment,
+						entity_kind: "form",
+						nova_entity_uuid: firstScope.formUuid,
+						unique_id: "a".repeat(32),
+						xmlns: null,
+					})
+					.execute();
+				await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
+					"identity archive",
+				);
+				const [receipt] = Object.keys(archived);
+				await expect(
+					keyedCaseOriginRepair({ [receipt]: {} }).scan(appId),
+				).rejects.toThrow("do not match HQ receipt");
+			}
 		}
 		if (stopped) {
 			await h
@@ -542,6 +627,11 @@ it.each([
 			expect(observed.applied).toBe(true);
 			expect(observed.view.active[0]?.remoteMissingAt).toBeTruthy();
 		}
+		const {
+			apply: applyKeyedCaseOriginRepair,
+			scan: scanKeyedCaseOriginRepair,
+			verify: verifyKeyedCaseOriginRepair,
+		} = keyedCaseOriginRepair(archived);
 		await softDeleteApp(appId, actor);
 		const {
 			entries: [stale],
