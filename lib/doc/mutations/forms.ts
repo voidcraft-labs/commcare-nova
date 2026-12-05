@@ -4,6 +4,7 @@ import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
 	CASE_FACET_OF_ONLY_IF_CHANGED,
+	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
 	caseWriteValueField,
 	type Form,
@@ -587,6 +588,11 @@ export function applyFormMutation(
 							semantic.uuid,
 							semantic.after,
 						);
+						const groups = caseChangeGroupsAfterOperationMove(
+							form,
+							form.caseOperations,
+						);
+						if (groups) form.caseChangeGroups = groups;
 						return;
 					}
 				}

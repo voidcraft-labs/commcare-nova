@@ -75,6 +75,7 @@ import { caseOperationConditionalGuardUuids } from "@/lib/doc/caseOperationOrder
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	caseOperationRunsPerSelectedCase,
 	caseScalarTextGuards,
 	caseScalarTextSiblings,
 	expressionSlotValue,
@@ -89,7 +90,7 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
-import { isKeyedRootCreate } from "@/lib/domain/basicCaseSlots";
+import { caseSlotFacts, isKeyedRootCreate } from "@/lib/domain/basicCaseSlots";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	expressionFacts,
@@ -650,6 +651,7 @@ function allocateGeneratedNodes(
 
 	// Operations namespaces: one per authored scope.
 	const operations = orderedCaseOperations(form);
+	const { severalCases } = caseSlotFacts(doc, formUuid);
 	const scopeOf = (operation: CaseOperation): string => {
 		const repeat = operation.forEach?.repeat;
 		return (
@@ -779,7 +781,10 @@ function allocateGeneratedNodes(
 						)
 					? base
 					: local.namespace.allocate(base);
-		const keyedRoot = isKeyedRootCreate(operation);
+		const keyedRoot = isKeyedRootCreate(
+			operation,
+			severalCases && caseOperationRunsPerSelectedCase(operation),
+		);
 		const heldPath =
 			operation.placement?.kind === "save-to-case"
 				? operation.placement.path
