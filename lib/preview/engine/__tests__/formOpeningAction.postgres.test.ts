@@ -151,6 +151,21 @@ it.each([
 		keyField: "weight",
 		existing: true,
 	},
+	{
+		fixture: "generated-case-id-standard",
+		keyField: "standard-uuid",
+		existing: false,
+	},
+	{
+		fixture: "generated-case-id-short",
+		keyField: "short-uuid",
+		existing: false,
+	},
+	{
+		fixture: "case-id-after-ready-assignment",
+		keyField: "ready-calculation",
+		existing: false,
+	},
 ])(
 	"runs a signed keyed case submission from $fixture (existing=$existing)",
 	async ({ fixture: sourceName, keyField, existing }) => {
@@ -200,14 +215,21 @@ it.each([
 		);
 		// Preview's Project case store has its own namespace. The adopted HQ app
 		// keeps its original one in the target ledger when Nova publishes to it.
+		const generated = [
+			"standard-uuid",
+			"short-uuid",
+			"ready-calculation",
+		].includes(keyField);
 		const create = edited.nextDoc.forms[form].caseOperations?.find(
 			(operation) =>
 				operation.action === "create" &&
 				operation.target.kind === "new" &&
-				operation.target.idFrom !== undefined,
+				(generated
+					? operation.target.expr !== undefined
+					: operation.target.idFrom !== undefined),
 		);
 		if (create?.action !== "create")
-			throw new Error("Missing the keyed create.");
+			throw new Error("Missing the case create.");
 		const key = deriveAuthoredCaseId(
 			{
 				appId: app,
@@ -263,13 +285,19 @@ it.each([
 					appId: app,
 					boundCases: [],
 					openedEntryKey: opening.entry,
+					resumedCheckpoint: opened.projection.openingCheckpoint,
 					menuSelections: {},
 					heldEntryValues: opened.projection.resolvedEntries,
 					openingLookup: restoreOpeningLookup(opened.projection.lookup),
 				},
 			);
-			const answers =
-				keyField !== "name"
+			if (keyField === "ready-calculation")
+				expect(
+					opened.projection.openingCheckpoint?.state["/data/full_name"]?.value,
+				).toBe("Clinic");
+			const answers = generated
+				? [["/data/full_name", "Named household"]]
+				: keyField !== "name"
 					? [
 							["/data/full_name", "Two rows"],
 							keyField === "age"
@@ -309,18 +337,39 @@ it.each([
 			);
 			if (submitted.kind !== "survey")
 				throw new Error(JSON.stringify(submitted));
-			const savedCase = {
-				case_id: caseId,
-				case_type: "visit",
-				case_name: keyField !== "name" ? "Same member" : "New name",
-				status: keyField === "weight" ? "open" : "closed",
-				properties:
-					keyField === "age"
-						? { closed_reason: "Reached the same case" }
-						: keyField === "weight"
-							? {}
-							: { note: "Unrelated note from the create" },
-			};
+			const added = submitted.caseDatabasePatch?.rows.find((row) =>
+				keyField === "ready-calculation"
+					? row.case_id === "Clinic-assigned"
+					: row.case_id.startsWith("household-"),
+			);
+			if (generated)
+				expect(added?.case_id).toMatch(
+					keyField === "short-uuid"
+						? /^household-[0-9A-Z]{8}$/
+						: keyField === "ready-calculation"
+							? /^Clinic-assigned$/
+							: /^household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+				);
+			const savedCase = generated
+				? {
+						case_id: added?.case_id,
+						case_type: "household",
+						case_name: "Named household",
+						status: "open",
+						properties: { head: "Named household" },
+					}
+				: {
+						case_id: caseId,
+						case_type: "visit",
+						case_name: keyField !== "name" ? "Same member" : "New name",
+						status: keyField === "weight" ? "open" : "closed",
+						properties:
+							keyField === "age"
+								? { closed_reason: "Reached the same case" }
+								: keyField === "weight"
+									? {}
+									: { note: "Unrelated note from the create" },
+					};
 			expect(submitted.caseDatabasePatch?.rows).toEqual(
 				expect.arrayContaining([expect.objectContaining(savedCase)]),
 			);

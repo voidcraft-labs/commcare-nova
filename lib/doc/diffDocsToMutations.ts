@@ -474,6 +474,7 @@ const FORM_PATCH_SKIP = new Set<string>([
 	"ownClosePlacement",
 	"heldSelectionTags",
 	"heldBasicOpening",
+	"rootCaseChanges",
 	// Starting values diff granularly (`diffOpeningAssignments`).
 	"openingAssignments",
 ]);
@@ -1909,6 +1910,7 @@ function unheldForm(form: Form): Form {
 		ownClosePlacement: _held,
 		heldSelectionTags: _selectionTags,
 		heldBasicOpening: _basicOpening,
+		rootCaseChanges: _rootCaseChanges,
 		...rest
 	} = cloneEntity(form);
 	if (rest.caseOperations === undefined) return rest;
@@ -1983,6 +1985,11 @@ function placementTargetsOf(
 				target: "basic-opening",
 				formUuid,
 				placement: form.heldBasicOpening ?? null,
+			});
+			add({
+				target: "root-case-changes",
+				formUuid,
+				placement: form.rootCaseChanges ?? null,
 			});
 			const walk = (parentUuid: Uuid): void => {
 				for (const fieldUuid of orderedFieldUuids(doc, parentUuid)) {

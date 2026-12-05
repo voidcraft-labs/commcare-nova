@@ -38,6 +38,7 @@ import {
 } from "./placements";
 import { ownRecordSchema } from "./records";
 import { type Uuid, uuidSchema } from "./uuid";
+import { XML_NCNAME_PATTERN } from "./xmlName";
 
 /** One physical form text, even when several question or choice slots use it:
  *  the slot that carries it and every other slot that shares it. */
@@ -1160,6 +1161,23 @@ export function orderedCaseOperations(form: {
 	return [...(form.caseOperations ?? [])];
 }
 
+/** Relative positions of each adopted root case-change group in the data
+ * instance and editor controls. The two orders can differ. */
+export const rootCaseChangePositionsSchema = z
+	.array(
+		z.strictObject({
+			group: z.string().regex(XML_NCNAME_PATTERN),
+			defaultPosition: z.enum(["first", "last"]),
+			beforeDataField: z.union([uuidSchema, z.literal("end")]).optional(),
+			beforeControlField: z.union([uuidSchema, z.literal("end")]).optional(),
+		}),
+	)
+	.min(1)
+	.refine(
+		(positions) =>
+			new Set(positions.map(({ group }) => group)).size === positions.length,
+	);
+
 export const formSchema = z.strictObject({
 	/** Source or first-published names of the records this form opens. */
 	heldSelectionTags: z.record(uuidSchema, advancedTagSchema).optional(),
@@ -1171,6 +1189,9 @@ export const formSchema = z.strictObject({
 	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
 	/** Adopted assignments keep their saved map order when questions move. */
 	heldOpeningOrder: z.literal(true).optional(),
+	/** Adopted root case-change groups can have different positions in the
+	 * submitted data and in the form editor's controls. */
+	rootCaseChanges: rootCaseChangePositionsSchema.optional(),
 	/** The opened record's saved assignment map in an adopted basic form.
 	 * Its case editor preserves that map. New forms get an editor with an
 	 * Add property control for these values. */

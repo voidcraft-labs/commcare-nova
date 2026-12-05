@@ -76,6 +76,13 @@ export function applyHoldPlacements(
 				else module.heldKind = hold.placement;
 				break;
 			}
+			case "root-case-changes": {
+				const form = ownRecordValue(draft.forms, hold.formUuid);
+				if (form === undefined) break;
+				if (hold.placement === null) delete form.rootCaseChanges;
+				else form.rootCaseChanges = hold.placement;
+				break;
+			}
 			case "basic-opening": {
 				const form = ownRecordValue(draft.forms, hold.formUuid);
 				if (form === undefined) break;

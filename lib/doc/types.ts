@@ -97,6 +97,7 @@ import {
 	formEntryPointSchema,
 } from "@/lib/domain/entryPoints";
 import { conditionSchema } from "@/lib/domain/expression/types";
+import { rootCaseChangePositionsSchema } from "@/lib/domain/forms";
 import { detailTileSchema } from "@/lib/domain/modules";
 import {
 	advancedTagSchema,
@@ -596,6 +597,7 @@ const canonicalFormUpdatePatchSchema = clearablePartialPatch(formSchema).omit({
 	// That an adopted basic form keeps its own record's starting values in
 	// HQ's case settings slot is held by `holdPlacements` alone.
 	heldBasicOpening: true,
+	rootCaseChanges: true,
 });
 
 /**
@@ -607,12 +609,14 @@ function formHoldsPlacement(form: {
 	readonly ownClosePlacement?: unknown;
 	readonly heldSelectionTags?: unknown;
 	readonly heldBasicOpening?: unknown;
+	readonly rootCaseChanges?: unknown;
 	readonly caseOperations?: readonly { readonly placement?: unknown }[];
 }): boolean {
 	return (
 		form.heldSelectionTags !== undefined ||
 		form.ownClosePlacement !== undefined ||
 		form.heldBasicOpening !== undefined ||
+		form.rootCaseChanges !== undefined ||
 		(form.caseOperations ?? []).some(
 			(operation) => operation.placement !== undefined,
 		)
@@ -620,7 +624,7 @@ function formHoldsPlacement(form: {
 }
 
 const HELD_FORM_PLACEMENT_MESSAGE =
-	"A new form can't hold where a published app keeps its case changes, since no edit chooses that. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening` and each case change's `placement`, and the form takes the placements its shape gives.";
+	"A new form uses the placements its shape gives. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening`, `rootCaseChanges` and each case change's `placement`.";
 
 /**
  * `addModule`'s module: any module, holding no kind. Whether CommCare HQ
@@ -1039,6 +1043,11 @@ export const placementHoldSchema = z.discriminatedUnion("target", [
 		formUuid: uuidSchema,
 		placement: z.literal(true).nullable(),
 	}),
+	z.strictObject({
+		target: z.literal("root-case-changes"),
+		formUuid: uuidSchema,
+		placement: rootCaseChangePositionsSchema.nullable(),
+	}),
 ]);
 export type PlacementHoldEntry = z.infer<typeof placementHoldSchema>;
 
@@ -1063,7 +1072,10 @@ export function placementTargetKey(
 		| { readonly target: "own-close"; readonly formUuid: string }
 		| { readonly target: "query-repeat"; readonly fieldUuid: string }
 		| { readonly target: "module-kind"; readonly moduleUuid: string }
-		| { readonly target: "basic-opening"; readonly formUuid: string },
+		| {
+				readonly target: "basic-opening" | "root-case-changes";
+				readonly formUuid: string;
+		  },
 ): string {
 	switch (target.target) {
 		case "case-operation":
@@ -1078,6 +1090,8 @@ export function placementTargetKey(
 			return `module-kind:${target.moduleUuid}`;
 		case "basic-opening":
 			return `basic-opening:${target.formUuid}`;
+		case "root-case-changes":
+			return `root-case-changes:${target.formUuid}`;
 	}
 }
 

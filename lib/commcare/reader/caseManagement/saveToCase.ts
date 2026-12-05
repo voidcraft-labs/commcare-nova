@@ -2907,10 +2907,9 @@ function readBlock(
 }
 
 /**
- * Whether a root create's id setvalue is blank on every opening, by what the
- * form's load gives it: the empty literal, or a bare read of a question that
- * no earlier load-time setvalue fills, or fills only with the empty literal.
- * An id whose blankness depends on anything else is the authored id.
+ * A root ID can read a calculate triggered by an earlier ready action.
+ * Only diagnose a blank when a direct read has no possible initialized
+ * source. Native submits the value as held at this exact ready action.
  */
 function blankOnOpening(
 	xform: ReadXForm,
@@ -2922,16 +2921,45 @@ function blankOnOpening(
 	const root = xform.parsed.dataRoot.name;
 	const path =
 		node === undefined ? undefined : resolveContextPath(node, idPath, root);
-	if (path === undefined || fieldAt(xform, path) === undefined) return false;
-	const at = xform.setvalues.indexOf(setvalue);
-	return xform.setvalues
-		.slice(0, at)
-		.filter(
+	const answer = path === undefined ? undefined : fieldAt(xform, path);
+	if (answer === undefined) return false;
+	const earlier = xform.setvalues
+		.slice(0, xform.setvalues.indexOf(setvalue))
+		.filter((one) => one.event === "xforms-ready" && one.target !== undefined);
+	const assigned = new Set(earlier.map((one) => one.target?.join("/")));
+	const visited = new Set<DraftField>();
+	const canFire = (field: DraftField): boolean => {
+		if (visited.has(field)) return false;
+		visited.add(field);
+		const calculated = field.expressions.find(
+			({ slot }) => slot === "calculate",
+		);
+		const syntax = parse(calculated?.text);
+		if (syntax === undefined) return false;
+		let triggered = false;
+		visitSyntax(syntax, (part) => {
+			if (triggered) return;
+			const dependency = resolveContextPath(part, field.node.path, root, {
+				leadingParentsOnly: true,
+				allowRelative: true,
+			});
+			if (dependency === undefined) return;
+			const source = fieldAt(xform, dependency);
+			triggered =
+				assigned.has(dependency.join("/")) ||
+				(source !== undefined && canFire(source));
+		});
+		return triggered;
+	};
+	return (
+		answer.node.text === "" &&
+		!earlier.some(
 			(one) =>
-				one.event === "xforms-ready" &&
-				one.target?.join("/") === path.join("/"),
-		)
-		.every((one) => literalOf(one.value) === "");
+				one.target?.join("/") === path?.join("/") &&
+				literalOf(one.value) !== "",
+		) &&
+		!canFire(answer)
+	);
 }
 
 /** The key a keyed create's id reads and the prefix it stands under:
@@ -5653,6 +5681,110 @@ function createPaths(form: DraftForm, reading: FormBlocks): Map<string, Uuid> {
 	return byPath;
 }
 
+/** The generated-looking group can still have an authored place in the form. */
+function rootCaseChangeGroupPositions(xform: ReadXForm) {
+	const rootGroups = xform.caseRegion.filter((node) => {
+		const role = xform.roles.get(node);
+		return (
+			node.path.length === 1 &&
+			role?.kind === "case-region" &&
+			(role.container === "operations" || role.container === "subcases")
+		);
+	});
+	if (!rootGroups.length) return;
+	const dataFields = new Map<Element, Uuid>();
+	const controlFields = new Map<Element, Uuid>();
+	const rootChildOf = (
+		element: Element,
+		root: Element,
+	): Element | undefined => {
+		let at = element;
+		while (at.parent !== root) {
+			if (at.parent === null || !isTag(at.parent)) return;
+			at = at.parent;
+		}
+		return at;
+	};
+	const visit = (parent: DraftField | null) => {
+		for (const field of xform.childrenOf(parent)) {
+			if (field.uuid !== undefined && !field.standIn) {
+				if (field.node.path.length === 1)
+					dataFields.set(field.node.element, field.uuid);
+				else if (field.kind === "repeat" && field.dataParent === null) {
+					const wrapper = rootChildOf(
+						field.node.element,
+						xform.parsed.dataRoot,
+					);
+					if (wrapper !== undefined) dataFields.set(wrapper, field.uuid);
+				}
+				if (parent === null && field.control) {
+					const wrapper = rootChildOf(field.control.element, xform.parsed.body);
+					if (wrapper !== undefined) controlFields.set(wrapper, field.uuid);
+				}
+			}
+			visit(field);
+		}
+	};
+	visit(null);
+	const position = (
+		nodes: readonly Element[],
+		group: Element | undefined,
+		fields: ReadonlyMap<Element, Uuid>,
+		defaultAtEnd: boolean,
+	) => {
+		if (group === undefined) return;
+		const index = nodes.indexOf(group);
+		if (index < 0) return;
+		if (
+			rootGroups.length === 1 &&
+			!defaultAtEnd &&
+			!nodes.slice(0, index).some((node) => fields.has(node))
+		)
+			return;
+		for (const next of nodes.slice(index + 1)) {
+			const uuid = fields.get(next);
+			if (uuid !== undefined) return uuid;
+		}
+		if (rootGroups.length > 1 || !defaultAtEnd) return "end" as const;
+	};
+	const body = children(xform.parsed.body);
+	const data = children(xform.parsed.dataRoot);
+	const placements = rootGroups.flatMap((rootGroup) => {
+		const path = `/${[xform.parsed.dataRoot.name, rootGroup.name].join("/")}`;
+		const control = body.find(
+			(node) => localName(node) === "group" && node.attribs.ref === path,
+		);
+		const role = xform.roles.get(rootGroup);
+		const defaultAtEnd =
+			role?.kind === "case-region" && role.container === "subcases";
+		const beforeDataField = position(
+			data,
+			rootGroup.element,
+			dataFields,
+			defaultAtEnd,
+		);
+		const beforeControlField = position(
+			body,
+			control,
+			controlFields,
+			defaultAtEnd,
+		);
+		return beforeDataField === undefined && beforeControlField === undefined
+			? []
+			: [
+					{
+						group: rootGroup.name,
+						defaultPosition: defaultAtEnd
+							? ("last" as const)
+							: ("first" as const),
+						...(beforeDataField !== undefined && { beforeDataField }),
+						...(beforeControlField !== undefined && { beforeControlField }),
+					},
+				];
+	});
+	return placements.length ? placements : undefined;
+}
+
 /**
  * Writes `form`'s Save to Case operations into its draft after every other
  * case operation, in document order, with the paths the expression reader
@@ -5677,6 +5809,7 @@ export function writeSaveToCaseOperations(
 		operations.push(operation);
 	}
 	const ownInBlock = reading.proposals.find((one) => one.action === "own");
+	const rootPosition = form.xform && rootCaseChangeGroupPositions(form.xform);
 	ctx.writeDraft(() => {
 		const existing = (form.form.caseOperations ?? []).filter(
 			(one) => !(ownInBlock !== undefined && one.action === "own"),
@@ -5685,6 +5818,7 @@ export function writeSaveToCaseOperations(
 		const rest = operations.filter((one) => one.action !== "own");
 		const all = [...own, ...existing, ...rest];
 		if (all.length > 0) form.form.caseOperations = all;
+		if (rootPosition) form.form.rootCaseChanges = rootPosition;
 		// A registration whose own case is a block reads as a survey from
 		// CommCare HQ's form actions; its block is what makes it one.
 		if (ownInBlock?.target.kind === "new") {
