@@ -84,6 +84,30 @@ it("reconciles renamed and moved HQ heading rows through their fields", async ()
 	);
 });
 
+it.each(["_x", "date-opened", "external-id", "équipement"])(
+	"preserves %s as a literal native match without declaring a typed case property",
+	async (name) => {
+		const reading = await readLists(doc(), {
+			edit: (app) => {
+				const search = app.modules[0].search_config;
+				if (search === undefined || !Array.isArray(search.properties))
+					throw new Error("A Search is required.");
+				const [stored] = search.properties;
+				search.properties = [{ ...stored, name }];
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).searchInputs).toMatchObject([
+			{ name, kind: "parameter", sendAnswer: true, type: "text" },
+		]);
+		expect(
+			reading.ctx.doc?.caseTypes
+				?.find(({ name }) => name === "patient")
+				?.properties.some((property) => property.name === name),
+		).toBe(false);
+	},
+);
+
 describe("a search's settings", () => {
 	it("reads a title with text, and a subtitle", async () => {
 		const reading = await readLists(

@@ -24,7 +24,10 @@
 import type { BlueprintDoc, Module, Uuid } from "@/lib/domain";
 import { projectSearchOf } from "@/lib/domain/modules";
 import { isProjectSearchParameter } from "../../../hq/projectSearch";
-import { isBuiltInSearchSetting } from "../../../suite/case-search/nativeFilters";
+import {
+	isBuiltInSearchSetting,
+	readSearchFilterTarget,
+} from "../../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
 	isReservedSearchInputName,
@@ -124,7 +127,11 @@ export function searchInputReservedName(
 			(field) =>
 				(field.kind === "parameter" ||
 					(field.kind === "hidden" && field.sendAnswer)) &&
-				!isBuiltInSearchSetting(field.name),
+				!isBuiltInSearchSetting(field.name) &&
+				!(
+					field.kind === "parameter" &&
+					readSearchFilterTarget(field.name)?.kind === "property"
+				),
 		)
 	)
 		return [

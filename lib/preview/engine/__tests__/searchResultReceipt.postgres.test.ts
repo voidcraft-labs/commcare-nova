@@ -3276,3 +3276,131 @@ it("gives a viewer the worker profile in the signed restore without saving a cas
 		});
 	}
 });
+
+it("matches literal HQ Search property keys without treating them as record metadata", async () => {
+	const keys = ["_x", "date-opened", "external-id"] as const;
+	const doc = buildDoc({
+		appId: APP,
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseSearchConfig: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: keys.map((name) => ({
+						uuid: testUuid(`literal-case-search-${name}`),
+						kind: "parameter",
+						name,
+						label: "Stored reference",
+						type: "text",
+						sendAnswer: true,
+					})),
+				},
+				forms: [
+					{
+						name: "Follow-up",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic literal search property secret");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+	VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: APP,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "patient",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	for (const id of ["literal-search-wanted", "literal-search-neighbor"]) {
+		await store.insert({
+			appId: APP,
+			row: {
+				case_id: id,
+				case_type: "patient",
+				case_name: "Same patient name",
+				external_id:
+					id === "literal-search-neighbor" ? "answer-2" : "metadata-only",
+				properties: {},
+			},
+		});
+	}
+	// The exact keys were stored in HQ case transactions as data. Loading that
+	// shape is independent of Nova's ordinary case-property naming controls.
+	for (const [i, key] of keys.entries())
+		await sql`update cases
+			set properties = properties || jsonb_build_object(${key}::text, ${`answer-${i}`}::text)
+			where app_id = ${APP} and project_id = ${PROJECT} and case_id = 'literal-search-wanted'`.execute(
+			h.db(),
+		);
+	const saved = await setPreviewSearchSettings(
+		{ appId: APP, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+	const [moduleUuid] = doc.moduleOrder;
+	const previewRun = crypto.randomUUID();
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: {
+			target: LOCAL,
+			revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+		},
+	};
+	for (const [index, key] of keys.entries()) {
+		const result = await loadCasesAction({
+			appId: APP,
+			moduleUuid,
+			caseType: "patient",
+			blueprint: toRscSerializableDoc(doc),
+			caseListConfig: doc.modules[moduleUuid].caseListConfig,
+			search: true,
+			previewRun,
+			searchSubmission: crypto.randomUUID(),
+			device,
+			inputValues: { [key]: `answer-${index}` },
+			page: { offset: 0, limit: 10 },
+		});
+		if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+		expect(result.rows.map((row) => row.case_id)).toEqual([
+			"literal-search-wanted",
+		]);
+	}
+	const [form] = doc.formOrder[moduleUuid];
+	const opening = await readFormOpeningAction(
+		{
+			app: APP,
+			module: moduleUuid,
+			form,
+			run: previewRun,
+			entry: crypto.randomUUID(),
+			bound: ["literal-search-wanted"],
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		},
+		device,
+	);
+	expect(opening).toMatchObject({
+		kind: "opening",
+		projection: { complete: true, primaryCaseIds: ["literal-search-wanted"] },
+		evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
+	});
+});
