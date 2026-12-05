@@ -1684,19 +1684,28 @@ function compileCount(
 		) as unknown as AliasableExpression<unknown>;
 }
 
-/** Give each collection predicate the query row, keeping the outer list
- * row's alias distinct even when several collections are nested. */
 function compileRestoredCaseCount(
 	source: Extract<DomainExpression, { kind: "cases" }>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	return compileRestoredCaseCollection(source, ctx).query.select(
+		eb.fn.countAll<number>().as("n"),
+	);
+}
+
+/** Give each collection predicate its record row, keeping the selected
+ * case's alias distinct even when collections are nested. */
+export function compileRestoredCaseCollection(
+	source: Extract<DomainExpression, { kind: "cases" }>,
+	ctx: ExpressionCompileContext,
+) {
 	const row = expressionRowScope(source, recordQueryContextFor(ctx));
 	const depth = (ctx.relationPathDepth ?? 0) + 1;
-	const alias = `restored_type_case_${depth}`;
-	let rows = restoredTypeRows(ctx, undefined, alias);
-	const whereContext = {
+	const rowAlias = `restored_type_case_${depth}`;
+	let query = restoredTypeRows(ctx, undefined, rowAlias);
+	const rowContext = {
 		...ctx,
-		anchorAlias: alias,
+		anchorAlias: rowAlias,
 		relationPathDepth: depth,
 		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
 	};
@@ -1704,16 +1713,16 @@ function compileRestoredCaseCount(
 		if (ctx.compilePredicate === undefined)
 			throw new Error(
 				missingPredicateThunkMessage({
-					where: "compileRestoredCaseCount",
-					arm: "count(restored cases)",
+					where: "compileRestoredCaseCollection",
+					arm: "cases",
 					slot: "a predicate on the restored collection",
 				}),
 			);
-		rows = rows.where(
-			ctx.compilePredicate(filter, whereContext) as Expression<SqlBool>,
+		query = query.where(
+			ctx.compilePredicate(filter, rowContext) as Expression<SqlBool>,
 		);
 	}
-	return rows.select(eb.fn.countAll<number>().as("n"));
+	return { query, rowAlias, rowContext };
 }
 
 /**
