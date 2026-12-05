@@ -435,6 +435,10 @@ import identities prove that change, the form follows the new key and its
 old Preview cases stay under the earlier key. When existing cases could
 belong to either history, the scan asks for the earlier source or import
 identities before applying the repair.
+During HQ change review, Nova can recover a key that returns after a period
+away. The immutable placement history retains the earlier namespace and
+the case IDs that belonged to it. The review uses those IDs when the
+restored key returns, including after a form has moved or been removed.
 
 If a later HQ edit removed the last ledger override, the scan can recover
 the old group from a successful import receipt. It accepts reconstructed

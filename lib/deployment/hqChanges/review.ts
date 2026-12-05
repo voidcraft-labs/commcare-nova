@@ -78,6 +78,7 @@ import {
 	targetConditionUses,
 } from "@/lib/domain";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
+import { AUTHORED_CASE_ID_VERSION } from "@/lib/domain/caseOperationIdentity";
 import { bulkUploadAssetIds, collectAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import {
@@ -214,6 +215,10 @@ import {
 	hqChangesReviewDigest,
 	reviewAssetNames,
 } from "./digest";
+import {
+	type RetainedKeyNamespaces,
+	readRetainedKeyNamespaces,
+} from "./keyedCaseHistory";
 import { type HqChangePlan, planHqChangesSteps } from "./plan";
 import {
 	type HqChangeReadings,
@@ -438,6 +443,7 @@ export interface HqChangesBasis {
 
 /** Everything the synchronous check reads. */
 export interface FetchedHqChanges extends HqChangesBasis {
+	readonly retiredKeys?: RetainedKeyNamespaces;
 	/** The authorized Project library that supplies this reading's actual and prospective assets. */
 	readonly projectMedia: {
 		byIds(ids: readonly MediaAssetId[]): Promise<readonly MediaAssetRecord[]>;
@@ -1494,8 +1500,14 @@ async function computeWith(
 		return answer(unavailable("comparison-too-intricate", since));
 	if (projectData.kind === "failed")
 		return answer(failedRead(projectData.failure));
+	const retiredKeys = normalized.text.includes(`${AUTHORED_CASE_ID_VERSION}:`)
+		? await withDeploymentReadSnapshot(scope, "edit", ({ db }) =>
+				readRetainedKeyNamespaces(db, scope.appId, head.seq),
+			)
+		: undefined;
 	let fetched: FetchedHqChanges = {
 		...basis,
+		...(retiredKeys !== undefined && { retiredKeys }),
 		projectMedia: {
 			byIds: (ids) => loadAssetsByIds(ids, scope.projectId),
 			byContent: (hashes) =>
@@ -1708,6 +1720,9 @@ function readingsWith(
 		}),
 		reference: fetched.reference,
 		targetIdentity: fetched.targetIdentity,
+		...(fetched.retiredKeys !== undefined && {
+			retiredKeys: fetched.retiredKeys,
+		}),
 		media: { published: fetched.published, base, now },
 		heldExpansions: pieces.expansions,
 	});
