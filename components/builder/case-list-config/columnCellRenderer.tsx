@@ -94,19 +94,7 @@ export function renderColumnCell(
 		column.kind === "formatted-text" ||
 		(column.kind === "calculated" && column.showAs === "formatted-text")
 	) {
-		if (!displayed.text || displayed.kind !== "value")
-			return renderPreviewValue(displayed, context.language);
-		if (context.tileText === "html")
-			return <NativeTileText value={displayed.text} />;
-		if (context.linkColumnInList === "raw-text") return displayed.text;
-		return (
-			<PreviewMarkdown
-				rendering={context.markdownRendering ?? PREVIEW_LABEL_RENDERING}
-				inline
-			>
-				{displayed.text}
-			</PreviewMarkdown>
-		);
+		return renderFormattedPreviewCell(displayed, context);
 	}
 	if (column.kind === "link" && context.linkColumnInList === "raw-text") {
 		/* Android's list draws the column's markdown as written. */
@@ -184,6 +172,39 @@ export function renderColumnCell(
 		);
 	}
 	return renderPreviewValue(displayed, context.language);
+}
+
+function renderFormattedPreviewCell(
+	displayed: PreviewFormattedValue,
+	context: ColumnDisplayContext,
+): React.ReactNode {
+	if (!displayed.text || displayed.kind !== "value")
+		return renderPreviewValue(displayed, context.language);
+	if (context.tileText === "html")
+		return <NativeTileText value={displayed.text} />;
+	if (context.linkColumnInList === "raw-text") return displayed.text;
+	return (
+		<PreviewMarkdown
+			rendering={context.markdownRendering ?? PREVIEW_LABEL_RENDERING}
+			inline
+		>
+			{displayed.text}
+		</PreviewMarkdown>
+	);
+}
+
+export function renderCalculatedDetailCell(
+	column: Extract<Column, { kind: "calculated" }>,
+	value: CalculatedValue | undefined,
+	context: ColumnDisplayContext,
+): React.ReactNode {
+	const displayed = projectCalculatedValue(
+		value,
+		context.calculatedTemporalTypes.get(column.uuid),
+	);
+	return column.showAs === "formatted-text"
+		? renderFormattedPreviewCell(displayed, context)
+		: renderPreviewValue(displayed, context.language);
 }
 
 export function renderCalculatedCell(
