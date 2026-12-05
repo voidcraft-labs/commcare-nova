@@ -2158,8 +2158,13 @@ and search answers only when its physical entry acquired that parent's query.
 A structural menu alias contributes no query of its own. A field reference
 stores its prompt UUID and, for a parent, its supplier menu UUID. Preview
 binds the completed query for the current worker and history entry. A search
-answer that is unavailable on Android remains subject to the platforms the app
-declares.
+form opens from an inline Android result if the worker's phone already holds
+the case. If the form entry still needs a claim, Android clears the session
+and shows **Session Refresh Required**. Web Apps can post that claim before
+form entry. Standalone Search posts from a separate remote request. On Android
+the query waits for the worker and supplies its returned cases to the form.
+Web Apps supplies both the returned cases and the answers. Preview reads the
+same query frame for each platform.
 
 HQ keeps the inline Search setting on an Advanced menu. An Advanced form's
 manual choices still open on the restored case lists, including when the

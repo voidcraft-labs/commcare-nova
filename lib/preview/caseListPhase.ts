@@ -48,7 +48,7 @@ export function caseListStep(args: {
 	 *  launches the Search action on its own (`searchActionAutoLaunch`). */
 	readonly rules: Pick<
 		PreviewPlatformRules,
-		"zeroSearchResults" | "searchActionAutoLaunch"
+		"zeroSearchResults" | "searchActionAutoLaunch" | "inlineSearchDefaultLaunch"
 	>;
 }): CaseListStep {
 	if (
@@ -63,7 +63,10 @@ export function caseListStep(args: {
 	 * first shows the Search screen, with only its Search button when no
 	 * field is visible, until a search is submitted. */
 	if (args.formsReadSearch && !searchOpensOnList(args.workflow))
-		return opensOn(args.workflow, args);
+		return opensOn(
+			args.rules.inlineSearchDefaultLaunch ? args.workflow : "searchFirst",
+			args,
+		);
 	if (
 		args.rules.searchActionAutoLaunch &&
 		args.searchRelevant &&

@@ -12,10 +12,16 @@ import {
 } from "@/lib/domain/lookupIds";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
-import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { evaluateInDeviceZone } from "../../xpath/coreDays";
 import { evaluate } from "../../xpath/evaluator";
-import type { XPathInstance } from "../../xpath/runtimeValues";
+import {
+	type XPathInstance,
+	XPathInvalidPathError,
+} from "../../xpath/runtimeValues";
 import { XPathDate } from "../../xpath/types";
 import type { CaseRow } from "../caseDataBindingTypes";
 import { previewAsMe, previewSessionValues } from "../identity";
@@ -62,6 +68,47 @@ function context(instances: ReadonlyMap<string, XPathInstance>) {
 		resolveXPathInstance: (id: string) => instances.get(id),
 	};
 }
+
+it("reads Android's completed Search results and stops only when the form reaches the missing answers", () => {
+	const results = {
+		totalMatches: 1,
+		rows: [
+			{
+				case_id: "case-1",
+				case_type: "patient",
+				case_name: "Ada",
+				owner_id: "worker-1",
+				opened_on: null,
+				modified_on: null,
+				external_id: null,
+				properties: {},
+				indices: [],
+			},
+		],
+	};
+	const inputs = new Map([["client_name", "Ada"]]);
+	const read = (device: ReturnType<typeof androidDevice>) =>
+		context(
+			secondaryXPathInstances({
+				session: previewSessionValues(null, device),
+				lookupData: null,
+				caseDatabase: null,
+				searchAnswers: inputs,
+				searchResults: results,
+			}),
+		);
+	const answer =
+		"instance('search-input:results:inline')/input/field[@name='client_name']";
+	const returned = "instance('results:inline')/results/case/case_name";
+	const android = read(androidDevice());
+	expect(
+		evaluate(`if(count(${returned}) > 0, ${returned}, ${answer})`, android),
+	).toBe("Ada");
+	expect(() => evaluate(`count(${answer})`, android)).toThrow(
+		XPathInvalidPathError,
+	);
+	expect(evaluate(answer, read(webAppsDevice()))).toBe("Ada");
+});
 
 it("reads the trimmed type of a case restored from HQ", () => {
 	const instance = caseDatabaseXPathInstance({

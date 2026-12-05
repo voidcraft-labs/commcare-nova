@@ -753,11 +753,6 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} uses the worker's location, which Web Apps doesn't know.`,
 		alternative: "take it out of the value",
 	},
-	"forms-read-search": {
-		lead: (subject) =>
-			`${subject} has its forms read the search, which on Android can't open a case the phone doesn't hold.`,
-		alternative: "turn off Forms read the search",
-	},
 	"list-first": {
 		lead: (subject) =>
 			`${subject} opens on its case list first, which CommCare HQ no longer offers in Web Apps.`,

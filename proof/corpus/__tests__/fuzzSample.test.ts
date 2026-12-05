@@ -47,6 +47,7 @@ import {
 	fieldCaseWriteViews,
 	fieldKindDeclaresKey,
 	fieldPreload,
+	moduleFormsReadSearch,
 	moduleSearchWorkflow,
 	moduleUuidOfForm,
 } from "@/lib/domain";
@@ -290,7 +291,7 @@ const ORIGINAL_DRAWS: Readonly<Record<string, string>> = {
 	"fuzz-suite-20260930-7":
 		"fbdeec3b045187e6f6bcd6d066644508a53f259fe77f4953f6b0b5f8851cb5d9",
 	"fuzz-suite-20260930-8":
-		"6e63d48e1bb0cb2e69ef3f228fd413dfeb478632c22e46b83a372eaa791bf3a7",
+		"34e3f90337eed5c42be1b7b209151c0b36b01c69a81f5ee78eaf6dfac21c825a",
 	"fuzz-suite-20260930-9":
 		"31c6f174d489debbaca2345f5c85f8936a45d977a4f79fa7c34537dda4e99eaf",
 	"fuzz-suite-20260930-10":
@@ -389,7 +390,7 @@ describe("the corpus's fuzz sample", { timeout: 60_000 }, () => {
 		}
 	});
 
-	it("declares each draw for the platforms its content runs on and splits the date-and-time questions of one that runs on neither, with no further draw", () => {
+	it("declares each draw for the platforms its content runs on, including inline Search beside a date-and-time question", () => {
 		const declared = new Map(
 			sampleFuzzDocuments({
 				size: 24,
@@ -405,14 +406,16 @@ describe("the corpus's fuzz sample", { timeout: 60_000 }, () => {
 		expect(runsOnlyOn("fuzz-xform-20260930-0")).toBe("android");
 		expect(runsOnlyOn("fuzz-xform-20260930-2")).toBe("android");
 		expect(runsOnlyOn("fuzz-suite-20260930-0")).toBeUndefined();
-		expect(runsOnlyOn("fuzz-suite-20260930-8")).toBe("web-apps");
-		const split = Object.values(
-			declared.get("fuzz-suite-20260930-8")?.fields ?? {},
-		);
-		expect(split.map((field) => field.id)).toEqual(
-			expect.arrayContaining(["model_date", "model_time"]),
-		);
-		expect(split.filter((field) => field.kind === "datetime")).toEqual([]);
+		expect(runsOnlyOn("fuzz-suite-20260930-8")).toBe("android");
+		const inline = declared.get("fuzz-suite-20260930-8");
+		expect(
+			Object.values(inline?.modules ?? {}).some(moduleFormsReadSearch),
+		).toBe(true);
+		expect(
+			Object.values(inline?.fields ?? {}).filter(
+				(field) => field.kind === "datetime",
+			),
+		).toHaveLength(1);
 	});
 
 	it("maps each step 5 shape of a draw as the cutover maps a stored app, with no further draw", () => {
