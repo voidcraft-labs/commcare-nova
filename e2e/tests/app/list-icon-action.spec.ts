@@ -38,7 +38,7 @@ test("a Results icon updates only the clicked record and returns to the list", {
 	await expect(first.getByText("ready", { exact: true })).toBeVisible();
 });
 
-test("a grouped Results body icon updates the group case through the header action", {
+test("an imported grouped Results icon applies the Nova edit only to the group case", {
 	tag: "@seed:list-icon-action",
 }, async ({ page, scenario }) => {
 	const { listIconAction: fixture } = seedFor(scenario, "list-icon-action");
@@ -63,13 +63,13 @@ test("a grouped Results body icon updates the group case through the header acti
 	await expect(action).toBeEnabled();
 	await action.click();
 	await expect(
-		card("Group visit").getByText("visited", { exact: true }),
+		card("Group visit").getByText("reviewed", { exact: true }),
 	).toBeVisible();
 	await expect(members.getByText("ready", { exact: true })).toHaveCount(2);
 	await reloadBuilder(page);
 	await page.getByRole("button", { name: "Preview", exact: true }).click();
 	await expect(
-		card("Group visit").getByText("visited", { exact: true }),
+		card("Group visit").getByText("reviewed", { exact: true }),
 	).toBeVisible();
 	await expect(members.getByText("ready", { exact: true })).toHaveCount(2);
 });
@@ -95,7 +95,9 @@ test("a stopped cross-menu Results icon refreshes the original list without a fo
 	});
 	await settings.getByRole("combobox", { name: "Search destination" }).click();
 	await page.getByRole("option", { name: "Local Preview" }).click();
-	await expect(settings.getByLabel("Project space time zone")).toHaveValue("UTC");
+	await expect(settings.getByLabel("Project space time zone")).toHaveValue(
+		"UTC",
+	);
 	await page.keyboard.press("Escape");
 	await expect(settings).toBeHidden();
 	const row = (name: string) =>

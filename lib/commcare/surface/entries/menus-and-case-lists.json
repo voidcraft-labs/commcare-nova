@@ -7221,7 +7221,7 @@
 		"slotChanges": [],
 		"valueClass": "clickable-icon-on-the-case-list-naming-a-form-endpoint",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: A case list image submits an offered form for the selected row. Its action names a deep link taking precisely one case and the form's automatic submission is carried by a leaf question label. A grouped header passes its related case. The action runs in Web Apps.",
+		"dispositionCell": "**HELD**: A case list image submits an offered form for the selected row. Its action names a deep link taking precisely one case and the form's automatic submission is carried by a leaf question label. A grouped header passes the connected case. A grouped body icon runs the heading action at the same cell position for the connected case. The action runs in Web Apps.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE (raw `jr://` path as text)",
@@ -7262,7 +7262,7 @@
 		],
 		"valueClass": "unusable-list-icon-endpoint",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: The icon needs one usable form endpoint for that case and runs in Web Apps. A grouped tile body would submit the first case of its group.",
+		"dispositionCell": "**REFUSED**: The icon needs a usable endpoint for that case. A grouped body icon also needs a heading action at its physical position.",
 		"subject": "case-list-columns",
 		"platforms": {
 			"kind": "none",
@@ -7276,7 +7276,7 @@
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "The endpoint is absent, its required inputs do not match the tapped case, or the grouped body sends a different case."
+				"named": "The endpoint is absent, its required inputs do not match the case, or the grouped body has no heading action at its physical position."
 			},
 			{
 				"kind": "not-hq-editable",

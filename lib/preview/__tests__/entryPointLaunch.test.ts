@@ -520,3 +520,42 @@ describe("entry point Preview per platform", () => {
 		}
 	});
 });
+
+it("keeps separate form choices from the same list, including when they name one case", () => {
+	const doc = fixture();
+	const first = testUuid("first-patient");
+	const second = testUuid("second-patient");
+	doc.forms[F].caseSelections = [
+		{
+			uuid: first,
+			name: "First patient",
+			caseType: "patient",
+			tag: "first",
+			source: { kind: "choose", module: M },
+		},
+		{
+			uuid: second,
+			name: "Second patient",
+			caseType: "patient",
+			tag: "second",
+			source: { kind: "choose", module: M },
+		},
+	];
+	for (const secondId of ["b", "a"]) {
+		const result = launch({
+			...args(doc),
+			selections: [
+				{ moduleUuid: M, selectionUuid: second, caseIds: [secondId] },
+				{ moduleUuid: M, selectionUuid: first, caseIds: ["a"] },
+			],
+		});
+		if (result.kind !== "ready") throw new Error(result.message);
+		expect(result.launch.formTarget?.entryChoices).toMatchObject([
+			{ selectionUuid: first, caseId: "a" },
+			{ selectionUuid: second, caseId: secondId },
+		]);
+		expect(
+			result.launch.formTarget?.cases?.map((choice) => choice.caseId),
+		).toEqual([secondId]);
+	}
+});

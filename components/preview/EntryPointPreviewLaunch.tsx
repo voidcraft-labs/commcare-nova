@@ -12,7 +12,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/shadcn/select";
-import { type Uuid, uuidSchema } from "@/lib/domain";
+import { entrySelectionKey, type Uuid, uuidSchema } from "@/lib/domain";
 import { loadCasesAction } from "@/lib/preview/engine/caseDataBinding";
 import type {
 	LoadCasesResult,
@@ -71,16 +71,18 @@ export function EntryPointPreviewLaunch({
 	);
 
 	async function editSelection(
-		moduleUuid: Uuid,
+		requirement: { moduleUuid: Uuid; selectionUuid?: Uuid },
 		multiple: boolean,
 		edit:
 			| { kind: "append"; caseId: string }
 			| { kind: "remove"; ordinal: string },
 	) {
+		const { moduleUuid } = requirement;
+		const key = entrySelectionKey(requirement);
 		if (!multiple) {
 			setSelections((previous) => ({
 				...previous,
-				[moduleUuid]:
+				[key]:
 					edit.kind === "append" ? [{ caseId: edit.caseId, ordinal: "1" }] : [],
 			}));
 			return;
@@ -92,7 +94,7 @@ export function EntryPointPreviewLaunch({
 		const run = argumentRun.current ?? uuidSchema.parse(v4());
 		argumentRun.current = run;
 		try {
-			let draft = drafts[moduleUuid];
+			let draft = drafts[key];
 			if (!draft) {
 				const started = await editArguments(moduleUuid, run, { kind: "begin" });
 				if (started.kind === "refused") {
@@ -105,7 +107,7 @@ export function EntryPointPreviewLaunch({
 				};
 				setDrafts((previous) => ({
 					...previous,
-					[moduleUuid]: {
+					[key]: {
 						id: started.selection.id,
 						editRevision: started.selection.editRevision,
 					},
@@ -125,24 +127,21 @@ export function EntryPointPreviewLaunch({
 			const ordinal = saved.selection.appendedAt;
 			setDrafts((previous) => ({
 				...previous,
-				[moduleUuid]: {
+				[key]: {
 					id: saved.selection.id,
 					editRevision: saved.selection.editRevision,
 				},
 			}));
 			setSelections((previous) => ({
 				...previous,
-				[moduleUuid]:
+				[key]:
 					edit.kind === "remove"
-						? (previous[moduleUuid] ?? []).filter(
+						? (previous[key] ?? []).filter(
 								(row) => row.ordinal !== edit.ordinal,
 							)
 						: ordinal === undefined
-							? (previous[moduleUuid] ?? [])
-							: [
-									...(previous[moduleUuid] ?? []),
-									{ caseId: edit.caseId, ordinal },
-								],
+							? (previous[key] ?? [])
+							: [...(previous[key] ?? []), { caseId: edit.caseId, ordinal }],
 			}));
 		} catch {
 			setMessage("We could not update these cases. Try again.");
@@ -208,6 +207,7 @@ export function EntryPointPreviewLaunch({
 				</Field>
 			))}
 			{requirements.map((requirement) => {
+				const key = entrySelectionKey(requirement);
 				const parentType = requirement.parentCaseType;
 				const multiple = requirement.cardinality === "multiple";
 				const parentIds = requirement.parentModuleUuid
@@ -221,13 +221,13 @@ export function EntryPointPreviewLaunch({
 					: undefined;
 				return (
 					<EntryPointCasePicker
-						key={`${entryPointUuid}:${persona}:${requirement.moduleUuid}`}
+						key={`${entryPointUuid}:${persona}:${key}`}
 						moduleUuid={requirement.moduleUuid}
 						caseTypes={requirement.caseTypes}
 						multiple={multiple}
 						name={requirement.name}
 						personaUuid={persona === "me" ? undefined : persona}
-						selected={selections[requirement.moduleUuid] ?? []}
+						selected={selections[key] ?? []}
 						disabled={pending || (multiple && !rules.severalCaseSelection)}
 						parentCase={
 							parentType && parentIds
@@ -235,13 +235,13 @@ export function EntryPointPreviewLaunch({
 								: undefined
 						}
 						onAppend={(caseId) =>
-							editSelection(requirement.moduleUuid, multiple, {
+							editSelection(requirement, multiple, {
 								kind: "append",
 								caseId,
 							})
 						}
 						onRemove={(ordinal) =>
-							editSelection(requirement.moduleUuid, multiple, {
+							editSelection(requirement, multiple, {
 								kind: "remove",
 								ordinal,
 							})
@@ -259,7 +259,8 @@ export function EntryPointPreviewLaunch({
 					pending ||
 					creations.some((row) => !newIds[row.operationUuid]?.trim()) ||
 					requirements.some(
-						(requirement) => !selections[requirement.moduleUuid]?.length,
+						(requirement) =>
+							!selections[entrySelectionKey(requirement)]?.length,
 					)
 				}
 				onClick={async () => {
@@ -268,16 +269,21 @@ export function EntryPointPreviewLaunch({
 					try {
 						const result = await launch(
 							entryPointUuid,
-							requirements.map(({ moduleUuid }) => ({
-								moduleUuid,
-								...(drafts[moduleUuid]
-									? { argumentDraft: drafts[moduleUuid] }
-									: {
-											caseIds: (selections[moduleUuid] ?? []).map(
-												({ caseId }) => caseId,
-											),
-										}),
-							})),
+							requirements.map((requirement) => {
+								const key = entrySelectionKey(requirement);
+								const { moduleUuid, selectionUuid } = requirement;
+								return {
+									moduleUuid,
+									...(selectionUuid && { selectionUuid }),
+									...(drafts[key]
+										? { argumentDraft: drafts[key] }
+										: {
+												caseIds: (selections[key] ?? []).map(
+													({ caseId }) => caseId,
+												),
+											}),
+								};
+							}),
 							persona === "me" ? undefined : persona,
 							creations.map((row) => ({
 								operationUuid: row.operationUuid,

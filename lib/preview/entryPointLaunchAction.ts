@@ -32,6 +32,8 @@ import {
 	effectiveAppLocalization,
 	effectiveCaseTypes,
 	entryPointInventory,
+	entrySelectionKey,
+	matchSuppliedEntrySelections,
 	menuRecordTypes,
 	moduleFormsReadSearch,
 	type SuppliedCaseCreation,
@@ -219,10 +221,12 @@ const requestSchema = z.strictObject({
 			z.union([
 				z.strictObject({
 					moduleUuid: uuidSchema,
+					selectionUuid: uuidSchema.optional(),
 					caseIds: z.array(z.string().min(1)).max(1000),
 				}),
 				z.strictObject({
 					moduleUuid: uuidSchema,
+					selectionUuid: uuidSchema.optional(),
 					argumentDraft: z.strictObject({
 						id: uuidSchema,
 						editRevision: uuidSchema,
@@ -316,25 +320,36 @@ export async function launchEntryPointAction(input: {
 		const argumentRun =
 			args.argumentRun ??
 			(fixtures.length ? uuidSchema.parse(randomUUID()) : undefined);
+		const requiredSelections = requirements?.available
+			? requirements.requiredSelections
+			: undefined;
+		const supplied =
+			requiredSelections &&
+			matchSuppliedEntrySelections(requiredSelections, args.selections);
+		if (requiredSelections && !supplied) return entryCaseArgumentsChanged;
 		const selections: EntryPointSelection[] = [];
 		const pending: {
 			audience: EndpointArgumentAudience;
+			key: string;
 			draft: PreviewSelectionDraft;
 		}[] = [];
 		let postedArguments: NonNullable<
 			import("@/lib/case-store/store").ClaimCasesArgs["endpointArguments"]
 		> = [];
-		for (const selection of args.selections) {
+		for (const [index, argument] of (supplied ?? args.selections).entries()) {
+			const requirement = requiredSelections?.[index];
+			const selection = {
+				...argument,
+				selectionUuid: requirement?.selectionUuid,
+			};
+			const key = entrySelectionKey(selection);
 			if ("caseIds" in selection) {
 				selections.push(selection);
 				if (
 					argumentRun &&
 					selection.caseIds.length > 0 &&
 					fixtures.length > 0 &&
-					requirements?.available &&
-					requirements.requiredSelections.some(
-						({ moduleUuid }) => moduleUuid === selection.moduleUuid,
-					)
+					requirement
 				) {
 					const audience = caseArgumentAudience(context, doc, {
 						...args,
@@ -358,7 +373,7 @@ export async function launchEntryPointAction(input: {
 						menuRecordTypes(menu.caseType, menu.caseListConfig),
 					);
 					if (!selected) return entryCaseArgumentsChanged;
-					pending.push({ audience, draft: selected });
+					pending.push({ audience, key, draft: selected });
 				}
 				continue;
 			}
@@ -385,9 +400,10 @@ export async function launchEntryPointAction(input: {
 			if (!rows) return entryCaseArgumentsChanged;
 			selections.push({
 				moduleUuid: selection.moduleUuid,
+				selectionUuid: selection.selectionUuid,
 				caseIds: rows.map((row) => row.case_id),
 			});
-			pending.push({ audience, draft: selection.argumentDraft });
+			pending.push({ audience, key, draft: selection.argumentDraft });
 		}
 		const tableIds = extractLookupReferenceTargets(doc).tableIds;
 		const [database, lookupBundle] = await Promise.all([
@@ -484,11 +500,11 @@ export async function launchEntryPointAction(input: {
 			const db = await getCaseStoreDatabase();
 			const prepared = result.launch;
 			const saved = await db.transaction().execute(async (tx) => {
-				const refs = new Map<Uuid, SealedPreviewSelection>();
-				for (const { audience, draft } of pending) {
+				const refs = new Map<string, SealedPreviewSelection>();
+				for (const { audience, draft, key } of pending) {
 					const sealed = await sealEndpointCaseArguments(tx, audience, draft);
 					if (!sealed) throw new EndpointCaseArgumentsChanged();
-					refs.set(audience.module, {
+					refs.set(key, {
 						...sealed,
 						endpoint: audience.endpoint,
 						sourceModule: audience.module,
@@ -499,7 +515,7 @@ export async function launchEntryPointAction(input: {
 			const completed: CompletedFormSearch[] = [];
 			for (const fixture of fixtures) {
 				const selection = selections.find(
-					({ moduleUuid }) => moduleUuid === fixture.moduleUuid,
+					(row) => entrySelectionKey(row) === entrySelectionKey(fixture),
 				);
 				if (!selection) return entryCaseArgumentsChanged;
 				const supplier = menuWithInheritedCaseSettings(
@@ -510,7 +526,7 @@ export async function launchEntryPointAction(input: {
 				const before = entrySelectionsBefore(
 					prepared.menuSelections,
 					requirements.requiredSelections,
-					fixture.moduleUuid,
+					fixture,
 				);
 				const caseScope = { ...doc, caseTypes: [...effectiveCaseTypes(doc)] };
 				const schemas = buildCaseTypeMap(doc);
@@ -551,7 +567,7 @@ export async function launchEntryPointAction(input: {
 							entrySelectionsBefore(
 								prepared.firstMenuSelections,
 								requirements.requiredSelections,
-								fixture.moduleUuid,
+								fixture,
 							),
 						ignoreDisplayConditions: false,
 						searchRecovery,
@@ -679,24 +695,24 @@ export async function launchEntryPointAction(input: {
 				});
 			}
 			if (completed.length)
-				for (const { audience } of pending) {
-					const ref = saved.get(audience.module);
+				for (const { audience, key } of pending) {
+					const ref = saved.get(key);
 					if (!ref) continue;
 					const fixtureDigest = await retainEndpointCaseFixture(
 						audience,
 						ref,
 						completed,
 					);
-					saved.set(audience.module, { ...ref, fixtureDigest });
+					saved.set(key, { ...ref, fixtureDigest });
 				}
-			postedArguments = pending.flatMap(({ audience }) => {
-				const ref = saved.get(audience.module);
+			postedArguments = pending.flatMap(({ audience, key }) => {
+				const ref = saved.get(key);
 				return ref ? [{ audience, id: ref.id, revision: ref.revision }] : [];
 			});
 			const withSavedArguments = (choices: typeof prepared.menuSelections) =>
 				Object.fromEntries(
 					Object.entries(choices).map(([id, selection]) => {
-						const ref = saved.get(selection.firstMenuSupplier ?? (id as Uuid));
+						const ref = saved.get(selection.firstMenuSupplier ?? id);
 						return [
 							id,
 							ref
@@ -742,12 +758,12 @@ export async function launchEntryPointAction(input: {
 			rules.entryPointClaims === "posted" &&
 			result.claimCaseIds.length > 0
 		) {
-			const stagedModules = new Set(
-				pending.map(({ audience }) => audience.module),
-			);
+			const stagedSelections = new Set(pending.map(({ key }) => key));
 			const staged = new Set(
 				selections
-					.filter(({ moduleUuid }) => stagedModules.has(moduleUuid))
+					.filter((selection) =>
+						stagedSelections.has(entrySelectionKey(selection)),
+					)
 					.flatMap(({ caseIds }) => caseIds),
 			);
 			await context.store.claimCases({
@@ -786,7 +802,8 @@ export async function launchEntryPointAction(input: {
 						caseId: unavailable.caseId,
 						claimCaseIds,
 					};
-				const { moduleUuid, before } = unavailable;
+				const { requirement, before } = unavailable;
+				const { moduleUuid } = requirement;
 				return {
 					...result,
 					launch: {
@@ -799,7 +816,7 @@ export async function launchEntryPointAction(input: {
 							entrySelectionsBefore(
 								result.launch.firstMenuSelections,
 								requirements.requiredSelections,
-								moduleUuid,
+								requirement,
 							),
 						ignoreDisplayConditions: false,
 					},

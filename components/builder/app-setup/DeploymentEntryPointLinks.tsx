@@ -8,6 +8,7 @@ import { useReconcilerContext } from "@/lib/collab/context";
 import type { DeploymentView } from "@/lib/deployment/actions";
 import { getEntryPointLinkAction } from "@/lib/deployment/actions";
 import { useEntryPoints } from "@/lib/doc/hooks/useEntryPoints";
+import { entrySelectionKey } from "@/lib/domain";
 import { useNavigate } from "@/lib/routing/hooks";
 import { useCanEdit } from "@/lib/session/hooks";
 
@@ -72,7 +73,10 @@ export function DeploymentEntryPointLinks({
 				})),
 				selections: entry.requiredSelections.map((selection) => ({
 					moduleUuid: selection.moduleUuid,
-					caseIds: (values[selection.moduleUuid] ?? "")
+					...(selection.selectionUuid && {
+						selectionUuid: selection.selectionUuid,
+					}),
+					caseIds: (values[entrySelectionKey(selection)] ?? "")
 						.split(/\r?\n/)
 						.filter((value) => value.trim().length > 0),
 				})),
@@ -172,54 +176,57 @@ export function DeploymentEntryPointLinks({
 									/>
 								</div>
 							))}
-							{entry.requiredSelections.map((selection) => (
-								<div key={selection.moduleUuid} className="space-y-2">
-									<Label htmlFor={`${prefix}-${selection.moduleUuid}`}>
-										{selection.caseType} case{" "}
-										{selection.cardinality === "one" ? "ID" : "IDs"}
-									</Label>
-									{selection.cardinality === "one" ? (
-										<Input
-											id={`${prefix}-${selection.moduleUuid}`}
-											value={values[selection.moduleUuid] ?? ""}
-											disabled={!canEdit || pending}
-											onChange={(event) => {
-												setValues({
-													...values,
-													[selection.moduleUuid]: event.target.value,
-												});
-												setResult(undefined);
-												setCopied(false);
-											}}
-										/>
-									) : (
-										<Textarea
-											id={`${prefix}-${selection.moduleUuid}`}
-											value={values[selection.moduleUuid] ?? ""}
-											disabled={!canEdit || pending}
-											rows={4}
-											aria-describedby={`${prefix}-${selection.moduleUuid}-help`}
-											onChange={(event) => {
-												setValues({
-													...values,
-													[selection.moduleUuid]: event.target.value,
-												});
-												setResult(undefined);
-												setCopied(false);
-											}}
-										/>
-									)}
-									{selection.cardinality === "multiple" && (
-										<p
-											id={`${prefix}-${selection.moduleUuid}-help`}
-											className="text-sm text-nova-text-secondary"
-										>
-											One case ID per line, in the order the form should receive
-											them.
-										</p>
-									)}
-								</div>
-							))}
+							{entry.requiredSelections.map((selection) => {
+								const key = entrySelectionKey(selection);
+								return (
+									<div key={key} className="space-y-2">
+										<Label htmlFor={`${prefix}-${key}`}>
+											{selection.selectionName ?? `${selection.caseType} case`}{" "}
+											{selection.cardinality === "one" ? "ID" : "IDs"}
+										</Label>
+										{selection.cardinality === "one" ? (
+											<Input
+												id={`${prefix}-${key}`}
+												value={values[key] ?? ""}
+												disabled={!canEdit || pending}
+												onChange={(event) => {
+													setValues({
+														...values,
+														[key]: event.target.value,
+													});
+													setResult(undefined);
+													setCopied(false);
+												}}
+											/>
+										) : (
+											<Textarea
+												id={`${prefix}-${key}`}
+												value={values[key] ?? ""}
+												disabled={!canEdit || pending}
+												rows={4}
+												aria-describedby={`${prefix}-${key}-help`}
+												onChange={(event) => {
+													setValues({
+														...values,
+														[key]: event.target.value,
+													});
+													setResult(undefined);
+													setCopied(false);
+												}}
+											/>
+										)}
+										{selection.cardinality === "multiple" && (
+											<p
+												id={`${prefix}-${key}-help`}
+												className="text-sm text-nova-text-secondary"
+											>
+												One case ID per line, in the order the form should
+												receive them.
+											</p>
+										)}
+									</div>
+								);
+							})}
 							{canEdit ? (
 								<Button
 									variant="outline"
@@ -231,7 +238,7 @@ export function DeploymentEntryPointLinks({
 										) ||
 										entry.requiredSelections.some(
 											(selection) =>
-												!(values[selection.moduleUuid] ?? "").trim(),
+												!(values[entrySelectionKey(selection)] ?? "").trim(),
 										)
 									}
 									onClick={() => void check()}

@@ -310,6 +310,7 @@ export function useEntryPointPreviewSetup(uuid: Uuid) {
 								module?.caseListConfig,
 							),
 							name:
+								requirement.selectionName ??
 								doc.modules[requirement.moduleUuid]?.name ??
 								requirement.caseType,
 							parentCaseType,

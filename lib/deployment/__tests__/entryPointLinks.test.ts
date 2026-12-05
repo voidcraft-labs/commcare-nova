@@ -110,3 +110,44 @@ it("binds a supplied new ID by creation identity in the released frame's argumen
 		]),
 	).toThrow();
 });
+
+it("binds two individual choices from the same published list independently", () => {
+	const first = testUuid("first-patient");
+	const second = testUuid("second-patient");
+	const released = {
+		...entry,
+		requiredSelections: [
+			{
+				...entry.requiredSelections[0],
+				selectionUuid: first,
+				argumentId: "case_id_first",
+			},
+			{
+				...entry.requiredSelections[0],
+				selectionUuid: second,
+				argumentId: "case_id_second",
+			},
+		],
+	};
+	expect([
+		...entryPointArguments(released, [
+			{ moduleUuid: MODULE, selectionUuid: second, caseIds: ["patient-b"] },
+			{ moduleUuid: MODULE, selectionUuid: first, caseIds: ["patient-a"] },
+		]),
+	]).toEqual([
+		["case_id_first", "patient-a"],
+		["case_id_second", "patient-b"],
+	]);
+	expect(() =>
+		entryPointArguments(released, [
+			{ moduleUuid: MODULE, selectionUuid: second, caseIds: ["patient-b"] },
+			{ moduleUuid: MODULE, caseIds: ["patient-a"] },
+		]),
+	).toThrow("for every argument");
+	expect([
+		...entryPointArguments(
+			{ ...released, requiredSelections: [released.requiredSelections[0]] },
+			[{ moduleUuid: MODULE, caseIds: ["patient-a"] }],
+		),
+	]).toEqual([["case_id_first", "patient-a"]]);
+});
