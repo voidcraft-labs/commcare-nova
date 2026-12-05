@@ -792,6 +792,7 @@ export const searchInputDefInputSchema = z
 			default: valueExpressionInputSchema.optional(),
 		}),
 		projectRangeSearchInput.omit({ uuid: true, group: true }).extend({
+			default: startingRangeSchema.optional(),
 			...searchInputUuidSlot,
 			...visibleSearchInputSlots,
 		}),
@@ -850,6 +851,7 @@ export const searchInputUpdateInputSchema = z
 			default: valueExpressionInputSchema.optional(),
 		}),
 		projectRangeSearchInput.omit({ uuid: true, group: true }).extend({
+			default: startingRangeSchema.optional(),
 			...visibleSearchInputSlots,
 		}),
 		projectChoiceSearchInput.omit({ uuid: true, group: true }).extend({

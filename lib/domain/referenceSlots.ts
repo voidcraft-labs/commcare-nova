@@ -174,10 +174,6 @@ export interface ModuleReferenceSlot {
 	readonly columnKinds?: readonly ColumnKind[];
 	readonly searchInputKinds?: readonly SearchInputArmKind[];
 	readonly searchInputWidgets?: readonly SearchInputWidget[];
-	readonly searchInputWidgetExceptions?: readonly {
-		readonly kind: SearchInputArmKind;
-		readonly widget: SearchInputWidget;
-	}[];
 }
 
 export type ReferenceSlot =
@@ -1231,7 +1227,6 @@ export const MODULE_REFERENCE_SLOTS = [
 		path: "caseListConfig.searchInputs[].default",
 		kind: "expression",
 		searchInputKinds: ["simple", "advanced", "parameter", "address"],
-		searchInputWidgetExceptions: [{ kind: "parameter", widget: "date-range" }],
 	},
 	{
 		entity: "module",
@@ -1253,7 +1248,7 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_choice_rows",
 		path: "caseListConfig.searchInputs[].options.rows",
 		kind: "expression",
-		searchInputKinds: ["simple", "advanced"],
+		searchInputKinds: ["simple", "advanced", "parameter"],
 		searchInputWidgets: ["select"],
 	},
 	{
@@ -1261,7 +1256,7 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_choice_label",
 		path: "caseListConfig.searchInputs[].options.rowLabel",
 		kind: "expression",
-		searchInputKinds: ["simple", "advanced"],
+		searchInputKinds: ["simple", "advanced", "parameter"],
 		searchInputWidgets: ["select"],
 	},
 	{
@@ -1269,7 +1264,7 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_choice_value",
 		path: "caseListConfig.searchInputs[].options.rowValue",
 		kind: "expression",
-		searchInputKinds: ["simple", "advanced"],
+		searchInputKinds: ["simple", "advanced", "parameter"],
 		searchInputWidgets: ["select"],
 	},
 	{
@@ -1277,7 +1272,7 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_choice_sort",
 		path: "caseListConfig.searchInputs[].options.rowSort",
 		kind: "expression",
-		searchInputKinds: ["simple", "advanced"],
+		searchInputKinds: ["simple", "advanced", "parameter"],
 		searchInputWidgets: ["select"],
 	},
 	{

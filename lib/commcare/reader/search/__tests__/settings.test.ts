@@ -117,6 +117,35 @@ describe("a Search match outside the typed case catalog", () => {
 			).toBe(false);
 		},
 	);
+
+	it("keeps the starting dates on a date range bound to a stored case key", async () => {
+		const reading = await readLists(doc(), {
+			edit: (app) => {
+				const search = app.modules[0].search_config;
+				if (search === undefined || !Array.isArray(search.properties))
+					throw new Error("A Search is required.");
+				const [stored] = search.properties;
+				search.properties = [
+					{
+						...stored,
+						name: "date-opened",
+						input_: "daterange",
+						default_value: "'2025-03-01 to 2025-03-31'",
+					},
+				];
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).searchInputs).toMatchObject([
+			{
+				name: "date-opened",
+				kind: "parameter",
+				sendAnswer: true,
+				type: "date-range",
+				default: term(literal("2025-03-01 to 2025-03-31")),
+			},
+		]);
+	});
 });
 
 describe("a search's settings", () => {

@@ -2520,16 +2520,14 @@ export const projectRangeSearchInput = visibleSearchInputBase
 	.extend({
 		...projectParameter,
 		type: z.literal("date-range"),
+		default: valueSchema.optional(),
 	})
 	.strict();
 export const projectChoiceSearchInput = visibleSearchInputBase
 	.extend({
 		...projectParameter,
 		type: z.enum(SELECT_SEARCH_INPUT_TYPES),
-		options: z.discriminatedUnion("kind", [
-			searchInputLookupOptionsSchema,
-			queriedSearchInputOptionsSchema,
-		]),
+		options: ordinarySearchInputOptionsSchema,
 		default: valueSchema.optional(),
 	})
 	.strict();
