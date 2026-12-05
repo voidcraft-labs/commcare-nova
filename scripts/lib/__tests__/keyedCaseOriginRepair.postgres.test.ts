@@ -18,7 +18,11 @@ import {
 	softDeleteApp,
 } from "@/lib/db/apps";
 import { endDeploymentInTransaction } from "@/lib/db/hqAppClaims";
-import { OWNERSHIP } from "@/lib/deployment/__tests__/adoptedBirth";
+import {
+	appMappingToken,
+	birthAdoptedApp,
+	OWNERSHIP,
+} from "@/lib/deployment/__tests__/adoptedBirth";
 import { loadReferenceDocument } from "@/lib/deployment/hqChanges/reference";
 import {
 	hqSourceBaselineText,
@@ -35,6 +39,7 @@ import {
 	recordCreatedRemoteApp,
 	recordImportAcknowledgement,
 	recordRemoteResource,
+	settleReleasedClaims,
 	settleRemoteWrites,
 } from "@/lib/deployment/store";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
@@ -91,14 +96,14 @@ const forms = ["start", "continue"].map((id) => ({
 	operationUuid: testUuid(`key operation ${id}`),
 }));
 
-function fixture() {
+function fixture(entries = forms) {
 	const doc = buildDoc(
 		{
 			caseTypes: [{ name: "sample", properties: [] }],
 			modules: [
 				{
 					name: "Samples",
-					forms: forms.map(({ id, formUuid, fieldUuid }) => ({
+					forms: entries.map(({ id, formUuid, fieldUuid }) => ({
 						name: id,
 						uuid: formUuid,
 						type: "survey",
@@ -115,7 +120,7 @@ function fixture() {
 			],
 		},
 		(doc) => {
-			for (const { formUuid, fieldUuid, operationUuid } of forms) {
+			for (const { formUuid, fieldUuid, operationUuid } of entries) {
 				doc.forms[formUuid].caseOperations = [
 					{
 						uuid: operationUuid,
@@ -129,7 +134,7 @@ function fixture() {
 			}
 		},
 	);
-	for (const { formUuid, operationUuid } of forms) {
+	for (const { formUuid, operationUuid } of entries) {
 		const hold = planPlacements(doc, formUuid).placements.get(
 			operationUuid,
 		)?.placement;
@@ -142,6 +147,108 @@ function fixture() {
 	}
 	return doc;
 }
+
+it.each(["local removal", "ended claim"] as const)(
+	"repairs the original HQ group independently of a form from another target: %s",
+	async (mode) => {
+		const local = {
+			id: "another_space",
+			formUuid: testUuid("another space form"),
+			fieldUuid: testUuid("another space key answer"),
+			operationUuid: testUuid("another space case change"),
+		};
+		const appId = await h.seedAppWithBlueprint(fixture([...forms, local]), {
+			owner: actor,
+			projectId: project,
+		});
+		await h.seedProjectMember(actor, project, "owner");
+		await repairAuthoringBaseline(appId);
+		const before = await loadApp(appId);
+		if (!before) throw new Error("The original app is missing.");
+		const deployment = await adopted(
+			appId,
+			before.mutation_seq,
+			prefix,
+			publishedSource({ ...fixture(), appId }, prefix),
+		);
+		const old = deriveAuthoredCaseId(
+			{ appId, ...local, caseType: "sample" },
+			"C1",
+		);
+		if (!old.ok) throw new Error("The local form's case ID is missing.");
+		await h.pool().query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,owner_id,status,properties)
+			 VALUES ($1,$2,$3,'sample','An independent sample',$4,'open','{}')`,
+			[appId, project, old.caseId, actor],
+		);
+		if (mode === "local removal") {
+			await commitGuardedBatch({
+				appId,
+				actorUserId: actor,
+				expectedProjectId: project,
+				kind: "autosave",
+				batchId: testUuid("remove the unrelated form in Nova"),
+				mutations: admitMutationBatch([
+					{ kind: "removeForm", uuid: local.formUuid },
+				]),
+			});
+		} else {
+			await h
+				.db()
+				.transaction()
+				.execute(async (tx) => {
+					await tx
+						.selectFrom("apps")
+						.select("id")
+						.where("id", "=", appId)
+						.forUpdate()
+						.executeTakeFirstOrThrow();
+					await tx
+						.selectFrom("app_deployments")
+						.select("id")
+						.where("id", "=", deployment)
+						.forUpdate()
+						.executeTakeFirstOrThrow();
+					expect(
+						await endDeploymentInTransaction(tx, {
+							appId,
+							deploymentId: deployment,
+							remoteAppId: "b".repeat(32),
+							byUserId: actor,
+							reason: "stopped",
+							at: new Date(),
+						}),
+					).toEqual({ ended: true });
+				});
+		}
+		const repair = keyedCaseOriginRepair();
+		const [plan] = repair.verify(await repair.scan(appId)).entries;
+		if (!plan) throw new Error("The shared HQ group is missing.");
+		expect(await repair.apply(plan)).toBe("repaired");
+		const result = await loadApp(appId);
+		for (const { formUuid } of forms)
+			expect(
+				result?.blueprint.forms[formUuid]?.caseOperations?.[0].placement,
+			).toMatchObject({
+				keyedCaseOrigin: {
+					prefix,
+					legacyScopes: expect.arrayContaining(
+						forms.map(({ formUuid, operationUuid }) => ({
+							formUuid,
+							operationUuid,
+							caseType: "sample",
+						})),
+					),
+				},
+			});
+		const localForm = result?.blueprint.forms[local.formUuid];
+		if (mode === "local removal") expect(localForm).toBeUndefined();
+		else
+			expect(localForm?.caseOperations?.[0].placement).not.toHaveProperty(
+				"keyedCaseOrigin",
+			);
+	},
+);
 
 function publishedSource(
 	doc: ReturnType<typeof fixture>,
@@ -169,109 +276,135 @@ function publishedSource(
 	return normalized.text;
 }
 
-it("requires the original checkpoint when a read-only adoption loses an opaque group", async () => {
-	const appId = await h.seedAppWithBlueprint(fixture(), {
-		owner: actor,
-		projectId: project,
-	});
-	await h.seedProjectMember(actor, project, "owner");
-	await repairAuthoringBaseline(appId);
-	const before = await loadApp(appId);
-	if (!before) throw new Error("The adoption fixture is missing.");
-	const original = hydratePersistedBlueprint(before.blueprint);
-	const deployment = await adopted(
-		appId,
-		before.mutation_seq,
-		prefix,
-		publishedSource(original, prefix),
-	);
-	const member = forms[1];
-	const old = deriveAuthoredCaseId(
-		{ appId, ...member, caseType: "sample" },
-		"A17",
-	);
-	if (!old.ok) throw new Error("The old submission lost its case ID.");
-	await h.pool().query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,owner_id,status,properties)
-		 VALUES ($1,$2,$3,'sample','Original sample',$4,'open','{}')`,
-		[appId, project, old.caseId, actor],
-	);
-	const checkpoint = await h
-		.db()
-		.startTransaction()
-		.setAccessMode("read only")
-		.setIsolationLevel("repeatable read")
-		.execute();
-	try {
-		await checkpoint
-			.selectFrom("app_deployment_baselines")
-			.select("source_digest")
-			.where("deployment_id", "=", deployment)
-			.executeTakeFirstOrThrow();
-		const saved = await commitGuardedBatch({
-			appId,
-			actorUserId: actor,
-			expectedProjectId: project,
-			kind: "autosave",
-			batchId: testUuid("remove the same source form in HQ and in Nova"),
-			mutations: admitMutationBatch([
-				{ kind: "removeForm", uuid: member.formUuid },
-			]),
+it.each(["adopted", "nova-created"] as const)(
+	"recovers a removed HQ member from the original checkpoint for a %s claim",
+	async (ownership) => {
+		const appId = await h.seedAppWithBlueprint(fixture(), {
+			owner: actor,
+			projectId: project,
 		});
-		const later = await loadApp(appId);
-		if (!later) throw new Error("The adopted app should still be present.");
-		const newSource = publishedSource(
-			hydratePersistedBlueprint(later.blueprint),
-			prefix,
-		);
-		await h
-			.db()
-			.updateTable("app_deployment_baselines")
-			.set({
-				origin: "changes",
-				nova_revision: saved.seq,
-				source_gzip: gzipSync(newSource),
-				source_bytes: Buffer.byteLength(newSource),
-				source_digest: createHash("sha256").update(newSource).digest("hex"),
-			})
-			.where("deployment_id", "=", deployment)
-			.execute();
-		await h
-			.db()
-			.deleteFrom("app_deployment_keyed_case_ids")
-			.where("deployment_id", "=", deployment)
-			.where("nova_operation_uuid", "=", member.operationUuid)
-			.execute();
-		await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
-			"original HQ source",
-		);
-		const repair = keyedCaseOriginRepair({}, checkpoint);
-		const [plan] = repair.verify(await repair.scan(appId)).entries;
-		if (!plan)
-			throw new Error(
-				"The trusted checkpoint should prove the original group.",
-			);
-		expect(await repair.apply(plan)).toBe("repaired");
-		const repaired = await loadApp(appId);
-		const placement =
-			repaired?.blueprint.forms[forms[0].formUuid]?.caseOperations?.[0]
-				.placement;
-		expect(placement).toMatchObject({
-			keyedCaseOrigin: {
-				prefix,
-				legacyScopes: expect.arrayContaining([
-					{
-						formUuid: member.formUuid,
-						operationUuid: member.operationUuid,
+		await h.seedProjectMember(actor, project, "owner");
+		await repairAuthoringBaseline(appId);
+		const before = await loadApp(appId);
+		if (!before) throw new Error("The adoption fixture is missing.");
+		const original = hydratePersistedBlueprint(before.blueprint);
+		const heldPrefix =
+			ownership === "adopted"
+				? prefix
+				: authoredCaseIdPrefix({
+						appId,
+						...forms[0],
 						caseType: "sample",
-					},
+					});
+		const deployment = await adopted(
+			appId,
+			before.mutation_seq,
+			heldPrefix,
+			publishedSource(original, heldPrefix),
+		);
+		if (ownership === "nova-created") {
+			await h
+				.db()
+				.updateTable("app_deployment_resources")
+				.set({ ownership, adopted_at: null, adopted_by: null })
+				.where("deployment_id", "=", deployment)
+				.where("kind", "=", "app")
+				.execute();
+			await h
+				.db()
+				.deleteFrom("app_deployment_keyed_case_ids")
+				.where("deployment_id", "=", deployment)
+				.where("nova_operation_uuid", "=", forms[0].operationUuid)
+				.execute();
+		}
+		const member = forms[1];
+		const old = deriveAuthoredCaseId(
+			{ appId, ...member, caseType: "sample" },
+			"A17",
+		);
+		if (!old.ok) throw new Error("The old submission lost its case ID.");
+		await h.pool().query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,owner_id,status,properties)
+		 VALUES ($1,$2,$3,'sample','Original sample',$4,'open','{}')`,
+			[appId, project, old.caseId, actor],
+		);
+		const checkpoint = await h
+			.db()
+			.startTransaction()
+			.setAccessMode("read only")
+			.setIsolationLevel("repeatable read")
+			.execute();
+		try {
+			await checkpoint
+				.selectFrom("app_deployment_baselines")
+				.select("source_digest")
+				.where("deployment_id", "=", deployment)
+				.executeTakeFirstOrThrow();
+			const saved = await commitGuardedBatch({
+				appId,
+				actorUserId: actor,
+				expectedProjectId: project,
+				kind: "autosave",
+				batchId: testUuid("remove the same source form in HQ and in Nova"),
+				mutations: admitMutationBatch([
+					{ kind: "removeForm", uuid: member.formUuid },
 				]),
-			},
-		});
-	} finally {
-		await checkpoint.rollback().execute();
-	}
-});
+			});
+			const later = await loadApp(appId);
+			if (!later) throw new Error("The adopted app should still be present.");
+			const newSource = publishedSource(
+				hydratePersistedBlueprint(later.blueprint),
+				heldPrefix,
+			);
+			await h
+				.db()
+				.updateTable("app_deployment_baselines")
+				.set({
+					origin: "changes",
+					nova_revision: saved.seq,
+					source_gzip: gzipSync(newSource),
+					source_bytes: Buffer.byteLength(newSource),
+					source_digest: createHash("sha256").update(newSource).digest("hex"),
+				})
+				.where("deployment_id", "=", deployment)
+				.execute();
+			await h
+				.db()
+				.deleteFrom("app_deployment_keyed_case_ids")
+				.where("deployment_id", "=", deployment)
+				.where("nova_operation_uuid", "=", member.operationUuid)
+				.execute();
+			await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
+				"original HQ source",
+			);
+			const repair = keyedCaseOriginRepair({}, checkpoint);
+			const [plan] = repair.verify(await repair.scan(appId)).entries;
+			if (!plan)
+				throw new Error(
+					"The trusted checkpoint should prove the original group.",
+				);
+			expect(await repair.apply(plan)).toBe("repaired");
+			const repaired = await loadApp(appId);
+			const placement =
+				repaired?.blueprint.forms[forms[0].formUuid]?.caseOperations?.[0]
+					.placement;
+			expect(placement).toMatchObject({
+				keyedCaseOrigin: {
+					prefix: heldPrefix,
+					legacyScopes: expect.arrayContaining([
+						{
+							formUuid: member.formUuid,
+							operationUuid: member.operationUuid,
+							caseType: "sample",
+						},
+					]),
+				},
+			});
+		} finally {
+			await checkpoint.rollback().execute();
+		}
+	},
+);
 
 async function adopted(
 	appId: string,
@@ -338,6 +471,7 @@ async function adopted(
 
 it.each([
 	"both-forms",
+	"restored-with-a-pending-write",
 	"removed-locally",
 	"published-removal",
 	"between-snapshots",
@@ -422,8 +556,10 @@ it.each([
 					? "claimed-elsewhere"
 					: undefined;
 		const stopped = endedReason !== undefined;
+		const pendingRestore = history === "restored-with-a-pending-write";
 		const removeFirstForm =
 			history !== "both-forms" &&
+			!pendingRestore &&
 			history !== "remote-missing" &&
 			(!stopped || history.endsWith("-after-republish") || replacing);
 		const publishedRemoval = removeFirstForm && history !== "removed-locally";
@@ -593,7 +729,12 @@ it.each([
 		}
 
 		const created = [];
-		if (stopped || removeFirstForm || history === "remote-missing")
+		if (
+			stopped ||
+			removeFirstForm ||
+			pendingRestore ||
+			history === "remote-missing"
+		)
 			created.push(await submit(base, removedMember));
 		if (removeFirstForm) {
 			await commitGuardedBatch({
@@ -866,6 +1007,41 @@ it.each([
 			verify: verifyKeyedCaseOriginRepair,
 		} = keyedCaseOriginRepair(archived);
 		await softDeleteApp(appId, actor);
+		const target = {
+			server: "production",
+			domain: "synthetic-samples",
+		} as const;
+		const originalScope = {
+			appId,
+			projectId: project,
+			actorUserId: actor,
+			role: "owner",
+		} as const;
+		let pendingWrite: string | undefined;
+		if (pendingRestore) {
+			const other = await birthAdoptedApp(h, {
+				appId: testUuid("second app awaiting a remote write"),
+				projectId: project,
+				actorUserId: actor,
+				target,
+				remoteAppId: "b".repeat(32),
+			});
+			const write = await admitAppWrite(other.scope, target, {
+				remoteAppId: other.remoteAppId,
+				observedPushToken: appMappingToken(other.deployment),
+				compiledIdentity: other.targetIdentity,
+				expectedEndings: 0,
+				writeKind: "media",
+			});
+			if (write.kind !== "admitted")
+				throw new Error("The second app could not start a write.");
+			pendingWrite = write.writeId;
+			await softDeleteApp(other.scope.appId, actor);
+			await restoreApp(appId, actor);
+			expect(await settleReleasedClaims(originalScope)).toMatchObject({
+				waiting: [target],
+			});
+		}
 		const {
 			entries: [stale],
 		} = verifyKeyedCaseOriginRepair(await scanKeyedCaseOriginRepair(appId));
@@ -904,7 +1080,17 @@ it.each([
 		expect(await applyKeyedCaseOriginRepair(reviewed)).toBe("repaired");
 		expect(await applyKeyedCaseOriginRepair(reviewed)).toBe("already-applied");
 		expect((await scanKeyedCaseOriginRepair(appId)).entries).toEqual([]);
-		await restoreApp(appId, actor);
+		if (pendingWrite === undefined) {
+			await restoreApp(appId, actor);
+		} else {
+			expect(await settleReleasedClaims(originalScope)).toMatchObject({
+				waiting: [target],
+			});
+			await settleRemoteWrites([pendingWrite], { kind: "settled" });
+			expect(await settleReleasedClaims(originalScope)).toMatchObject({
+				waiting: [],
+			});
+		}
 		const repaired = await loadApp(appId);
 		if (!repaired) throw new Error("The repaired app is missing.");
 		const doc = hydratePersistedBlueprint(repaired.blueprint);
