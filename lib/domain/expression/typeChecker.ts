@@ -33,6 +33,7 @@ import {
 } from "../platforms";
 import { hasInterpolatedNamePeriod, isPortableName } from "../portableName";
 import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
 	isSearchOnlyCaseProperty,
 	SEARCH_ONLY_CASE_PROPERTY_DATA_TYPES,
@@ -3457,6 +3458,18 @@ function inferNode(
 				);
 			}
 			read(expression.of, ["project", "of"]);
+			const positioned = positionedRestoredSearchProperty(expression);
+			if (
+				positioned !== undefined &&
+				expression.value.kind === "restored-property" &&
+				(!expression.value.attribute ||
+					CASE_NODE_ATTRIBUTE_PROPERTIES.has(expression.value.name) ||
+					restoredCaseAttribute(expression.value.name)) &&
+				ctx.ruleSet === "record" &&
+				"profile" in ctx &&
+				serverOnlySearchSlot(ctx.profile)
+			)
+				return nodes("text", "string", "one");
 			const row = expressionRowScope(expression.of, ctx);
 			const value = inferTerm(
 				expression.value,
@@ -5348,18 +5361,19 @@ function csqlFindings(
 			const carrier = parent && positionedRestoredSearchProperty(parent.node);
 			const isText =
 				carrier !== undefined &&
-				ctx.facts.caseTypes
-					.find((one) => one.name === carrier.caseType)
-					?.properties.some(
-						(one) =>
-							one.name === carrier.property &&
-							(one.data_type ?? "text") === "text",
-					);
+				(carrier.caseType === undefined ||
+					ctx.facts.caseTypes
+						.find((one) => one.name === carrier.caseType)
+						?.properties.some(
+							(one) =>
+								one.name === carrier.property &&
+								(one.data_type ?? "text") === "text",
+						));
 			if (position !== "runtime" || !isText)
 				found.push({
 					...refusal(
 						"arm-unavailable",
-						"Search can read one declared Text property from a restored case of one type, selected by position.",
+						"Search can read one Text property from a restored case selected by position, across all cases or within one type.",
 						"restored-case-position-projection",
 					),
 					path,

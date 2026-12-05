@@ -12,8 +12,8 @@
 //
 // Both predicates read the search-input instance, so a bare `input(...)` of
 // any sibling is meaningful here; an unanswered sibling holds no node there
-// and reads blank. A required condition can count restored cases of one
-// declared type. It reads the worker’s case database without a selected row.
+// and reads blank. A required condition can count the worker’s restored
+// cases, including across types. It reads the database without a selected row.
 //
 // A predicate is judged by whichever evaluator can run it. The scalar
 // evaluator on the calling thread runs everything except a pattern match:

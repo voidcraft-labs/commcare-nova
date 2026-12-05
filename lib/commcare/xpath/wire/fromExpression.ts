@@ -32,7 +32,6 @@ import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
-import { positionedRestoredSearchProperty } from "@/lib/domain/expression/ruleSets";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import {
 	expressionRowScope,
@@ -1354,12 +1353,10 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				throw new Error(
 					"A row projection must lower from a selected node-set path.",
 				);
-			const leaf = rowLeafSteps(expr.value, queryContext(expr.of, ctx));
-			const path = w.append(base, leaf);
-			const restored = positionedRestoredSearchProperty(expr);
-			return restored !== undefined && leaf[0] !== undefined
-				? { ...path, restoredPositionRead: { ...restored, property: leaf[0] } }
-				: path;
+			return w.append(
+				base,
+				rowLeafSteps(expr.value, queryContext(expr.of, ctx)),
+			);
 		}
 		case "value-list":
 			throw new Error(
