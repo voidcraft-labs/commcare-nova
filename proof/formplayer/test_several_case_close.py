@@ -526,6 +526,10 @@ def test_a_menu_listing_shared_forms_offers_the_sources_mixed_case_selection(
                     [*response["selections"], USE_SELECTED_VALUES],
                     selected_values=["a-patient", "b-visit"],
                 )
+                if screen_kind(screen) == "commands":
+                    command, = [index for index, listed in enumerate(screen["commands"])
+                                if listed["displayText"] == followup.name["en"]]
+                    screen = web.navigate([*screen["selections"], str(command)])
                 assert screen_kind(screen) == "form" and screen["title"] == followup.name["en"], screen
                 prompt, = [item for item in questions(screen["tree"]) if item.get("caption") == "How did the visit go?"]
                 answer = {prompt["ix"]: note}
