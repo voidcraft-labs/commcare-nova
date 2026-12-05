@@ -7,10 +7,8 @@ import {
 } from "kysely";
 import { Pool } from "pg";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
-import {
-	retainedKeyedCaseIds,
-	sourceFormNamespaces,
-} from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
+import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { retainedKeyedCaseIds } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
@@ -81,6 +79,9 @@ export function historicalCaseKeyClaims(
 			"r.push_token as mappingToken",
 			"r.ownership",
 			sql<Date | null>`uuid_extract_timestamp(r.id)`.as("startedAt"),
+			sql<Date | null>`uuid_extract_timestamp(r.claim_generation)`.as(
+				"rotatedAt",
+			),
 			"b.origin as baselineOrigin",
 			"b.nova_revision as baselineRevision",
 			"r.reviewed_nova_revision as reviewedNovaRevision",
@@ -112,7 +113,7 @@ export async function keyedCaseOriginsFromCheckpoint(
 			readonly revision: number;
 			readonly version: number;
 			readonly digest: string;
-			readonly namespaces: ReadonlySet<string>;
+			readonly source: HqAppSource;
 		}
 	>();
 	for (const claim of claims) {
@@ -204,7 +205,7 @@ export async function keyedCaseOriginsFromCheckpoint(
 				revision: baseline.novaRevision,
 				version: safePersistedSequence(saved.version),
 				digest: baseline.sourceDigest,
-				namespaces: sourceFormNamespaces(source),
+				source,
 			});
 	}
 	return { rows, published, comparisons };

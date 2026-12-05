@@ -256,12 +256,18 @@ it.each(["local removal", "ended claim"] as const)(
 	},
 );
 
-it.each([2, 3])(
-	"uses a checkpoint to rule out a Nova-only form only across consecutive saves (HQ version %i)",
-	async (reviewedVersion) => {
+it.each([
+	{ location: "a new form", reviewedVersion: 2, occupied: false },
+	{ location: "a new form", reviewedVersion: 3, occupied: false },
+	{ location: "an existing form", reviewedVersion: 2, occupied: false },
+	{ location: "an existing form", reviewedVersion: 2, occupied: true },
+] as const)(
+	"rules out a Nova-only operation in $location (HQ version $reviewedVersion, path occupied $occupied)",
+	async ({ location, reviewedVersion, occupied }) => {
+		const newForm = location === "a new form";
 		const local = {
 			id: "local_visit",
-			formUuid: testUuid("local visit form"),
+			formUuid: newForm ? testUuid("local visit form") : forms[0].formUuid,
 			fieldUuid: testUuid("local visit code"),
 			operationUuid: testUuid("local visit case change"),
 		};
@@ -280,11 +286,15 @@ it.each([2, 3])(
 			prefix,
 			publishedSource(original, prefix),
 		);
-		const recordComparison = async (seq: number, version: number) => {
+		const recordComparison = async (
+			seq: number,
+			version: number,
+			sourceDoc?: ReturnType<typeof fixture>,
+		) => {
 			const app = await loadApp(appId);
 			if (!app) throw new Error("The comparison app is missing.");
 			const source = publishedSource(
-				hydratePersistedBlueprint(app.blueprint),
+				sourceDoc ?? hydratePersistedBlueprint(app.blueprint),
 				prefix,
 			);
 			await h
@@ -328,11 +338,23 @@ it.each([2, 3])(
 				.where("deployment_id", "=", deployment)
 				.executeTakeFirstOrThrow();
 			const localSource = fixture([local]);
+			const added = localSource.forms[local.formUuid].caseOperations?.[0];
+			if (added?.placement?.kind !== "save-to-case")
+				throw new Error("The local change needs a physical block.");
 			const edited = produce(original, (doc) => {
-				doc.forms[local.formUuid] = localSource.forms[local.formUuid];
-				doc.fields[local.fieldUuid] = localSource.fields[local.fieldUuid];
-				doc.formOrder[doc.moduleOrder[0]].push(local.formUuid);
-				doc.fieldOrder[local.formUuid] = [local.fieldUuid];
+				if (newForm) {
+					doc.forms[local.formUuid] = localSource.forms[local.formUuid];
+					doc.fields[local.fieldUuid] = localSource.fields[local.fieldUuid];
+					doc.formOrder[doc.moduleOrder[0]].push(local.formUuid);
+					doc.fieldOrder[local.formUuid] = [local.fieldUuid];
+				} else {
+					doc.forms[local.formUuid].caseOperations?.push({
+						...added,
+						id: "save_independent",
+						target: { kind: "new", idFrom: forms[0].fieldUuid },
+						placement: { kind: "save-to-case", path: ["save_independent"] },
+					});
+				}
 			});
 			await commitGuardedBatch({
 				appId,
@@ -352,20 +374,24 @@ it.each([2, 3])(
 				 VALUES ($1,$2,$3,'sample','An independent sample',$4,'open','{}')`,
 				[appId, project, old.caseId, actor],
 			);
+			const renamed = produce(original, (doc) => {
+				doc.appName = "Samples for this year";
+			});
 			const removed = await commitGuardedBatch({
 				appId,
 				actorUserId: actor,
 				expectedProjectId: project,
 				kind: "autosave",
-				batchId: testUuid("remove the independent case form"),
-				mutations: admitMutationBatch([
-					{ kind: "removeForm", uuid: local.formUuid },
-					{ kind: "setAppName", name: "Samples for this year" },
-				]),
+				batchId: testUuid("remove the independent case change"),
+				mutations: admitMutationBatch(diffDocsToMutations(edited, renamed)),
 			});
-			await recordComparison(removed.seq, reviewedVersion);
+			await recordComparison(
+				removed.seq,
+				reviewedVersion,
+				occupied ? edited : undefined,
+			);
 			const repair = keyedCaseOriginRepair({}, checkpoint);
-			if (reviewedVersion !== 2) {
+			if (reviewedVersion !== 2 || occupied) {
 				await expect(repair.scan(appId)).rejects.toThrow("original HQ source");
 				return;
 			}
@@ -382,7 +408,7 @@ it.each([2, 3])(
 					prefix,
 					legacyScopes: expect.not.arrayContaining([
 						expect.objectContaining({
-							formUuid: local.formUuid,
+							operationUuid: local.operationUuid,
 						}),
 					]),
 				},
@@ -400,7 +426,7 @@ function publishedSource(
 	const { source } = servedHqApp(doc, 1, (xml) =>
 		Object.values(doc.forms).reduce((text, form) => {
 			const change = form.caseOperations?.[0];
-			if (!change) return text;
+			if (!change?.caseType) return text;
 			return text.replaceAll(
 				authoredCaseIdPrefix({
 					appId: doc.appId,
@@ -431,6 +457,11 @@ it.each([
 	{
 		ownership: "adopted",
 		baselineAfterRemoval: "push and restore",
+		caseType: "sample",
+	},
+	{
+		ownership: "adopted",
+		baselineAfterRemoval: "push and restore with a lost coordinate",
 		caseType: "sample",
 	},
 	{ ownership: "adopted", baselineAfterRemoval: "changes", caseType: "visit" },
@@ -560,11 +591,22 @@ it.each([
 				.where("deployment_id", "=", deployment)
 				.where("nova_operation_uuid", "=", member.operationUuid)
 				.execute();
-			if (baselineAfterRemoval === "push and restore") {
+			if (baselineAfterRemoval.startsWith("push and restore")) {
 				await softDeleteApp(appId, actor);
 				await expect(restoreApp(appId, actor)).resolves.toEqual({
 					stoppedPublishing: [],
 				});
+				if (
+					baselineAfterRemoval === "push and restore with a lost coordinate"
+				) {
+					await h
+						.db()
+						.updateTable("app_deployment_resources")
+						.set({ reviewed_nova_revision: null })
+						.where("deployment_id", "=", deployment)
+						.where("kind", "=", "app")
+						.execute();
+				}
 			}
 			await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
 				"original HQ source",

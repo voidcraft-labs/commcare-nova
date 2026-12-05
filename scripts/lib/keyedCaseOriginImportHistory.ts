@@ -239,7 +239,10 @@ export async function publishedCaseKeyCandidates(
 	appId: string,
 	projectId: string,
 	revision: number,
-	formIds?: Set<string>,
+	observe?: (
+		doc: BlueprintDoc,
+		scopes: readonly ReturnType<typeof heldKeyedScopes>[number][],
+	) => void,
 ) {
 	const boundaries = await tx
 		.selectFrom("app_change_fold_baselines")
@@ -259,9 +262,9 @@ export async function publishedCaseKeyCandidates(
 				observe(snapshot, heldProject) {
 					if (heldProject !== projectId || snapshot.forms === previous) return;
 					previous = snapshot.forms;
-					if (formIds)
-						for (const uuid of Object.keys(snapshot.forms)) formIds.add(uuid);
-					for (const scope of heldKeyedScopes(snapshot))
+					const heldScopes = heldKeyedScopes(snapshot);
+					observe?.(snapshot, heldScopes);
+					for (const scope of heldScopes)
 						scopes.set(JSON.stringify(scope), scope);
 				},
 			},

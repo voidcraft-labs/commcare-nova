@@ -2,8 +2,8 @@ import { type Kysely, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
 import {
-	sourceFormNamespaces,
-	sourceNamespaceMatchesForm,
+	heldKeyedCasePath,
+	retainedKeyedCaseChangeAbsent,
 } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
@@ -395,6 +395,38 @@ export function keyedCaseOriginRepair(
 					);
 					continue;
 				}
+				if (claim.rotatedAt !== null) {
+					// Older binaries erased the exact taken revision at release.
+					// The last rotation bounds that lost read, including one
+					// that kept the already matching local app revision.
+					const endOfRotationMillisecond = sql<Date>`${claim.rotatedAt}::timestamptz + interval '1 millisecond'`;
+					const lastBeforeRelease = await tx
+						.selectFrom((eb) =>
+							eb
+								.selectFrom("app_changes")
+								.select("seq")
+								.where("app_id", "=", coordinate.appId)
+								.where("ts", "<", endOfRotationMillisecond)
+								.unionAll(
+									eb
+										.selectFrom("app_change_fold_baselines")
+										.select("seq")
+										.where("app_id", "=", coordinate.appId)
+										.where("created_at", "<", endOfRotationMillisecond),
+								)
+								.as("before_rotation"),
+						)
+						.where("seq", "<=", coordinate.headSeq)
+						.select(({ fn }) => fn.max("seq").as("seq"))
+						.executeTakeFirstOrThrow();
+					if (lastBeforeRelease.seq !== null) {
+						readRevisions.set(
+							claim.mappingId,
+							safePersistedSequence(lastBeforeRelease.seq),
+						);
+						continue;
+					}
+				}
 				if (claim.startedAt === null) continue;
 				const earliest = claim.startedAt;
 				const latest = claim.endedAt;
@@ -439,10 +471,10 @@ export function keyedCaseOriginRepair(
 					const revision = readRevisions.get(mappingId);
 					if (revision === undefined) continue;
 					const comparison = checkpointFacts?.comparisons.get(mappingId);
-					const earlierForms = new Set<string>();
-					let currentNamespaces: ReadonlySet<string> | undefined;
+					const earlierOperations = new Set<string>();
+					let currentSource: ReturnType<typeof sourceFromBaseline> | undefined;
 					let currentDigest: string | undefined;
-					// An older Nova-only form can be ruled out only when the two
+					// An older Nova-only case change can be ruled out only when the two
 					// observed HQ saves cover its lifetime without an unseen save.
 					if (
 						comparison !== undefined &&
@@ -466,16 +498,18 @@ export function keyedCaseOriginRepair(
 							baseline.remoteAppId === claim.remoteAppId &&
 							baseline.novaRevision === revision
 						) {
-							currentNamespaces = sourceFormNamespaces(
-								sourceFromBaseline(baseline.source),
-							);
+							currentSource = sourceFromBaseline(baseline.source);
 							currentDigest = baseline.sourceDigest;
 							await publishedCaseKeyCandidates(
 								tx,
 								coordinate.appId,
 								coordinate.projectId,
 								comparison.revision,
-								earlierForms,
+								(doc) => {
+									for (const form of Object.values(doc.forms))
+										for (const operation of form.caseOperations ?? [])
+											earlierOperations.add(operation.uuid);
+								},
 							);
 						}
 					}
@@ -489,34 +523,72 @@ export function keyedCaseOriginRepair(
 						);
 						histories.set(revision, historical);
 					}
-					for (const scope of historical) {
+					const missingScopes = historical.filter((scope) => {
 						const member = caseKeyMember(scope);
-						if (
-							scopes.has(member) ||
-							known.has(JSON.stringify([mappingId, member]))
-						)
-							continue;
+						return (
+							!scopes.has(member) &&
+							!known.has(JSON.stringify([mappingId, member]))
+						);
+					});
+					const paths = new Map<
+						string,
+						Map<string, readonly string[] | undefined>
+					>();
+					if (currentSource !== undefined) {
+						for (const scope of missingScopes)
+							if (!earlierOperations.has(scope.operationUuid))
+								paths.set(JSON.stringify(scope), new Map());
+						if (paths.size)
+							await publishedCaseKeyCandidates(
+								tx,
+								coordinate.appId,
+								coordinate.projectId,
+								revision,
+								(doc, held) => {
+									for (const scope of held) {
+										const found = paths.get(JSON.stringify(scope));
+										if (!found) continue;
+										const path = heldKeyedCasePath(doc, scope);
+										found.set(JSON.stringify(path ?? null), path);
+									}
+								},
+							);
+					}
+					for (const scope of missingScopes) {
+						const found = paths.get(JSON.stringify(scope));
 						if (
 							comparison !== undefined &&
-							currentNamespaces !== undefined &&
-							!earlierForms.has(scope.formUuid) &&
-							![...comparison.namespaces, ...currentNamespaces].some((xmlns) =>
-								sourceNamespaceMatchesForm(
-									coordinate.appId,
-									scope.formUuid,
-									xmlns,
-								),
-							)
+							currentSource !== undefined &&
+							found !== undefined &&
+							!found.has("null")
 						) {
-							excluded.push({
-								mappingId,
-								scope,
-								revision,
-								digest: currentDigest,
-								previousRevision: comparison.revision,
-								previousDigest: comparison.digest,
-							});
-							continue;
+							const exact = [...found.values()].filter(
+								(path) => path !== undefined,
+							);
+							if (
+								exact.length > 0 &&
+								[comparison.source, currentSource].every((source) =>
+									retainedKeyedCaseChangeAbsent(
+										source,
+										coordinate.appId,
+										scope.formUuid,
+										exact,
+									),
+								)
+							) {
+								excluded.push({
+									mappingId,
+									scope,
+									paths: [...found.keys()].sort(),
+									revision,
+									digest: currentDigest,
+									version: comparison.version + 1,
+									previousRevision: comparison.revision,
+									previousDigest: comparison.digest,
+									previousVersion: comparison.version,
+								});
+								continue;
+							}
 						}
 						const prefix = authoredCaseIdPrefix({
 							appId: coordinate.appId,

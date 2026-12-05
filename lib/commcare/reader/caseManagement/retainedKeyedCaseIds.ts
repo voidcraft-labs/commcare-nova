@@ -1,5 +1,6 @@
 import type { BlueprintDoc } from "@/lib/domain";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
+import type { Uuid } from "@/lib/domain/uuid";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import { saveToCaseBlocks } from "../../casePlacementPlan";
 import type { HqAppSource } from "../../hq/appSource";
@@ -14,26 +15,112 @@ import {
 	readBinds,
 	readDataTree,
 	readSetvalues,
+	refusalBesidePredicates,
 } from "../xform/model";
 import { parseXFormSource } from "../xform/parse";
 import { keyedKey } from "./saveToCase";
 
-export function sourceFormNamespaces(source: HqAppSource): ReadonlySet<string> {
-	return new Set(
-		source.modules.flatMap((module) =>
-			module.forms.flatMap(({ xmlns }) => (xmlns === null ? [] : [xmlns])),
-		),
+function matchingSourceForms(
+	source: HqAppSource,
+	appId: string,
+	formUuid: Uuid,
+) {
+	return source.modules
+		.flatMap((module) => module.forms)
+		.filter(
+			({ xmlns }) =>
+				xmlns !== null &&
+				(xmlns === derivedFormXmlns(formUuid) ||
+					mintEntityUuid(appId, externalKey.form(xmlns)) === formUuid),
+		);
+}
+
+function readRetainedForm(
+	source: HqAppSource,
+	appId: string,
+	formUuid: Uuid,
+	name: string,
+) {
+	const matches = matchingSourceForms(source, appId, formUuid);
+	if (matches.length === 0) return undefined;
+	if (matches.length !== 1)
+		throw new Error(
+			"A keyed form cannot be matched to its own retained HQ source.",
+		);
+	const [{ xmlns, attachment }] = matches;
+	if (xmlns === null || attachment === null)
+		throw new Error("The retained keyed form is missing its source.");
+	const document = parseXml(attachment);
+	const accounting = new Accounting(inventoryIndex(), { log: "counts" });
+	const formPlace: HqPlace = {
+		kind: "form",
+		menu: 0,
+		form: 0,
+		menuName: "",
+		name,
+	};
+	const cursor = accounting.xml(document, 0, 0, formPlace);
+	const parsed = parseXFormSource({
+		document,
+		cursor,
+		accounting,
+		formPlace,
+		xmlns,
+		intentIds: new Set(),
+	});
+	if ("refused" in parsed)
+		throw new Error("The retained keyed form's source cannot be read.");
+	return {
+		parsed,
+		cursor,
+		formPlace,
+		tree: readDataTree(parsed, cursor, formPlace),
+	};
+}
+
+function physicalPath(site: ReturnType<typeof saveToCaseBlocks>[number]) {
+	return (
+		site.authoredPath ??
+		site.path.reduce((path, segment) => path.child(segment), site.scope)
 	);
 }
 
-export function sourceNamespaceMatchesForm(
+export function heldKeyedCasePath(
+	doc: BlueprintDoc,
+	scope: KeyedCaseScope,
+): readonly string[] | undefined {
+	const site = saveToCaseBlocks(doc, scope.formUuid).find(
+		({ subject }) =>
+			subject.kind === "operation" &&
+			subject.operationUuid === scope.operationUuid,
+	);
+	return site?.held
+		? physicalPath(site)
+				.segments()
+				.map(({ name }) => name)
+		: undefined;
+}
+
+/** Both endpoints of a recovery comparison must show the entire form or each
+ * historical block path absent. Refused or occupied paths are no evidence. */
+export function retainedKeyedCaseChangeAbsent(
+	source: HqAppSource,
 	appId: string,
-	formUuid: string,
-	xmlns: string,
+	formUuid: Uuid,
+	paths: readonly (readonly string[])[],
 ): boolean {
+	const read = readRetainedForm(source, appId, formUuid, formUuid);
+	if (read === undefined) return true;
+	const { tree } = read;
 	return (
-		xmlns === derivedFormXmlns(formUuid) ||
-		mintEntityUuid(appId, externalKey.form(xmlns)) === formUuid
+		paths.length > 0 &&
+		paths.every(
+			([root, ...steps]) =>
+				root === tree.root.name &&
+				steps.length > 0 &&
+				!refusalBesidePredicates(`/${[root, ...steps].join("/")}`, tree) &&
+				!tree.nodes.has(steps.join("/")),
+		)
 	);
 }
 
@@ -45,7 +132,6 @@ export function retainedKeyedCaseIds(
 	doc: BlueprintDoc,
 	source: HqAppSource,
 ): (KeyedCaseScope & { readonly prefix: string })[] {
-	const sourceForms = source.modules.flatMap((module) => module.forms);
 	const result: ReturnType<typeof retainedKeyedCaseIds> = [];
 	for (const form of Object.values(doc.forms)) {
 		const operations = new Map(
@@ -59,40 +145,9 @@ export function retainedKeyedCaseIds(
 			),
 		);
 		if (!operations.size) continue;
-		const matches = sourceForms.filter(
-			({ xmlns }) =>
-				xmlns !== null &&
-				sourceNamespaceMatchesForm(doc.appId, form.uuid, xmlns),
-		);
-		if (matches.length === 0) continue;
-		if (matches.length !== 1)
-			throw new Error(
-				"A keyed form cannot be matched to its own retained HQ source.",
-			);
-		const [{ xmlns, attachment }] = matches;
-		if (xmlns === null || attachment === null)
-			throw new Error("The retained keyed form is missing its source.");
-		const document = parseXml(attachment);
-		const accounting = new Accounting(inventoryIndex(), { log: "counts" });
-		const formPlace: HqPlace = {
-			kind: "form",
-			menu: 0,
-			form: 0,
-			menuName: "",
-			name: form.name,
-		};
-		const cursor = accounting.xml(document, 0, 0, formPlace);
-		const parsed = parseXFormSource({
-			document,
-			cursor,
-			accounting,
-			formPlace,
-			xmlns,
-			intentIds: new Set(),
-		});
-		if ("refused" in parsed)
-			throw new Error("The retained keyed form's source cannot be read.");
-		const tree = readDataTree(parsed, cursor, formPlace);
+		const read = readRetainedForm(source, doc.appId, form.uuid, form.name);
+		if (read === undefined) continue;
+		const { parsed, cursor, formPlace, tree } = read;
 		const { onAttributes } = readBinds(
 			parsed,
 			tree,
@@ -105,9 +160,7 @@ export function retainedKeyedCaseIds(
 			if (site.subject.kind !== "operation") continue;
 			const operation = operations.get(site.subject.operationUuid);
 			if (!operation) continue;
-			const path =
-				site.authoredPath ??
-				site.path.reduce((path, segment) => path.child(segment), site.scope);
+			const path = physicalPath(site);
 			const [root, ...steps] = path.segments();
 			if (root.name !== tree.root.name)
 				throw new Error("The retained keyed form has a different data root.");
