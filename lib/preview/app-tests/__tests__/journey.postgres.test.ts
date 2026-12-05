@@ -6638,132 +6638,168 @@ it.each([
 	},
 );
 
-it("reads the selected household’s tab and pages only its open members in signed Preview", async () => {
-	const source = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/household-member-detail-tab.json",
-			"utf8",
-		),
-	) as LaneReadInput;
-	const reading = await readForLane({ ...source, claims: "counts" });
-	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
-	const original = { ...reading.doc, appId: scope.appId };
-	const [menu] = original.moduleOrder;
-	const [, form] = original.formOrder[menu];
-	const tab = original.modules[menu].caseListConfig?.detailTabs?.find(
-		({ title }) => title === "Members",
-	);
-	if (!tab?.rowSource)
-		throw new Error("The imported Members tab has no record source.");
-	const members = tab.uuid;
-	const edit = mutationCommitVerdict(
-		original,
-		[{ kind: "renameModule", uuid: menu, newId: "Households and members" }],
-		LOOKUP_CONTEXT_UNAVAILABLE,
-	);
-	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
-	const doc = edit.nextDoc;
-	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-	await h.seedAppWithBlueprint(doc, {
-		id: scope.appId,
-		owner: scope.actorUserId,
-		projectId: scope.projectId,
-	});
-	const call = sharedJourneyCalls(doc);
-	let current = stepSchema.parse(
-		await call("startAppTest", {
-			purpose: "Check the household’s member Details tab",
-			platform: "web-apps",
-			scenario: {
-				records: [
+it.each(["browse", "search"] as const)(
+	"reads the selected household’s tab and pages only its open members in signed Preview (%s)",
+	{ timeout: 30_000 },
+	async (entry) => {
+		const source = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/household-member-detail-tab.json",
+				"utf8",
+			),
+		) as LaneReadInput;
+		const reading = await readForLane({ ...source, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const original = produce(
+			{ ...reading.doc, appId: scope.appId },
+			(draft) => {
+				if (entry !== "search") return;
+				const household = draft.modules[draft.moduleOrder[0]];
+				if (!household.caseListConfig)
+					throw new Error("The source has no case list.");
+				household.caseListConfig.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("member-details-household-search"),
+						"household_name",
+						"Name",
+						"text",
+						"case_name",
+					),
+				];
+				household.caseSearchConfig = {};
+			},
+		);
+		const [menu] = original.moduleOrder;
+		const [, form] = original.formOrder[menu];
+		const tab = original.modules[menu].caseListConfig?.detailTabs?.find(
+			({ title }) => title === "Members",
+		);
+		if (!tab?.rowSource)
+			throw new Error("The imported Members tab has no record source.");
+		const members = tab.uuid;
+		const edit = mutationCommitVerdict(
+			original,
+			[{ kind: "renameModule", uuid: menu, newId: "Households and members" }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		const doc = edit.nextDoc;
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		const call = sharedJourneyCalls(doc);
+		let current = stepSchema.parse(
+			await call("startAppTest", {
+				purpose: "Check the household’s member Details tab",
+				platform: "web-apps",
+				scenario: {
+					records: [
+						{
+							id: "household-opened",
+							caseType: "household",
+							name: "Selected household",
+						},
+						{
+							id: "household-neighbor",
+							caseType: "household",
+							name: "Empty household",
+						},
+						{
+							id: "household-outside",
+							caseType: "household",
+							name: "Different household",
+						},
+						{
+							id: "member-later",
+							caseType: "member",
+							name: "Alpha member",
+							parentId: "household-opened",
+							properties: { notes: "zulu" },
+						},
+						{
+							id: "member-earlier",
+							caseType: "member",
+							name: "Zulu member",
+							parentId: "household-opened",
+							properties: { notes: "alpha" },
+						},
+						{
+							id: "member-closed",
+							caseType: "member",
+							name: "Closed member",
+							parentId: "household-opened",
+							properties: { notes: "middle" },
+							closedOn: "2025-12-02T08:00:00.000Z",
+						},
+						{
+							id: "member-outside",
+							caseType: "member",
+							name: "Different household’s member",
+							parentId: "household-outside",
+							properties: { notes: "first" },
+						},
+					],
+				},
+			}),
+		);
+		const step = async (action: AppTestAction) => {
+			current = stepSchema.parse(
+				await call("continueAppTest", {
+					testId: current.testId,
+					expectedStep: current.step,
+					action,
+				}),
+			);
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		const opened = await step({ kind: "menu", moduleUuid: menu });
+		if (opened.screen === "menu") await step({ kind: "form", formUuid: form });
+		if (entry === "search") {
+			expect(
+				await step({
+					kind: "search",
+					answers: [{ name: "household_name", value: "Selected household" }],
+				}),
+			).toMatchObject({
+				screen: "results",
+				results: { rows: [{ case_id: "household-opened" }] },
+			});
+			const cases = sql.id(appTestNamespace(current.testId), "cases");
+			await sql`update ${cases} set case_name = 'Edited after Search'
+			where case_id = 'household-opened'`.execute(h.db());
+		}
+		expect(
+			await step({ kind: "select", caseIds: ["household-opened"] }),
+		).toMatchObject({
+			screen: "details",
+			record: { case_id: "household-opened", case_name: "Selected household" },
+			tabs: expect.arrayContaining([
+				{ uuid: members, title: "Members", selected: false },
+			]),
+		});
+		expect(await step({ kind: "detailTab", tabUuid: members })).toMatchObject({
+			records: {
+				offset: 0,
+				hasMore: false,
+				rows: [
 					{
-						id: "household-opened",
-						caseType: "household",
-						name: "Selected household",
-					},
-					{
-						id: "household-neighbor",
-						caseType: "household",
-						name: "Empty household",
-					},
-					{
-						id: "household-outside",
-						caseType: "household",
-						name: "Different household",
+						id: "member-earlier",
+						fields: [{ label: "Member", text: "Zulu member" }],
 					},
 					{
 						id: "member-later",
-						caseType: "member",
-						name: "Alpha member",
-						parentId: "household-opened",
-						properties: { notes: "zulu" },
-					},
-					{
-						id: "member-earlier",
-						caseType: "member",
-						name: "Zulu member",
-						parentId: "household-opened",
-						properties: { notes: "alpha" },
-					},
-					{
-						id: "member-closed",
-						caseType: "member",
-						name: "Closed member",
-						parentId: "household-opened",
-						properties: { notes: "middle" },
-						closedOn: "2025-12-02T08:00:00.000Z",
-					},
-					{
-						id: "member-outside",
-						caseType: "member",
-						name: "Different household’s member",
-						parentId: "household-outside",
-						properties: { notes: "first" },
+						fields: [{ label: "Member", text: "Alpha member" }],
 					},
 				],
 			},
-		}),
-	);
-	const step = async (action: AppTestAction) => {
-		current = stepSchema.parse(
-			await call("continueAppTest", {
-				testId: current.testId,
-				expectedStep: current.step,
-				action,
-			}),
-		);
-		expect(current.observation.error).toBeUndefined();
-		return current.observation;
-	};
-	const opened = await step({ kind: "menu", moduleUuid: menu });
-	if (opened.screen === "menu") await step({ kind: "form", formUuid: form });
-	expect(
-		await step({ kind: "select", caseIds: ["household-opened"] }),
-	).toMatchObject({
-		screen: "details",
-		record: { case_id: "household-opened" },
-		tabs: expect.arrayContaining([
-			{ uuid: members, title: "Members", selected: false },
-		]),
-	});
-	expect(await step({ kind: "detailTab", tabUuid: members })).toMatchObject({
-		records: {
-			offset: 0,
-			hasMore: false,
-			rows: [
-				{
-					id: "member-earlier",
-					fields: [{ label: "Member", text: "Zulu member" }],
-				},
-				{
-					id: "member-later",
-					fields: [{ label: "Member", text: "Alpha member" }],
-				},
-			],
-		},
-	});
-	expect(await step({ kind: "page", offset: 1 })).toMatchObject({
-		records: { offset: 1, rows: [{ id: "member-later" }] },
-	});
-	await step({ kind: "finish" });
-});
+		});
+		expect(await step({ kind: "page", offset: 1 })).toMatchObject({
+			records: { offset: 1, rows: [{ id: "member-later" }] },
+		});
+		await step({ kind: "finish" });
+	},
+);

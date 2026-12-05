@@ -116,6 +116,7 @@ import {
 import {
 	appTestRecords,
 	appTestSearchWorld,
+	offeredAppTestRows,
 	prepareAppTestRecords,
 } from "./records";
 import { submitAppTest } from "./submission";
@@ -1158,6 +1159,49 @@ async function advanceAutomaticChoices(
 	return cursor;
 }
 
+function appTestRecordSelection(
+	context: AppTestContext,
+	screen: Extract<AppTestScreen, { kind: "records" }>,
+) {
+	const mod = context.doc.modules[screen.moduleUuid];
+	const multiple =
+		!screen.formEntry && caseSelectionCardinality(mod) !== "single";
+	const rowAction = caseSelectionRowAction({
+		hasDetails: appTestRecordsHaveDetails(
+			context,
+			screen,
+			!!mod.caseListConfig &&
+				orderedColumns(mod.caseListConfig, "detail").some(
+					(column) => column.visibleInDetail !== false,
+				),
+		),
+		multiple,
+		canContinue: appTestCanContinue(context, screen),
+	});
+	return { multiple, rowAction };
+}
+
+function appTestOpenDetails(
+	state: AppTestSessionState,
+	screen: Extract<AppTestScreen, { kind: "records" }>,
+	caseId: string,
+): AppTestSessionState {
+	return {
+		...state,
+		screen: {
+			kind: "details",
+			moduleUuid: screen.moduleUuid,
+			caseId,
+			source: {
+				...screen,
+				resultSnapshot: undefined,
+				offeredResultIds: undefined,
+			},
+		},
+		history: [...state.history, appTestHistoryEntry(screen, state.selections)],
+	};
+}
+
 export async function advanceAppTest(
 	context: AppTestContext,
 	scope: Scope,
@@ -1688,6 +1732,37 @@ async function advanceAppTestOnScreen(
 						: [];
 			if (caseIds.length === 0)
 				throw new AppTestActionError("Check at least one record to continue.");
+			if (
+				!staged &&
+				screen.kind === "records" &&
+				screen.resultSnapshot &&
+				screen.offeredResultIds &&
+				appTestRecordSelection(context, screen).rowAction === "detail"
+			) {
+				if (caseIds.length !== 1)
+					throw new AppTestActionError("Choose one record on this screen.");
+				const [caseId] = caseIds;
+				if (!screen.offeredResultIds.includes(caseId))
+					throw new AppTestActionError(
+						"A selected record is not on this page of results.",
+					);
+				// Open the Results row the worker was offered. A fresh Search could
+				// drop that identity or change the records visible inside Details.
+				next = appTestOpenDetails(state, screen, caseId);
+				const { result } = await appTestDetails(context, scope, next);
+				if (result.kind !== "row")
+					throw new AppTestActionError("This record is no longer available.");
+				extra = {
+					selected: [
+						{
+							id: caseId,
+							name: result.row.case_name,
+							values: Object.fromEntries(caseRowToFormPreload(result.row)),
+						},
+					],
+				};
+				break;
+			}
 			if (!staged && screen.kind === "records" && !screen.formEntry) {
 				const flatClose = appTestFlatSelection(
 					context.doc,
@@ -1743,9 +1818,7 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError(
 					"Choose distinct records from the visible results.",
 				);
-			const rows = read.result.grouped
-				? read.result.grouped.groups.flatMap((group) => group.rows.slice(0, 1))
-				: read.result.rows;
+			const rows = offeredAppTestRows(read.result);
 			const eligible = new Map(rows.map((row) => [row.case_id, row]));
 			const selected = caseIds.map((id) => {
 				const row = eligible.get(id);
@@ -1763,46 +1836,23 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError(
 					"This list chooses eligible records automatically.",
 				);
-			const multiple =
-				!recordsScreen.formEntry && caseSelectionCardinality(mod) !== "single";
-			const rowAction = caseSelectionRowAction({
-				hasDetails: appTestRecordsHaveDetails(
-					context,
-					recordsScreen,
-					!!mod.caseListConfig &&
-						orderedColumns(mod.caseListConfig, "detail").some(
-							(column) => column.visibleInDetail !== false,
-						),
-				),
-				multiple,
-				canContinue: appTestCanContinue(context, recordsScreen),
-			});
+			const { multiple, rowAction } = appTestRecordSelection(
+				context,
+				recordsScreen,
+			);
 			if (!multiple && selected.length !== 1)
 				throw new AppTestActionError("Choose one record on this screen.");
 			if (!multiple && rowAction === "detail")
-				next = {
-					...read.state,
-					screen: {
-						kind: "details",
-						moduleUuid: recordsScreen.moduleUuid,
-						caseId: selected[0].case_id,
-						source:
-							screen.kind === "records" &&
-							screen.resultDetails?.some(
-								({ caseId }) => caseId === selected[0].case_id,
-							)
-								? {
-										...recordsScreen,
-										resultSnapshot: undefined,
-										resultDetails: screen.resultDetails,
-									}
-								: { ...recordsScreen, resultSnapshot: undefined },
-					},
-					history: [
-						...state.history,
-						appTestHistoryEntry(read.state.screen, state.selections),
-					],
-				};
+				next = appTestOpenDetails(
+					read.state,
+					screen.kind === "records" &&
+						screen.resultDetails?.some(
+							({ caseId }) => caseId === selected[0].case_id,
+						)
+						? { ...recordsScreen, resultDetails: screen.resultDetails }
+						: recordsScreen,
+					selected[0].case_id,
+				);
 			else if (isCaseListMenuItemList(context, recordsScreen))
 				/* A case list menu entry's list holds no form: the choice takes
 				 * the entry's route from the list with nothing chosen. */
