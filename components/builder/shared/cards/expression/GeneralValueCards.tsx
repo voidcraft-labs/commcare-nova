@@ -43,6 +43,7 @@ interface GeneralValueCardProps<
 		| "negate"
 		| "here"
 		| "call"
+		| "detail-language"
 		| "case-list-search-text"
 		| "case-list-lookup-count"
 		| "value-list",
@@ -130,6 +131,16 @@ export function CaseListLookupCountCard(
 		<p className="text-[13px] text-nova-text-muted">
 			How many distinct results the companion app returned. This is blank until
 			the companion returns results.
+		</p>
+	);
+}
+
+export function DetailLanguageCard(
+	_props: GeneralValueCardProps<"detail-language">,
+) {
+	return (
+		<p className="text-[13px] text-nova-text-muted">
+			The worker’s language code, or the value the app sets for that language.
 		</p>
 	);
 }

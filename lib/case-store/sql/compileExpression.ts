@@ -348,6 +348,8 @@ export function compileExpression(
 						"The checker admits a list of values only as the other side of `=` or `!=`, which `compilePredicate.ts::compileValueListEquality` compiles as exact text equality with the stored value.",
 				}),
 			);
+		case "detail-language":
+			return sql<string>`${ctx.bindings.detailLanguage ?? ""}`;
 		case "case-text":
 		case "itext":
 		case "choice-name":

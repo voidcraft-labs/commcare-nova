@@ -1553,6 +1553,9 @@ export function slotContext(
 					: deviceLookup
 						? { formAnswers: false, caseData: true }
 						: {}),
+				detailLanguage:
+					slot.slot === "case_list_column_expression" ||
+					slot.slot === "case_list_sort_expression",
 				searchInputs:
 					searchResultCalculation || companionSearchStorage !== undefined
 						? (module.caseListConfig?.searchInputs ?? []).map((input) => ({

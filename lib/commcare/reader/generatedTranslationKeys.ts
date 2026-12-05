@@ -143,13 +143,13 @@ export function classifyGeneratedTranslationKeys(
 ): readonly GeneratedKeyVerdict[] {
 	return held.map((one): GeneratedKeyVerdict => {
 		if (one.value === "") return { kind: "inert" };
-		// HQ refers to this technical language code only in its mobile report
-		// table (mobile_ucr.py), never on a screen of a document Nova admits.
-		if (one.id === "lang.current") return { kind: "inert" };
 		const wording =
 			table.wordingUnits && Object.hasOwn(table.wordingUnits, one.id)
 				? table.wordingUnits[one.id]
 				: undefined;
+		// The code appears in every locale table. An admitted app consumes it
+		// only where HQ binds it in a calculated case column.
+		if (one.id === "lang.current" && !wording) return { kind: "inert" };
 		const own: GeneratedKeyVerdict = wording
 			? { kind: "wording", unit: wording, value: one.value }
 			: { kind: "not-yet" };

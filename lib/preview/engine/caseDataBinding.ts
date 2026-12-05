@@ -833,6 +833,7 @@ async function prepareRunningCaseRead(
 			expressionInputValues,
 			args.viewerTimeZone,
 			args.viewerLocation ?? null,
+			environment?.doc,
 		),
 		...(chosenCaseIds === undefined ? {} : { chosenCaseIds }),
 	};
@@ -2563,6 +2564,7 @@ export async function loadCaseDataAction(
 				expressionInputValues,
 				viewerTimeZone,
 				viewerLocation ?? null,
+				environment?.doc,
 			),
 			caseTypeSchemas:
 				environment === undefined

@@ -48,6 +48,8 @@ export interface SlotProfile {
 	/** The `case-list-search-text` arm: a form's questions and Connect
 	 * settings, which Core evaluates with the entry's session data. */
 	readonly caseListSearchText: boolean;
+	/** HQ binds the detail locale variable only when it builds a calculated column. */
+	readonly detailLanguage: boolean;
 	/** `window_width`: only a slot CommCare evaluates while a menu or a list
 	 * loads, the one request HQ's Web Apps client sends the width with
 	 * (`formplayer/menus/api.js`); a form request carries none, and a fresh
@@ -76,6 +78,7 @@ export function slotProfile(
 			| "patternMatching"
 			| "here"
 			| "caseListSearchText"
+			| "detailLanguage"
 			| "windowWidth"
 			| "captureLinkWholeValue"
 		>
@@ -94,6 +97,7 @@ export function slotProfile(
 		patternMatching: false,
 		here: false,
 		caseListSearchText: false,
+		detailLanguage: false,
 		windowWidth: false,
 		captureLinkWholeValue: false,
 		...facts,

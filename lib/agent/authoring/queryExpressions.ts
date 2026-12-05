@@ -655,6 +655,10 @@ function compiler(bindings: QueryBindings) {
 				term: { kind: "capture-link", field: question.uuid },
 			};
 		}
+		if (name === "detail-language") {
+			arity(name, args);
+			return { kind: "detail-language" };
+		}
 		if (name === "case-text") {
 			arity(name, args);
 			return { kind: "case-text", textUuid: uuidSchema.parse(string(args[0])) };
