@@ -572,10 +572,7 @@ describe("module slots — paths resolve with the promised shape", () => {
 					(slot?.searchInputKinds?.includes(armKind) ?? false) &&
 					(slot?.searchInputWidgets === undefined ||
 						(armWidget !== undefined &&
-							slot.searchInputWidgets.includes(armWidget))) &&
-					!slot?.searchInputWidgetExceptions?.some(
-						({ kind, widget }) => kind === armKind && widget === armWidget,
-					);
+							slot.searchInputWidgets.includes(armWidget)));
 				const property = arm.shape[key];
 				const canHoldValue =
 					property !== undefined && !(unwrap(property) instanceof z.ZodNever);
