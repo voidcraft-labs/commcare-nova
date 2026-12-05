@@ -41407,55 +41407,20 @@
 	{
 		"id": "hq-questions/save-to-case-worker-in-nested-query-repeat",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-inside-a-repeat",
+		"entry": "questions/model-iteration-repeat-nested-in-another-repeat-of-any-kind",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "members/rounds"
+		},
 		"change": {
 			"op": "named",
-			"name": "save_to_case_worker_in_query_repeat"
-		},
-		"second": {
-			"entry": "questions/model-iteration-repeat-nested-in-another-repeat-of-any-kind",
-			"standing": "fix-in-hq",
-			"place": {
-				"kind": "question",
-				"menu": 0,
-				"form": 0,
-				"menuName": "Questions",
-				"formName": "Survey",
-				"path": "members/rounds"
-			},
-			"change": {
-				"op": "named",
-				"name": "nest_save_to_case_worker_query_repeat"
-			}
-		},
-		"holds": [
-			{
-				"key": [
-					"form",
-					{
-						"$xmlns": [
-							0,
-							0
-						]
-					}
-				],
-				"pointer": "/caseOperations/0/target/kind",
-				"value": "worker-record"
-			},
-			{
-				"key": [
-					"form",
-					{
-						"$xmlns": [
-							0,
-							0
-						]
-					}
-				],
-				"pointer": "/caseOperations/0/writes/0/property",
-				"value": "last_member"
-			}
-		]
+			"name": "nest_save_to_case_worker_query_repeat"
+		}
 	},
 	{
 		"id": "hq-questions/second-default",
