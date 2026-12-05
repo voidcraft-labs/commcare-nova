@@ -312,25 +312,83 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
                 assert receipt["form"]["normal"] and receipt["form"]["xmlns"] == form.xmlns, receipt
                 [block] = [
                     item for item in etree.fromstring(submission).iter(f"{{{CASE}}}case")
-                    if item.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == ANSWER
+                    if all(item.findtext(f"{{{CASE}}}update/{{{CASE}}}{name}") == ANSWER for name in keys)
                 ]
                 case_id = block.get("case_id")
                 row = receipt["cases"][case_id]
-                assert row["type"] == target_type and row["properties"][key] == ANSWER, receipt
+                assert row["type"] == target_type, receipt
                 if target == "worker":
                     assert case_id == release.usercase_id
+                    [(before, after)] = observed_sync
+                    assert all(
+                        (before["externalId"] if name == "external_id" else before["properties"].get(name)) == ANSWER
+                        for name in keys
+                    ), before
+                    if any(name in keys for name in ("external_id", "hq_user_id")):
+                        assert before["externalId"] == ANSWER and before["caseId"] != after["caseId"]
+                        assert after["externalId"] == release.worker.get_id
+                        assert after["properties"]["hq_user_id"] == release.worker.get_id
+                    elif keys == ("first_name", "username", "email"):
+                        assert after["caseId"] == before["caseId"]
+                        assert all(after["properties"].get(name) != ANSWER for name in keys)
+                    else:
+                        assert after["caseId"] == before["caseId"]
+                        assert all(after["properties"].get(name) == ANSWER for name in keys)
+                    write_evidence(f"worker-{keys[0]}-{stage}-profile-sync", {"before": before, "after": after})
                 else:
+                    assert row["properties"][key] == ANSWER, receipt
                     assert block.findtext(f"{{{CASE}}}index/{{{CASE}}}parent") in receipt["cases"]
 
         observe_submission("hq")
-        if target == "child":
-            later_review = republish_linked_form(
-                author, source, app_id, 0, position, question, "unicode-basic-child-case",
-                capture_source=lambda value: write_evidence("unicode-basic-child-reader-source", value),
-            )
-            assert stored_mapping(state, app_id)[key].question_path == question
-            observe_submission("nova-reopened")
-            later_review()
+        if not round_trip:
+            return
+
+        def check_imported(source):
+            if target == "worker":
+                assert all(prop["slug"] not in keys for prop in source.get("userProperties", {}).values())
+            return []
+
+        journey = f"basic-{target}-{key}"
+        later_review = republish_linked_form(
+            author, source, app_id, 0, position, question, journey,
+            capture_source=lambda value: write_evidence(f"{journey}-reader-source", value),
+            extra_mutations=check_imported,
+        )
+        assert all(stored_mapping(state, app_id)[name].question_path == question for name in keys)
+        observe_submission("nova-reopened")
+        later_review()
+
+
+@pytest.mark.parametrize("length", [256, 1024])
+def test_hq_case_dictionary_refuses_worker_keys_longer_than_255(hq, editor_driver, length):
+    from django.db import DataError
+
+    from proof.editors.conftest import write_evidence
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.ops import MatrixChangeRefused
+    from proof.matrix.registry import base
+
+    source = base("hq-case-management")
+    key = "w" + "e" * (length - 1)
+
+    def change(actions):
+        actions["usercase_update"]["update"][key] = {
+            "question_path": "/data/visit_note", "update_mode": "always",
+            "doc_type": "ConditionalCaseUpdate",
+        }
+
+    with hq_check(source.configuration) as (state, _):
+        author = Authoring(state, {}, source.id, editor_driver, state.operation)
+        app_id = source.build(author)
+        with pytest.raises(MatrixChangeRefused, match=r"character varying\(255\)") as refused, state.fork():
+            _pages.save_case_management(author, app_id, 0, 1, change=change, what="save a long worker case key")
+        assert isinstance(refused.value.__cause__, DataError), refused.value
+        form = operations.held_app(state, app_id).get_module(0).get_form(1)
+        assert key not in form.actions.usercase_update.update
+        write_evidence(f"worker-case-key-editor-refusal-{length}", {
+            "length": length, "status": str(refused.value.__cause__),
+        })
 
 
 def _kept_basic_mapping(state, app_id, form_id):

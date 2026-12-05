@@ -334,6 +334,32 @@ def generated_menu_icon(holder, scenario):
     return change
 
 
+def translated_menu_icon_mount(holder, address, *, package_media_file):
+    """The App Strings editor can name an Android reference mount verbatim."""
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+
+    key = "modules.m0.icon"
+
+    def change(stored):
+        app = operations.held_app(holder.unit, holder.app_id)
+        if package_media_file:
+            ordinary = app.modules[0].media_image["en"]
+            translated = "jr://file/commcare/media/" + address.removeprefix("jr://media/")
+            app.multimedia_map[translated] = app.multimedia_map[ordinary]
+            app.modules[0].forms[0].media_image["en"] = translated
+            app.save()
+        author = Authoring(holder.unit, {}, holder.document.id, operation=holder.unit.operation)
+        _pages.save_ui_translations(author, holder.app_id, {"en": {key: address}})
+        saved = operations.held_app(holder.unit, holder.app_id)
+        assert saved.translations["en"][key] == address
+        stored.clear()
+        stored.update(saved.to_json())
+
+    return change
+
+
 @contextmanager
 def served(published: Published, runner, *, label="A", change=None, database=None):
     """The published app (as it stands where this is entered) served to ``runner`` by HQ's own views

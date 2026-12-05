@@ -64,6 +64,19 @@ export function isUnmappedNavigationRecording(address: string): boolean {
 	);
 }
 
+export function isMountedNavigationAddress(address: string): boolean {
+	return /^jr:\/\/(?:archive|asset|media)\/.+/.test(address) &&
+		!/[\0\r\n]/.test(address);
+}
+
+/** Android translates the media mount before looking at the installed files. */
+export function androidNavigationMediaPath(address: string): string | undefined {
+	const mount = "jr://media/";
+	return address.startsWith(mount) && address.length > mount.length
+		? `jr://file/commcare/media/${address.slice(mount.length)}`
+		: undefined;
+}
+
 export function navigationLanguageEntrySchema<T extends IconRef>(
 	icon: z.ZodType<T>,
 ) {
@@ -76,6 +89,7 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 				(address) =>
 					isNavigationIconAddress(address) ||
 					isUnmappedNavigationRecording(address) ||
+					isMountedNavigationAddress(address) ||
 					isUnresolvedNavigationIconAddress(address),
 			)
 			.optional(),

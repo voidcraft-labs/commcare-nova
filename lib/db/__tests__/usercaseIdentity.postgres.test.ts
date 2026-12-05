@@ -579,8 +579,10 @@ it.each(["external_id", "hq_user_id"] as const)(
 			worker_profile_origin_id: ACTOR,
 			properties: { hq_user_id: ACTOR },
 		});
-		expect((await store.readWorkerRecord?.(app.appId))?.case?.case_id).toBe(
-			replacement.case_id,
+		const deviceRecord = await store.readWorkerRecord?.(app.appId);
+		expect(deviceRecord?.hasHistory).toBe(true);
+		expect(deviceRecord?.case?.case_id).toBe(
+			property === "external_id" ? undefined : replacement.case_id,
 		);
 		expect((await ensure({ ...app, doc })).stored?.external_id).toBe(
 			property === "external_id" ? undefined : ACTOR,
@@ -634,7 +636,11 @@ it("does not write a normal case whose id happens to equal the worker id", async
 			app.appId,
 		]);
 	const result = await submitOpened(mutation, app.appId, doc);
-	expect(result.kind).toBe("case-not-found");
+	expect(result).toMatchObject({
+		kind: "error",
+		message:
+			"The worker's record is missing or has changed. Reopen the form to load the current record.",
+	});
 	expect(await rows(app.appId)).toEqual([]);
 	const actual = await store.query({
 		reading: SEARCH_READING,

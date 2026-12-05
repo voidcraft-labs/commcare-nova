@@ -188,7 +188,7 @@ export function prepareEntryPointLaunch(args: {
 					...(row.case_type !== requirement.caseType && {
 						caseType: row.case_type,
 					}),
-					caseName: row.case_name,
+					caseName: blank ? "" : row.case_name,
 					caseProperties: blank
 						? {}
 						: Object.fromEntries(caseRowToFormPreload(row)),

@@ -2076,6 +2076,28 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-navigation-installed-media-alias",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "An App Strings navigation icon uses Android’s media mount to reach an installed file",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-installed-media-alias",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the translated address and the ordinary carrier’s installed path. Android resolves the mount when that installation includes the file. Web Apps leaves the icon blank.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The translated address under the generated icon key and the installed ordinary image path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-local-address-without-file",
 		"area": "application-and-settings",
 		"section": "Application",

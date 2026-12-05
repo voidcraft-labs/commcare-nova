@@ -70,7 +70,10 @@ import {
 	serverRecordsRead,
 	serverSearchResults,
 } from "./engine/serverSearchRead";
-import { signReceiptRunTransition } from "./engine/signedFormOpening";
+import {
+	signAndroidEntryPointOpening,
+	signReceiptRunTransition,
+} from "./engine/signedFormOpening";
 import { readPreviewLookup } from "./engine/workerLookupScope";
 import {
 	type CompletedFormSearch,
@@ -857,6 +860,58 @@ export async function launchEntryPointAction(input: {
 			});
 			if (visible.kind === "refused")
 				return { ...visible, claimCaseIds: result.claimCaseIds };
+		}
+		const androidChoices =
+			result.kind === "ready"
+				? result.launch.formTarget?.entryChoices
+				: undefined;
+		const androidBlankIds =
+			result.kind === "ready"
+				? new Set(result.blankCaseIds)
+				: new Set<string>();
+		const blankChoices = androidChoices?.filter((choice) =>
+			androidBlankIds.has(choice.caseId),
+		);
+		if (
+			result.kind === "ready" &&
+			context.device.platform === "android" &&
+			context.sessionId &&
+			result.launch.location.kind === "form" &&
+			androidChoices &&
+			blankChoices?.length
+		) {
+			const { location } = result.launch;
+			const run = uuidSchema.parse(argumentRun ?? randomUUID());
+			const androidOpening = signAndroidEntryPointOpening(
+				process.env.BETTER_AUTH_SECRET ?? "",
+				{
+					app: args.appId,
+					project: context.scope.projectId,
+					actor: context.identity.actorUserId,
+					session: context.sessionId,
+					worker: context.identity.ownerId,
+					persona: context.identity.personaUuid ?? null,
+					device: context.device,
+					module: location.moduleUuid,
+					form: location.formUuid,
+					revision: args.expectedSeq,
+					run,
+				},
+				{
+					entryPoint: args.entryPointUuid,
+					blankCaseIds: [
+						...new Set(blankChoices.map((choice) => choice.caseId)),
+					],
+				},
+				androidChoices.map(({ selectionUuid, caseId }) => ({
+					selection: selectionUuid,
+					caseId,
+				})),
+			);
+			result = {
+				...result,
+				launch: { ...result.launch, run, androidOpening },
+			};
 		}
 		if (
 			result.kind === "ready" &&
