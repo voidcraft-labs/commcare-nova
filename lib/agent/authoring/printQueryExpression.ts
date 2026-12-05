@@ -219,6 +219,8 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "restored-links":
 				return `index/${value.identifier ?? "*"}${value.detail === "record-type" ? "/@case_type" : value.detail ? "/@relationship" : ""}`;
 			case "choice-row-node":
+				if (value.detail === "children") return "*";
+				if (value.detail === "search-field-name") return "@name";
 				return value.detail === "record-type"
 					? "@case_type"
 					: value.detail
@@ -226,6 +228,8 @@ export function queryPrinter(context: QueryPrintContext) {
 							? "@key"
 							: "@relationship"
 						: ".";
+			case "search-field-nodes":
+				return `instance('${value.legacySearchInstance ? "search-input" : "search-input:results"}')/input/${value.anyChild ? "*" : "field"}`;
 			case "restored-property":
 				return call(
 					value.attribute ? "record-attribute" : "stored-property",

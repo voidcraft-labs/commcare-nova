@@ -1097,6 +1097,17 @@ function searchInputUses(
 	if (input.hidden === true && wanted("hidden-search-field"))
 		uses.push(slotUse("hidden-search-field", owner, `${path}.hidden`));
 	const type = "type" in input ? input.type : undefined;
+	if (
+		input.hidden !== true &&
+		(type === "select" || type === "checkboxes") &&
+		"options" in input &&
+		input.options.kind === "query" &&
+		input.options.labelAsTranslationId &&
+		wanted("search-choice-translation-label")
+	)
+		uses.push(
+			slotUse("search-choice-translation-label", owner, `${path}.options`),
+		);
 	if (type === "date" && wanted("search-field-single-date"))
 		uses.push(slotUse("search-field-single-date", owner, `${path}.type`));
 	if (type === "multi-select" && wanted("search-field-multiple-choice"))

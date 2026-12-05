@@ -14,6 +14,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import { log } from "@/lib/logger";
 import { parseLookupRevision } from "@/lib/lookup/schema";
+import type { LookupTableDefinition } from "@/lib/lookup/types";
 import { AuthoringInputError, ReadProjectionError } from "../errors";
 import { projectAuthoringReadInContext, type ReadToolName } from "../output";
 
@@ -44,15 +45,18 @@ const services = {
 const serviceName =
 	"{{= instance('services')/services_list/services[code = 'one'][1]/name}}";
 
-async function populatedApp() {
+async function populatedApp(
+	extraTables: readonly LookupTableDefinition[] = [],
+) {
+	const definitions = [services, ...extraTables];
 	const h = makeAuthoringHarness(
 		{
 			lookupCatalog: async () => ({
 				projectId: "project-test",
 				projectRevision: parseLookupRevision("1"),
-				definitions: [services],
+				definitions,
 			}),
-			lookupDefinitions: echoLookupDefinitions([services]),
+			lookupDefinitions: echoLookupDefinitions(definitions),
 		},
 		namedFormFixture(
 			[
@@ -840,4 +844,124 @@ it("reads captured-file case writes through both form and operation reads", asyn
 	).toMatchObject({ ok: true });
 	const result = await h.call("getCaseOperations", { formUuid: "Visit" });
 	expect(JSON.stringify(result)).toContain("capture-link(#form/portrait)");
+});
+
+it("edits a Search choice path using the expressions returned by getModule", async () => {
+	const h = await populatedApp();
+	const field = {
+		kind: "simple",
+		type: "select",
+		name: "client_name",
+		label: "Client name",
+		property: "case_name",
+		options: {
+			kind: "query",
+			tableId: services.id,
+			rows: "instance('item-list:services')/services_list/services/code[. = 'one']",
+			rowLabel: ".",
+			rowValue: ".",
+			rowSort: ".",
+		},
+	};
+	expect(
+		await h.call("addSearchInputs", {
+			moduleUuid: "Clients",
+			searchInputs: [field],
+		}),
+	).toMatchObject({ ok: true });
+	const read = async () => {
+		const result = z
+			.object({
+				case_list_config: z.object({
+					searchInputs: z.array(
+						z.object({
+							uuid: z.string(),
+							name: z.string(),
+							label: z.string(),
+							options: z.unknown().optional(),
+						}),
+					),
+				}),
+			})
+			.parse(await h.call("getModule", { moduleUuid: "Clients" }));
+		const saved = result.case_list_config.searchInputs.find(
+			({ name }) => name === field.name,
+		);
+		if (!saved)
+			throw new Error("The calculated Search choices were not returned.");
+		return saved;
+	};
+	const before = await read();
+	const options = z
+		.object({
+			rows: z.string(),
+			rowLabel: z.string(),
+			rowValue: z.string(),
+			rowSort: z.string(),
+		})
+		.passthrough()
+		.parse(before.options);
+	expect(options.rows).toContain("services");
+	expect(options.rowValue).toBe(".");
+	expect(
+		await h.call("updateSearchInput", {
+			moduleUuid: "Clients",
+			searchInputUuid: before.uuid,
+			searchInput: { ...field, label: "Choose a client name", options },
+		}),
+	).toMatchObject({ ok: true });
+	expect(await read()).toEqual({ ...before, label: "Choose a client name" });
+});
+
+it("requires a second table used by Search choice order to be loaded by the same entry", async () => {
+	const wards: LookupTableDefinition = {
+		id: lookupTableIdSchema.parse("0198c0de-0000-7000-8000-0000000000d0"),
+		name: "Wards",
+		tag: "wards",
+		definitionRevision: parseLookupRevision("0"),
+		columns: [
+			{
+				id: lookupColumnIdSchema.parse("0198c0de-0000-7000-8000-0000000000d1"),
+				wireName: "name",
+				label: "Name",
+				dataType: "text",
+			},
+		],
+	};
+	const h = await populatedApp([wards]);
+	const seed = "instance('item-list:wards')/wards_list/wards[1]/name";
+	const field = {
+		kind: "simple",
+		type: "select",
+		name: "service",
+		label: "Service",
+		property: "case_name",
+		options: {
+			kind: "query",
+			tableId: services.id,
+			rows: "instance('item-list:services')/services_list/services",
+			rowLabel: "name",
+			rowValue: "code",
+			rowSort: seed,
+		},
+	};
+	const before = h.currentDoc();
+	const unbound = await h.call("addSearchInputs", {
+		moduleUuid: "Clients",
+		searchInputs: [field],
+	});
+	expect(JSON.stringify(unbound)).toContain("same Search entry");
+	expect(h.currentDoc()).toEqual(before);
+	const alsoReadsWards = {
+		kind: "hidden",
+		name: "seed",
+		label: "Starting ward",
+		value: "lookup('Wards', 'name', true())",
+	};
+	expect(
+		await h.call("addSearchInputs", {
+			moduleUuid: "Clients",
+			searchInputs: [field, alsoReadsWards],
+		}),
+	).toMatchObject({ ok: true });
 });

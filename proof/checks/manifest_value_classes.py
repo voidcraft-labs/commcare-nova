@@ -6284,6 +6284,20 @@ def case_search_case_itemset_without_editor_source(use, manifest):
     return False
 
 
+def case_search_lookup_root_is_wildcard(use, manifest):
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    if at is None or config is None or at.key != "nodeset":
+        return None
+    match tree(at.value) if isinstance(at.value, str) else None:
+        case ("path", "SLASH", ("call", "instance", (("str", source),)), (
+            ("step", "child", "*", _), *_,
+        )):
+            return source.startswith("item-list:")
+    return False
+
+
 def case_search_later_restored_position(use, manifest):
     """A simple CSQL Text comparison reads one position among restored cases."""
     from proof.checks.xpath_tree import tree
@@ -17360,6 +17374,7 @@ VALUE_CLASSES = {
     "case-search/input-no-runtime-names": input_no_runtime_names,
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
+    "case-search/choice-binding-does-not-name-the-lookup-root": case_search_lookup_root_is_wildcard,
     "case-search/address-subscription-prevents-web-search-from-opening": address_subscription_prevents_web_search_opening,
     "case-search/receiver-expression": address_receive_outside_selector,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,

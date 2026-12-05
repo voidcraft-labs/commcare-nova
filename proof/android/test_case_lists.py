@@ -1109,6 +1109,54 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
             assert query["typed"]["RemoteQuerySessionManager.getRawQueryParams"]["district"] == [expected]
 
 
+@pytest.mark.parametrize(("widget", "translation_label"), [
+    ("select1", False), ("select1", True), ("checkbox", True),
+], ids=["text-label", "spinner-translation-label", "checkbox-translation-label"])
+def test_android_picker_reads_calculated_search_choices(
+    hq, android_documents, android_walk_evidence, editor_driver, widget, translation_label,
+):
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search, save_search_prompts, set_district_choices
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    def configure_search(source):
+        prompt = next(row for row in source["modules"][0]["search_config"]["properties"]
+                      if row["name"] == "district")
+        prompt["input_"] = widget
+        prompt["itemset"].update(
+            nodeset="instance('item-list:districts')/districts_list/*",
+            label="jr:itext(name)" if translation_label else "name",
+            value="id", sort="name",
+        )
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        set_district_choices(project, [("d1", "Upper valley"), ("d2", "Plain")])
+        menu = save_search_prompts(project, configure_search)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        with project.released(services.formplayer(), database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            command = "search_command.m0"
+            record = observe.app(served, blobs, label="calculated-picker", archive=observe.release_archive(served),
+                                 commands=[command], views=True)
+            answer = blobs.get_json(record["answer"])
+            assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"walk": walk, "requests": blobs.get_json(record["hq"])})
+            if translation_label:
+                stack = (walk.get("raised") or {}).get("stack", "")
+                control = "ArrayAdapter" if widget == "select1" else "buildCheckbox"
+                assert "NullPointerException" in stack and control in stack, walk
+            else:
+                [query] = [step["query"] for step in walk["steps"] if "typed" in step.get("query", {})]
+                assert [label for label in query["items"]["district"] if label in {"Plain", "Upper valley"}] == ["Plain", "Upper valley"]
+                assert query["typed"]["RemoteQuerySessionManager.getRawQueryParams"]["district"] == ["d2"]
+
+
 @pytest.mark.parametrize("prompt", ["village", "dob", "district"])
 def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
     android_documents, hq, android_walk_evidence, prompt,

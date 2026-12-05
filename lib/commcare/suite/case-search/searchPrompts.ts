@@ -49,6 +49,7 @@ import {
 import type { RewriteControl } from "@/lib/commcare/emissionRewrites";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
+import { searchChoicePaths } from "@/lib/commcare/queriedChoices";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import {
@@ -76,6 +77,7 @@ import type { Expression } from "@/lib/domain/expression";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import type { ModuleExpressionSlotRef } from "@/lib/domain/expression/types";
 import {
+	type QueriedSearchInputOptions,
 	type RestoredCaseNameSearchOptions,
 	SEARCH_LABEL_KEY_PATTERN,
 	searchInputRequestKey,
@@ -295,12 +297,15 @@ export function searchPromptWire(
 				}
 			: undefined;
 	const options = searchInputOptions(input);
+	const choice = "options" in input ? input.options : undefined;
 	const itemset =
-		"options" in input && input.options.kind === "restored-case-names"
-			? restoredCaseNameItemset(input.options, emission)
-			: options === undefined
-				? undefined
-				: buildItemset(options, emission);
+		choice?.kind === "restored-case-names"
+			? restoredCaseNameItemset(choice, emission)
+			: choice?.kind === "query"
+				? queriedSearchItemset(choice, emission)
+				: options === undefined
+					? undefined
+					: buildItemset(options, emission);
 	const required = buildRequired(input, emission);
 	const validation = buildValidation(input, runtimeValidation, emission);
 	const seed =
@@ -441,12 +446,22 @@ export function buildSearchPrompts(
 		}
 		const children = [el("display", {}, displayChildren)];
 		if (wire.itemset !== undefined) {
+			const projectionReads = new InstanceSink();
+			const projection = { ...context, instances: projectionReads };
 			children.push(
 				xel("itemset", { xpath: { nodeset: wire.itemset.nodeset } }, context, [
-					xel("label", { xpath: { ref: wire.itemset.label } }, context),
-					xel("value", { xpath: { ref: wire.itemset.value } }, context),
-					xel("sort", { xpath: { ref: wire.itemset.sort } }, context),
+					xel("label", { xpath: { ref: wire.itemset.label } }, projection),
+					xel("value", { xpath: { ref: wire.itemset.value } }, projection),
+					xel("sort", { xpath: { ref: wire.itemset.sort } }, projection),
 				]),
+			);
+			// A lookup fixture read by a projection has to be declared by the
+			// query, a datum or another part of the physical entry. HQ’s suite
+			// post-processor scans the nodeset, not these three refs.
+			instances.add(
+				projectionReads
+					.declarations()
+					.filter(({ id }) => !id.startsWith("item-list:")),
 			);
 		}
 		if (wire.required !== undefined) {
@@ -698,6 +713,26 @@ function restoredCaseNameItemset(
 		label: caseName,
 		value: caseName,
 		sort: caseName,
+	};
+}
+
+function queriedSearchItemset(
+	options: QueriedSearchInputOptions,
+	emission: PromptEmissionContext,
+): SearchPromptItemset {
+	const naming = emission.lookupNaming;
+	if (!naming)
+		throw new Error("The Search prompt’s editor table has no wire name.");
+	const { rows, label, value, sort } = searchChoicePaths(
+		options,
+		(expression, slot) => compileDefaultExpression(expression, slot, emission),
+	);
+	return {
+		instanceId: naming.tableFor(options.tableId).fixtureId,
+		nodeset: rows,
+		label: options.labelAsTranslationId ? w.call("jr:itext", [label]) : label,
+		value,
+		sort,
 	};
 }
 
@@ -958,7 +993,7 @@ function composePromptAttributes(
  */
 function compileDefaultExpression(
 	expression: Expression,
-	slot: "search_input_default" | "search_input_hidden_value",
+	slot: SearchPromptSlot,
 	emission: PromptEmissionContext,
 ): WireExpr {
 	const { lookupNaming } = emission;
