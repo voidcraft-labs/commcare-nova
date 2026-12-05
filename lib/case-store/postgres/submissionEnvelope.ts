@@ -3767,7 +3767,7 @@ async function resolveOperationProgram(
 						instances,
 						allocations,
 						index,
-						placement?.kind === "advanced",
+						true,
 					).get(linkTarget.opUuid);
 					if (caseId === undefined) {
 						throw new Error(
@@ -4666,7 +4666,11 @@ async function resolveOperationProgram(
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
 			expectedCaseType: operation.caseType,
-			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
+			...((targetsCaseIdWithoutTypeAssertion(authored) ||
+				(entry.instance.envelope.own &&
+					entry.writes.length === 0 &&
+					entry.preparedRename === undefined &&
+					entry.preparedOwner === undefined)) && { targetById: true }),
 			...((entry.exactCreateId || entry.keyedCreateId) && {
 				createsWithExplicitId: true,
 			}),
@@ -4716,32 +4720,6 @@ async function resolveOperationProgram(
 				expectedCaseType: caseType,
 			});
 		}
-	}
-	// The form's own case is written by Case Management's block, which
-	// CommCare HQ runs after every other change of the form, so it still
-	// consumes the case as the module's type once every other operation has
-	// run: a later retype of the case it writes is refused, as the validator
-	// refuses it where the target is proven.
-	for (const entry of resolvedInstances) {
-		if (!entry.executed || !entry.instance.envelope.own) continue;
-		if (
-			entry.writes.length === 0 &&
-			entry.preparedRename === undefined &&
-			entry.preparedOwner === undefined
-		)
-			continue;
-		const operation = entry.instance.envelope.operation;
-		typeSteps.push({
-			operationUuid: operation.uuid,
-			action: "update",
-			target: {
-				caseId: entry.caseId,
-				...(entry.snapshotCaseType === undefined
-					? {}
-					: { snapshotCaseType: entry.snapshotCaseType }),
-			},
-			expectedCaseType: operation.caseType,
-		});
 	}
 	const verdict = validateResolvedCaseOperationTypeSequence(typeSteps);
 	if (!verdict.ok) {
@@ -5178,7 +5156,17 @@ async function applyOperationEffects(
 
 		if (entry.retypeFromGuard !== undefined) {
 			const caseType = entry.retypeFromGuard;
-			keepDeviceText(localId, "case_type", undefined);
+			// The guard can repeat the calculated type in a separate block.
+			// Core still applies the original submission's spelling there.
+			const deviceType =
+				caseType === (operation.retype ?? operation.caseType)
+					? (entry.deviceCaseType ?? caseType)
+					: normalizeCaseScalarTextValue(caseType);
+			keepDeviceText(
+				localId,
+				"case_type",
+				deviceType === caseType ? undefined : deviceType,
+			);
 			blocks.push({
 				caseId: entry.caseId,
 				rank: "update",

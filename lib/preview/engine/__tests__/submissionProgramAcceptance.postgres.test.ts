@@ -3475,9 +3475,14 @@ describe("engine → builder → executor acceptance", () => {
 				properties: { hq_user_id: ACTOR, visit_note: "replacement" },
 			},
 		});
-		await expect(apply("save", entry(8), 0, earlier)).rejects.toThrow(
-			"worker's record is missing or has changed",
-		);
+		// Core keeps the opened record ID after the worker profile changes keys.
+		const afterRekey = await apply("save", entry(8), 0, earlier);
+		expect(afterRekey.operations).toEqual([
+			expect.objectContaining({ executed: true, caseId: workerCaseId }),
+		]);
+		expect(
+			afterRekey.caseDatabasePatch?.rows.map((row) => row.case_id),
+		).toEqual([workerCaseId]);
 		const current = new Map(
 			(await workerRows()).map((row) => [
 				row.case_id,
@@ -4283,7 +4288,7 @@ describe("engine → builder → executor acceptance", () => {
 		).toEqual(["open", "open"]);
 	});
 
-	it("the own case and a later root operation each write their own values", async () => {
+	it("applies the authored update before the appended Case Management update", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
 				uuid: OP_ROOT,
@@ -4308,12 +4313,12 @@ describe("engine → builder → executor acceptance", () => {
 
 		const result = await submit(doc, engine, store);
 		expect(result.primaryCaseIds).toEqual([SESSION_CASE]);
-		// The own case first, as the array holds it.
+		// HQ appends the Case Management block after the authored source.
 		expect(
 			result.operations.map(({ action, executed }) => [action, executed]),
 		).toEqual([
-			["own", true],
 			["update", true],
+			["own", true],
 		]);
 
 		const row = await loadCase(store, SESSION_CASE);
@@ -4429,8 +4434,12 @@ describe("engine → builder → executor acceptance", () => {
 		{ caseType: "", accepted: true },
 		{ caseType: "x".repeat(255), accepted: true },
 		{ caseType: "x".repeat(256), accepted: false },
-		{ caseType: "commcare-user", accepted: false },
-		{ caseType: "  commcare-user  ", accepted: false },
+		{ caseType: "commcare-user", accepted: true },
+		{
+			caseType: "  commcare-user  ",
+			accepted: true,
+			deviceType: "commcare-user",
+		},
 	])(
 		"keeps the computed create type $caseType only when valid",
 		async ({ caseType, accepted, deviceType }) => {
@@ -4466,6 +4475,10 @@ describe("engine → builder → executor acceptance", () => {
 					(row) => row.case_name === "Created from type answer",
 				);
 				expect(local?.case_type).toBe(deviceType ?? caseType);
+				if (caseType.trim() === "commcare-user") {
+					expect(local?.external_id).toBeNull();
+					expect(local?.properties).not.toHaveProperty("hq_user_id");
+				}
 			} else
 				await expect(pending).rejects.toMatchObject({
 					rejection: {
