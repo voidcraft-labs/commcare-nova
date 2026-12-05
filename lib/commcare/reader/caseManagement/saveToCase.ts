@@ -2907,10 +2907,9 @@ function readBlock(
 }
 
 /**
- * Whether a root create's id setvalue is blank on every opening, by what the
- * form's load gives it: the empty literal, or a bare read of a question that
- * no earlier load-time setvalue fills, or fills only with the empty literal.
- * An id whose blankness depends on anything else is the authored id.
+ * A root ID can read a calculate triggered by an earlier ready action.
+ * Only diagnose a blank when a direct read has no possible initialized
+ * source. Native submits the value as held at this exact ready action.
  */
 function blankOnOpening(
 	xform: ReadXForm,
@@ -2922,16 +2921,45 @@ function blankOnOpening(
 	const root = xform.parsed.dataRoot.name;
 	const path =
 		node === undefined ? undefined : resolveContextPath(node, idPath, root);
-	if (path === undefined || fieldAt(xform, path) === undefined) return false;
-	const at = xform.setvalues.indexOf(setvalue);
-	return xform.setvalues
-		.slice(0, at)
-		.filter(
+	const answer = path === undefined ? undefined : fieldAt(xform, path);
+	if (answer === undefined) return false;
+	const earlier = xform.setvalues
+		.slice(0, xform.setvalues.indexOf(setvalue))
+		.filter((one) => one.event === "xforms-ready" && one.target !== undefined);
+	const assigned = new Set(earlier.map((one) => one.target?.join("/")));
+	const visited = new Set<DraftField>();
+	const canFire = (field: DraftField): boolean => {
+		if (visited.has(field)) return false;
+		visited.add(field);
+		const calculated = field.expressions.find(
+			({ slot }) => slot === "calculate",
+		);
+		const syntax = parse(calculated?.text);
+		if (syntax === undefined) return false;
+		let triggered = false;
+		visitSyntax(syntax, (part) => {
+			if (triggered) return;
+			const dependency = resolveContextPath(part, field.node.path, root, {
+				leadingParentsOnly: true,
+				allowRelative: true,
+			});
+			if (dependency === undefined) return;
+			const source = fieldAt(xform, dependency);
+			triggered =
+				assigned.has(dependency.join("/")) ||
+				(source !== undefined && canFire(source));
+		});
+		return triggered;
+	};
+	return (
+		answer.node.text === "" &&
+		!earlier.some(
 			(one) =>
-				one.event === "xforms-ready" &&
-				one.target?.join("/") === path.join("/"),
-		)
-		.every((one) => literalOf(one.value) === "");
+				one.target?.join("/") === path?.join("/") &&
+				literalOf(one.value) !== "",
+		) &&
+		!canFire(answer)
+	);
 }
 
 /** The key a keyed create's id reads and the prefix it stands under:

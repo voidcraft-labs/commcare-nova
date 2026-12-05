@@ -1673,8 +1673,15 @@ function admission(
 					["cases", "table-rows"].includes(expression.via.kind)))
 		)
 			return undefined;
+		const generatesSubmissionId =
+			expression.kind === "call" &&
+			expression.fn === "uuid" &&
+			ctx.slot.entity === "form" &&
+			"member" in ctx.slot &&
+			"operationUuid" in ctx.slot.member;
 		if (
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
+				!generatesSubmissionId &&
 				!(
 					expression.kind === "call" &&
 					workerSearchValue(ctx.slot.slot) &&

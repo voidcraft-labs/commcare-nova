@@ -54,19 +54,18 @@ export function formFieldCorrelatesWithCreate(
 /**
  * Whether an answer can serve as an authored create's identity key.
  *
- * The key becomes part of a case id, so it must have one stable spelling: a
- * multi-select answer is an array in Nova and a container holds no
- * answer at all. A hidden field declares no data type but always holds a
- * scalar value, which is exactly what a computed key usually is.
+ * Core reads a question's answer as one text value when it builds the ID.
+ * Several choices supply their serialized answer, just as they do in the
+ * form. A display or structural node supplies no answer.
  */
 export function formFieldCanKeyCreate(field: {
 	readonly kind: string;
 	readonly dataType: CasePropertyDataType | undefined;
 }): boolean {
-	if (field.kind === "label") return false;
-	if (field.kind === "hidden" || field.kind === "date" || field.kind === "int")
-		return true;
-	return field.dataType === "text" || field.dataType === "single_select";
+	return (
+		field.kind !== "label" &&
+		(field.kind === "hidden" || field.dataType !== undefined)
+	);
 }
 
 /** These answers can submit `child` or `extension` as their text. */

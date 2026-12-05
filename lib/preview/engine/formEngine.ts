@@ -480,10 +480,11 @@ export interface FormEngineInput {
 	caseScalarTextGuards?: Readonly<Record<string, CaseScalarTextGuard>>;
 	/** The same visible case-name questions whose required bind HQ derives. */
 	caseCreateNames?: ReadonlySet<Uuid>;
-	/** The root case IDs whose setvalues run after authored field defaults. */
+	/** Root case IDs with an entry datum or a ready action in data order. */
 	readonly rootCaseCreates?: readonly {
 		readonly uuid: Uuid;
 		readonly datum?: string;
+		readonly atField?: Uuid;
 		readonly exact?: true;
 	}[];
 	/** The form's uuid — used as the root key into `fieldOrder`. */
@@ -3637,15 +3638,20 @@ export class FormEngine {
 		}
 
 		const relevant = this.effectivelyVisiblePaths();
-		const untypedFields = new Set(
-			orderedCaseOperations(form).flatMap(({ writes }) =>
-				(writes ?? []).flatMap((write) => {
-					if (!write.untypedAnswer) return [];
-					const answer = caseWriteValueField(write.value);
-					return answer?.link === false ? [answer.field] : [];
-				}),
-			),
-		);
+		const untypedFields = new Set<Uuid>();
+		for (const operation of orderedCaseOperations(form)) {
+			if (
+				operation.target?.kind === "new" &&
+				operation.target.idFrom !== undefined &&
+				this.printDoc.fields[operation.target.idFrom]?.kind === "hidden"
+			)
+				untypedFields.add(operation.target.idFrom);
+			for (const write of operation.writes ?? []) {
+				if (!write.untypedAnswer) continue;
+				const answer = caseWriteValueField(write.value);
+				if (answer?.link === false) untypedFields.add(answer.field);
+			}
+		}
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();
 		const instancePositions = new Map<string, number[]>();
@@ -5966,6 +5972,30 @@ export class FormEngine {
 		};
 	}
 
+	private *initializeCaseId(
+		create: NonNullable<FormEngineInput["rootCaseCreates"]>[number],
+		path: string,
+	): Generator<InitializationRead, void, InitializationValue> {
+		const source = create.exact
+			? this.expressions.source({
+					entity: "form",
+					uuid: this.inputFormUuid,
+					slot: "case_operation_target_expression",
+					member: { operationUuid: create.uuid },
+				})
+			: create.datum === undefined
+				? "uuid()"
+				: undefined;
+		let caseId = this.sessionData[create.datum ?? ""] ?? "";
+		if (source !== undefined) {
+			const value = yield { source, path };
+			if (isAsyncNodesetValues(value)) throw new Error("Expected one case ID.");
+			caseId = xpathToString(value);
+			this.openingCreateIds.set(create.uuid, caseId);
+		}
+		this.openingOperationIdBindings.set(create.uuid, w.str(caseId));
+	}
+
 	/** Defaults and query snapshots retain authored action order. Live counts
 	 * follow settled calculations and primary case preloads, appended last
 	 * by the export boundary. Calculation writes cascade between actions.
@@ -6019,8 +6049,32 @@ export class FormEngine {
 			);
 		}
 		const snapshots = new Map<string, RepeatInitializationSnapshot>();
+		const freshRoot =
+			prefix === this.rootPath && insertedPath === undefined && !healing;
+		const readyCaseIds = new Map<
+			Uuid,
+			NonNullable<FormEngineInput["rootCaseCreates"]>[number]
+		>();
+		if (freshRoot) {
+			this.openingCreateIds.clear();
+			this.openingOperationIdBindings.clear();
+			const creates = this.#rootCaseCreates ?? [];
+			// Entry datums are already available. The default generated
+			// operation group precedes all authored questions in the XForm.
+			for (const create of creates)
+				if (create.datum !== undefined && !create.exact)
+					yield* this.initializeCaseId(create, prefix);
+			for (const create of creates) {
+				if (create.datum !== undefined && !create.exact) continue;
+				if (create.atField === undefined)
+					yield* this.initializeCaseId(create, prefix);
+				else readyCaseIds.set(create.atField, create);
+			}
+		}
 		for (const { node, path } of fields) {
 			const field = node.field;
+			const create = readyCaseIds.get(field.uuid);
+			if (create !== undefined) yield* this.initializeCaseId(create, prefix);
 			const source = this.startingValueSource(field);
 			const previous = this.store.getState()[path];
 			if (
@@ -6060,31 +6114,7 @@ export class FormEngine {
 				snapshots.set(path, snapshot);
 			}
 		}
-		if (prefix === this.rootPath && insertedPath === undefined && !healing) {
-			this.openingCreateIds.clear();
-			this.openingOperationIdBindings.clear();
-			for (const create of this.#rootCaseCreates ?? []) {
-				const source = create.exact
-					? this.expressions.source({
-							entity: "form",
-							uuid: this.inputFormUuid,
-							slot: "case_operation_target_expression",
-							member: { operationUuid: create.uuid },
-						})
-					: create.datum === undefined
-						? "uuid()"
-						: undefined;
-				let caseId = this.sessionData[create.datum ?? ""] ?? "";
-				if (source !== undefined) {
-					const value = yield { source, path: prefix };
-					if (isAsyncNodesetValues(value))
-						throw new Error("Expected one case ID.");
-					caseId = xpathToString(value);
-					this.openingCreateIds.set(create.uuid, caseId);
-				}
-				this.openingOperationIdBindings.set(create.uuid, w.str(caseId));
-			}
-
+		if (freshRoot) {
 			// HQ appends its case reads after the authored ready actions. At
 			// this event a repeat template alone does not supply a target.
 			// SetValueAction applies the answer cast and fires dependents before

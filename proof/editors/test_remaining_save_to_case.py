@@ -7,6 +7,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare
+from proof.editors.conftest import write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
@@ -328,13 +329,27 @@ def test_retyped_case_updates_keep_the_actual_type(hq, core_runner, editor_drive
                 assert case.findtext("kept") == expected
 
 
-def test_undeclared_type_choice_submits_the_selected_record_type(hq, core_runner, editor_driver, tmp_path):
-    with hq_check(BASE.configuration) as (state, record):
+@pytest.mark.parametrize(("variant", "alternate"), [
+    ("save_to_case_undeclared_type_without_primary_restore", "visit"),
+    ("save_to_case_choose_platform_owned_type", "commcare-user"),
+], ids=["ordinary-type", "worker-type"])
+def test_undeclared_type_choice_submits_the_selected_record_type(
+    hq, core_runner, editor_driver, tmp_path, variant, alternate,
+):
+    from dataclasses import replace
+
+    from proof.editors import vellum
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(
-            state, editor_driver, "save_to_case_undeclared_type_without_primary_restore",
+            state, editor_driver, variant,
         )
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
         source_app = operations.held_app(state, app_id)
-        assert "visit" not in {menu.case_type for menu in source_app.modules}
+        assert alternate not in {menu.case_type for menu in source_app.modules}
+        form = source_app.get_module(0).get_form(0)
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         source = etree.fromstring(form.source.encode())
@@ -342,11 +357,11 @@ def test_undeclared_type_choice_submits_the_selected_record_type(hq, core_runner
         assert guard.get(f"{VELLUM}case_type") == "household"
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
             assert application["admitted"], application["problems"]
-            for age, case_type in (("4", "visit"), ("30", "household")):
+            for age, case_type in (("4", alternate), ("30", "household")):
                 run = _survey_run(core_runner, application["app"], form, {
                     "/data/age": age, "/data/full_name": "Named case",
                 })
-                assert run["end"] == "submitted", run.get("refusal")
+                assert run["end"] == "submitted", run["trace"][-1]
                 submitted, _ = unmarked_submission(run)
                 create, text_guard = etree.fromstring(submitted).iter(f"{CASE}case")
                 assert create.get("case_id") == text_guard.get("case_id")
@@ -354,7 +369,14 @@ def test_undeclared_type_choice_submits_the_selected_record_type(hq, core_runner
                 assert text_guard.findtext(f"{CASE}update/{CASE}case_type") == case_type
                 applied = operations.process_case_blocks(state, submitted)
                 assert applied.refusal is None
-                assert applied.touched[create.get("case_id")].case.type == case_type
+                received = applied.touched[create.get("case_id")].case
+                assert received.type == case_type
+                write_evidence(f"received-{case_type}", {
+                    "id": received.case_id, "type": received.type,
+                    "externalId": received.external_id, "form": submitted.decode(),
+                })
+                if case_type == "commcare-user":
+                    assert not received.external_id
 
 
 @pytest.mark.parametrize("variant,conditional", [
@@ -545,10 +567,16 @@ def _republish_with_question_edit(state, editor_driver, app_id, form, witness):
 
 @pytest.mark.parametrize(("key_question", "answers"), [
     ("age", (("0", "0"), ("7", "7"))),
+    ("weight", (("1.2500", "1.25"), ("-0.0", "0"), ("0.000001", "1.0E-6"), ("0.0000000000001", "0"))),
     ("colour", (("1", "red"), ("2", "blue"))),
+    ("crops", (("2 1", "beans maize"), ("1 3", "maize rice"))),
     ("shared_hidden_key", (("0", "clinic-0"), ("7", "clinic-7"))),
     ("visit_date", (("2024-02-29", "2024-02-29"), ("2026-12-03", "2026-12-03"))),
-], ids=["whole-number", "single-choice", "hidden-value", "calendar-date"])
+    ("seen_at", (("2024-02-29T12:30:00.000Z", "2024-02-29"), ("2026-12-03T18:40:00.000Z", "2026-12-03"))),
+    ("visit_time", (("14:30:00.000", "14:30:00.000"), ("09:14:52.183", "09:14:52.182"))),
+    ("location", (("40 -74 2 0", "40.0 -74.0 2.0 0.0"), ("12.5 -8.25 0 0", "12.5 -8.25 0.0 0.0"))),
+], ids=["whole-number", "decimal", "single-choice", "several-choices", "hidden-value", "calendar-date",
+        "date-and-time", "time-of-day", "geopoint"])
 def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     hq, core_runner, editor_driver, tmp_path, key_question, answers,
 ):
@@ -589,9 +617,13 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                 assert application["admitted"], application["problems"]
                 for answer, key in answers:
                     answer_question = "age" if key_question == "shared_hidden_key" else key_question
+                    answer_fields = {f"/data/{answer_question}": answer}
+                    if answer_question == "seen_at" and stage == "nova-reopened":
+                        day, clock = answer.split("T")
+                        answer_fields.update({"/data/seen_at_date": day, "/data/seen_at_time": clock})
                     run = _survey_run(core_runner, application["app"], form, {
-                        f"/data/{answer_question}": answer, "/data/full_name": "Outside the repeat",
-                        "/data/household_size": "2", "/data/members/member_name": "One member",
+                        **answer_fields, "/data/full_name": "Outside the repeat", "/data/household_size": "2",
+                        "/data/members/member_name": "One member",
                     })
                     assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
                     submitted, _ = unmarked_submission(run)
@@ -601,11 +633,64 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     ]
                     assert len(creates) == 2
                     expected_id = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{key}"
-                    assert [block.get("case_id") for block in creates] == [expected_id, expected_id]
+                    assert [block.get("case_id") for block in creates] == [expected_id, expected_id], (stage, submitted.decode())
                     applied = operations.process_case_blocks(state, submitted)
                     assert applied.refusal is None
                     assert set(applied.touched) == {expected_id}
                     assert applied.touched[expected_id].case.type == "visit"
+
+
+@pytest.mark.parametrize(("length", "expected_pattern"), [
+    (None, r"household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"),
+    (8, r"household-[0-9A-Z]{8}"),
+], ids=["standard-uuid", "short-uuid"])
+def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, editor_driver, tmp_path,
+                                                          length, expected_pattern):
+    import re
+    from dataclasses import replace
+
+    from proof.editors import vellum
+
+    variant = "save_to_case_id_calculates_a_prefixed_uuid"
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        source = f"concat('household-', uuid({'' if length is None else length}))"
+        if length is not None:
+            def edit(root, _form):
+                [assignment] = root.xpath("//*[local-name()='setvalue' and contains(@ref, 'make_household/case/@case_id')]")
+                assignment.set("value", source)
+            ops.set_form_source(author, app_id, 0, 0, edit, what="give the generated case ID a short suffix")
+
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        ids = set()
+        for stage in ("hq-source", "nova-reopened"):
+            if stage == "nova-reopened":
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"generated-case-id-{length}")
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            xml = etree.fromstring(built.files["modules-0/forms-0.xml"])
+            assert xml.xpath("//*[local-name()='setvalue' and contains(@ref, 'make_household/case/@case_id')]/@value") == [source]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                for name in ("First household", "Another household"):
+                    run = _survey_run(core_runner, application["app"], form, {"/data/full_name": name})
+                    assert run["end"] == "submitted", run["trace"][-1]
+                    submitted, _ = unmarked_submission(run)
+                    create, guard = etree.fromstring(submitted).iter(f"{CASE}case")
+                    case_id = create.get("case_id")
+                    assert re.fullmatch(expected_pattern, case_id), case_id
+                    assert guard.get("case_id") == case_id
+                    assert case_id not in ids
+                    ids.add(case_id)
+                    applied = operations.process_case_blocks(state, submitted)
+                    assert applied.refusal is None
+                    received = applied.touched[case_id].case
+                    assert (received.case_id, received.type, received.name) == (case_id, "household", name)
+                    write_evidence(f"{stage}-{name.split()[0].lower()}", {"id": case_id, "form": submitted.decode()})
 
 
 @pytest.mark.parametrize(("write_note", "close_after", "root_writes_reason", "initial_type"), [

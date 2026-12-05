@@ -144,11 +144,13 @@ keeps each ID as written until it syncs. Preview keeps those same records
 available for follow-up and shows the combined record after **Sync with server**
 or in a fresh Preview session.
 
-A Text, Whole number, Date, Single choice, or Hidden Value answer can key a
+A Text, Whole number, Decimal, Date, Single choice, or Hidden Value answer can key a
 case. A repeat can use an answer on each row, or share one case using an
 answer from the form or an enclosing repeat row. Choose **Shared case keyed
 by** in **Identity** for the shared case. For example, each household row
-can supply one key that its member rows reuse.
+can supply one key that its member rows reuse. Decimal answers reuse the same
+case when the worker enters another spelling of the same value, such as
+`1.25` and `1.250`.
 A form brought in from CommCare HQ can also close an existing case outside the
 repeat and save its new name and owner from a repeated create of the same case
 type. If both changes reach the same case, it stays closed.
