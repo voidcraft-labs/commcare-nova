@@ -2435,6 +2435,7 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	"optionsSource.options[].plainLabel": "config",
 	label_media: "media",
 	help_media: "media",
+	retainedMedia: "media",
 	"optionsSource.kind": "discriminator",
 	"optionsSource.status": "config",
 	// Across a worker's whole restore these names may belong to several
