@@ -100,6 +100,12 @@ export interface PreviewPlatformRules {
 	 *  Core `session/CommCareSession.java::syncState` keeps only the last
 	 *  command, so Android never reaches the claim's `<post>`. */
 	readonly entryPointClaims: "posted" | "none";
+	/** Android's HomeScreenBaseActivity clears the session when a form
+	 * entry needs a post. Standalone Search uses a RemoteRequestEntry. */
+	readonly inlineSearchCaseNotHeld: "claim" | "refresh-required";
+	/** Formplayer reads the query datum's default-search setting. Android's
+	 * QueryRequestActivity waits for the worker to submit the query. */
+	readonly inlineSearchDefaultLaunch: boolean;
 	/** A case the worker's device does not hold. Web Apps claims it; Core
 	 *  `CommCareSession.java::getFirstMissingDatum` checks only the key, so
 	 *  Android opens the form with blank preloads. */
@@ -643,6 +649,8 @@ export const PREVIEW_PLATFORM_RULES = {
 		afterSubmitFrames: "top",
 		entryPointDisplayConditions: "kept-unless-ignored",
 		entryPointClaims: "posted",
+		inlineSearchCaseNotHeld: "claim",
+		inlineSearchDefaultLaunch: true,
 		entryPointCaseNotHeld: "claimed",
 		entryPointUnheldCaseSubmit: "submits",
 		caseListMenuItemSelection: "step-back",
@@ -766,6 +774,8 @@ export const PREVIEW_PLATFORM_RULES = {
 		afterSubmitFrames: "stack",
 		entryPointDisplayConditions: "ignored",
 		entryPointClaims: "none",
+		inlineSearchCaseNotHeld: "refresh-required",
+		inlineSearchDefaultLaunch: false,
 		entryPointCaseNotHeld: "opens-blank",
 		entryPointUnheldCaseSubmit: "not-processed",
 		caseListMenuItemSelection: "device-home",

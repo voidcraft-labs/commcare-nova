@@ -89,17 +89,20 @@ describe("planContentDeclaration, by the content's platforms", () => {
 		expect(declaredForContent(declared)).toBe(declared);
 	});
 
-	it("declares both, writing nothing, for content that runs everywhere", () => {
-		const doc = fixture("search");
-		expect(planContentDeclaration(doc)).toEqual({
-			kind: "declared",
-			runsOnlyOn: undefined,
-			causes: [],
-			mutations: [],
-			splits: [],
-		});
-		expect(declaredForContent(doc)).toBe(doc);
-	});
+	it.each(["search", "forms-read-search"] as const)(
+		"declares both, writing nothing, for %s",
+		(feature) => {
+			const doc = fixture(feature);
+			expect(planContentDeclaration(doc)).toEqual({
+				kind: "declared",
+				runsOnlyOn: undefined,
+				causes: [],
+				mutations: [],
+				splits: [],
+			});
+			expect(declaredForContent(doc)).toBe(doc);
+		},
+	);
 
 	it.each([
 		["a date-and-time question", "datetime-question"],
@@ -123,7 +126,6 @@ describe("planContentDeclaration, by the content's platforms", () => {
 	});
 
 	it.each([
-		["forms that read the search", "forms-read-search"],
 		["several cases", "several-cases"],
 		["a single-date Search field", "search-field-single-date"],
 	] as const)("declares Web Apps only for %s", (_label, feature) => {
@@ -158,8 +160,8 @@ describe("planContentDeclaration, by the content's platforms", () => {
 		if (plan.kind === "declared") expectAdmitted(doc, plan.mutations);
 	});
 
-	it("declares forms that read the search beside a date-and-time question Web Apps only, with the question split", () => {
-		const doc = withDatetimeQuestion(fixture("forms-read-search"));
+	it("declares a single-date Search field beside a date-and-time question Web Apps only, with the question split", () => {
+		const doc = withDatetimeQuestion(fixture("search-field-single-date"));
 		const question = doc.fieldOrder[FIXTURE_FORM]?.[0] as Uuid;
 		const plan = planContentDeclaration(doc);
 		const split = planDatetimeSplits(doc);
@@ -167,7 +169,7 @@ describe("planContentDeclaration, by the content's platforms", () => {
 		expect(plan).toEqual({
 			kind: "declared",
 			runsOnlyOn: "web-apps",
-			causes: ["forms-read-search"],
+			causes: ["search-field-single-date"],
 			mutations: [
 				{ kind: "setAppSettings", settings: { runsOnlyOn: "web-apps" } },
 				...split.mutations,
@@ -194,21 +196,33 @@ describe("planContentDeclaration, by the content's platforms", () => {
 		).toEqual([]);
 	});
 
+	it("allows forms that read the search beside an Android-only question", () => {
+		const doc = withDatetimeQuestion(fixture("forms-read-search"));
+		const plan = planContentDeclaration(doc);
+		expect(plan).toEqual({
+			kind: "declared",
+			runsOnlyOn: "android",
+			causes: ["datetime-question"],
+			mutations: [
+				{ kind: "setAppSettings", settings: { runsOnlyOn: "android" } },
+			],
+			splits: [],
+		});
+		if (plan.kind === "declared") expectAdmitted(doc, plan.mutations);
+	});
+
 	it.each([
 		[
-			"forms that read the search beside here() in a calculated column",
-			() => withFormsReadSearch(fixture("case-list-here")),
-			["case-list-here"],
-			["forms-read-search"],
-		],
-		[
-			"a Connect app whose forms read the search",
+			"a Connect app with a single-date Search field",
 			() =>
-				produce(fixture("forms-read-search"), (draft) => {
-					draft.connectRoles = ["learn"];
-				}),
+				produce(
+					withFormsReadSearch(fixture("search-field-single-date")),
+					(draft) => {
+						draft.connectRoles = ["learn"];
+					},
+				),
 			["connect-app"],
-			["forms-read-search"],
+			["search-field-single-date"],
 		],
 	] as const)(
 		"leaves %s to the author, running on neither",
@@ -234,7 +248,10 @@ describe("a second application", () => {
 	it.each([
 		["Android only", () => fixture("datetime-question")],
 		["Web Apps only", () => fixture("several-cases")],
-		["the split", () => withDatetimeQuestion(fixture("forms-read-search"))],
+		[
+			"the split",
+			() => withDatetimeQuestion(fixture("search-field-single-date")),
+		],
 	])("plans nothing after %s", (_label, build) => {
 		const once = declaredForContent(build());
 		expect(planContentDeclaration(once)).toMatchObject({ mutations: [] });

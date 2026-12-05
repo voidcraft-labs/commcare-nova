@@ -40,7 +40,6 @@ import {
 	type BlueprintDoc,
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	CASE_LOADING_FORM_TYPES,
-	caseCreateHasNoManagedIdentity,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
@@ -51,6 +50,7 @@ import {
 	type CaseTarget,
 	type CaseWriteVia,
 	canSetOwnerAfterCreate,
+	caseCreateHasNoManagedIdentity,
 	caseDataTypeForFieldKind,
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
@@ -108,6 +108,7 @@ import {
 	isWorkerRecordUpdate,
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
+import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
@@ -2784,6 +2785,11 @@ function validateCaseType(
 			),
 		);
 	}
+	// CommCare uses the same persisted record type whether the form or a
+	// Search result claims a case. Link targets still go through the normal
+	// checks and execution against the worker's approved case context.
+	if (operation.action === "create" && caseType === CASE_CLAIM_CASE_TYPE)
+		return;
 	if (!ctx.caseTypesByName.has(caseType)) {
 		errors.push(
 			opError(

@@ -449,28 +449,31 @@ def test_hq_keeps_a_case_claim_authored_in_the_form_editor(
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
         form = operations.held_app(state, app_id).get_form(form.unique_id)
-        built = compare.build(state, app_id, record)
-        assert not built.errors, built.errors
-        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
-            assert application["admitted"], application["problems"]
-            run = _survey_run(core_runner, application["app"], form, {"/data/full_name": "Referred household"})
-            assert run["end"] == "submitted", run["trace"][-1]
-            submitted, _ = unmarked_submission(run)
-            host, claim = [block for block in etree.fromstring(submitted).iter(f"{CASE}case")
-                           if block.find(f"{CASE}create") is not None]
-            applied = operations.process_case_blocks(state, submitted)
-            assert applied.refusal is None
-            host_record = applied.touched[host.get("case_id")].case
-            claim_record = applied.touched[claim.get("case_id")].case
-            [relationship] = claim_record.indices
-            assert (host_record.type, host_record.name) == ("household", "Referred household")
-            assert claim_record.type == "commcare-case-claim"
-            assert (relationship.identifier, relationship.relationship, relationship.referenced_id) == (
-                "host", "extension", host_record.case_id,
-            )
-            assert host_record.owner_id != claim_record.owner_id
-            assert claim_record.owner_id == claim.get("user_id")
-            write_evidence("authored-case-claim-hq-source", submitted.decode())
+        for stage in ("hq-source", "nova-reopened"):
+            if stage == "nova-reopened":
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, "form-creates-a-claim")
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                run = _survey_run(core_runner, application["app"], form, {"/data/full_name": "Referred household"})
+                assert run["end"] == "submitted", run["trace"][-1]
+                submitted, _ = unmarked_submission(run)
+                host, claim = [block for block in etree.fromstring(submitted).iter(f"{CASE}case")
+                               if block.find(f"{CASE}create") is not None]
+                applied = operations.process_case_blocks(state, submitted)
+                assert applied.refusal is None
+                host_record = applied.touched[host.get("case_id")].case
+                claim_record = applied.touched[claim.get("case_id")].case
+                [relationship] = claim_record.indices
+                assert (host_record.type, host_record.name) == ("household", "Referred household")
+                assert claim_record.type == "commcare-case-claim"
+                assert (relationship.identifier, relationship.relationship, relationship.referenced_id) == (
+                    "host", "extension", host_record.case_id,
+                )
+                assert host_record.owner_id != claim_record.owner_id
+                assert claim_record.owner_id == claim.get("user_id")
+                write_evidence(f"authored-case-claim-{stage}", submitted.decode())
 
 
 @pytest.mark.parametrize("variant,conditional", [
