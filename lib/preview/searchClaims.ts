@@ -15,7 +15,9 @@
 // a search action's claim is its remote request's own `<post>`, posted as
 // soon as the result is chosen; in a menu whose forms read the search
 // (CommCare's inline search) the claim sits in each case form's entry, posted
-// once a form is chosen (`entries.py::add_post_to_entry`). Under a selected
+// once a form is chosen (`entries.py::add_post_to_entry`). Web Apps posts
+// it. Android clears the session because a form is not a remote request
+// (`HomeScreenBaseActivity.launchRemoteSync`). Under a selected
 // parent the form's post also offers every other case datum of the entry
 // (`buildInlineClaimPost`'s `parentSelect`).
 
@@ -34,6 +36,8 @@ import type {
 	PreviewCaseChoice,
 	PreviewMenuCaseSelection,
 } from "@/lib/session/types";
+
+export const INLINE_SEARCH_REFRESH_REQUIRED = "Session refresh required";
 
 /** One chosen row as the running app carries it, marked `claimable` when a
  *  search found it and the worker's device does not hold it. */

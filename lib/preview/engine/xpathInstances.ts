@@ -1251,6 +1251,8 @@ export function secondaryXPathInstances(args: {
 	const ownResults =
 		args.searchResultsInstance ?? inlineSearchInstance(args.searchResultsName);
 	const ownInputs = `search-input:${ownResults}`;
+	const keepsSearchAnswers =
+		args.session.keepsSearchAnswersAfterQuery !== false;
 	const declared = ({ id, src }: { id: string; src: string }) =>
 		args.suiteScope === undefined || args.suiteScope.get(id) === src;
 	return new Map<string, XPathInstance>([
@@ -1282,7 +1284,7 @@ export function secondaryXPathInstances(args: {
 			suiteScope: args.suiteScope,
 			includeFixtureAliases: args.includeFixtureAliases,
 		}),
-		...(args.searchAnswers === undefined
+		...(args.searchAnswers === undefined || !keepsSearchAnswers
 			? []
 			: [
 					[
@@ -1312,9 +1314,14 @@ export function secondaryXPathInstances(args: {
 			if (!menu) return [];
 			const result = inlineSearchInstance(menu.searchResultsName);
 			const answers = `search-input:${result}`;
-			const instances: [string, XPathInstance][] = [
-				[answers, searchInputXPathInstance(new Map(search.answers), answers)],
-			];
+			const instances: [string, XPathInstance][] = keepsSearchAnswers
+				? [
+						[
+							answers,
+							searchInputXPathInstance(new Map(search.answers), answers),
+						],
+					]
+				: [];
 			if (search.results !== undefined)
 				instances.push([
 					result,

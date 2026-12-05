@@ -1242,9 +1242,12 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
         "submitted": submitted,
     }], observation
 
-@pytest.mark.parametrize("inline", [False], ids=["standalone"])
+@pytest.mark.parametrize("inline, held, prompt_read", [
+    (False, True, None), (True, True, None), (True, False, None),
+    (True, True, "guarded"), (True, True, "reached"),
+], ids=["standalone", "inline-held", "inline-unheld", "inline-form-guards-prompt", "inline-form-needs-prompt"])
 def test_android_result_columns_read_the_returned_cases_without_search_answers(
-    android_documents, hq, editor_driver, android_walk_evidence, inline,
+    android_documents, hq, editor_driver, android_walk_evidence, inline, held, prompt_read,
 ):
     from corehq import privileges
 
@@ -1264,8 +1267,11 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
     seed = casedata.document_case_database(document)
     template = next(case for case in seed.cases if case.case_type == "client")
     database = replace(seed, cases=(
-        replace(template, case_id="roster-alpha", name="Alpha clinic"),
-        replace(template, case_id="roster-beta", name="Beta clinic"),
+        replace(template, case_id="roster-alpha", name="Alpha clinic",
+                owner_id=template.owner_id if held else "android-search-away-owner",
+                properties=tuple({**dict(template.properties), "client_name": "Alpha clinic"}.items())),
+        replace(template, case_id="roster-beta", name="Beta clinic",
+                properties=tuple({**dict(template.properties), "client_name": "Beta clinic"}.items())),
     ))
     storage = "results:inline" if inline else "results"
     roster = f"instance('{storage}')/results/case"
@@ -1273,7 +1279,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
     own_result = f"concat('Picked ', {roster}[@case_id = current()/@case_id]/case_name)"
     own = f"if(count(current()/../../results) > 0, {own_result}, concat('Local ', case_name))" if inline else own_result
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
-        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        author = Authoring(project.unit, {}, document.id, editor_driver, operation=project.unit.operation)
         app = operations.held_app(project.unit, project.app_id)
         # Keep this installed app focused on the two result routes. The full
         # HQ Search corpus separately exercises Web-only prompts and menus.
@@ -1290,6 +1296,27 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             menu.case_details.short.instance_name = "casedb"
             menu.case_details.long.instance_name = "casedb"
         app.save()
+        if prompt_read:
+            from lxml import etree
+            def prompt_relevance(root, _form):
+                model, = root.xpath("//*[local-name()='model']")
+                etree.SubElement(model, f"{{{etree.QName(model).namespace}}}instance", {
+                    "id": "search-input:results:inline", "src": "jr://instance/search-input/results:inline",
+                })
+                etree.SubElement(model, f"{{{etree.QName(model).namespace}}}instance", {
+                    "id": "results:inline", "src": "jr://instance/remote/results:inline",
+                })
+                prompt = "instance('search-input:results:inline')/input/field[@name = 'client_name']"
+                if prompt_read == "guarded":
+                    expressions = (f"if(count({roster}[true()]) > 0, true(), {prompt} = 'Alpha clinic')",
+                                   f"if(count({roster}[true()]) > 0, false(), {prompt} = 'Alpha clinic')")
+                else:
+                    expressions = (f"count({prompt}) = 0", f"{prompt} = 'Alpha clinic'")
+                for field, expression in zip(("visit_note", "note_again"), expressions):
+                    bind, = model.xpath("./*[local-name()='bind' and @nodeset=$ref]", ref=f"/data/{field}")
+                    bind.set("relevant", expression)
+            ops.set_form_source(author, project.app_id, 0, 1, prompt_relevance, what="branch on the Search answer in the form")
+            ops.builder_save(author, project.app_id, 0, 1)
         for side, title, formula in [("short", "Returned matches", count), ("long", "Result record name", own)]:
             detail = getattr(menu.case_details, side)
             rows = [column.to_json() for column in detail.columns]
@@ -1313,9 +1340,10 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             else:
                 command = "search_command.m0"
             blobs = Blobs()
+            submitted = {"client_name": "Alpha clinic"} if prompt_read else {}
             record = observe.app(
                 release, blobs, label=f"android-search-roster-{storage}-{stage}", archive=archive,
-                commands=[command], search_answers={storage: {}}, views=True,
+                commands=[command], search_answers={storage: submitted}, views=True,
             )
             answer = blobs.get_json(record["answer"])
             walk = answer.get("walks", {}).get(command)
@@ -1325,12 +1353,32 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             }
             android_walk_evidence(observations)
             assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+            if prompt_read == "reached":
+                assert answer.get("completedSearches"), walk
+                assert "search-input:results:inline" in str(walk), walk
+                assert not any(step.get("form", {}).get("loaded") for step in walk["steps"]), walk
+                return
             assert walk and not walk.get("raised"), walk
             lists = [step["list"] for step in walk["steps"] if "list" in step]
-            assert any("Roster 2 for 1" in _texts(row) for listing in lists for row in listing["rows"]), lists
+            roster_title = f"Roster {1 if prompt_read else 2} for 1"
+            assert any(roster_title in _texts(row) for listing in lists for row in listing["rows"]), lists
             assert any("Picked Alpha clinic" in str(listing.get("detail")) for listing in lists), lists
             heading = "Result record name" if stage == "source" else "Result record checked"
             assert any(heading in str(listing.get("detail")) for listing in lists), lists
+            if inline:
+                opened = [step["form"] for step in walk["steps"] if "form" in step]
+                synced = [step for step in walk["steps"] if "post" in step]
+                assert not synced, walk
+                if held:
+                    assert any(form["loaded"] for form in opened), walk
+                    if prompt_read == "guarded":
+                        questions = [question["reference"] for form in opened for screen in form["screens"]
+                                     for question in screen.get("questions", [])]
+                        assert "/data/visit_note[1]" in questions and "/data/note_again[1]" not in questions, walk
+                else:
+                    assert not opened, walk
+                    assert walk["steps"][-1]["alert"]["title"] == "Session Refresh Required", walk
+                    assert walk["steps"][-1]["session"]["command"] is None, walk
 
         with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
             run_worker(release, "source")
@@ -1345,7 +1393,10 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         request = {"id": "android-search-roster", "mode": "first-read", "input": source,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
         from proof.editors.conftest import write_evidence
-        write_evidence(f"android-search-roster-{storage.replace(':', '-')}-hq-source", source)
+        case_scope = prompt_read or ("held" if held else "unheld")
+        write_evidence(f"android-search-roster-{storage.replace(':', '-')}-{case_scope}-hq-source", source)
+        if prompt_read == "reached":
+            return
         [reading] = retain.run_bundle([request])
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
         doc = reading["held"][0]["found"]

@@ -568,7 +568,7 @@ function compileCaseMapping(
  * value is the text a device reads (`compileDeviceTextExpression`: a multi
  * select's tokens joined by one space):
  *
- *   1. the blanks term, `(<value> is null or (<value>)::text = '')`, which
+ *   1. the blanks term, `nullif((<value>)::text, '') is null`, which
  *      puts a blank or missing value first or last as the key says, whatever
  *      the direction (Core places a blank by `blanks` alone,
  *      `cases/entity/EntitySorter.getCmp`);
@@ -618,7 +618,7 @@ function compileSortKey(
 			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation, key.mode)
 			: rawValue;
 	const blanks = {
-		expression: sql<unknown>`((${value}) is null or (${value})::text = '')`,
+		expression: sql<unknown>`(nullif((${value})::text, '') is null)`,
 		direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
 	};
 	const comparator =

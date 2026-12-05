@@ -339,6 +339,7 @@ import { parentCaseSelectorLocation } from "@/lib/preview/screenProjection";
 import {
 	claimableCaseIds,
 	deviceCasesHoldingClaims,
+	INLINE_SEARCH_REFRESH_REQUIRED,
 	parentSelectClaimChoices,
 	previewCaseChoiceOf,
 } from "@/lib/preview/searchClaims";
@@ -3590,11 +3591,8 @@ export function CaseListScreen({
 		recordSelectionCount?: number,
 	) => {
 		if (!moduleUuid) return;
-		/* In a menu whose forms read the search the claim sits in the form's
-		 * entry: choosing the form posts it, for the chosen cases and, under
-		 * a selected parent, the entry's other case datums. The form opens
-		 * once the claim has landed, so its device holds them; a claim that
-		 * did not land keeps the worker here with the reason shown. */
+		/* Web Apps claims unheld case datums at form entry. Android only
+		 * posts from a separate remote request and resets this form session. */
 		if (formsReadSearch) {
 			const sealedSearch = selectionClaim(recordSelection, cases);
 			const parents = parentSelectClaimChoices(
@@ -3602,9 +3600,17 @@ export function CaseListScreen({
 				moduleUuid,
 				menuCaseSelections,
 			);
-			if (
+			const choices = [...cases, ...parents];
+			if (platformRules.inlineSearchCaseNotHeld === "refresh-required") {
+				if (claimableCaseIds(choices).length > 0) {
+					navigate.goHome();
+					setPreviewAtDeviceHome(true);
+					showToast("error", INLINE_SEARCH_REFRESH_REQUIRED);
+					return;
+				}
+			} else if (
 				!(await claimChoices(
-					sealedSearch ? parents : [...cases, ...parents],
+					sealedSearch ? parents : choices,
 					step,
 					sealedSearch,
 				))

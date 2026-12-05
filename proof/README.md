@@ -1766,9 +1766,8 @@ workflow and whether its forms read the search, through
 `lib/doc/searchWorkflowPlan.ts::authoredSearchWorkflow` with Web Apps
 declared), then maps the draw through
 `lib/doc/platformDeclaration.ts::declaredForContent`, the cutover's own
-planner, with no further random call, so a draw that runs on
-neither platform only because of a date-and-time question
-(`fuzz-suite-20260930-8`) declares Web Apps with each such question split.
+planner, with no further random call. The draw `fuzz-suite-20260930-8`
+keeps its inline Search and date-and-time question in its Android declaration.
 The edit kind `setConnectRoles` narrows the app to Android in the batch that
 gives it a Connect role, as the builder commits it.
 `proof/checks/test_corpus.py::test_the_corpus_holds_each_declaration_and_a_narrowing_edit`
