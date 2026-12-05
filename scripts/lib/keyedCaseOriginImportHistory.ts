@@ -22,83 +22,88 @@ export function historicalCaseKeyImports(
 	tx: Transaction<AppDatabase>,
 	appId?: string,
 ) {
-	return tx
-		.selectFrom("hq_remote_writes as w")
-		.innerJoin("app_deployments as d", (join) =>
-			join
-				.onRef("d.id", "=", "w.deployment_id")
-				.onRef("d.app_id", "=", "w.app_id")
-				.onRef("d.server", "=", "w.server")
-				.onRef("d.domain", "=", "w.domain"),
-		)
-		.innerJoin("apps as a", (join) =>
-			join
-				.onRef("a.id", "=", "w.app_id")
-				.onRef("a.project_id", "=", "w.project_id"),
-		)
-		.innerJoin("app_deployment_resources as r", (join) =>
-			join
-				.onRef("r.deployment_id", "=", "d.id")
-				.onRef("r.nova_resource_id", "=", "w.app_id")
-				.onRef("r.server", "=", "w.server")
-				.onRef("r.domain", "=", "w.domain")
-				.onRef("r.remote_id", "=", "w.resource_id")
-				.on(
-					sql<SqlBool>`w.claim_generation IS NOT NULL AND (
+	return (
+		tx
+			.selectFrom("hq_remote_writes as w")
+			.innerJoin("app_deployments as d", (join) =>
+				join
+					.onRef("d.id", "=", "w.deployment_id")
+					.onRef("d.app_id", "=", "w.app_id")
+					.onRef("d.server", "=", "w.server")
+					.onRef("d.domain", "=", "w.domain"),
+			)
+			// A Project move updates the deployment, while the receipt still names
+			// the Project that authorized the write. The canonical fold checks that
+			// historical Project at the admitted revision below.
+			.innerJoin("apps as a", (join) =>
+				join
+					.onRef("a.id", "=", "d.app_id")
+					.onRef("a.project_id", "=", "d.project_id"),
+			)
+			.innerJoin("app_deployment_resources as r", (join) =>
+				join
+					.onRef("r.deployment_id", "=", "d.id")
+					.onRef("r.nova_resource_id", "=", "w.app_id")
+					.onRef("r.server", "=", "w.server")
+					.onRef("r.domain", "=", "w.domain")
+					.onRef("r.remote_id", "=", "w.resource_id")
+					.on(
+						sql<SqlBool>`w.claim_generation IS NOT NULL AND (
 						coalesce(r.claim_generation, r.id) = w.claim_generation OR
 						(uuid_extract_timestamp(r.id) <= w.opened_at
 						AND (r.superseded_at IS NULL OR w.opened_at <= r.superseded_at))
 					)`,
-				),
-		)
-		.leftJoin("app_deployment_baselines as b", "b.deployment_id", "d.id")
-		.where("r.kind", "=", "app")
-		.where("r.ownership", "in", ["adopted", "nova-created"])
-		.where("w.resource_kind", "=", "app")
-		.where("w.write_kind", "=", "import")
-		.where("w.accepted_remote_revision", "is not", null)
-		.where("w.identity_digest", "is not", null)
-		.where((eb) =>
-			eb.or([
-				eb.and([
-					eb("r.superseded_at", "is not", null),
-					eb("r.ended_reason", "in", ["stopped", "claimed-elsewhere"]),
+					),
+			)
+			.leftJoin("app_deployment_baselines as b", "b.deployment_id", "d.id")
+			.where("r.kind", "=", "app")
+			.where("r.ownership", "in", ["adopted", "nova-created"])
+			.where("w.resource_kind", "=", "app")
+			.where("w.write_kind", "=", "import")
+			.where("w.accepted_remote_revision", "is not", null)
+			.where("w.identity_digest", "is not", null)
+			.where((eb) =>
+				eb.or([
+					eb.and([
+						eb("r.superseded_at", "is not", null),
+						eb("r.ended_reason", "in", ["stopped", "claimed-elsewhere"]),
+					]),
+					eb.and([
+						eb("r.superseded_at", "is", null),
+						eb("b.source_digest", "is not", null),
+						eb("b.nova_revision", "is not", null),
+						eb("b.remote_app_id", "=", eb.ref("w.resource_id")),
+						eb("w.opened_at", "<", eb.ref("b.observed_at")),
+					]),
 				]),
-				eb.and([
-					eb("r.superseded_at", "is", null),
-					eb("b.source_digest", "is not", null),
-					eb("b.nova_revision", "is not", null),
-					eb("b.remote_app_id", "=", eb.ref("w.resource_id")),
-					eb("w.opened_at", "<", eb.ref("b.observed_at")),
+			)
+			.where((eb) =>
+				eb.or([
+					eb("a.deleted_at", "is", null),
+					eb("a.recoverable_until", "is not", null),
 				]),
-			]),
-		)
-		.where((eb) =>
-			eb.or([
-				eb("a.deleted_at", "is", null),
-				eb("a.recoverable_until", "is not", null),
-			]),
-		)
-		.$if(appId !== undefined, (query) =>
-			query.where("a.id", "=", appId as string),
-		)
-		.select([
-			"a.id as appId",
-			"a.project_id as projectId",
-			"w.project_id as receiptProjectId",
-			"d.id as deploymentId",
-			"d.server",
-			"r.id as mappingId",
-			"r.push_token as mappingToken",
-			"r.ownership",
-			"r.superseded_at as endedAt",
-			"w.id as receiptId",
-			"w.identity_digest as identityDigest",
-			sql<string>`w.opened_at::text`.as("admittedAt"),
-			"b.source_digest as currentSourceDigest",
-		])
-		.orderBy("w.opened_at", "desc")
-		.orderBy("w.id");
+			)
+			.$if(appId !== undefined, (query) =>
+				query.where("a.id", "=", appId as string),
+			)
+			.select([
+				"a.id as appId",
+				"a.project_id as projectId",
+				"w.project_id as receiptProjectId",
+				"d.id as deploymentId",
+				"d.server",
+				"r.id as mappingId",
+				"r.push_token as mappingToken",
+				"r.ownership",
+				"r.superseded_at as endedAt",
+				"w.id as receiptId",
+				"w.identity_digest as identityDigest",
+				sql<string>`w.opened_at::text`.as("admittedAt"),
+				"b.source_digest as currentSourceDigest",
+			])
+			.orderBy("w.opened_at", "desc")
+			.orderBy("w.id")
+	);
 }
 
 /** Exact import receipts can authenticate a derived namespace after the

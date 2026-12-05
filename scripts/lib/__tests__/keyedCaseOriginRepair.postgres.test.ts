@@ -964,6 +964,7 @@ it.each([
 	"removed-non-anchor",
 	"removed-last-row-after-import",
 	"removed-last-row-with-archive",
+	"removed-last-row-with-archive-and-move",
 	"stopped-origin",
 	"displaced-origin",
 	"stopped-preflight",
@@ -1049,8 +1050,9 @@ it.each([
 			history !== "remote-missing" &&
 			(!stopped || history.endsWith("-after-republish") || replacing);
 		const publishedRemoval = removeFirstForm && history !== "removed-locally";
+		const moving = history === "removed-last-row-with-archive-and-move";
 		const recoverFromArchive =
-			history === "removed-last-row-with-archive" || replacing;
+			history === "removed-last-row-with-archive" || moving || replacing;
 		const recoverFromImport =
 			history === "removed-last-row-after-import" || recoverFromArchive;
 		const removedMember =
@@ -1133,15 +1135,17 @@ it.each([
 		}
 		let appMutationSeq = base.mutation_seq;
 		const caseDb = h.db() as unknown as Kysely<Database>;
-		const store = new PostgresCaseStore({
-			projectId: project,
-			actorUserId: actor,
-			ownerId: actor,
-			db: caseDb,
-			sampleGenerator: new HeuristicCaseGenerator(),
-			authorizeMutation: async () => ({ appMutationSeq }),
-		});
-		await store.applySchemaChange({
+		let activeProject: string = project;
+		const caseStore = () =>
+			new PostgresCaseStore({
+				projectId: activeProject,
+				actorUserId: actor,
+				ownerId: actor,
+				db: caseDb,
+				sampleGenerator: new HeuristicCaseGenerator(),
+				authorizeMutation: async () => ({ appMutationSeq }),
+			});
+		await caseStore().applySchemaChange({
 			appId,
 			caseType: "sample",
 			caseTypeSchemas: buildCaseTypeMap(
@@ -1159,7 +1163,7 @@ it.each([
 			const entry = testUuid(`migrated case key entry ${id}`);
 			const audience = {
 				app: appId,
-				project,
+				project: activeProject,
 				actor,
 				worker: actor,
 				session: "test-session",
@@ -1196,7 +1200,7 @@ it.each([
 				identity,
 				opening: await verifyFormOpening(secret, audience, signed),
 			});
-			const result = await store.applySubmission(
+			const result = await caseStore().applySubmission(
 				submissionEnvelopeArgs(mutation, appId, {
 					...built,
 					submissionReceipt: {
@@ -1487,6 +1491,40 @@ it.each([
 			expect(observed.applied).toBe(true);
 			expect(observed.view.active[0]?.remoteMissingAt).toBeTruthy();
 		}
+		if (moving) {
+			const destination = "project-with-older-publish-receipt";
+			await h.seedProjectMember(actor, destination, "owner");
+			const moved = await h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					commitAppProjectMoveInTransaction(
+						tx,
+						{
+							appId,
+							expectedFromProjectId: project,
+							toProjectId: destination,
+							actorUserId: actor,
+							assetIdMap: new Map(),
+						},
+						{
+							batchId: testUuid(
+								"move beyond an older accepted publish receipt",
+							),
+						},
+					),
+				);
+			expect(moved).toMatchObject({ kind: "moved" });
+			const [receiptId] = Object.keys(archived);
+			const oldReceipt = await h
+				.db()
+				.selectFrom("hq_remote_writes")
+				.select("project_id")
+				.where("id", "=", receiptId)
+				.executeTakeFirstOrThrow();
+			expect(oldReceipt.project_id).toBe(project);
+			activeProject = destination;
+		}
 		const {
 			apply: applyKeyedCaseOriginRepair,
 			scan: scanKeyedCaseOriginRepair,
@@ -1599,6 +1637,7 @@ it.each([
 			.selectFrom("cases")
 			.select(["case_id", "case_name"])
 			.where("app_id", "=", appId)
+			.where("project_id", "=", activeProject)
 			.where("case_type", "=", "sample")
 			.execute();
 		expect(saved).toEqual([
