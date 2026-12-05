@@ -34,4 +34,10 @@ jobs:
       - run: npm run typecheck
       - run: npm run build:xpath-worker
       - name: Check computed and managed updates in signed Preview
-        run: node_modules/.bin/vitest run --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'submits authored and managed updates in a signed HQ follow-up'
+        run: node_modules/.bin/vitest run --maxWorkers=1 --reporter=dot --reporter=json --outputFile.json=/tmp/nova-signed-case-result.json lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'submits authored and managed updates in a signed HQ follow-up'
+      - name: Upload assertion details
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-case-assertions
+          path: /tmp/nova-signed-case-result.json
