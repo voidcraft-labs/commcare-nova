@@ -596,11 +596,23 @@ def test_positioned_expression_target_runs_before_managed_case_update(
         )
 
         if shared:
+            from corehq.apps.app_manager.models import LoadUpdateAction
+
             parent_form = operations.held_app(unit, app_id).modules[menu].forms[form_index]
             _pages.new_form(author, app_id, menu, form_type="shadow")
             _pages.save_form_attributes(author, app_id, menu, form_index + 1,
                                         [("shadow_parent", parent_form.unique_id)], "reuse the existing visit")
             ops.set_json(author, app_id, f"/modules/{menu}/forms/{form_index + 1}/name/en", shared_title)
+
+            def reuse_case_selection(app):
+                source = app.modules[menu].forms[form_index]
+                reuse = app.modules[menu].forms[form_index + 1]
+                reuse.extra_actions.load_update_cases = [
+                    LoadUpdateAction.wrap(load.to_json()) for load in source.actions.load_update_cases
+                ]
+
+            _pages.change_app_model(author, app_id, "Choose the household and member when reusing the form",
+                                    reuse_case_selection)
 
         def observe(stage, title):
             for choice in ("same", "other", "different", "skip"):

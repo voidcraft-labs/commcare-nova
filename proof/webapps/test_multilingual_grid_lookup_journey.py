@@ -161,7 +161,7 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
         _pages.save_case_actions(author, app_id, 0, 0, updates={"last_clinic": "/data/site"})
         _case_list(author, app_id)
         ops.builder_save(author, app_id, 0, 0)
-        with unit.operation("assigned-grid:lookup"):
+        with author.step("assigned-grid:lookup"):
             _table(unit)
         form = operations.held_app(unit, app_id).modules[0].forms[0]
         form_name, xmlns = form.name["en"], form.xmlns
