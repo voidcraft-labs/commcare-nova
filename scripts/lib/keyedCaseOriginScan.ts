@@ -1,7 +1,144 @@
 import type { Transaction } from "kysely";
+import { loadCanonicalBlueprintAtSequence } from "@/lib/agent/change-set/baseLoader";
+import { retainedKeyedCaseIds } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
 import type { AppDatabase } from "@/lib/db/pg";
+import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
+import { readFoldOperatorBaseline } from "@/lib/deployment/store";
+import { isDeploymentServer } from "@/lib/deployment/types";
+import type { BlueprintDoc } from "@/lib/domain";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { keyedCaseOriginFactsSchema } from "../migrations/step7-keyed-cases";
+
+export function endedCaseKeySources(
+	tx: Transaction<AppDatabase>,
+	appId?: string,
+) {
+	return tx
+		.selectFrom("app_deployments as d")
+		.innerJoin("apps as a", (join) =>
+			join
+				.onRef("a.id", "=", "d.app_id")
+				.onRef("a.project_id", "=", "d.project_id"),
+		)
+		.innerJoin("app_deployment_baselines as b", "b.deployment_id", "d.id")
+		.innerJoin("app_deployment_resources as r", (join) =>
+			join
+				.onRef("r.deployment_id", "=", "d.id")
+				.onRef("r.remote_id", "=", "b.remote_app_id")
+				.onRef("r.nova_resource_id", "=", "d.app_id")
+				.onRef("r.server", "=", "d.server")
+				.onRef("r.domain", "=", "d.domain"),
+		)
+		.where("d.state", "=", "ended")
+		.where("r.kind", "=", "app")
+		.where("r.ownership", "in", ["adopted", "nova-created"])
+		.where("r.superseded_at", "is not", null)
+		.where("r.ended_reason", "in", ["stopped", "claimed-elsewhere"])
+		.where("b.nova_revision", "is not", null)
+		.where("b.source_digest", "is not", null)
+		.where((eb) =>
+			eb.or([
+				eb("a.deleted_at", "is", null),
+				eb("a.recoverable_until", "is not", null),
+			]),
+		)
+		.$if(appId !== undefined, (query) =>
+			query.where("d.app_id", "=", appId as string),
+		)
+		.select([
+			"d.app_id as appId",
+			"d.project_id as projectId",
+			"d.id as deploymentId",
+			"d.server",
+			"d.domain",
+			"r.id as mappingId",
+			"r.push_token as mappingToken",
+			"r.ownership",
+			"b.nova_revision as novaRevision",
+			"b.remote_app_id as remoteAppId",
+			"b.source_digest as sourceDigest",
+		])
+		.orderBy("d.id")
+		.orderBy("r.superseded_at", "desc");
+}
+
+/** Ending a publication removes the live lookup rows. Read the previous
+ * app's own baseline, while it still holds that exact source and revision. */
+export async function endedKeyedCaseOriginFacts(
+	tx: Transaction<AppDatabase>,
+	scope: {
+		readonly appId: string;
+		readonly projectId: string;
+		readonly headSeq: number;
+	},
+) {
+	const evidence = [];
+	const published = new Map<string, BlueprintDoc>();
+	for (const row of await endedCaseKeySources(tx, scope.appId).execute()) {
+		if (published.has(row.deploymentId)) continue;
+		if (row.projectId !== scope.projectId)
+			throw new Error(
+				"The stopped case-key publication belongs to a different Project.",
+			);
+		if (!isDeploymentServer(row.server))
+			throw new Error(
+				"The stopped case-key publication has an invalid HQ server.",
+			);
+		const baseline = await readFoldOperatorBaseline(
+			tx,
+			scope,
+			{ server: row.server, domain: row.domain },
+			"certificates",
+		);
+		if (
+			baseline === null ||
+			baseline.origin === "unread" ||
+			baseline.remoteAppId !== row.remoteAppId ||
+			baseline.sourceDigest !== row.sourceDigest ||
+			String(baseline.novaRevision) !== String(row.novaRevision) ||
+			baseline.novaRevision === null ||
+			baseline.novaRevision > scope.headSeq
+		)
+			throw new Error(
+				"The stopped publication's original HQ source cannot be verified.",
+			);
+		const reference = await loadCanonicalBlueprintAtSequence(tx, {
+			appId: scope.appId,
+			seq: baseline.novaRevision,
+			expectedDigest: null,
+		});
+		if (
+			reference.doc.appId !== scope.appId ||
+			reference.projectId !== scope.projectId
+		)
+			throw new Error(
+				"The stopped case-key revision belongs to a different app or Project.",
+			);
+		published.set(row.deploymentId, reference.doc);
+		const keyedIds = retainedKeyedCaseIds(
+			reference.doc,
+			sourceFromBaseline(baseline.source),
+		);
+		for (const { operationUuid, caseType, prefix } of keyedIds) {
+			evidence.push({
+				appId: row.appId,
+				projectId: row.projectId,
+				deploymentId: row.deploymentId,
+				mappingId: row.mappingId,
+				mappingToken: row.mappingToken,
+				ownership: row.ownership,
+				baselineDigest: baseline.sourceDigest,
+				baselineRevision: String(baseline.novaRevision),
+				baselineRemoteAppId: baseline.remoteAppId,
+				ended: true as const,
+				operationUuid,
+				caseType,
+				prefix,
+			});
+		}
+	}
+	return { rows: evidence, published };
+}
 
 /** The live target baseline fences the keyed prefixes used by the cutover. */
 export async function keyedCaseOriginFacts(
