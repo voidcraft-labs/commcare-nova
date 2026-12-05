@@ -838,9 +838,11 @@ function validateOperation(
 			directlyCreated ||
 			directlySelected ||
 			directOpeningChoice ||
-			directWorker
+			directWorker ||
+			keepTargetId
 		) ||
 			(RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) &&
+				!keepTargetId &&
 				!(
 					editorCaseType === USERCASE_CASE_TYPE &&
 					operation.action === "update" &&
@@ -856,7 +858,7 @@ function validateOperation(
 				ctx,
 				operation,
 				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-				"This saved case type label belongs to a case selected or created by this form. Keep that target when editing the change.",
+				"This saved case type label belongs to a case this form identifies. Keep that target when editing the change.",
 				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
 			),
 		);
@@ -1595,6 +1597,9 @@ function validateWrites(
 	const computesCaseType =
 		(operation.action === "create" && operation.typeExpression !== undefined) ||
 		operation.retypeExpression !== undefined;
+	const findsTypeById =
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.keepTargetId === true;
 	for (const write of operation.writes ?? []) {
 		if (write.fromLinkedRecord && !write.via)
 			errors.push(
@@ -1676,11 +1681,10 @@ function validateWrites(
 				write.property,
 				reached,
 				// A field's answer saved as it is declares the property it saves
-				// to, as a field's "Saves to" always has (`effectiveCaseTypes`
-				// derives its entry from the writer); a computed value saves only
-				// to a property the catalog declares.
+				// to. A calculated destination can also declare its property on
+				// the reached case, whose type the editor's label cannot tell us.
 				caseWriteValueField(write.value) !== undefined ||
-					(computesCaseType && write.via === undefined),
+					((computesCaseType || findsTypeById) && write.via === undefined),
 				errors,
 			);
 		// The name and owner of a case above are writes through `via`

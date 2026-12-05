@@ -1,5 +1,6 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
+import { moduleExpressionContexts } from "../../expressionContext";
 import type { LookupWireNaming } from "../../lookup/naming";
 import { recognizedChoiceRef } from "../../lookup/readPath";
 import {
@@ -7,10 +8,13 @@ import {
 	conflictingChoiceRepeatPaths,
 	namedMainChoicePath,
 	queriedChoicePaths,
+	searchChoiceBindingProblem,
+	searchChoicePaths,
 } from "../../queriedChoices";
 import { rethrowWorkStop } from "../../workMeter";
 import { formEmission } from "../../xform/documentFormEmission";
 import type { FormExpressionEmission } from "../../xform/formExpressions";
+import { toWire } from "../../xpath/wire/fromExpression";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { type ValidationError, validationError } from "../errors";
 
@@ -116,6 +120,57 @@ export function validateQueriedChoiceSources(
 						field: "optionsSource",
 					},
 					{ guidance: problem },
+				),
+			);
+	}
+	return errors;
+}
+
+/** A Search choice must bind in Core before it can be edited or published. */
+export function validateQueriedSearchChoiceSources(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	naming: () => LookupWireNaming,
+): ValidationError[] {
+	const mod = doc.modules[moduleUuid];
+	const errors: ValidationError[] = [];
+	for (const [index, input] of (
+		mod.caseListConfig?.searchInputs ?? []
+	).entries()) {
+		if (!("options" in input) || input.options.kind !== "query") continue;
+		let problem: string | undefined;
+		try {
+			const lookup = naming();
+			const types = moduleExpressionContexts(doc, moduleUuid, lookup);
+			const paths = searchChoicePaths(input.options, (expression, slot) =>
+				toWire(expression, {
+					target: "suite",
+					types: types({ slot, member: { searchInputUuid: input.uuid } }),
+					bindings: { lookup: { naming: lookup, instanceScope: "suite" } },
+				}),
+			);
+			problem = searchChoiceBindingProblem(paths);
+		} catch (error) {
+			rethrowWorkStop(error);
+			if (!(error instanceof Error)) throw error;
+			problem = error.message;
+		}
+		if (problem)
+			errors.push(
+				validationError(
+					"CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_SCOPE",
+					"module",
+					problem,
+					{
+						moduleUuid,
+						moduleName: mod.name,
+						field: `caseListConfig.searchInputs[${index}].options`,
+					},
+					{
+						inputUuid: input.uuid,
+						inputName: input.name,
+						index: String(index),
+					},
 				),
 			);
 	}

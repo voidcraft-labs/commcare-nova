@@ -1984,10 +1984,7 @@ function readBlock(
 		return { ok: false };
 	// The selected editor label is separate from the case ID of an update
 	// or close. Creating either managed type still stands at the boundary.
-	if (
-		caseType === "user-owner-mapping-case" ||
-		(caseType === USERCASE_CASE_TYPE && (creates || parts.has("index")))
-	)
+	if (creates && RESERVED_CASE_OPERATION_TYPES.has(caseType))
 		return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 	// A case type the gate refuses by its name (`CASE_OPERATION_INVALID_CASE_TYPE`,
 	// `caseOperationCaseTypeNameProblem`): the block's, and below a `case_type`
@@ -2183,18 +2180,25 @@ function readBlock(
 					};
 			}
 		}
+		const usesRawCaseId = target.kind === "expression" && target.keepTargetId;
 		if (parts.has("close")) {
 			if (targetsWorkerRecord(target))
 				return fail(SAVE_TO_CASE_CLAIMS.workerRecordClose);
-			if (caseType === USERCASE_CASE_TYPE)
-				return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 		}
+		if (
+			!usesRawCaseId &&
+			(caseType === "user-owner-mapping-case" ||
+				(caseType === USERCASE_CASE_TYPE &&
+					(parts.has("close") || parts.has("index"))))
+		)
+			return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 		// A stored selection or the canonical worker XPath supplies the
 		// record independently of Vellum's case type label.
 		const typedSelection =
 			target.kind === "expression" && target.selectionCaseType !== undefined;
 		if (
 			RESERVED_CASE_OPERATION_TYPES.has(caseType) &&
+			!usesRawCaseId &&
 			!typedSelection &&
 			!targetsWorkerRecord(target) &&
 			target.kind !== "op" &&
@@ -2363,7 +2367,7 @@ function readBlock(
 					creates ||
 					target.kind === "op" ||
 					(target.kind === "expression" &&
-						target.selectionCaseType !== undefined) ||
+						(target.selectionCaseType !== undefined || target.keepTargetId)) ||
 					targetsSelectedCase(target) ||
 					rows.length > 1 ||
 					retypeCondition !== undefined
@@ -2861,7 +2865,11 @@ function readBlock(
 						})
 					? "close"
 					: "update",
-			caseType,
+			...(target.kind === "expression" &&
+			target.keepTargetId &&
+			RESERVED_CASE_OPERATION_TYPES.has(caseType)
+				? { caseType: "", editorCaseType: caseType }
+				: { caseType }),
 			block,
 			segments,
 			target,
