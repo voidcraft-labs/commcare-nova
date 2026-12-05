@@ -2043,7 +2043,8 @@ export function buildCaseOperations(
 							nodeset: caseIdPath.toWire(),
 							calculate:
 								operation.placement?.kind === "save-to-case" &&
-								operation.placement.directSelectionId &&
+								(operation.placement.directSelectionId ||
+									operation.placement.keepTargetId) &&
 								target.kind === "expression"
 									? targetExpression(target.expr, caseIdPath)
 									: emitTarget(

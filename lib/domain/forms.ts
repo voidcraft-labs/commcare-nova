@@ -1046,6 +1046,13 @@ export function targetsCaseIdWithoutTypeAssertion(
 	operation: CaseOperation,
 ): boolean {
 	if (
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "expression" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.keepTargetId === true
+	)
+		return true;
+	if (
 		operation.action === "own" ||
 		operation.action === "create" ||
 		(operation.target.kind !== "op" && operation.target.kind !== "session") ||

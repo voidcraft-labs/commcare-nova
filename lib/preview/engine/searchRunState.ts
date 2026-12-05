@@ -6,6 +6,7 @@ import {
 	type SearchInputDef,
 	searchAddressReceiveExpression,
 	searchAddressReceiverSources,
+	searchChoiceExpressions,
 	searchInputDefault,
 	searchInputLookupSortColumnId,
 	splitMultiSelectSearchAnswer,
@@ -770,6 +771,10 @@ export function searchScreenOpeningCovered(
 			)
 		)
 			return false;
+		if (
+			"options" in input && input.options.kind === "query" &&
+			searchChoiceExpressions(input.options).some((expression) => !expressionLookupsCovered(expression, lookup))
+		) return false;
 		const when = input.required?.when;
 		if (when !== undefined && !predicateLookupsCovered(when, lookup))
 			return false;

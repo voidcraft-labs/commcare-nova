@@ -920,7 +920,7 @@ it("holds a case update between the same submitted questions after HQ read-back"
 	).toEqual([change.uuid]);
 });
 
-it("accounts for a positioned block whose write may race the managed action on the same case", async () => {
+it("keeps a positioned update before the managed block when their target IDs can coincide", async () => {
 	const change = update({
 		target: { kind: "expression", expr: term(literal("patient-01")) },
 		writes: [{ property: "outcome", value: term(literal("authored outcome")) }],
@@ -936,14 +936,19 @@ it("accounts for a positioned block whose write may race the managed action on t
 		draft.fieldParent[position] = FORM;
 		draft.fieldOrder[FORM].splice(1, 0, position);
 	});
-	expect(gateCodes(doc)).toContain("CASE_CHANGE_POSITION_INVALID");
+	expect(gateCodes(doc)).not.toContain("CASE_CHANGE_POSITION_INVALID");
 	const outcome = await readBack(doc);
 	expect(outcome.defects).toEqual([]);
-	if (outcome.kind !== "account")
-		throw new Error("Expected a positioned case order refusal.");
-	expect(outcome.findings.map((finding) => finding.code)).toEqual([
-		"questions/a-positioned-case-change-coupled-to-an-hq-case-action",
-	]);
+	if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+	expect(outcome.draft.doc.fields[position]).toMatchObject({
+		kind: "case_change",
+		operationUuid: change.uuid,
+	});
+	expect(
+		outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(operation) => operation.uuid === change.uuid,
+		),
+	).toMatchObject({ target: change.target, writes: change.writes });
 });
 
 it.each([false, true])(
@@ -994,12 +999,16 @@ it.each([false, true])(
 				{ property: "outcome", value: concat(term(literal("Note: ")), answer) },
 			];
 		});
+		expect(gateCodes(computed)).toEqual([]);
 		const held = await readBack(computed);
-		if (held.kind !== "account") throw Error("Expected the overlap finding");
-		expect(held.findings.map(({ code }) => code)).toEqual([
-			positioned
-				? "questions/a-positioned-case-change-coupled-to-an-hq-case-action"
-				: "questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
+		if (held.kind !== "read") throw Error(JSON.stringify(held.findings));
+		expect(held.defects).toEqual([]);
+		expect(
+			held.draft.doc.forms[FORM].caseOperations?.find(
+				(operation) => operation.action === "update",
+			)?.writes,
+		).toEqual([
+			{ property: "outcome", value: concat(term(literal("Note: ")), answer) },
 		]);
 	},
 );

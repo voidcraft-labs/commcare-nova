@@ -34,6 +34,7 @@ import {
 	localizedValueSchema,
 	proseTemplateSchema,
 	resolveFormLinkTarget,
+	SEARCH_CHOICE_EXPRESSION_SLOTS,
 	translationEntrySchema,
 	translationUnitProseSlot,
 	translationUnitsById,
@@ -162,6 +163,24 @@ export function authoringEncoders(
 			);
 			if (entry?.kind === "expression" && entry.slot !== "android_app_input")
 				return { entity: "field", uuid: uuid.data, slot: entry.slot };
+		}
+		if (
+			options.moduleUuid !== undefined &&
+			path[0] === "searchInputs" &&
+			typeof path[1] === "number" &&
+			path[2] === "options"
+		) {
+			const part = path[3];
+			if (part === "rows" || part === "rowLabel" || part === "rowValue" || part === "rowSort") {
+				const input = records.parse(content.searchInputs)[path[1]];
+				if (input !== undefined)
+					return {
+						entity: "module",
+						uuid: options.moduleUuid,
+						slot: SEARCH_CHOICE_EXPRESSION_SLOTS[part],
+						member: { searchInputUuid: uuidSchema.parse(input.uuid) },
+					};
+			}
 		}
 		if (options.formUuid !== undefined) {
 			const uuid = options.formUuid;

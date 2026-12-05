@@ -1381,9 +1381,23 @@ export function readCaseRegion(
 				clockNode(leaf, input.binds) ||
 				selectedCasesQueryNode(leaf, input.binds, input.setvalues),
 		) &&
-		subtree(node).every(
-			(at) => inSaveToCase(at) || scaffoldingControl(input.controlOf.get(at)),
-		);
+		subtree(node).every((at) => {
+			if (inSaveToCase(at)) return true;
+			const control = input.controlOf.get(at);
+			const bind = input.binds.get(at);
+			const container = containerOf(at);
+			// A bare authored group or repeat can hold only case changes.
+			// Generated structural controls are recognizable from their placement.
+			if (control !== undefined && container === undefined) return false;
+			if (
+				control?.tag === "group" &&
+				container !== "condition" &&
+				bind !== undefined &&
+				Object.keys(bind.logic).length > 0
+			)
+				return false;
+			return scaffoldingControl(control);
+		});
 	for (const node of input.order) {
 		if (region.has(node) || input.taken(node)) continue;
 		if (node.role === "SaveToCase") {

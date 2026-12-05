@@ -1377,6 +1377,7 @@ function bindFormNodePath(
 		path.root === undefined &&
 		(context.projectedNode ||
 			(context.slot.slot !== "choice_rows" &&
+				context.slot.slot !== "search_choice_rows" &&
 				isQueriedChoiceSlot(context.slot.slot)))
 	) {
 		// Form emission writes the predicate's "." as "./." so HQ keeps

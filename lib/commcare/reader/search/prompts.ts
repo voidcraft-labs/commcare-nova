@@ -310,6 +310,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}itemset-sort-over-a-lookup-field`,
 		"schema:Itemset.sort",
 	),
+	queriedTable: take(
+		`${S}queried-search-choice-rows`,
+		"schema:Itemset.instance_id",
+	),
 	itemsetScheme: refuse(
 		`${S}itemset-scheme-other-than-item-list-commcare-reports`,
 		"schema:Itemset.instance_id",
@@ -320,6 +324,11 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	itemsetInstanceElsewhere: drop(
 		`${S}itemset-without-the-item-list-its-instance-id-names`,
 		"schema:Itemset.instance_id",
+	),
+	itemsetParentPath: refuse(`${S}choice-binding-climbs-to-a-parent`, null),
+	itemsetMissingLookupColumn: refuse(
+		`${S}choice-nodes-from-a-missing-lookup-column`,
+		"schema:Itemset.nodeset",
 	),
 	caseItemsetMissingEditorSource: refuse(
 		`${S}case-itemset-without-an-editor-source`,
@@ -606,6 +615,54 @@ function itemsetSource(
 	)
 		return { tag: item, undiscovered: true };
 	return filter === undefined ? { tag: item } : { tag: item, filter };
+}
+
+/** A simple column selection still names its row source when a positional
+ * or value filter narrows the selected nodes. */
+function lookupItemsetColumn(
+	text: unknown,
+	suiteSources: ReadonlyMap<string, string>,
+) {
+	let node = parse(text, true);
+	while (node?.kind === "filter") node = node.base;
+	if (
+		typeof text !== "string" ||
+		node?.kind !== "child" ||
+		node.descendant ||
+		node.step.kind !== "name" ||
+		node.step.wildcard ||
+		!node.left
+	)
+		return undefined;
+	const source = itemsetSource(
+		text.slice(node.left.from, node.left.to),
+		suiteSources,
+	);
+	return source === undefined
+		? undefined
+		: { ...source, column: node.step.name };
+}
+
+/** Core resolves the binding relative to the selected node before it
+ * evaluates any predicate. A parent axis within a predicate isn't a step
+ * in the binding and remains available to XPath. */
+function itemsetBindingClimbs(node: FormSyntax | undefined): boolean {
+	switch (node?.kind) {
+		case "parent":
+			return true;
+		case "axis":
+			return node.axis === "parent";
+		case "group":
+			return itemsetBindingClimbs(node.value);
+		case "filter":
+			return itemsetBindingClimbs(node.base);
+		case "child":
+			return itemsetBindingClimbs(node.left) || itemsetBindingClimbs(node.step);
+		case "call":
+			return node.name === "jr:itext" && itemsetBindingClimbs(node.args[0]);
+		default:
+			return false;
+	}
 }
 
 function isCaseRowsItemsetWithoutEditorSource(
@@ -1911,6 +1968,16 @@ function readPrompt(
 	let options: OrdinarySearchInputOptions | undefined;
 	let optionsFilterText: string | undefined;
 	let itemsetCursor: JsonCursor | undefined;
+	const queriedChoices: {
+		readonly slot:
+			| "search_choice_rows"
+			| "search_choice_label"
+			| "search_choice_value"
+			| "search_choice_sort";
+		readonly key: "nodeset" | "label" | "value" | "sort";
+		readonly text: string;
+		readonly cursor: JsonCursor;
+	}[] = [];
 	if (type !== "hidden") {
 		if (input === "date") {
 			prompt.take("input_", exclude ? P.date : P.dateBare, String).value;
@@ -2068,6 +2135,23 @@ function readPrompt(
 					sort === undefined || !table
 						? undefined
 						: bindLookupRead(sort, table);
+				const selectedColumn =
+					source === undefined
+						? lookupItemsetColumn(itemset.nodeset, suiteSources)
+						: undefined;
+				const selectionTable =
+					selectedColumn && !selectedColumn.undiscovered
+						? ctx.input.lookup.table(selectedColumn.tag)
+						: undefined;
+				const absentColumn =
+					selectedColumn &&
+					selectionTable &&
+					selectionTable.column(selectedColumn.column) === undefined
+						? selectedColumn.column
+						: undefined;
+				const parentBinding = (
+					["nodeset", "label", "value", "sort"] as const
+				).find((key) => itemsetBindingClimbs(parse(itemset[key], true)));
 				const nameRefusal = source?.undiscovered
 					? undiscoveredLookupName(source.tag)
 					: table === undefined || source === undefined
@@ -2099,6 +2183,86 @@ function readPrompt(
 					const raised = refuseWith("instance_id", P.itemsetScheme, cursor);
 					cover(cursor, ITEMSET_KEYS, raised);
 					cover(prompt, ["input_"], raised);
+				} else if (parentBinding !== undefined) {
+					const raised = refuseWith(
+						parentBinding,
+						P.itemsetParentPath,
+						cursor,
+						{ name: parentBinding },
+					);
+					cover(cursor, ITEMSET_KEYS, raised);
+					cover(prompt, ["input_"], raised);
+				} else if (absentColumn !== undefined) {
+					const raised = refuseWith(
+						"nodeset",
+						P.itemsetMissingLookupColumn,
+						cursor,
+						{ name: absentColumn },
+					);
+					cover(cursor, ITEMSET_KEYS, raised);
+					cover(prompt, ["input_"], raised);
+				} else if (
+					(source === undefined ||
+						label === undefined ||
+						value === undefined ||
+						(typeof sortText === "string" &&
+							sortText !== "" &&
+							sort === undefined)) &&
+					editorTable !== undefined &&
+					typeof itemset.nodeset === "string" &&
+					typeof itemset.label === "string" &&
+					typeof itemset.value === "string" &&
+					typeof itemset.sort === "string"
+				) {
+					const tableId = editorTable.tableId as LookupTableId;
+					cursor.take("instance_id", P.queriedTable, String).value;
+					ctx.accounting.claimEntry(
+						{ json: cursor, key: "instance_id" },
+						"expressions-and-data/item-list-tag-read-through-nova-s-typed-lookup-carriers",
+						"instance-scheme:item-list",
+						place,
+					);
+					prompt.take("input_", widget, String).value;
+					type =
+						input === "select1"
+							? "select"
+							: input === "checkbox"
+								? "checkboxes"
+								: "multi-select";
+					options = {
+						kind: "query",
+						tableId,
+						rows: { kind: "table-rows", tableId, where: [] },
+						rowLabel: { kind: "term", term: { kind: "choice-row-node" } },
+						rowValue: { kind: "term", term: { kind: "choice-row-node" } },
+						rowSort: { kind: "term", term: { kind: "choice-row-node" } },
+					};
+					queriedChoices.push(
+						{
+							slot: "search_choice_rows",
+							key: "nodeset",
+							text: itemset.nodeset,
+							cursor,
+						},
+						{
+							slot: "search_choice_label",
+							key: "label",
+							text: itemset.label,
+							cursor,
+						},
+						{
+							slot: "search_choice_value",
+							key: "value",
+							text: itemset.value,
+							cursor,
+						},
+						{
+							slot: "search_choice_sort",
+							key: "sort",
+							text: itemset.sort,
+							cursor,
+						},
+					);
 				} else if (source === undefined) {
 					// A nodeset that reads elsewhere than a table's item list: HQ builds it, and Nova's
 					// choices are a table's item list.
@@ -2419,6 +2583,10 @@ function readPrompt(
 			| "search_input_required_when"
 			| "search_input_validation_rule"
 			| "search_input_options"
+			| "search_choice_rows"
+			| "search_choice_label"
+			| "search_choice_value"
+			| "search_choice_sort"
 			| "search_input_hidden_value",
 		text: string,
 		at: { json: JsonCursor; key: string },
@@ -2568,6 +2736,15 @@ function readPrompt(
 					"none",
 					"schema:Itemset.nodeset",
 				);
+
+	for (const choice of queriedChoices)
+		register(
+			choice.slot,
+			choice.text,
+			{ json: choice.cursor, key: choice.key },
+			"none",
+			`schema:Itemset.${choice.key}`,
+		);
 
 	ctx.translations.set(
 		makeTranslationUnitId("search-input", uuid, "label"),
