@@ -75,6 +75,7 @@ import {
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
 	isSelectedEntryCaseTarget,
+	linksCaseIdWithoutTypeAssertion,
 	normalizeCaseScalarTextValue,
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
@@ -1493,6 +1494,8 @@ export interface ResolvedLink {
 	readonly targetType: string;
 	/** Null = remove the identifier's edge. */
 	readonly targetCaseId: string | null;
+	/** HQ's normalized index value, when it differs from what Core stored. */
+	readonly receivedTargetCaseId?: string;
 	readonly snapshotCaseType?: string;
 	readonly keepTargetId?: true;
 }
@@ -2035,7 +2038,10 @@ export async function executeSubmissionEnvelope(
 			receivedIds,
 			receivedRows,
 		);
-		if (receivedIds.size > 0) {
+		if (
+			receivedIds.size > 0 ||
+			program.resolved.some(hasReceivedLinkIdentity)
+		) {
 			const { submittedOn } = await trx
 				.selectNoFrom(sql<Date>`now()`.as("submittedOn"))
 				.executeTakeFirstOrThrow();
@@ -2099,6 +2105,10 @@ function receivedSubmissionIdentities(
 	return ids;
 }
 
+function hasReceivedLinkIdentity(entry: ResolvedInstance): boolean {
+	return entry.links.some((link) => link.receivedTargetCaseId !== undefined);
+}
+
 function receiveOperationIdentities(
 	entry: ResolvedInstance,
 	identities: ReadonlyMap<string, string>,
@@ -2121,7 +2131,9 @@ function receiveOperationIdentities(
 		links: entry.links.map((link) => ({
 			...link,
 			targetCaseId:
-				link.targetCaseId === null ? null : received(link.targetCaseId),
+				link.targetCaseId === null
+					? null
+					: (link.receivedTargetCaseId ?? received(link.targetCaseId)),
 		})),
 		viaWrites: entry.viaWrites.map((write) => ({
 			...write,
@@ -2162,6 +2174,7 @@ function projectReceivedCaseIdentities(
 		resolved.flatMap((entry) =>
 			entry.executed &&
 			(projectsIndependently(entry.caseId) ||
+				hasReceivedLinkIdentity(entry) ||
 				entry.links.some(
 					({ targetCaseId }) =>
 						targetCaseId !== null && projectsIndependently(targetCaseId),
@@ -2537,17 +2550,20 @@ async function resolveOperationProgram(
 
 	// An irrelevant block supplies no target. Resolve an executing worker
 	// update before any effect and keep its physical identity from the
-	// signed restore where the conditional or repeated Save to Case selector ran.
+	// signed opening. HQ evaluates the worker case ID when the form opens.
+	// Profile sync can create a replacement while the form is still open.
 	let workerRecordCaseId: string | undefined;
 	const directWorkerUpdates = instances.filter(
 		({ envelope }, index) =>
 			executing[index] && envelope.operation.target.kind === "worker-record",
 	);
 	if (directWorkerUpdates.length > 0) {
-		const openingScoped = directWorkerUpdates.some(({ envelope }) =>
-			workerUpdateUsesOpeningCase(envelope.operation),
-		);
 		const opening = program.openingReads;
+		const openingScoped =
+			opening !== undefined ||
+			directWorkerUpdates.some(({ envelope }) =>
+				workerUpdateUsesOpeningCase(envelope.operation),
+			);
 		const reopenWorker = () =>
 			new CaptureSubmissionRejectedError(
 				"The worker's record is missing or has changed. Reopen the form to load the current record.",
@@ -2578,20 +2594,14 @@ async function resolveOperationProgram(
 			.selectFrom("cases as worker")
 			.where("app_id", "=", appId)
 			.where("project_id", "=", host.projectId)
-			.where("case_type", "=", USERCASE_CASE_TYPE)
-			.where(sql<string>`properties->>'hq_user_id'`, "=", host.actingUserId);
-		const target =
-			held === undefined
-				? scoped
-				: scoped
-						.where("case_id", "=", held.case_id)
-						.where(({ not, exists }) =>
-							not(
-								exists(
-									scoped.select("case_id").where("case_id", "!=", held.case_id),
-								),
-							),
-						);
+			.where("case_type", "=", USERCASE_CASE_TYPE);
+		const target = held
+			? scoped.where("case_id", "=", held.case_id)
+			: scoped.where(
+					sql<string>`properties->>'hq_user_id'`,
+					"=",
+					host.actingUserId,
+				);
 		const locks = target
 			.select(["case_id", "status", "owner_id"])
 			.orderBy("case_id")
@@ -3008,8 +3018,11 @@ async function resolveOperationProgram(
 		if (bag?.target !== undefined) {
 			expressionIds.push(evaluatedText(bag.target));
 		}
-		for (const value of bag?.links.values() ?? []) {
-			expressionIds.push(evaluatedText(value));
+		for (const [linkIndex, value] of bag?.links ?? []) {
+			const id = evaluatedText(value);
+			expressionIds.push(id);
+			if (instances[index].envelope.operation.links?.[linkIndex]?.keepTargetId)
+				expressionIds.push(receivedCaseDatetimeText(id));
 		}
 		for (const caseId of instances[
 			index
@@ -3531,15 +3544,32 @@ async function resolveOperationProgram(
 			}
 			const slot = `link:${link.identifier}` as const;
 			if (directId !== undefined) {
-				if (normalizeCaseScalarTextValue(directId) === target.caseId)
+				const receivedId = receivedCaseDatetimeText(directId);
+				if (
+					normalizeCaseScalarTextValue(directId) === target.caseId ||
+					receivedId ===
+						(knownRows.get(target.caseId)?.receivedCaseId ??
+							receivedCaseDatetimeText(target.caseId))
+				)
 					throw new SubmissionRejectedError({
 						kind: "sequence",
 						operationUuid: operation.uuid,
 						slot,
 						reason: "case-link-target-is-self",
 					});
-				const restored = knownRows.get(directId);
-				if (restored === undefined && !entryNamedByCaseId.has(directId))
+				// An unsynced case can still be held under its signed device ID
+				// after it no longer appears in the current restore.
+				const openedAlias = knownRows.get(directId);
+				const restored =
+					knownRows.get(receivedId) ??
+					(openedAlias?.receivedCaseId === receivedId
+						? openedAlias
+						: undefined);
+				if (
+					restored === undefined &&
+					!entryNamedByCaseId.has(directId) &&
+					!entryNamedByCaseId.has(receivedId)
+				)
 					throw new SubmissionRejectedError({
 						kind: "target",
 						operationUuid: operation.uuid,
@@ -3562,6 +3592,7 @@ async function resolveOperationProgram(
 					relationship,
 					targetType: link.targetType,
 					targetCaseId: directId,
+					...(receivedId !== directId && { receivedTargetCaseId: receivedId }),
 					keepTargetId: true,
 				});
 				continue;
@@ -3657,8 +3688,7 @@ async function resolveOperationProgram(
 				relationship,
 				targetType: link.targetType,
 				targetCaseId: resolvedLink.caseId,
-				...((link.keepTargetId ||
-					link.target.kind === "op" ||
+				...((linksCaseIdWithoutTypeAssertion(link) ||
 					(link.target.kind === "session" &&
 						advancedIndexHoldsSelectedId(placement, link.target))) && {
 					keepTargetId: true,
@@ -3723,8 +3753,7 @@ async function resolveOperationProgram(
 		// CommCare HQ's build then leaves
 		// the create block's own owner `-` (`autoset_owner_id_for_*`).
 		const ownerKept =
-			operation.ownerOnlyIfChanged === true &&
-			evaluatedText(bag?.owner) === "";
+			operation.ownerOnlyIfChanged === true && evaluatedText(bag?.owner) === "";
 		let preparedOwner: string | undefined;
 		if (operation.action === "create") {
 			const groupOwner =
@@ -4757,7 +4786,7 @@ async function applyOperationEffects(
 	};
 	for (const submitted of resolved) {
 		const entry =
-			receivedIds.size === 0
+			receivedIds.size === 0 && !hasReceivedLinkIdentity(submitted)
 				? submitted
 				: receiveOperationIdentities(submitted, receivedIds, receivedRows);
 		const localId = submitted.caseId;

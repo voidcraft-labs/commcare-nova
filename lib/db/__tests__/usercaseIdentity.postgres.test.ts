@@ -451,6 +451,53 @@ it("reopens the same worker case on active profile sync", async () => {
 });
 
 it.each(["external_id", "hq_user_id"] as const)(
+	"keeps the signed worker case when a profile save replaces it after opening (%s)",
+	async (property) => {
+		const app = await create();
+		await ensure(app);
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		const [original] = await rows(app.appId);
+		const field = app.doc.fields[app.fieldUuid];
+		const note = "Saved after the profile changed";
+		const oldForm = await openedSubmission(app.appId, app.doc, (engine) =>
+			engine.setValue(`/data/${field.id}`, note),
+		);
+
+		const changedId = "alternate-worker-id";
+		await store.update({
+			appId: app.appId,
+			caseId: original.case_id,
+			patch: {
+				external_id: changedId,
+				...(property === "hq_user_id" && {
+					properties: { hq_user_id: changedId },
+				}),
+			},
+		});
+		const replacement = await syncUsercaseRow(store, {
+			appId: app.appId,
+			worker: WORKER,
+			authored: {},
+			doc: app.doc,
+			projectSpace: null,
+		});
+		expect(replacement.created).toBe(true);
+		const saved = await submitOpened(oldForm, app.appId, app.doc);
+		expect(saved.kind, JSON.stringify(saved)).toBe("survey");
+		const retained = await rows(app.appId);
+		expect(retained).toHaveLength(2);
+		expect(
+			retained.find(({ case_id }) => case_id === original.case_id)?.properties
+				.visits,
+		).toBe(note);
+		expect(
+			retained.find(({ case_id }) => case_id !== original.case_id)?.properties
+				.visits,
+		).toBe("");
+	},
+);
+
+it.each(["external_id", "hq_user_id"] as const)(
 	"keeps a signed %s write and creates the replacement only when the profile syncs",
 	async (property) => {
 		const app = await create();

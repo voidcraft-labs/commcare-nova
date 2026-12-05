@@ -5,7 +5,6 @@ import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { PREVIEW_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
-import { workerUpdateUsesOpeningCase } from "@/lib/domain/forms";
 import { capturesDeviceLocation } from "@/lib/domain/locationCapture";
 import {
 	afterSubmitFrameLanding,
@@ -127,7 +126,8 @@ export async function submitAppTest(
 				(operation.action === "create" &&
 					operation.target.kind === "new" &&
 					operation.target.expr !== undefined) ||
-				workerUpdateUsesOpeningCase(operation) ||
+				(operation.action === "update" &&
+					operation.target.kind === "worker-record") ||
 				operation.writes?.some(
 					(write) => write.fromLinkedRecord || isParentUserWritePath(write.via),
 				),
