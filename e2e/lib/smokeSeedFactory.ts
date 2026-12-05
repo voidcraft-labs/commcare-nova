@@ -1526,7 +1526,7 @@ export async function createSmokeBuilders(
 			if (!state || !note || !groupedList)
 				throw new Error("The saved HQ list needs its action and both fields.");
 			// Use the fixture Project's seeded object for the imported image.
-			groupedList.columns = groupedList.columns.map((column) =>
+			const columns = groupedList.columns.map((column) =>
 				column.kind === "image-map"
 					? {
 							...column,
@@ -1540,7 +1540,16 @@ export async function createSmokeBuilders(
 					: column,
 			);
 			const edited = mutationCommitVerdict(
-				grouped,
+				{
+					...grouped,
+					modules: {
+						...grouped.modules,
+						[groupedModule.uuid]: {
+							...groupedModule,
+							caseListConfig: { ...groupedList, columns },
+						},
+					},
+				},
 				[
 					{
 						kind: "updateField",
