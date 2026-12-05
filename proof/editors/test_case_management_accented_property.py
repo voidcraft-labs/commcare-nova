@@ -122,6 +122,9 @@ def test_basic_case_management_saves_the_accented_key_without_changing_its_spell
     (ACCENTED, True), ("aЖ", True), ("aΩ", True), ("aⅣ", False),
 ], ids=["accented", "cyrillic", "greek", "roman-numeral"])
 def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypatch, key, submits):
+    from io import BytesIO
+    from zipfile import ZipFile
+
     from corehq.form_processor.models import CommCareCase
 
     from proof.android import observe
@@ -148,17 +151,25 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
                 return rows
 
             monkeypatch.setattr(DevicePeer, "_stored", receipts)
+            archive = observe.release_archive(release)
+            with ZipFile(BytesIO(archive)) as files:
+                path, = (name for name in files.namelist() if name.endswith("modules-0/forms-0.xml"))
+                generated = files.read(path).decode()
+            assert f"/case/update/{key}" in generated
             blobs, sent, stored = Blobs(), [], []
             result = observe.app(
-                release, blobs, label="basic-accented-property", archive=observe.release_archive(release),
+                release, blobs, label="basic-accented-property", archive=archive,
                 commands=["m0-f0"], questions={"/data/note": [ANSWER]},
                 installation_languages=("en",), views=True, sent=sent, stored=stored,
             )
             walk = blobs.get_json(result["answer"])["walks"]["m0-f0"]
-            write_evidence("android-basic-property-name", {"key": key, "walk": walk, "hq": received_properties})
+            write_evidence("android-basic-property-name", {
+                "key": key, "form": generated, "walk": walk, "hq": received_properties,
+            })
             if not submits:
                 assert sent == [] and received_properties == [], walk
-                assert key in json.dumps(walk, ensure_ascii=False), walk
+                assert walk["raised"]["class"] == "org.xml.sax.SAXParseException", walk
+                assert f'Element type "n0:{key[:-1]}" must be followed' in walk["raised"]["message"], walk
                 return
             assert len(sent) == 1, walk
             _assert_wire(sent[0], key)
@@ -170,10 +181,13 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
 
 
 @pytest.mark.reader("webapps")
-@pytest.mark.parametrize(("key", "opens"), [(ACCENTED, False), ("aЖ", False), (ASCII_NEIGHBOR, True)], ids=["accented", "cyrillic", "ascii"])
+@pytest.mark.parametrize(("key", "opens"), [
+    (ACCENTED, False), ("aЖ", False), ("aΩ", False), ("aⅣ", False), (ASCII_NEIGHBOR, True),
+], ids=["accented", "cyrillic", "greek", "roman-numeral", "ascii"])
 def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplayer_runner, editor_driver, key, opens):
     from corehq.form_processor.models import CommCareCase
 
+    from proof.editors.conftest import write_evidence
     from proof.formplayer import hq as forms_hq
     from proof.observe import casedata
     from proof.webapps import steps
@@ -201,6 +215,9 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
                 assert run.page_errors == [] and run.dialogs == []
                 screen, = run.screens
                 case = CommCareCase.objects.get_case(SELECTED, state.domain)
+                write_evidence("web-apps-basic-property-name", {
+                    "key": key, "screen": screen, "hq": dict(case.case_json),
+                })
                 if opens:
                     assert screen["form"]["title"] == FORM_NAME
                     note, = screen["form"]["questions"]
@@ -217,6 +234,89 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
                     assert "SAXParseException" in screen["alerts"][0] and f'Element type "n0:{key[:-1]}"' in screen["alerts"][0]
                     assert not session.hq.submissions
                     assert case.case_json == {}
+
+
+@pytest.mark.reader("android")
+@pytest.mark.parametrize("target", ["child", "worker"])
+def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq, editor_driver, target):
+    from proof.android import observe
+    from proof.editors import pages, vellum
+    from proof.editors.conftest import write_evidence
+    from proof.formplayer import hq as forms_hq
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_case_management import BASE
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+
+    key = "notaЖ"
+    position = 0 if target == "child" else 1
+    question = "/data/first_member" if target == "child" else "/data/visit_note"
+    target_type = "member" if target == "child" else "commcare-user"
+
+    def change(actions):
+        mapping = {"question_path": question, "update_mode": "always", "doc_type": "ConditionalCaseUpdate"}
+        if target == "child":
+            actions["subcases"][0]["case_properties"][key] = mapping
+        else:
+            actions["usercase_update"]["update"][key] = mapping
+
+    def stored_mapping(state, app_id):
+        actions = operations.held_app(state, app_id).get_module(0).get_form(position).actions
+        return actions.subcases[0].case_properties if target == "child" else actions.usercase_update.update
+
+    with hq_check(BASE.configuration) as (state, _):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = BASE.build(author)
+        _pages.save_case_management(
+            author, app_id, 0, position, change=change, what=f"map an answer to the {target} case",
+        )
+        assert stored_mapping(state, app_id)[key].question_path == question
+        form = operations.held_app(state, app_id).get_module(0).get_form(position)
+        case_management = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        write_evidence(f"unicode-{target}-case-management", {
+            "pageErrors": case_management.run["pageErrors"], "unsent": case_management.unsent,
+            "saveStatus": case_management.save.status if case_management.save else None,
+        })
+        assert case_management.save and case_management.save.status == 200 and not case_management.refused
+        reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        write_evidence(f"unicode-{target}-vellum", {
+            "questions": reopened.questions, "saved": reopened.saved,
+            "keys": list(stored_mapping(state, app_id)),
+        })
+        assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+        assert stored_mapping(state, app_id)[key].question_path == question
+
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(_case(SELECTED, _create("household", "Member household")).encode()))
+        database = casedata.database_of_restore(etree.tostring(restore))
+        submitted, stored = [], []
+        command = f"m0-f{position}"
+        with forms_hq.serve(state, None, app_id, database=database) as release:
+            blobs = Blobs()
+            observed = observe.app(
+                release, blobs, label=f"unicode-basic-{target}", archive=observe.release_archive(release),
+                installation_languages=("en",), delivered=True, commands=[command], sent=submitted, stored=stored,
+                questions={question: [ANSWER], "/data/head_name": ["Family"], "/data/household_ref": ["family-1"],
+                           "/data/members": ["2"]},
+            )
+            write_evidence(f"unicode-{target}-receipt", {
+                "device": blobs.get_json(observed["answer"]), "hq": stored,
+            })
+            [submission] = submitted
+            [receipt] = stored
+            assert receipt["form"]["normal"] and receipt["form"]["xmlns"] == form.xmlns, receipt
+            [block] = [
+                item for item in etree.fromstring(submission).iter(f"{{{CASE}}}case")
+                if item.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == ANSWER
+            ]
+            case_id = block.get("case_id")
+            row = receipt["cases"][case_id]
+            assert row["type"] == target_type and row["properties"][key] == ANSWER, receipt
+            if target == "worker":
+                assert case_id == release.usercase_id
+            else:
+                assert block.findtext(f"{{{CASE}}}index/{{{CASE}}}parent") in receipt["cases"]
 
 
 def _kept_basic_mapping(state, app_id, form_id):
