@@ -817,6 +817,8 @@ export const KIND_BUILDERS: { readonly [K in Expression["kind"]]: Builder } = {
 			: undefined,
 	"case-list-lookup-count": () => undefined,
 	"case-list-lookup-counts": () => undefined,
+	// The coverage check gives this leaf to the columns that have its locale binding.
+	"detail-language": () => undefined,
 	"case-list-search-text": (request) =>
 		gives(request, "text")
 			? fc.constant({ kind: "case-list-search-text" })

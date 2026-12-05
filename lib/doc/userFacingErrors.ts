@@ -1068,6 +1068,8 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "This form needs to open directly from one case list with a companion lookup before it can read the lookup count.";
 			case "case-list-search-text-slot":
 				return `${formulaSubject(e)} reads what the worker typed into a case list's search box, which only a form's questions and Connect settings can read. You can read it in one of the form's questions instead.`;
+			case "detail-language":
+				return "You can use the Details language value in a calculated case column. A column that uses translated pieces reads those pieces separately.";
 			case "case-text":
 				return `${formulaSubject(e)} uses translated text from a different calculated field. Choose one of this field’s own pieces of text.`;
 			case "here":

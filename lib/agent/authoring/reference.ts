@@ -99,6 +99,8 @@ ${workerIdentityGuidance()}
 
 The device session supplies three more values. A form reads each by its path, and a record expression as session('drift'), session('applanguage') or session('window_width'). instance('commcaresession')/session/context/drift is the device clock's offset from the server's in whole hours, a whole number. ${platformSentence("clock-drift")} instance('commcaresession')/session/context/applanguage is the code of the language the worker is using; compare it with a language's commcareCode, which getLanguages lists. ${platformSentence("app-language")} instance('commcaresession')/session/context/window_width is the width of the window the app is shown in, a whole number; a module's display condition, case list and Search settings and a form's display condition can read it, and no rule a form evaluates can. ${platformSentence("window-width")}
 
+In a calculated case list or Details column, detail-language() reads the app's language value for that column. It starts as the worker's language code. The app can provide a different value for each language. The session language itself still reads the device's language code. A column that composes translated pieces with case-text uses those pieces instead.
+
 In a calculated case field, case-text('text UUID') reads one of that field's translated pieces of text in the worker's language. Give each piece a stable UUID and keep it when editing the wording or moving the piece.
 In an Android follow-up with one case list on its selection path that can supply a companion result, case-list-lookup-count() reads how many distinct keys the companion returned. No result reads blank. An empty result reads zero.
 

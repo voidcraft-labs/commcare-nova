@@ -50,7 +50,10 @@ it("draws every kind and operator of the record rule set where a record slot adm
 			const trees =
 				request === undefined ? undefined : expressionArbitrary(request);
 			if (trees === undefined) continue;
-			for (const tree of fc.sample(trees, { seed: index, numRuns: 500 })) {
+			const candidates = fc.sample(trees, { seed: index, numRuns: 500 });
+			if (slot.ctx.profile.detailLanguage)
+				candidates.push({ kind: "detail-language" });
+			for (const tree of candidates) {
 				const bound = bindTree(tree, slot.bindings);
 				if (
 					bound === undefined ||

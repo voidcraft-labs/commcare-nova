@@ -149,6 +149,22 @@ export function xel<const Name extends XPathElementName>(
 		);
 		if (printed === undefined) continue;
 		attributes[attribute] = printed.text;
+		if (printed.usesDetailLanguage) {
+			if (
+				name !== "xpath" ||
+				attribute !== "function" ||
+				context.mode.target !== "suite"
+			)
+				throw new Error(
+					"A calculated case column’s language value requires a suite XPath variable.",
+				);
+			children = [
+				...children,
+				el("variable", { name: "lang" }, [
+					el("locale", { id: "lang.current" }),
+				]),
+			];
+		}
 		// HQ collects a nested detail's nodeset, variables and field expressions.
 		// Its relevance can only read instances already supplied by the entry.
 		if (name === "detail" && attribute === "relevant")

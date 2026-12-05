@@ -2562,6 +2562,14 @@ keeps its identity when the table column is renamed. Hidden ordering fields on
 an ordinary data tab use ascending text order in physical order. Duplicate wire
 fields take the last position assigned to their first occurrence.
 
+A calculated column can read the app’s language value. HQ binds the column’s
+`$lang` variable to `lang.current` in its built locale table. Ordinary
+calculated fields and their sort expressions read the selected language’s
+stored override or its wire code. Nova keeps the overrides in **Languages**
+and Preview reads the same value for each calculated list or Details field.
+The session’s language code remains a separate read. HQ’s translated-text
+column format binds its own named text pieces.
+
 Results supports either a custom grid or the complete ten-position arrangement
 defined by the native reader. On an independent Details grid, cell coordinates
 belong to the Details field UUID and can differ from its Results placement. Web

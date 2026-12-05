@@ -80,6 +80,7 @@ export function generatedWordingKeys(
 	};
 
 	register("cchq.case", "app", "caseTitle");
+	register("lang.current", "app", "detailLanguage");
 	for (const [key, unit] of appNameWordingKeys(authored)) keys.set(key, unit);
 	// The archive and reader are already walking every detail. For an HQ
 	// import file, only derive details (and search checks) whose

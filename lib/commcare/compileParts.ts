@@ -1849,6 +1849,8 @@ function compileArchive(
 		}
 		if (unavailable.size) retainedUnavailableCaseImages.set(key, unavailable);
 	}
+	const oracleStrings = new Map(Object.entries(appStrings));
+	oracleStrings.set("lang.current", localization.defaultLanguage);
 	const suiteErrors = [
 		...validateSuiteStructure(
 			oracleSuite,
@@ -1858,8 +1860,8 @@ function compileArchive(
 					: [],
 			),
 		),
-		...validateSuiteStrings(oracleSuite, new Set(Object.keys(appStrings)), {
-			appStringValues: new Map(Object.entries(appStrings)),
+		...validateSuiteStrings(oracleSuite, new Set(oracleStrings.keys()), {
+			appStringValues: oracleStrings,
 			manifest: bundledWirePaths,
 			retainedUnavailableAudio,
 			retainedUnavailableImages,
@@ -2063,7 +2065,10 @@ function compileArchive(
 				: (ownEntry(facts?.uiText, language) ?? {}),
 		))
 			table.set(key, value);
-		table.set("lang.current", language);
+		table.set(
+			"lang.current",
+			generatedText(language, "lang.current", dir === "default") ?? language,
+		);
 		const installed =
 			dir === "default" ? table : new Map([...tables.default, ...table]);
 		const localizedSuiteErrors = validateSuiteStrings(

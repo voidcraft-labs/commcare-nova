@@ -833,6 +833,7 @@ async function prepareRunningCaseRead(
 			expressionInputValues,
 			args.viewerTimeZone,
 			args.viewerLocation ?? null,
+			environment?.doc,
 		),
 		...(chosenCaseIds === undefined ? {} : { chosenCaseIds }),
 	};
@@ -2563,6 +2564,7 @@ export async function loadCaseDataAction(
 				expressionInputValues,
 				viewerTimeZone,
 				viewerLocation ?? null,
+				environment?.doc,
 			),
 			caseTypeSchemas:
 				environment === undefined
@@ -3170,6 +3172,7 @@ export async function loadFilterPreviewAction(args: {
 				/* The builder's sample is the author's view of stored data, not
 				 * a worker standing somewhere: `here()` reads blank. */
 				null,
+				hydratePersistedBlueprint(parsedBlueprint.data),
 			),
 			excludedOwnerIds,
 			caseTypeSchemas: buildCaseTypeMap(parsedBlueprint.data),
