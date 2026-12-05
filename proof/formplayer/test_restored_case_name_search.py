@@ -97,6 +97,14 @@ def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driv
 
 @pytest.mark.parametrize("typed", [True, False], ids=["one-type", "any-type"])
 def test_search_sends_a_property_from_the_second_restored_case(hq, editor_driver, formplayer_runner, evidence, typed):
+    from corehq import privileges
+
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.search import BASE
+
     variant_id = ("hq-search/value-from-the-second-case-in-the-device-database" if typed
                   else "hq-search/value-from-a-restored-case-of-no-one-type")
     row, = [variant for variant in load_variants()
@@ -136,30 +144,70 @@ def test_search_sends_a_property_from_the_second_restored_case(hq, editor_driver
         defaults = operations.held_app(unit, app_id).modules[1].search_config.default_properties
         assert defaults[-1].defaultValue == row.change["value"]["defaultValue"]
 
-        with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
-            with served.run("restored-case-position"):
-                web = apps.web(formplayer_runner, served)
-                screen = web.navigate(["1"])
-                if screen_kind(screen) == "commands":
-                    assert len(screen["commands"]) == 1, screen
-                    screen = web.navigate([*screen["selections"], "0"])
-                request, = served.hq.searches
-                restore, *_ = served.hq.restores
-                restored = casedata.database_of_restore(restore).cases
-                eligible = [case for case in restored if not typed or case.case_type == "client"]
-                selected = eligible[1]
-                expected_village = dict(selected.properties).get("village", "")
-                evidence("restored-case-position", {
-                    "restored": [case.case_id for case in restored],
-                    "selected": selected.case_id, "request": request.params, "screen": screen,
-                })
-                assert expected_village, selected
-                assert request.values("_xpath_query") == (
-                    "standing = 'active' and district = 'd1'", f"village = '{expected_village}'",
-                )
-                if selected.case_type == "client":
-                    assert screen_kind(screen) == "entities", screen
-                    assert [entity["id"] for entity in screen["entities"]] == [selected.case_id], screen
+        def observe(stage):
+            with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
+                with served.run(f"restored-case-position:{stage}"):
+                    web = apps.web(formplayer_runner, served)
+                    screen = web.navigate(["1"])
+                    if screen_kind(screen) == "commands":
+                        assert len(screen["commands"]) == 1, screen
+                        screen = web.navigate([*screen["selections"], "0"])
+                    request, = served.hq.searches
+                    restore, *_ = served.hq.restores
+                    restored = casedata.database_of_restore(restore).cases
+                    eligible = [case for case in restored if not typed or case.case_type == "client"]
+                    selected = eligible[1]
+                    expected_village = dict(selected.properties).get("village", "")
+                    evidence(f"restored-case-position-{stage}", {
+                        "restored": [case.case_id for case in restored],
+                        "selected": selected.case_id, "request": request.params, "screen": screen,
+                    })
+                    assert expected_village, selected
+                    expected_query = (
+                        ("standing = 'active' and district = 'd1'", f"village = '{expected_village}'")
+                        if stage == "source"
+                        else ("standing = 'active'", "district = 'd1'", f'village = "{expected_village}"')
+                    )
+                    assert request.values("_xpath_query") == expected_query
+                    if selected.case_type == "client":
+                        assert screen_kind(screen) == "entities", screen
+                        assert [entity["id"] for entity in screen["entities"]] == [selected.case_id], screen
+
+        observe("source")
+        original = operations.held_app(unit, app_id)
+        original_forms = [(form.unique_id, form.xmlns) for form in original.get_forms()]
+        authoring = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            credential = operations.seed_api_user(unit, "position-reader@example.invalid", edit_locations=True)
+            answers = retain.app_reads(authoring, app_id, credential)
+            project, media = retain.project_data_reads(authoring, app_id, credential)
+        reading = retain.reading_input(answers, project, media, BASE, claims="full")
+        [held] = retain.run_bundle([{
+            "id": "read-positional-search", "mode": "first-read", "input": reading,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert held["kind"] == "read", held.get("findings")
+        doc = held["held"][0]["found"]
+        menu_uuid = doc["moduleOrder"][1]
+        changed_name = "Clients by their restored village"
+        [publication] = retain.run_bundle([{
+            "id": "republish-positional-search", "mode": "first-read", "input": reading,
+            "emitApplication": {
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{"kind": "renameModule", "uuid": menu_uuid, "newId": changed_name}],
+            },
+        }])
+        application = publication["application"]
+        result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        edited = operations.held_app(unit, app_id)
+        assert edited.modules[1].unique_id == module.unique_id
+        assert edited.modules[1].name["en"] == changed_name
+        reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+        saved_app = operations.held_app(unit, app_id)
+        assert [(form.unique_id, form.xmlns) for form in saved_app.get_forms()] == original_forms
+        observe("reopened")
 
 
 def test_search_requires_an_answer_when_restored_text_matches_its_case_index(
@@ -222,8 +270,9 @@ def test_search_requires_an_answer_when_restored_text_matches_its_case_index(
         evidence("search-required-case-index", {"stored": requirement.to_json(), "screens": traces})
 
 
+@pytest.mark.parametrize("worker_records", [False, True], ids=["without-worker-records", "with-worker-records"])
 def test_search_requirement_counts_the_restore_across_case_types(
-    hq, editor_driver, formplayer_runner, evidence,
+    hq, editor_driver, formplayer_runner, evidence, worker_records,
 ):
     row, = [variant for variant in load_variants()
             if variant.id == "hq-search/required-counting-an-untyped-case-list"]
@@ -233,7 +282,7 @@ def test_search_requirement_counts_the_restore_across_case_types(
     config = Configuration(
         flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
                "SYNC_SEARCH_CASE_CLAIM"},
-        privileges={"CLOUDCARE", "LOOKUP_TABLES"},
+        privileges={"CLOUDCARE", "LOOKUP_TABLES"} | ({"USERCASE"} if worker_records else set()),
         case_search_enabled=True,
     )
     stamp = "2025-12-01T08:00:00.000Z"
@@ -265,8 +314,86 @@ def test_search_requirement_counts_the_restore_across_case_types(
                         screen = web.navigate([*screen["selections"], f"action {action}"])
                     assert screen_kind(screen) == "query", screen
                     village, = [display for display in screen["displays"] if display["id"] == "village"]
+                    restore, *_ = served.hq.restores
+                    restored_types = [case.case_type for case in casedata.database_of_restore(restore).cases]
+                    assert ("commcare-user" in restored_types) is worker_records, restored_types
                     seen[label] = village
         evidence("search-required-untyped-count", {"stored": requirement.to_json(), "screens": seen})
         assert {name: bool(prompt["required"]) for name, prompt in seen.items()} == {
-            "none": False, "visitor": True, "mixed": True,
+            "none": worker_records, "visitor": True, "mixed": True,
         }
+
+
+def test_search_check_reads_a_filtered_restore_before_sending_the_answer(
+    hq, editor_driver, formplayer_runner, evidence,
+):
+    row, = [variant for variant in load_variants()
+            if variant.id == "hq-search/required-counting-an-untyped-case-list"]
+    source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
+    prompt = dict(row.change["value"])
+    message = "Give a village with a restored visiting record."
+    test = (
+        ". = 'Override' or count(instance('casedb')/casedb/case"
+        "[@status = 'open'][ward = 'north'][number(visits) > 1]) > 0"
+    )
+    prompt["required"] = {"test": None, "text": {}, "doc_type": "Assertion"}
+    prompt["validations"] = [{"test": test, "text": {"en": message}, "doc_type": "Assertion"}]
+    source["modules"][0]["search_config"]["properties"][1] = prompt
+    source["cloudcare_enabled"] = True
+    config = Configuration(
+        flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
+               "SYNC_SEARCH_CASE_CLAIM"},
+        privileges={"CLOUDCARE", "LOOKUP_TABLES"},
+        case_search_enabled=True,
+    )
+    stamp = "2025-12-01T08:00:00.000Z"
+
+    def visitor(case_id, ward, visits):
+        return casedata.CaseRecord(
+            case_id, "visitor", case_id, casedata.USER_ID, stamp, stamp, None,
+            (("ward", ward), ("visits", visits)), (),
+        )
+
+    contrasting = (visitor("not-many", "north", "1"), visitor("not-north", "south", "12"))
+    with hq_check(config) as (unit, _):
+        with unit.operation("validation-filtered-restore:import", row.id.encode()):
+            assert operations.upload_lookup_workbook(unit, _districts(), replace=False).errors == []
+            app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Check restored visiting records")])
+        module = operations.held_app(unit, app_id).modules[0]
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        saved_check, = operations.held_app(unit, app_id).modules[0].search_config.properties[1].validations
+        assert saved_check.test == test
+        for label, cases, answer, expect_sent in (
+            ("no-match", contrasting, "North", False),
+            ("answer-override", contrasting, "Override", True),
+            ("other-type-matches", (*contrasting, visitor("wanted", "north", "2")), "North", True),
+        ):
+            database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), cases)
+            with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
+                with served.run(f"validation-filtered-restore:{label}"):
+                    web = apps.web(formplayer_runner, served)
+                    menu = web.navigate(["0"])
+                    assert screen_kind(menu) == "commands", menu
+                    path = [*menu["selections"], "1"]
+                    screen = web.navigate(path)
+                    if screen_kind(screen) == "entities":
+                        action, = (index for index, item in enumerate(screen["actions"])
+                                   if item["text"] == "Search All Cases")
+                        path = [*screen["selections"], f"action {action}"]
+                        screen = web.navigate(path)
+                    assert screen_kind(screen) == "query", screen
+                    result = web.navigate(path, query_data={screen["queryKey"]: {
+                        "inputs": {"village": answer}, "execute": True,
+                    }})
+                    evidence(f"validation-filtered-restore-{label}", {
+                        "response": result, "requests": [request.params for request in served.hq.searches],
+                    })
+                    if expect_sent:
+                        sent, = served.hq.searches
+                        assert sent.values("village") == (answer,), sent.params
+                    else:
+                        assert not served.hq.searches
+                        assert screen_kind(result) == "query", result
+                        village, = [display for display in result["displays"] if display["id"] == "village"]
+                        assert village["error"] == message, village

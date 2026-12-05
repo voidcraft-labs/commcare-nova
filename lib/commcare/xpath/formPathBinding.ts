@@ -13,7 +13,10 @@ import {
 	withFormContextNode,
 	withProjectedNode,
 } from "@/lib/domain/expression/context";
-import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
+import {
+	isSearchPromptConstraint,
+	serverOnlySearchSlot,
+} from "@/lib/domain/expression/profiles";
 import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
@@ -378,6 +381,16 @@ function rowValue(
 		) {
 			return { kind: "restored-property", name: named.name };
 		}
+		if (
+			row.root === "casedb" &&
+			row.caseType === undefined &&
+			isSearchPromptConstraint(context.slot.slot)
+		)
+			return {
+				kind: "restored-property",
+				name: named.name,
+				...(named.attribute && { attribute: true }),
+			};
 		const property =
 			!named.attribute &&
 			named.name === "name" &&
@@ -864,8 +877,9 @@ function instancePath(
 		const position =
 			id === "casedb" &&
 			context.ruleSet === "record" &&
-			binder.scope.reading !== undefined &&
-			predicates.length === 2 &&
+			((serverOnlySearchSlot(context.profile) &&
+				(predicates.length === 1 || predicates.length === 2)) ||
+				(binder.scope.reading !== undefined && predicates.length === 2)) &&
 			last?.kind === "number" &&
 			Number.isInteger(last.value) &&
 			last.value >= 1 &&
@@ -1097,7 +1111,12 @@ function instancePath(
 		projected[0].where.length === 0
 	) {
 		const leaf = name(projected[0].node);
-		if (leaf && (!leaf.attribute || restoredCaseAttribute(leaf.name)))
+		if (
+			leaf &&
+			(!leaf.attribute ||
+				CASE_NODE_ATTRIBUTE_PROPERTIES.has(leaf.name) ||
+				restoredCaseAttribute(leaf.name))
+		)
 			return binder.remember(
 				{
 					kind: "project",
