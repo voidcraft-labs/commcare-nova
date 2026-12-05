@@ -30,7 +30,7 @@ export const keyedCaseOriginFactsSchema = z.strictObject({
 
 type Snapshot = Pick<BlueprintDoc, "appId" | "forms">;
 
-function heldKeyedScopes(snapshot: Snapshot): KeyedCaseScope[] {
+export function heldKeyedScopes(snapshot: Snapshot): KeyedCaseScope[] {
 	return Object.values(snapshot.forms).flatMap((form) =>
 		(form.caseOperations ?? []).flatMap((operation) =>
 			operation.action === "create" &&
@@ -55,6 +55,7 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	facts: z.infer<typeof keyedCaseOriginFactsSchema>,
 	context: { appId: string; projectId: string; purpose?: string },
 	published: ReadonlyMap<string, Snapshot> = new Map(),
+	olderAnchors: ReadonlyMap<string, readonly KeyedCaseScope[]> = new Map(),
 ): T {
 	if (context.purpose === "private-genesis") return snapshot;
 	let rows = facts.rows.filter((row) => row.appId === context.appId);
@@ -78,14 +79,14 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	const current = new Set(currentScopes.map(scopeKey));
 	const scopesFor = (deployment: string) => {
 		const reference = published.get(deployment);
-		return reference
-			? [
-					...currentScopes,
-					...heldKeyedScopes(reference).filter(
-						(scope) => !current.has(scopeKey(scope)),
-					),
-				]
-			: currentScopes;
+		const scopes = [
+			...(olderAnchors.get(deployment) ?? []),
+			...(reference === undefined ? [] : heldKeyedScopes(reference)),
+			...currentScopes,
+		];
+		return [
+			...new Map(scopes.map((scope) => [scopeKey(scope), scope])).values(),
+		];
 	};
 	const derived = (scope: KeyedCaseScope) =>
 		authoredCaseIdPrefix({ appId: context.appId, ...scope });
