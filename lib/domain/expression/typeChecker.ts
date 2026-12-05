@@ -1301,6 +1301,16 @@ function admission(
 	if (!("profile" in ctx)) return undefined;
 	const profile = ctx.profile;
 	if (
+		"deviceNumeric" in expression &&
+		expression.deviceNumeric &&
+		ctx.ruleSet !== "form"
+	)
+		return refusal(
+			"arm-unavailable",
+			"This numeric comparison uses CommCare’s form runtime. Choose a form calculation or a rule in the form.",
+			"device-numeric-ordering",
+		);
+	if (
 		expression.kind === "cases" &&
 		restoredCasePosition(expression) !== undefined &&
 		ctx.slot.slot !== "case_search_filter"
@@ -5660,6 +5670,34 @@ export function formComparisonOperandTypes(
 	};
 }
 
+/** Whether Core's implicit numeric conversion is used on a text-like form
+ * value. Form clocks and full instants have separate admission rules. */
+export function usesDeviceNumericOrdering(
+	expression: {
+		readonly kind: "gt" | "gte" | "lt" | "lte";
+		readonly left: Expression;
+		readonly right: Expression;
+	},
+	leftType: ScalarType | undefined,
+	rightType: ScalarType | undefined,
+): boolean {
+	const { left, right } = formComparisonOperandTypes(
+		expression,
+		leftType,
+		rightType,
+	);
+	return (
+		left !== "datetime" &&
+		right !== "datetime" &&
+		left !== "time" &&
+		right !== "time" &&
+		[left, right].some(
+			(type) =>
+				type === "text" || type === "single_select" || type === "multi_select",
+		)
+	);
+}
+
 const DATE_DATETIME_MESSAGE =
 	"This compares a date with a date and time. CommCare compares a date by its day and a date and time by its moment, so the two don't line up. You can wrap the date and time in date() to compare days.";
 const DATETIME_ORDERING_MESSAGE =
@@ -5695,6 +5733,25 @@ function checkFormComparison(
 	const rightNode = infer(expression.right, ctx).type;
 	const leftType = scalarDataType(leftNode?.data);
 	const rightType = scalarDataType(rightNode?.data);
+	if (
+		expression.deviceNumeric &&
+		(expression.kind === "eq" ||
+			expression.kind === "neq" ||
+			!usesDeviceNumericOrdering(
+				{ ...expression, kind: expression.kind },
+				leftType,
+				rightType,
+			))
+	) {
+		errors.push(
+			refusal(
+				"incompatible-values",
+				"This numeric ordering needs a text value or a choice answer.",
+				"device-numeric-ordering",
+			),
+		);
+		return;
+	}
 	const { left, right } = formComparisonOperandTypes(
 		expression,
 		leftType,
@@ -5754,7 +5811,7 @@ function checkFormComparison(
 	}
 	// A literal its shape types is a date or a date and time, not a number
 	// written as text (`FunctionUtils.toNumeric` reads date text as its day).
-	if (ordering) {
+	if (ordering && !expression.deviceNumeric) {
 		if (left === leftType) numericLiteral(expression.left, ["left"], errors);
 		if (right === rightType)
 			numericLiteral(expression.right, ["right"], errors);

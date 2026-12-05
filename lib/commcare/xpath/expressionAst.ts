@@ -9,6 +9,11 @@ import { printFormExpression } from "@/lib/domain/expression/print";
 import { type ExpressionSpans, spanKey } from "@/lib/domain/expression/spans";
 import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
 import {
+	scalarDataType,
+	typeOf,
+	usesDeviceNumericOrdering,
+} from "@/lib/domain/expression/typeChecker";
+import {
 	CALL_FUNCTIONS,
 	type CallFunction,
 	type CheckPath,
@@ -817,11 +822,33 @@ export function bindFormSyntax(
 						node,
 						"This expression needs a supported comparison or arithmetic operator.",
 					);
+				const left = choiceFor(rawLeft, rawRight, ctx);
+				const right = choiceFor(rawRight, rawLeft, ctx);
+				const comparison = { kind, left, right };
+				if (ctx.ruleSet !== "form" || kind === "eq" || kind === "neq")
+					return remember(comparison, node);
+				// Keep the raw operator. An extra number() would hide its
+				// direct operand from Core's RangeHint.
+				const leftType = scalarDataType(typeOf(left, ctx)?.data);
+				const rightType = scalarDataType(typeOf(right, ctx)?.data);
+				const literal = (operand: Expression) =>
+					operand.kind === "term" && operand.term.kind === "literal";
+				const deviceNumeric =
+					usesDeviceNumericOrdering(
+						{ kind, left, right },
+						leftType,
+						rightType,
+					) &&
+					(scope.reading !== undefined ||
+						usesDeviceNumericOrdering(
+							{ kind, left, right },
+							literal(left) ? undefined : leftType,
+							literal(right) ? undefined : rightType,
+						));
 				return remember(
 					{
-						kind,
-						left: choiceFor(rawLeft, rawRight, ctx),
-						right: choiceFor(rawRight, rawLeft, ctx),
+						...comparison,
+						...(deviceNumeric && { deviceNumeric: true as const }),
 					},
 					node,
 				);

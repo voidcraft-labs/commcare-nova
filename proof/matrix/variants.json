@@ -25665,19 +25665,18 @@
 		"holds": [
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/left/fn",
-				"value": "number"
+				"pointer": "/calculate/cond/deviceNumeric",
+				"value": true
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/right",
-				"value": {
-					"kind": "call",
-					"fn": "number",
-					"args": [
-						{ "kind": "term", "term": { "kind": "literal", "value": "m" } }
-					]
-				}
+				"pointer": "/calculate/cond/left/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/term/value",
+				"value": "m"
 			}
 		]
 	},
@@ -25692,13 +25691,23 @@
 		"holds": [
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/left/args/0/kind",
+				"pointer": "/calculate/cond/deviceNumeric",
+				"value": true
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/kind",
 				"value": "concat"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/right/fn",
-				"value": "number"
+				"pointer": "/calculate/cond/left/parts/1/term/value",
+				"value": "x"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/term/value",
+				"value": "m"
 			}
 		]
 	},
@@ -25712,14 +25721,13 @@
 		},
 		"holds": [
 			{
-				"key": [
-					"field",
-					{
-						"$xmlns": [0, 0]
-					},
-					["language"]
-				],
-				"pointer": "/calculate/cond/left/args/0/parts/1/term/kind",
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/deviceNumeric",
+				"value": true
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/parts/1/term/kind",
 				"value": "field"
 			}
 		]
@@ -25732,7 +25740,17 @@
 		"holds": [
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/left/args/0/parts/2/term/kind",
+				"pointer": "/calculate/cond/deviceNumeric",
+				"value": true
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/parts/1/term/value",
+				"value": "-"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/parts/2/term/kind",
 				"value": "field"
 			}
 		]
@@ -25748,36 +25766,51 @@
 		"holds": [
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/left/args/0/parts/0",
-				"value": {
-					"kind": "term",
-					"term": { "kind": "literal", "value": "prefix" }
-				}
+				"pointer": "/calculate/cond/deviceNumeric",
+				"value": true
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/right/fn",
-				"value": "number"
+				"pointer": "/calculate/cond/left/parts/0/term/value",
+				"value": "prefix"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/term/value",
+				"value": "m"
 			}
 		]
 	},
 	{
 		"id": "hq-expressions/text-with-literal-prefix-greater-than-text",
 		"base": "hq-expressions",
-		"entry": "expressions-and-data/a-form-expression-outside-what-nova-types",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Checks",
-			"formName": "Survey",
-			"path": "language"
-		},
+		"entry": "questions/bind-calculate-on-a-hidden-value",
 		"change": {
 			"op": "named",
 			"name": "text_with_literal_prefix_greater_than_text"
-		}
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/deviceNumeric",
+				"value": true
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "gt"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/parts/0/term/value",
+				"value": "prefix"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/term/value",
+				"value": "m"
+			}
+		]
 	},
 	{
 		"id": "hq-expressions/time-ordered-comparison",

@@ -1658,6 +1658,10 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "lte":
 		case "gt":
 		case "gte": {
+			if (expr.deviceNumeric && expr.kind !== "eq" && expr.kind !== "neq") {
+				const operator = { lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
+				return w.cmp(operator[expr.kind], val(expr.left), val(expr.right));
+			}
 			const { left, right } = comparisonOperands(expr, ctx.types, {
 				memo: instantMemo(ctx),
 			});

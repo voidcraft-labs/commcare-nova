@@ -8,6 +8,12 @@ The `./index.ts` barrel must stay client-safe: the Node-only module (`./compiler
 
 ## Key design decisions
 
+Form ordering of text or choices keeps the comparison operator over its
+original operands. Core's `XPathCmpExpr` converts them by its numeric rules.
+The operator also exposes its direct operand to range hints. Preview uses
+the same numeric conversion. Case list and Search rules stay under their
+own typing and runtime contracts.
+
 ### Multilingual emission is one derived projection
 
 `localization.ts` is the emission facade over the domain translation inventory.

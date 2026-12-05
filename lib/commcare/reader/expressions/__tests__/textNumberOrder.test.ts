@@ -36,65 +36,67 @@ function calculationFixture() {
 	return doc;
 }
 
+function calculationBody(calculate: string) {
+	return exportedBody(calculationFixture(), {
+		xml: (xml) =>
+			xml.replace(
+				'calculate="424242"',
+				() => `calculate="${serializeXmlValue(calculate, true)}"`,
+			),
+	});
+}
+
+function context(value: string) {
+	return {
+		getValue: (path: string) => (path === "/data/code" ? value : undefined),
+		resolveInstance: () => ({ kind: "unsupported" as const }),
+		contextPath: "/data/result",
+		position: 1,
+	};
+}
+
 it.each([
 	["m", ["late", "late", "late", "late", "late"]],
 	["20", ["late", "early", "late", "early", "early"]],
 	["1970-01-02", ["late", "late", "late", "early", "late"]],
 ])(
-	"reads a hidden calculation with exact numeric ordering against %s",
+	"keeps Core's direct numeric ordering against %s",
 	async (literalText, expected) => {
-		const doc = calculationFixture();
 		const implicit = `if(/data/code < '${literalText}', 'early', 'late')`;
-		const explicit = `if(number(/data/code) < number('${literalText}'), 'early', 'late')`;
-		const body = exportedBody(doc, {
-			xml: (xml) =>
-				xml.replace(
-					'calculate="424242"',
-					() => `calculate="${serializeXmlValue(implicit, true)}"`,
-				),
+		const answer = readHqApp(await inputFor(calculationBody(implicit)), {
+			claims: "full",
 		});
-		const answer = readHqApp(await inputFor(body), { claims: "full" });
 		if (answer.kind !== "read") throw Error(JSON.stringify(answer.findings));
 		const fields = Object.values(answer.draft.doc.fields);
 		const code = fields.find(({ id }) => id === "code");
 		const result = fields.find(({ id }) => id === "result");
 		if (code === undefined || result?.kind !== "hidden")
 			throw Error("Expected the typed code and hidden value");
-		expect(result.calculate).toMatchObject({
-			kind: "if",
-			cond: {
-				kind: "lt",
-				left: {
-					kind: "call",
-					fn: "number",
-					args: [{ kind: "term", term: { kind: "field", uuid: code.uuid } }],
-				},
-				right: {
-					kind: "call",
-					fn: "number",
-					args: [term(literal(literalText))],
-				},
-			},
-		});
+		const comparison = {
+			kind: "lt",
+			deviceNumeric: true,
+			left: { kind: "term", term: { kind: "field", uuid: code.uuid } },
+			right: term(literal(literalText)),
+		};
+		expect(result.calculate).toMatchObject({ kind: "if", cond: comparison });
 		const republished = exportedBody(answer.draft.doc);
-		const exported = republished._attachments as Record<string, string>;
-		expect(Object.values(exported)[0]).toContain(
-			`number(/data/code) &lt; number(&apos;${literalText}&apos;)`,
+		const attachments = republished._attachments as Record<string, string>;
+		expect(Object.values(attachments)[0]).toContain(
+			serializeXmlValue(implicit, true),
 		);
 		const reread = readHqApp(await inputFor(republished), { claims: "full" });
 		if (reread.kind !== "read") throw Error(JSON.stringify(reread.findings));
-		const rereadResult = Object.values(reread.draft.doc.fields).find(
-			(field) => field.id === "result",
-		);
-		expect(rereadResult).toMatchObject({
+		const rereadFields = Object.values(reread.draft.doc.fields);
+		const rereadCode = rereadFields.find(({ id }) => id === "code");
+		expect(rereadCode?.uuid).toBeDefined();
+		expect(rereadFields.find(({ id }) => id === "result")).toMatchObject({
 			calculate: {
 				kind: "if",
 				cond: {
-					kind: "lt",
-					right: {
-						kind: "call",
-						fn: "number",
-						args: [term(literal(literalText))],
+					...comparison,
+					left: {
+						kind: "term",
+						term: { kind: "field", uuid: rereadCode?.uuid },
 					},
 				},
 			},
@@ -106,30 +108,20 @@ it.each([
 			"1970-01-01",
 			"1970-01-03",
 		].entries()) {
-			const ctx = {
-				getValue: (path: string) => (path === "/data/code" ? value : undefined),
-				resolveInstance: () => ({ kind: "unsupported" as const }),
-				contextPath: "/data/result",
-				position: 1,
-			};
-			expect(evaluate(implicit, ctx)).toBe(expected[index]);
-			expect(evaluate(explicit, ctx)).toBe(expected[index]);
-			expect(await evaluateAsync(explicit, ctx)).toBe(expected[index]);
+			expect(evaluate(implicit, context(value))).toBe(expected[index]);
+			expect(await evaluateAsync(implicit, context(value))).toBe(
+				expected[index],
+			);
 		}
 	},
 );
 
-it("keeps three concatenated parts in a root calculation", async () => {
+it("keeps all three concatenated parts without changing Core's operator", async () => {
 	const implicit =
 		"if(concat(/data/code, '-', /data/code) < 'm', 'early', 'late')";
-	const body = exportedBody(calculationFixture(), {
-		xml: (xml) =>
-			xml.replace(
-				'calculate="424242"',
-				() => `calculate="${serializeXmlValue(implicit, true)}"`,
-			),
+	const result = readHqApp(await inputFor(calculationBody(implicit)), {
+		claims: "full",
 	});
-	const result = readHqApp(await inputFor(body), { claims: "full" });
 	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
 	const hidden = Object.values(result.draft.doc.fields).find(
 		({ id }) => id === "result",
@@ -137,17 +129,13 @@ it("keeps three concatenated parts in a root calculation", async () => {
 	expect(hidden).toMatchObject({
 		calculate: {
 			cond: {
+				deviceNumeric: true,
 				left: {
-					fn: "number",
-					args: [
-						{
-							kind: "concat",
-							parts: [
-								{ kind: "term", term: { kind: "field" } },
-								term(literal("-")),
-								{ kind: "term", term: { kind: "field" } },
-							],
-						},
+					kind: "concat",
+					parts: [
+						{ kind: "term", term: { kind: "field" } },
+						term(literal("-")),
+						{ kind: "term", term: { kind: "field" } },
 					],
 				},
 			},
@@ -155,60 +143,43 @@ it("keeps three concatenated parts in a root calculation", async () => {
 	});
 });
 
-it("holds a literal prefix and applies the same numeric order in Preview", async () => {
-	const operand = "concat('1', /data/code)";
-	const implicit = `if(${operand} < '20', 'early', 'late')`;
-	const explicit = `if(number(${operand}) < number('20'), 'early', 'late')`;
-	const body = exportedBody(calculationFixture(), {
-		xml: (xml) =>
-			xml.replace(
-				'calculate="424242"',
-				() => `calculate="${serializeXmlValue(implicit, true)}"`,
-			),
+it.each([
+	["concat('1', /data/code) < '12'", ["early", "late", "late", "late"]],
+	["concat('1', /data/code) <= '12'", ["early", "early", "late", "late"]],
+	["'12' > concat('1', /data/code)", ["early", "late", "late", "late"]],
+	["'12' >= concat('1', /data/code)", ["early", "early", "late", "late"]],
+	["concat('prefix', /data/code) > 'm'", ["late", "late", "late", "late"]],
+])("retains %s in nested form logic", async (comparison, expected) => {
+	const implicit = `if(/data/code = '', 'blank', if(${comparison}, 'early', 'late'))`;
+	const result = readHqApp(await inputFor(calculationBody(implicit)), {
+		claims: "full",
 	});
-	const result = readHqApp(await inputFor(body), { claims: "full" });
 	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
-	const xml = exportedBody(result.draft.doc)._attachments as Record<
+	const attachments = exportedBody(result.draft.doc)._attachments as Record<
 		string,
 		string
 	>;
-	expect(Object.values(xml)[0]).toContain(serializeXmlValue(explicit, true));
-
-	for (const [value, expected] of [
-		["2", "early"],
-		["23", "late"],
-		["a", "late"],
-	]) {
-		const ctx = {
-			getValue: (path: string) => (path === "/data/code" ? value : undefined),
-			resolveInstance: () => ({ kind: "unsupported" as const }),
-			contextPath: "/data/result",
-			position: 1,
-		};
-		expect(evaluate(implicit, ctx)).toBe(expected);
-		expect(await evaluateAsync(explicit, ctx)).toBe(expected);
+	expect(Object.values(attachments)[0]).toContain(
+		serializeXmlValue(implicit, true),
+	);
+	for (const [index, value] of ["1", "2", "3", "a"].entries()) {
+		expect(evaluate(implicit, context(value))).toBe(expected[index]);
+		expect(await evaluateAsync(implicit, context(value))).toBe(expected[index]);
 	}
 });
 
-it.each([
-	[
-		"if(concat('prefix', /data/code) > 'm', 'early', 'late')",
-		"expressions-and-data/a-form-expression-outside-what-nova-types",
-	],
-	[
-		"if(/data/code < '15:00', 'early', 'late')",
-		"expressions-and-data/or-with-a-time-on-either-side-a-time-answer-property-or-string",
-	],
-])("keeps the existing refusal for %s", async (calculate, entry) => {
-	const body = exportedBody(calculationFixture(), {
-		xml: (xml) =>
-			xml.replace(
-				'calculate="424242"',
-				() => `calculate="${serializeXmlValue(calculate, true)}"`,
-			),
-	});
-	const read = readHqApp(await inputFor(body), { claims: "full" });
+it("reports the native time-of-day ordering limitation", async () => {
+	const read = readHqApp(
+		await inputFor(
+			calculationBody("if(/data/code < '15:00', 'early', 'late')"),
+		),
+		{
+			claims: "full",
+		},
+	);
 	if (read.kind !== "account")
-		throw Error("Expected an existing placed refusal");
-	expect(read.findings.map(({ code }) => code)).toEqual([entry]);
+		throw Error("Expected the time ordering finding");
+	expect(read.findings.map(({ code }) => code)).toEqual([
+		"expressions-and-data/or-with-a-time-on-either-side-a-time-answer-property-or-string",
+	]);
 });
