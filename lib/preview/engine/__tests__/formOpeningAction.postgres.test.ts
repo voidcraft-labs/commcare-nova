@@ -133,22 +133,27 @@ afterEach(() => {
 it.each([
 	{
 		fixture: "close-before-keyed-case-type-replacement",
-		ageKey: false,
+		keyField: "name",
 		existing: true,
 	},
 	{
 		fixture: "repeat-rows-close-shared-case-key",
-		ageKey: true,
+		keyField: "age",
 		existing: true,
 	},
 	{
 		fixture: "repeat-rows-close-shared-case-key",
-		ageKey: true,
+		keyField: "age",
 		existing: false,
 	},
+	{
+		fixture: "repeat-shared-key-weight",
+		keyField: "weight",
+		existing: true,
+	},
 ])(
-	"runs signed keyed case closure from $fixture (existing=$existing)",
-	async ({ fixture: sourceName, ageKey, existing }) => {
+	"runs a signed keyed case submission from $fixture (existing=$existing)",
+	async ({ fixture: sourceName, keyField, existing }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic keyed case opening");
 		const fixture = JSON.parse(
 			readFileSync(
@@ -210,7 +215,7 @@ it.each([
 				operationUuid: create.uuid,
 				caseType: create.caseType,
 			},
-			ageKey ? "7" : "New name",
+			keyField === "age" ? "7" : keyField === "weight" ? "1.25" : "New name",
 		);
 		if (!key.ok) throw new Error(JSON.stringify(key));
 		const { caseId } = key;
@@ -263,20 +268,23 @@ it.each([
 					openingLookup: restoreOpeningLookup(opened.projection.lookup),
 				},
 			);
-			const answers = ageKey
-				? [
-						["/data/full_name", "Two rows"],
-						["/data/age", "7"],
-						["/data/household_size", "2"],
-						["/data/members[0]/member_name", "Same member"],
-						["/data/members[1]/member_name", "Same member"],
-					]
-				: [
-						["/data/full_name", caseId],
-						["/data/weight", "2.5"],
-						["/data/household_size", "1"],
-						["/data/members[0]/member_name", "New name"],
-					];
+			const answers =
+				keyField !== "name"
+					? [
+							["/data/full_name", "Two rows"],
+							keyField === "age"
+								? ["/data/age", "7"]
+								: ["/data/weight", "1.2500"],
+							["/data/household_size", "2"],
+							["/data/members[0]/member_name", "Same member"],
+							["/data/members[1]/member_name", "Same member"],
+						]
+					: [
+							["/data/full_name", caseId],
+							["/data/weight", "2.5"],
+							["/data/household_size", "1"],
+							["/data/members[0]/member_name", "New name"],
+						];
 			for (const [path, value] of answers)
 				expect(await engine.setValueAtAsync(path, value)).toBe(true);
 			const ready = await engine.computeSubmissionMutationAsync(
@@ -304,11 +312,14 @@ it.each([
 			const savedCase = {
 				case_id: caseId,
 				case_type: "visit",
-				case_name: ageKey ? "Same member" : "New name",
-				status: "closed",
-				properties: ageKey
-					? { closed_reason: "Reached the same case" }
-					: { note: "Unrelated note from the create" },
+				case_name: keyField !== "name" ? "Same member" : "New name",
+				status: keyField === "weight" ? "open" : "closed",
+				properties:
+					keyField === "age"
+						? { closed_reason: "Reached the same case" }
+						: keyField === "weight"
+							? {}
+							: { note: "Unrelated note from the create" },
 			};
 			expect(submitted.caseDatabasePatch?.rows).toEqual(
 				expect.arrayContaining([expect.objectContaining(savedCase)]),

@@ -310,6 +310,9 @@ export interface CaseOperationProgram {
 	/** Calculations from the committed form, for verifying a case-to-case copy through a hidden answer. */
 	readonly formFieldCalculations?: ReadonlyMap<Uuid, DomainExpression>;
 	readonly formFieldTypes?: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
+	/** Concrete question kinds where the native answer's XPath spelling
+	 * differs from a Hidden Value that carries the same declared type. */
+	readonly formFieldKinds?: ReadonlyMap<Uuid, string>;
 	/** What CommCare holds each answer as (`TermCompileContext.formFieldHeld`):
 	 * the truth of an answer read where a condition belongs. */
 	readonly formFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;

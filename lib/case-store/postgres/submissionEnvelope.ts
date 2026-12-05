@@ -117,9 +117,15 @@ import {
 	caseInstantText,
 	instantDatetimeValue,
 	storageDatetimeValue,
+	wireTimeOfDay,
 } from "@/lib/domain/temporalValues";
-import { compareEqual, toNumber } from "@/lib/preview/xpath/coerce";
+import {
+	compareEqual,
+	toNumber,
+	xpathToString,
+} from "@/lib/preview/xpath/coerce";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
+import { XPathDate } from "@/lib/preview/xpath/types";
 import { aliasLinkDigest } from "../aliasLinkWitness";
 import {
 	matchesRestoredType,
@@ -671,14 +677,35 @@ function allocateCreateIdentities(
 			(operation.target.shareKeyAcrossRows
 				? rootFields?.get(operation.target.idFrom)
 				: undefined);
-		const usesWholeNumber =
-			program.formFieldTypes?.get(operation.target.idFrom) === "int";
-		const key =
-			typeof rawKey !== "string"
-				? ""
-				: usesWholeNumber
-					? wholeNumberCaseKey(rawKey)
-					: rawKey;
+		const keyField = operation.target.idFrom;
+		const keyType = program.formFieldTypes?.get(keyField);
+		const held =
+			instance.untypedAnswerClasses?.get(keyField) ??
+			program.formFieldHeld?.get(keyField);
+		const kind = program.formFieldKinds?.get(keyField);
+		let key =
+			typeof rawKey === "string"
+				? rawKey
+				: Array.isArray(rawKey)
+					? rawKey.join(" ")
+					: typeof rawKey === "boolean" || typeof rawKey === "number"
+						? xpathToString(rawKey)
+						: "";
+		// XPath reads the node's answer class, which can differ from the
+		// inferred destination type of a Hidden Value reading stored text.
+		if (key && held !== "string") {
+			if (held === "boolean")
+				key = key === "1" || key === "true" ? "true" : "false";
+			else if (keyType === "int") key = wholeNumberCaseKey(key);
+			else if (held === "number" || keyType === "decimal")
+				key = xpathToString(Number(key));
+			else if (held === "date" && key.includes("T"))
+				key = evaluateInDeviceZone(
+					resolveViewerTimeZone(program.viewerTimeZone),
+					() => XPathDate.parseExactInstant(key)?.toISOString() ?? "",
+				);
+		}
+		if (key && kind === "time") key = wireTimeOfDay(key);
 		const origin =
 			operation.placement?.kind === "save-to-case"
 				? operation.placement.keyedCaseOrigin

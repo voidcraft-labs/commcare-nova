@@ -79,7 +79,7 @@ export function operationFormFieldDecls(
 /**
  * The answers that can key an authored create. An outer answer can
  * explicitly share a case across rows.
- * A multi-select answer is an array in Nova and cannot be an identity.
+ * A question with several choices uses the saved choice codes as its key.
  */
 export function identityKeyFieldDecls(
 	entries: readonly (FormFieldEntry &

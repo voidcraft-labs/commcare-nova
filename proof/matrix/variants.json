@@ -40345,20 +40345,23 @@
 	{
 		"id": "hq-questions/save-to-case-keyed-by-decimal-from-outside-its-row",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "members/nova_operations/kid"
-		},
+		"entry": "questions/savetocase-case-id-expression-on-a-create",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_keyed_by_decimal_from_outside_its_row"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/target/shareKeyAcrossRows",
+				"value": true
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "visit"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-keyed-by-number-from-outside-its-row",

@@ -1060,7 +1060,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"Choose a Text, Date, Whole number, Single choice, or Hidden Value for the case key.",
+					"Choose a question with an answer for the case key.",
 					{ reason: "create-key" satisfies TargetInvalidReason },
 				),
 			);

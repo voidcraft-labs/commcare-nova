@@ -1558,10 +1558,18 @@ export class FormEngine {
 				: this.keypadAnswer(path, typed, field);
 		const isCapture = field !== undefined && isCaptureFieldKind(field.kind);
 		if (stores) {
-			if (this.asyncRuntime) this.stagedValues.set(path, value);
+			// Core casts a Time answer on entry. Keep the typed display text in
+			// the control and the native wall time in the instance, where a
+			// form calculation or case key reads it.
+			const clock =
+				source === "worker-input" && field?.kind === "time" && value !== ""
+					? castAnswerText("time", value, this.castZone)
+					: undefined;
+			const answer = clock?.ok ? clock.text : value;
+			if (this.asyncRuntime) this.stagedValues.set(path, answer);
 			else {
 				this.beginRequest();
-				this.instance.set(path, value);
+				this.instance.set(path, answer);
 			}
 		}
 
@@ -3637,15 +3645,20 @@ export class FormEngine {
 		}
 
 		const relevant = this.effectivelyVisiblePaths();
-		const untypedFields = new Set(
-			orderedCaseOperations(form).flatMap(({ writes }) =>
-				(writes ?? []).flatMap((write) => {
-					if (!write.untypedAnswer) return [];
-					const answer = caseWriteValueField(write.value);
-					return answer?.link === false ? [answer.field] : [];
-				}),
-			),
-		);
+		const untypedFields = new Set<Uuid>();
+		for (const operation of orderedCaseOperations(form)) {
+			if (
+				operation.target?.kind === "new" &&
+				operation.target.idFrom !== undefined &&
+				this.printDoc.fields[operation.target.idFrom]?.kind === "hidden"
+			)
+				untypedFields.add(operation.target.idFrom);
+			for (const write of operation.writes ?? []) {
+				if (!write.untypedAnswer) continue;
+				const answer = caseWriteValueField(write.value);
+				if (answer?.link === false) untypedFields.add(answer.field);
+			}
+		}
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();
 		const instancePositions = new Map<string, number[]>();

@@ -3855,6 +3855,12 @@ export function buildCaseOperationProgramFromDoc(args: {
 					field.type,
 				]),
 			),
+			formFieldKinds: new Map(
+				[...(formFacts?.fields ?? [])].map(([uuid, field]) => [
+					uuid,
+					field.kind,
+				]),
+			),
 			dayNumberEpoch: previewPlatformRules(args.device.platform).dayNumberEpoch,
 			formFieldHeld: new Map(
 				[...(formFacts?.fields ?? [])].flatMap(([uuid, field]) =>

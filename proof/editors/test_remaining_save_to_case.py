@@ -7,6 +7,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare
+from proof.editors.conftest import write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
@@ -545,10 +546,16 @@ def _republish_with_question_edit(state, editor_driver, app_id, form, witness):
 
 @pytest.mark.parametrize(("key_question", "answers"), [
     ("age", (("0", "0"), ("7", "7"))),
+    ("weight", (("1.2500", "1.25"), ("-0.0", "0"), ("0.000001", "1.0E-6"), ("0.0000000000001", "0"))),
     ("colour", (("1", "red"), ("2", "blue"))),
+    ("crops", (("2 1", "beans maize"), ("1 3", "maize rice"))),
     ("shared_hidden_key", (("0", "clinic-0"), ("7", "clinic-7"))),
     ("visit_date", (("2024-02-29", "2024-02-29"), ("2026-12-03", "2026-12-03"))),
-], ids=["whole-number", "single-choice", "hidden-value", "calendar-date"])
+    ("seen_at", (("2024-02-29T12:30:00.000Z", "2024-02-29"), ("2026-12-03T18:40:00.000Z", "2026-12-03"))),
+    ("visit_time", (("14:30:00.000", "14:30:00.000"), ("09:14:52.183", "09:14:52.182"))),
+    ("location", (("40 -74 2 0", "40.0 -74.0 2.0 0.0"), ("12.5 -8.25 0 0", "12.5 -8.25 0.0 0.0"))),
+], ids=["whole-number", "decimal", "single-choice", "several-choices", "hidden-value", "calendar-date",
+        "date-and-time", "time-of-day", "geopoint"])
 def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     hq, core_runner, editor_driver, tmp_path, key_question, answers,
 ):
@@ -589,9 +596,13 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                 assert application["admitted"], application["problems"]
                 for answer, key in answers:
                     answer_question = "age" if key_question == "shared_hidden_key" else key_question
+                    answer_fields = {f"/data/{answer_question}": answer}
+                    if answer_question == "seen_at" and stage == "nova-reopened":
+                        day, clock = answer.split("T")
+                        answer_fields.update({"/data/seen_at_date": day, "/data/seen_at_time": clock})
                     run = _survey_run(core_runner, application["app"], form, {
-                        f"/data/{answer_question}": answer, "/data/full_name": "Outside the repeat",
-                        "/data/household_size": "2", "/data/members/member_name": "One member",
+                        **answer_fields, "/data/full_name": "Outside the repeat", "/data/household_size": "2",
+                        "/data/members/member_name": "One member",
                     })
                     assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
                     submitted, _ = unmarked_submission(run)
@@ -601,7 +612,7 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     ]
                     assert len(creates) == 2
                     expected_id = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{key}"
-                    assert [block.get("case_id") for block in creates] == [expected_id, expected_id]
+                    assert [block.get("case_id") for block in creates] == [expected_id, expected_id], (stage, submitted.decode())
                     applied = operations.process_case_blocks(state, submitted)
                     assert applied.refusal is None
                     assert set(applied.touched) == {expected_id}
