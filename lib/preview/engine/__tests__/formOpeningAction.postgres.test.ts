@@ -74,175 +74,210 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-it("keeps an HQ case closed when a repeated keyed create replaces its type", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic keyed case opening");
-	const fixture = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/close-before-keyed-case-type-replacement.json",
-			"utf8",
-		),
-	) as LaneReadInput;
-	const imported = await readForLane(fixture);
-	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
-	const app = "signed-hq-close-before-keyed-case-create";
-	const source = { ...imported.doc, appId: app };
-	const [module] = source.moduleOrder;
-	const [form] = source.formOrder[module];
-	const name = source.fieldOrder[form].find(
-		(uuid) => source.fields[uuid]?.id === "full_name",
-	);
-	if (!name) throw new Error("The HQ question was not imported.");
-	const edited = mutationCommitVerdict(
-		source,
-		[
-			{
-				kind: "updateField",
-				uuid: name,
-				targetKind: "text",
-				patch: { label: { parts: [{ kind: "text", text: "Case to close" }] } },
-			},
-		],
-		LOOKUP_CONTEXT_UNAVAILABLE,
-	);
-	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
-	await h.seedProjectMember(member.id, project, "editor");
-	await h.seedAppWithBlueprint(edited.nextDoc, {
-		id: app,
-		owner: member.id,
-		projectId: project,
-	});
-	const pool = h.pool();
-	await pool.query(
-		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+it.each([
+	{
+		fixture: "close-before-keyed-case-type-replacement",
+		ageKey: false,
+		existing: true,
+	},
+	{
+		fixture: "repeat-rows-close-shared-case-key",
+		ageKey: true,
+		existing: true,
+	},
+	{
+		fixture: "repeat-rows-close-shared-case-key",
+		ageKey: true,
+		existing: false,
+	},
+])(
+	"runs signed keyed case closure from $fixture (existing=$existing)",
+	async ({ fixture: sourceName, ageKey, existing }) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic keyed case opening");
+		const fixture = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${sourceName}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(fixture);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = `signed-hq-${sourceName}-${existing ? "existing" : "fresh"}`;
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		const name = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === "full_name",
+		);
+		if (!name) throw new Error("The HQ question was not imported.");
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: name,
+					targetKind: "text",
+					patch: {
+						label: { parts: [{ kind: "text", text: "Name for this visit" }] },
+					},
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "editor");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
-		[member.session, member.id],
-	);
-	// Preview's Project case store has its own namespace. The adopted HQ app
-	// keeps its original one in the target ledger when Nova publishes to it.
-	const create = edited.nextDoc.forms[form].caseOperations?.find(
-		(operation) =>
-			operation.action === "create" &&
-			operation.target.kind === "new" &&
-			operation.target.idFrom !== undefined,
-	);
-	if (create?.action !== "create") throw new Error("Missing the keyed create.");
-	const key = deriveAuthoredCaseId(
-		{
-			appId: app,
-			formUuid: form,
-			operationUuid: create.uuid,
-			caseType: create.caseType,
-		},
-		"New name",
-	);
-	if (!key.ok) throw new Error(JSON.stringify(key));
-	const { caseId } = key;
-	await pool.query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
-		VALUES ($1,$2,$3,'household','Earlier name','open',$4,now(),'{}'),
-			($1,$2,'unrelated','household','Unrelated','open',$4,now(),'{}')`,
-		[app, project, caseId, member.id],
-	);
-	const device = androidDevice();
-	const context = await resolveAuthorizedPreviewContext({
-		appId: app,
-		required: "edit",
-		loadBlueprint: true,
-		device,
-	});
-	if (context.kind !== "ready" || !context.blueprint)
-		throw new Error(JSON.stringify(context));
-	const saved = hydratePersistedBlueprint(context.blueprint);
-	const opening = {
-		app,
-		module,
-		form,
-		run: testUuid("signed-keyed-case-run"),
-		entry: testUuid("signed-keyed-case-entry"),
-		blueprintDigest: await blueprintRevisionDigest(saved),
-	};
-	const opened = await readFormOpeningAction(opening, device);
-	if (opened.kind !== "opening" || !opened.projection.complete)
-		throw new Error(JSON.stringify(opened));
-	const docs = createBlueprintDocStore();
-	docs.getState().load(saved);
-	const engine = new EngineController();
-	try {
-		engine.setDocStore(docs);
-		engine.setPreviewDevice(device);
-		engine.setPreviewIdentity(context.identity);
-		await engine.activateFormAsync(
-			form,
-			undefined,
-			restoreOpeningCases(opened.projection.cases, saved.caseTypes),
-			undefined,
+			[member.session, member.id],
+		);
+		// Preview's Project case store has its own namespace. The adopted HQ app
+		// keeps its original one in the target ledger when Nova publishes to it.
+		const create = edited.nextDoc.forms[form].caseOperations?.find(
+			(operation) =>
+				operation.action === "create" &&
+				operation.target.kind === "new" &&
+				operation.target.idFrom !== undefined,
+		);
+		if (create?.action !== "create")
+			throw new Error("Missing the keyed create.");
+		const key = deriveAuthoredCaseId(
 			{
 				appId: app,
-				boundCases: [],
-				openedEntryKey: opening.entry,
-				menuSelections: {},
-				heldEntryValues: opened.projection.resolvedEntries,
-				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+				formUuid: form,
+				operationUuid: create.uuid,
+				caseType: create.caseType,
 			},
+			ageKey ? "7" : "New name",
 		);
-		for (const [path, value] of [
-			["/data/full_name", caseId],
-			["/data/weight", "2.5"],
-			["/data/household_size", "1"],
-			["/data/members[0]/member_name", "New name"],
-		])
-			expect(await engine.setValueAtAsync(path, value)).toBe(true);
-		const ready = await engine.computeSubmissionMutationAsync(
-			{ caseIds: [] },
-			opening.entry,
+		if (!key.ok) throw new Error(JSON.stringify(key));
+		const { caseId } = key;
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		SELECT $1,$2,$3,'household','Earlier name','open',$4,now(),'{}'::jsonb WHERE $5::boolean
+		UNION ALL
+		SELECT $1,$2,'unrelated','household','Unrelated','open',$4,now(),'{}'::jsonb`,
+			[app, project, caseId, member.id, existing],
 		);
-		if (!ready)
-			throw new Error("Preview could not prepare the keyed case submission.");
-		const submitted = await submitFormAction(
-			{
-				...ready.mutation,
-				formOpening: { run: opening.run, module, evidence: opened.evidence },
-			},
-			app,
-			opening.blueprintDigest,
-			undefined,
-			undefined,
-			undefined,
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
 			device,
-			undefined,
-			opening.run,
-		);
-		if (submitted.kind !== "survey") throw new Error(JSON.stringify(submitted));
-		const savedCase = {
-			case_id: caseId,
-			case_type: "visit",
-			case_name: "New name",
-			status: "closed",
-			properties: { note: "Unrelated note from the create" },
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const saved = hydratePersistedBlueprint(context.blueprint);
+		const opening = {
+			app,
+			module,
+			form,
+			run: testUuid("signed-keyed-case-run"),
+			entry: testUuid("signed-keyed-case-entry"),
+			blueprintDigest: await blueprintRevisionDigest(saved),
 		};
-		expect(submitted.caseDatabasePatch?.rows).toEqual(
-			expect.arrayContaining([expect.objectContaining(savedCase)]),
-		);
-		const observed = await pool.query(
-			`SELECT case_id,case_type,case_name,status,properties FROM cases
+		const opened = await readFormOpeningAction(opening, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const docs = createBlueprintDocStore();
+		docs.getState().load(saved);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(docs);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(opened.projection.cases, saved.caseTypes),
+				undefined,
+				{
+					appId: app,
+					boundCases: [],
+					openedEntryKey: opening.entry,
+					menuSelections: {},
+					heldEntryValues: opened.projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(opened.projection.lookup),
+				},
+			);
+			const answers = ageKey
+				? [
+						["/data/full_name", "Two rows"],
+						["/data/age", "7"],
+						["/data/household_size", "2"],
+						["/data/members[0]/member_name", "Same member"],
+						["/data/members[1]/member_name", "Same member"],
+					]
+				: [
+						["/data/full_name", caseId],
+						["/data/weight", "2.5"],
+						["/data/household_size", "1"],
+						["/data/members[0]/member_name", "New name"],
+					];
+			for (const [path, value] of answers)
+				expect(await engine.setValueAtAsync(path, value)).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [] },
+				opening.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not prepare the keyed case submission.");
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: opening.run, module, evidence: opened.evidence },
+				},
+				app,
+				opening.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				opening.run,
+			);
+			if (submitted.kind !== "survey")
+				throw new Error(JSON.stringify(submitted));
+			const savedCase = {
+				case_id: caseId,
+				case_type: "visit",
+				case_name: ageKey ? "Same member" : "New name",
+				status: "closed",
+				properties: ageKey
+					? { closed_reason: "Reached the same case" }
+					: { note: "Unrelated note from the create" },
+			};
+			expect(submitted.caseDatabasePatch?.rows).toEqual(
+				expect.arrayContaining([expect.objectContaining(savedCase)]),
+			);
+			const observed = await pool.query(
+				`SELECT case_id,case_type,case_name,status,properties FROM cases
 			WHERE app_id=$1 AND case_type <> 'commcare-user' ORDER BY case_id`,
-			[app],
-		);
-		expect(observed.rows).toEqual([
-			savedCase,
-			{
-				case_id: "unrelated",
-				case_type: "household",
-				case_name: "Unrelated",
-				status: "open",
-				properties: {},
-			},
-		]);
-	} finally {
-		engine.dispose();
-		await engine.awaitSettled();
-	}
-});
+				[app],
+			);
+			expect(observed.rows).toEqual([
+				savedCase,
+				{
+					case_id: "unrelated",
+					case_type: "household",
+					case_name: "Unrelated",
+					status: "open",
+					properties: {},
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
 
 it.each(["family", "member"])(
 	"runs the retained HQ clock-ID journey in signed Preview (second type %s)",
