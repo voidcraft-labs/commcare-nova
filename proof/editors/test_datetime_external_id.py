@@ -448,7 +448,7 @@ def test_advanced_create_preserves_a_datetime_question_as_the_case_name(
                 load.case_properties = {}
                 load.preload = {}
             actions.open_cases = [AdvancedOpenCaseAction(
-                case_tag="open_visit", case_type="visit", name_update=ConditionalCaseUpdate(question_path=question),
+                case_tag="open_member_clock", case_type="member", name_update=ConditionalCaseUpdate(question_path=question),
                 repeat_context="/data/visits" if repeating else "", open_condition=FormActionCondition(type="always"),
             )]
 
@@ -463,7 +463,8 @@ def test_advanced_create_preserves_a_datetime_question_as_the_case_name(
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
             held_action, = operations.held_app(unit, app_id).get_module(1).get_form(0).actions.open_cases
             assert held_action.name_update.question_path == question
-            assert held_action.repeat_context == ("/data/visits" if repeating else "")
+            assert (held_action.repeat_context or "") == ("/data/visits" if repeating else "")
+            assert held_action.case_type == "member"
             built = compare.build(unit, app_id, record)
             assert not built.errors, built.errors
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as opened:
@@ -485,7 +486,7 @@ def test_advanced_create_preserves_a_datetime_question_as_the_case_name(
             applied = operations.process_case_blocks(unit, submission)
             assert applied.refusal is None
             assert [(applied.touched[row.get("case_id")].case.type, applied.touched[row.get("case_id")].case.name)
-                    for row in changes] == [("visit", DAY)] * len(changes)
+                    for row in changes] == [("member", DAY)] * len(changes)
 
         observe("advanced-clock-name-source")
         review = republish_linked_form(

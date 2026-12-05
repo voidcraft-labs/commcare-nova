@@ -138,7 +138,9 @@ def _installation(unit, app_id, record, question_images):
     expected = {*CASE_IMAGES.values(), *question_images.values()}
     for file_path in expected:
         filename = PurePosixPath(file_path).name
-        [content] = [content for name, content in entries.items() if PurePosixPath(name).name == filename]
+        matches = [content for name, content in entries.items() if PurePosixPath(name).name == filename]
+        assert len(matches) == 1, (file_path, app.all_media_paths(), list(entries))
+        [content] = matches
         assert content == media.stand_in(file_path), filename
     return {path: sha256(media.stand_in(path)).hexdigest() for path in sorted(expected)}
 
@@ -158,6 +160,9 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
         ops.upload_form_source(author, app_id, 0, 0, _source, "localized-clinic-visit")
         for path in (*CASE_IMAGES.values(), *QUESTION_IMAGES.values()):
             _pages.attach_media(author, app_id, path)
+        # A translated case-list image can only use files the full build
+        # includes. An ordinary form icon carries the French file as well.
+        ops.set_json(author, app_id, "/modules/0/forms/0/media_image", {"fra": CASE_IMAGES["fra"]})
         _pages.save_case_actions(author, app_id, 0, 0, updates={"last_clinic": "/data/site"})
         _case_list(author, app_id)
         ops.builder_save(author, app_id, 0, 0)
