@@ -633,6 +633,7 @@ def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_i
     "all-supplied", "filtered-all-match", "filtered-supplied", "filtered-result",
     "hidden-search-button", "hidden-button-filtered", "scalar-result-filter",
     "scalar-result-filter-with-default-search", "scalar-request-filter",
+    "scalar-case-id-prompt", "scalar-case-id-default",
 ])
 def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_results(
     hq, formplayer_runner, formplayer_documents, evidence, search_case,
@@ -640,6 +641,8 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
     """An endpoint query requests the selected IDs and keeps their related case data."""
     import json
     from dataclasses import replace
+
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.hq import operations
     from proof.matrix import ops
@@ -660,6 +663,8 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
     scalar = search_case.startswith("scalar-")
     scalar_result_filter = search_case.startswith("scalar-result-filter")
     default_search = search_case == "scalar-result-filter-with-default-search"
+    case_id_prompt = search_case == "scalar-case-id-prompt"
+    case_id_default = search_case == "scalar-case-id-default"
     request_filters = search_case in {"filtered-all-match", "filtered-supplied", "hidden-button-filtered", "scalar-request-filter"}
     hidden_button = search_case in {"hidden-search-button", "hidden-button-filtered"}
     is_excluded = search_case in {"filtered-supplied", "filtered-result", "hidden-button-filtered", "scalar-request-filter"}
@@ -676,9 +681,15 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
     with authored_project(document, "A", configure=configure) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         search = {
-            "properties": [{"name": "name", "label": "Name", "appearance": ""}],
-            "default_properties": [{"property": "region", "defaultValue": "'north'"}]
-            if request_filters else [],
+            "properties": [
+                {"name": "name", "label": "Name", "appearance": ""},
+                *([{"name": "case_id", "label": "Starting case", "appearance": "",
+                    "default_value": f"'{outside.case_id}'"}] if case_id_prompt else []),
+            ],
+            "default_properties": [
+                *([{"property": "region", "defaultValue": "'north'"}] if request_filters else []),
+                *([{"property": "case_id", "defaultValue": f"'{outside.case_id}'"}] if case_id_default else []),
+            ],
             "search_button_display_condition": "false()" if hidden_button else "",
             "custom_sort_properties": [],
             "auto_launch": True,
@@ -695,6 +706,15 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/max_select_value", 2)
         if scalar:
             ops.set_json(author, project.app_id, "/modules/0/case_details/short/multi_select", False)
+            def scalar_source(name):
+                form = XFormBuilder(name)
+                form.new_question("full_name", "Visit note", "string")
+                return form.tostring(xml_declaration=True).decode("utf-8")
+
+            ops.upload_form_source(author, project.app_id, 0, 0, scalar_source, "a scalar record form")
+            _pages.save_case_actions(
+                author, project.app_id, 0, 0, updates={"visit_note": "/data/full_name"},
+            )
         if search_case == "filtered-result" or scalar_result_filter:
             ops.set_json(author, project.app_id, "/modules/0/case_details/short/filter", "region = 'north'")
         _pages.save_form_attributes(author, project.app_id, 0, 0, [("session_endpoint_id", "inline_batch")],
@@ -723,6 +743,32 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                 opened = web.navigate([], route="get_endpoint", endpoint_id="inline_batch",
                                       endpoint_args=arguments)
                 evidence("inline-argument-opening", opened)
+                if case_id_default:
+                    assert screen_kind(opened) == "query", opened
+                    assert not (opened.get("notification") or {}).get("error"), opened
+                    assert any(
+                        dict(at.params).get("case_id") == [outside.case_id]
+                        or tuple(dict(at.params).get("case_id", ())) == (outside.case_id,)
+                        for at in served.hq.case_fixtures
+                    ), [(at.params, at.status) for at in served.hq.case_fixtures]
+                    assert not served.hq.submissions
+                    return
+                if case_id_prompt:
+                    assert screen_kind(opened) == "form", opened
+                    result = web.submit(opened["session_id"], {"0": "Visit completed"})
+                    assert result["status"] == "success", result
+                    [receipt] = served.hq.submissions
+                    payload = etree.fromstring(receipt.instance)
+                    assert sorted(payload.findtext("{*}fixture_members").split()) == sorted([held.case_id, outside.case_id])
+                    [block] = list(payload.iter(CASE))
+                    assert block.get("case_id") == held.case_id
+                    assert block.findtext("{*}update/{*}visit_note") == "Visit completed"
+                    evidence("case-id-search-prompt-and-link", {
+                        "fixture": payload.findtext("{*}fixture_members"),
+                        "request": [at.params for at in served.hq.searches],
+                        "submission": receipt.instance.decode(),
+                    })
+                    return
                 if is_excluded:
                     replayed = [
                         {"params": record.params, "body": record.fixture.decode() if record.fixture else None}

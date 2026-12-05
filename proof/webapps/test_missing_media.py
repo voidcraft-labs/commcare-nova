@@ -220,19 +220,23 @@ def test_hq_authored_unresolved_icon_survives_a_nova_edit_and_hq_reopening(
 ):
     from dataclasses import replace
 
+    from proof.core.artifacts import TEMPLATE_RESTORE
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.formplayer import hq as formplayer_hq
     from proof.hq import operations
     from proof.hq.check import hq_check
-    from proof.matrix import ops
+    from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.matrix.bases.new_app import BASE, registration_source
+    from proof.matrix.bases.new_app import registration_source
+    from proof.observe import casedata
 
     name = "Menu icon translations"
     key, address = "modules.m0.icon", "jr://unmapped/field-team.png"
     ordinary = "jr://file/commcare/image/ordinary.png"
-    base = replace(BASE, configuration=replace(BASE.configuration, privileges={"CLOUDCARE"}))
+    original = registry.base("hq-new-app")
+    base = replace(original, configuration=replace(original.configuration, privileges={"CLOUDCARE"}))
+    database = casedata.database_of_restore(TEMPLATE_RESTORE.read_bytes())
 
     with hq_check(base.configuration) as (state, _):
         author = Authoring(state, {}, base.id, editor_driver, state.operation)
@@ -251,7 +255,7 @@ def test_hq_authored_unresolved_icon_survives_a_nova_edit_and_hq_reopening(
             assert app.translations["en"][key] == address
             assert app.get_module(0).media_image["en"] == ordinary
             assert ordinary in app.multimedia_map and address not in app.multimedia_map
-            with formplayer_hq.serve(state, None, app_id, runner=formplayer_runner) as release:
+            with formplayer_hq.serve(state, None, app_id, runner=formplayer_runner, database=database) as release:
                 run = Session(release, editor_driver).run([*steps.open_app(name), steps.SCREEN])
             evidence(f"unresolved-icon-journey-{stage}", {
                 "address": address, "screens": run.screens, "errors": run.page_errors,

@@ -127,6 +127,10 @@ def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
                 "offered": offered, "updated": updated, "search_members": search_members,
                 "endpoint": [request.request_json() for request in requests], "after": run.screens[-1],
                 "endpointResponses": [request.json() for request in requests],
+                "detailRefresh": [
+                    {"request": detail.request_json(), "response": detail.json()}
+                    for detail in run.answered("get_details")
+                ],
                 "pageErrors": run.page_errors,
             })
             assert not run.page_errors, run.page_errors
@@ -135,7 +139,10 @@ def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
                 response = request.json()
                 assert "Could not select case second-visit" in response["notification"]["message"]
                 assert not updated and not session.hq.submissions
-                assert any(row["id"] == "row-second-visit" for row in run.screens[-1]["list"]["rows"])
+                [detail] = run.answered("get_details")
+                assert detail.request_json()["selections"][-1] == "second-visit"
+                assert run.screens[-1]["alerts"] == []
+                assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-first-visit"]
                 return
             assert len(requests) == 1 and run.answered("get_details"), run.formplayer
             assert updated == [("second-visit", "visited")]
