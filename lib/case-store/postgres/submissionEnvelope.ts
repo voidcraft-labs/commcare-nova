@@ -4,11 +4,8 @@
 // of `CaseStore.applySubmission`. The store method owns the outer
 // transaction and lock order (authorize → receipt → prepare →
 // relationship advisory → schema locks); this module owns the operation program's execution
-// model. Every case change of the form is an operation, the form's own case
-// first, and the program runs them in array order: the validator keeps
-// every other operation from writing, retyping or closing what the own arm
-// writes (`lib/commcare/validator`, the own case's independence), so the
-// array order is the wire's meaning wherever HQ places each change.
+// model. Form changes expand into the physical order of their case
+// blocks, including repeat rows and the form's own case.
 //
 //   1. **Expand** the authored operations over the physical
 //      multiplicity scopes: the root scope first, then each repeat
@@ -40,11 +37,11 @@
 //      snapshot type. The whole resolved sequence then re-proves
 //      rolling type safety with
 //      `validateResolvedCaseOperationTypeSequence` before any write.
-//   5. **Apply effects** in physical order — per operation: create →
-//      property writes → rename/retype → close → links → the writes that
-//      save through an index to a case above. The own case's change comes
-//      first, as the array holds it; its close runs after its writes when
-//      the form's close condition holds.
+//   5. **Apply effects** in HQ's order within each received case ID.
+//      A block's earliest action controls its rank. A separate guard or a
+//      write through an index is its own block. When that ordering changes
+//      the device sequence, the receipt also projects the physical order
+//      that Core applies until the next restore.
 //
 // Every rejection is pre-effect for the rejected fact and the store's
 // transaction rolls the whole envelope back, so partial success is
@@ -5081,12 +5078,7 @@ async function applyMutationEffect(
 	operation: TargetedCaseOperation,
 	device: DeviceExternalIds,
 ): Promise<void> {
-	if (
-		operation.retype !== undefined &&
-		(operation.retype !== operation.caseType ||
-			operation.retypeExpression !== undefined ||
-			targetsCaseIdWithoutTypeAssertion(operation))
-	) {
+	if (operation.retype !== undefined) {
 		// A retyping operation applies its writes, rename, and the type
 		// change as ONE unit — the wire emits them in a single <update>
 		// block that Core/HQ apply together, so the writes are
