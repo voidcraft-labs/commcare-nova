@@ -39,6 +39,10 @@ const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 		"deep links with batch selection",
 		buildBatchDeepLinkBlueprint("batch-deep-links"),
 	],
+	[
+		"deep links with inline Search and batch selection",
+		buildBatchDeepLinkBlueprint("batch-inline-deep-links", true),
+	],
 ];
 
 function commit(doc: BlueprintDoc, plan: FormLinkCommitPlan): BlueprintDoc {
