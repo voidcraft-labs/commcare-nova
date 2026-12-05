@@ -20,6 +20,7 @@ import {
 	now,
 	sessionContext,
 	sessionUser,
+	tableColumn,
 	term,
 } from "@/lib/domain/expression";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
@@ -678,6 +679,43 @@ describe("the Search screen as it opens", () => {
 			// A reader that cannot wait (the lookup load failed) reads what it
 			// can, and refuses nothing it could not read.
 			expect(openChoices(SESSION)).toBe("opened");
+		});
+
+		it("waits for calculated choices to load before opening automatic Search", () => {
+			const table = definitions[0];
+			if (!table) throw new Error("The choices need a table.");
+			const choice = simpleSearchInputDef(
+				INPUT,
+				"district",
+				"District",
+				"select",
+				"case_name",
+				{
+					default: term(literal("south")),
+					options: {
+						kind: "query",
+						tableId: table.id,
+						rows: { kind: "table-rows", tableId: table.id, where: [] },
+						rowLabel: term(tableColumn(table.id, table.columns[1].id)),
+						rowValue: term(tableColumn(table.id, table.columns[0].id)),
+					},
+				},
+			);
+			const searchInputs = [choice];
+			const environment = {
+				...runEnvironment(searchInputs),
+				lookup: lookup(promptLookupRows),
+			};
+			expect(searchScreenOpeningCovered(searchInputs, {})).toBe(false);
+			expect(searchScreenOpeningCovered(searchInputs, environment)).toBe(true);
+			const run = openSearchRunState(
+				environment.moduleUuid,
+				searchInputs,
+				SESSION,
+				environment,
+			);
+			expect(run.defaults.get("district")).toBe("south");
+			expect(run.widgetAnswers(run.draft).get("district")).toBe("south");
 		});
 	});
 

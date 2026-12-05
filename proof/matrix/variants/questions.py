@@ -3112,7 +3112,8 @@ def save_to_case_worker_in_query_repeat(authoring, app_id):
 
 
 def nest_save_to_case_worker_query_repeat(authoring, app_id):
-    """Move the query repeat carrying the worker change inside the members repeat."""
+    """Add the worker change, then move its query repeat inside the members repeat."""
+    save_to_case_worker_in_query_repeat(authoring, app_id)
     note_end = ROUNDS_CLOSE.split("</repeat>", 1)[0].rstrip()
     group = '<group ref="/data/rounds/item/nova_operations"/>'
     with_block = note_end + "\n" + group + ROUNDS_CLOSE[len(note_end):]
