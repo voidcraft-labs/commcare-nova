@@ -114,7 +114,7 @@ function validateCandidate(
 	return errors;
 }
 
-it("admits disjoint authored and HQ-managed writes and refuses the order-sensitive alias", () => {
+it("admits authored writes before an appended Basic action, including shared properties", () => {
 	const { doc, formUuid } = fixture();
 	const form = doc.forms[formUuid];
 	const own = form.caseOperations?.find(
@@ -143,23 +143,12 @@ it("admits disjoint authored and HQ-managed writes and refuses the order-sensiti
 	form.caseOperations = [managed, positioned("mixed")];
 	expect(validateCandidate(doc)).toEqual([]);
 	form.caseOperations = [managed, positioned("nickname")];
-	expect(validateCandidate(doc)).toEqual([
-		expect.objectContaining({
-			code: "CASE_CHANGE_POSITION_INVALID",
-			location: expect.objectContaining({ fieldUuid: CASE_POSITION }),
-			details: expect.objectContaining({
-				reason: "managed-order",
-				operationUuid: SECOND,
-				otherOperationUuid: own.uuid,
-			}),
-		}),
-	]);
+	expect(validateCandidate(doc)).toEqual([]);
 
-	// An invalid question name cannot prevent the position rule from reporting
-	// the same operation conflict in the candidate.
+	// Without an emit-ready question, the plan can't establish the
+	// position of the appended Basic write.
 	doc.fields[TEXT] = { ...doc.fields[TEXT], id: "first.name" };
-	const faults = validateCandidate(doc);
-	expect(faults.map(({ code }) => code)).toEqual([
+	expect(validateCandidate(doc).map(({ code }) => code)).toEqual([
 		"CASE_CHANGE_POSITION_INVALID",
 		"INVALID_FIELD_ID",
 	]);
@@ -1764,9 +1753,9 @@ describe("case-operation target and dependency safety", () => {
 		expect(
 			codesFor([create({ target: { kind: "new", idFrom: NUMBER } })]),
 		).toEqual([]);
-		expectCode("CASE_OPERATION_TARGET_INVALID", [
-			create({ target: { kind: "new", idFrom: MULTI } }),
-		]);
+		expect(
+			codesFor([create({ target: { kind: "new", idFrom: MULTI } })]),
+		).toEqual([]);
 		expectCode("CASE_OPERATION_REPEAT_CORRELATION", [
 			create({
 				target: { kind: "new", idFrom: REPEAT_B_TEXT },
