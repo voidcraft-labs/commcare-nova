@@ -456,7 +456,10 @@ function extractSearchInputOptions(
 	for (const module of sortedModules(doc)) {
 		for (const input of module.caseListConfig?.searchInputs ?? []) {
 			const location = searchInputOptionsLocation(module, input);
-			if ("options" in input && input.options.kind === "restored-case-names") {
+			if (
+				"options" in input &&
+				(input.options.kind === "restored-case-names" || input.options.kind === "query")
+			) {
 				references.push({
 					carrierUuid: input.uuid,
 					subpath: ["tableId"],

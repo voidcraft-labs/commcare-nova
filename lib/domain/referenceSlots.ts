@@ -1250,6 +1250,38 @@ export const MODULE_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "module",
+		slot: "search_choice_rows",
+		path: "caseListConfig.searchInputs[].options.rows",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_label",
+		path: "caseListConfig.searchInputs[].options.rowLabel",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_value",
+		path: "caseListConfig.searchInputs[].options.rowValue",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_sort",
+		path: "caseListConfig.searchInputs[].options.rowSort",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
 		slot: "search_input_required_when",
 		path: "caseListConfig.searchInputs[].required.when",
 		kind: "expression",
@@ -1602,6 +1634,10 @@ function expressionRefForEntry(
 			case "search_input_default":
 			case "search_input_predicate":
 			case "search_input_options":
+			case "search_choice_rows":
+			case "search_choice_label":
+			case "search_choice_value":
+			case "search_choice_sort":
 			case "search_input_required_when":
 			case "search_input_validation_rule":
 			case "search_input_hidden_value": {
@@ -2559,13 +2595,16 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.path": "wire-token",
 	"caseOperations[].placement.editorCaseType": "wire-token",
 	"caseOperations[].placement.directSelectionId": "config",
+	"caseOperations[].placement.keepTargetId": "config",
 	"caseOperations[].placement.noImplicitUpdate": "config",
 	"caseOperations[].placement.rawRename": "config",
 	"caseOperations[].placement.noRenameGuard": "config",
+	"caseOperations[].placement.renameRequiresPresentAnswer": "config",
 	"caseOperations[].placement.renameIndex": "config",
 	"caseOperations[].placement.updateOwner.position": "config",
 	"caseOperations[].placement.updateOwner.raw": "config",
 	"caseOperations[].placement.updateOwner.guarded": "config",
+	"caseOperations[].placement.updateOwner.requiresPresentAnswer": "config",
 	"caseOperations[].placement.noRetypeKeyGuard": "config",
 	"caseOperations[].placement.keepRetypeKeyGuard": "config",
 	"caseOperations[].placement.retypeIndex": "config",

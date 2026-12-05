@@ -17,6 +17,7 @@
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import { lookupTypeIndexFromNaming } from "@/lib/commcare/lookup/naming";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
+import { searchChoicePaths } from "@/lib/commcare/queriedChoices";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
@@ -40,6 +41,7 @@ import type {
 	SessionContextField,
 } from "@/lib/domain/expression/types";
 import type { Uuid } from "@/lib/domain/uuid";
+import { projectChoices } from "@/lib/preview/xpath/choiceRows";
 import { toBoolean, xpathToString } from "@/lib/preview/xpath/coerce";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
 import { evaluate, evaluateRuntime } from "@/lib/preview/xpath/evaluator";
@@ -145,8 +147,14 @@ export function searchChoicesReadRestoredCases(
 	inputs: readonly SearchInputDef[],
 ): boolean {
 	return inputs.some(
-		(input) =>
-			"options" in input && input.options.kind === "restored-case-names",
+		(input) => {
+			const options = "options" in input ? input.options : undefined;
+			return options?.kind === "restored-case-names" ||
+				(options?.kind === "query" &&
+					[options.rows, options.rowLabel, options.rowValue, options.rowSort].some(
+						(expression) => expression !== undefined && readsSearchConstraintCaseQuery(expression),
+					));
+		},
 	);
 }
 
@@ -572,6 +580,51 @@ export function resolveSearchInputChoices(
 			.sort((left, right) =>
 				left.label < right.label ? -1 : left.label > right.label ? 1 : 0,
 			);
+	}
+	if (input.options.kind === "query") {
+		const { lookup, caseDatabase, sessionData, doc } = environment;
+		if (searchChoicesReadRestoredCases([input]) && !caseDatabase) return undefined;
+		const options = input.options;
+		if (
+			[options.rows, options.rowLabel, options.rowValue, options.rowSort].some(
+				(expression) =>
+					expression !== undefined && !expressionLookupsCovered(expression, lookup),
+			)
+		)
+			return undefined;
+		const query = searchChoicePaths(options, (expression, slot) =>
+			printSearchScreenTree(
+				searchScreenTree(
+					expression,
+					searchInputContext(environment, input.uuid, slot),
+					session,
+					lookup,
+				),
+			),
+		);
+		const context = searchScreenEvalContext(
+			searchScreenXPathInstances({
+				session,
+				answers,
+				lookupData: lookup,
+				sessionData,
+				caseDatabase: caseDatabase ?? undefined,
+				caseTypes: doc.caseTypes ?? undefined,
+			}),
+			session,
+		);
+		const reads = projectChoices(evaluateRuntime(query.rows, context), context, {
+			kind: "choice-rows",
+			label: query.label,
+			value: query.value,
+			sort: query.sort,
+		});
+		let step = reads.next();
+		while (!step.done)
+			step = reads.next(
+				xpathToString(evaluateRuntime(step.value.source, step.value.context)),
+			);
+		return step.value;
 	}
 	const lookupData = environment.lookup;
 	const sortColumnId = searchInputLookupSortColumnId(input.options);
