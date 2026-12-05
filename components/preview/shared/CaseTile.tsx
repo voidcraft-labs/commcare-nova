@@ -12,7 +12,10 @@
 // tile needs because it draws no header row.
 
 "use client";
-import { renderColumnCell } from "@/components/builder/case-list-config/columnCellRenderer";
+import {
+	renderCalculatedDetailCell,
+	renderColumnCell,
+} from "@/components/builder/case-list-config/columnCellRenderer";
 import { type CaseProperty, tileCellOnlyOnAndroid } from "@/lib/domain";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import { caseColumnLabel } from "@/lib/preview/caseColumnLabel";
@@ -24,7 +27,10 @@ import {
 } from "@/lib/preview/caseTileRendering";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import { columnRawText } from "@/lib/preview/columnDisplay";
-import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
+import type {
+	CalculatedValue,
+	CaseRowWithCalculated,
+} from "@/lib/preview/engine/caseDataBindingTypes";
 import { usePreviewPlatformRules } from "@/lib/session/hooks";
 
 /**
@@ -40,17 +46,22 @@ import { usePreviewPlatformRules } from "@/lib/session/hooks";
  */
 export type CaseTileSurface = "results" | "persistent" | "detail";
 
-interface CaseTileProps {
+type CaseTileProps = {
 	readonly projection: TileGridProjection;
 	/** The columns the tile carries, in the order the projection placed them. */
 	readonly columns: readonly TileResultsColumn[];
-	readonly row: CaseRowWithCalculated;
 	readonly caseProperties: readonly CaseProperty[];
 	readonly displayContext: ColumnDisplayContext;
 	readonly surface: CaseTileSurface;
 	readonly className?: string;
 	readonly groupedBody?: boolean;
-}
+} & (
+	| { readonly row: CaseRowWithCalculated; readonly fixture?: never }
+	| {
+			readonly row?: never;
+			readonly fixture: Readonly<Record<string, CalculatedValue>>;
+	  }
+);
 
 /** Visible tile content sits above the Results row's stretched primary
  *  button. Ordinary text passes pointer input through to that button;
@@ -73,6 +84,7 @@ export function CaseTile({
 	projection,
 	columns,
 	row,
+	fixture,
 	caseProperties,
 	displayContext,
 	surface,
@@ -108,9 +120,13 @@ export function CaseTile({
 				const rawText =
 					zeroWidth || entry.rawValue
 						? entry.column.kind === "calculated"
-							? String(row.calculated[entry.column.uuid] ?? "")
-							: columnRawText(entry.column, row, displayContext.reading)
+							? String((row?.calculated ?? fixture)?.[entry.column.uuid] ?? "")
+							: row && columnRawText(entry.column, row, displayContext.reading)
 						: undefined;
+				const formatContext =
+					platformRules.linkColumnInList === "raw-text"
+						? { ...displayContext, tileText: "html" as const }
+						: displayContext;
 				const label = caseColumnLabel(
 					entry.column,
 					caseProperties,
@@ -152,13 +168,14 @@ export function CaseTile({
 										</span>
 									) : rawText !== undefined ? (
 										rawText
+									) : row ? (
+										renderColumnCell(entry.column, row, formatContext)
 									) : (
-										renderColumnCell(
+										entry.column.kind === "calculated" &&
+										renderCalculatedDetailCell(
 											entry.column,
-											row,
-											platformRules.linkColumnInList === "raw-text"
-												? { ...displayContext, tileText: "html" }
-												: displayContext,
+											fixture[entry.column.uuid],
+											formatContext,
 										)
 									)}
 								</>

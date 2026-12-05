@@ -30,11 +30,28 @@ export {
 	detailTabsSchema,
 } from "./detailTabSchema";
 
+/** Search Details also supplies the layout a persistent case tile opens. */
+export function hasSearchRecordTabs(
+	doc: BlueprintDoc,
+	module: Module,
+): boolean {
+	const inline = resolveCaseFormContext(
+		doc.modules,
+		module.uuid,
+	)?.inlineModuleUuid;
+	return [module, inline && doc.modules[inline]].some(
+		(menu) =>
+			!!menu &&
+			menu.caseListConfig?.detailTabs?.some(
+				({ rowSource }) => rowSource !== undefined,
+			),
+	);
+}
+
 /** Whether a column reads a row of its Details tab's records rather than the
  * selected case: a field made for a records tab (`rowField`), or a field of a
- * tab that lists records which the list itself doesn't carry. Preview reads
- * no tab's records, so it evaluates such a field nowhere; on the list, a
- * field reads the case. */
+ * tab that lists records which the list itself doesn't carry. A record page
+ * reads these fields under its row scope; on the list, a field reads the case. */
 export function columnReadsDetailTabRow(
 	config: CaseListConfig,
 	column: Column,

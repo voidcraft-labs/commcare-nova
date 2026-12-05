@@ -16,7 +16,9 @@ import {
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
+import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { Database } from "@/lib/case-store/sql/database";
+import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	advancedSearchInputDef,
@@ -49,6 +51,7 @@ import {
 	selfPath,
 	sessionContext,
 	sessionUser,
+	tableColumn,
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
@@ -2698,6 +2701,8 @@ describe("readCaseData", () => {
 		let calls = 0;
 		const flaky: CaseStore = {
 			query: (a) => store.query(a),
+			readDetailCaseRows: (a) => store.readDetailCaseRows(a),
+			readDetailFixtureRows: (a) => store.readDetailFixtureRows(a),
 			holdsDeviceCases: (a) => store.holdsDeviceCases(a),
 			readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 			readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
@@ -3999,9 +4004,414 @@ describe("readFilterPreview", () => {
 });
 
 describe("a Details tab that lists records", () => {
-	// A field made for a table tab reads a table row, which no case-store
-	// query has in scope; Preview reads no tab's records, so the list and
-	// the case's Details read without it instead of failing.
+	it("pages and calculates the selected case's open children through its exact parent index", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const otherWorker = makeStore(PROJECT_A, OWNER_A, OWNER_B);
+		const memberType: CaseType = {
+			name: "member",
+			parent_type: "patient",
+			properties: [
+				{ name: "rank", label: proseText("Rank") },
+				{ name: "show", label: proseText("Show") },
+			],
+		};
+		const doc = buildBlueprint([PATIENT_CASE_TYPE, memberType]);
+		await seedSchema(store, doc, "patient");
+		await seedSchema(store, doc, "member");
+		for (const [id, owner] of [
+			["selected-household", store],
+			["other-household", otherWorker],
+		] as const) {
+			await owner.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "patient",
+					case_name: id,
+					status: "open",
+					properties: {},
+				},
+			});
+		}
+		for (const child of [
+			{ id: "later", parent: "selected-household", rank: "zulu" },
+			{ id: "earlier", parent: "selected-household", rank: "alpha" },
+			{ id: "blank", parent: "selected-household", rank: "" },
+			{ id: "filtered", parent: "selected-household", rank: "a", show: "no" },
+			{
+				id: "closed",
+				parent: "selected-household",
+				rank: "b",
+				status: "closed",
+			},
+			{
+				id: "other-link",
+				parent: "selected-household",
+				rank: "c",
+				index: "visited_at",
+			},
+			{
+				id: "other-parent",
+				parent: "other-household",
+				rank: "d",
+				owner: otherWorker,
+			},
+		]) {
+			await (child.owner ?? store).insert({
+				appId: APP_ID,
+				parentIdentifier: child.index,
+				row: {
+					case_id: child.id,
+					case_type: "member",
+					case_name: child.id,
+					status: child.status ?? "open",
+					parent_case_id: child.parent,
+					properties: { rank: child.rank, show: child.show ?? "yes" },
+				},
+			});
+		}
+		const calculation = testUuid("detail-case-row-rank");
+		const read = (caseId: string, offset = 0, omitBlank = true) =>
+			store.readDetailCaseRows({
+				selected: {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					restoreScope: { ownerIds: [OWNER_A] },
+				},
+				caseId,
+				caseType: "member",
+				source: {
+					kind: "children",
+					caseType: "member",
+					condition: eq(prop("member", "show"), literal("yes")),
+				},
+				calculated: [
+					{ uuid: calculation, expression: term(prop("member", "rank")) },
+				],
+				related: [],
+				...(omitBlank && {
+					visibleWhenAny: [
+						{ uuid: calculation, expression: term(prop("member", "rank")) },
+					],
+				}),
+				sort: [
+					{
+						kind: "expression",
+						expression: term(prop("member", "rank")),
+						comparator: "text",
+						direction: "asc",
+						blanks: "last",
+					},
+				],
+				offset,
+				limit: 1,
+			});
+		expect(await read("selected-household")).toMatchObject([
+			{ case_id: "earlier", calculated: { [calculation]: "alpha" } },
+		]);
+		expect(await read("selected-household", 1)).toMatchObject([
+			{ case_id: "later", calculated: { [calculation]: "zulu" } },
+		]);
+		expect(await read("selected-household", 2)).toEqual([]);
+		expect(await read("selected-household", 2, false)).toMatchObject([
+			{ case_id: "blank", calculated: { [calculation]: "" } },
+		]);
+		expect(await read("other-household")).toEqual([]);
+	});
+
+	it("filters the worker’s lookup rows against the selected case and keeps their restore order", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const { doc, table, rows } = lookupAppFixture(true);
+		const [, label, province] = table.columns;
+		await seedSchema(store, doc, "patient");
+		for (const [caseId, region, owner] of [
+			["first-case", "p1", store],
+			["second-case", "p2", store],
+			["other-worker-case", "p1", makeStore(PROJECT_A, OWNER_A, OWNER_B)],
+		] as const) {
+			await owner.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: caseId,
+					status: "open",
+					properties: { region },
+				},
+			});
+		}
+		const title = testUuid("fixture-detail-title");
+		const read = (
+			caseId: string,
+			workerRows = rows,
+			offset = 0,
+			projectId = PROJECT_A,
+		) =>
+			store.readDetailFixtureRows({
+				selected: {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					restoreScope: { ownerIds: [OWNER_A] },
+					lookupTableSchemas: workerLookupSchemas(projectId, {
+						definitions: [table],
+						rowsByTable: new Map([[table.id, workerRows]]),
+					}),
+				},
+				caseId,
+				source: {
+					kind: "table-rows",
+					tableId: table.id,
+					where: [
+						eq(tableColumn(table.id, province.id), prop("patient", "region")),
+					],
+				},
+				calculated: [
+					{ uuid: title, expression: term(tableColumn(table.id, label.id)) },
+				],
+				sort: [],
+				offset,
+				limit: 1,
+			});
+		expect(await read("first-case")).toMatchObject([
+			{ calculated: { [title]: "Eastland" } },
+		]);
+		expect(await read("first-case", rows, 1)).toMatchObject([
+			{ calculated: { [title]: "Northland" } },
+		]);
+		expect(await read("second-case", [rows[0], rows[2]])).toEqual([]);
+		expect(await read("second-case")).toMatchObject([
+			{ calculated: { [title]: "Southland" } },
+		]);
+		expect(await read("other-worker-case")).toEqual([]);
+		await expect(read("first-case", rows, 0, PROJECT_B)).rejects.toThrow(
+			"lookup data belongs to another Project",
+		);
+	});
+
+	it("uses the sealed Results records and indices while a tab over casedb uses the restore", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const otherWorker = makeStore(PROJECT_A, OWNER_A, OWNER_B);
+		const doc = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, doc, "patient");
+		const ids = await Promise.all(
+			(
+				[
+					["remote-selected", "Original search value", otherWorker],
+					["remote-neighbor", "Second search value", otherWorker],
+					["local-only", "Local restore value", store],
+				] as const
+			).map(([id, name, owner]) =>
+				owner.insert({
+					appId: APP_ID,
+					row: {
+						case_id: id,
+						case_type: "patient",
+						case_name: name,
+						status: "open",
+						properties: {},
+					},
+				}),
+			),
+		);
+		const [selected, neighbor, local] = ids.map(({ caseId }) => caseId);
+		const patch = await store.readCaseDatabasePatch({
+			appId: APP_ID,
+			caseIds: [selected, neighbor],
+		});
+		await sql`update cases set case_name = 'Updated since that search' where case_id in ('remote-selected', 'remote-neighbor')`.execute(
+			dbHandle.db,
+		);
+		const snapshot = {
+			restoreScope: { ownerIds: [OWNER_A] },
+			...patch,
+			rows: [selected, neighbor].map((id) => {
+				const row = patch.rows.find(({ case_id }) => case_id === id);
+				if (!row) throw new Error(`The Search fixture is missing ${id}.`);
+				return row;
+			}),
+		};
+		const base = {
+			selected: {
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			},
+			resultSnapshot: snapshot,
+			caseId: selected,
+			caseType: "patient",
+			offset: 0,
+			limit: 40,
+			calculated: [],
+			related: [],
+			sort: [],
+		};
+		const localCount = testUuid("sealed-detail-restore-count");
+		const countWorkerCases = count({
+			kind: "cases",
+			source: "casedb",
+			where: [eq({ kind: "case-row-type" }, literal("patient"))],
+		});
+		const opened = await store.query({
+			...base.selected,
+			detailResultSnapshot: snapshot,
+			caseIds: [selected],
+			calculated: [{ uuid: localCount, expression: countWorkerCases }],
+		});
+		expect(opened).toMatchObject([
+			{
+				case_id: selected,
+				case_name: "Original search value",
+				heldOnDevice: false,
+				calculated: { [localCount]: "1" },
+			},
+		]);
+		const search = await store.readDetailCaseRows({
+			...base,
+			calculated: [{ uuid: localCount, expression: countWorkerCases }],
+			source: {
+				kind: "cases",
+				source: "search-results",
+				where: [eq({ kind: "case-row-type" }, literal("patient"))],
+			},
+		});
+		expect(search.map(({ case_name }) => case_name)).toEqual([
+			"Original search value",
+			"Second search value",
+		]);
+		expect(search.map(({ calculated }) => calculated[localCount])).toEqual([
+			1, 1,
+		]);
+		const restored = await store.readDetailCaseRows({
+			...base,
+			source: {
+				kind: "cases",
+				source: "casedb",
+				where: [eq({ kind: "case-row-type" }, literal("patient"))],
+			},
+		});
+		expect(restored.map(({ case_id }) => case_id)).toEqual([local]);
+		expect(
+			await store.readDetailCaseRows({
+				...base,
+				caseId: local,
+				source: { kind: "cases", source: "search-results", where: [] },
+			}),
+		).toEqual([]);
+	});
+
+	it("renders only the places carried by the worker with stored coordinates and lineage", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const doc = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, doc, "patient");
+		const { caseId } = await store.insert({
+			appId: APP_ID,
+			row: {
+				case_type: "patient",
+				case_name: "North",
+				status: "open",
+				properties: {},
+			},
+		});
+		const region = testUuid("details-place-region");
+		const clinic = testUuid("details-place-clinic");
+		const label = testUuid("details-place-title");
+		const coordinates = testUuid("details-place-coordinates");
+		const ancestor = testUuid("details-place-ancestor");
+		const identifier = { kind: "location-field", field: "name" } as const;
+		const read = (rootOnly = false) =>
+			store.readDetailFixtureRows({
+				selected: {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					restoreScope: { ownerIds: [OWNER_A] },
+				},
+				caseId,
+				source: {
+					kind: "places",
+					expression: {
+						kind: "locations",
+						...(rootOnly && { rootOnly: true }),
+						where: [],
+					},
+					levels: {
+						[region]: {
+							uuid: region,
+							name: "Region",
+							code: "region",
+							caseFlow: { workers: "none", ownsCases: false },
+							addressBook: { reach: "own-branch" },
+						},
+						[clinic]: {
+							uuid: clinic,
+							name: "Clinic",
+							code: "clinic",
+							parentLevelUuid: region,
+							caseFlow: { workers: "none", ownsCases: false },
+							addressBook: { reach: "own-branch" },
+						},
+					},
+					rows: [
+						{
+							id: "n",
+							levelUuid: region,
+							name: "North",
+							siteCode: "z-north",
+							externalId: null,
+							latitude: null,
+							longitude: null,
+							values: {},
+							lineage: {},
+						},
+						{
+							id: "clinic-a",
+							levelUuid: clinic,
+							name: "Clinic A",
+							siteCode: "clinic-a",
+							externalId: null,
+							latitude: "-10.25",
+							longitude: null,
+							values: {},
+							lineage: { [region]: "n" },
+						},
+					],
+					properties: [],
+				},
+				calculated: [
+					{ uuid: label, expression: term(identifier) },
+					{
+						uuid: coordinates,
+						expression: term({ kind: "location-field", field: "latitude" }),
+					},
+					{
+						uuid: ancestor,
+						expression: term({
+							kind: "location-field",
+							field: { level: region },
+						}),
+					},
+				],
+				sort: [],
+				offset: 0,
+				limit: 5,
+			});
+		expect((await read()).map(({ calculated }) => calculated)).toEqual([
+			{ [label]: "Clinic A", [coordinates]: "-10.2500000000", [ancestor]: "n" },
+			{ [label]: "North", [coordinates]: "", [ancestor]: "n" },
+		]);
+		expect((await read(true)).map(({ calculated }) => calculated)).toEqual([
+			{ [label]: null, [coordinates]: null, [ancestor]: null },
+		]);
+	});
+
+	// A field made for a table tab gets its row context on the separate
+	// records read. Opening the enclosing case or list must not evaluate it.
 	it("reads the list and the case without the fields of its rows", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);

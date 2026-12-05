@@ -481,8 +481,64 @@ export type AndroidCalloutRecordKey =
 	  }
 	| { readonly kind: "expression"; readonly expression: DomainExpression };
 
+/** The server-verified result instance retained by the worker’s open Details. */
+export interface DetailSearchSnapshot extends DeviceCaseDatabase {
+	readonly restoreScope: RestoreScope;
+}
+
+/** The record population on a Details tab is read beneath one selected case. */
+export interface DetailCaseRowsQuery {
+	readonly selected: QueryArgs;
+	readonly resultSnapshot?: DetailSearchSnapshot;
+	readonly caseId: string;
+	readonly source:
+		| Extract<
+				import("@/lib/domain/detailTabSchema").DetailTabRowSource,
+				{ kind: "children" }
+		  >
+		| Extract<DomainExpression, { kind: "cases" }>;
+	readonly caseType: string;
+	readonly calculated: QueryArgs["calculated"];
+	readonly related: QueryArgs["related"];
+	/** Android keeps a record row when at least one physical field has a value. */
+	readonly visibleWhenAny?: readonly RelatedRead[];
+	readonly sort: readonly SortKey[];
+	readonly offset: number;
+	readonly limit: number;
+}
+
+export interface DetailFixtureRowsQuery {
+	readonly selected: QueryArgs;
+	readonly resultSnapshot?: DetailSearchSnapshot;
+	readonly caseId: string;
+	readonly source:
+		| Extract<DomainExpression, { kind: "table-rows" }>
+		| {
+				readonly kind: "places";
+				readonly expression: Extract<DomainExpression, { kind: "locations" }>;
+				readonly rows: readonly import("@/lib/organization/footprint").LocationFixtureRow[];
+				readonly levels: Readonly<
+					Record<string, import("@/lib/domain").OrganizationLevel>
+				>;
+				readonly properties: readonly string[];
+		  };
+	readonly calculated: NonNullable<QueryArgs["calculated"]>;
+	/** Android keeps a record row when at least one physical field has a value. */
+	readonly visibleWhenAny?: readonly RelatedRead[];
+	readonly sort: readonly SortKey[];
+	readonly offset: number;
+	readonly limit: number;
+}
+
+export interface DetailFixtureRow {
+	readonly id: string;
+	readonly calculated: Readonly<Record<string, CalculatedValue>>;
+}
+
 export interface QueryArgs {
 	appId: string;
+	/** A single open Details identity from a server-verified Search response. */
+	detailResultSnapshot?: DetailSearchSnapshot;
 	/** The server-verified submission journal of the current device run. */
 	deviceCasePatch?: DeviceCaseDatabase;
 	caseType: string;
@@ -1393,6 +1449,14 @@ export interface CaseStore extends SchemaCaseStore {
 	 * regardless of whether the query carried calc projections.
 	 */
 	query(args: QueryArgs): Promise<CaseRowWithCalculated[]>;
+
+	/** Only records available from this authorized case opening can supply a tab. */
+	readDetailCaseRows(
+		args: DetailCaseRowsQuery,
+	): Promise<readonly CaseRowWithCalculated[]>;
+	readDetailFixtureRows(
+		args: DetailFixtureRowsQuery,
+	): Promise<readonly DetailFixtureRow[]>;
 
 	/** An Android companion's ranked matches over the same authorized list
 	 * population, before its page. Multiple eligible rows can share a key. */

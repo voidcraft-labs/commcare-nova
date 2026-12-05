@@ -46,6 +46,8 @@ export type AppTestCaseStore = Pick<
 	| "readDeviceCaseDatabase"
 	| "readCaseDatabasePatch"
 	| "readSearchResultInstance"
+	| "readDetailCaseRows"
+	| "readDetailFixtureRows"
 	| "querySearchResults"
 	| "insert"
 	| "update"

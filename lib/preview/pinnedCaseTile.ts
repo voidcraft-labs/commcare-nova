@@ -147,6 +147,10 @@ function keepsTileOnScreen(
  *  that search's answers, or from the worker's device (`undefined`). */
 export interface PinnedTileSearchReading {
 	readonly answers: PreviewSearchAnswers;
+	readonly detailOpening?: {
+		readonly receipt: string;
+		readonly submission: string;
+	};
 }
 
 /**
@@ -167,5 +171,13 @@ export function pinnedTileSearchReading(
 ): PinnedTileSearchReading | undefined {
 	if (module === undefined || !moduleFormsReadSearch(module)) return undefined;
 	if (search?.kind !== "completed") return undefined;
-	return { answers: search.answers };
+	return {
+		answers: search.answers,
+		...(search.resultDetailReceipt && {
+			detailOpening: {
+				receipt: search.resultDetailReceipt,
+				submission: search.submission,
+			},
+		}),
+	};
 }

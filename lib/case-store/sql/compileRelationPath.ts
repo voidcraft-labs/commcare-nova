@@ -125,6 +125,8 @@ export interface RelationPathCompileContext {
 	 */
 	anchorAlias: string;
 	reading?: CaseReading;
+	/** The completed Search stores its cases and indices apart from casedb. */
+	sealedSearchResults?: true;
 	/** Relation-walk nesting depth — see file header for the alias-isolation rationale. */
 	relationPathDepth?: number;
 	/**
@@ -152,6 +154,7 @@ export interface RelationPathContextSource {
 	readonly projectId: string;
 	readonly anchorAlias: string;
 	readonly reading?: CaseReading;
+	readonly sealedSearchResults?: true;
 	readonly relationPathDepth?: number;
 	readonly restrictToRestoreScope?: <QB>(qb: QB, casesAlias: string) => QB;
 }
@@ -180,6 +183,7 @@ export function relationPathContextFrom(
 		projectId: source.projectId,
 		anchorAlias: overrides?.anchorAlias ?? source.anchorAlias,
 		reading: source.reading,
+		sealedSearchResults: source.sealedSearchResults,
 		relationPathDepth:
 			overrides?.relationPathDepth ?? source.relationPathDepth ?? 0,
 		...(source.restrictToRestoreScope === undefined
@@ -299,14 +303,44 @@ export function compileRelationPath(
  * Loosely typed for the same reason the multi-hop loop is: per-iteration
  * alias permutations aren't enumerable.
  */
+function readsSealedResults(
+	ctx: Pick<RelationPathContextSource, "reading" | "sealedSearchResults">,
+) {
+	return ctx.reading === "results" && ctx.sealedSearchResults === true;
+}
+
+function casesTable<A extends string>(
+	ctx: Pick<RelationPathContextSource, "reading" | "sealedSearchResults">,
+	alias: A,
+): `cases as ${A}` {
+	return (
+		readsSealedResults(ctx)
+			? `detail_result_cases as ${alias}`
+			: `cases as ${alias}`
+	) as `cases as ${A}`;
+}
+
+export function caseIndicesTable<A extends string>(
+	ctx: Pick<RelationPathContextSource, "reading" | "sealedSearchResults">,
+	alias: A,
+): `case_indices as ${A}` {
+	return (
+		readsSealedResults(ctx)
+			? `detail_result_indices as ${alias}`
+			: `case_indices as ${alias}`
+	) as `case_indices as ${A}`;
+}
+
 function whereVisible<QB>(
 	ctx: RelationPathCompileContext,
 	qb: QB,
 	casesAlias: string,
 ): QB {
-	const notHeld = (qb as { where: (filter: RawBuilder<boolean>) => QB }).where(
-		caseHasNoUndismissedParkedValues(sql.ref(`${casesAlias}.case_id`)),
-	);
+	const notHeld = readsSealedResults(ctx)
+		? qb
+		: (qb as { where: (filter: RawBuilder<boolean>) => QB }).where(
+				caseHasNoUndismissedParkedValues(sql.ref(`${casesAlias}.case_id`)),
+			);
 	return ctx.restrictToRestoreScope === undefined
 		? notHeld
 		: ctx.restrictToRestoreScope(notHeld, casesAlias);
@@ -320,7 +354,7 @@ export function restoredTypeRows(
 	match?: RestoredColumnCountMatch,
 ) {
 	let rows = ctx.db
-		.selectFrom(`cases as ${alias}`)
+		.selectFrom(casesTable(ctx, alias))
 		.where(`${alias}.app_id`, "=", ctx.appId)
 		.where(`${alias}.project_id`, "=", ctx.projectId);
 	if (caseType !== undefined)
@@ -385,8 +419,8 @@ function buildAncestorLeaf(args: {
 	const firstStep = via[0];
 
 	const firstHop = ctx.db
-		.selectFrom("case_indices as ci0")
-		.innerJoin("cases as cs0", "cs0.case_id", "ci0.ancestor_id")
+		.selectFrom(caseIndicesTable(ctx, "ci0"))
+		.innerJoin(casesTable(ctx, "cs0"), "cs0.case_id", "ci0.ancestor_id")
 		.where("ci0.identifier", "=", firstStep.identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -444,11 +478,11 @@ function buildAncestorLeaf(args: {
 		const cs = `cs${i}`;
 		qb = qb
 			.innerJoin(
-				`case_indices as ${ci}`,
+				caseIndicesTable(ctx, ci),
 				`${ci}.case_id`,
 				`${prevCasesAlias}.case_id`,
 			)
-			.innerJoin(`cases as ${cs}`, `${cs}.case_id`, `${ci}.ancestor_id`)
+			.innerJoin(casesTable(ctx, cs), `${cs}.case_id`, `${ci}.ancestor_id`)
 			.where(`${ci}.identifier`, "=", step.identifier)
 			.where(`${ci}.depth`, "=", 1)
 			.where(`${cs}.app_id`, "=", ctx.appId);
@@ -503,8 +537,8 @@ function buildSubcaseLeaf(args: {
 	const { ctx, identifier, ofCaseType, leafAlias } = args;
 
 	const base = ctx.db
-		.selectFrom("case_indices as ci0")
-		.innerJoin("cases as cs0", "cs0.case_id", "ci0.case_id")
+		.selectFrom(caseIndicesTable(ctx, "ci0"))
+		.innerJoin(casesTable(ctx, "cs0"), "cs0.case_id", "ci0.case_id")
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -563,8 +597,8 @@ function buildAnyRelationLeaf(args: {
 	// `ofCaseType` here narrows the same way `throughCaseType` does
 	// on a single-hop ancestor.
 	const ancestorBase = ctx.db
-		.selectFrom("case_indices as ci0")
-		.innerJoin("cases as cs0", "cs0.case_id", "ci0.ancestor_id")
+		.selectFrom(caseIndicesTable(ctx, "ci0"))
+		.innerJoin(casesTable(ctx, "cs0"), "cs0.case_id", "ci0.ancestor_id")
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -604,8 +638,8 @@ function buildAnyRelationLeaf(args: {
 	// Both branches must project the same column names in the same
 	// order for `unionAll` to accept them.
 	const subcaseBase = ctx.db
-		.selectFrom("case_indices as ci0")
-		.innerJoin("cases as cs0", "cs0.case_id", "ci0.case_id")
+		.selectFrom(caseIndicesTable(ctx, "ci0"))
+		.innerJoin(casesTable(ctx, "cs0"), "cs0.case_id", "ci0.case_id")
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);

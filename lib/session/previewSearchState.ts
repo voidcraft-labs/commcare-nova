@@ -37,6 +37,7 @@ export type PreviewSearchOutcome =
 			readonly kind: "completed";
 			readonly matchCount: number;
 			readonly resultReceipt?: string;
+			readonly resultDetailReceipt?: string;
 	  }
 	| { readonly kind: "failed"; readonly reason: PreviewSearchFailure };
 
@@ -152,6 +153,9 @@ export function settleSearch(
 				matchCount: outcome.matchCount,
 				...(outcome.resultReceipt !== undefined && {
 					resultReceipt: outcome.resultReceipt,
+				}),
+				...(outcome.resultDetailReceipt !== undefined && {
+					resultDetailReceipt: outcome.resultDetailReceipt,
 				}),
 				...kept,
 			}
