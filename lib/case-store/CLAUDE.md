@@ -101,6 +101,20 @@ count is positive, recover forward with the compatible writer or restore
 the approved cutover checkpoint. The receipt-order migration preserves
 active App Tests and the receipts they already hold.
 
+## Worker case profile and device identities
+
+The worker profile resolves its case by the saved external ID. A device finds
+its worker case by the `hq_user_id` visible in its restore. A form can change
+either value. If the external ID changes, the next profile save can create
+a replacement. The originally submitted case retains its physical ID and
+history. Nova holds that original profile association in
+`worker_profile_origin_id` to distinguish initial Preview materialization
+from a case whose identity a form changed. This column belongs to the case
+store. Device reads and form receipts carry neither the column nor a replacement
+mapping. For a legacy row with a null external ID, profile sync still finds the
+row by the saved worker key. Profile sync and submission serialize on the app's
+relationship write lock.
+
 ## The atomic submission envelope — `applySubmission`
 
 A worker-record write resolves exactly one open `commcare-user` row by

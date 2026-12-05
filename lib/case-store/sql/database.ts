@@ -121,6 +121,13 @@ export interface CasesTable {
 	 * scalar column (`RESERVED_SCALAR_COLUMN_BY_PROPERTY`).
 	 */
 	owner_id: string | null;
+	/** The profile that first materialized this worker case in Nova. A form
+	 * can change the keys HQ uses today without changing that provenance. */
+	worker_profile_origin_id: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** Last worker to submit a change. Historical rows may have no recorded modifier. */
 	modified_by: ColumnType<
 		string | null,

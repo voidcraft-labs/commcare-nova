@@ -8,12 +8,7 @@ import type { Database } from "@/lib/case-store/sql/database";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { syncUsercaseRow, workerFromPersona } from "@/lib/db/syncUsercaseRow";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import {
-	mergeOwnRecords,
-	ownRecordValue,
-	personaUserData,
-	type Uuid,
-} from "@/lib/domain";
+import { ownRecordValue, personaUserData, type Uuid } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import {
 	type AppLanguageIdentity,
@@ -218,7 +213,7 @@ async function contextFor(
 		store,
 		identity: {
 			...identity,
-			usercase: mergeOwnRecords(identity.usercase, stored),
+			usercase: stored ?? identity.usercase,
 		},
 		caseTypeSchemas: buildCaseTypeMap(doc),
 		/* The worker's claims are claim rows in the journey's namespace that
