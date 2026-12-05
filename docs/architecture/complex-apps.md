@@ -1049,8 +1049,12 @@ the original text while the worker’s case sees Core’s trimmed text until syn
 An unguarded native write to a fixed text column can follow a repeated keyed
 create when it leaves the create’s type, name, owner, and other written
 properties alone. An `hq_user_id` write overlaps an `external_id` write on HQ
-because of the copy above. The worker's record
-keeps `hq_user_id` in step with the worker, so no form writes it there
+because of the copy above. A root close of an existing case can precede
+a keyed create that replaces the case’s type. The create preserves the
+closed status. A separate close in each repeat row can also address the
+case under the shared key. A direct property written only by the close
+survives either arrangement.
+The worker's record keeps `hq_user_id` in step with the worker, so no form writes it there
 (`USERCASE_BUILT_IN_KEYS`); a worker detail named `location_id` is the
 record's location column, as HQ's user-case sync leaves it
 (`lib/db/syncUsercaseRow.ts`). `category` and `state` are

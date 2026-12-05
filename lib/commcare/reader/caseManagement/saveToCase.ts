@@ -17,7 +17,7 @@ import type { Element } from "domhandler";
 import { isTag } from "domhandler";
 import {
 	caseOperationConditionalGuardUuids,
-	rootCloseCommutesWithKeyedRepeat,
+	closeCommutesWithKeyedRepeat,
 } from "@/lib/doc/caseOperationOrder";
 import {
 	AUTHORED_CASE_ID_VERSION,
@@ -6424,7 +6424,12 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 				if (
 					operations
 						.slice(0, index)
-						.some((close) => rootCloseCommutesWithKeyedRepeat(close, operation))
+						.some(
+							(close) =>
+								close.forEach === undefined &&
+								close.target.kind === "expression" &&
+								closeCommutesWithKeyedRepeat(close, operation),
+						)
 				)
 					xform.cursor.within(
 						{ element: block.element },

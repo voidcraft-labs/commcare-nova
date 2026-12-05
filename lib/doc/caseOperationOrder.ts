@@ -495,28 +495,26 @@ export function caseOperationWireOrderViolationDetails(
 	];
 }
 
-/** The root selects an existing case from the opening snapshot. A plain
- * namespaced create can replace the type, name and owner without reopening
- * the case. A close has the same effect before or after that replacement.
- * For a close with disjoint property writes, require the same type so both
- * orders keep the same property schema. */
-export function rootCloseCommutesWithKeyedRepeat(
+/** A keyed create can replace a case's type, name and owner without
+ * reopening it. A separate close has the same effect before or after that
+ * replacement, including when two repeat rows intentionally share a key.
+ * Disjoint direct property writes survive that replacement. */
+export function closeCommutesWithKeyedRepeat(
 	close: CaseOperation,
 	create: CaseOperation,
 ): boolean {
 	return (
 		close.action === "close" &&
-		close.forEach === undefined &&
-		close.target.kind === "expression" &&
-		close.placement?.kind === "save-to-case" &&
+		(close.placement === undefined ||
+			close.placement.kind === "save-to-case") &&
 		closeWritesCommuteWithCreate(close, create) &&
 		create.action === "create" &&
 		create.forEach !== undefined &&
 		create.target.kind === "new" &&
 		create.target.idFrom !== undefined &&
 		create.target.expr === undefined &&
-		create.placement?.kind === "save-to-case" &&
-		(create.caseType === close.caseType || !close.writes?.length) &&
+		(create.placement === undefined ||
+			create.placement.kind === "save-to-case") &&
 		create.typeChoice === undefined &&
 		create.typeCalculation === undefined &&
 		create.typeExpression === undefined &&
@@ -590,7 +588,7 @@ function keyedCreateOrderMatters(
 			operation.placement.slot === "usercase" &&
 			!operation.writes?.some((write) => write.via !== undefined)
 		);
-	if (rootCloseCommutesWithKeyedRepeat(operation, create)) return false;
+	if (closeCommutesWithKeyedRepeat(operation, create)) return false;
 	const writes = operation.writes ?? [];
 	// An index write to an ancestor has a separate target and block.
 	if (writes.some((write) => (write.via?.length ?? 0) > 0)) return true;
