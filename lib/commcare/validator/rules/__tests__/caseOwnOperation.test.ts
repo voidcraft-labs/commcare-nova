@@ -216,7 +216,7 @@ describe("the own case's independence", () => {
 		expect(findings(doc, "CASE_WRITE_DUPLICATE_PROPERTY")).toEqual([]);
 	});
 
-	it("refuses another change closing the own case", () => {
+	it("keeps a separate close beside a Basic follow-up's managed update", () => {
 		const close = (): CaseOperation =>
 			({
 				uuid: OP("shut"),
@@ -226,12 +226,13 @@ describe("the own case's independence", () => {
 				target: { kind: "session" },
 			}) as CaseOperation;
 		const followup = placementFixture("followup", {
-			operations: () => [own(), close()],
+			operations: () => [
+				own({ writes: [{ property: "age", value: read("age") }] }),
+				close(),
+			],
 		});
-		expect(
-			findings(followup.doc, "CASE_OPERATION_CLOSES_OWN_CASE")[0]?.message,
-		).toBe(
-			"“shut” closes this form's own case. You can make “Under test” a close form, which closes it, and remove this change.",
+		expect(findings(followup.doc, "CASE_OPERATION_CLOSES_OWN_CASE")).toEqual(
+			[],
 		);
 		const closeForm = placementFixture("close", {
 			operations: () => [own(), close()],
