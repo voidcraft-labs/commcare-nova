@@ -583,7 +583,7 @@ describe("updating the worker's record", () => {
 		).toEqual({ kind: "term", term: { kind: "literal", value: "" } });
 	});
 
-	it("is refused with the gate's reason once the form already updates the worker's record", () => {
+	it("keeps both values when two direct updates save the same worker case key", () => {
 		const { doc, formUuid } = workerDoc();
 		const value = seedWriteValue("text", answers);
 		if (value === undefined) throw new Error("Expected a text value.");
@@ -597,13 +597,18 @@ describe("updating the worker's record", () => {
 			applyMutations(draft, addCaseOperationMutations(doc, formUuid, first));
 		});
 		const second = seedCaseOperation(
-			seed,
+			{ ...seed, value: term(literal("Updated")) },
 			takenOperationIds(landed.forms[formUuid]?.caseOperations ?? []),
 		);
-		const verdict = caseOperationAddVerdict(landed, formUuid, second);
-		expect(verdict.ok).toBe(false);
-		expect(verdict.ok ? "" : verdict.reason).toContain(
-			"This form already saves to the worker's record",
-		);
+		expect(caseOperationAddVerdict(landed, formUuid, second)).toEqual({ ok: true });
+		const both = produce(landed, (draft) => {
+			applyMutations(draft, addCaseOperationMutations(landed, formUuid, second));
+		});
+		expect(both.forms[formUuid].caseOperations?.flatMap(({ writes }) => writes ?? []))
+			.toEqual(expect.arrayContaining([
+				expect.objectContaining({ property: "mood", value }),
+				expect.objectContaining({ property: "mood", value: term(literal("Updated")) }),
+			]));
+
 	});
 });
