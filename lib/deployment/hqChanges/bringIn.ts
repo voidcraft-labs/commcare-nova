@@ -967,6 +967,7 @@ async function takenFor(
 					),
 			},
 			targetIdentity: checked.targetIdentity,
+			caseKeyAliases: checked.readings.caseKeyAliases,
 			...(checked.installationReviewDigest && {
 				installationReview: {
 					digest: checked.installationReviewDigest,

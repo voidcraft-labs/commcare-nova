@@ -22,6 +22,10 @@ import {
 import type { ReadMenuAndFormIdentities } from "@/lib/commcare/reader";
 import type { WireIdentity } from "@/lib/commcare/wireIdentity";
 import { type BlueprintDoc, operationCaseType } from "@/lib/domain";
+import {
+	authoredCaseIdPrefix,
+	caseIdScopeWithOrigin,
+} from "@/lib/domain/caseOperationIdentity";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { PreparedExportBoundary } from "@/lib/export/boundaryValidation";
@@ -184,6 +188,41 @@ export function keyedCaseIdPrefixesFor(
 		}
 	}
 	return prefixes;
+}
+
+/** Recover the Preview namespace from the exact prefix this target received. */
+export function keyedCaseOriginsForTarget(
+	doc: BlueprintDoc,
+	keyedCaseIds: readonly AdoptedKeyedCaseId[],
+) {
+	const overrides = keyedCaseIdPrefixesFor(doc, keyedCaseIds);
+	const origins = new Map<string, string>();
+	for (const form of Object.values(doc.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			if (
+				operation.action !== "create" ||
+				operation.placement?.kind !== "save-to-case"
+			)
+				continue;
+			const origin = operation.placement.keyedCaseOrigin;
+			if (origin?.caseType !== operation.caseType) continue;
+			const targetPrefix =
+				overrides.get(operation.uuid) ??
+				authoredCaseIdPrefix(
+					caseIdScopeWithOrigin(
+						{
+							appId: doc.appId,
+							formUuid: form.uuid,
+							operationUuid: operation.uuid,
+							caseType: operation.caseType,
+						},
+						origin,
+					),
+				);
+			origins.set(targetPrefix, origin.prefix);
+		}
+	}
+	return origins;
 }
 
 // ── Media paths ──────────────────────────────────────────────────────────

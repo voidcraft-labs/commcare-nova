@@ -439,6 +439,15 @@ During HQ change review, Nova can recover a key that returns after a period
 away. The immutable placement history retains the earlier namespace and
 the case IDs that belonged to it. The review uses those IDs when the
 restored key returns, including after a form has moved or been removed.
+The reader uses the target's recorded mapping to resolve a wire prefix.
+A candidate prefix that matches a locally derived Preview ID can also be
+literal HQ input and follows the observed deployment identity.
+The one-time repair writes verified legacy membership to the app's
+case-key history even if the original case change no longer appears in
+the current document. Install the case-key history schema before the
+repair scan. Applying the reviewed plan stores evidence and any adapted
+placements in one transaction. The app can keep using the original case
+rows through subsequent HQ changes and Project moves.
 
 If a later HQ edit removed the last ledger override, the scan can recover
 the old group from a successful import receipt. It accepts reconstructed

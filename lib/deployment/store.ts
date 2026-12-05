@@ -2932,6 +2932,10 @@ export interface RecordRemoteAppInput
 	 * HQ's read of the app right after this upload, or the fact that Nova
 	 * could not read it, written with the mapping so the two never disagree.
 	 */
+	readonly caseKeyAliases?: readonly {
+		wirePrefix: string;
+		localPrefix: string;
+	}[];
 	readonly baseline: AppBaselineWrite;
 }
 
@@ -3266,6 +3270,14 @@ export async function recordRemoteResource(
 					"invalid",
 					"CommCare HQ received the app. Its source changed while Nova recorded it. Publish again to review the current project space.",
 				);
+			if (wrote && input.baseline.origin === "push")
+				await retainHqCaseKeyAliases(
+					tx,
+					row.id,
+					input.remoteId,
+					input.caseKeyAliases,
+				);
+
 			if (practice)
 				await replaceInstallationReview(
 					tx,
@@ -5078,6 +5090,10 @@ export interface HqChangesTaken extends DeploymentFence {
 		readonly read: TargetIdentity;
 		readonly next: TargetIdentity;
 	};
+	readonly caseKeyAliases?: readonly {
+		wirePrefix: string;
+		localPrefix: string;
+	}[];
 	readonly firstPublish: HqChangesFirstPublish;
 }
 
@@ -5360,6 +5376,12 @@ async function recordHqChangesInTransaction(
 	);
 
 	// 3. Where CommCare HQ keeps the app's menus, forms, keyed creates and files.
+	await retainHqCaseKeyAliases(
+		tx,
+		deploymentId,
+		input.remoteAppId,
+		input.caseKeyAliases,
+	);
 	await writeTakenTargetIdentity(tx, deploymentId, input);
 	if (input.installationReview)
 		await recordInstallationConsent(
@@ -5372,6 +5394,28 @@ async function recordHqChangesInTransaction(
 
 	await notifyAppDeployments(tx, scope.appId);
 	return loadWithinTransaction(tx, deploymentId);
+}
+
+async function retainHqCaseKeyAliases(
+	tx: Transaction<AppDatabase>,
+	deploymentId: string,
+	remoteAppId: string,
+	aliases: readonly { wirePrefix: string; localPrefix: string }[] | undefined,
+) {
+	if (aliases?.length) {
+		await tx
+			.insertInto("app_hq_case_key_aliases")
+			.values(
+				aliases.map(({ wirePrefix, localPrefix }) => ({
+					deployment_id: deploymentId,
+					remote_app_id: remoteAppId,
+					wire_prefix: wirePrefix,
+					local_prefix: localPrefix,
+				})),
+			)
+			.onConflict((conflict) => conflict.doNothing())
+			.execute();
+	}
 }
 
 /**

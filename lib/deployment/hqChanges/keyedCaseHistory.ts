@@ -3,19 +3,18 @@ import "server-only";
 import { sql, type Transaction } from "kysely";
 import type { AppDatabase } from "@/lib/db/pg";
 import {
-	authoredCaseIdPrefix,
-	caseIdScopeWithOrigin,
-} from "@/lib/domain/caseOperationIdentity";
-import {
 	type KeyedCaseScope,
 	saveToCasePlacementSchema,
 } from "@/lib/domain/placements";
-import { uuidSchema } from "@/lib/domain/uuid";
+import { type Uuid, uuidSchema } from "@/lib/domain/uuid";
 
 export interface RetainedKeyNamespaces {
-	readonly wireNames: ReadonlyMap<string, string>;
 	readonly scopes: ReadonlyMap<string, readonly KeyedCaseScope[]>;
 	readonly anchors: ReadonlyMap<string, KeyedCaseScope>;
+	readonly memberships: ReadonlyMap<
+		Uuid,
+		{ readonly prefix: string; readonly caseType: string }
+	>;
 	readonly fresh: ReadonlySet<string>;
 }
 
@@ -58,12 +57,40 @@ export async function readRetainedKeyNamespaces(
 		SELECT form, operation, origin FROM positions WHERE origin IS NOT NULL
 		ORDER BY seq, form, operation
 	`.execute(db);
-	const wireNames = new Map<string, string>();
 	const scopes = new Map<string, Map<string, KeyedCaseScope>>();
 	const anchors = new Map<string, KeyedCaseScope>();
+	const memberships = new Map<Uuid, { prefix: string; caseType: string }>();
 	const fresh = new Set<string>();
 	const memberKey = ({ formUuid, operationUuid, caseType }: KeyedCaseScope) =>
 		JSON.stringify([formUuid, operationUuid, caseType]);
+	const legacy = await db
+		.selectFrom("app_recovered_case_keys")
+		.select(["form_uuid", "operation_uuid", "case_type", "prefix", "anchor"])
+		.where("app_id", "=", appId)
+		.orderBy(["prefix", "form_uuid", "operation_uuid", "case_type"])
+		.execute();
+	for (const row of legacy) {
+		const scope = {
+			formUuid: uuidSchema.parse(row.form_uuid),
+			operationUuid: uuidSchema.parse(row.operation_uuid),
+			caseType: row.case_type,
+		};
+		const members = scopes.get(row.prefix) ?? new Map();
+		members.set(memberKey(scope), scope);
+		scopes.set(row.prefix, members);
+		if (row.anchor) anchors.set(row.prefix, scope);
+		memberships.set(scope.operationUuid, {
+			prefix: row.prefix,
+			caseType: scope.caseType,
+		});
+	}
+
+	for (const [prefix, members] of scopes)
+		if (members.size === 1 && !anchors.has(prefix)) {
+			const [scope] = members.values();
+			anchors.set(prefix, scope);
+		}
+
 	for (const row of rows) {
 		const origin = originSchema.parse(row.origin);
 		const scope = {
@@ -72,10 +99,7 @@ export async function readRetainedKeyNamespaces(
 			caseType: origin.caseType,
 		};
 		const { prefix } = origin;
-		const wireName = authoredCaseIdPrefix(
-			caseIdScopeWithOrigin({ appId, ...scope }, origin),
-		);
-		if (!wireNames.has(wireName)) wireNames.set(wireName, prefix);
+		memberships.set(scope.operationUuid, { prefix, caseType: scope.caseType });
 		let members = scopes.get(prefix);
 		if (members === undefined) {
 			members = new Map();
@@ -92,11 +116,11 @@ export async function readRetainedKeyNamespaces(
 			members.set(memberKey(legacy), legacy);
 	}
 	return {
-		wireNames,
 		scopes: new Map(
 			[...scopes].map(([key, members]) => [key, [...members.values()]]),
 		),
 		anchors,
+		memberships,
 		fresh,
 	};
 }

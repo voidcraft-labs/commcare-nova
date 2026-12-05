@@ -62,6 +62,12 @@ export function heldKeyedScopes(snapshot: Snapshot): KeyedCaseScope[] {
 	);
 }
 
+export interface RecoveredLegacyCaseKey {
+	readonly prefix: string;
+	readonly scope: KeyedCaseScope;
+	readonly anchor: boolean;
+}
+
 /** Recover logical membership from the deployed IDs without moving case rows. */
 export function convertKeyedCaseOrigins<T extends Snapshot>(
 	snapshot: T,
@@ -69,6 +75,7 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	context: { appId: string; projectId: string; purpose?: string },
 	published: ReadonlyMap<string, Snapshot> = new Map(),
 	olderScopes: ReadonlyMap<string, readonly KeyedCaseScope[]> = new Map(),
+	retainLegacy?: (keys: readonly RecoveredLegacyCaseKey[]) => void,
 ): T {
 	if (context.purpose === "private-genesis") return snapshot;
 	const rows = facts.rows.filter((row) => row.appId === context.appId);
@@ -196,6 +203,17 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 			membership.set(prefix, union);
 		}
 	}
+	if (retainLegacy) {
+		const keys = [...membership].flatMap(([prefix, { members, anchor }]) =>
+			[...members].map(([key, scope]) => ({
+				prefix,
+				scope,
+				anchor: anchor !== undefined && key === scopeKey(anchor),
+			})),
+		);
+		retainLegacy(keys);
+	}
+
 	const origins = new Map<string, KeyedCaseOrigin>();
 	for (const { groups, target } of inferred) {
 		for (const [prefix, observedMembers] of groups) {

@@ -54,10 +54,6 @@ import {
 } from "@/lib/commcare/wireIdentity";
 import type { FormParseIssueCode } from "@/lib/commcare/xpath/formParseIssues";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import {
-	authoredCaseIdPrefix,
-	caseIdScopeWithOrigin,
-} from "@/lib/domain/caseOperationIdentity";
 import type { CheckErrorCode } from "@/lib/domain/expression/typeChecker";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
@@ -65,7 +61,7 @@ import { isMediaKind } from "@/lib/domain/multimedia";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { Finding } from "@/lib/publish/hqFindings";
-import { keyedCaseIdPrefixesFor } from "../adoption";
+import { keyedCaseOriginsForTarget } from "../adoption";
 import type { HqMediaPath } from "../hqMedia";
 import {
 	hqSourceBaselineText,
@@ -97,38 +93,6 @@ import {
 import type { RetainedKeyNamespaces } from "./keyedCaseHistory";
 import type { ReferenceDocument } from "./reference";
 
-/** Recover the Preview namespace from the exact prefix this target received. */
-function keyedCaseOriginsForTarget(doc: BlueprintDoc, target: TargetIdentity) {
-	const overrides = keyedCaseIdPrefixesFor(doc, target.keyedCaseIds);
-	const origins = new Map<string, string>();
-	for (const form of Object.values(doc.forms)) {
-		for (const operation of form.caseOperations ?? []) {
-			if (
-				operation.action !== "create" ||
-				operation.placement?.kind !== "save-to-case"
-			)
-				continue;
-			const origin = operation.placement.keyedCaseOrigin;
-			if (origin?.caseType !== operation.caseType) continue;
-			const targetPrefix =
-				overrides.get(operation.uuid) ??
-				authoredCaseIdPrefix(
-					caseIdScopeWithOrigin(
-						{
-							appId: doc.appId,
-							formUuid: form.uuid,
-							operationUuid: operation.uuid,
-							caseType: operation.caseType,
-						},
-						origin,
-					),
-				);
-			origins.set(targetPrefix, origin.prefix);
-		}
-	}
-	return origins;
-}
-
 export interface HqChangeReadings {
 	/** The reading of the baseline's source. */
 	readonly base: Extract<ReadOutcome, { readonly kind: "read" }>;
@@ -137,6 +101,11 @@ export interface HqChangeReadings {
 	/** The reader's input of each reading, for acceptance of the reading now and for the
 	 *  first-publish register over each. */
 	readonly inputs: { readonly base: ReaderInput; readonly now: ReaderInput };
+	/** Aliases authenticated against the confirmed source and target ledger. */
+	readonly caseKeyAliases: readonly {
+		wirePrefix: string;
+		localPrefix: string;
+	}[];
 	/** Media references with no file the base reading leaves out where the app runs: the
 	 *  base's side of the register's `mediaClaims`. */
 	readonly baseMediaClaims: readonly HqMediaClaim[];
@@ -180,6 +149,7 @@ export interface HqChangeReadingsInput {
 	/** The entities of the deployment's target-identity record (`store.ts::readTargetIdentity`). */
 	readonly targetIdentity: TargetIdentity;
 	readonly retiredKeys?: RetainedKeyNamespaces;
+	readonly retiredCaseKeyAliases?: ReadonlyMap<string, string>;
 	readonly media: {
 		/** Every file the reference publishes to the deployment, settled against the source now
 		 *  (`hqMediaStandings`, then `settleHqMedia`): no path `moved` or `unrecorded`. */
@@ -427,7 +397,10 @@ export function* makeHqChangeReadingsSteps(
 	);
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
-		knownKeyedCaseOrigins: keyedCaseOriginsForTarget(reference.doc, target),
+		knownKeyedCaseOrigins: keyedCaseOriginsForTarget(
+			reference.doc,
+			target.keyedCaseIds,
+		),
 		knownNewCaseNamespaces: new Set(
 			retainedOrigins.flatMap((origin) =>
 				origin.newNamespace ? [origin.prefix] : [],
@@ -572,10 +545,21 @@ export function* makeHqChangeReadingsSteps(
 	const knownSharedCaseKeys = new Map<string, readonly KeyedCaseScope[]>(
 		shared.knownSharedCaseKeys,
 	);
-	const knownKeyedCaseMembership = new Map<
-		Uuid,
-		{ prefix: string; caseType: string }
-	>();
+	const caseKeyAliases = [];
+	const knownKeyedCaseOrigins = new Map(input.retiredCaseKeyAliases);
+	for (const { prefix } of base.draft.identities.keyedCreates) {
+		const localPrefix = shared.knownKeyedCaseOrigins.get(prefix);
+		if (localPrefix === undefined) {
+			// The authenticated baseline uses this prefix literally.
+			knownKeyedCaseOrigins.set(prefix, prefix);
+		} else {
+			knownKeyedCaseOrigins.set(prefix, localPrefix);
+			if (localPrefix !== prefix)
+				caseKeyAliases.push({ wirePrefix: prefix, localPrefix });
+		}
+	}
+
+	const knownKeyedCaseMembership = new Map(input.retiredKeys?.memberships);
 	const currentKeyedPlacements = new Map(
 		Object.values(reference.doc.forms).flatMap(({ caseOperations }) =>
 			(caseOperations ?? []).flatMap(({ uuid, placement }) =>
@@ -606,9 +590,6 @@ export function* makeHqChangeReadingsSteps(
 		if (scopes.length === 1 && !shared.knownNewCaseNamespaces.has(prefix))
 			knownKeyedCaseAnchors.set(prefix, scopes[0]);
 	}
-	const knownKeyedCaseOrigins = new Map(input.retiredKeys?.wireNames);
-	for (const [wire, logical] of shared.knownKeyedCaseOrigins)
-		knownKeyedCaseOrigins.set(wire, logical);
 	const knownNewCaseNamespaces = new Set(shared.knownNewCaseNamespaces);
 	for (const [prefix, scopes] of input.retiredKeys?.scopes ?? []) {
 		if (knownSharedCaseKeys.has(prefix) || knownNewCaseNamespaces.has(prefix))
@@ -622,8 +603,8 @@ export function* makeHqChangeReadingsSteps(
 	const nowInput: ReaderInput = {
 		...nextSourceInput,
 		knownSharedCaseKeys,
-		knownKeyedCaseOrigins,
 		knownNewCaseNamespaces,
+		knownKeyedCaseOrigins,
 		knownKeyedCaseMembership,
 		knownKeyedCaseAnchors,
 	};
@@ -661,6 +642,7 @@ export function* makeHqChangeReadingsSteps(
 			now,
 			inputs: { base: baseInput, now: nowInput },
 			baseMediaClaims,
+			caseKeyAliases,
 		},
 	};
 }
