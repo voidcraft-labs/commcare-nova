@@ -6635,3 +6635,131 @@ it.each([
 		}
 	},
 );
+
+it("reads the selected household’s tab and pages only its open members in signed Preview", async () => {
+	const menu = testUuid("detail-rows-households");
+	const form = testUuid("detail-rows-review");
+	const title = testUuid("detail-rows-household-title");
+	const memberName = testUuid("detail-rows-member-name");
+	const members = testUuid("detail-rows-member-tab");
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "household", properties: [] },
+			{ name: "member", parent_type: "household", properties: [] },
+		],
+		modules: [
+			{
+				uuid: menu,
+				name: "Households",
+				caseType: "household",
+				caseListConfig: {
+					columns: [
+						plainColumn(title, "case_name", "Household"),
+						{
+							...plainColumn(memberName, "case_name", "Member"),
+							visibleInList: false,
+						},
+					],
+					detailTabs: [
+						{
+							uuid: testUuid("detail-rows-household-tab"),
+							title: "Household",
+							startColumnUuid: title,
+						},
+						{
+							uuid: members,
+							title: "Members",
+							startColumnUuid: memberName,
+							rowSource: { kind: "children", caseType: "member" },
+						},
+					],
+					listColumnOrder: [title],
+					detailColumnOrder: [title, memberName],
+					searchInputs: [],
+				},
+				forms: [{ uuid: form, name: "Review household", type: "followup" }],
+			},
+		],
+	});
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(doc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	const call = sharedJourneyCalls(doc);
+	let current = stepSchema.parse(
+		await call("startAppTest", {
+			purpose: "Check the household’s member Details tab",
+			platform: "web-apps",
+			scenario: {
+				records: [
+					{
+						id: "chosen-household",
+						caseType: "household",
+						name: "Selected household",
+					},
+					{
+						id: "other-household",
+						caseType: "household",
+						name: "Other household",
+					},
+					{
+						id: "beta",
+						caseType: "member",
+						name: "Beta",
+						parentId: "chosen-household",
+					},
+					{
+						id: "alpha",
+						caseType: "member",
+						name: "Alpha",
+						parentId: "chosen-household",
+					},
+					{
+						id: "other-child",
+						caseType: "member",
+						name: "Elsewhere",
+						parentId: "other-household",
+					},
+				],
+			},
+		}),
+	);
+	const step = async (action: AppTestAction) => {
+		current = stepSchema.parse(
+			await call("continueAppTest", {
+				testId: current.testId,
+				expectedStep: current.step,
+				action,
+			}),
+		);
+		expect(current.observation.error).toBeUndefined();
+		return current.observation;
+	};
+	await step({ kind: "menu", moduleUuid: menu });
+	await step({ kind: "form", formUuid: form });
+	expect(
+		await step({ kind: "select", caseIds: ["chosen-household"] }),
+	).toMatchObject({
+		screen: "details",
+		record: { case_id: "chosen-household" },
+		tabs: expect.arrayContaining([
+			{ uuid: members, title: "Members", selected: false },
+		]),
+	});
+	expect(await step({ kind: "detailTab", tabUuid: members })).toMatchObject({
+		records: {
+			offset: 0,
+			hasMore: false,
+			rows: [
+				{ id: "alpha", fields: [{ label: "Member", text: "Alpha" }] },
+				{ id: "beta", fields: [{ label: "Member", text: "Beta" }] },
+			],
+		},
+	});
+	expect(await step({ kind: "page", offset: 1 })).toMatchObject({
+		records: { offset: 1, rows: [{ id: "beta" }] },
+	});
+	await step({ kind: "finish" });
+});

@@ -160,6 +160,7 @@ import {
 	readCaseData,
 	readCaseDatabaseSnapshot,
 	readCases,
+	readDetailRecordsPage,
 	readFilterPreview,
 	resetSampleCases,
 	runningCaseSelectionQuery,
@@ -172,6 +173,7 @@ import type {
 	ClaimSearchedCasesResult,
 	ConversionImpactResult,
 	CountClaimedCasesResult,
+	DetailRecordPageRequest,
 	LegacySingleCaseSubmissionMutation,
 	LoadCaseCountResult,
 	LoadCaseDataResult,
@@ -267,6 +269,7 @@ import {
 	SearchDetailFrameTooLarge,
 } from "./searchResultReceipt";
 import {
+	detailSearchSnapshot,
 	readSearchResultsSnapshot,
 	searchResultsSnapshotFromInstance,
 } from "./searchResultsSnapshot";
@@ -1471,8 +1474,12 @@ export async function loadCasesAction(
 					);
 		const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
 		let lookupSearchResults: SearchResultsSnapshot | undefined;
+		const holdsDetailRecords = module?.caseListConfig?.detailTabs?.some(
+			({ rowSource }) => rowSource !== undefined,
+		);
 		const keepSearchInstance =
-			module !== undefined && moduleFormsReadSearch(module);
+			module !== undefined &&
+			(moduleFormsReadSearch(module) || holdsDetailRecords);
 		if (
 			keepSearchInstance ||
 			(formulaResult && prepared.read.reading === SEARCH_READING)
@@ -1488,7 +1495,10 @@ export async function loadCasesAction(
 					? keepSearchResult(scope, prepared.context, snapshot)
 					: undefined;
 			};
-		if (scope && submittedAnswers && detailColumns.length > 0) {
+		if (
+			scope &&
+			(holdsDetailRecords || (submittedAnswers && detailColumns.length > 0))
+		) {
 			const previewRun = args.previewRun;
 			if (previewRun === undefined)
 				return {
@@ -1498,13 +1508,15 @@ export async function loadCasesAction(
 			const calculatedIds = detailColumns.flatMap((column) =>
 				"inputUuids" in column ? [column.columnUuid] : [],
 			);
-			retain.keepDetail = (visibleCaseIds, rows) => {
+			retain.keepDetail = (visibleCaseIds, rows, resultInstanceReceipt) => {
 				const visible = new Set(visibleCaseIds);
 				return keepSearchResultDetail(
 					{ ...scope, previewRun },
 					prepared.context,
 					{
 						visibleCaseIds,
+						...(holdsDetailRecords &&
+							resultInstanceReceipt && { resultInstanceReceipt }),
 						...(calculatedIds.length > 0 && {
 							calculations: rows
 								.filter((row) => visible.has(row.case_id))
@@ -1516,10 +1528,12 @@ export async function loadCasesAction(
 									})),
 								})),
 						}),
-						answers: [...submittedAnswers].map(([inputUuid, answer]) => ({
-							inputUuid,
-							answer,
-						})),
+						answers: [...(submittedAnswers ?? [])].map(
+							([inputUuid, answer]) => ({
+								inputUuid,
+								answer,
+							}),
+						),
 					},
 				);
 			};
@@ -2364,6 +2378,7 @@ export async function loadCaseDataAction(
 	selectionMenuUuid?: string,
 	resultDetail?: import("./caseDataBindingTypes").SearchResultDetailOpening,
 	deviceJournal?: RunningCaseReadArgs["deviceJournal"],
+	detailPage?: DetailRecordPageRequest,
 ): Promise<LoadCaseDataResult> {
 	try {
 		const context = await resolveAuthorizedPreviewContext({
@@ -2411,23 +2426,17 @@ export async function loadCaseDataAction(
 				};
 			selectionOwner = choosing?.uuid;
 		}
-		const resultProjection =
+		const resultDetailRead =
 			resultDetail === undefined
 				? undefined
 				: await (async () => {
 						const menu = environment?.doc.modules[environment.moduleUuid];
-						if (
-							!menu ||
-							!environment ||
-							deviceScoped !== true ||
-							!rules.searchResultDetailText
-						)
-							return;
-						const columns = searchResultDetailColumns(
-							environment.doc,
-							menu,
-						).filter(showsSearchResultOnDetail);
-						if (columns.length === 0) return;
+						if (!menu || !environment || deviceScoped !== true) return;
+						const columns = rules.searchResultDetailText
+							? searchResultDetailColumns(environment.doc, menu).filter(
+									showsSearchResultOnDetail,
+								)
+							: [];
 						const frame = await readKeptSearchResultDetailFrame(
 							{
 								appId,
@@ -2458,11 +2467,27 @@ export async function loadCaseDataAction(
 							)
 						)
 							return;
+						const resultSnapshot = frame.resultInstanceReceipt
+							? await readKeptSearchResult(
+									{
+										appId,
+										caseType,
+										moduleUuid: menu.uuid,
+										submission: resultDetail.submission,
+									},
+									context,
+									frame.resultInstanceReceipt,
+								)
+							: undefined;
 						return {
-							...Object.fromEntries(values),
-							...searchResultDetailProjection(columns, byInput),
+							values: {
+								...Object.fromEntries(values),
+								...searchResultDetailProjection(columns, byInput),
+							},
+							resultSnapshot,
 						};
 					})();
+		const resultProjection = resultDetailRead?.values;
 		if (resultDetail !== undefined && resultProjection === undefined)
 			return {
 				kind: "error",
@@ -2496,11 +2521,12 @@ export async function loadCaseDataAction(
 			search === true || resultProjection !== undefined,
 		);
 		const deviceCasePatch =
-			deviceScoped === true && !searchRecord
+			deviceScoped === true &&
+			(!searchRecord || resultDetailRead?.resultSnapshot)
 				? await submittedDeviceCaseRead(appId, context, deviceJournal)
 				: undefined;
-		const result = await readCaseData(store, {
-			...(deviceCasePatch && { deviceCasePatch }),
+		const readOptions: Parameters<typeof readCaseData>[1] = {
+			...(!searchRecord && deviceCasePatch && { deviceCasePatch }),
 			...(environment !== undefined && {
 				locale: previewCaseListOrderLocale(
 					environment.doc,
@@ -2536,16 +2562,65 @@ export async function loadCaseDataAction(
 			...(deviceScoped !== true
 				? { reading: environmentReading(environment) }
 				: runningRead(searchRecord, context.restoreScope)),
+		};
+		const detailResultSnapshot =
+			resultDetailRead?.resultSnapshot &&
+			detailSearchSnapshot(
+				resultDetailRead.resultSnapshot,
+				appId,
+				scope.projectId,
+				context.restoreScope,
+			);
+		const result = await readCaseData(store, {
+			...readOptions,
+			detailResultSnapshot,
 		});
-		return result.kind === "row" && resultProjection !== undefined
-			? {
-					...result,
-					row: {
+		if (result.kind !== "row") return result;
+		const row =
+			resultProjection === undefined
+				? result.row
+				: {
 						...result.row,
 						calculated: { ...result.row.calculated, ...resultProjection },
-					},
-				}
-			: result;
+					};
+		if (detailPage === undefined) return { ...result, row };
+		const tabId = uuidSchema.safeParse(detailPage.tabId).data;
+		const { offset } = detailPage;
+		const menu = environment?.doc.modules[environment.moduleUuid];
+		if (
+			!tabId ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			!environment ||
+			!menu ||
+			deviceScoped !== true ||
+			(!readOptions.restoreScope && !resultDetailRead?.resultSnapshot)
+		) {
+			return {
+				kind: "error",
+				message: "Open the case again to see these records.",
+			};
+		}
+		const recordPage = await readDetailRecordsPage(store, {
+			doc: environment.doc,
+			module: menu,
+			language:
+				language ??
+				effectiveAppLocalization(environment.doc.localization).sourceLanguage,
+			selected: { ...readOptions, ...(deviceCasePatch && { deviceCasePatch }) },
+			resultSnapshot: detailResultSnapshot,
+			row,
+			tabId,
+			loadPlaces: () =>
+				workerLocationFixture(
+					appId,
+					environment.doc,
+					context.identity.personaUuid,
+				),
+			offset,
+			limit: 40,
+		});
+		return { ...result, row, ...(recordPage && { recordPage }) };
 	} catch (err) {
 		// A Project-membership denial (`resolveAppScope` → `AppAccessError`)
 		// is expected, not a fault: collapse it to the IDOR-safe not-found
