@@ -31,6 +31,7 @@ import {
 	navigationFilesInLanguage,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
+import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 import { contentRunsOn } from "@/lib/domain/platformUses";
 import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
 import { previewNavigationMedia } from "@/lib/preview/engine/navigationMedia";
@@ -1140,6 +1141,114 @@ describe("an override of a generated media key in `translations`", () => {
 			outcome.draft.doc.modules[outcome.draft.doc.moduleOrder[0]]
 				.mediaByLanguage?.eng?.iconOverride,
 		).toBe(id);
+	});
+
+	it("follows the last emitted carrier when its validation is removed", () => {
+		const image = testMediaAssetId("other-icon");
+		const doc = produce(app(), (draft) => {
+			const menu = draft.modules[draft.moduleOrder[0]];
+			menu.icon = testMediaAssetId("menu-icon");
+			menu.mediaByLanguage = { eng: { iconOverride: image } };
+			const question = Object.values(draft.fields)[0];
+			if (question?.kind !== "text") throw new Error("Missing Text question.");
+			question.validate = { kind: "match-none" };
+			question.validate_msg = proseText("Check the answer");
+			question.retainedMedia = { constraintMsg: { image } };
+		});
+		const first = Object.values(doc.fields)[0];
+		const packaging = (candidate: BlueprintDoc) =>
+			ordinaryAssetInInstallation(
+				candidate,
+				effectiveAppLocalization(candidate.localization),
+				"icon",
+				image,
+			);
+		expect(packaging(doc)).toBe(true);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const cleared = produce(doc, (draft) => {
+			const question = draft.fields[first.uuid];
+			if (question.kind !== "text") throw new Error("Missing Text question.");
+			delete question.validate;
+		});
+		expect(packaging(cleared)).toBe(false);
+		expect(runValidation(cleared, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({ code: "MENU_MEDIA_LANGUAGE" }),
+		);
+		const restored = produce(cleared, (draft) => {
+			const question = draft.fields[first.uuid];
+			if (question.kind !== "text") throw new Error("Missing Text question.");
+			question.label_media = { image };
+		});
+		expect(packaging(restored)).toBe(true);
+		expect(runValidation(restored, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	});
+
+	it("does not substitute a different address to the same bytes after a carrier is removed", () => {
+		const asset = testMediaAssetId("other-icon");
+		const doc = produce(app(), (draft) => {
+			const menu = draft.modules[draft.moduleOrder[0]];
+			const form = draft.forms[draft.formOrder[menu.uuid][0]];
+			const question = Object.values(draft.fields)[0];
+			if (question?.kind !== "text") throw new Error("Missing Text question.");
+			menu.icon = testMediaAssetId("menu-icon");
+			menu.mediaByLanguage = { eng: { iconOverride: asset } };
+			form.icon = asset;
+			question.validate = { kind: "match-none" };
+			question.validate_msg = proseText("Check the answer");
+			question.retainedMedia = { constraintMsg: { image: asset } };
+			draft.appSettings.retainedMediaPlacements = [
+				{
+					asset,
+					site: {
+						kind: "module",
+						owner: menu.uuid,
+						role: "icon",
+						language: "en",
+						layer: "override",
+					},
+					sourcePath: OTHER_ICON,
+				},
+				{
+					asset,
+					site: {
+						kind: "question",
+						owner: question.uuid,
+						role: "image",
+						language: "en",
+						slot: "constraintMsg",
+					},
+					sourcePath: OTHER_ICON,
+				},
+				{
+					asset,
+					site: {
+						kind: "form",
+						owner: form.uuid,
+						role: "icon",
+						language: "en",
+						layer: "ordinary",
+					},
+					sourcePath: "jr://file/commcare/image/other-copy.png",
+				},
+			];
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const cleared = produce(doc, (draft) => {
+			const question = Object.values(draft.fields)[0];
+			if (question?.kind !== "text") throw new Error("Missing Text question.");
+			delete question.validate;
+		});
+		expect(
+			ordinaryAssetInInstallation(
+				cleared,
+				effectiveAppLocalization(cleared.localization),
+				"icon",
+				asset,
+			),
+		).toBe(true);
+		expect(runValidation(cleared, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({ code: "MENU_MEDIA_LANGUAGE" }),
+		);
 	});
 
 	it("keeps a form's generated spoken label on that form and locale", async () => {

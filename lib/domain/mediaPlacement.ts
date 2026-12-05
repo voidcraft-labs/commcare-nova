@@ -1,7 +1,8 @@
 import { z } from "zod";
-import type { PersistableDoc } from "./blueprint";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import { CASE_IMAGE_VIEWS, caseImageMapSelection } from "./caseImageFiles";
 import { caseMappingRowUuid } from "./caseMappingRows";
+import { formMediaPackagingBundle } from "./formMediaPackaging";
 import {
 	effectiveAppLocalization,
 	languageWireCodeSchema,
@@ -20,6 +21,7 @@ import {
 	ordinaryNavigationIconAddress,
 	storedNavigationFile,
 } from "./navigationMedia";
+import type { NavigationMediaProblem } from "./navigationPackaging";
 import { ownRecordValue } from "./records";
 import { uuidSchema } from "./uuid";
 
@@ -262,7 +264,7 @@ export function navigationMediaSiteOwners(doc: PersistableDoc) {
  * files requested by ordinary carriers, then the language build picks from
  * those files. Undefined means this path has no retained placements. */
 export function retainedMediaAvailability(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	files: Iterable<RetainedMediaPlacement>,
 	codes: ReadonlySet<string> | undefined,
 ): (asset: string, sourcePath: string) => boolean | undefined {
@@ -299,6 +301,20 @@ export function retainedMediaAvailability(
 		return placements.some(({ asset, site, requiresTargetLogo }) => {
 			if (requiresTargetLogo) return true;
 			if (site.kind === "logo" || site.kind === "lookup") return true;
+			if (site.kind === "question") {
+				const field = doc.fields[site.owner];
+				const language = tags.get(site.language);
+				return (
+					field !== undefined &&
+					language !== undefined &&
+					(languages === undefined || languages.has(site.language)) &&
+					storedFormMedia(
+						formMediaPackagingBundle(doc, field, site.slot),
+						language,
+						app.defaultLanguage,
+					)?.[site.role] === asset
+				);
+			}
 			if ("layer" in site && site.layer === "override") {
 				if (site.role !== "icon") return false;
 				const language = tags.get(site.language);
@@ -339,6 +355,43 @@ export function retainedMediaAvailability(
 		cache.set(file, carried);
 		return carried;
 	};
+}
+
+/** An adopted override must keep a carrier of its saved file path. A
+ * different path to the same bytes does not supply that override on HQ. */
+export function retainedNavigationPackageProblem(
+	doc: BlueprintDoc,
+	carrier: NavigationMedia | undefined,
+): NavigationMediaProblem | undefined {
+	if (
+		!carrier?.mediaByLanguage ||
+		!doc.appSettings.retainedMediaPlacements?.length
+	)
+		return undefined;
+	const owners = navigationMediaSiteOwners(doc);
+	const owner = owners.get(carrier);
+	if (!owner) return undefined;
+	const active = activeRetainedMediaPlacements(doc);
+	const available = retainedMediaAvailability(doc, active.values(), undefined);
+	const app = effectiveAppLocalization(doc.localization);
+	for (const [language, slots] of Object.entries(carrier.mediaByLanguage)) {
+		const code = app.wireCodes[language];
+		if (!code) continue;
+		for (const role of ["icon", "audio"] as const) {
+			const asset =
+				role === "icon" ? slots.iconOverride : slots.audioLabelOverride;
+			if (!asset) continue;
+			const held = active.get(
+				mediaSiteKey({ ...owner, role, language: code, layer: "override" }),
+			);
+			if (held && available(asset, held.sourcePath) === false)
+				return {
+					kind: "override-needs-package",
+					role: role === "icon" ? "icon" : "audioLabel",
+				};
+		}
+	}
+	return undefined;
 }
 
 export function formMediaSiteOwners(doc: PersistableDoc) {

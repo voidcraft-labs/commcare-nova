@@ -19,11 +19,12 @@ import {
 } from "@/lib/domain";
 import { caseParentSelectionVerdict } from "@/lib/domain/caseParentSelection";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
+import { retainedNavigationPackageProblem } from "@/lib/domain/mediaPlacement";
 import {
 	menuMediaProblemDetails,
 	navigationMediaProblem,
 	navigationMediaProblemText,
-} from "@/lib/domain/navigationMedia";
+} from "@/lib/domain/navigationPackaging";
 import { type ValidationError, validationError } from "../errors";
 import type { LookupTypeIndex } from "../lookupTypeContext";
 import { ancestorExistsCannotNestSubcase } from "./case-list/ancestorExistsCannotNestSubcase";
@@ -97,7 +98,9 @@ function localizedMenuMedia(
 			? mod.caseListRegistrationForm
 			: undefined,
 	]) {
-		const problem = navigationMediaProblem(carrier, app, doc);
+		const problem =
+			navigationMediaProblem(carrier, app, doc) ??
+			retainedNavigationPackageProblem(doc, carrier);
 		if (problem)
 			return [
 				validationError(

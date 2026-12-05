@@ -20,8 +20,8 @@ import {
 	isNavigationIconAddress,
 	type NavigationMedia,
 	navigationFilesInLanguage,
-	ordinaryAssetInInstallation,
 } from "@/lib/domain/navigationMedia";
+import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 
 export function previewNavigationMedia(
 	doc: BlueprintDoc,

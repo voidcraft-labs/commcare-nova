@@ -34,7 +34,7 @@ import {
 	defaultCaseImageMapFile,
 	searchHeadingWordingKeys,
 } from "@/lib/domain/modules";
-import { ordinaryAssetInInstallation } from "@/lib/domain/navigationMedia";
+import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
