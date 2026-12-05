@@ -42,6 +42,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
 import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import {
@@ -167,6 +168,7 @@ import {
 	nameBasicOperationsPast,
 	refusedCaseManagement,
 } from "./basicActions";
+import { conditionQuestionPath } from "./conditions";
 import {
 	blockTreesEqual,
 	type EarlierSpelling,
@@ -1973,9 +1975,13 @@ function readBlock(
 		(creates && caseType === "" && typeExpression === undefined)
 	)
 		return { ok: false };
-	// The selected editor label is separate from the case ID of an update
-	// or close. Creating either managed type still stands at the boundary.
-	if (creates && RESERVED_CASE_OPERATION_TYPES.has(caseType))
+	// The case processor uses the claim type on both search claims and
+	// claims a form creates. Worker-profile types have separate lifecycles.
+	if (
+		creates &&
+		caseType !== CASE_CLAIM_CASE_TYPE &&
+		RESERVED_CASE_OPERATION_TYPES.has(caseType)
+	)
 		return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 	// A case type the gate refuses by its name (`CASE_OPERATION_INVALID_CASE_TYPE`,
 	// `caseOperationCaseTypeNameProblem`): the block's, and below a `case_type`
@@ -2891,6 +2897,15 @@ function readBlock(
 			links,
 			...(condition !== undefined && { condition }),
 			closes,
+			...(ownerCondition !== undefined && { ownerCondition }),
+			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
+			...(closeCondition !== undefined && { closeCondition }),
+			place,
+			...(sharedHolds && { shared: sharedRows }),
+		},
+	};
+}
+
 /** Relevance on any submitted ancestor can omit the block. The case ID
  * must be valid when the block runs, even if it was blank on opening. */
 function openingBlockCanBeOmitted(
@@ -2903,15 +2918,6 @@ function openingBlockCanBeOmitted(
 		if (relevant !== undefined && !isCall(relevant, "true")) return true;
 	}
 	return false;
-}
-
-			...(ownerCondition !== undefined && { ownerCondition }),
-			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
-			...(closeCondition !== undefined && { closeCondition }),
-			place,
-			...(sharedHolds && { shared: sharedRows }),
-		},
-	};
 }
 
 /**
@@ -4101,8 +4107,7 @@ export function readSaveToCaseBlocks(
 			return value !== undefined && !untrimmed(value).trimmed;
 		};
 		const nameFromTrimmedAnswer =
-			read.name?.answer !== undefined &&
-			!read.segments.includes("selected-case");
+			read.name?.answer !== undefined && !isBuiltFromBasicChild(form, read);
 		const rawName = !nameFromTrimmedAnswer && raw("case/create/case_name");
 		const rawOwner = raw("case/create/owner_id");
 		const noTextGuard = !guardKinds.includes("text");
@@ -4457,7 +4462,7 @@ export function readSaveToCaseBlocks(
 		reading.proposals.flatMap((one) => {
 			// In a multi-record form the synthesized child action names the
 			// question even where its write runs in the selected-case row.
-			if (one.action === "create" && one.segments.includes("selected-case"))
+			if (isBuiltFromBasicChild(form, one))
 				return one.name?.answer === undefined ? [] : [one.name.answer];
 			// A registration's own arm in a block reads its name question as it
 			// is, and the question carries its check (`ownGuardsPrinted`).
@@ -4472,6 +4477,64 @@ export function readSaveToCaseBlocks(
 	claimAccepted(ctx, xform, reading, form);
 	registerTexts(ctx, form, reading);
 	READINGS.set(form, reading);
+}
+
+/** A selected-row block can share a name answer with the basic child action
+ * the app already holds. A standalone create reading the same kind of
+ * answer owns neither that action nor the question's Required rule. */
+function isBuiltFromBasicChild(
+	form: DraftForm,
+	block: Pick<
+		ProposedBlock,
+		"block" | "caseType" | "links" | "name" | "segments"
+	>,
+): boolean {
+	if (
+		block.name?.answer === undefined ||
+		!block.segments.includes("selected-case")
+	)
+		return false;
+	const [link] = block.links;
+	if (
+		block.links.length !== 1 ||
+		link?.relationship !== "child" ||
+		link.target?.kind !== "session"
+	)
+		return false;
+	const actions = form.json.peek("actions");
+	if (!isJsonObject(actions) || !Array.isArray(actions.subcases)) return false;
+	const xform = form.xform;
+	if (xform === null) return false;
+	const fromName = generatedSiblingOf(xform, block.name.text, [
+		...block.block.path,
+		"case",
+		"create",
+		"case_name",
+	]);
+	return actions.subcases.some((action, index) => {
+		if (
+			!isJsonObject(action) ||
+			action.case_type !== block.caseType ||
+			(action.reference_id || "parent") !== link.identifier ||
+			!isAllocatedName(
+				block.block.path.at(-1) ?? "",
+				`nova_subcase_${index}`,
+			) ||
+			!isJsonObject(action.name_update)
+		)
+			return false;
+		const question = action.name_update.question_path;
+		const path =
+			typeof question === "string"
+				? conditionQuestionPath(form, question)
+				: undefined;
+		const answer = block.name?.answer;
+		return (
+			path !== undefined &&
+			((answer !== undefined && path === fieldIdsOf(answer).join("/")) ||
+				path === fromName?.node.path.join("/"))
+		);
+	});
 }
 
 /**
@@ -5364,6 +5427,7 @@ function answerOf(field: DraftField): Expression | undefined {
 
 /** The operation a proposal writes into the draft, its texts as placeholders until the expression stage binds them. */
 function operationOf(
+	form: DraftForm,
 	one: ProposedBlock,
 	byPath: ReadonlyMap<string, Uuid>,
 	ownerChoice: "absent" | "acting-user",
@@ -5401,6 +5465,13 @@ function operationOf(
 		kind: "save-to-case" as const,
 		...(repeat !== undefined && { repeat }),
 		path,
+		...(one.action !== "own" &&
+			one.segments.includes("selected-case") &&
+			!(one.action === "create"
+				? one.links.some((link) => link.target?.kind === "session")
+				: one.target.kind === "session") && {
+				runsPerSelectedCase: true as const,
+			}),
 		...(one.editorCaseType !== undefined && {
 			editorCaseType: one.editorCaseType,
 		}),
@@ -5523,10 +5594,7 @@ function operationOf(
 		uuid: one.uuid,
 		id: one.id,
 		...(writes.length > 0 && { writes }),
-		...(one.name?.answer === undefined ||
-		!one.segments.includes("selected-case")
-			? { placement }
-			: {}),
+		...(!isBuiltFromBasicChild(form, one) && { placement }),
 		...(one.action !== "own" &&
 			one.closeCondition !== undefined && {
 				closeCondition: placeholder("condition"),
@@ -5687,13 +5755,17 @@ function createPaths(form: DraftForm, reading: FormBlocks): Map<string, Uuid> {
 				one.uuid,
 			);
 	return byPath;
+}
+
 /** The generated-looking group can still have an authored place in the form. */
 function caseChangeGroupPositions(xform: ReadXForm) {
 	const groups = xform.caseRegion.flatMap((node) => {
 		const role = xform.roles.get(node);
 		if (
 			role?.kind !== "case-region" ||
-			(role.container !== "operations" && role.container !== "subcases")
+			(role.container !== "operations" &&
+				role.container !== "subcases" &&
+				role.container !== "selected-cases")
 		)
 			return [];
 		const parent =
@@ -5709,7 +5781,8 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 			{
 				node,
 				field,
-				append: node.parent !== null || role.container === "subcases",
+				append: node.parent !== null || role.container !== "operations",
+				selected: role.container === "selected-cases",
 			},
 		];
 	});
@@ -5730,6 +5803,19 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 				? [[element.attribs.ref, element] as const]
 				: [],
 		),
+	);
+	const selectedRowControls = new Map(
+		descendants(xform.parsed.body).flatMap((element) => {
+			const nodeset = element.attribs.nodeset;
+			const parent = element.parent;
+			return localName(element) === "repeat" &&
+				nodeset &&
+				parent &&
+				isTag(parent) &&
+				localName(parent) === "group"
+				? [[nodeset, parent] as const]
+				: [];
+		}),
 	);
 	const siblingOf = (
 		element: Element,
@@ -5773,7 +5859,7 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 		}
 		if (useExplicitPosition || !append) return "end" as const;
 	};
-	const placements = groups.flatMap(({ node, field, append }) => {
+	const placements = groups.flatMap(({ node, field, append, selected }) => {
 		const parent = field?.uuid;
 		const preserveBetweenGroups =
 			groups.filter((other) => node.parent === other.node.parent).length > 1;
@@ -5785,13 +5871,37 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 			preserveBetweenGroups,
 		);
 		const beforeControlField = position(
-			controls.get(path(node.path)),
+			controls.get(path(node.path)) ??
+				(selected
+					? selectedRowControls.get(`${path(node.path)}/item`)
+					: undefined),
 			fields.filter((candidate) => candidate.parent === (field ?? null)),
 			false,
 			append,
 			preserveBetweenGroups,
 		);
-		if (beforeDataField === undefined && beforeControlField === undefined)
+		const selectedRowGroups = selected
+			? xform.caseRegion.flatMap((candidate) => {
+					const role = xform.roles.get(candidate);
+					if (
+						candidate.parent?.parent !== node ||
+						role?.kind !== "case-region" ||
+						(role.container !== "operations" && role.container !== "subcases")
+					)
+						return [];
+					return [
+						{
+							group: candidate.name,
+							children: children(candidate.element).map(localName),
+						},
+					];
+				})
+			: [];
+		if (
+			beforeDataField === undefined &&
+			beforeControlField === undefined &&
+			selectedRowGroups.length === 0
+		)
 			return [];
 		return [
 			{
@@ -5800,12 +5910,11 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 				defaultPosition: append ? ("last" as const) : ("first" as const),
 				...(beforeDataField !== undefined && { beforeDataField }),
 				...(beforeControlField !== undefined && { beforeControlField }),
+				...(selectedRowGroups.length > 0 && { selectedRowGroups }),
 			},
 		];
 	});
 	return placements.length ? placements : undefined;
-}
-
 }
 
 /**
@@ -5824,24 +5933,31 @@ export function writeSaveToCaseOperations(
 	const byPath = createPaths(form, reading);
 	const operations: CaseOperation[] = [];
 	for (const one of reading.proposals) {
-		const operation = operationOf(one, byPath, "absent", sharedKeys, ctx.input);
+		const operation = operationOf(
+			form,
+			one,
+			byPath,
+			"absent",
+			sharedKeys,
+			ctx.input,
+		);
 		if (operation === undefined) {
 			ctx.accounting.finding(SAVE_TO_CASE_CLAIMS.outsideShape, one.place);
 			continue;
 		}
 		operations.push(operation);
-	const groupPositions = form.xform && caseChangeGroupPositions(form.xform);
 	}
 	const ownInBlock = reading.proposals.find((one) => one.action === "own");
+	const groupPositions = form.xform && caseChangeGroupPositions(form.xform);
 	ctx.writeDraft(() => {
 		const existing = (form.form.caseOperations ?? []).filter(
 			(one) => !(ownInBlock !== undefined && one.action === "own"),
 		);
 		const own = operations.filter((one) => one.action === "own");
 		const rest = operations.filter((one) => one.action !== "own");
-		if (groupPositions) form.form.caseChangeGroups = groupPositions;
 		const all = [...own, ...existing, ...rest];
 		if (all.length > 0) form.form.caseOperations = all;
+		if (groupPositions) form.form.caseChangeGroups = groupPositions;
 		// A registration whose own case is a block reads as a survey from
 		// CommCare HQ's form actions; its block is what makes it one.
 		if (ownInBlock?.target.kind === "new") {

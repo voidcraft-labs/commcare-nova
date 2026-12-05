@@ -39,6 +39,7 @@ import {
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
+	proseText,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
@@ -129,6 +130,347 @@ const project = "signed-entry-project";
 afterEach(() => {
 	vi.unstubAllEnvs();
 });
+
+it("restores a differently owned household through an adopted form's claim", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed form claim secret");
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/form-creates-a-claim.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane(input);
+	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+	const app = "signed-form-case-claim";
+	const source = { ...imported.doc, appId: app };
+	const [module] = source.moduleOrder;
+	const [form] = source.formOrder[module];
+	const question = source.fieldOrder[form].find(
+		(uuid) => source.fields[uuid]?.id === "full_name",
+	);
+	if (!question) throw new Error("The adopted name question is missing.");
+	const edited = mutationCommitVerdict(
+		source,
+		[
+			{
+				kind: "updateField",
+				uuid: question,
+				targetKind: "text",
+				patch: { label: proseText("Name of the household to refer") },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+	await h.seedProjectMember(member.id, project, "editor");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	const device = androidDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready") throw new Error(JSON.stringify(context));
+	const run = testUuid("adopted form claim run");
+	const entry = testUuid("adopted form claim entry");
+	const digest = await blueprintRevisionDigest(edited.nextDoc);
+	const opening = await readFormOpeningAction(
+		{ app, module, form, run, entry, blueprintDigest: digest },
+		device,
+	);
+	if (opening.kind !== "opening" || !opening.projection.complete)
+		throw new Error(JSON.stringify(opening));
+	const restoredBefore = opening.projection.cases.rows.map(
+		({ case_id }) => case_id,
+	);
+	const docs = createBlueprintDocStore();
+	docs.getState().load(edited.nextDoc);
+	const engine = new EngineController();
+	try {
+		engine.setDocStore(docs);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		const restore = restoreOpeningCases(
+			opening.projection.cases,
+			edited.nextDoc.caseTypes,
+		);
+		await engine.activateFormAsync(form, undefined, restore, undefined, {
+			appId: app,
+			boundCases: [],
+			openedEntryKey: entry,
+			menuSelections: {},
+			heldEntryValues: opening.projection.resolvedEntries,
+			openingLookup: restoreOpeningLookup(opening.projection.lookup),
+		});
+		expect(
+			await engine.setValueAtAsync("/data/full_name", "Referred household"),
+		).toBe(true);
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: [] },
+			entry,
+		);
+		if (!ready) throw new Error("Preview could not prepare the adopted form.");
+		const result = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { module, run, evidence: opening.evidence },
+			},
+			app,
+			digest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+		);
+		expect(result, JSON.stringify(result)).toMatchObject({ kind: "survey" });
+	} finally {
+		engine.dispose();
+		await engine.awaitSettled();
+	}
+	const { rows } = await pool.query(
+		`SELECT claim.case_id AS claim, claim.owner_id AS claim_owner,
+			host.case_id AS host, host.owner_id AS host_owner, host.case_name,
+			link.identifier, link.relationship
+		FROM cases claim JOIN case_indices link ON link.case_id=claim.case_id
+		JOIN cases host ON host.case_id=link.ancestor_id
+		WHERE claim.app_id=$1 AND host.app_id=$1
+			AND claim.case_type='commcare-case-claim' AND host.case_type='household'`,
+		[app],
+	);
+	expect(rows).toEqual([
+		{
+			claim: expect.any(String),
+			claim_owner: context.identity.ownerId,
+			host: expect.any(String),
+			host_owner: "0000000000000000000000000000002a",
+			case_name: "Referred household",
+			identifier: "host",
+			relationship: "extension",
+		},
+	]);
+	const [relationship] = rows;
+	expect(restoredBefore).not.toContain(relationship.host);
+	const restoredAfter = await context.store.readDeviceCaseDatabase({
+		appId: app,
+		restoreScope: context.restoreScope,
+	});
+	expect(restoredAfter.rows.map(({ case_id }) => case_id)).toEqual(
+		expect.arrayContaining([relationship.host, relationship.claim]),
+	);
+});
+
+it.each([
+	{ fixture: "batch-case-id-per-selection", linked: true, perSelected: true },
+	{
+		fixture: "batch-case-id-unlinked-per-selection",
+		linked: false,
+		perSelected: true,
+	},
+	{
+		fixture: "batch-case-id-after-selection",
+		linked: false,
+		perSelected: false,
+	},
+])(
+	"runs the adopted case keys and changes in a signed selection ($fixture)",
+	async ({ fixture, linked, perSelected }) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic selected case identity secret");
+		const source = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${fixture}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(source);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = `signed-${fixture}`;
+		const original = { ...imported.doc, appId: app };
+		const [module] = original.moduleOrder;
+		const [form] = original.formOrder[module];
+		const [field] = original.fieldOrder[form];
+		const edit = mutationCommitVerdict(
+			original,
+			[
+				{
+					kind: "updateField",
+					uuid: field,
+					targetKind: "text",
+					patch: { label: proseText("Record this group visit") },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		const doc = edit.nextDoc;
+		await h.seedProjectMember(member.id, project, "editor");
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+		SELECT $1, $2, id, 'sample', id, 'open', $3, '{"village":"Original"}'::jsonb
+		FROM unnest(ARRAY['first-visit','second-visit','untouched']) id`,
+			[app, project, member.id],
+		);
+		const device = webAppsDevice();
+		const run = testUuid("native case keys for several records");
+		const entry = testUuid("native case keys for several records entry");
+		const digest = await blueprintRevisionDigest(doc);
+		const request = {
+			appId: app,
+			moduleUuid: module,
+			caseType: "sample",
+			blueprint: doc,
+			caseListConfig: doc.modules[module].caseListConfig,
+			previewRun: run,
+			device,
+			blueprintDigest: digest,
+		};
+		const listed = await openPreviewSelectionAction(request);
+		if (listed.kind !== "selection") throw new Error(JSON.stringify(listed));
+		let editRevision = listed.selection.editRevision;
+		const selected = ["second-visit", "first-visit"];
+		for (const caseId of selected) {
+			const changed = await updatePreviewSelectionAction({
+				...request,
+				selection: listed.selection.id,
+				editRevision,
+				operation: { kind: "choose", caseId, checked: true },
+			});
+			if (changed.kind !== "selection")
+				throw new Error(JSON.stringify(changed));
+			editRevision = changed.selection.editRevision;
+		}
+		const sealed = await openPreviewSelectionAction({
+			...request,
+			snapshotOf: { id: listed.selection.id, editRevision },
+		});
+		if (sealed.kind !== "selection" || !sealed.selection.revision)
+			throw new Error(JSON.stringify(sealed));
+		const opening = await readFormOpeningAction(
+			{
+				app,
+				module,
+				form,
+				run,
+				entry,
+				blueprintDigest: digest,
+				recordSelection: {
+					id: sealed.selection.id,
+					revision: sealed.selection.revision,
+				},
+			},
+			device,
+		);
+		if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+		expect(opening.projection.primaryCaseIds).toEqual(selected);
+		const processed = await submitFormAction(
+			{
+				kind: "followup",
+				selectionFromOpening: true,
+				formUuid: form,
+				entryKey: entry,
+				attachmentRefs: [],
+				formOpening: { module, run, evidence: opening.evidence },
+				operationAnswers: {
+					root: [{ fieldUuid: field, value: "Checked" }],
+					repeats: [],
+				},
+			},
+			app,
+			digest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+		);
+		expect(processed).toMatchObject({ kind: "followup", caseIds: selected });
+		expect(
+			(
+				await pool.query(
+					`SELECT case_id, case_name, properties->>'village' AS village
+		FROM cases WHERE app_id=$1 AND case_type='sample' ORDER BY case_id`,
+					[app],
+				)
+			).rows,
+		).toEqual([
+			...(perSelected
+				? []
+				: [
+						{
+							case_id: "batch-summary",
+							case_name: "Batch witness",
+							village: null,
+						},
+					]),
+			{
+				case_id: "first-visit",
+				case_name: "first-visit",
+				village: "first-visit",
+			},
+			...(perSelected
+				? [
+						{
+							case_id: "sample-note-first-visit",
+							case_name: "Batch witness",
+							village: null,
+						},
+						{
+							case_id: "sample-note-second-visit",
+							case_name: "Batch witness",
+							village: null,
+						},
+					]
+				: []),
+			{
+				case_id: "second-visit",
+				case_name: "second-visit",
+				village: "second-visit",
+			},
+			{ case_id: "untouched", case_name: "untouched", village: "Original" },
+		]);
+		expect(
+			(
+				await pool.query(
+					`SELECT edge.case_id, edge.ancestor_id FROM case_indices edge
+		JOIN cases source USING (case_id) WHERE source.app_id=$1 AND edge.identifier='source' ORDER BY edge.case_id`,
+					[app],
+				)
+			).rows,
+		).toEqual(
+			linked
+				? [
+						{ case_id: "sample-note-first-visit", ancestor_id: "first-visit" },
+						{
+							case_id: "sample-note-second-visit",
+							ancestor_id: "second-visit",
+						},
+					]
+				: [],
+		);
+	},
+);
 
 it.each([
 	{
