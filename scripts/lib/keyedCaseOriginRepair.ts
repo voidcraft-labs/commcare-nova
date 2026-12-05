@@ -201,36 +201,40 @@ export const {
 		for (const row of originRows) {
 			if (
 				!row.baselineRevision ||
-				published.has(row.deploymentId) ||
+				olderScopes.has(row.deploymentId) ||
 				!unknownLegacyRoots.has(targetPrefix(row))
 			)
 				continue;
 			const novaRevision = safePersistedSequence(row.baselineRevision);
-			const binding =
-				row.referenceFoldSeq && row.baselineDigest && row.baselineRemoteAppId
-					? {
-							appId: row.appId,
-							projectId: row.projectId,
-							deploymentId: row.deploymentId,
-							mappingToken: row.mappingToken,
-							remoteAppId: row.baselineRemoteAppId,
-							sourceDigest: row.baselineDigest,
-							novaRevision,
-							foldSeq: safePersistedSequence(row.referenceFoldSeq),
-						}
-					: undefined;
-			const reference = await loadFoldOperatorReference(tx, {
-				appId: row.appId,
-				novaRevision,
-				headSeq: coordinate.headSeq,
-				binding,
-			});
-			if (reference.kind !== "ok" || reference.projectId !== row.projectId)
-				throw new Error(
-					"The original case-key publication cannot be compared.",
-				);
-			published.set(row.deploymentId, reference.doc);
-			const referenceScopes = heldKeyedScopes(reference.doc);
+			let referenceDoc = published.get(row.deploymentId);
+			if (referenceDoc === undefined) {
+				const binding =
+					row.referenceFoldSeq && row.baselineDigest && row.baselineRemoteAppId
+						? {
+								appId: row.appId,
+								projectId: row.projectId,
+								deploymentId: row.deploymentId,
+								mappingToken: row.mappingToken,
+								remoteAppId: row.baselineRemoteAppId,
+								sourceDigest: row.baselineDigest,
+								novaRevision,
+								foldSeq: safePersistedSequence(row.referenceFoldSeq),
+							}
+						: undefined;
+				const reference = await loadFoldOperatorReference(tx, {
+					appId: row.appId,
+					novaRevision,
+					headSeq: coordinate.headSeq,
+					binding,
+				});
+				if (reference.kind !== "ok" || reference.projectId !== row.projectId)
+					throw new Error(
+						"The original case-key publication cannot be compared.",
+					);
+				referenceDoc = reference.doc;
+				published.set(row.deploymentId, referenceDoc);
+			}
+			const referenceScopes = heldKeyedScopes(referenceDoc);
 			const visiblePrefixes = new Set(
 				referenceScopes.map((scope) =>
 					authoredCaseIdPrefix({ appId: row.appId, ...scope }),

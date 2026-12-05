@@ -29,7 +29,6 @@ export function endedCaseKeySources(
 				.onRef("r.server", "=", "d.server")
 				.onRef("r.domain", "=", "d.domain"),
 		)
-		.where("d.state", "=", "ended")
 		.where("r.kind", "=", "app")
 		.where("r.ownership", "in", ["adopted", "nova-created"])
 		.where("r.superseded_at", "is not", null)
@@ -168,7 +167,6 @@ export async function keyedCaseOriginFacts(
 		.where("r.kind", "=", "app")
 		.where("r.ownership", "in", ["adopted", "nova-created"])
 		.where("r.superseded_at", "is", null)
-		.where("r.remote_missing_at", "is", null)
 		.where("d.state", "!=", "ended")
 		.select([
 			"d.app_id as appId",
