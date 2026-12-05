@@ -39282,19 +39282,23 @@
 	{
 		"id": "hq-questions/save-to-case-keyed-beside-a-close-of-another-type",
 		"base": "hq-questions",
-		"entry": "questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"name": "Survey"
-		},
+		"entry": "questions/a-repeat-keyed-create-after-a-root-close",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_keyed_beside_a_close_of_another_type"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/caseType",
+				"value": "visit"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-keyed-beside-root-close",

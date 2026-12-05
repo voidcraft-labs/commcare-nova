@@ -608,28 +608,31 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     assert applied.touched[expected_id].case.type == "visit"
 
 
-@pytest.mark.parametrize(("write_note", "close_after", "root_writes_reason"), [
-    (False, False, False),
-    (True, False, False),
-    (False, True, False),
-    (True, True, False),
-    (True, True, True),
+@pytest.mark.parametrize(("write_note", "close_after", "root_writes_reason", "initial_type"), [
+    (False, False, False, "visit"),
+    (True, False, False, "visit"),
+    (False, True, False, "visit"),
+    (True, True, False, "visit"),
+    (True, True, True, "visit"),
+    (True, False, False, "household"),
 ], ids=["name-only", "with-property", "both-close-name-only", "both-close-with-property",
-        "both-close-with-disjoint-properties"])
+        "both-close-with-disjoint-properties", "close-before-type-replacement"])
 def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
-    hq, core_runner, editor_driver, tmp_path, write_note, close_after, root_writes_reason,
+    hq, core_runner, editor_driver, tmp_path, write_note, close_after, root_writes_reason, initial_type,
 ):
     from dataclasses import replace
 
     from proof.editors import vellum
     member_name = "New name"
     keyed = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{member_name}"
-    stored = _case(keyed, _create("visit", "Earlier name"))
+    stored = _case(keyed, _create(initial_type, "Earlier name"))
     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
     restore.append(etree.fromstring(stored.encode()))
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(config) as (state, record):
-        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_beside_root_close")
+        variant = ("save_to_case_keyed_beside_root_close" if initial_type == "visit"
+                   else "save_to_case_keyed_beside_a_close_of_another_type")
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
         if write_note or close_after:
             author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
 
@@ -694,10 +697,10 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 )
                 assert applied.refusal is None
                 result = applied.touched[keyed].case
-                assert result.closed is True and result.name == member_name
+                assert (result.closed, result.name, result.type) == (True, member_name, "visit")
                 casedb = etree.fromstring(form_step(run)["caseDb"].encode())
                 (device_case,) = casedb.xpath("case[@case_id=$key]", key=keyed)
-                assert device_case.get("status") == "closed"
+                assert (device_case.get("status"), device_case.get("case_type")) == ("closed", "visit")
                 assert device_case.findtext("case_name") == member_name
                 if write_note:
                     assert result.case_json["note"] == device_case.findtext("note") == "Unrelated note from the create"
@@ -1169,6 +1172,7 @@ def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id
     "same-form-key-equal-overlap", "same-form-key-fixed-type-formula",
     "same-form-key-equal-root-answer", "same-form-key-fixed-consumer-type",
     "same-form-key-native-order-diverges", "same-form-key-disjoint-external-id",
+    "same-form-key-native-order-diverges-values",
     pytest.param("same-form-key-native-order-diverges-android", marks=pytest.mark.reader("android"),
                  id="existing-keyed-order-on-installed-android"),
     pytest.param("same-form-key-native-order-diverges-formplayer", marks=pytest.mark.reader("formplayer"),
@@ -1193,6 +1197,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     omit_inactive = guard_shape == "vellum-drops-case-relevance"
     same_form_key = guard_shape.startswith("same-form-key")
     order_diverges = guard_shape.startswith("same-form-key-native-order-diverges")
+    has_overlapping_values = guard_shape == "same-form-key-native-order-diverges-values"
     disjoint_external_id = guard_shape == "same-form-key-disjoint-external-id"
     siblings = guard_shape != "same-form-key-no-sibling" and not order_diverges and not disjoint_external_id
     shared_prefix = guard_shape == "same-form-key-shared-prefix"
@@ -1258,6 +1263,17 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                 first = (name, case_type, create + "<update><case_type/></update>", identifier,
                          [*writes, ("update/case_type", 'calculate="\'visit\'" relevant="position(/data/changes) = 1"')])
                 updates = [("update/case_type", 'calculate="\'case\'" relevant="position(/data/changes) = 0"')]
+            if has_overlapping_values:
+                name, case_type, combined, identifier, writes = first
+                combined = combined.replace("</update>", "<priority_note/></update>")
+                first = (name, case_type, combined, identifier, [
+                    *writes, ("update/priority_note", 'calculate="&apos;Value from the create block&apos;"'),
+                ])
+                leaves += "<priority_note/><case_name/>"
+                updates.extend([
+                    ("update/priority_note", 'calculate="&apos;Value from the update block&apos;" relevant="position(/data/changes) = 0"'),
+                    ("update/case_name", 'calculate="&apos;Name from the update block&apos;" relevant="position(/data/changes) = 0"'),
+                ])
             sibling_value = "/data/decision" if shared_answer else "'Kept sibling'"
             if siblings:
                 updates.append(("update/source_note", f'calculate="{sibling_value}"'))
@@ -1384,6 +1400,17 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                             "hq": observed.type, "core": row.get("case_type"),
                             "unrelated_record": "Independent record",
                         })
+                        if has_overlapping_values:
+                            server_note = observed.case_json["priority_note"]
+                            worker_note = row.findtext("priority_note")
+                            write_evidence(f"keyed-case-write-priority-{stage}-{decision}", {
+                                "hq": {"name": observed.name, "priority_note": server_note},
+                                "device": {"name": row.findtext("case_name"), "priority_note": worker_note},
+                            })
+                            assert server_note == "Value from the update block"
+                            assert worker_note == "Value from the create block"
+                            assert observed.name == "Name from the update block"
+                            assert row.findtext("case_name") == "New record"
                         assert (observed.type, row.get("case_type")) == ("case", "visit")
                         continue
                     if shared_prefix:
