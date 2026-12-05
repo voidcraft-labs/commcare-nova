@@ -770,13 +770,13 @@ it("evaluates a child Search choice against its completed named parent query", (
 			new Map([["cohort", "Different child answer"]]),
 		),
 	).toMatchObject([{ label: "cohort", value: "Pilot" }]);
-	const withoutInline = {
+	const withoutInline: typeof doc = {
 		...doc,
 		modules: {
 			...doc.modules,
 			[parent]: {
 				...doc.modules[parent],
-				caseSearchConfig: { workflow: "searchFirst" as const },
+				caseSearchConfig: {},
 			},
 		},
 	};

@@ -31,7 +31,10 @@ import { projectTileGrid } from "@/lib/preview/caseTileLayout";
 import { tileResultsColumns } from "@/lib/preview/caseTileRendering";
 import { useCaseData } from "@/lib/preview/hooks/useCaseDataBinding";
 import type { PinnedTileSearchReading } from "@/lib/preview/pinnedCaseTile";
-import { usePreviewPlatformRules } from "@/lib/session/hooks";
+import {
+	usePreviewPlatformRules,
+	usePreviewSessionId,
+} from "@/lib/session/hooks";
 import { CaseDetailFields } from "./CaseDetailFields";
 import { CaseTile } from "./CaseTile";
 import { PreviewDataRefusalPanel } from "./PreviewDataRefusal";
@@ -90,6 +93,11 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 	 * not a screen, and widening it would put this band's concerns inside
 	 * the engine's preload identity. */
 	const language = useBuilderLanguage();
+	const previewRun = usePreviewSessionId();
+	const resultDetail = searchReading?.detailOpening && {
+		...searchReading.detailOpening,
+		previewRun,
+	};
 	const { state, reload } = useCaseData({
 		language: language.language,
 		appId,
@@ -106,6 +114,7 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 		deviceScoped: true,
 		scopeKey: restoreScopeKey,
 		search: searchReading !== undefined,
+		resultDetail,
 		...(searchReading !== undefined && {
 			searchAnswers: searchReading.answers,
 		}),
@@ -191,6 +200,23 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 													).filter((col) => col.visibleInDetail !== false)}
 													row={state.row}
 													displayContext={displayContext}
+													recordRead={{
+														appId,
+														moduleUuid,
+														blueprint,
+														caseType,
+														caseTypes,
+														language: language.language,
+														caseListConfig: inlineConfig,
+														ancestorDepth: 0,
+														selectionMenuUuid,
+														deviceScoped: true,
+														scopeKey: restoreScopeKey,
+														search: !!searchReading,
+														resultDetail,
+														searchAnswers: searchReading?.answers,
+														positionScreen: "detail",
+													}}
 												/>
 											) : (
 												<InlineCaseDetails
@@ -241,6 +267,11 @@ function InlineCaseDetails({
 	fallbackProperties,
 }: PersistentCaseTileProps) {
 	const message = useWorkerMessage();
+	const previewRun = usePreviewSessionId();
+	const resultDetail = searchReading?.detailOpening && {
+		...searchReading.detailOpening,
+		previewRun,
+	};
 	const { state, reload } = useCaseData({
 		blueprint,
 		moduleUuid,
@@ -254,6 +285,7 @@ function InlineCaseDetails({
 		ancestorDepth: 0,
 		deviceScoped: true,
 		search: !!searchReading,
+		resultDetail,
 		searchAnswers: searchReading?.answers,
 		positionScreen: "detail",
 	});
@@ -285,6 +317,22 @@ function InlineCaseDetails({
 			)}
 			row={state.row}
 			displayContext={display}
+			recordRead={{
+				appId,
+				moduleUuid,
+				blueprint,
+				caseType,
+				caseTypes,
+				caseListConfig: config,
+				ancestorDepth: 0,
+				selectionMenuUuid,
+				deviceScoped: true,
+				scopeKey: restoreScopeKey,
+				search: !!searchReading,
+				resultDetail,
+				searchAnswers: searchReading?.answers,
+				positionScreen: "detail",
+			}}
 		/>
 	);
 }

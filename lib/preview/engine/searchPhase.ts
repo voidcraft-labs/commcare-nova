@@ -29,6 +29,9 @@ export function searchOutcomeFromLoad(
 				...(state.resultReceipt !== undefined && {
 					resultReceipt: state.resultReceipt,
 				}),
+				...(state.resultDetailReceipt && {
+					resultDetailReceipt: state.resultDetailReceipt,
+				}),
 			};
 		case "empty":
 			return {
