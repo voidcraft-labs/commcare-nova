@@ -30,6 +30,7 @@ import {
 	type Expression,
 	type FormNodeRef,
 	isProseSlotRef,
+	isSearchChoiceSlot,
 	type SlotContextRef,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
@@ -73,6 +74,10 @@ import {
 	lookupXformInstanceId,
 } from "../../lookup/naming";
 import { lookupOptionsNodeset } from "../../lookupOptions";
+import {
+	isSearchChoiceFixture,
+	searchChoiceFixtureSource,
+} from "../../queriedChoices";
 import {
 	bindCaseTextVariables,
 	caseTextKeyVariants,
@@ -423,6 +428,14 @@ interface FoldSites {
 interface SuiteReadSources {
 	readonly sources: ReadonlyMap<string, string>;
 	readonly missingTable?: string;
+	readonly missingSearchFixture?: string;
+}
+
+function readsSearchChoiceProjection(pending: PendingExpression): boolean {
+	return (
+		isSearchChoiceSlot(pending.ref.slot) &&
+		pending.ref.slot !== "search_choice_rows"
+	);
 }
 
 const requiredIds = new WeakMap<PendingExpression, ReadonlySet<string>>();
@@ -443,6 +456,8 @@ export function requiredInstanceIds(
 			if (
 				id &&
 				(pending.lookupUsesDeclaredInstances ||
+					(readsSearchChoiceProjection(pending) &&
+						isSearchChoiceFixture(id.value)) ||
 					id.value.includes(".") ||
 					needsInstanceDeclaration(node, pending.text))
 			)
@@ -483,15 +498,18 @@ export function suiteReadSources(
 		slot === undefined
 			? { ok: true as const, text }
 			: interpolateHqXPath(text, slot);
-	const scanned = instanceSourcesAfterScan(
-		pending.suiteSources ?? new Map(),
-		{
-			rendered: runtime.ok ? runtime.text : "",
-		},
-		undefined,
-		env.factories,
-		invalidPreset,
-	);
+	const projection = readsSearchChoiceProjection(pending);
+	const scanned = projection
+		? (pending.suiteSources ?? new Map())
+		: instanceSourcesAfterScan(
+				pending.suiteSources ?? new Map(),
+				{
+					rendered: runtime.ok ? runtime.text : "",
+				},
+				undefined,
+				env.factories,
+				invalidPreset,
+			);
 	// An actual declaration is stronger than guessing from this slot's
 	// spelling, including a declaration HQ did not put on this entry.
 	let sources = scanned;
@@ -504,30 +522,34 @@ export function suiteReadSources(
 		sources = resolved;
 	}
 	let definite = ids;
-	if (pending.lookupUsesDeclaredInstances) {
+	const isFixture = projection
+		? isSearchChoiceFixture
+		: (id: string) => id.startsWith("item-list:");
+	if (pending.lookupUsesDeclaredInstances || projection) {
 		const parsed = sharedFormSyntax(pending.text);
 		definite =
 			parsed.ok && parsed.node
 				? alwaysReadLookupInstances(parsed.node)
 				: new Set();
 		const potentiallyUnused = [...ids].filter(
-			(id) =>
-				id.startsWith("item-list:") && !definite.has(id) && !sources.has(id),
+			(id) => isFixture(id) && !definite.has(id) && !sources.has(id),
 		);
 		if (potentiallyUnused.length > 0)
 			sources = new Map([
 				...sources,
-				...potentiallyUnused.map((id) => [id, `jr://fixture/${id}`] as const),
+				...potentiallyUnused.map(
+					(id) => [id, searchChoiceFixtureSource(id)] as const,
+				),
 			]);
 	}
-	const missing = [...definite].find(
-		(id) => id.startsWith("item-list:") && !sources.has(id),
-	);
+	const missing = [...definite].find((id) => isFixture(id) && !sources.has(id));
 	return {
 		sources,
-		...(missing !== undefined && {
-			missingTable: missing.slice("item-list:".length),
-		}),
+		...(missing === undefined
+			? {}
+			: missing.startsWith("item-list:")
+				? { missingTable: missing.slice("item-list:".length) }
+				: { missingSearchFixture: missing }),
 	};
 }
 
@@ -2192,7 +2214,8 @@ export function bindSlot(
 ):
 	| { readonly kind: "refused"; readonly cause: SlotRefusal }
 	| { readonly kind: "bound"; readonly bound: BoundSlot } {
-	const missingTable = suiteReadSources(doc, pending, env)?.missingTable;
+	const suiteSources = suiteReadSources(doc, pending, env);
+	const missingTable = suiteSources?.missingTable;
 	if (missingTable !== undefined) {
 		const { name, claim } = undiscoveredLookupName(missingTable);
 		return {
@@ -2205,6 +2228,16 @@ export function bindSlot(
 			},
 		};
 	}
+	if (suiteSources?.missingSearchFixture !== undefined)
+		return {
+			kind: "refused",
+			cause: {
+				kind: "lookup-name",
+				entryId: "case-search/choice-projection-fixture-is-not-loaded",
+				key: pending.key,
+				name: suiteSources.missingSearchFixture,
+			},
+		};
 	// The source spells identity-bearing names before HQ performs case
 	// interpolation. If HQ would replace a dot, or Core cannot tokenize a
 	// stored XML name, bind that original spelling solely to name the refusal.

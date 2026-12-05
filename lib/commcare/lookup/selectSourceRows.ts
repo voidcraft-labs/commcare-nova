@@ -483,6 +483,7 @@ export function lookupSelectSourceRowFindings(
 			first.table,
 			rows,
 			first.coveringField,
+			snapshot.definitions,
 		);
 		if (
 			others.some(
@@ -495,6 +496,7 @@ export function lookupSelectSourceRowFindings(
 							other.table,
 							rows,
 							other.coveringField,
+							snapshot.definitions,
 						),
 					),
 			)
@@ -520,7 +522,8 @@ function choiceFindingsForTable(
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
-	possibleCoveringField?: string,
+	possibleCoveringField: string | undefined,
+	definitions: readonly LookupTableDefinition[],
 ): ValidationError[] {
 	const findings = new Map<string, ValidationError>();
 	for (const entry of projectedChoiceEntries(doc, carrier)) {
@@ -536,6 +539,7 @@ function choiceFindingsForTable(
 				table,
 				rows,
 				possibleCoveringField,
+				definitions,
 				entry,
 				reader,
 			))
@@ -549,7 +553,8 @@ function choiceFindingsForEntry(
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
-	possibleCoveringField?: string,
+	possibleCoveringField: string | undefined,
+	definitions: readonly LookupTableDefinition[],
 	entry?: ChoiceFormEntry,
 	reader?: "android" | "web-apps",
 ): ValidationError[] {
@@ -661,6 +666,7 @@ function choiceFindingsForEntry(
 				doc,
 				carrier,
 				table,
+				definitions,
 				role,
 				expression,
 				entry,

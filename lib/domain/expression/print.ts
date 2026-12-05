@@ -43,6 +43,7 @@ export interface FormPrintContext {
 	readonly namedEntrySupply?: (datum: DatumRef) => string | undefined;
 	readonly datumId?: (datum: DatumRef) => string | undefined;
 	readonly searchResultsId?: (supplier?: Uuid) => string | undefined;
+	readonly searchChoiceAnswerInstance?: string;
 	readonly selectedCasesId?: (module: Uuid) => string | undefined;
 	readonly tableTag?: (table: LookupTableId) => string | undefined;
 	readonly tableColumnName?: (
@@ -436,7 +437,7 @@ function printWith(
 			}
 			case "search-field-nodes":
 				emit(
-					`instance('${term.legacySearchInstance ? "search-input" : "search-input:results"}')/input/${term.anyChild ? "*" : "field"}`,
+					`instance('${term.legacySearchInstance ? "search-input" : (ctx.searchChoiceAnswerInstance ?? "search-input:results")}')/input/${term.anyChild ? "*" : "field"}`,
 				);
 				break;
 			case "session-user":
@@ -484,7 +485,7 @@ function printWith(
 					emit(
 						term.relativeToValue
 							? name.slice(name.lastIndexOf("/@") + 1)
-							: name,
+							: `${"../".repeat(term.lookupRowParentDepth ?? 0)}${name}`,
 					);
 				break;
 			}
@@ -831,11 +832,19 @@ function printWith(
 					predicates(node, path, ctx);
 				break;
 			case "worker-groups":
-				emit("instance('groups')/groups/group");
+				emit(
+					node.rootOnly
+						? "instance('groups')/groups"
+						: "instance('groups')/groups/group",
+				);
 				predicates(node, path, ctx);
 				break;
 			case "locations":
-				emit("instance('locations')/locations/location");
+				emit(
+					node.rootOnly
+						? "instance('locations')/locations"
+						: "instance('locations')/locations/location",
+				);
 				predicates(node, path, ctx);
 				break;
 			case "selected-cases": {

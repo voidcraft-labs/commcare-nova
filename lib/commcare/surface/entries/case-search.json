@@ -3568,6 +3568,57 @@
 		]
 	},
 	{
+		"id": "case-search/choice-reads-an-unavailable-search-answer-instance",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Search choice path names an answer instance the entry does not supply",
+		"surfaceKeys": [
+			"schema:Itemset.nodeset",
+			"schema:Itemset.label",
+			"schema:Itemset.value",
+			"schema:Itemset.sort"
+		],
+		"valueClass": "unavailable-search-answer-instance",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ cannot build a Search choice path that names an unknown answer instance.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "CommCare HQ cannot find the Search answers named by this choice path. You can choose the answer instance for this Search in CommCare HQ."
+			}
+		]
+	},
+	{
+		"id": "case-search/choice-projection-fixture-is-not-loaded",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Search choice label, saved value, or sort reads a device fixture the entry does not load",
+		"surfaceKeys": [
+			"schema:Itemset.label",
+			"schema:Itemset.value",
+			"schema:Itemset.sort"
+		],
+		"valueClass": "unloaded-search-choice-projection-fixture",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ does not detect fixture reads in Search choice projections. Core cannot read an instance the entry has not loaded.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare cannot read this choice calculation because the Search entry does not load its data source. Another part of the same entry can load it."
+			}
+		]
+	},
+	{
 		"id": "case-search/choice-binding-climbs-to-a-parent",
 		"area": "case-search",
 		"section": "Case search",

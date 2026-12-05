@@ -1,0 +1,39 @@
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { compileSuiteNavigation } from "../compiler";
+import { el } from "../elementBuilders";
+import { expandDoc } from "../expander";
+import type { LookupWireNaming } from "../lookup/naming";
+import { serializeXml } from "../serializeXml";
+import { readSuiteDetailSources, suiteSearchScope } from "./suiteDetailSources";
+
+/** Read the declarations the compiled Search entry actually carries.
+ * Choice projections are not among the expressions HQ scans for them. */
+export function searchChoiceDeclarations(
+	doc: BlueprintDoc,
+	lookupNaming: LookupWireNaming,
+	moduleUuid: Uuid,
+	needed: ReadonlySet<string>,
+	installationProfileUuid?: Uuid,
+): ReadonlyMap<string, string | null> | undefined {
+	if (!needed.size) return undefined;
+	const scope = suiteSearchScope(doc.moduleOrder.indexOf(moduleUuid));
+	const reads = new Map([[scope, needed]]);
+	const options = {
+		runtimeTarget: {
+			server: "production",
+			appId: doc.appId,
+			domain: "nova-search-validation",
+		} as const,
+		lookupNaming,
+		installationProfileUuid,
+		entryMetadataOnly: true as const,
+	};
+	const app = expandDoc(doc, options);
+	const suite = compileSuiteNavigation(app, doc, options);
+	return (
+		readSuiteDetailSources(
+			serializeXml(el("suite", {}, [...suite])),
+			reads,
+		)?.get(scope) ?? undefined
+	);
+}
