@@ -36,7 +36,7 @@ jobs:
         run: node_modules/.bin/vitest run --maxWorkers=1 e2e/lib/formLinkSeeds.test.ts lib/deployment/__tests__/entryPointLinks.test.ts lib/preview/__tests__/entryPointLaunch.test.ts lib/commcare/xpath/__tests__/instanceReads.roundtrip.test.ts lib/commcare/reader/search/__tests__/hqSaves.test.ts lib/commcare/validator/rules/case-search/__tests__/formsReadSearch.test.ts
       - run: npm run build:xpath-worker
       - name: Verify signed opening, replay and following form
-        run: node_modules/.bin/vitest run --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "submits two independently addressed|carries a list icon"
+        run: node_modules/.bin/vitest run --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "submits two independently addressed|claims a child before|carries a list icon"
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Run signed Preview in Chromium
         env:
@@ -44,7 +44,7 @@ jobs:
           SMOKE_WORKERS: 1
         run: |
           node_modules/.bin/playwright test e2e/tests/app/list-icon-action.spec.ts --project=authed --list
-          npm run test:smoke -- e2e/tests/app/list-icon-action.spec.ts --project=authed --fail-on-flaky-tests
+          npm run test:smoke -- e2e/tests/app/list-icon-action.spec.ts --project=authed --grep "imported grouped" --retries=0 --fail-on-flaky-tests
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -3,6 +3,7 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	type EntryPointTarget,
+	entrySelectionKey,
 	listedFormLinkPause,
 	type Uuid,
 } from "@/lib/domain";
@@ -301,8 +302,8 @@ export function projectEntryPoint(
 			);
 	}
 	if (
-		new Set(requiredSelections.map((s) => s.selectionUuid ?? s.moduleUuid))
-			.size !== requiredSelections.length
+		new Set(requiredSelections.map(entrySelectionKey)).size !==
+		requiredSelections.length
 	)
 		throw new Error(
 			"This entry point has two arguments with the same selection identity.",

@@ -13,7 +13,9 @@ export interface EntrySelectionIdentity {
 }
 
 export function entrySelectionKey(selection: EntrySelectionIdentity): string {
-	return selection.selectionUuid ?? selection.moduleUuid;
+	return selection.selectionUuid === undefined
+		? selection.moduleUuid
+		: `choice:${selection.selectionUuid}`;
 }
 
 export function matchSuppliedEntrySelections<T extends EntrySelectionIdentity>(

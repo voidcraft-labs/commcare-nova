@@ -1528,10 +1528,16 @@ export async function createSmokeBuilders(
 				throw new Error("The saved HQ list needs its action and both fields.");
 			const [importedImage] = broughtIn.media?.files ?? [];
 			if (!importedImage || importedImage.contentHash !== contentHash)
-				throw new Error("The retained HQ icon must match the seeded image bytes.");
-			const assets = new Map([[asMediaAssetId(importedImage.assetId), assetId]]);
+				throw new Error(
+					"The retained HQ icon must match the seeded image bytes.",
+				);
+			const assets = new Map([
+				[asMediaAssetId(importedImage.assetId), assetId],
+			]);
 			const edited = mutationCommitVerdict(
-				hydratePersistedBlueprint(remapAssetRefs(toPersistableDoc(grouped), assets)),
+				hydratePersistedBlueprint(
+					remapAssetRefs(toPersistableDoc(grouped), assets),
+				),
 				[
 					{
 						kind: "updateField",
@@ -1615,6 +1621,7 @@ export async function createSmokeBuilders(
 					appId,
 					assetId,
 					bytes: bytes.toString("base64"),
+					groupedAppId,
 					groupedRoute: buildUrl(`/build/${groupedAppId}`, {
 						kind: "cases",
 						moduleUuid: groupedModule.uuid,

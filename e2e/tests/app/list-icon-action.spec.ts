@@ -1,3 +1,4 @@
+import { Pool } from "pg";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder, reloadBuilder } from "../../lib/pageLoads";
 
@@ -50,28 +51,48 @@ test("an imported grouped Results icon applies the Nova edit only to the group c
 	);
 	await openBuilder(page, fixture.groupedRoute);
 	await page.getByRole("button", { name: "Preview", exact: true }).click();
-	const card = (name: string) =>
-		page.locator("main [data-case-tile-group]").filter({ hasText: name });
-	const members = card("Second visit").locator("[data-case-tile-group-rows]");
-	const second = members
-		.locator('[data-case-tile="results"]')
-		.filter({ hasText: "Second visit" });
-	const action = second.getByRole("button", {
+	const rows = page.locator("main [data-case-tile-group-rows]").filter({
+		has: page.locator('[data-case-tile="results"]:nth-child(2)'),
+	});
+	await expect(rows).toHaveCount(1);
+	const members = rows.locator('[data-case-tile="results"]');
+	await expect(members).toHaveCount(2);
+	const action = members.nth(1).getByRole("button", {
 		name: "Record visit",
 		exact: true,
 	});
 	await expect(action).toBeEnabled();
-	await action.click();
-	await expect(
-		card("Group visit").getByText("reviewed", { exact: true }),
-	).toBeVisible();
-	await expect(members.getByText("ready", { exact: true })).toHaveCount(2);
-	await reloadBuilder(page);
-	await page.getByRole("button", { name: "Preview", exact: true }).click();
-	await expect(
-		card("Group visit").getByText("reviewed", { exact: true }),
-	).toBeVisible();
-	await expect(members.getByText("ready", { exact: true })).toHaveCount(2);
+
+	const connectionString = process.env.NOVA_DB_LOCAL_URL;
+	if (!connectionString)
+		throw new Error("This journey needs the local smoke database.");
+	const pool = new Pool({ connectionString });
+	const values = async () =>
+		(
+			await pool.query(
+				`SELECT case_name, properties->>'visit_state' AS state
+			FROM cases WHERE app_id = $1 AND case_type = 'visit' ORDER BY case_name`,
+				[fixture.groupedAppId],
+			)
+		).rows;
+	try {
+		expect(await values()).toEqual([
+			{ case_name: "First visit", state: "ready" },
+			{ case_name: "Group visit", state: "ready" },
+			{ case_name: "Second visit", state: "ready" },
+		]);
+		await action.click();
+		await expect.poll(values).toEqual([
+			{ case_name: "First visit", state: "ready" },
+			{ case_name: "Group visit", state: "reviewed" },
+			{ case_name: "Second visit", state: "ready" },
+		]);
+		await expect(
+			page.getByRole("main").getByRole("heading", { name: "Visits" }),
+		).toBeVisible();
+	} finally {
+		await pool.end();
+	}
 });
 
 test("a stopped cross-menu Results icon refreshes the original list without a form submission", {

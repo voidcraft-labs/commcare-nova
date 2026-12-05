@@ -196,7 +196,7 @@ export function prepareEntryPointLaunch(args: {
 			}),
 		};
 		menuSelections[entrySelectionKey(requirement)] = menuChoice;
-		menuSelections[requirement.moduleUuid] = menuChoice;
+		menuSelections[requirement.moduleUuid] ??= menuChoice;
 		if (requirement.selectionUuid) {
 			const [choice] = menuChoice.cases;
 			if (choice)
@@ -214,11 +214,8 @@ export function prepareEntryPointLaunch(args: {
 			if (args.rules.poppedEntrySelections === "session")
 				firstMenuSelections[recipient] =
 					recipient === requirement.moduleUuid
-						? menuSelections[requirement.moduleUuid]
-						: carriedFirstMenuSelection(
-								menuSelections[requirement.moduleUuid],
-								requirement.moduleUuid,
-							);
+						? menuChoice
+						: carriedFirstMenuSelection(menuChoice, requirement.moduleUuid);
 		}
 	}
 	for (const requirement of required) {
@@ -262,6 +259,19 @@ export function prepareEntryPointLaunch(args: {
 				);
 		}
 	}
+
+	const target = item.target;
+	const ownIndex =
+		target.kind === "form" && entryChoices.length > 0
+			? ownFormSelectionIndex(args.doc, target.formUuid)
+			: undefined;
+	const ownSelection =
+		target.kind === "form" && ownIndex !== undefined
+			? formCaseSelections(args.doc, target.formUuid)[ownIndex]?.uuid
+			: undefined;
+	const ownEntryChoice = entryChoices.find(
+		({ selectionUuid }) => selectionUuid === ownSelection,
+	);
 	const deviceCases: NavigationDeviceCases = {
 		snapshot: args.database,
 		caseTypes: args.doc.caseTypes ?? [],
@@ -328,13 +338,19 @@ export function prepareEntryPointLaunch(args: {
 				item.target.moduleUuid,
 				menuSelections,
 			).selectedCase;
+			const caseId =
+				entryChoices.length > 0
+					? ownEntryChoice?.caseId
+					: selection?.cases.length === 1
+						? selection.cases[0].caseId
+						: undefined;
 			const selectedCase =
-				selection?.cases.length === 1
+				caseId !== undefined
 					? navigationSelectedCase(
 							args.doc,
 							item.target.moduleUuid,
 							item.target.formUuid,
-							selection.cases[0].caseId,
+							caseId,
 							caseListStepSession(args.doc, item.target.moduleUuid, {
 								menuSelections,
 								caseDatabase: args.database,
@@ -368,18 +384,6 @@ export function prepareEntryPointLaunch(args: {
 				);
 		}
 	}
-	const target = item.target;
-	const ownEntryChoice =
-		target.kind === "form" && entryChoices.length
-			? entryChoices.find(({ selectionUuid }) => {
-					const index = ownFormSelectionIndex(args.doc, target.formUuid);
-					return (
-						index !== undefined &&
-						formCaseSelections(args.doc, target.formUuid)[index]?.uuid ===
-							selectionUuid
-					);
-				})
-			: undefined;
 	/* Web Apps' claim frame posts a claim for each chosen case missing from its restore before it
 	 * navigates, except in a menu whose forms read the search; Android keeps
 	 * only the last command and never reaches the claim. */
