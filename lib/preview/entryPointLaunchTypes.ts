@@ -93,7 +93,12 @@ export type PreparedEntryPointLaunch =
 			 *  without their saved values (Android). */
 			readonly blankCaseIds: readonly string[];
 	  }
-	| { readonly kind: "refused"; readonly message: string };
+	| {
+			readonly kind: "refused";
+			readonly message: string;
+			/** The Web Apps claim posted before a destination stopped the launch. */
+			readonly claimCaseIds?: readonly string[];
+	  };
 
 export type EntryPointLaunchResult =
 	| PreparedEntryPointLaunch

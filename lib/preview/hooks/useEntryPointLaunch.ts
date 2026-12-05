@@ -117,13 +117,12 @@ export function useEntryPointLaunch() {
 					kind: "refused",
 					message: "The app or Preview worker changed. Try again.",
 				};
+			/* A claim changes the restore even if a display condition stops
+			 * the destination from opening. */
+			if (result.kind !== "list-icon-stopped" && result.claimCaseIds?.length)
+				for (const caseType of effectiveCaseTypes(capturedDoc))
+					invalidateCaseData(before.appId, caseType.name);
 			if (result.kind === "ready") {
-				/* Web Apps' claim frame claimed the chosen cases before the
-				 * launch answered: claim rows the worker owns, so its device is
-				 * read again, as a device restores after a new claim. */
-				if (result.claimCaseIds.length > 0)
-					for (const caseType of effectiveCaseTypes(capturedDoc))
-						invalidateCaseData(before.appId, caseType.name);
 				/* A case the phone lacks opens with blank preloads: the form reads
 				 * no saved values for it (Android). */
 				const blank = new Set(result.blankCaseIds);

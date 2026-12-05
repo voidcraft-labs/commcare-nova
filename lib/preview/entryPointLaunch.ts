@@ -60,6 +60,8 @@ export function prepareEntryPointLaunch(args: {
 	readonly personaUuid?: string;
 	readonly selections: readonly EntryPointSelection[];
 	readonly creations?: readonly SuppliedCaseCreation[];
+	/** Web Apps checks visibility on its restore after the claim posts. */
+	readonly waitForClaimBeforeVisibility?: true;
 	readonly database: CaseDatabaseSnapshot;
 	/** The chosen cases this worker's device does not hold, read from the
 	 *  Project past the worker's restore (`onlyOutsideRestore`). */
@@ -251,7 +253,7 @@ export function prepareEntryPointLaunch(args: {
 		args.rules.entryPointDisplayConditions === "ignored" ||
 		(item.target.kind === "form" &&
 			item.entryPoint.ignoreDisplayConditions === true);
-	if (!bypass) {
+	if (!bypass && !args.waitForClaimBeforeVisibility) {
 		/* A form off the menu, or inside a module off the menu or under one,
 		 * opens from an entry point only when it ignores display conditions. */
 		if (
