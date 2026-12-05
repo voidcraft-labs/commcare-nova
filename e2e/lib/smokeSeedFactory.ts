@@ -13,7 +13,6 @@ import {
 import { connectSectionForm } from "@/lib/__tests__/connectSectionForm";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
-	groupedListIconVisits,
 	listIconSearchRejection,
 	listIconVisits,
 	visitActionModule,
@@ -56,11 +55,13 @@ import {
 	foldDeploymentAttempt,
 	recordRemoteResource,
 } from "@/lib/deployment/store";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import {
 	asUuid,
@@ -79,7 +80,8 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
-import { gcsObjectKeyFor } from "@/lib/domain/multimedia";
+import { remapAssetRefs } from "@/lib/domain/mediaRefs";
+import { asMediaAssetId, gcsObjectKeyFor } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { createManagedLookupTablesInTransaction } from "@/lib/lookup/managed";
 import { createLookupRow, createLookupTable } from "@/lib/lookup/service";
@@ -1501,13 +1503,72 @@ export async function createSmokeBuilders(
 						properties: { visit_state: "ready" },
 					},
 				});
-			const groupedAppId = await seedRuntimeApp(
-				"Grouped visit actions",
-				(id) => ({
-					...groupedListIconVisits(id, assetId),
-					appName: "Grouped visit actions",
-				}),
+			const groupedSource = JSON.parse(
+				await readFile(
+					"proof/hq-reads/entry-point-journeys/grouped-icon-source.json",
+					"utf8",
+				),
+			) as LaneReadInput;
+			const broughtIn = await readForLane(groupedSource);
+			if (broughtIn.kind !== "read")
+				throw new Error(
+					`Could not bring in the HQ grouped case list: ${JSON.stringify(broughtIn)}`,
+				);
+			const grouped = broughtIn.doc;
+			const groupedModule = grouped.modules[grouped.moduleOrder[0]];
+			const form = grouped.formOrder[groupedModule.uuid][0];
+			const state = grouped.fieldOrder[form]
+				.map((id) => grouped.fields[id])
+				.find(({ id }) => id === "state");
+			const note = grouped.fieldOrder[form]
+				.map((id) => grouped.fields[id])
+				.find(({ id }) => id === "note");
+			const groupedList = groupedModule.caseListConfig;
+			if (!state || !note || !groupedList)
+				throw new Error("The saved HQ list needs its action and both fields.");
+			const [importedImage] = broughtIn.media?.files ?? [];
+			if (!importedImage || importedImage.contentHash !== contentHash)
+				throw new Error(
+					"The retained HQ icon must match the seeded image bytes.",
+				);
+			const assets = new Map([
+				[asMediaAssetId(importedImage.assetId), assetId],
+			]);
+			const edited = mutationCommitVerdict(
+				hydratePersistedBlueprint(
+					remapAssetRefs(toPersistableDoc(grouped), assets),
+				),
+				[
+					{
+						kind: "updateField",
+						uuid: state.uuid,
+						targetKind: state.kind,
+						patch: { default_value: term(literal("reviewed")) },
+					},
+					{
+						kind: "updateField",
+						uuid: note.uuid,
+						targetKind: note.kind,
+						patch: {
+							label: {
+								parts: [
+									{
+										kind: "text",
+										text: "Record the visit for the linked case",
+									},
+								],
+							},
+						},
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
 			);
+			if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+			const groupedAppId = await seedRuntimeApp(grouped.appName, (id) => ({
+				...edited.nextDoc,
+				appId: id,
+			}));
+
 			const group = await caseStore.insert({
 				appId: groupedAppId,
 				row: {
@@ -1560,9 +1621,10 @@ export async function createSmokeBuilders(
 					appId,
 					assetId,
 					bytes: bytes.toString("base64"),
+					groupedAppId,
 					groupedRoute: buildUrl(`/build/${groupedAppId}`, {
 						kind: "cases",
-						moduleUuid: visitActionModule,
+						moduleUuid: groupedModule.uuid,
 					}),
 					route: buildUrl(`/build/${appId}`, {
 						kind: "cases",
