@@ -62,20 +62,21 @@ Hiding the form in the second menu pauses its link. Showing it there again resto
 ## Try it in Preview
 
 Choose a Preview worker and the required cases, then open the entry point.
-Preview uses real Nova case data available to that worker. It checks the
-selected cases, parent relationships, and display conditions before opening
-anything. When a case is unavailable, Nova asks you to choose again.
-
-In Web Apps Preview, opening an entry point can claim a case for the worker
-and add it to their device. On Android Preview, you can choose a case outside
-the worker's device and open the form with its saved values blank. Preview
-choices stay in Nova. A shared HQ link needs case IDs from the HQ project space.
+Preview uses real Nova case data. On Web Apps a link to an ordinary case
+form can claim a case for the worker before checking whether to open the
+form. The claim stays if a display condition keeps the form hidden. When
+the case falls outside the saved case list, the worker opens that list and
+can choose from the cases it offers. On Android you can choose a case outside the worker's device and open the form
+with its saved values blank. Preview choices stay in Nova. A shared HQ link
+needs case IDs from the HQ project space.
 
 When a linked form reads Search, Web Apps runs that menu's Search with the
-link's case IDs and the authored Search settings. If a supplied case can't
-be selected in those Results, Web Apps and Preview show empty Results with
-the unavailable case identified. To try the link in an app with no HQ
-destination, choose **Local Preview** in **Preview search and map settings**.
+link's case IDs and the authored Search settings. If the link's case list
+leaves a supplied case out, Web Apps continues from Search or its default
+Results. If the case clears that step and the subsequent Search leaves it
+out, Web Apps and Preview show empty Results with the unavailable case
+identified. To try the link in an app with no HQ destination, choose
+**Local Preview** in **Preview search and map settings**.
 
 ## Share a CommCare HQ link
 

@@ -47,6 +47,10 @@ import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./engine/caseDataBindingTelemetry";
 import { inlineSearchResultCondition } from "./engine/completedSearchRequest";
 import { SearchInputValuesError } from "./engine/dateRangeInputValidation";
+import {
+	entrySelectionsBefore,
+	firstUnavailableBrowseDatum,
+} from "./engine/endpointBrowseDatum";
 import { retainEndpointCaseFixture } from "./engine/endpointCaseFixture";
 import { caseListStepSession } from "./engine/entrySessionData";
 import type { SealedPreviewSelection } from "./engine/formOpeningSnapshot";
@@ -106,24 +110,6 @@ const endpointArgumentEdit = z.strictObject({
 });
 
 class EndpointCaseArgumentsChanged extends Error {}
-
-function entrySelectionsBefore(
-	selections: EntryPointPreviewLaunch["menuSelections"],
-	requirements: readonly { moduleUuid: Uuid }[],
-	moduleUuid: Uuid,
-): EntryPointPreviewLaunch["menuSelections"] {
-	const position = requirements.findIndex(
-		(item) => item.moduleUuid === moduleUuid,
-	);
-	const earlier = new Set<string>(
-		requirements.slice(0, Math.max(0, position)).map((item) => item.moduleUuid),
-	);
-	return Object.fromEntries(
-		Object.entries(selections).filter(([key, choice]) =>
-			earlier.has(choice.firstMenuSupplier ?? key),
-		),
-	);
-}
 
 const entryCaseArgumentsChanged = {
 	kind: "refused",
@@ -271,6 +257,7 @@ export async function launchEntryPointAction(input: {
 		};
 	const args = parsed.data;
 	const required = args.listIcon ? "edit" : "view";
+	let claimCaseIds: readonly string[] | undefined;
 	try {
 		const context = await resolveAuthorizedPreviewContext({
 			appId: args.appId,
@@ -451,6 +438,13 @@ export async function launchEntryPointAction(input: {
 				: { kind: "idle" as const },
 			rules,
 		};
+		const verifyBrowseDatums =
+			context.device.platform === "web-apps" &&
+			requirements?.available === true &&
+			fixtures.length === 0 &&
+			requirements.requiredSelections.some(
+				({ cardinality }) => cardinality === "one",
+			);
 		const waitForClaim =
 			rules.entryPointClaims === "posted" &&
 			endpoint !== undefined &&
@@ -460,7 +454,10 @@ export async function launchEntryPointAction(input: {
 			);
 		let result = prepareEntryPointLaunch({
 			...launchInput,
-			...(waitForClaim && { waitForClaimBeforeVisibility: true }),
+			...((waitForClaim || verifyBrowseDatums) && {
+				waitForClaimBeforeVisibility: true,
+			}),
+			...(verifyBrowseDatums && { verifyParentInBrowseDatum: true }),
 		});
 		// Authorization and committed topology must still describe this result after
 		// its device/lookup reads. A Project move or concurrent edit retires it.
@@ -739,6 +736,7 @@ export async function launchEntryPointAction(input: {
 		/* Web Apps posts claims and restores before checking visibility
 		 * (`endpoints.py::EndpointsHelper._add_claim_frame`). A hidden form
 		 * does not undo the claim. Android never reaches this frame. */
+		let rebuildDatabase = database;
 		if (
 			result.kind === "ready" &&
 			rules.entryPointClaims === "posted" &&
@@ -759,18 +757,63 @@ export async function launchEntryPointAction(input: {
 				entryPointRestoreScope: context.restoreScope,
 				expectedAppMutationSeq: args.expectedSeq,
 			});
-			if (waitForClaim) {
-				const refreshed = await readCaseDatabaseSnapshot(context.store, {
+			claimCaseIds = result.claimCaseIds;
+			if (waitForClaim || verifyBrowseDatums)
+				rebuildDatabase = await readCaseDatabaseSnapshot(context.store, {
 					appId: args.appId,
 					restoreScope: context.restoreScope,
 				});
-				const afterClaim = prepareEntryPointLaunch({
-					...launchInput,
-					database: refreshed,
-				});
-				if (afterClaim.kind === "refused")
-					return { ...afterClaim, claimCaseIds: result.claimCaseIds };
+		}
+		if (
+			result.kind === "ready" &&
+			verifyBrowseDatums &&
+			requirements?.available
+		) {
+			const unavailable = await firstUnavailableBrowseDatum({
+				context,
+				appId: args.appId,
+				doc,
+				requirements,
+				launch: result.launch,
+				database: rebuildDatabase,
+				lookupBundle,
+				timeZone: args.viewerTimeZone ?? "UTC",
+			});
+			if (unavailable) {
+				if (icon)
+					return {
+						kind: "list-icon-stopped",
+						caseId: unavailable.caseId,
+						claimCaseIds,
+					};
+				const { moduleUuid, before } = unavailable;
+				return {
+					...result,
+					launch: {
+						...result.launch,
+						location: { kind: "cases", moduleUuid },
+						formTarget: undefined,
+						menuSelections: before,
+						firstMenuSelections:
+							result.launch.firstMenuSelections &&
+							entrySelectionsBefore(
+								result.launch.firstMenuSelections,
+								requirements.requiredSelections,
+								moduleUuid,
+							),
+						ignoreDisplayConditions: false,
+					},
+				};
 			}
+		}
+		if (result.kind === "ready" && (waitForClaim || verifyBrowseDatums)) {
+			const visible = prepareEntryPointLaunch({
+				...launchInput,
+				database: rebuildDatabase,
+				...(verifyBrowseDatums && { verifyParentInBrowseDatum: true }),
+			});
+			if (visible.kind === "refused")
+				return { ...visible, claimCaseIds: result.claimCaseIds };
 		}
 		if (
 			result.kind === "ready" &&
@@ -823,15 +866,17 @@ export async function launchEntryPointAction(input: {
 			error instanceof CaseSearchUnavailableError ||
 			error instanceof SearchInputValuesError
 		)
-			return { kind: "refused", message: error.message };
+			return { kind: "refused", message: error.message, claimCaseIds };
 		const dataRefusal = serverPreviewDataRefusalOf(error);
-		if (dataRefusal) return { kind: "refused", message: dataRefusal.message };
+		if (dataRefusal)
+			return { kind: "refused", message: dataRefusal.message, claimCaseIds };
 		reportUnexpectedActionError("launchEntryPoint", error, {
 			appId: args.appId,
 		});
 		return {
 			kind: "refused",
 			message: "We could not open this entry point. Try again.",
+			claimCaseIds,
 		};
 	}
 }
