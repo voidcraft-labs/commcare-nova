@@ -205,8 +205,10 @@ const PATHS = [
 	["the load auto-selected by usercase", advancedApp],
 ] as const;
 
-const MANAGED_KEYS = ["first_name", "username", "hq_user_id"];
 const CASE_KEYS = [
+	"first_name",
+	"username",
+	"hq_user_id",
 	"team_note",
 	"user_type",
 	"commcare_role",
@@ -219,16 +221,6 @@ const CASE_KEYS = [
 
 describe("writing the worker's case", () => {
 	for (const [path, app] of PATHS) {
-		for (const key of MANAGED_KEYS)
-			it(`reports a managed ${key} update in ${path}`, async () => {
-				const outcome = await readWith(app(), key);
-				expect(outcome.defects).toEqual([]);
-				if (outcome.kind !== "account")
-					throw new Error(`A write of ${key} was held.`);
-				expect(outcome.findings.map((one) => one.code)).toEqual([WORKER]);
-				expect(outcome.findings[0]?.detail).toMatchObject({ name: key });
-			});
-
 		for (const key of CASE_KEYS)
 			it(`keeps ${key.slice(0, 20)} (${key.length} characters) on the worker case in ${path}`, async () => {
 				const outcome = await readWith(app(), key);

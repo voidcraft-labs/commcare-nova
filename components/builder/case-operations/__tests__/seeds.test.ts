@@ -578,15 +578,20 @@ describe("updating the worker's record", () => {
 	});
 
 	it("starts from an empty value where no answer can be stored as text", () => {
-		expect(seedWriteValue("text", [{ uuid: ANSWER, dataType: "geopoint" }]))
-			.toEqual({ kind: "term", term: { kind: "literal", value: "" } });
+		expect(
+			seedWriteValue("text", [{ uuid: ANSWER, dataType: "geopoint" }]),
+		).toEqual({ kind: "term", term: { kind: "literal", value: "" } });
 	});
 
 	it("is refused with the gate's reason once the form already updates the worker's record", () => {
 		const { doc, formUuid } = workerDoc();
 		const value = seedWriteValue("text", answers);
 		if (value === undefined) throw new Error("Expected a text value.");
-		const seed = { kind: "update-worker-record", property: "mood", value } as const;
+		const seed = {
+			kind: "update-worker-record",
+			property: "mood",
+			value,
+		} as const;
 		const first = seedCaseOperation(seed, new Set());
 		const landed = produce(doc, (draft) => {
 			applyMutations(draft, addCaseOperationMutations(doc, formUuid, first));

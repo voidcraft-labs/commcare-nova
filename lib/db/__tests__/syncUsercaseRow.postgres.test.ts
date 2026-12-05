@@ -95,7 +95,7 @@ it("births the built-in worker schema even with no authored case types, then cre
 		case_type: "commcare-user",
 		case_name: "Amara",
 		status: "open",
-		external_id: null,
+		external_id: PERSONA,
 		properties: undefined,
 		version: undefined,
 	});
@@ -186,21 +186,26 @@ it("leaves runtime-written values and the physical row version unchanged on ensu
 	});
 	const before = await row(appId);
 	const args = { appId, worker: WORKER, authored: {}, doc, projectSpace: null };
+	const caseFields = {
+		case_name: before.case_name,
+		external_id: PERSONA,
+		location_id: "",
+	};
 	const ensured = await syncUsercaseRow(store, { ...args, ensureOnly: true });
 	expect(ensured).toEqual({
 		created: false,
 		changed: 0,
-		stored: before.properties,
+		stored: { ...before.properties, ...caseFields },
 	});
 	expect(await row(appId)).toEqual(before);
 	const synced = await syncUsercaseRow(store, args);
 	expect(synced).toEqual({
 		created: false,
 		changed: 1,
-		stored: { ...before.properties, cadre: "" },
+		stored: { ...before.properties, ...caseFields, cadre: "" },
 	});
 	const after = await row(appId);
-	expect(after.properties).toEqual(synced.stored);
+	expect(synced.stored).toEqual({ ...after.properties, ...caseFields });
 	expect(after.version).not.toBe(before.version);
 	expect(await syncUsercaseRow(store, args)).toEqual({ ...synced, changed: 0 });
 	expect(await row(appId)).toEqual(after);
@@ -220,7 +225,12 @@ it("ensure-only creates a missing worker with its login fallback and exposes it 
 	expect(outcome.created).toBe(true);
 	const saved = await row(appId);
 	expect(saved.case_name).toBe("Amara");
-	expect(saved.properties).toEqual(outcome.stored);
+	expect(outcome.stored).toEqual({
+		...saved.properties,
+		case_name: saved.case_name,
+		external_id: PERSONA,
+		location_id: "",
+	});
 	const query = {
 		appId,
 		caseType: USERCASE_CASE_TYPE,

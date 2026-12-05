@@ -33,7 +33,9 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - run: npm run typecheck
       - name: Verify worker case schema and the three reader placements
-        run: node_modules/.bin/vitest run --maxWorkers=1 lib/domain/__tests__/usercase.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts lib/commcare/reader/__tests__/foldedWorldNames.test.ts lib/db/__tests__/classifyCaseTypeChanges.test.ts
+        run: node_modules/.bin/vitest run --maxWorkers=1 lib/domain/__tests__/usercase.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts lib/commcare/reader/__tests__/foldedWorldNames.test.ts lib/db/__tests__/classifyCaseTypeChanges.test.ts lib/deployment/__tests__/setupArtifact.test.ts lib/domain/__tests__/entryDatumSupplies.test.ts components/builder/case-operations/__tests__/seeds.test.ts
       - run: npm run build:xpath-worker
       - name: Submit the imported worker case-only property through signed Preview
         run: node_modules/.bin/vitest run --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "keeps a case-only worker property"
+      - name: Verify worker profile materialization and signed identity changes
+        run: node_modules/.bin/vitest run --maxWorkers=1 lib/db/__tests__/syncUsercaseRow.postgres.test.ts lib/db/__tests__/usercaseIdentity.postgres.test.ts

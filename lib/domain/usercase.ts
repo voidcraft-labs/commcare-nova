@@ -26,11 +26,9 @@
 //   node (`commcare-core .../CaseChildElement.java`), so emitting `name` here
 //   would make `#user/name` read the worker's name in Preview and blank in
 //   the field.
-// - **`external_id` is a READ contract only.** HQ finds a usercase by external
-//   id (`CommCareCase.objects.get_case_by_external_id`, reached from
-//   `CouchUser.get_usercase`), but `_get_user_case_fields` never writes it and
-//   `create_usercase` never passes it. Writing it would make an
-//   `external_id = ''` comparison answer differently here than in the field.
+// - HQ's SQL case receiver copies an update's `hq_user_id` into the case's
+//   external ID. HQ uses external ID for profile sync. The device identifies
+//   the worker's own case by the dynamic `hq_user_id` on its restore.
 //
 // Nova owns this case type; nothing may author a create or close of it
 // (`RESERVED_CASE_OPERATION_TYPES` in `./forms`).
@@ -238,7 +236,6 @@ export function usercaseValuesBySlug(
 export function workerRecordWriteNameAllowed(name: string): boolean {
 	return (
 		authoredCasePropertyNameSchema.safeParse(name).success &&
-		!USERCASE_BUILT_IN_KEYS.includes(name) &&
 		!FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES.has(name)
 	);
 }
@@ -284,7 +281,8 @@ export function formWrittenWorkerRecordKeys(
  * Storage always materializes this system schema. A module that lists worker
  * records also uses it in its list, expressions and form entry. The editable
  * business case catalog omits it: HQ creates its worker records, and a new
- * case, close, or change of worker identity cannot be authored.
+ * case or close is managed by the worker profile. Case Management can update
+ * the case’s saved keys, including the two identities used by HQ and the device.
  *
  * `case_name` is absent for the same reason it is absent from HQ's
  * `get_usercase_properties`: the worker's name is the case's own name column,
@@ -292,7 +290,10 @@ export function formWrittenWorkerRecordKeys(
  * all user data as strings (`users/user_data.py`) and worker properties carry
  * no authored data type.
  */
-export function usercaseCaseType(doc: WorkerRecordSchemaSource): CaseType {
+export function usercaseCaseType(
+	doc: WorkerRecordSchemaSource,
+	resolvedWrites: readonly string[] = [],
+): CaseType {
 	const builtIns = USERCASE_BUILT_IN_KEYS.filter(
 		(name) => !isStandardCaseListProperty(name),
 	);
@@ -302,6 +303,11 @@ export function usercaseCaseType(doc: WorkerRecordSchemaSource): CaseType {
 		...builtIns,
 		...declared.map((property) => property.slug),
 		...formWrittenWorkerRecordKeys(doc),
+		...resolvedWrites.filter(
+			(name) =>
+				authoredCasePropertyNameSchema.safeParse(name).success &&
+				!isStandardCaseListProperty(name),
+		),
 	];
 	return {
 		name: USERCASE_CASE_TYPE,

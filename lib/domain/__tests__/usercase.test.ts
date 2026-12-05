@@ -72,11 +72,7 @@ describe("usercaseCaseType", () => {
 		expect(names(doc([]))).not.toContain("name");
 	});
 
-	it("leaves external_id off, because HQ never writes it", () => {
-		// HQ FINDS a usercase by external id but never writes one
-		// (`_get_user_case_fields` sets it nowhere, `create_usercase` passes it
-		// nowhere). Writing it would make `external_id = ''` answer one way in
-		// Preview and the other in the field.
+	it("keeps external_id in the case's reserved column", () => {
 		expect(names(doc([]))).not.toContain("external_id");
 	});
 

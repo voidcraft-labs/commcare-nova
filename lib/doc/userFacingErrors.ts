@@ -2248,8 +2248,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The name “${det(e, "name", "")}” is where your published app keeps ${det(e, "subjectWords", "a case change")} in CommCare HQ. You can name it “${det(e, "suggestion", "")}”.`,
 	CASE_HASHTAG_ON_CREATE_FORM: (e) =>
 		`${q(formName(e))} creates a new case but reads from one that doesn't exist yet (${det(e, "hashtag", "a case reference")}). Point it at a form question instead.`,
-	USERCASE_WRITE_MANAGED_PROPERTY: (e) =>
-		`${q(opName(e))} in ${q(formName(e))} saves to ${q(det(e, "property", "a worker detail"))} on the worker's own record, which Nova keeps in step with the worker's profile, so a value there would be replaced the next time that worker changes. You can save to a worker detail you added under Worker information instead.`,
 	// ── Field-level ──────────────────────────────────────────────────
 	SELECT_DEFAULT_VALUES_UNBOUNDED: (e) =>
 		`Nova can't confirm that the starting value for ${q(fieldName(e))} always gives an available answer. You can map each result to an available answer, or remove the starting value and ask the worker to choose.`,

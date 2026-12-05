@@ -89,7 +89,6 @@ import {
 	sameCaseWriteKey,
 	type TargetedCaseOperation,
 	targetsCaseIdWithoutTypeAssertion,
-	USERCASE_BUILT_IN_KEYS,
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
@@ -1840,18 +1839,6 @@ function validateWorkerRecordProperty(
 	errors: ValidationError[],
 ): void {
 	const location = { property: write.property, caseType: USERCASE_CASE_TYPE };
-	if (USERCASE_BUILT_IN_KEYS.includes(write.property)) {
-		errors.push(
-			opError(
-				ctx,
-				operation,
-				"USERCASE_WRITE_MANAGED_PROPERTY",
-				`“${operation.id}” in “${ctx.form.name}” saves to "${write.property}" on the worker's own record. Nova keeps that one in step with the worker's profile, so a value saved there is replaced the next time that worker changes. You can save to a worker detail you added under Worker information instead.`,
-				location,
-			),
-		);
-		return;
-	}
 	if (workerRecordWriteNameAllowed(write.property)) return;
 	errors.push(
 		opError(

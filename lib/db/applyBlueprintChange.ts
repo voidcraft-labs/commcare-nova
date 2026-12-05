@@ -47,7 +47,6 @@ import type { MigrationOutcome } from "./migrationOutcome";
 import type { AppDatabase } from "./pg";
 import { isTransientDbError } from "./schemaSyncRetry";
 import {
-	findUsercaseRow,
 	syncUsercaseRow,
 	workersNeedingUsercaseSync,
 	workersWithRemovedUsercases,
@@ -392,13 +391,9 @@ async function sweepCommittedUsercaseRows(
 				args.userId,
 				uuid,
 			);
-			const row = await findUsercaseRow(store, {
-				appId: args.appId,
-				workerId: uuid,
-				doc: priorDoc,
-			});
-			if (row !== undefined)
-				await store.close({ appId: args.appId, caseId: row.case_id });
+			const caseId = await store.readWorkerProfileCaseId?.(args.appId);
+			if (caseId !== undefined)
+				await store.close({ appId: args.appId, caseId });
 		} catch (err) {
 			// A worker who never had a case (removed before any sync ran) is the
 			// ordinary case, not a fault.

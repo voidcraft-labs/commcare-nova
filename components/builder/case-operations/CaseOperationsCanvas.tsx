@@ -609,6 +609,7 @@ function AddChangeControl({
 								const verdict = addVerdict(operation);
 								if (!verdict.ok) return verdict.reason;
 								onAdd(operation);
+								return undefined;
 							}}
 						/>
 						<Button

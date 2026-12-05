@@ -63,7 +63,7 @@ export function WritePropertyPicker({
 	readonly alreadyWritten: ReadonlySet<string>;
 	/** The answers this change may read: what a write can be seeded from. */
 	readonly formFields: readonly EditorFormFieldDecl[];
-	readonly onChoose: (property: string, value: Expression) => string | void;
+	readonly onChoose: (property: string, value: Expression) => string | undefined;
 }) {
 	const caseTypes = useEffectiveCaseTypes();
 	const workerCase = caseTypeName === USERCASE_CASE_TYPE;
@@ -105,17 +105,7 @@ export function WritePropertyPicker({
 	}, [declaredProperties, alreadyWritten, formFields]);
 
 	const candidate = workerCase ? draft.trim() : slugifyId(draft, "");
-	const nameVerdict = caseOperationWritePropertyVerdict(
-		candidate,
-		alreadyWritten,
-	);
-	const verdict =
-		nameVerdict.ok && workerCase && !workerRecordWriteNameAllowed(candidate)
-			? {
-					ok: false as const,
-					userMessage: `The worker’s profile manages “${candidate}.” Choose a case property that the form can update.`,
-				}
-			: nameVerdict;
+	const verdict = caseOperationWritePropertyVerdict(candidate, alreadyWritten);
 	const showError = draft.trim().length > 0 && !verdict.ok;
 
 	/* Typing the name of a property that ALREADY EXISTS is not "something new".

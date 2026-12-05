@@ -1154,6 +1154,7 @@ export function CaseOperationDetailCanvas({
 											seedCaseOperationWrite(property, value),
 										],
 									});
+									return undefined;
 								}}
 							/>
 						)}

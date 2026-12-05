@@ -32,12 +32,12 @@ import {
 	type CaseType,
 	type Column,
 	caseClaimCaseType,
+	effectiveWorkerCaseType,
 	isStandardCaseListProperty,
 	materializableCaseTypes,
 	type PersistableDoc,
 	USERCASE_CASE_TYPE,
 	type Uuid,
-	usercaseCaseType,
 } from "@/lib/domain";
 import type {
 	CaseTileConnectionPredicate,
@@ -109,7 +109,8 @@ export interface RelatedRead {
 export type PrivateCaseColumn =
 	| "project_id"
 	| "index_history_complete"
-	| "cleared_index_identifiers";
+	| "cleared_index_identifiers"
+	| "worker_profile_origin_id";
 /** One completed search and the records the worker chose from it. Its query
  * is composed on the server from the authorized document and worker. */
 export interface SearchClaimSelection {
@@ -1490,12 +1491,27 @@ export interface CaseStore extends SchemaCaseStore {
 	 * `CaseNotFoundError` when the bound Project cannot see the row.
 	 */
 	update(args: CaseUpdateArgs): Promise<void>;
-	/** Sync the case identified by the bound worker's profile, including ownership. */
-	updateWorkerProfile?(args: {
-		appId: string;
-		caseId: string;
-		patch: Pick<CaseUpdate, "case_name" | "location_id" | "properties">;
-	}): Promise<void>;
+	/** The case HQ would synchronize for the bound worker's profile. */
+	readWorkerProfileCaseId?(appId: string): Promise<string | undefined>;
+	/** The restored worker-case values and whether this profile has a case history. */
+	readWorkerRecord?(appId: string): Promise<{
+		readonly case: CaseRow | undefined;
+		readonly hasHistory: boolean;
+	}>;
+	/** Materialize a case or apply a real profile save in one authorized transaction. */
+	syncWorkerProfile?(args: {
+		readonly appId: string;
+		readonly initialCaseId: string;
+		readonly caseName: string;
+		readonly locationId?: string;
+		readonly properties: Record<string, string>;
+		readonly ensureOnly?: boolean;
+	}): Promise<{
+		readonly created: boolean;
+		readonly changed: number;
+		readonly case: CaseRow | undefined;
+		readonly hasHistory: boolean;
+	}>;
 
 	/**
 	 * Close a case row. Atomically stamps `closed_on = now()` and the
@@ -1704,7 +1720,7 @@ export function buildCaseTypeMap(
 	// the set of callers that must resolve a `commcare-user` property's type to
 	// read or write a row. `lib/domain/usercase.ts` is why it looks the way it
 	// does.
-	map.set(USERCASE_CASE_TYPE, usercaseCaseType(blueprint));
+	map.set(USERCASE_CASE_TYPE, effectiveWorkerCaseType(blueprint));
 	// A search's claim joins at the same boundary for the same reason: Preview
 	// writes claim rows (`CaseStore.claimCases`), and no author declares the
 	// type (`lib/domain/caseClaim.ts`).
