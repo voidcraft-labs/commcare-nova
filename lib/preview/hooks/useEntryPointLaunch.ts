@@ -40,6 +40,7 @@ import type {
 } from "../entryPointLaunchTypes";
 import { invalidateCaseData } from "./caseDataInvalidation";
 import { showFrameFirstMenu } from "./showFrameFirstMenu";
+import { useSetPreviewStandingSearchState } from "./usePreviewStandingSearch";
 
 export function useEntryPointLaunch() {
 	const session = useBuilderSessionApi();
@@ -47,6 +48,7 @@ export function useEntryPointLaunch() {
 	const device = usePreviewDevice();
 	const reconciler = useReconcilerContext()?.reconciler;
 	const navigate = useNavigate();
+	const setStandingSearch = useSetPreviewStandingSearchState();
 	const origin = useLocation();
 	const generation = useRef(0);
 	useEffect(
@@ -181,10 +183,14 @@ export function useEntryPointLaunch() {
 				)
 					showFrameFirstMenu(navigate, session, launch.firstMenuSelections);
 				navigate.push(launch.location);
+				if (launch.searchRecovery) {
+					const { moduleUuid, state } = launch.searchRecovery;
+					setStandingSearch(moduleUuid, state);
+				}
 			}
 			return result;
 		},
-		[device, doc, navigate, origin, reconciler, session],
+		[device, doc, navigate, origin, reconciler, session, setStandingSearch],
 	);
 }
 
