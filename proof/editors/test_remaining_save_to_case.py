@@ -840,6 +840,80 @@ def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, edit
                     write_evidence(f"{request.node.callspec.id}-{stage}-{name.split()[0].lower()}", {"id": case_id, "form": submitted.decode()})
 
 
+@pytest.mark.parametrize(("length", "computed_type"), [
+    pytest.param(255, False, id="dictionary-limit"),
+    pytest.param(256, False, id="dictionary-too-long"),
+    pytest.param(1024, False, id="dictionary-much-too-long"),
+    pytest.param(256, True, id="computed-type-beyond-dictionary-limit"),
+    pytest.param(1024, True, id="computed-type-much-beyond-dictionary-limit"),
+])
+def test_save_to_case_editor_and_hq_submission_read_the_property_name(
+    hq, core_runner, editor_driver, tmp_path, length, computed_type,
+):
+    """A case type label controls whether a Save to Case name must fit the dictionary."""
+    from dataclasses import replace
+
+    from django.db import DataError, transaction
+    from corehq.apps.data_dictionary.util import add_properties_to_data_dictionary
+
+    from proof.editors import vellum
+    from proof.hq.branch import AbortedTransaction
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    key = "field_" + "x" * (length - 6)
+    variant = "save_to_case_type_expression" if computed_type else "save_to_case_id_calculates_a_prefixed_uuid"
+    with hq_check(config) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def edit(root, _form):
+            [value] = root.xpath("//*[local-name()='update']/*[local-name()='head']")
+            namespace = etree.QName(value).namespace
+            value.tag = f"{{{namespace}}}{key}" if namespace else key
+            [binding] = root.xpath("//*[local-name()='bind' and contains(@nodeset, '/update/head')]")
+            binding.set("nodeset", binding.get("nodeset").removesuffix("head") + key)
+
+        ops.set_form_source(author, app_id, 0, 0, edit, what="set the exact case property name in Form Builder")
+        if length > 255 and not computed_type:
+            with state.fork(), pytest.raises(AbortedTransaction) as browser:
+                vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+
+            # The full editor request catches the database error before the
+            # request harness sees it. Exercise HQ's own dictionary write with
+            # the same label and key in a savepoint to distinguish the limit.
+            with pytest.raises(DataError, match=r"character varying\(255\)") as refused, transaction.atomic():
+                add_properties_to_data_dictionary(state.domain, "household", [key])
+            write_evidence(f"save-to-case-property-name-{length}-editor-refusal", {
+                "browser": str(browser.value), "dictionary": str(refused.value),
+            })
+            return
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        assert etree.fromstring(form.source.encode()).xpath(
+            "//*[local-name()='update']/*[local-name()=$property]", property=key,
+        )
+        build = compare.build(state, app_id, record)
+        assert not build.errors, build.errors
+        with admitted(core_runner, arrange(build.files, tmp_path / "archive")) as application:
+            assert application["admitted"], application["problems"]
+            run = _survey_run(core_runner, application["app"], form, {"/data/full_name": "Long property answer"})
+            assert run["end"] == "submitted", run["trace"][-1]
+            submitted, _ = unmarked_submission(run)
+        root = etree.fromstring(submitted)
+        [leaf] = root.xpath("//*[local-name()='update']/*[local-name()=$property]", property=key)
+        case_id = leaf.getparent().getparent().get("case_id")
+        assert leaf.text == "Long property answer"
+        applied = operations.process_case_blocks(state, submitted)
+        assert applied.refusal is None
+        received = applied.touched[case_id].case
+        assert received.get_case_property(key) == leaf.text
+        write_evidence(f"save-to-case-property-name-{length}-{variant}", {
+            "source": form.source, "caseId": case_id,
+            "property": key, "value": received.get_case_property(key),
+        })
+
+
 @pytest.mark.parametrize("placement", ["after-assignment", "before-assignment", "between-groups", "volatile-answer"])
 def test_case_id_reads_a_calculation_at_its_native_ready_position(
     hq, core_runner, editor_driver, tmp_path, placement,

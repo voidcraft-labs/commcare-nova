@@ -21,6 +21,7 @@ import { loadReferenceDocument } from "@/lib/deployment/hqChanges/reference";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import {
+	authoredCaseIdPrefix,
 	caseIdScopeWithOrigin,
 	deriveAuthoredCaseId,
 } from "@/lib/domain/caseOperationIdentity";
@@ -121,7 +122,11 @@ function fixture() {
 	return doc;
 }
 
-async function adopted(appId: string, novaRevision: number) {
+async function adopted(
+	appId: string,
+	novaRevision: number,
+	caseIdPrefix: string,
+) {
 	const db = h.db();
 	const remoteAppId = "b".repeat(32);
 	const deployment = await db
@@ -173,16 +178,16 @@ async function adopted(appId: string, novaRevision: number) {
 				deployment_id: deployment.id,
 				nova_operation_uuid: operationUuid,
 				case_type: "sample",
-				case_id_prefix: prefix,
+				case_id_prefix: caseIdPrefix,
 			})),
 		)
 		.execute();
 	return deployment.id;
 }
 
-it.each([false, true])(
-	"recovers shared keys across upgrade and restore with a locally deleted form: %s",
-	async (removeFirstForm) => {
+it.each(["both-forms", "removed-locally", "published-removal"] as const)(
+	"recovers shared keys across upgrade and restore: %s",
+	async (history) => {
 		const appId = await h.seedAppWithBlueprint(fixture(), {
 			owner: actor,
 			projectId: project,
@@ -190,7 +195,18 @@ it.each([false, true])(
 		await repairAuthoringBaseline(appId);
 		const base = await loadApp(appId);
 		if (!base) throw new Error("The app fixture is missing.");
-		const deployment = await adopted(appId, base.mutation_seq);
+		const removeFirstForm = history !== "both-forms";
+		const publishedRemoval = history === "published-removal";
+		const firstScope = {
+			formUuid: forms[0].formUuid,
+			operationUuid: forms[0].operationUuid,
+			caseType: "sample",
+		};
+		const heldPrefix = publishedRemoval
+			? authoredCaseIdPrefix({ appId, ...firstScope })
+			: prefix;
+		let publishedRevision = base.mutation_seq;
+		const deployment = await adopted(appId, publishedRevision, heldPrefix);
 		let appMutationSeq = base.mutation_seq;
 		const caseDb = h.db() as unknown as Kysely<Database>;
 		const store = new PostgresCaseStore({
@@ -288,6 +304,24 @@ it.each([false, true])(
 				]),
 			});
 		}
+		if (publishedRemoval) {
+			const newer = await loadApp(appId);
+			if (!newer)
+				throw new Error("The app with one remaining form is missing.");
+			publishedRevision = newer.mutation_seq;
+			await h
+				.db()
+				.updateTable("app_deployment_baselines")
+				.set({ nova_revision: publishedRevision })
+				.where("deployment_id", "=", deployment)
+				.execute();
+			await h
+				.db()
+				.deleteFrom("app_deployment_keyed_case_ids")
+				.where("deployment_id", "=", deployment)
+				.where("nova_operation_uuid", "=", forms[0].operationUuid)
+				.execute();
+		}
 		await softDeleteApp(appId, actor);
 		const {
 			entries: [stale],
@@ -325,13 +359,15 @@ it.each([false, true])(
 		const doc = hydratePersistedBlueprint(repaired.blueprint);
 		const reference = await loadReferenceDocument({
 			appId,
-			novaRevision: base.mutation_seq,
+			novaRevision: publishedRevision,
 			head: { doc, seq: repaired.mutation_seq },
 		});
 		expect(reference.kind).toBe("ok");
 		if (reference.kind !== "ok")
 			throw new Error("The HQ comparison became unavailable.");
-		expect(reference.doc.forms[forms[0].formUuid]).toBeDefined();
+		expect(reference.doc.forms[forms[0].formUuid] !== undefined).toBe(
+			!publishedRemoval,
+		);
 		if (removeFirstForm) expect(doc.forms[forms[0].formUuid]).toBeUndefined();
 		const repairedForms = forms.slice(removeFirstForm ? 1 : 0);
 		for (const form of repairedForms)
@@ -350,7 +386,9 @@ it.each([false, true])(
 					snapshot.forms[formUuid].caseOperations?.[0].placement;
 				if (placement?.kind !== "save-to-case")
 					throw new Error("The original case block is missing.");
-				expect(placement.keyedCaseOrigin?.prefix).toBe(prefix);
+				expect(placement.keyedCaseOrigin?.prefix).toBe(heldPrefix);
+				if (publishedRemoval)
+					expect(placement.keyedCaseOrigin?.legacyAnchor).toEqual(firstScope);
 				expect(placement.keyedCaseOrigin?.legacyScopes).toEqual(
 					expect.arrayContaining(
 						forms.map(({ formUuid, operationUuid }) => ({
