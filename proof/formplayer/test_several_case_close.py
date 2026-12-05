@@ -710,13 +710,27 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                     {"params": request.params, "body": request.fixture.decode() if request.fixture else None}
                     for request in served.hq.case_fixtures
                 ]
+                replayed_search = [
+                    {"params": request.params, "body": request.fixture.decode() if request.fixture else None}
+                    for request in served.hq.searches
+                ]
                 evidence("inline-argument-responses", {
-                    "fixture_requests": fixture_requests, "form_fixture": fixture_text,
+                    "fixture_requests": fixture_requests, "replayed_search": replayed_search,
+                    "form_fixture": fixture_text,
                     "selected": observed["selected"], "claims": [request.params for request in served.hq.claims],
                     "hq": _held(served.domain, [outside.case_id, held.case_id, household.case_id, control.case_id]),
                 })
                 assert fixture_requests, [(asked.url_name, asked.status) for asked in served.hq.exchanges]
-                assert sorted(fixture_text.split()) == sorted([outside.case_id, held.case_id, household.case_id])
+                assert any(
+                    household.case_id in {row.attrib["case_id"] for row in etree.fromstring(request["body"])}
+                    for request in fixture_requests if request["body"]
+                ), fixture_requests
+                assert replayed_search, [(asked.url_name, asked.status) for asked in served.hq.exchanges]
+                assert any(
+                    set(dict(request["params"]).get("case_id", ())) == {outside.case_id, held.case_id}
+                    for request in replayed_search
+                ), replayed_search
+                assert sorted(fixture_text.split()) == sorted([outside.case_id, held.case_id])
                 assert observed["selected"] == ordered
                 assert observed["blocks"] == [(case_id, True) for case_id in ordered]
                 effects = _held(served.domain, [outside.case_id, held.case_id, household.case_id, control.case_id])
