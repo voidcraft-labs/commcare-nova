@@ -384,6 +384,24 @@ test("a Web Apps link returns to empty Results when Search excludes a supplied c
 	const { route } = seedFor(scenario, "batch-filtered-deep-link");
 	const seed = BATCH_DEEP_LINK_SEED;
 	await openBuilder(page, route);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await page.getByRole("button", { name: /Running as/ }).click();
+	await page
+		.getByRole("menuitem", { name: "Preview search and map settings" })
+		.click();
+	const settings = page.getByRole("dialog", {
+		name: "Preview search and map settings",
+	});
+	await settings.getByRole("combobox", { name: "Search destination" }).click();
+	await page.getByRole("option", { name: "Local Preview" }).click();
+	await expect(settings.getByLabel("Project space time zone")).toHaveValue(
+		"UTC",
+	);
+	await page.keyboard.press("Escape");
+	await expect(settings).toBeHidden();
+	await page.getByRole("button", { name: "Back to edit", exact: true }).click();
+	await page.goBack();
+	await expect(page).toHaveURL(new RegExp(`${route}$`));
 	const cases = page.getByRole("combobox", {
 		name: `${seed.moduleName} cases`,
 	});
