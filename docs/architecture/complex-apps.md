@@ -4283,6 +4283,16 @@ claim row, as CommCare does. Unavailable cases, stale requests, and
 invalid selections fail without changing the current Preview or choosing a
 fallback case. Known-case navigation does not fabricate completed Search input.
 
+Result calculations can address the displayed case, the matched cases, or all
+records delivered with the completed Search, including supporting records.
+CommCare Core contextualizes an unfiltered result case step to the displayed
+case's position. An explicit predicate, including a predicate that always
+passes, reads the collection without that contextualization. Predicates and
+ordinals follow the returned fixture order before list display sorting.
+Preview binds the SQL column to the displayed case and the signed result
+membership and order. Its stored legacy cases with no status restore as open,
+as HQ restores them. Paging uses the same signed result collection.
+
 Publishing records the exact uploaded entry-point manifest. Link generation
 checks the released build's exact profile and suite, target prerequisites,
 dependency availability, and the current publish generation before returning
