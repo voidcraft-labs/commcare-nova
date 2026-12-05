@@ -1121,9 +1121,8 @@ export function questionValue(
 		if (days.owner && field.parent === null && field.dataParent === null)
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeOwner };
 		if (
-			((days.externalId && property === "external_id") ||
-				(days.name && property === "name")) &&
-			repeatOfField(field) === undefined
+			(days.externalId && property === "external_id") ||
+			(days.name && property === "name")
 		)
 			return {
 				kind: "value",

@@ -345,6 +345,15 @@ export function caseWriteCalendarDayRead(
 		return value.value;
 }
 
+/** A Case Management name sourced from the calendar day of a Date and time answer. */
+export function caseNameCalendarDayRead(
+	doc: Pick<BlueprintDoc, "fields">,
+	value: Expression | undefined,
+): Extract<Expression, { kind: "term" }> | undefined {
+	if (value?.kind !== "format-date" || value.pattern !== "%Y-%m-%d") return;
+	return caseWriteCalendarDayRead(doc, value.date);
+}
+
 /** The questions and physical property types a worker saves through this
  * entry. The editor keeps one set of definitions on the parent. */
 export function entryCaseWriteViews(doc: BlueprintDoc, entryUuid: Uuid) {

@@ -47,6 +47,7 @@ import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName"
 import {
 	actingUser,
 	dateCoerce,
+	formatDate,
 	formField,
 	matchAll,
 	term,
@@ -2656,9 +2657,9 @@ function readOrdinaryAdvancedActions(
 						value: { field: candidateLabel, link: false },
 						datetimeSibling: false,
 					}
-				: questionValue(ctx, form, namePath, "name");
+				: questionValue(ctx, form, namePath, "name", { name: true });
 			if (read.kind === "finding") {
-				ctx.accounting.finding(ADVANCED_CLAIMS.labelQuestion, form.place, {
+				ctx.accounting.finding(advancedReadClaim(read.claim), form.place, {
 					name: "name",
 				});
 				r.ok = false;
@@ -3466,6 +3467,8 @@ function readLoadPreloads(
 function valueExpression(value: ProposedValue): Expression | undefined {
 	const uuid = value.field.uuid;
 	if (uuid === undefined) return undefined;
+	if (value.dayAsName)
+		return formatDate(dateCoerce(term(formField(uuid))), "%Y-%m-%d");
 	return value.link
 		? term({ kind: "capture-link", field: uuid })
 		: term(formField(uuid));

@@ -47,6 +47,7 @@ import {
 import type { BlueprintDoc } from "./blueprint";
 import { hasSeveralCaseMapLocations } from "./caseMap";
 import {
+	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
 } from "./caseWriteViews";
@@ -736,9 +737,10 @@ export function openActionClause(
 		operation.action === "create" || operation.action === "own"
 			? operation.name
 			: undefined;
+	const question = caseNameCalendarDayRead(f.doc, name) ?? name;
 	if (
 		(name !== undefined &&
-			!readsQuestion(f, name, repeat) &&
+			!readsQuestion(f, question, repeat) &&
 			!readsPassiveLabel(f, name, repeat)) ||
 		writes.some(
 			(write) =>
@@ -757,7 +759,7 @@ export function openActionClause(
 	)
 		return "value-not-a-question";
 	const nameSource =
-		name === undefined ? undefined : caseWriteValueField(name)?.field;
+		question === undefined ? undefined : caseWriteValueField(question)?.field;
 	if (nameSource !== undefined && f.repeatOf.get(nameSource) !== repeat)
 		return "name-repeat";
 	if (
