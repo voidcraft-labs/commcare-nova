@@ -410,16 +410,36 @@ describe("HELD_PLACEMENT_INEXPRESSIBLE for a menu's held kind", () => {
 		};
 	};
 
-	it("refuses a held advanced menu a blocker keeps from being one", () => {
+	it("keeps an adopted advanced menu whose forms read Search", () => {
 		const { doc } = advancedFixture({
 			formType: "followup",
 			operations: () => [advancedOwn()],
 			configure: formsReadSearch,
 		});
+		expect(planPlacements(doc, doc.formOrder[HOUSEHOLDS][0]).formKind).toBe(
+			"advanced",
+		);
+		expect(findings(doc, "HELD_PLACEMENT_INEXPRESSIBLE")).toEqual([]);
+	});
+
+	it("refuses a held advanced menu a blocker keeps from being one", () => {
+		const { doc } = advancedFixture({
+			formType: "followup",
+			operations: () => [advancedOwn()],
+			configure(doc) {
+				const module = doc.modules[HOUSEHOLDS];
+				module.caseListConfig = {
+					...module.caseListConfig,
+					columns: module.caseListConfig?.columns ?? [],
+					searchInputs: module.caseListConfig?.searchInputs ?? [],
+					selection: { kind: "multiple", maximum: 5 },
+				};
+			},
+		});
 		const [finding, ...more] = findings(doc, "HELD_PLACEMENT_INEXPRESSIBLE");
 		expect(more).toEqual([]);
 		expect(finding?.message).toBe(
-			"CommCare HQ keeps the menu “Households” as an advanced menu where your last publish put it, and this change can't keep it there. Its forms now read the search, which an advanced menu can't do. Make the change again to see where it moves and confirm it.",
+			"CommCare HQ keeps the menu “Households” as an advanced menu where your last publish put it, and this change can't keep it there. It now lets workers choose several cases, which an advanced menu can't do. Make the change again to see where it moves and confirm it.",
 		);
 		expect(finding?.location).toEqual({
 			moduleUuid: HOUSEHOLDS,
@@ -430,7 +450,7 @@ describe("HELD_PLACEMENT_INEXPRESSIBLE for a menu's held kind", () => {
 			moduleUuid: HOUSEHOLDS,
 		});
 		expect(JSON.parse(finding?.details?.reasons ?? "")).toEqual([
-			"forms-read-search",
+			"several-cases",
 		]);
 		expect(finding && userFacingError(finding)).toBe(finding?.message);
 	});

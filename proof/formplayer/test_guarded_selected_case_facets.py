@@ -184,3 +184,177 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
         assert_editor_label(etree.fromstring(published.stored_source.encode()))
         run_worker("published")
         later_review()
+
+
+@pytest.mark.parametrize("mode", [
+    "one-summary", "summary-after-the-selection", "one-note-per-selected-case",
+    "one-unlinked-note-per-selected-case", "one-note-before-each-shared-update",
+    "per-case-calculation-keyed-by-an-answer", "unlinked-note-named-by-trimmed-answer",
+    "selection-inside-a-question-group", "custom-calculated-key-with-length-check",
+])
+def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
+    hq, editor_driver, formplayer_runner, formplayer_documents, evidence, mode,
+):
+    from corehq.form_processor.models import CommCareCase
+    from proof.matrix.variants.questions import _block
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    summary_last = mode == "summary-after-the-selection"
+    per_selected = mode not in {"one-summary", "summary-after-the-selection"}
+    note_first = mode == "one-note-before-each-shared-update"
+    link_case = mode in {"one-note-per-selected-case", "one-note-before-each-shared-update"}
+    keyed = mode == "per-case-calculation-keyed-by-an-answer"
+    calculates_key = keyed or mode == "custom-calculated-key-with-length-check"
+    named_by_answer = mode == "unlinked-note-named-by-trimmed-answer"
+    inside_group = mode == "selection-inside-a-question-group"
+    key_prefix = (
+        "nova-case-v1:5f94d90d-9e8c-55b5-888e-8370cbbec356:"
+        if keyed else "nova-case-v1:5f94d90d-9e8c-45b5-888e-8370cbbec356:"
+    )
+    chosen = [case.case_id for case in database.cases if case.case_type == "sample"][:2]
+    assert len(chosen) == 2
+    config = Configuration(flags={"CASE_SEARCH_ADVANCED"}, privileges={"CLOUDCARE", "VELLUM_SAVE_TO_CASE"})
+    root = etree.fromstring(_shared_update_source(chosen[0], "", (), False, "sample").encode())
+    [model] = root.xpath("//*[local-name()='model']")
+    [data] = model.xpath("./*[local-name()='instance']/*")
+    space = etree.QName(data).namespace
+    name_value = "&apos;Batch witness&apos;"
+    if named_by_answer:
+        [answer] = data.xpath("./*[local-name()='batch_village']")
+        trimmed = etree.Element(f"{{{space}}}nova_trimmed_batch_village")
+        answer.addnext(trimmed)
+        name_value = "/data/nova_trimmed_batch_village"
+        model.append(etree.Element(f"{{{MODEL}}}bind", {
+            "nodeset": name_value,
+            "calculate": rf"replace({VALUE}, '^[\x00-\x20]+|[\x00-\x20]+$', '')",
+            "relevant": f"count({VALUE}) > 0",
+        }))
+        [answer_bind] = model.xpath("./*[local-name()='bind' and @nodeset=$path]", path=VALUE)
+        answer_bind.set("required", "true()")
+    if per_selected:
+        [group] = data.xpath("./*[local-name()='nova_selected_cases']/*[local-name()='item']/*[local-name()='nova_operations']")
+        scope = "/data/nova_selected_cases/item/nova_operations"
+        case_id = "concat('sample-note-', current()/../../../../@id)"
+        if calculates_key:
+            length = f"string-length({VALUE})"
+            case_id = f"if({length} > 0 and {length} &lt;= 205, concat('{key_prefix}', {VALUE}), '')"
+        rows = [("index/source", 'calculate="current()/../../../../../@id"')] if link_case else []
+        index = '<index><source case_type="sample" relationship="child"/></index>' if link_case else ""
+    else:
+        group = etree.Element(f"{{{space}}}nova_operations")
+        if summary_last:
+            data.append(group)
+        else:
+            data.insert(0, group)
+        scope = "/data/nova_operations"
+        case_id = "'batch-summary'"
+        rows = []
+        index = ""
+    content, bindings = _block(
+        "record_batch", "sample",
+        "<create><case_type/><case_name/><owner_id/></create>" + index,
+        case_id,
+        [
+            ("create/case_type", 'calculate="&apos;sample&apos;"'),
+            ("create/case_name", f'calculate="{name_value}"'),
+            ("create/owner_id", 'calculate="/data/meta/userID"'),
+            *rows,
+        ], group=scope,
+    )
+    group.extend(etree.fromstring(
+        f'<nodes xmlns="{space}" xmlns:vellum="{VELLUM}">{content}</nodes>',
+    )[:])
+    if note_first:
+        group.insert(0, group[-1])
+    added = etree.fromstring(f'<nodes xmlns="{MODEL}">{bindings}</nodes>')[:]
+    if not per_selected:
+        identity = added.pop()
+        target = f"{scope}/record_batch/case/@case_id"
+        assert identity.get("nodeset") == target
+        model.append(etree.Element(f"{{{MODEL}}}setvalue", ref=target, value=case_id, event="xforms-ready"))
+        [body] = root.xpath("//*[local-name()='body']")
+        control = etree.Element(f"{{{MODEL}}}group", ref=scope)
+        if summary_last:
+            body.append(control)
+        else:
+            body.insert(0, control)
+    model.extend(added)
+    if inside_group:
+        [selection] = data.xpath("./*[local-name()='nova_selected_cases']")
+        section = etree.Element(f"{{{space}}}household_visit")
+        selection.addprevious(section)
+        section.append(selection)
+        [body] = root.xpath("//*[local-name()='body']")
+        [control] = body.xpath(
+            "./*[local-name()='group' and ./*[local-name()='repeat' and @nodeset='/data/nova_selected_cases/item']]",
+        )
+        container = etree.Element(f"{{{MODEL}}}group", ref="/data/household_visit")
+        etree.SubElement(container, f"{{{MODEL}}}label").text = "Household visit"
+        control.addprevious(container)
+        container.append(control)
+        before = "/data/nova_selected_cases"
+        after = "/data/household_visit/nova_selected_cases"
+        for element in root.iter():
+            for key, value in element.attrib.items():
+                if before in value:
+                    element.set(key, value.replace(before, after))
+
+    with hq_check(config) as (unit, _):
+        author, app_id, _ = _build_app(unit, editor_driver, etree.tostring(root, encoding="unicode"))
+
+        def run_worker(stage):
+            with worker_hq.serve(unit, document, app_id, runner=formplayer_runner, database=database, label=stage) as served:
+                with served.run(stage):
+                    web = apps.web(formplayer_runner, served)
+                    form, selected, offered = _opened(web, "Batch update", choose=chosen[::-1])
+                    [question] = [item for item in form["tree"] if item["type"] == "question"]
+                    if stage == "published":
+                        assert question["caption"] == "Record the visit for the linked case"
+                    sent = len(served.hq.submissions)
+                    if named_by_answer:
+                        assert question["required"] == 1
+                    answer = " Recalled " if named_by_answer else "Recalled"
+                    reply = web.submit(form["session_id"], {question["ix"]: answer})
+                    assert reply.get("status") == "success", reply
+                    [submission] = served.hq.submissions[sent:]
+                    submitted = etree.fromstring(submission.instance)
+                    creates = [block for block in submitted.iter(CASE) if block.find(f"{CASE_NS}create") is not None]
+                    expected_ids = [f"sample-note-{case_id}" for case_id in selected] if per_selected else ["batch-summary"]
+                    if calculates_key:
+                        expected_ids = [f"{key_prefix}Recalled"] * len(selected)
+                    assert [block.get("case_id") for block in creates] == expected_ids, submission.instance
+                    submitted_ids = [block.get("case_id") for block in submitted.iter(CASE)]
+                    if per_selected:
+                        expected_order = [case for picked, created in zip(selected, expected_ids)
+                                          for case in ((created, picked) if note_first else (picked, created))]
+                    else:
+                        expected_order = selected + expected_ids if summary_last else expected_ids + selected
+                    assert submitted_ids == expected_order, submission.instance
+                    for case_id in expected_ids:
+                        stored = CommCareCase.objects.get_case(case_id, served.domain)
+                        assert (stored.type, stored.name) == (
+                            "sample", "Recalled" if named_by_answer else "Batch witness",
+                        )
+                        if link_case:
+                            [connection] = stored.indices
+                            assert connection.referenced_id == case_id.removeprefix("sample-note-")
+                        else:
+                            assert not stored.indices
+                    for case_id in offered:
+                        stored = CommCareCase.objects.get_case(case_id, served.domain)
+                        if case_id in selected:
+                            assert stored.case_json.get("village") == case_id
+                    evidence(f"calculated-ids-{stage}", {
+                        "selected": selected, "ids": expected_ids, "submission": submission.instance.decode(),
+                    })
+
+        run_worker("hq-source")
+        later_review = republish_linked_form(
+            author, replace(case_lists.BASE, configuration=config), app_id, 0, 0, VALUE,
+            "batch-calculated-id",
+            capture_source=lambda held: evidence("reader-source", {"input": held}),
+        )
+        ops.builder_save(author, app_id, 0, 0)
+        run_worker("published")
+        later_review()

@@ -2,11 +2,13 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { buildXForm } from "@/lib/commcare/xform/builder";
 import {
 	moveCaseOperationAfterMutation,
 	moveCaseOperationMutation,
 	removeCaseOperationMutation,
 } from "@/lib/doc/caseOperationMutations";
+import { caseOperationsInSubmissionOrder } from "@/lib/doc/caseOperationOrder";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -675,6 +677,76 @@ describe("the form's own case", () => {
 			mutations: [],
 		});
 	});
+
+	it("moves adopted changes within a selected row and keeps the shared update between them", () => {
+		const first = testUuid("first selected row note");
+		const second = testUuid("second selected row note");
+		const shared = "nova_condition_update_selected_cases";
+		const group = ["nova_selected_cases", "item", "nova_operations"] as const;
+		const doc = produce(caseFixture(), (draft) => {
+			draft.appSettings.runsOnlyOn = "web-apps";
+			const config = draft.modules[CM].caseListConfig;
+			if (!config) throw new Error("The fixture needs a case list.");
+			config.selection = { kind: "multiple", maximum: 10 };
+			draft.forms[FUP].caseOperations = [
+				{
+					uuid: OWN_FUP,
+					id: "patient",
+					action: "own",
+					writes: [{ property: "note", value: answerOf(FUP_NOTE) }],
+					placement: {
+						kind: "save-to-case",
+						path: [...group, shared, "nova_update_selected_cases"],
+					},
+				},
+				...[
+					{ id: "first_note", uuid: first },
+					{ id: "second_note", uuid: second },
+				].map(({ id, uuid }) => ({
+					id,
+					uuid,
+					action: "create" as const,
+					caseType: "patient",
+					target: { kind: "new" as const },
+					name: literalValue(id),
+					placement: {
+						kind: "save-to-case" as const,
+						path: [...group, id] as [string, ...string[]],
+						runsPerSelectedCase: true as const,
+					},
+				})),
+			];
+			draft.forms[FUP].caseChangeGroups = [
+				{
+					group: group[0],
+					defaultPosition: "last",
+					selectedRowGroups: [
+						{
+							group: group[2],
+							children: ["first_note", shared, "second_note"],
+						},
+					],
+				},
+			];
+		});
+		const move = moveCaseOperationAfterMutation(doc, FUP, second, OWN_FUP);
+		if (!move.ok) throw new Error(JSON.stringify(move));
+		const edited = commit(doc, move.mutations);
+		expect(
+			caseOperationsInSubmissionOrder(edited, FUP).map(({ uuid }) => uuid),
+		).toEqual([second, OWN_FUP, first]);
+		const xml = buildXForm(edited, FUP, {
+			xmlns: "urn:reordered-adopted-changes",
+			moduleCaseType: "patient",
+			selectedCasesInstanceId: "case_id",
+		});
+		const secondBlock = xml.indexOf("<second_note ");
+		const sharedGroup = xml.indexOf(`<${shared}>`);
+		const firstBlock = xml.indexOf("<first_note ");
+		expect(secondBlock).toBeGreaterThanOrEqual(0);
+		expect(sharedGroup).toBeGreaterThan(secondBlock);
+		expect(firstBlock).toBeGreaterThan(sharedGroup);
+	});
 });
 
 describe("held placements are written by no edit", () => {
@@ -752,7 +824,7 @@ describe("held placements are written by no edit", () => {
 				},
 			}),
 		).toContain(
-			"A new form can't hold where a published app keeps its case changes, since no edit chooses that. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening` and each case change's `placement`, and the form takes the placements its shape gives.",
+			"A new form uses the placements its shape gives. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening`, `caseChangeGroups` and each case change's `placement`.",
 		);
 	});
 });

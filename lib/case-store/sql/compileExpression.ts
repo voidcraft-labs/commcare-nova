@@ -433,6 +433,13 @@ export function compileExpression(
 						when n >= 2147483647 then 2147483647
 						when n <= 0 then 0 else trunc(n)::int end))`;
 			}
+			if (expr.kind === "call" && expr.fn === "string-length") {
+				const value = compileReadingText(expr.args[0], ctx);
+				// Java counts UTF-16 code units. Add one for each supplementary character.
+				return sql<number>`(select char_length(v) + char_length(
+					regexp_replace(v collate "C", U&'[^\\0001-\\FFFF]', '', 'g'))
+					from (select coalesce((${value})::text, '') as v offset 0) as input)`;
+			}
 			if (expr.kind === "call" && expr.fn === "string") {
 				const answer = submittedAnswerOperand(expr);
 				if (answer !== undefined)
