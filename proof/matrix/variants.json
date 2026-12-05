@@ -40421,20 +40421,43 @@
 	{
 		"id": "hq-questions/save-to-case-choose-platform-owned-type",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-case-type-given-as-an-xpath",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
+		"entry": "questions/a-case-type-choice-with-its-original-editor-guard-label",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_choose_platform_owned_type"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "household"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/typeChoice/otherwise",
+				"value": "commcare-user"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/typeChoice/keepPrimaryGuardLabel",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-undeclared-type-without-primary-restore",
@@ -41246,20 +41269,33 @@
 	{
 		"id": "hq-questions/save-to-case-id-calculates-a-prefixed-uuid",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
+		"entry": "questions/savetocase-case-id-expression-on-a-create",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_id_calculates_a_prefixed_uuid"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/target/expr/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/target/expr/parts/1/fn",
+				"value": "uuid"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-number-call-in-write",
