@@ -39,7 +39,7 @@ import {
 	loadAppInTransaction,
 } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
-import { createReadyAsset } from "@/lib/db/mediaAssets";
+import { createReadyAsset, insertReadyAsset } from "@/lib/db/mediaAssets";
 import { getAppDb, withAppTx } from "@/lib/db/pg";
 import {
 	loadThread,
@@ -80,7 +80,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
-import { gcsObjectKeyFor } from "@/lib/domain/multimedia";
+import { asMediaAssetId, gcsObjectKeyFor } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { createManagedLookupTablesInTransaction } from "@/lib/lookup/managed";
 import { createLookupRow, createLookupTable } from "@/lib/lookup/service";
@@ -1525,31 +1525,25 @@ export async function createSmokeBuilders(
 			const groupedList = groupedModule.caseListConfig;
 			if (!state || !note || !groupedList)
 				throw new Error("The saved HQ list needs its action and both fields.");
-			// Use the fixture Project's seeded object for the imported image.
-			const columns = groupedList.columns.map((column) =>
-				column.kind === "image-map"
-					? {
-							...column,
-							mapping: column.mapping.map((image) => ({
-								...image,
-								assetId,
-								filesByCode: undefined,
-								imageOverrides: undefined,
-							})),
-						}
-					: column,
-			);
+			const [importedImage] = broughtIn.media?.files ?? [];
+			if (!importedImage || importedImage.contentHash !== contentHash)
+				throw new Error("The retained HQ icon must match the seeded image bytes.");
+			const groupedAssetId = asMediaAssetId(importedImage.assetId);
+			await insertReadyAsset({
+				assetId: groupedAssetId,
+				owner: SEED.userId,
+				project_id: seedProjectId,
+				contentHash,
+				mimeType: "image/png",
+				kind: "image",
+				extension: ".png",
+				sizeBytes: bytes.length,
+				gcsObjectKey: gcsObjectKeyFor(seedProjectId, contentHash, ".png"),
+				originalFilename: "grouped-record-visit.png",
+				mediaFormat: "png",
+			});
 			const edited = mutationCommitVerdict(
-				{
-					...grouped,
-					modules: {
-						...grouped.modules,
-						[groupedModule.uuid]: {
-							...groupedModule,
-							caseListConfig: { ...groupedList, columns },
-						},
-					},
-				},
+				grouped,
 				[
 					{
 						kind: "updateField",
@@ -1633,6 +1627,7 @@ export async function createSmokeBuilders(
 					appId,
 					assetId,
 					bytes: bytes.toString("base64"),
+					groupedAssetId,
 					groupedRoute: buildUrl(`/build/${groupedAppId}`, {
 						kind: "cases",
 						moduleUuid: groupedModule.uuid,

@@ -42,7 +42,7 @@ test("an imported grouped Results icon applies the Nova edit only to the group c
 	tag: "@seed:list-icon-action",
 }, async ({ page, scenario }) => {
 	const { listIconAction: fixture } = seedFor(scenario, "list-icon-action");
-	await page.route(`**/api/media/${fixture.assetId}`, (route) =>
+	await page.route(`**/api/media/${fixture.groupedAssetId}`, (route) =>
 		route.fulfill({
 			contentType: "image/png",
 			body: Buffer.from(fixture.bytes, "base64"),
