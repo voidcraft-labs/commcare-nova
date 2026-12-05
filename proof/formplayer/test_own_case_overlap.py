@@ -42,7 +42,7 @@ def _open_followup(web, title):
     return screen
 
 
-def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", note_relevance=False):
+def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", note_relevance=False, case_name=None):
     from corehq.form_processor.models import CommCareCase
 
     observations = {}
@@ -87,6 +87,12 @@ def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", n
                 assert len(selected_blocks) == blocks, etree.tostring(root)
                 observed = CommCareCase.objects.get_case(CASE_ID, served.domain)
                 assert observed.get_case_property("note") == final
+                if case_name is not None:
+                    assert observed.name == case_name
+                    assert [
+                        node.text for block in selected_blocks
+                        for node in block.findall(f"{CASE_NS}update/{CASE_NS}case_name")
+                    ] == [case_name], etree.tostring(root)
                 observations[branch] = {
                     "writes": writes, "case": CASE_ID, "final": observed.get_case_property("note"),
                     "blocks": len(selected_blocks),
@@ -228,6 +234,47 @@ def test_an_authored_update_precedes_case_management_for_the_same_case(
     evidence("own-case-overlap", {
         "ordinary": ordinary, "paired": paired, "positioned": positioned, "authoredOnly": authored_only, **fixed,
     })
+
+
+def test_an_authored_rename_and_property_update_precede_case_management(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence,
+):
+    from proof.matrix.variants.questions import MENU_CASE, _block, _edit, _with_blocks
+
+    document = formplayer_documents[BASE]
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        with unit.operation("own-case-overlap:rename", BASE.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=BASE, operation=unit.operation)
+        name = "Renamed household"
+        block = _block(
+            "again", "household", "<update><case_name/><note/></update>", MENU_CASE,
+            [("update/case_name", f'calculate="&apos;{name}&apos;"'),
+             ("update/note", 'calculate="concat(&apos;Member: &apos;, /data/new_member)"')],
+        )
+        _edit(
+            authoring, app_id, "a rename beside a managed property",
+            lambda source: _with_blocks(
+                source, [block], data_before="<visited />", binds_before="<itext>", group_after="<h:body>",
+            ),
+            form=2,
+        )
+        first = f"Member: {AUTHORED}"
+        controls = [
+            ("yes", [first, MANAGED], MANAGED, 2),
+            ("no", [first, None], "", 2),
+        ]
+        native = _worker(unit, app_id, document, formplayer_runner, "author-rename", controls, case_name=name)
+        title = _republish_overlap(unit, app_id, "author-rename", editor_driver, evidence)
+        reopened = _worker(
+            unit, app_id, document, formplayer_runner, "author-rename-reopened", controls,
+            title=title, case_name=name,
+        )
+        assert reopened == native
+    evidence("own-case-overlap-with-rename", native)
 
 
 @pytest.mark.parametrize("advanced", [False, True], ids=["basic", "advanced"])

@@ -2,12 +2,16 @@ import { z } from "zod";
 import type { BlueprintDoc } from "./blueprint";
 import { type IconRef, iconRefSchema } from "./builtinIcons";
 import { caseImageMapFile } from "./caseImageFiles";
+import { caseScalarTextGuards } from "./caseScalarTextGuard";
+import { fieldHasWorkerControl, formOfField } from "./fieldForm";
+import { fieldKindCarriesValidation } from "./fields";
 import {
 	type EffectiveAppLocalization,
 	languageTagSchema,
 	languageWireCodeSchema,
 } from "./localization";
 import {
+	type Media,
 	type MediaAssetId,
 	mediaAssetIdSchema,
 	storedFormMedia,
@@ -653,38 +657,43 @@ function ordinaryNavigationAsset(
 	)
 		return true;
 	const kind = role === "icon" ? "image" : "audio";
+	const suppliesFile = (media: Media | undefined) =>
+		storedFormMedia(media, language, app.defaultLanguage)?.[kind] === asset;
 	for (const field of Object.values(doc.fields)) {
+		if (!fieldHasWorkerControl(field.kind)) continue;
 		if (
-			Object.values(field.retainedMedia ?? {}).some(
-				(media) =>
-					storedFormMedia(media, language, app.defaultLanguage)?.[kind] ===
-					asset,
+			suppliesFile(
+				field.retainedMedia?.label ??
+					("label_media" in field ? field.label_media : undefined),
+			) ||
+			suppliesFile(field.retainedMedia?.hint) ||
+			suppliesFile(
+				field.retainedMedia?.help ??
+					("help_media" in field ? field.help_media : undefined),
 			)
 		)
 			return true;
 		if (
-			"label_media" in field &&
-			storedFormMedia(field.label_media, language, app.defaultLanguage)?.[
-				kind
-			] === asset
-		)
-			return true;
+			suppliesFile(field.retainedMedia?.constraintMsg) &&
+			fieldKindCarriesValidation(field.kind)
+		) {
+			const form = formOfField(doc, field.uuid);
+			if (
+				("validate" in field && field.validate !== undefined) ||
+				(form !== undefined && caseScalarTextGuards(doc, form).has(field.uuid))
+			)
+				return true;
+		}
 		if (
-			"help_media" in field &&
-			storedFormMedia(field.help_media, language, app.defaultLanguage)?.[
-				kind
-			] === asset
+			field.kind === "repeat" &&
+			(suppliesFile(field.retainedMedia?.["add-caption"]) ||
+				suppliesFile(field.retainedMedia?.["add-empty-caption"]))
 		)
 			return true;
 		if (
 			(field.kind === "single_select" || field.kind === "multi_select") &&
 			field.optionsSource.kind === "inline" &&
-			field.optionsSource.options.some(
-				(option) =>
-					storedFormMedia(option.media, language, app.defaultLanguage)?.[
-						kind
-					] === asset,
-			)
+			field.optionsSource.options.some((option) => suppliesFile(option.media))
 		)
 			return true;
 	}
@@ -698,7 +707,7 @@ export function navigationMediaProblemText(
 	if (problem.kind === "language-outside-app")
 		return "This menu file names a language outside the app. Choose a language the app includes.";
 	if (problem.kind === "override-needs-package")
-		return "CommCare needs an ordinary media field to include this translated file in the full installation.";
+		return "This translated file needs a question or menu that includes it in the installation. Choose another file or attach this one where the installation can find it.";
 	return problem.role === "icon"
 		? "Choose a shared icon before adding an icon in another language, or clear the translated icon."
 		: "Choose a shared spoken label before adding audio in another language, or clear its translated audio.";
