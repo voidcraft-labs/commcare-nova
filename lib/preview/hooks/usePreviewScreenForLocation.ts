@@ -20,6 +20,7 @@ import {
 	usePreviewDevice,
 	usePreviewEntryPointLaunch,
 	usePreviewMenuCaseSelections,
+	usePreviewParentCaseRequest,
 	usePreviewTaskContinuation,
 } from "@/lib/session/hooks";
 import { continuesPreviewCommand } from "../taskContinuation";
@@ -40,6 +41,7 @@ export function usePreviewScreenForLocation(loc: Location): PreviewScreen {
 		endpointLaunch?.ignoreDisplayConditions === true &&
 		JSON.stringify(endpointLaunch.location) === JSON.stringify(loc);
 	const menuCaseSelections = usePreviewMenuCaseSelections();
+	const parentRequest = usePreviewParentCaseRequest();
 	const continuation = usePreviewTaskContinuation();
 	const continuesExistingTask =
 		mode === "preview" && continuesPreviewCommand(continuation, loc);
@@ -83,16 +85,22 @@ export function usePreviewScreenForLocation(loc: Location): PreviewScreen {
 	const requiredCaseAdmissionModuleUuid = useMemo(() => {
 		if (continuesExistingTask) return undefined;
 		if (directRunningModuleUuid === undefined) return undefined;
+		const selectingFor =
+			parentRequest?.selectingModuleUuid === directRunningModuleUuid
+				? parentRequest.returnModuleUuids.at(-1)
+				: undefined;
 		return previewMenuCaseContext(
 			menuSource,
 			directRunningModuleUuid,
 			menuCaseSelections,
+			selectingFor,
 		).requiredParentCase &&
-			previewLeafAsksParentCase(
-				menuSource.doc,
-				directRunningModuleUuid,
-				leafFormUuid,
-			)
+			(selectingFor !== undefined ||
+				previewLeafAsksParentCase(
+					menuSource.doc,
+					directRunningModuleUuid,
+					leafFormUuid,
+				))
 			? directRunningModuleUuid
 			: undefined;
 	}, [
@@ -100,6 +108,7 @@ export function usePreviewScreenForLocation(loc: Location): PreviewScreen {
 		leafFormUuid,
 		menuCaseSelections,
 		menuSource,
+		parentRequest,
 		continuesExistingTask,
 	]);
 

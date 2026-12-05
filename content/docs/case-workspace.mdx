@@ -498,6 +498,13 @@ forms with every eligible case, even when the list would show them on several
 pages. If more cases match than the maximum allows, the app stops before opening
 the form. An empty list still offers its usual search or registration options.
 
+A menu can list a form from another menu. An edit to the form appears in both
+places. For a related-case form, the original menu supplies the record types
+and the order in which records are chosen. A menu listing the form can provide
+its own case columns and filters. When both menus have a parent selection, the
+listing menu can also supply the screen for that immediate parent. Preview uses
+the cases chosen on the route the worker opened.
+
 Use several-case selection only when a follow-up or close form can run over the
 complete set. That form can belong to the module itself. A parent menu that is
 only its case list can also carry the set into a child that uses the same case type, also chooses
@@ -1380,6 +1387,12 @@ reads. Nova keeps the exact names when you bring the app in, including names
 on a linked case. CommCare HQ's form editor can show a property-name error on
 the question's first mapping and still save the mapping. You can edit the
 mapping in HQ's Case Management settings.
+
+CommCare HQ's Data Dictionary can list property names up to 255 characters.
+HQ can preserve longer names in a form and receive their values from a worker.
+For a property written by a form, HQ limits the XML name to 50,000 UTF-8 bytes.
+A form can still save to a longer property name that CommCare can read. Nova
+keeps that name so the form continues to write to the same property.
 
 Select a search field, result item, or detail item to edit its data source,
 label, matching behavior, or formatting in the right sidebar. Returning to a

@@ -31,6 +31,7 @@ import { previewExpressionContext } from "@/lib/preview/engine/expressionContext
 import type { PreviewEntryChoice } from "@/lib/session/types";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import { caseListMenuItemSelection } from "../caseListMenuItemRoute";
+import { previewCaseSelectionPath } from "../caseSelectionNavigation";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
 import type { CaseRowWithCalculated } from "../engine/caseDataBindingTypes";
 import {
@@ -413,7 +414,7 @@ function appTestParentSelectors(
 				"This worker cannot open the required menu.",
 			);
 		if (current !== moduleUuid) selectors.unshift(current);
-		current = previewMenuCaseContext(doc, current, state.selections)
+		current = previewMenuCaseContext(doc, current, state.selections, moduleUuid)
 			.requiredParentCase?.moduleUuid;
 	}
 	return selectors;
@@ -575,6 +576,7 @@ export function appTestFormOpening(
 	const snapshot = scoped ?? state.deviceCases;
 	const entry = entrySessionData(context.doc, formUuid, {
 		appId: undefined,
+		routeModuleUuid: moduleUuid,
 		entryKey: "",
 		boundCases: [],
 		menuSelections: state.selections,
@@ -729,7 +731,16 @@ export function selectAppTestRecords(
 		};
 	}
 	/* A route listing another menu's forms takes its case type and selection from its source. */
-	const mod = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
+	const route = appTestParentRequestOf(screen)?.requestingModuleUuid;
+	const step =
+		route &&
+		previewCaseSelectionPath(context.doc, route).find(
+			({ detail }) => detail === screen.moduleUuid,
+		);
+	const mod = menuWithInheritedCaseSettings(
+		context.doc,
+		step ? step.source : screen.moduleUuid,
+	);
 	if (
 		!mod?.caseType ||
 		rows.length === 0 ||
