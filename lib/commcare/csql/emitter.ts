@@ -48,7 +48,10 @@ import {
 } from "@/lib/domain/expression/geopoint";
 import { normalizeRelationEvaluationScopes } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import { normalizeRelationPropertyReads } from "@/lib/domain/expression/normalizeRelationReads";
-import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
+import {
+	formatNumeric,
+	serverNumberKeyword,
+} from "@/lib/domain/expression/numberLiteral";
 import { searchIndexedComparison } from "@/lib/domain/expression/searchIndexedComparison";
 import { asTemporalType } from "@/lib/domain/expression/temporalType";
 import {
@@ -1242,6 +1245,8 @@ function termValue(term: Term): CsqlNode {
 	switch (term.kind) {
 		case "literal":
 			if (term.value === null) return c.literal("");
+			if (term.serverNumber && typeof term.value === "string")
+				return c.number(term.value);
 			if (typeof term.value === "number") return c.number(term.value);
 			if (typeof term.value === "boolean")
 				return c.literal(term.value ? "true" : "false");
@@ -1373,7 +1378,9 @@ function valueList(
 					k: "item" as const,
 					value:
 						literal.k === "number"
-							? formatNumeric(literal.value)
+							? typeof literal.value === "number"
+								? formatNumeric(literal.value)
+								: serverNumberKeyword(literal.value)
 							: literal.k === "literal"
 								? literal.value
 								: "",

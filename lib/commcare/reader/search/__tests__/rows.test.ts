@@ -1030,32 +1030,31 @@ describe("a menu whose forms do not read the search", () => {
 		}
 	});
 
-	it("keeps the large integer and refuses near-neighbor float tokens whose value would print as an integer", async () => {
-		for (const [literal, findings] of [
-			["2147483648", []],
-			[
-				"2147483648.0",
-				["case-search/xpath-query-condition-nova-s-checker-refuses"],
-			],
-			[
-				"-2147483649.0",
-				["case-search/xpath-query-condition-nova-s-checker-refuses"],
-			],
-			[
-				"9007199254740991.1",
-				["case-search/xpath-query-condition-nova-s-checker-refuses"],
-			],
-		] as const) {
+	it("keeps the native number token that determines a Search keyword", async () => {
+		for (const token of [
+			"3.0",
+			"-0.0",
+			"2147483648",
+			"2147483648.0",
+			"-2147483649.0",
+			"9007199254740991.6",
+			"9007199254740993",
+		]) {
+			const expression = `born = ${token}`;
 			const reading = await readLists(typed(doc(), { born: "date" }), {
 				edit: (app) => {
 					rowsOf(app).push({
 						property: "_xpath_query",
 						doc_type: "DefaultCaseSearchProperty",
-						defaultValue: `"born = ${literal}"`,
+						defaultValue: `"${expression}"`,
 					});
 				},
 			});
-			expect(closedCodes(reading), literal).toEqual(findings);
+			expect(closedCodes(reading), token).toEqual([]);
+			const predicate = listOf(reading).searchCondition;
+			if (predicate === undefined || reading.ctx.doc === undefined)
+				throw new Error(`Reader lost ${expression}.`);
+			expect(oneRow(reading.ctx.doc, predicate)).toContain(expression);
 		}
 	});
 

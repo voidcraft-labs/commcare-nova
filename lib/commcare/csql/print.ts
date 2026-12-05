@@ -15,7 +15,10 @@
  * `if(count(<input>), <clause>, 'match-all()')`, its guards inside the
  * presence branch.
  */
-import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
+import {
+	formatNumeric,
+	isServerNumberText,
+} from "@/lib/domain/expression/numberLiteral";
 import { w } from "../xpath/wire/builders";
 import type { WireExpr } from "../xpath/wire/tree";
 import {
@@ -145,7 +148,10 @@ function print(node: CsqlNode, prec: number, out: CsqlSegment[]): void {
 			text(out, quoteLiteral(node.value, "csql"));
 			return;
 		case "number":
-			text(out, formatNumeric(node.value));
+			if (typeof node.value === "number") text(out, formatNumeric(node.value));
+			else if (isServerNumberText(node.value)) text(out, node.value);
+			else
+				throw new Error("Invalid numeric token in a server Search condition.");
 			return;
 		case "json-list":
 			text(out, "'[");

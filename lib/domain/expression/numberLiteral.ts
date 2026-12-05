@@ -3,6 +3,22 @@ import { openJdk17DoubleToString } from "./openJdk17DoubleString";
 const LONG_MIN = BigInt("-9223372036854775808");
 const LONG_MAX = BigInt("9223372036854775807");
 
+/** The server's parser distinguishes an integer token from a double token.
+ * A string keeps both the distinction and digits that JSON numbers would lose. */
+export function isServerNumberText(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		/^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(value) &&
+		Number.isFinite(Number(value))
+	);
+}
+
+export function serverNumberKeyword(value: string): string {
+	return value.includes(".")
+		? openJdk17DoubleToString(Number(value))
+		: BigInt(value).toString();
+}
+
 /**
  * Native answer text for a finite numeric result assigned to a select.
  * Core's Recalculate.wrapData first narrows numbers within 1e-9 of their

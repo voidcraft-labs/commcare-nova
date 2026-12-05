@@ -8,8 +8,12 @@ from proof.editors import pages
 from proof.formplayer import apps
 from proof.formplayer.walk import screen_kind
 from proof.hq import operations
+from proof.hq.conftest import nova_shaped_upload
+from proof.hq import redis as hq_redis
+from proof.hq.seams import also_granted, api_rate_limits
+from proof.matrix import retain
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases.case_lists import save_list
+from proof.matrix.bases.case_lists import BASE, save_list
 from proof.observe import casedata
 from proof.webapps import hq as webapps_hq
 
@@ -28,6 +32,8 @@ VISITS = "count(instance('casedb')/casedb/case[@case_type = 'visit'])"
 def test_hq_keeps_a_case_filter_using_another_restored_types_count(
     hq, formplayer_runner, editor_driver, formplayer_documents, evidence, quantity, visits, offered,
 ):
+    from corehq import privileges
+
     document = formplayer_documents["hq-case-lists"]
     database = casedata.document_case_database(document)
     sample = next(case for case in database.cases if case.case_type == "patient")
@@ -43,18 +49,59 @@ def test_hq_keeps_a_case_filter_using_another_restored_types_count(
             author, project.app_id, 0, columns=[column.to_json() for column in list_view.columns],
             sort_elements=[], filter=expression,
         )
-        with project.released(
-            formplayer_runner, driver=editor_driver, saves=((pages.CASE_LIST, project.module_id(0)),),
-            database=database,
-        ) as release, release.run("restored-count"):
-            assert release.doc["modules"][0]["case_details"]["short"]["filter"] == expression
-            web = apps.web(formplayer_runner, release)
-            top = web.navigate()
-            titles = [command["displayText"] for command in top["commands"]]
-            response = web.navigate([str(titles.index("Patients"))])
-            if screen_kind(response) == "commands":
-                response = web.navigate([*response["selections"], str(len(response["commands"]) - 1)])
-            assert screen_kind(response) == "entities", response
-            ids = {entity["id"] for entity in response.get("entities") or []}
-            evidence("restored-type-count", {"expression": expression, "visits": visits, "ids": sorted(ids)})
-            assert ids == ({case.case_id for case in patients} if offered else set())
+        def observe(stage, title):
+            with project.released(
+                formplayer_runner, driver=editor_driver,
+                saves=((pages.CASE_LIST, project.module_id(0)),), database=database,
+            ) as release, release.run(f"restored-count:{stage}"):
+                held = release.doc["modules"][0]["case_details"]["short"]["filter"]
+                if stage == "source":
+                    assert held == expression
+                else:
+                    assert "case_type = 'visit'" in held and " div " in held, held
+                web = apps.web(formplayer_runner, release)
+                top = web.navigate()
+                titles = [command["displayText"] for command in top["commands"]]
+                response = web.navigate([str(titles.index(title))])
+                if screen_kind(response) == "commands":
+                    response = web.navigate([*response["selections"], str(len(response["commands"]) - 1)])
+                assert screen_kind(response) == "entities", response
+                ids = {entity["id"] for entity in response.get("entities") or []}
+                evidence(f"restored-type-count-{stage}", {
+                    "filter": held, "visits": visits, "ids": sorted(ids),
+                })
+                assert ids == ({case.case_id for case in patients} if offered else set())
+
+        observe("source", "Patients")
+        original = operations.held_app(project.unit, project.app_id)
+        original_id = original.modules[0].unique_id
+        form_ids = [(form.unique_id, form.xmlns) for form in original.get_forms()]
+        with hq_redis.shared(None), project.unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(project.unit):
+            credential = operations.seed_api_user(project.unit, "list-count@example.invalid", edit_locations=True)
+            answers = retain.app_reads(author, project.app_id, credential)
+            data, media = retain.project_data_reads(author, project.app_id, credential)
+        reading = retain.reading_input(answers, data, media, BASE, claims="full")
+        [result] = retain.run_bundle([{
+            "id": "read-restored-type-count", "mode": "first-read", "input": reading,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert result["kind"] == "read", result.get("findings")
+        doc = result["held"][0]["found"]
+        assert "visit" not in [case_type["name"] for case_type in doc["caseTypes"]]
+        title = "Patients on this device"
+        [result] = retain.run_bundle([{
+            "id": "republish-restored-type-count", "mode": "first-read", "input": reading,
+            "emitApplication": {
+                "appId": project.app_id, "domain": project.unit.domain,
+                "mutations": [{"kind": "renameModule", "uuid": doc["moduleOrder"][0], "newId": title}],
+            },
+        }])
+        application = result["application"]
+        uploaded = operations.apply_upload(
+            project.unit, nova_shaped_upload(application, application["name"], app_id=project.app_id),
+        )
+        assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        assert project.module_id(0) == original_id
+        observe("reopened", title)
+        saved = operations.held_app(project.unit, project.app_id)
+        assert [(form.unique_id, form.xmlns) for form in saved.get_forms()] == form_ids

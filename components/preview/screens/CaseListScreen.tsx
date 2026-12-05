@@ -272,7 +272,7 @@ import {
 	type PreviewSearchEnvironment,
 	type SearchScreenXPath,
 	searchChoicesReadRestoredCases,
-	searchRequirementsReadRestoredCases,
+	searchConstraintsReadRestoredCases,
 } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { searchOutcomeFromLoad } from "@/lib/preview/engine/searchPhase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
@@ -925,13 +925,13 @@ export function CaseListScreen({
 	const currentSearchScreen = useRef(current);
 	currentSearchScreen.current = current;
 	const clearFormRef = useRef<SearchFormClear>(null);
-	const waitsForRequiredCases =
+	const waitsForConstraintCases =
 		navigationDeviceCases.snapshot === null &&
 		((platformRules.searchFieldChecks &&
-			searchRequirementsReadRestoredCases(config?.searchInputs ?? [])) ||
+			searchConstraintsReadRestoredCases(config?.searchInputs ?? [])) ||
 			searchChoicesReadRestoredCases(config?.searchInputs ?? []));
-	const requiredCasesFailed =
-		waitsForRequiredCases && deviceCaseLoad.status === "error";
+	const constraintCasesFailed =
+		waitsForConstraintCases && deviceCaseLoad.status === "error";
 	const searchRun = useSearchInputRunState({
 		scopeKey: JSON.stringify([
 			scopeEpoch,
@@ -948,7 +948,7 @@ export function CaseListScreen({
 		environment: searchEnvironment,
 		rules: platformRules,
 		lookupLoadFailed: lookupStatus.kind === "error",
-		waitsForRequiredCases,
+		waitsForConstraintCases,
 	});
 	/* The submission whose search found nothing on a phone, which keeps the
 	 * search screen with the answers as typed (`caseListStep`). */
@@ -4388,7 +4388,7 @@ export function CaseListScreen({
 				</div>
 				{accessPhase === "authorized" &&
 					searchRun.pending === true &&
-					(requiredCasesFailed ? (
+					(constraintCasesFailed ? (
 						<CasesLoadFailureNotice
 							onRetry={deviceCaseLoad.retry}
 							deviceCasesFailed
@@ -5000,7 +5000,7 @@ export function CaseListScreen({
 			{step === "results" &&
 				accessPhase === "authorized" &&
 				searchRun.pending === true &&
-				(requiredCasesFailed ? (
+				(constraintCasesFailed ? (
 					<CasesLoadFailureNotice
 						onRetry={deviceCaseLoad.retry}
 						deviceCasesFailed

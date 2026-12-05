@@ -665,11 +665,16 @@ field searches the information of its own name with exact matching or project
 space matching. For a value the search never matches by its name, add a
 **Hidden value** instead.
 
-A Search rule brought in from HQ can read a property from the record at a
-given position among the worker's restored records. The rule can use all
-restored records or filter by record type first. Preview uses its own restore
-order. Two workers with different sync histories can get different values
-from the same position.
+A Search rule can read a property or record ID from a given position among
+the worker's restored records. It can filter the records before choosing
+the position. Preview uses its own restore order. Two workers with different
+sync histories can get different values from the same position.
+
+In Web Apps, a Search field's requirement or check can count restored records
+across types, or count only records that meet its conditions. For a rule that
+counts or reads restored records, Preview settings can record whether the
+destination's restore contains the worker's profile record. Choose **Absent**
+when the destination's restore excludes it.
 
 Preview uses the selected destination's search settings. A search returns up to
 500 records, or 1,500 when the destination has the higher limit. When a form

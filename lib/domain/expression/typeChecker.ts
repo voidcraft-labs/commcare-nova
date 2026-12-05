@@ -90,7 +90,7 @@ import {
 } from "./instantOperand";
 import { numericAnswerText } from "./numberLiteral";
 import { repeatHasAtMostOneRow } from "./openingRepeat";
-import { serverOnlySearchSlot } from "./profiles";
+import { isSearchPromptConstraint, serverOnlySearchSlot } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import {
 	ANY_TYPE,
@@ -102,7 +102,6 @@ import {
 	isDateOrDatetime,
 	isNumeric,
 	isRestoredCaseCountSource,
-	isSearchRequiredCaseQuery,
 	isValueStorageAssignable,
 	isWriteAssignable,
 	literalShape,
@@ -113,8 +112,6 @@ import {
 	positionedRestoredSearchProperty,
 	type RecordPosition,
 	recordPositionVerdict,
-	restoredCasePropertyMatch,
-	restoredSearchIndexMatch,
 	TEXT_SHAPED_TYPES,
 	TIME_ORDERING_MESSAGE,
 	typesCompatible,
@@ -1049,45 +1046,18 @@ export function checkExpression(
 			},
 		});
 
-	const isDeclaredRestoredText = (
-		caseType: string | undefined,
-		property: string,
-	) =>
-		!Object.hasOwn(STANDARD_CASE_LIST_PROPERTY_DATA_TYPES, property) &&
-		ctx.facts.caseTypes
-			.find((one) => one.name === caseType)
-			?.properties.some(
-				(one) => one.name === property && (one.data_type ?? "text") === "text",
-			) === true;
-	if (slot.slot === "search_input_required_when") {
+	if (isSearchPromptConstraint(slot.slot)) {
 		walkExpression(expression, {
 			visitExpression(node, path) {
-				const match = restoredCasePropertyMatch(node);
-				const index = restoredSearchIndexMatch(node);
-				const restored = match ?? index;
-
 				if (
-					restored !== undefined &&
-					(!isDeclaredRestoredText(restored.caseType, restored.property) ||
-						(match?.match.kind === "property" &&
-							!isDeclaredRestoredText(match.caseType, match.match.value)))
-				)
-					errors.push({
-						path,
-						code: "arm-unavailable",
-						reason: "search-required-case-property-type",
-						message:
-							"Choose a text property of the cases this Search requirement counts.",
-					});
-				if (
-					isSearchRequiredCaseQuery(node) &&
+					isRestoredCaseCountSource(node) &&
 					(path.at(-2) !== "count" || path.at(-1) !== "via")
 				) {
 					errors.push({
 						path,
 						code: "arm-unavailable",
 						message:
-							"You can count the worker’s restored cases in this requirement.",
+							"You can count the worker’s restored cases in this Search rule.",
 						reason: "search-required-cases-count-only",
 					});
 				}
@@ -1592,12 +1562,11 @@ function admission(
 		)
 			return undefined;
 		const restoredQuery =
-			ctx.slot.slot === "search_input_required_when"
-				? isSearchRequiredCaseQuery
-				: ctx.slot.slot === "case_list_column_expression" ||
-						ctx.slot.slot === "case_list_filter"
-					? isRestoredCaseCountSource
-					: undefined;
+			isSearchPromptConstraint(ctx.slot.slot) ||
+			ctx.slot.slot === "case_list_column_expression" ||
+			ctx.slot.slot === "case_list_filter"
+				? isRestoredCaseCountSource
+				: undefined;
 		if (
 			restoredQuery !== undefined &&
 			(restoredQuery(expression) ||
@@ -2009,12 +1978,16 @@ function termAdmission(
 	const row = activeRowScope(ctx);
 	const requiredIndex =
 		term.kind === "case-index" &&
-		ctx.slot.slot === "search_input_required_when" &&
+		(isSearchPromptConstraint(ctx.slot.slot) ||
+			serverOnlySearchSlot(profile)) &&
 		row?.kind === "case" &&
 		row.root === "casedb" &&
-		row.caseType !== undefined &&
 		term.caseType === row.caseType;
-	if (requiredIndex && hasInterpolatedNamePeriod(term.identifier))
+	if (
+		requiredIndex &&
+		ctx.slot.slot === "search_input_required_when" &&
+		hasInterpolatedNamePeriod(term.identifier)
+	)
 		return refusal(
 			"arm-unavailable",
 			"CommCare HQ would replace the period in this relationship name. Choose a relationship name without a period.",
@@ -2072,15 +2045,14 @@ function termAdmission(
 			"form-answer-unavailable",
 			"Form answers are not available in this setting. Save the answer to the case and read it there.",
 		);
-	const requiredCaseRow =
-		ctx.slot.slot === "search_input_required_when"
-			? ctx.rows.at(-1)
-			: undefined;
+	const constraintCaseRow = isSearchPromptConstraint(ctx.slot.slot)
+		? ctx.rows.at(-1)
+		: undefined;
 	if (
 		term.kind === "prop" &&
 		!profile.caseData &&
 		!(ctx.slot.slot === "search_button_display_condition" && caseScope(ctx)) &&
-		!(requiredCaseRow?.kind === "case" && requiredCaseRow.root === "casedb")
+		!(constraintCaseRow?.kind === "case" && constraintCaseRow.root === "casedb")
 	)
 		return refusal(
 			"case-data-unavailable",
@@ -3873,6 +3845,16 @@ function inferTerm(
 	switch (term.kind) {
 		case "literal":
 			if (
+				term.serverNumber &&
+				"profile" in ctx &&
+				!serverOnlySearchSlot(ctx.profile)
+			)
+				return fail(
+					"arm-unavailable",
+					"This number spelling is available in server Search conditions.",
+					"server-number",
+				);
+			if (
 				term.data_type === "datetime" &&
 				typeof term.value === "string" &&
 				(literalShape(term.value)?.fractionDigits ?? 0) > 3
@@ -4285,7 +4267,8 @@ function inferTerm(
 				: nodes(type, "string");
 		}
 		case "case-type":
-			return ctx.facts.caseTypes.some((type) => type.name === term.caseType)
+			return readsRestoredTypeName(ctx) ||
+				ctx.facts.caseTypes.some((type) => type.name === term.caseType)
 				? scalar("text")
 				: fail("unknown-case-type", `Unknown case type '${term.caseType}'.`);
 		case "search-result-field": {
@@ -4334,6 +4317,7 @@ function inferTerm(
 			if (
 				term.attribute &&
 				!restoredCaseAttribute(term.name) &&
+				!CASE_NODE_ATTRIBUTE_PROPERTIES.has(term.name) &&
 				(!("slot" in ctx) || !choiceRowsAlwaysEmpty(ctx))
 			) {
 				return fail(
@@ -4346,7 +4330,9 @@ function inferTerm(
 				"root" in row &&
 				row.root === "casedb" &&
 				"slot" in ctx &&
-				isQueriedChoiceSlot(ctx.slot.slot)
+				(isQueriedChoiceSlot(ctx.slot.slot) ||
+					isSearchPromptConstraint(ctx.slot.slot) ||
+					serverOnlySearchSlot(ctx.profile))
 				? nodes("text", "string")
 				: fail(
 						"row-scope",
@@ -5024,9 +5010,14 @@ function caseTypeOrderingError(path: CheckPath): CheckError {
 			"Case types can be compared only as equal or not equal. You can check whether the case type is one you choose.",
 	};
 }
-/** A text literal opposite the record's case type names a case type, which
- * must be one of the app's (a literal a parser has not turned into a
- * `case-type` leaf, as `in` keeps its values). */
+/** A restore can contain case types maintained by another app or retired
+ * from this app's catalog. Its type predicate reads the stored case name. */
+function readsRestoredTypeName(ctx: TypingContext): boolean {
+	const row = activeRowScope(ctx);
+	return row?.kind === "case" && "root" in row && row.root === "casedb";
+}
+
+/** A text comparison uses a declared type outside the worker's restore. */
 function checkCaseTypeLiteral(
 	left: Expression,
 	right: Expression,
@@ -5053,6 +5044,7 @@ function caseTypeLiteralError(
 	if (
 		typeof literal.value !== "string" ||
 		literal.data_type !== undefined ||
+		readsRestoredTypeName(ctx) ||
 		ctx.facts.caseTypes.some((type) => type.name === literal.value)
 	)
 		return;
@@ -5359,21 +5351,11 @@ function csqlFindings(
 		const position = csqlPositionAt(positions, path);
 		if (node.kind === "cases" && restoredCasePosition(node) !== undefined) {
 			const carrier = parent && positionedRestoredSearchProperty(parent.node);
-			const isText =
-				carrier !== undefined &&
-				(carrier.caseType === undefined ||
-					ctx.facts.caseTypes
-						.find((one) => one.name === carrier.caseType)
-						?.properties.some(
-							(one) =>
-								one.name === carrier.property &&
-								(one.data_type ?? "text") === "text",
-						));
-			if (position !== "runtime" || !isText)
+			if (position !== "runtime" || carrier === undefined)
 				found.push({
 					...refusal(
 						"arm-unavailable",
-						"Search can read one Text property from a restored case selected by position, across all cases or within one type.",
+						"Search can read one property from a restored case selected by position.",
 						"restored-case-position-projection",
 					),
 					path,

@@ -247,7 +247,7 @@ import {
 	evaluatePreviewSearchExpression,
 	type PreviewSearchEnvironment,
 	parseExcludedOwnerIds,
-	searchRequirementsReadRestoredCases,
+	searchConstraintsReadRestoredCases,
 } from "./searchExpressionEvaluation";
 import {
 	searchFindsNothing,
@@ -695,7 +695,7 @@ async function prepareRunningCaseRead(
 		inputValues !== undefined &&
 		args.caseListConfig !== undefined &&
 		rules.searchFieldChecks &&
-		searchRequirementsReadRestoredCases(args.caseListConfig.searchInputs);
+		searchConstraintsReadRestoredCases(args.caseListConfig.searchInputs);
 	const deviceCasePatch =
 		!searched || checksReadCases
 			? await submittedDeviceCaseRead(args.appId, context, args.deviceJournal)

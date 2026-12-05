@@ -38,7 +38,7 @@ import { previewDeviceKey } from "./previewDevice";
 import { moduleSearchReadsCaseDatabase } from "./searchCsqlRuntime";
 import {
 	searchChoicesReadRestoredCases,
-	searchRequirementsReadRestoredCases,
+	searchConstraintsReadRestoredCases,
 } from "./searchExpressionEvaluation";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
@@ -146,7 +146,7 @@ export function caseDatabaseRequirements(
 			(condition !== undefined &&
 				expressionReadsCaseDatabase(condition, doc)) ||
 			moduleSearchReadsCaseDatabase(module) ||
-			searchRequirementsReadRestoredCases(inputs) ||
+			searchConstraintsReadRestoredCases(inputs) ||
 			searchChoicesReadRestoredCases(inputs)
 		);
 	});

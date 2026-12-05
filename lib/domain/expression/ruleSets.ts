@@ -267,10 +267,7 @@ export function positionedRestoredSearchCase(expression: Expression) {
 		return;
 	const position = restoredCasePosition(expression);
 	if (position === undefined) return;
-	if (expression.where.length === 0) return { position };
-	const caseType = restoredCaseType(expression);
-	if (expression.where.length === 1 && caseType !== undefined)
-		return { position, caseType };
+	return { position, caseType: restoredCaseType(expression) };
 }
 
 /** A Search value reads one property from one position in the worker's restore. */
@@ -279,16 +276,18 @@ export function positionedRestoredSearchProperty(expression: Expression) {
 	const selection = positionedRestoredSearchCase(expression.of);
 	if (selection === undefined) return;
 	const value = expression.value;
-	if (value.kind === "restored-property" && selection.caseType === undefined)
-		return { ...selection, property: value.name };
-	if (
-		value.kind === "prop" &&
-		selection.caseType !== undefined &&
-		value.caseType === selection.caseType &&
-		value.via === undefined &&
-		value.readReached !== true
-	)
-		return { ...selection, property: value.property };
+	switch (value.kind) {
+		case "restored-property":
+			return { ...selection, property: value.name };
+		case "case-row-type":
+			return { ...selection, property: "case_type" };
+		case "case-index":
+			return { ...selection, property: value.identifier };
+		case "prop":
+			return value.via === undefined && value.readReached !== true
+				? { ...selection, property: value.property }
+				: undefined;
+	}
 }
 
 type RestoredCaseMatchValue =
@@ -320,18 +319,6 @@ function restoredCaseTextComparison(
 		comparison: check.kind,
 		right: check.right.term,
 	};
-}
-
-export function restoredSearchIndexMatch(expression: Expression) {
-	const match = restoredCaseTextComparison(expression, false);
-	return match?.right.kind === "case-index" &&
-		match.right.caseType === match.caseType
-		? {
-				caseType: match.caseType,
-				property: match.property,
-				identifier: match.right.identifier,
-			}
-		: undefined;
 }
 
 export function restoredCasePropertyMatch(
@@ -366,20 +353,13 @@ export function restoredCasePropertyMatch(
 		};
 }
 
-export function isSearchRequiredCaseQuery(expression: Expression): boolean {
-	return (
-		(isRestoredCaseCountSource(expression) && expression.where.length === 0) ||
-		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression) !== undefined ||
-		restoredSearchIndexMatch(expression) !== undefined
-	);
-}
-
-export function readsSearchRequiredCaseQuery(expression: Expression): boolean {
+export function readsSearchConstraintCaseQuery(
+	expression: Expression,
+): boolean {
 	let reads = false;
 	walkExpression(expression, {
 		visitExpression(node) {
-			if (isSearchRequiredCaseQuery(node)) reads = true;
+			if (isRestoredCaseCountSource(node)) reads = true;
 		},
 	});
 	return reads;
@@ -554,6 +534,8 @@ export function searchSessionContextPairOrder(
 
 export function literalType(lit: Literal): ResolvedType {
 	if (lit.data_type) return lit.data_type;
+	if (lit.serverNumber && typeof lit.value === "string")
+		return lit.value.includes(".") ? "decimal" : "int";
 	if (lit.value === null) return ANY_TYPE;
 	switch (typeof lit.value) {
 		case "string":
