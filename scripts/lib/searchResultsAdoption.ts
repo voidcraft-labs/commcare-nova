@@ -57,8 +57,11 @@ export function retainedSearchResultsNames(
 	return names;
 }
 
-export async function searchResultsSourceFacts(tx: Transaction<AppDatabase>) {
-	const targets = await tx
+export async function searchResultModeAdoptions(
+	tx: Transaction<AppDatabase>,
+	forward?: { readonly appId?: string },
+) {
+	let query = tx
 		.selectFrom("app_deployments as d")
 		.innerJoin("apps as a", (join) =>
 			join
@@ -76,9 +79,7 @@ export async function searchResultsSourceFacts(tx: Transaction<AppDatabase>) {
 		.where("r.ownership", "=", "adopted")
 		.where("r.kind", "=", "app")
 		.where("r.superseded_at", "is", null)
-		.where("r.released_at", "is", null)
 		.where("r.remote_missing_at", "is", null)
-		.where("a.deleted_at", "is", null)
 		.where("d.state", "!=", "ended")
 		.select([
 			"d.id",
@@ -98,8 +99,25 @@ export async function searchResultsSourceFacts(tx: Transaction<AppDatabase>) {
 			"b.nova_revision",
 			"b.observed_by",
 		])
-		.orderBy("d.id")
-		.execute();
+		.orderBy("d.id");
+	if (forward === undefined) {
+		query = query
+			.where("r.released_at", "is", null)
+			.where("a.deleted_at", "is", null);
+	} else {
+		query = query.where((eb) =>
+			eb.or([
+				eb("r.released_at", "is", null),
+				eb.and([
+					eb("a.deleted_at", "is not", null),
+					eb("a.recoverable_until", "is not", null),
+				]),
+			]),
+		);
+		if (forward.appId !== undefined)
+			query = query.where("a.id", "=", forward.appId);
+	}
+	const targets = await query.execute();
 	const evidence = [];
 	for (const target of targets) {
 		if (
@@ -159,6 +177,14 @@ export async function searchResultsSourceFacts(tx: Transaction<AppDatabase>) {
 		});
 	}
 	return { targets: evidence };
+}
+
+/** Keep the released Step 7 receipt shape for historical conversion. */
+export async function searchResultsSourceFacts(tx: Transaction<AppDatabase>) {
+	const { targets } = await searchResultModeAdoptions(tx);
+	return {
+		targets: targets.map(({ resultMode: _resultMode, ...target }) => target),
+	};
 }
 
 export async function scanSearchResultsAdoptions() {

@@ -8,7 +8,6 @@ import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { completionSettingsSchema } from "../migrations/step7-completion";
 import type { CompletionMigration } from "./completionWorkspaces";
 import type { CompletionStorage } from "./hqRoundTripCompletion";
-import { keyedCaseOriginFacts } from "./keyedCaseOriginScan";
 import {
 	checkSourceFacts as checkLocationSourceFacts,
 	locationCaptureSourceFacts,
@@ -75,11 +74,9 @@ export async function freezeCompletionSettings(
 				releasedLayoutHeads(tx, migration),
 			);
 			const searchResults = await searchResultsSourceFacts(tx);
-			const keyedCaseOrigins = await keyedCaseOriginFacts(tx);
 			return completionSettingsSchema.parse({
 				locationCapture,
 				searchResults,
-				keyedCaseOrigins,
 				menuLayouts: { decisions, digest },
 			});
 		});
@@ -101,12 +98,6 @@ export const step7CompletionStorage: CompletionStorage = {
 		const frozen = completionSettingsSchema.parse(migration.conversionSettings);
 		await checkLocationSourceFacts(tx, frozen.locationCapture);
 		await checkSearchResultsSourceFacts(tx, frozen.searchResults);
-		if (
-			frozen.keyedCaseOrigins.digest !== (await keyedCaseOriginFacts(tx)).digest
-		)
-			throw new Error(
-				"The deployment case-key ledger changed after the completion scan. Run a new scan before migrating.",
-			);
 		await checkMenuLayoutSourceFacts(
 			tx,
 			frozen.menuLayouts,

@@ -6775,7 +6775,10 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 						SAVE_TO_CASE_CLAIMS.keyedRepeatBesideClose,
 						[MUG],
 					);
-				if (operation.typeExpression !== undefined)
+				if (
+					operation.typeExpression !== undefined ||
+					operation.typeCalculation !== undefined
+				)
 					xform.cursor.within(
 						{ element: block.element },
 						SAVE_TO_CASE_CLAIMS.calculatedCreateType,
