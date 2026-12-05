@@ -1,0 +1,231 @@
+"""The same released grid app serves each worker their media and assigned choices."""
+
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import PurePosixPath
+
+import pytest
+from lxml import etree
+
+from proof.editors import compare, pages
+from proof.editors.test_first_advanced_parent_write import republish_linked_form
+from proof.formplayer import hq as formplayer_hq
+from proof.hq import operations
+from proof.hq.check import hq_check
+from proof.hq.configuration import Configuration
+from proof.hq.test_lookup_upload import workbook
+from proof.matrix import media, ops
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases import _pages, shared_table_journey
+from proof.observe import build, casedata
+from proof.webapps import steps
+from proof.webapps.session import Session
+
+pytestmark = pytest.mark.reader("webapps")
+
+APP = "Assigned clinic visits"
+MENU = "Clinic visits"
+TAG = shared_table_journey.TABLE["tag"]
+CASE_ID = "assigned-grid-visit"
+IMAGE = "jr://file/commcare/image/"
+CASE_IMAGES = {lang: f"{IMAGE}list-clinic-{lang}.png" for lang in ("en", "fra")}
+QUESTION_IMAGES = {lang: f"{IMAGE}form-clinic-{lang}.png" for lang in ("en", "fra")}
+LATER_IMAGE = f"{IMAGE}form-clinic-new-fra.png"
+PEOPLE = (("en", "east-worker", "east"), ("fra", "west-worker", "west"), ("en", "unassigned-worker", None))
+CASE_NS = "http://commcarehq.org/case/transaction/v2"
+VISIBLE_CHOICES = {"eval": """() => {
+    const field = document.querySelector('#webforms .q');
+    return [...field.querySelectorAll('input[type=radio]')].map(input => input.labels[0].textContent.trim());
+}"""}
+CONFIG = Configuration(privileges={"CLOUDCARE", "LOOKUP_TABLES"})
+BASE = replace(shared_table_journey.BASE, id="hq-multilingual-grid-assigned-lookup", configuration=CONFIG, exhibits=())
+
+
+def _source(name):
+    root = etree.fromstring(shared_table_journey.form_source(name).encode())
+    for translation in root.xpath("//*[local-name()='translation']"):
+        [label] = translation.xpath("./*[local-name()='text' and @id='site-label']")
+        namespace = etree.QName(label).namespace
+        etree.SubElement(label, f"{{{namespace}}}value", form="image").text = QUESTION_IMAGES[translation.get("lang")]
+    return etree.tostring(root, encoding="utf-8", xml_declaration=True).decode()
+
+
+def _table(unit):
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+    from corehq.apps.groups.models import Group
+
+    for _, user_id, region in PEOPLE:
+        if region is not None:
+            unit.couch.seed({
+                **Group(domain=unit.domain, name=f"{region} clinics", users=[user_id]).to_json(),
+                "_id": f"grid-{region}-clinics",
+            })
+    rows = [
+        (None, "N", f"{region}-{key}", title, f"{region} clinics")
+        for region in ("east", "west")
+        for key, title in (("clinic-a", "Riverside"), ("clinic-b", "Riverside"), ("mobile", "Mobile clinic"))
+    ]
+    result = operations.upload_lookup_workbook(unit, workbook([
+        ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 2"),
+         [("N", TAG, "no", "code", "name")]),
+        (TAG, ("UID", "Delete(Y/N)", "field: code", "field: name", "group 1"), rows),
+    ]), replace=True)
+    assert result.errors == [], result.errors
+    table = LookupTable.objects.get(domain=unit.domain, tag=TAG)
+    table.item_attributes = ["business_key"]
+    table.save()
+    for row in LookupTableRow.objects.iter_rows(unit.domain, table_id=table.id):
+        row.item_attributes = {"business_key": row.fields["code"][0].value}
+        row.save()
+
+
+def _case_list(author, app_id):
+    from corehq.apps.app_manager.models import DetailColumn, MappingItem
+
+    columns = [
+        _pages.column("name", "Clinic"),
+        DetailColumn(model="case", field="status_code", format="enum-image",
+                     header={"en": "Status", "fra": "État"}, enum=[
+                         MappingItem(key="active", value=CASE_IMAGES,
+                                     alt_text={"en": "Active clinic", "fra": "Clinique active"})
+                     ]).to_json(),
+    ]
+    _pages.save_case_list(author, app_id, 0, columns=columns)
+    _pages.save_case_detail(author, app_id, 0, columns=columns[:1])
+    menu_id = operations.held_app(author.state, app_id).modules[0].unique_id
+    saved = pages.fresh_section_save(author.driver, author.state, pages.CASE_LIST, app_id, menu_id)
+    assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+
+def _database(user_id):
+    stamp = "2025-12-01T08:00:00.000Z"
+    return casedata.CaseDatabase(user_id, user_id, (), tuple(
+        casedata.CaseRecord(case_id, "clinic", name, user_id, stamp, stamp, None, (("status_code", "active"),))
+        for case_id, name in ((CASE_ID, "Selected clinic"), ("another-clinic", "Untouched clinic"))
+    ))
+
+
+def _fixture(unit, worker, region):
+    [payload] = casedata.served_fixtures(unit, worker.user_id, username=worker.raw_username)
+    root = etree.fromstring(payload)
+    assert root.attrib == {"id": f"item-list:{TAG}", "user_id": worker.user_id}
+    rows = [(dict(node.attrib), [(child.tag, child.text, dict(child.attrib)) for child in node])
+            for node in root.xpath(f"./{TAG}_list/{TAG}")]
+    expected = [] if region is None else [
+        ({"business_key": code}, [("code", code, {}), ("name", name, {})])
+        for code, name in ((f"{region}-clinic-a", "Riverside"), (f"{region}-clinic-b", "Riverside"),
+                           (f"{region}-mobile", "Mobile clinic"))
+    ]
+    assert rows == expected
+    return rows
+
+
+def _installation(unit, app_id, record, question_images):
+    app = operations.held_app(unit, app_id)
+    built = compare.build(unit, app_id, record)
+    assert not built.errors, built.errors
+    entries = dict(build.arranged_with_media(built.files, app))
+    assert all(not any(f"{owner}-clinic-a".encode() in content for content in entries.values())
+               for owner in ("east", "west")), "A general installation contains private worker rows."
+    expected = {*CASE_IMAGES.values(), *question_images.values()}
+    for file_path in expected:
+        filename = PurePosixPath(file_path).name
+        [content] = [content for name, content in entries.items() if PurePosixPath(name).name == filename]
+        assert content == media.stand_in(file_path), filename
+    return {path: sha256(media.stand_in(path)).hexdigest() for path in sorted(expected)}
+
+
+def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
+    hq, editor_driver, formplayer_runner, evidence,
+):
+    with hq_check(CONFIG) as (unit, record):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, APP)
+        _pages.set_languages(author, app_id, ("en", "fra"))
+        _pages.turn_web_apps_on(author, app_id)
+        _pages.save_settings(author, app_id, attributes={"use_grid_menus": True, "grid_form_menus": "all"})
+        _pages.new_case_module(author, app_id, name=MENU, case_type="clinic")
+        _pages.delete_form(author, app_id, 0, 0)
+        ops.upload_form_source(author, app_id, 0, 0, _source, "localized-clinic-visit")
+        for path in (*CASE_IMAGES.values(), *QUESTION_IMAGES.values()):
+            _pages.attach_media(author, app_id, path)
+        _pages.save_case_actions(author, app_id, 0, 0, updates={"last_clinic": "/data/site"})
+        _case_list(author, app_id)
+        ops.builder_save(author, app_id, 0, 0)
+        with unit.operation("assigned-grid:lookup"):
+            _table(unit)
+        form = operations.held_app(unit, app_id).modules[0].forms[0]
+        form_name, xmlns = form.name["en"], form.xmlns
+
+        def observe(stage):
+            observations = {"archive": _installation(unit, app_id, record, QUESTION_IMAGES), "workers": {}}
+            for lang, worker, region in PEOPLE:
+                with formplayer_hq.serve(unit, None, app_id, runner=formplayer_runner,
+                                        database=_database(worker), label=f"{stage}-{worker}") as released:
+                    fixture = _fixture(unit, released.worker, region)
+                    session = Session(released, editor_driver)
+                    start = [*steps.open_app(APP), steps.SCREEN, *steps.choose(MENU),
+                             *steps.choose(form_name), steps.SCREEN]
+                    picture = {"eval": f"""() => [...document.querySelectorAll('#row-{CASE_ID} img')]
+                        .map(image => image.src.split('/').pop())"""}
+                    picture_step = len(start)
+                    start.extend([picture, *steps.select_case(CASE_ID)])
+                    if region is None:
+                        run = session.run([*start, *steps.arrive(any_screen=True), steps.SCREEN], worker_language=lang)
+                        assert not session.hq.submissions, run.screens
+                        assert run.screens[-1].get("form") is None, run.screens[-1]
+                    else:
+                        entered = [*start, *steps.arrive(form=True), steps.SCREEN]
+                        run = session.run([
+                            *entered, VISIBLE_CHOICES,
+                            *steps.answer("0", "2"), *steps.answer("1", f"Visit from {worker}"), *steps.submit_form(),
+                        ], worker_language=lang)
+                        assert run.value(len(entered)) == ["Riverside", "Riverside", "Mobile clinic"]
+                        # Web Apps binds radio choices by label and encodes the
+                        # first index for an exactly repeated label.
+                        [submitted] = [entry for entry in session.hq.submissions if entry.instance]
+                        root = etree.fromstring(submitted.instance)
+                        assert etree.QName(root).namespace == xmlns
+                        assert root.findtext("{*}site") == f"{region}-clinic-a"
+                        [change] = root.findall(f".//{{{CASE_NS}}}case")
+                        assert change.get("case_id") == CASE_ID
+                        assert change.findtext(f"{{{CASE_NS}}}update/{{{CASE_NS}}}last_clinic") == f"{region}-clinic-a"
+                        with unit.fork():
+                            processed = operations.process_case_blocks(
+                                unit, submitted.instance, cases=casedata.hq_cases(_database(worker), unit.domain),
+                            )
+                        assert processed.refusal is None and set(processed.touched) == {CASE_ID}
+                        assert processed.touched[CASE_ID].case.case_json["last_clinic"] == f"{region}-clinic-a"
+                        site, note = run.screens[-1]["form"]["questions"]
+                        assert site["label"] == ("Clinic" if lang == "en" else "Clinique")
+                        assert note["label"] == (
+                            "Record the visit for the linked case" if stage == "nova-republished" and lang == "en"
+                            else "Notes de visite" if lang == "fra" else "Visit notes"
+                        )
+                        assert any(item["src"].rsplit("/", 1)[-1] == PurePosixPath(QUESTION_IMAGES[lang]).name
+                                   for item in site["media"]), site
+                    assert run.screens[0]["menuLayout"] == "grid", run.screens[0]
+                    assert PurePosixPath(CASE_IMAGES[lang]).name in run.value(picture_step), run.screens[1]
+                    observations["workers"][worker] = {"fixture": fixture, "screens": run.screens}
+            evidence(stage, observations)
+
+        observe("hq-authored")
+        def capture(source):
+            evidence("assigned-grid-reader-source", source)
+
+        later_review = republish_linked_form(author, BASE, app_id, 0, 0, "/data/note", "assigned-grid", capture_source=capture)
+        observe("nova-republished")
+
+        def edit_media():
+            _pages.attach_media(author, app_id, LATER_IMAGE)
+
+            def replace_french(root, _form):
+                [picture] = root.xpath("//*[local-name()='translation' and @lang='fra']"
+                                       "/*[local-name()='text' and @id='site-label']/*[@form='image']")
+                picture.text = LATER_IMAGE
+            ops.set_form_source(author, app_id, 0, 0, replace_french, what="change the French clinic image")
+            assert LATER_IMAGE in ops.builder_save(author, app_id, 0, 0).stored_source
+
+        reviewed = later_review(edit_media)
+        evidence("reviewed-french-media", reviewed)

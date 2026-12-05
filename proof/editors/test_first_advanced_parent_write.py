@@ -145,18 +145,21 @@ def republish_linked_form(
     assert identities() == original
     published, _ = read("published")
 
-    def later_review():
+    def later_review(later_edit=None):
         title = "Record the scheduled visit for the linked case"
         later = vellum.fresh_open_and_save(authoring.driver, unit, app_id, form_id, edit={
             "way": "builder-model", "path": question, "label": title,
         })
         assert later.loaded and later.saved and not later.page_errors
+        if later_edit is not None:
+            later_edit()
         _, reviewed = read("later-HQ-edit", expected=published, reviewChanges=True)
         assert reviewed["review"]["kind"] == "changes", reviewed["review"]
         assert reviewed["review"]["target"]["fields"][field_id]["label"] == {
             "parts": [{"kind": "text", "text": title}],
         }
         assert identities() == original
+        return reviewed["review"]["target"]
 
     return later_review
 
