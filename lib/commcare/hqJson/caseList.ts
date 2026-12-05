@@ -846,9 +846,8 @@ function sortElementType(
  * string
  * stored at `case_details.short.filter` (CCHQ's getter
  * `module.case_list_filter` reads through to this slot). Either rule can be
- * present on its own. An absent list filter / `match-all` plus no owner
- * expression collapses to `null` — CCHQ omits the slot when no availability
- * rule is authored.
+ * present on its own. An absent filter and no owner expression write
+ * `null`. The explicitly authored rule `true()` stays in the editor.
  *
  * The compiled XPath is identical to the bracketed bodies of the
  * suite-XML nodeset filters at `lib/commcare/suite/case-list/nodesetFilter.ts`;
@@ -884,8 +883,9 @@ export function projectCaseListFilter(
 	const substituted =
 		filter === undefined ? undefined : substituteUnansweredSearchInputs(filter);
 	const effective =
-		substituted !== undefined &&
-		rewriteWithheld(rewrites, "filter-identities-dropped")
+		filter?.kind === "match-all" ||
+		(substituted !== undefined &&
+			rewriteWithheld(rewrites, "filter-identities-dropped"))
 			? substituted
 			: effectiveFilterForEmission(substituted);
 	const authoredFilter =

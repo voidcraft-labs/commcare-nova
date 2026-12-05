@@ -3126,6 +3126,7 @@ async function resolveOperationProgram(
 		),
 	);
 	const caseTypesAfterEffects = new Map<string, string>();
+	const deviceCreates = new Set<string>();
 	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
 		let instance = openedInstance;
@@ -3242,6 +3243,8 @@ async function resolveOperationProgram(
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
 		const placement =
 			instance.envelope.physicalPlacement ?? operation.placement;
+		const usesCalculatedId =
+			placement?.kind === "save-to-case" && placement.keepTargetId === true;
 		const usesOpeningTarget =
 			instance.envelope.own ||
 			(placement?.kind === "save-to-case" &&
@@ -3385,6 +3388,19 @@ async function resolveOperationProgram(
 				case "expression": {
 					const evaluated = evaluatedText(bag?.target);
 					const row = evaluated === "" ? undefined : knownRows.get(evaluated);
+					if (usesCalculatedId && deviceCreates.has(evaluated))
+						return { caseId: evaluated, mergesExisting: false };
+					if (
+						usesCalculatedId &&
+						openingRows !== undefined &&
+						!openingRows.has(evaluated)
+					)
+						throw new SubmissionRejectedError({
+							kind: "target",
+							operationUuid: operation.uuid,
+							slot: "target",
+							reason: "not-found-or-out-of-scope",
+						});
 					if (childlessClose) {
 						if (!row || evaluated.length > MAX_AUTHORED_CASE_ID_LENGTH)
 							throw new SubmissionRejectedError({
@@ -3409,7 +3425,9 @@ async function resolveOperationProgram(
 					const directSelection =
 						usesOpeningTarget && openingRows?.has(evaluated) === true;
 					const expectedSnapshotType =
-						(directSelection ? selected?.caseType : undefined) ??
+						(directSelection || usesCalculatedId
+							? selected?.caseType
+							: undefined) ??
 						instance.envelope.expressionSnapshotTypes.target ??
 						operation.caseType;
 					const verdict = validateCaseOperationTargetDescriptor(
@@ -3501,7 +3519,8 @@ async function resolveOperationProgram(
 			operation.action !== "create" &&
 			operation.target.kind === "expression" &&
 			(operation.closeCondition || operation.closeAfter) &&
-			!openingRows.has(target.caseId)
+			!openingRows.has(target.caseId) &&
+			!(usesCalculatedId && deviceCreates.has(target.caseId))
 		) {
 			throw new SubmissionRejectedError({
 				kind: "target",
@@ -3522,7 +3541,8 @@ async function resolveOperationProgram(
 		if (
 			restoredType !== undefined &&
 			restoredType !== operation.caseType &&
-			(instance.envelope.directTargetTypes?.has(restoredType) ||
+			(usesCalculatedId ||
+				instance.envelope.directTargetTypes?.has(restoredType) ||
 				(usesOpeningTarget && openingRows?.has(target.caseId)))
 		) {
 			const authoredCaseType = instance.authoredCaseType ?? operation.caseType;
@@ -3533,6 +3553,15 @@ async function resolveOperationProgram(
 				envelope: { ...instance.envelope, operation },
 			};
 		}
+
+		const sendsNativePropertyText =
+			usesCalculatedId && operation.caseType !== USERCASE_CASE_TYPE;
+		if (sendsNativePropertyText)
+			neutralTextProperties = new Set(
+				operation.writes
+					?.filter(({ property, via }) => via === undefined && !isScalarColumnWrite(property))
+					.map(({ property }) => property),
+			);
 
 		const links: ResolvedLink[] = [];
 		let ownerFromRelationship: string | undefined;
@@ -4126,6 +4155,7 @@ async function resolveOperationProgram(
 			}
 			if (skipped) continue;
 			if (
+				!sendsNativePropertyText &&
 				instance.authoredCaseType !== undefined &&
 				actualType !== undefined &&
 				write.via === undefined &&
@@ -4301,7 +4331,10 @@ async function resolveOperationProgram(
 				// HQ indexes an emitted empty leaf. A skipped leaf never reaches this
 				// write, including a blank skipped by an only-if-changed condition.
 				if (value === undefined) value = dataType === "multi_select" ? [] : "";
-				if (preservesSubmittedText) {
+				if (
+					preservesSubmittedText ||
+					(sendsNativePropertyText && write.via === undefined)
+				) {
 					value = storedText(value);
 					preserveCaseLeaf = true;
 				}
@@ -4468,6 +4501,7 @@ async function resolveOperationProgram(
 			(instance.envelope.assignsTypeInGuard
 				? (operation.retype ?? operation.caseType)
 				: undefined);
+		if (operation.action === "create") deviceCreates.add(target.caseId);
 		if (
 			operation.action === "create" ||
 			operation.retype !== undefined ||
@@ -5100,8 +5134,12 @@ async function applyOperationEffects(
 				caseId,
 				rank: "update",
 				apply: async () => {
-					const named = writes.findLast((write) => write.property === "case_name");
-					const owned = writes.findLast((write) => write.property === "owner_id");
+					const named = writes.findLast(
+						(write) => write.property === "case_name",
+					);
+					const owned = writes.findLast(
+						(write) => write.property === "owner_id",
+					);
 					const part = partitionWrites(
 						writes.filter(
 							(write) =>
@@ -5133,7 +5171,9 @@ async function applyOperationEffects(
 										case_name: storedText(named.value),
 									}),
 									...scalars,
-									...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+									...(Object.keys(patch).length > 0
+										? { properties: patch }
+										: {}),
 								},
 							},
 							part.copiedCaseLeaves,

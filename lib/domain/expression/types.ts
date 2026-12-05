@@ -1534,6 +1534,10 @@ export type ModuleExpressionSlotRef =
 				| "search_input_default"
 				| "search_input_predicate"
 				| "search_input_options"
+				| "search_choice_rows"
+				| "search_choice_label"
+				| "search_choice_value"
+				| "search_choice_sort"
 				| "search_input_required_when"
 				| "search_input_validation_rule"
 				| "search_input_hidden_value";
@@ -1574,7 +1578,19 @@ export function isQueriedChoiceSlot(slot: SlotContextRef["slot"]): boolean {
 		slot === "choice_rows" ||
 		slot === "choice_row_label" ||
 		slot === "choice_row_value" ||
-		slot === "choice_row_sort"
+		slot === "choice_row_sort" ||
+		isSearchChoiceSlot(slot)
+	);
+}
+
+export function isSearchChoiceSlot(
+	slot: SlotContextRef["slot"],
+): slot is "search_choice_rows" | "search_choice_label" | "search_choice_value" | "search_choice_sort" {
+	return (
+		slot === "search_choice_rows" ||
+		slot === "search_choice_label" ||
+		slot === "search_choice_value" ||
+		slot === "search_choice_sort"
 	);
 }
 

@@ -350,7 +350,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	/** A form whose Save to Case block writes a property of the form's own
 	 *  case the form's own change also writes, or closes that case beside it
 	 *  (`index.ts::settleCaseChanges`). */
-	basicWorkerTextOverlap: take(
+	basicWorkerWriteOverlap: take(
 		`${Q}/a-basic-worker-text-write-after-an-authored-update`,
 		MUG,
 	),
@@ -838,6 +838,7 @@ type ProposedTarget =
 			readonly kind: "expression";
 			/** For an Advanced selection the stored session reference is the case ID. */
 			readonly selectionCaseType?: string;
+			readonly keepTargetId?: true;
 			readonly text: string;
 			readonly site: ClaimSite;
 	  };
@@ -2160,6 +2161,27 @@ function readBlock(
 					site: site("case/@case_id", "calculate"),
 					selectionCaseType: selection.caseType,
 				};
+			else {
+				const node = parse(idText);
+				const path =
+					node === undefined
+						? undefined
+						: resolveContextPath(node, idPath, root, {
+								leadingParentsOnly: true,
+								allowRelative: true,
+							});
+				if (
+					node !== undefined &&
+					!isSessionDatumPath(node) &&
+					!isSelectedCaseRowId(xform, block, path)
+				)
+					target = {
+						kind: "expression",
+						text: idText,
+						site: site("case/@case_id", "calculate"),
+						keepTargetId: true,
+					};
+			}
 		}
 		if (parts.has("close")) {
 			if (targetsWorkerRecord(target))
@@ -5341,6 +5363,10 @@ function operationOf(
 		...(one.target.kind === "expression" &&
 			one.target.selectionCaseType !== undefined && {
 				directSelectionId: true as const,
+			}),
+		...(one.target.kind === "expression" &&
+			one.target.keepTargetId === true && {
+				keepTargetId: true as const,
 			}),
 		...(one.noImplicitUpdate !== undefined && {
 			noImplicitUpdate: true as const,

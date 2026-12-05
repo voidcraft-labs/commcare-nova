@@ -3489,6 +3489,32 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/queried-search-choice-rows",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "choices from a typed device data path with label, value and order relative to each selected node",
+		"surfaceKeys": [
+			"schema:Itemset.instance_id",
+			"schema:Itemset.nodeset",
+			"schema:Itemset.label",
+			"schema:Itemset.value",
+			"schema:Itemset.sort"
+		],
+		"valueClass": "typed-search-device-choice-path",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the selected node determines its label, value and order. The table selected in the editor keeps its identity.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": { "cell": "The typed itemset paths and the editor table", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/itemset-nodeset-other-than-a-table-s-item-list",
 		"area": "case-search",
 		"section": "Case search",
