@@ -179,7 +179,13 @@ export function validateQueriedSearchChoiceSources(
 				value: itemset.value,
 				sort: itemset.sort,
 			};
-			problem = searchChoiceBindingProblem(paths);
+			// Core ends the translation marker at the first closing
+			// parenthesis, even when the label path contains a call.
+			problem =
+				input.options.labelAsTranslationId &&
+				serializeWire(paths.label, { target: "suite" }).text.includes(")")
+					? "CommCare cannot open Search when a translation-key choice label contains a closing parenthesis. Use a choice label that returns text."
+					: searchChoiceBindingProblem(paths);
 			if (!problem) {
 				const rowRefs = new Set(
 					[...serializeWire(paths.rows, { target: "suite" }).instances].map(

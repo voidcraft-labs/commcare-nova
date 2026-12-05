@@ -71,3 +71,19 @@ export function snapshotXPathWorkerInstance(
 ): XPathWorkerInstanceSnapshot {
 	return { id: instance.id, root: snapshotNode(instance.root()) };
 }
+
+/** An alias is another name for the same tree and its existing node IDs. */
+export function snapshotXPathWorkerInstances(
+	instances: ReadonlyMap<string, XPathInstance>,
+): XPathWorkerInstanceSnapshot[] {
+	const byInstance = new Map<XPathInstance, string[]>();
+	for (const [name, instance] of instances) {
+		const aliases = byInstance.get(instance) ?? [];
+		if (name !== instance.id) aliases.push(name);
+		byInstance.set(instance, aliases);
+	}
+	return [...byInstance].map(([instance, aliases]) => ({
+		...snapshotXPathWorkerInstance(instance),
+		...(aliases.length > 0 && { aliases }),
+	}));
+}

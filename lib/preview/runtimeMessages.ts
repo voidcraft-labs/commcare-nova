@@ -318,6 +318,8 @@ const english = {
 		"Web Apps couldn’t open the starting dates for “{input}”. You can choose two dates or change its calculation in Search fields.",
 	dataRefusalSpinner:
 		"Android found several choices selected in “{input}”. This picker can show only one. You can check the saved values and the choices available to this worker.",
+	dataRefusalAmbiguousSearchChoice:
+		"One of the choice calculations in “{input}” read several values for a choice. You can choose a calculation that reads one label, saved value, or sort value per choice.",
 	dataRefusalStartingChoice:
 		"Search field “{input}” starts on a choice its list doesn't offer. CommCare could not finish updating the lists. You can check the starting answers and the filters that determine which choices appear.",
 	dataRefusalWorkerPersona:
@@ -736,6 +738,8 @@ const spanish: Record<RuntimeMessage, string> = {
 		"Web Apps no pudo abrir las fechas iniciales de «{input}». Puede elegir dos fechas o cambiar el cálculo en los campos de búsqueda.",
 	dataRefusalSpinner:
 		"Android encontró varias opciones seleccionadas en «{input}». Este campo solo permite una. Puede revisar los valores guardados y las opciones disponibles para esta persona.",
+	dataRefusalAmbiguousSearchChoice:
+		"Un cálculo de opciones en «{input}» leyó varios valores para una opción. Puede usar un cálculo que lea una sola etiqueta, un solo valor guardado o un solo valor de orden por opción.",
 	dataRefusalStartingChoice:
 		"El campo de búsqueda «{input}» empieza con una opción que su lista no ofrece. CommCare deja de lado esa opción solo en una búsqueda de más de un campo, así que un teléfono no abrirá esta búsqueda. Puede darle a «{input}» un valor inicial que su lista ofrezca.",
 	dataRefusalWorkerPersona:
@@ -1043,6 +1047,13 @@ export function dataRefusalCopy(
 			return {
 				title,
 				body: body("dataRefusalSpinner", { input: subject.input }),
+			};
+		case "ambiguous-search-choice":
+			return {
+				title,
+				body: body("dataRefusalAmbiguousSearchChoice", {
+					input: subject.input,
+				}),
 			};
 		case "starting-choice":
 			return {
