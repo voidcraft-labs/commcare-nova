@@ -28,6 +28,7 @@ import {
 	type TargetedCaseOperation,
 	type Uuid,
 } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import {
 	actionChangeLosses,
