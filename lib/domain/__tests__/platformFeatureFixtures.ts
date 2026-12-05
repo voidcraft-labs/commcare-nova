@@ -1985,6 +1985,40 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"caseListConfig.searchInputs[0].kind",
 		),
 	},
+	"search-choice-translation-label": {
+		with: () => {
+			const tableId = lookupTableIdSchema.parse(
+				"018f0000-0000-7000-8000-0000000000a1",
+			);
+			return caseApp({
+				searchInputs: [
+					simpleSearchInputDef(
+						FIXTURE_INPUT,
+						"region",
+						"Region",
+						"select",
+						"status",
+						{
+							options: {
+								kind: "query",
+								tableId,
+								rows: { kind: "table-rows", tableId, where: [] },
+								rowLabel: term({ kind: "choice-row-node" }),
+								rowValue: term({ kind: "choice-row-node" }),
+								labelAsTranslationId: true,
+							},
+						},
+					),
+				],
+			});
+		},
+		without: () => caseApp({ searchInputs: [input("text")] }),
+		use: slotUse(
+			"search-choice-translation-label",
+			INPUT_OWNER,
+			"caseListConfig.searchInputs[0].options",
+		),
+	},
 	"search-screen-text": {
 		with: () =>
 			caseApp({
