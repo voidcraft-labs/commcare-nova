@@ -666,10 +666,10 @@ function choiceFindingsForEntry(
 				doc,
 				carrier,
 				table,
-				definitions,
 				role,
 				expression,
 				entry,
+				definitions,
 			);
 			projections[role] = (row) => {
 				const atom = projected(

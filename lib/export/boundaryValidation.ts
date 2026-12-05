@@ -285,6 +285,7 @@ export interface ExportBoundaryReads {
 		scope: LookupScope,
 		table: LookupTableDefinition,
 		doc: BlueprintDoc,
+		definitions: readonly LookupTableDefinition[],
 	) => Promise<{
 		definition: LookupTableDefinition;
 		findings: readonly ValidationError[];
@@ -307,8 +308,13 @@ export interface ExportBoundaryReads {
 }
 
 const PRODUCTION_READS: ExportBoundaryReads = {
-	globalSourceChoices: async (scope, table, doc) => {
-		const verified = await readGlobalSourceChoices(scope.actorId, table, doc);
+	globalSourceChoices: async (scope, table, doc, definitions) => {
+		const verified = await readGlobalSourceChoices(
+			scope.actorId,
+			table,
+			doc,
+			definitions,
+		);
 		await withAppTx(verified.check);
 		return { definition: verified.definition, findings: verified.findings };
 	},
@@ -515,7 +521,12 @@ async function prepareWithRegistry(
 				rowsByTable.has(table.id)
 			)
 				continue;
-			const observed = await reads.globalSourceChoices(scope, table, input.doc);
+			const observed = await reads.globalSourceChoices(
+				scope,
+				table,
+				input.doc,
+				definitions,
+			);
 			definitions[i] = observed.definition;
 			verifiedSources.set(table.id, observed.findings);
 		}

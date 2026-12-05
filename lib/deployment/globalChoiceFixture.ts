@@ -120,7 +120,10 @@ export async function observeGlobalChoiceFixture(
 			findings(doc: BlueprintDoc) {
 				return proofs.get(docKey(doc));
 			},
-			async verify(doc: BlueprintDoc) {
+			async verify(
+				doc: BlueprintDoc,
+				definitions?: readonly LookupTableDefinition[],
+			) {
 				const id = docKey(doc);
 				if (proofs.has(id)) return;
 				if (oversized) {
@@ -134,7 +137,7 @@ export async function observeGlobalChoiceFixture(
 						for (let position = 1; position <= count; position++)
 							yield await reopenRow(position);
 					},
-					{ workerBinding: digest, rowCount: count, reopenRow },
+					{ workerBinding: digest, rowCount: count, reopenRow, definitions },
 				);
 				proofs.set(id, workerChoiceFindings(doc, indexed, checked));
 			},

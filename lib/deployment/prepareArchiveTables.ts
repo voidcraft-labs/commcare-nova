@@ -64,6 +64,7 @@ export async function prepareArchiveTables(
 				reader.rows,
 				{
 					hqDelivery: mode !== "ccz",
+					definitions: snapshot.definitions,
 					workerBinding: canonicalJsonDigest([
 						"all-workers",
 						authority.projectId,

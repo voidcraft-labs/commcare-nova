@@ -401,6 +401,7 @@ export async function verifyWorkerChoices(
 	options: {
 		workerBinding: string;
 		hqDelivery?: boolean;
+		definitions?: readonly LookupTableDefinition[];
 		rowCount?: number;
 		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
 	},
@@ -468,6 +469,7 @@ export async function verifyWorkerChoices(
 
 type WorkerFixtureProofOptions = {
 	workerBinding: string;
+	definitions?: readonly LookupTableDefinition[];
 	rowCount?: number;
 	reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
 };
@@ -716,7 +718,15 @@ async function checkWorkerChoicePass(
 				const expression = carrier.projections?.[role];
 				const projection =
 					expression &&
-					compileChoiceProjection(doc, carrier, table, role, expression, entry);
+					compileChoiceProjection(
+						doc,
+						carrier,
+						table,
+						role,
+						expression,
+						entry,
+						options.definitions,
+					);
 				const projectionNode =
 					expression && streamedFixtureNode(table, [expression]);
 				const choose =

@@ -28,10 +28,10 @@ export function compileChoiceProjection(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
-	definitions: readonly LookupTableDefinition[],
 	role: ChoiceRole,
 	expression: Expression,
 	entry?: ChoiceFormEntry,
+	definitions: readonly LookupTableDefinition[] = [table],
 ) {
 	const { owner } = carrier;
 	const ref: SlotContextRef =
@@ -57,9 +57,7 @@ export function compileChoiceProjection(
 								? "search_choice_value"
 								: "search_choice_sort",
 				};
-	const tables = definitions.map((definition) =>
-		definition.id === table.id ? table : definition,
-	);
+	const tables = [table, ...definitions.filter(({ id }) => id !== table.id)];
 	const types = slotContext(
 		doc,
 		ref,
