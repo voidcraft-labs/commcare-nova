@@ -2,6 +2,7 @@ import { loadedSearchModules } from "../entryDatumSupplies";
 import {
 	formPositionField,
 	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
 	restoredCaseAttribute,
 	restoredCasePosition,
 	submittedAnswerOperand,
@@ -2089,6 +2090,7 @@ function termAdmission(
 	if (
 		term.kind === "input" &&
 		ctx.ruleSet === "form" &&
+		!isSearchChoiceSlot(ctx.slot.slot) &&
 		!ctx.form?.caseListRegistrationForm &&
 		!(
 			profile.scope === "form" &&
@@ -4013,6 +4015,15 @@ function inferTerm(
 		}
 		case "input": {
 			if (
+				term.legacySearchInstance &&
+				!("bindings" in ctx) &&
+				!isSearchChoiceSlot(ctx.slot.slot)
+			)
+				return fail(
+					"unknown-search-input",
+					"The older Search answer instance belongs to the Search choice screen.",
+				);
+			if (
 				(term.relativeToAnswer || term.originalSearchContext) &&
 				!("bindings" in ctx) &&
 				((term.relativeToAnswer && term.originalSearchContext) ||
@@ -4247,6 +4258,23 @@ function inferTerm(
 			return nodes("text", "string");
 		}
 		case "table-column": {
+			if (term.relativeToValue) {
+				const source = "slot" in ctx ? ctx.projectedLookupColumn : undefined;
+				const read = term.columnId;
+				return source?.tableId === term.tableId &&
+					typeof read !== "string" &&
+					"columnId" in read &&
+					read.columnId === source.columnId &&
+					read.propertyId !== undefined &&
+					read.where === undefined &&
+					read.occurrence === undefined &&
+					lookupReadType(ctx.lookupTables.get(term.tableId), read) === "text"
+					? nodes("text", "string")
+					: fail(
+							"lookup-table-scope",
+							"Choose a detail of the selected lookup value.",
+						);
+			}
 			const row = activeRowScope(ctx);
 			if (row?.kind !== "table" || row.tableId !== term.tableId)
 				return fail(
@@ -4303,6 +4331,21 @@ function inferTerm(
 				: fail("row-scope", "These links belong to a restored record.");
 		}
 		case "choice-row-node":
+			if (term.detail === "children")
+				return "slot" in ctx &&
+					isQueriedChoiceSlot(ctx.slot.slot) &&
+					activeRowScope(ctx)
+					? nodes("text", "string", "many")
+					: fail(
+							"row-scope",
+							"The wildcard needs a row whose child nodes it reads.",
+						);
+			if (term.detail === "search-field-name")
+				return "slot" in ctx &&
+					isSearchChoiceSlot(ctx.slot.slot) &&
+					ctx.projectedNode === "search-field"
+					? nodes("text", "string")
+					: fail("row-scope", "This name belongs to a selected Search field.");
 			return "slot" in ctx &&
 				(!term.detail ||
 					(term.detail === "group-key"

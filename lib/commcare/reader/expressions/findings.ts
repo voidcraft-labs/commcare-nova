@@ -2103,6 +2103,22 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		C["blacklisted-owner-ids-expression-lifting-into-valueexpression"].entry,
 		C["blacklisted-owner-ids-expression-outside-valueexpression"].entry,
 	),
+	search_choice_rows: fixed(
+		"case-search/queried-search-choice-rows",
+		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
+	),
+	search_choice_label: fixed(
+		"case-search/queried-search-choice-rows",
+		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
+	),
+	search_choice_value: fixed(
+		"case-search/queried-search-choice-rows",
+		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
+	),
+	search_choice_sort: fixed(
+		"case-search/queried-search-choice-rows",
+		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
+	),
 	search_input_options: fixed(
 		C["itemset-nodeset-filter-predicate-lifting-into-predicate"].entry,
 		C["itemset-nodeset-filter-predicate-outside-predicate"].entry,

@@ -47,6 +47,7 @@ import {
 	isExpression,
 	isQueriedChoiceSlot,
 	isRelationPath,
+	isSearchChoiceSlot,
 	type PropertyRef,
 	type RelationPath,
 	restoredCasePosition,
@@ -493,6 +494,8 @@ function rowLeafSteps(input: Term, ctx: Context): readonly WireStep[] {
 				);
 			return [casePropertyStep(input.property)];
 		case "choice-row-node":
+			if (input.detail === "children") return [w.wildcard()];
+			if (input.detail === "search-field-name") return [w.attr("name")];
 			return [
 				input.detail
 					? w.attr(
@@ -530,10 +533,11 @@ function rowLeafSteps(input: Term, ctx: Context): readonly WireStep[] {
 				throw new Error(
 					"A projected table column needs the Project lookup naming catalog.",
 				);
-			return lookupReadSteps(
+			const path = lookupReadSteps(
 				lookup.naming.tableFor(input.tableId),
 				input.columnId,
 			);
+			return input.relativeToValue ? path.slice(-1) : path;
 		}
 		case "worker-group-field":
 			return workerGroupFieldSteps(input.field);
@@ -753,13 +757,25 @@ function term(input: Term, ctx: Context): WireExpr {
 				bindings.searchAnswerInstances?.get(input.searchInputUuid) ??
 				bindings.searchInputInstanceId ??
 				"search-input:results";
-			return w.expansion(
-				"search",
-				w.instance(searchInputInstance(id), [
+			const instance = searchInputInstance(id);
+			const path = w.instance(
+				input.legacySearchInstance
+					? {
+							...instance,
+							id: "search-input",
+							src: "jr://instance/search-input",
+						}
+					: instance,
+				[
 					w.step("input"),
 					w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
-				]),
+				],
 			);
+			// A QueryPrompt parses the whole binding as a node path. Preserve
+			// the instance reference, including the legacy Search answer alias.
+			return isSearchChoiceSlot(ctx.types.slot.slot)
+				? path
+				: w.expansion("search", path);
 		}
 		case "session-user":
 			if (input.source === "worker-record")
@@ -842,6 +858,7 @@ function term(input: Term, ctx: Context): WireExpr {
 			};
 		}
 		case "table-column": {
+			if (input.relativeToValue) return w.context(rowLeafSteps(input, ctx));
 			const lookup = bindings.lookup;
 			const row = activeRowScope(ctx.types);
 			if (lookup === undefined || row?.kind !== "table")
@@ -1278,14 +1295,16 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				);
 			const table = lookup.naming.tableFor(expr.tableId);
 			const child = queryContext(expr, ctx);
+			const predicates = expr.where.map((where) =>
+				emitExpression(where, child),
+			);
 			return w.instance(
 				lookupInstance(expr.tableId, lookup.naming, lookup.instanceScope),
 				[
 					w.step(table.listElementName),
-					w.step(
-						table.rowElementName,
-						expr.where.map((where) => emitExpression(where, child)),
-					),
+					expr.anyChildRow
+						? w.wildcard(predicates)
+						: w.step(table.rowElementName, predicates),
 				],
 			);
 		}
