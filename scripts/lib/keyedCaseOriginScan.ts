@@ -196,13 +196,12 @@ export async function keyedCaseOriginFacts(
 			.where("r.released_at", "is", null)
 			.where("a.deleted_at", "is", null);
 	} else {
+		// A restored Nova app can have a dormant HQ claim while another app's
+		// remote write settles. Its own immutable scope still binds these rows.
 		query = query.where((eb) =>
 			eb.or([
-				eb("r.released_at", "is", null),
-				eb.and([
-					eb("a.deleted_at", "is not", null),
-					eb("a.recoverable_until", "is not", null),
-				]),
+				eb("a.deleted_at", "is", null),
+				eb("a.recoverable_until", "is not", null),
 			]),
 		);
 		if (forward.appId !== undefined)

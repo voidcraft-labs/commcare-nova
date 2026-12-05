@@ -155,14 +155,13 @@ export function keyedCaseOriginRepair(
 				.select("a.id as appId")
 				.distinct()
 				.execute();
-			const adopted = await historicalCaseKeyClaims(tx, appId)
-				.where("r.ownership", "=", "adopted")
+			const claims = await historicalCaseKeyClaims(tx, appId)
 				.clearSelect()
 				.clearOrderBy()
 				.select("a.id as appId")
 				.distinct()
 				.execute();
-			return [...live.rows, ...ended, ...historic, ...adopted].map(
+			return [...live.rows, ...ended, ...historic, ...claims].map(
 				(row) => row.appId,
 			);
 		},
@@ -200,15 +199,16 @@ export function keyedCaseOriginRepair(
 			const live = await keyedCaseOriginFacts(tx, coordinate);
 			const ended = await endedKeyedCaseOriginFacts(tx, coordinate);
 			const current = [...live.rows, ...ended.rows];
-			const adopted = await historicalCaseKeyClaims(tx, coordinate.appId)
-				.where("r.ownership", "=", "adopted")
-				.execute();
+			const claims = await historicalCaseKeyClaims(
+				tx,
+				coordinate.appId,
+			).execute();
 			const checkpointFacts =
-				checkpoint && adopted.length
+				checkpoint && claims.length
 					? await keyedCaseOriginsFromCheckpoint(
 							tx,
 							checkpoint,
-							adopted,
+							claims,
 							coordinate.headSeq,
 						)
 					: undefined;
@@ -366,50 +366,96 @@ export function keyedCaseOriginRepair(
 				throw new Error(
 					`App ${coordinate.appId} needs the earlier target identities for HQ import receipt ${unresolved.receiptId}. Use the identity archive from a matching checkpoint.`,
 				);
-			// Read-side adoption can replace its original source without any import
-			// receipt. An old case under a removed operation proves this ambiguity
-			// affects stored data and must be settled before reporting a clean scan.
-			const readClaims = adopted.filter(
-				({ mappingId, endedAt }) =>
-					endedAt !== null ||
-					originRows.some(
-						(row) =>
-							row.mappingId === mappingId && !currentPrefixes.has(row.prefix),
-					),
-			);
-			if (readClaims.length && coordinate.headSeq > 0) {
-				const historical = await publishedCaseKeyCandidates(
-					tx,
-					coordinate.appId,
-					coordinate.projectId,
-					coordinate.headSeq,
+			// A take from HQ can replace a claim's source without sending an import.
+			// Local edits after its last possible read cannot supply its membership.
+			const readRevisions = new Map<string, number>();
+			for (const claim of claims) {
+				if (claim.baselineOrigin === "read") continue;
+				if (
+					claim.baselineOrigin === "changes" &&
+					claim.baselineRevision !== null
+				) {
+					readRevisions.set(
+						claim.mappingId,
+						safePersistedSequence(claim.baselineRevision),
+					);
+					continue;
+				}
+				if (claim.startedAt === null) continue;
+				const earliest = claim.startedAt;
+				const latest = claim.endedAt;
+				const lastTake = await tx
+					.selectFrom("app_changes")
+					.select("seq")
+					.where("app_id", "=", coordinate.appId)
+					.where("kind", "=", "hq-changes")
+					.where("ts", ">=", earliest)
+					.where(
+						"seq",
+						"<=",
+						claim.baselineRevision === null
+							? coordinate.headSeq
+							: Math.min(
+									coordinate.headSeq,
+									safePersistedSequence(claim.baselineRevision),
+								),
+					)
+					.$if(latest !== null, (query) =>
+						query.where("ts", "<=", latest as Date),
+					)
+					.orderBy("seq", "desc")
+					.executeTakeFirst();
+				if (lastTake !== undefined)
+					readRevisions.set(
+						claim.mappingId,
+						safePersistedSequence(lastTake.seq),
+					);
+			}
+			if (readRevisions.size) {
+				const survivingTypes = new Set(
+					heldKeyedScopes(before).map(({ caseType }) => caseType),
 				);
 				const anchored = new Set(
 					originRows.map(({ mappingId, caseType, prefix }) =>
 						JSON.stringify([mappingId, caseType, prefix]),
 					),
 				);
-				const prefixes = historical.flatMap((scope) => {
-					const member = caseKeyMember(scope);
-					if (scopes.has(member)) return [];
-					const prefix = authoredCaseIdPrefix({
-						appId: coordinate.appId,
-						...scope,
-					});
-					const unproved = readClaims.some(
-						({ mappingId }) =>
-							!known.has(JSON.stringify([mappingId, member])) &&
-							!anchored.has(
-								JSON.stringify([mappingId, scope.caseType, prefix]),
-							),
-					);
-					return unproved ? [prefix] : [];
-				});
-				if (prefixes.length) {
+				const histories = new Map<number, KeyedCaseScope[]>();
+				const prefixes = new Set<string>();
+				for (const [mappingId, revision] of readRevisions) {
+					let historical = histories.get(revision);
+					if (historical === undefined) {
+						historical = await publishedCaseKeyCandidates(
+							tx,
+							coordinate.appId,
+							coordinate.projectId,
+							revision,
+						);
+						histories.set(revision, historical);
+					}
+					for (const scope of historical) {
+						const member = caseKeyMember(scope);
+						if (
+							scopes.has(member) ||
+							!survivingTypes.has(scope.caseType) ||
+							known.has(JSON.stringify([mappingId, member]))
+						)
+							continue;
+						const prefix = authoredCaseIdPrefix({
+							appId: coordinate.appId,
+							...scope,
+						});
+						if (
+							!anchored.has(JSON.stringify([mappingId, scope.caseType, prefix]))
+						)
+							prefixes.add(prefix);
+					}
+				}
+				if (prefixes.size) {
 					const { rows: stored } = await sql<{ present: boolean }>`
 						SELECT EXISTS (SELECT 1 FROM public.cases
 							WHERE app_id = ${coordinate.appId} AND project_id = ${coordinate.projectId}
-							AND left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) = ANY(${prefixes}::text[])) AS present
+							AND left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) = ANY(${[...prefixes]}::text[])) AS present
 					`.execute(tx);
 					if (stored[0]?.present)
 						throw new Error(
