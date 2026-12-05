@@ -14,7 +14,7 @@ import {
 	ownCaseOperationFindings,
 } from "@/lib/commcare/ownCaseOperationFindings";
 import {
-	basicOwnTextOverlap,
+	basicOwnPropertyOverlaps,
 	placementIneligibility,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -339,9 +339,9 @@ export function sharedEntryWriteFindings(
 	}));
 }
 
-/** HQ's build adds its managed case blocks after authored root data, but
- * inserts some single repeat actions first. Until the two plans share the
- * physical order of those mixed blocks, only independent effects are safe. */
+/** An appended Case Management update and an authored property update
+ * both use the resolved case ID and the physical submission order. Keep
+ * order dependencies on placements or effects that still use another plan. */
 function mixedPositionOrderDependency(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -349,7 +349,7 @@ function mixedPositionOrderDependency(
 	operations: readonly CaseOperation[],
 	positioned: ReadonlySet<Uuid>,
 	operation: TargetedCaseOperation,
-	overlap: ReturnType<typeof basicOwnTextOverlap>,
+	appended: ReadonlySet<Uuid>,
 ): CaseOperation | undefined {
 	const { placements } = planPlacements(doc, formUuid);
 	const formType = doc.forms[formUuid]?.type;
@@ -368,12 +368,19 @@ function mixedPositionOrderDependency(
 			...(op.owner === undefined ? [] : ["owner_id"]),
 		]);
 	const properties = writesOf(operation);
+	const propertyUpdate = (op: CaseOperation) =>
+		(op.action === "update" ||
+			(op.action === "own" && formType === "followup")) &&
+		op.retype === undefined &&
+		op.retypeExpression === undefined &&
+		op.rename === undefined &&
+		op.owner === undefined &&
+		(op.action !== "own" || op.name === undefined) &&
+		!op.closeAfter &&
+		!op.links?.length &&
+		(op.writes ?? []).every((write) => write.via === undefined);
 	return operations.find((other) => {
-		if (
-			positioned.has(other.uuid) ||
-			(overlap?.authored === operation.uuid && overlap.own === other.uuid)
-		)
-			return false;
+		if (positioned.has(other.uuid)) return false;
 		const placement = placements.get(other.uuid)?.placement.kind;
 		if (placement !== "basic" && placement !== "advanced") return false;
 		if (
@@ -386,6 +393,13 @@ function mixedPositionOrderDependency(
 					directTargetOf(link.target, other.uuid),
 				)
 			);
+
+		if (
+			appended.has(other.uuid) &&
+			propertyUpdate(operation) &&
+			propertyUpdate(other)
+		)
+			return false;
 
 		if (
 			(other.writes ?? []).some(
@@ -436,7 +450,9 @@ export function validateCaseOperations(
 		caseType: module.caseType,
 	});
 	const overlap =
-		operations.length === 0 ? undefined : basicOwnTextOverlap(doc, formUuid);
+		operations.length === 0
+			? undefined
+			: basicOwnPropertyOverlaps(doc, formUuid);
 	const positions = new Set<Uuid>();
 	// Position checks need submitted order and the enclosing repeat, even
 	// when an ID in that tree cannot yet be used as an XForm element name.
@@ -455,9 +471,36 @@ export function validateCaseOperations(
 		}
 	};
 	walkPositions(formUuid, undefined);
+	if (operations.length === 0 && caseChangeLocations.size === 0)
+		return ownFindings;
 	const positioned = new Set(
 		[...caseChangeLocations.values()].map(({ field }) => field.operationUuid),
 	);
+	const placements = planPlacements(doc, formUuid).placements;
+	let appendedRoot: readonly Uuid[] | undefined;
+	const needsSubmittedOrder =
+		positioned.size > 0 ||
+		operations.some(
+			(op) =>
+				op.action === "create" &&
+				op.target.kind === "new" &&
+				(op.target.idFrom !== undefined || op.target.expr !== undefined),
+		);
+	if (needsSubmittedOrder) {
+		try {
+			appendedRoot = appendedRootCaseOperations(
+				doc,
+				formUuid,
+				operations,
+				planFormCaseWire(doc, formUuid),
+				placements,
+			);
+		} catch (error) {
+			rethrowWorkStop(error);
+			// Invalid operations still go through the validator's own findings.
+		}
+	}
+	const appended = new Set(appendedRoot);
 	const byUuid = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
@@ -509,7 +552,7 @@ export function validateCaseOperations(
 						operations,
 						positioned,
 						operation,
-						overlap,
+						appended,
 					)
 				: undefined;
 		positions.add(field.operationUuid);
@@ -555,7 +598,6 @@ export function validateCaseOperations(
 	const priorCreates = new Map<Uuid, CaseOperation>();
 	errors.push(...ownCaseIndependenceFindings(ctx, operations, overlap));
 	errors.push(...workerRecordFindings(ctx, operations));
-	const placements = planPlacements(doc, formUuid).placements;
 	const targetOrder = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
@@ -590,29 +632,6 @@ export function validateCaseOperations(
 				},
 			),
 		);
-	}
-	let appendedRoot: readonly Uuid[] | undefined;
-	const needsSubmittedOrder =
-		positioned.size > 0 ||
-		operations.some(
-			(op) =>
-				op.action === "create" &&
-				op.target.kind === "new" &&
-				(op.target.idFrom !== undefined || op.target.expr !== undefined),
-		);
-	if (needsSubmittedOrder) {
-		try {
-			appendedRoot = appendedRootCaseOperations(
-				doc,
-				formUuid,
-				operations,
-				planFormCaseWire(doc, formUuid),
-				placements,
-			);
-		} catch (error) {
-			rethrowWorkStop(error);
-			// Invalid operations still go through the validator's own findings.
-		}
 	}
 	const wireOrderViolations = new Map(
 		caseOperationWireOrderViolationDetails(
@@ -2292,7 +2311,7 @@ function closeBesideEmptyBasicFollowup(
 function ownCaseIndependenceFindings(
 	ctx: OperationRuleContext,
 	operations: readonly CaseOperation[],
-	overlap: ReturnType<typeof basicOwnTextOverlap>,
+	overlap: ReturnType<typeof basicOwnPropertyOverlaps>,
 ): ValidationError[] {
 	const own = operations.find((operation) => operation.action === "own");
 	if (own === undefined) return [];
@@ -2337,8 +2356,8 @@ function ownCaseIndependenceFindings(
 			duplicate(operation, "owner_id");
 		for (const write of operation.writes ?? []) {
 			if (
-				overlap?.authored === operation.uuid &&
-				overlap.property === write.property
+				write.via === undefined &&
+				overlap?.authored.get(operation.uuid)?.has(write.property)
 			)
 				continue;
 			const key = caseWriteKeyOf(write);
