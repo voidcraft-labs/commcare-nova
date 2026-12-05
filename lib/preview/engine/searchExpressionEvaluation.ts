@@ -24,6 +24,7 @@ import {
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
 import {
 	isSearchChoiceFixture,
+	searchChoiceFixtureSource,
 	searchChoicePaths,
 } from "@/lib/commcare/queriedChoices";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
@@ -38,6 +39,7 @@ import {
 	searchInputLookupSortColumnId,
 } from "@/lib/domain";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import {
 	type ExpressionContext,
 	slotContext,
@@ -100,6 +102,7 @@ export interface PreviewSearchEnvironment {
 	 * snapshot loads. */
 	readonly caseDatabase?: CaseDatabaseSnapshot | null;
 	readonly installationProfileUuid?: Uuid;
+	readonly searchFormCommand?: Extract<CalloutCommand, { kind: "form" }>;
 }
 
 const searchProjectionDeclarations = new WeakMap<
@@ -116,7 +119,8 @@ function projectionDeclarations(
 	needed: ReadonlySet<string>,
 ): ReadonlyMap<string, string | null> | undefined {
 	if (!needed.size) return undefined;
-	const { doc, moduleUuid, installationProfileUuid } = environment;
+	const { doc, moduleUuid, installationProfileUuid, searchFormCommand } =
+		environment;
 	const naming = environment.lookup?.naming ?? identitySearchFixtureNaming;
 	const byNaming = searchProjectionDeclarations.get(doc) ?? new WeakMap();
 	searchProjectionDeclarations.set(doc, byNaming);
@@ -125,6 +129,7 @@ function projectionDeclarations(
 	const key = JSON.stringify([
 		moduleUuid,
 		installationProfileUuid,
+		searchFormCommand,
 		[...needed].sort(),
 	]);
 	if (!answers.has(key))
@@ -136,6 +141,7 @@ function projectionDeclarations(
 				moduleUuid,
 				needed,
 				installationProfileUuid,
+				searchFormCommand,
 			),
 		);
 	return answers.get(key);
@@ -704,7 +710,14 @@ export function resolveSearchInputChoices(
 			}),
 		);
 		for (const [id, declaration] of declared ?? [])
-			if (declaration === null) available.delete(id);
+			if (
+				declaration !== searchChoiceFixtureSource(id) &&
+				!(
+					id === "locations" &&
+					declaration === "jr://fixture/commtrack:locations"
+				)
+			)
+				available.delete(id);
 		const context = searchScreenEvalContext(available, session);
 		const reads = projectChoices(
 			evaluateRuntime(query.rows.text, context),

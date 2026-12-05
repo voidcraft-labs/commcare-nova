@@ -1,7 +1,12 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { compileSuiteNavigation } from "../compiler";
 import { el } from "../elementBuilders";
 import { expandDoc } from "../expander";
+import {
+	formCommandId,
+	formLinkProjectionContext,
+} from "../formLinkProjection";
 import type { LookupWireNaming } from "../lookup/naming";
 import { serializeXml } from "../serializeXml";
 import { readSuiteDetailSources, suiteSearchScope } from "./suiteDetailSources";
@@ -14,6 +19,7 @@ export function searchChoiceDeclarations(
 	moduleUuid: Uuid,
 	needed: ReadonlySet<string>,
 	installationProfileUuid?: Uuid,
+	formCommand?: Extract<CalloutCommand, { kind: "form" }>,
 ): ReadonlyMap<string, string | null> | undefined {
 	if (!needed.size) return undefined;
 	const scope = suiteSearchScope(doc.moduleOrder.indexOf(moduleUuid));
@@ -30,10 +36,21 @@ export function searchChoiceDeclarations(
 	};
 	const app = expandDoc(doc, options);
 	const suite = compileSuiteNavigation(app, doc, options);
+	const commandId =
+		formCommand === undefined
+			? undefined
+			: formCommandId(
+					formLinkProjectionContext(doc, { entryMetadataOnly: true }),
+					formCommand.module,
+					formCommand.form,
+				);
 	return (
 		readSuiteDetailSources(
 			serializeXml(el("suite", {}, [...suite])),
 			reads,
+			undefined,
+			true,
+			commandId,
 		)?.get(scope) ?? undefined
 	);
 }

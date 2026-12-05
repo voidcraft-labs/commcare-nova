@@ -19,7 +19,7 @@ import {
 	mirrorMenu,
 } from "./novaExport";
 
-it("reads each Search projection’s declarations from every entry carrying its prompts", () => {
+it("uses reachable Search declarations for import and the selected entry for Preview", () => {
 	const id = "item-list:wards";
 	const source = `jr://fixture/${id}`;
 	const declaration = `<instance id="${id}" src="${source}" />`;
@@ -36,8 +36,25 @@ it("reads each Search projection’s declarations from every entry carrying its 
 		new Map([[suiteSearchScope(0), new Map([[id, source]])]]),
 	);
 	expect(readSuiteDetailSources(suite(""), requested)).toEqual(
-		new Map([[suiteSearchScope(0), new Map([[id, null]])]]),
+		new Map([[suiteSearchScope(0), new Map([[id, source]])]]),
 	);
+	expect(
+		readSuiteDetailSources(suite(""), requested, undefined, true, "m1-f0"),
+	).toEqual(new Map([[suiteSearchScope(0), new Map([[id, null]])]]));
+	expect(
+		readSuiteDetailSources(
+			suite(""),
+			requested,
+			undefined,
+			true,
+			"search_command.m0",
+		),
+	).toEqual(new Map([[suiteSearchScope(0), new Map([[id, source]])]]));
+	expect(
+		readSuiteDetailSources(suite(""), requested, undefined, true, "m0-f0")?.get(
+			suiteSearchScope(0),
+		),
+	).toBeNull();
 });
 
 async function reading(

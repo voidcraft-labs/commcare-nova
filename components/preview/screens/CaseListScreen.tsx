@@ -446,6 +446,16 @@ interface PreviewChoiceStep {
 	readonly session: string;
 }
 
+function searchFormCommand(
+	module: Uuid,
+	step: Extract<CalloutCommand, { kind: "form" }> | undefined,
+	form: Uuid | undefined,
+): Extract<CalloutCommand, { kind: "form" }> | undefined {
+	return (
+		step ?? (form === undefined ? undefined : { kind: "form", module, form })
+	);
+}
+
 interface CaseListScreenProps {
 	readonly caseListMapConfirmed?: boolean | null;
 	entryStep?: {
@@ -795,6 +805,14 @@ export function CaseListScreen({
 			sessionData: stepSession.data,
 			caseDatabase: navigationDeviceCases.snapshot,
 			installationProfileUuid: language.profileUuid,
+			...(mod &&
+				moduleFormsReadSearch(mod) && {
+					searchFormCommand: searchFormCommand(
+						moduleUuid,
+						entryStep?.command,
+						seededFormUuid ?? retainedFormUuid,
+					),
+				}),
 		}),
 		[
 			menuSource.doc,
@@ -803,6 +821,10 @@ export function CaseListScreen({
 			stepSession.data,
 			navigationDeviceCases.snapshot,
 			language.profileUuid,
+			mod,
+			entryStep?.command,
+			seededFormUuid,
+			retainedFormUuid,
 		],
 	);
 

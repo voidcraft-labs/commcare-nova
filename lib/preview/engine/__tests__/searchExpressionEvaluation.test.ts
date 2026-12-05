@@ -38,6 +38,7 @@ import {
 	evaluatePreviewSearchPredicate as evaluatePredicate,
 	parseExcludedOwnerIds,
 	resolveSearchInputDefaults as resolveDefaults,
+	resolveSearchHiddenValues,
 	sessionInstancePathValue,
 } from "../searchExpressionEvaluation";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
@@ -124,6 +125,53 @@ function evaluatePreviewSearchPredicate(
 		values,
 	);
 }
+it("resolves Search starting and hidden values from the restored group fixture", () => {
+	const start = count({ kind: "worker-groups", rootOnly: true, where: [] });
+	const hidden = count({ kind: "worker-groups", where: [] });
+	const inputs: SearchInputDef[] = [
+		simpleSearchInputDef(
+			testUuid("group-fixture-start"),
+			"fixture_present",
+			"Fixture",
+			"text",
+			"case_name",
+			{ default: start },
+		),
+		{
+			kind: "hidden",
+			uuid: testUuid("group-fixture-hidden"),
+			name: "group_count",
+			label: "Group count",
+			value: hidden,
+		},
+	];
+	const environment = searchEnvironment(inputs);
+	expect(caseDatabaseRequirements(environment.doc).required).toBe(true);
+	const worker = {
+		...environment,
+		caseDatabase: {
+			rows: [],
+			indices: [],
+			workerGroups: [
+				{ id: "north", name: "North", details: [] },
+				{ id: "west", name: "West", details: [] },
+			],
+		},
+	};
+	expect(resolveDefaults(inputs, SESSION, worker).get("fixture_present")).toBe(
+		"1",
+	);
+	expect(
+		resolveSearchHiddenValues(inputs, SESSION, worker).get("group_count"),
+	).toBe("2");
+	expect(
+		resolveSearchHiddenValues(inputs, SESSION, {
+			...worker,
+			caseDatabase: { ...worker.caseDatabase, workerGroups: [] },
+		}).get("group_count"),
+	).toBe("0");
+});
+
 it("evaluates a Search button against the device cases before the worker types", () => {
 	const type = eq(
 		{ kind: "case-row-type" },

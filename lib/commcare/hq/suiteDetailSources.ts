@@ -113,6 +113,7 @@ export function readSuiteDetailSources(
 	reads: SuiteDetailReads,
 	signal?: AbortSignal,
 	menuInstances = true,
+	searchCommandId?: string,
 ): SuiteDetailSources | undefined {
 	return underMeter(
 		new WorkMeter({
@@ -120,7 +121,7 @@ export function readSuiteDetailSources(
 			parent: currentWorkMeter(),
 			signal,
 		}),
-		() => sourcesIn(xml, reads, menuInstances),
+		() => sourcesIn(xml, reads, menuInstances, searchCommandId),
 	);
 }
 
@@ -128,6 +129,7 @@ function sourcesIn(
 	xml: string,
 	reads: SuiteDetailReads,
 	menuInstances: boolean,
+	searchCommandId: string | undefined,
 ): SuiteDetailSources | undefined {
 	const parsed = tryParseXml(xml);
 	if ("issue" in parsed) return;
@@ -257,6 +259,7 @@ function sourcesIn(
 		}
 	>();
 	const lookupSources = new Map<string, Map<string, string | null>>();
+	const searchSources = new Map<string, Map<string, string | null>>();
 	const lookupAt = (
 		detailId: string,
 		available: ReadonlyMap<string, string | null>,
@@ -305,9 +308,28 @@ function sourcesIn(
 			const [command] = commandIds(owned);
 			if (command && !optionsByCommand.has(command))
 				optionsByCommand.set(command, { datums, sources });
-			if (observesSearch)
-				for (const scope of promptSearchScopes(datums))
-					if (reads.has(scope)) used.add(scope);
+			if (
+				observesSearch &&
+				(searchCommandId === undefined || command === searchCommandId)
+			) {
+				for (const scope of promptSearchScopes(datums)) {
+					const needed = reads.get(scope);
+					if (!needed) continue;
+					const reachable =
+						searchSources.get(scope) ?? new Map<string, string | null>();
+					chargeWork("compare", needed.size);
+					for (const id of needed) {
+						const src = sources.get(id);
+						if (src)
+							reachable.set(
+								id,
+								reachable.has(id) && reachable.get(id) !== src ? null : src,
+							);
+						else if (sources.has(id)) reachable.set(id, null);
+					}
+					searchSources.set(scope, reachable);
+				}
+			}
 		}
 		for (const datum of datums) {
 			const attributes = datum.element.attribs;
@@ -396,7 +418,7 @@ function sourcesIn(
 				if (!scope.has(id)) answered.set(id, null);
 			output.set(detail, answered);
 		} else output.set(detail, null);
-	for (const [scope, sources] of lookupSources) {
+	for (const [scope, sources] of [...lookupSources, ...searchSources]) {
 		for (const id of reads.get(scope) ?? [])
 			if (!sources.has(id)) sources.set(id, null);
 		output.set(scope, sources);

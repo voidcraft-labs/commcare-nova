@@ -2928,9 +2928,7 @@ export function parseIssueEntry(
 				: answer("slot-default");
 		case "search-answer-unloaded":
 			if (ref.entity === "module" && isSearchChoiceSlot(ref.slot))
-				return answer(
-					"case-search/choice-reads-an-unavailable-search-answer-instance",
-				);
+				return answer("slot-default");
 			return ref.entity === "form" || ref.entity === "field"
 				? answer(
 						C["search-input-read-in-form-expressions-reached-through-a-search"]
