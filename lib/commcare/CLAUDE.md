@@ -2770,17 +2770,24 @@ the list. `listIconAction.ts` is the one place that decides it. A destination
 is a form's entry point on a form that requires a chosen case
 (`Form.requires_case`), is reached from the menu or ignores display conditions,
 and takes exactly one argument, a single case of the type the tap passes. The
-tap passes the row's case, a grouped tile's header passes the group's index
-target, and a grouped tile's body is refused, since Web Apps keeps only each
-group's first case and passes it for every body icon (`menus/views.js::iconClick`,
-`CaseTileGroupedListView.initialize`). Android shows the image's path and runs
+tap passes the row's case. A grouped tile's header passes the group key,
+which names the connected case. A body icon uses the heading action at its
+physical position and passes the same group key. The pinned Web Apps handler
+tests for `.group-rows`, but the body template uses `.group-row`
+(`menus/views.js::CaseTileGroupedView.getFieldIndexFromEvent`). With no
+paired heading action, the handler fails before sending a request. Nova
+keeps each saved endpoint and follows the heading's action in Preview.
+Android shows the image's path and runs
 nothing, so an app that runs on Android holds none. HQ's Case List editor offers
 only forms whose XForm makes `Pragma-Submit-Automatically` a question's label
 (`views/modules.py::_form_endpoint_options`, `Form.is_auto_submitting_form`);
 `xform/behaviorTexts.ts` checks that exact text role, and
 `CASE_LIST_ICON_ACTION_INVALID` rechecks it when another menu's form changes.
 Preview submits a tapped action through the same authorized form opening and
-submission used by the form itself, then returns to the current Results. The HQ JSON writes the short detail's column as
+submission used by the form itself, then returns to the current Results. If the
+destination Search excludes the tapped case, Web Apps refreshes the originating
+list and removes that row for the visit. Preview does the same. The HQ JSON
+writes the short detail's column as
 `clickable-icon` with the destination's current `endpoint_action_id`; the suite
 writes `template form="clickable-icon"` and `<endpoint_action endpoint_id=…
 background="true"/>` after the template (`xml_models.py::Field.ORDER`), and in a

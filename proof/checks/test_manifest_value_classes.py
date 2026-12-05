@@ -4044,7 +4044,10 @@ def _search_and_menus():
     def plain(**module):
         return _module(unique_id=module.pop("unique_id", "p"), **module)
 
-    def icon_action(endpoint="visit", *, automatic=True, requires="case", grouping=None, template="custom", complete=True):
+    def icon_action(
+        endpoint="visit", *, automatic=True, requires="case", grouping=None,
+        template="custom", complete=True, body_action=None,
+    ):
         target = {**_form_json(requires), "session_endpoint_id": "visit"}
         label = "Pragma-Submit-Automatically" if automatic else "survey-label"
         icon = _column(fmt="clickable-icon", endpoint_action_id=endpoint)
@@ -4060,6 +4063,10 @@ def _search_and_menus():
             else:
                 icon.update(grid_x=0, grid_y=0, width=12, height=1)
                 fields = [_column("notes", grid_x=0, grid_y=1, width=12, height=1)]
+                if body_action:
+                    fields = [{**icon, "grid_y": 1}]
+                    if body_action == "no-heading-action":
+                        icon = _column("heading", grid_x=0, grid_y=0, width=12, height=1)
             app = columns_app(
                 icon,
                 *fields,
@@ -5371,6 +5378,14 @@ def _search_and_menus():
             ),
         ),
         "menus-and-case-lists/clickable-icon-with-an-unusable-form-endpoint": (
+            refused(
+                "app", icon_action(grouping="parent", body_action="no-heading-action"),
+                "format:clickable-icon", f"{short}/columns/1/format",
+            ),
+            unsettled(
+                "app", icon_action(grouping="parent", body_action="paired"),
+                "format:clickable-icon", f"{short}/columns/1/format",
+            ),
             refused(
                 "app", icon_action(grouping="parent/@case_type"), "format:clickable-icon", f"{short}/columns/0/format",
             ),
