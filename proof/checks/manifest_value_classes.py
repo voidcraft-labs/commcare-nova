@@ -7160,8 +7160,23 @@ def _unusable_clickable_icon(at, column, detail, kind, module):
                     return None
             return True
         row, header = column.get("grid_y"), grouping.get("header_rows")
-        if isinstance(row, int) and isinstance(header, int) and row >= header:
-            return True
+        if template == "custom" and isinstance(row, int) and isinstance(header, int) and 0 <= header <= row:
+            # The Web Apps handler uses the body cell's ordinal to index the
+            # heading's fields. Unequal geometry can still pair the actions.
+            placed = [
+                field for field in _columns(detail)
+                if _format(field) != "filter" and _tile_box(field) is not None
+            ]
+            heading = [field for field in placed if field["grid_y"] < header]
+            body = [field for field in placed if field["grid_y"] >= header]
+            position = next((i for i, field in enumerate(body) if field is column), None)
+            if position is None:
+                return None
+            paired = heading[position] if position < len(heading) else None
+            if not paired or _format(paired) != "clickable-icon" or not paired.get("endpoint_action_id"):
+                return True
+            if _unusable_clickable_icon(at, paired, detail, kind, module) is True:
+                return True
     targets = [
         (owner, form)
         for owner in at.app.modules

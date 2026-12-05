@@ -177,11 +177,11 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
         plain = columns[0]
         icon, = [column for column in columns if column["format"] == "clickable-icon"]
         path = "/modules/0/case_details/short"
-        for setting in ("no-header", "same-endpoint", "different-endpoint"):
+        for setting in ("no-header", "same-endpoint", "different-endpoint", "nova-republished"):
             with unit.fork():
-                authoring = Authoring(unit, {}, f"grouped-tile-action-{setting}", operation=unit.operation)
+                authoring = Authoring(unit, {}, f"grouped-tile-action-{setting}", editor_driver, unit.operation)
                 body_endpoint = "mark-visit"
-                if setting == "different-endpoint":
+                if setting in ("different-endpoint", "nova-republished"):
                     menu = held_app(unit, project.app_id).get_module(0)
                     original = menu.get_form(0)
                     body, content_type = ops.form_body([("to_module_id", "0")])
@@ -197,6 +197,48 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
                 set_json(authoring, project.app_id, f"{path}/case_tile_group", {
                     "doc_type": "CaseTileGroupConfig", "index_identifier": "parent", "header_rows": 1,
                 })
+                later_review = None
+                if setting == "nova-republished":
+                    from types import SimpleNamespace
+
+                    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+                    from proof.matrix.registry import Declaration
+
+                    def add_note(root, _form):
+                        [model] = root.xpath("//*[local-name()='model']")
+                        [instance] = model.xpath("./*[local-name()='instance'][1]/*")
+                        [body_node] = root.xpath("//*[local-name()='body']")
+                        xf = f"{{{etree.QName(model).namespace}}}"
+                        ns = f"{{{etree.QName(instance).namespace}}}"
+                        etree.SubElement(instance, f"{ns}note")
+                        etree.SubElement(model, f"{xf}bind", nodeset="/data/note", type="xsd:string")
+                        control = etree.SubElement(body_node, f"{xf}input", ref="/data/note")
+                        etree.SubElement(control, f"{xf}label").text = "Visit note"
+
+                    ops.set_form_source(authoring, project.app_id, 0, 0, add_note,
+                                        what="add a note beside the automatic action")
+
+                    def change_saved_value(imported):
+                        [heading] = [
+                            field for field in imported["fields"].values()
+                            if field["id"] == "state" and field["uuid"] in
+                            imported["fieldOrder"][imported["formOrder"][imported["moduleOrder"][0]][0]]
+                        ]
+                        return [{
+                            "kind": "updateField", "uuid": heading["uuid"], "targetKind": heading["kind"],
+                            "patch": {"default_value": {"kind": "term", "term": {"kind": "literal", "value": "reviewed"}}},
+                        }]
+
+                    later_review = republish_linked_form(
+                        authoring, SimpleNamespace(id="grouped-icon-hq", declaration=Declaration("web-apps"),
+                                                   owner_rule_choices={}),
+                        project.app_id, 0, 0, "/data/note", setting,
+                        capture_source=lambda value: evidence("grouped-icon-reader-source", value),
+                        extra_mutations=change_saved_value,
+                    )
+                    form = held_app(unit, project.app_id).get_module(0).get_form(0)
+                    reopened = vellum.fresh_open_and_save(editor_driver, unit, project.app_id, form.unique_id)
+                    assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
                 with project.released(
                     formplayer_runner, saves=((pages.CASE_LIST, project.module_id(0)),),
                     driver=editor_driver, label=f"grouped-action-{setting}", database=database,
@@ -206,11 +248,26 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
                     assert saved["columns"][1]["format"] == "clickable-icon"
                     assert saved["columns"][1]["endpoint_action_id"] == body_endpoint
                     session = Session(release, editor_driver)
-                    run = session.run([
+                    itinerary = [
                         *steps.open_app("Visit actions"), *steps.choose("Visits"), steps.SCREEN,
                         *steps.click("#row-first-visit .group-row:nth-child(2) button.clickable-icon img", visible=True, within=5000),
                         *steps.arrive(any_screen=True), steps.SCREEN,
-                    ], deadline=40)
+                    ]
+                    with release.run(setting):
+                        from corehq.form_processor.models import CaseTransaction, CommCareCase
+
+                        run = session._run(itinerary, release.acting, deadline=40)
+                        case_ids = (group.case_id, "first-visit", "second-visit")
+                        held = {case_id: CommCareCase.objects.get_case(case_id, release.domain)
+                                for case_id in case_ids}
+                        persisted = {case_id: case.case_json["visit_state"] for case_id, case in held.items()}
+                        if setting == "nova-republished":
+                            [submission] = session.hq.submissions
+                            form_id = etree.fromstring(submission.instance).findtext("{*}meta/{*}instanceID")
+                            assert [
+                                case_id for case_id in case_ids
+                                if any(row.form_id == form_id for row in CaseTransaction.objects.get_transactions(case_id))
+                            ] == [group.case_id]
                     updates = []
                     for submission in session.hq.submissions:
                         if submission.instance:
@@ -225,17 +282,24 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
                         "errors": run.page_errors, "cards": run.screens[0]["list"]["rows"],
                         "requests": [request.request_json() for request in requests],
                         "responses": [request.json() for request in requests], "updates": updates,
+                        "stored": persisted,
                     }
+                if later_review is not None:
+                    later_review()
     evidence("grouped-body-icon", observed)
     for run in observed.values():
         assert any(card["id"] == "row-first-visit" for card in run["cards"]), run
     ordinary = observed["no-header"]
     assert ordinary["requests"] == [] and ordinary["updates"] == [], ordinary
     assert any("urlTemplate" in str(error) for error in ordinary["errors"]), ordinary
-    for setting in ("same-endpoint", "different-endpoint"):
+    for setting in ("same-endpoint", "different-endpoint", "nova-republished"):
         actionable = observed[setting]
         assert actionable["errors"] == [], actionable
         [request] = actionable["requests"]
         assert request["endpoint_id"] == "mark-visit", actionable
         assert list(request["endpoint_args"].values()) == [group.case_id], actionable
-        assert actionable["updates"] == [(group.case_id, "visited")], actionable
+        value = "reviewed" if setting == "nova-republished" else "visited"
+        assert actionable["updates"] == [(group.case_id, value)], actionable
+        assert actionable["stored"] == {
+            group.case_id: value, "first-visit": "ready", "second-visit": "ready",
+        }, actionable
