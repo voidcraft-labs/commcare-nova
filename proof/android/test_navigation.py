@@ -224,13 +224,13 @@ def test_an_entry_point_to_a_case_the_phone_lacks_opens_blank_and_its_completion
     assert FORM_RECORD_QUARANTINED in record["landed"]["notifications"], record["landed"]
 
 
-def test_an_inline_search_link_uses_the_supplied_case_fixture_on_android(
-    android_documents, hq, android_walk_evidence,
+@pytest.mark.parametrize("reading", ["no-read", "guarded-read", "active-read"])
+def test_android_opens_an_inline_search_link_without_loading_its_remote_instance(
+    android_documents, hq, android_walk_evidence, reading,
 ):
-    """An installed form reads the stack query that carries its supplied case."""
+    """Android keeps the supplied case but an evaluated Search read has no instance."""
     import json
     from dataclasses import replace
-    from urllib.parse import parse_qs, urlsplit
 
     from lxml import etree
 
@@ -261,9 +261,10 @@ def test_an_inline_search_link_uses_the_supplied_case_fixture_on_android(
         ns = f"{{{etree.QName(data).namespace}}}"
         etree.SubElement(data, f"{ns}fixture_members")
         etree.SubElement(model, f"{xf}instance", id="results:inline", src="jr://instance/remote/results:inline")
-        etree.SubElement(model, f"{xf}bind", nodeset="/data/fixture_members",
-                         calculate="join(' ', instance('results:inline')/results/case/@case_id)",
-                         type="xsd:string")
+        value = "join(' ', instance('results:inline')/results/case/@case_id)"
+        if reading == "guarded-read":
+            value = f"if(false(), {value}, 'Branch was skipped')"
+        etree.SubElement(model, f"{xf}bind", nodeset="/data/fixture_members", calculate=value, type="xsd:string")
 
     with authored_project(document, "A", configure=configure) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
@@ -282,7 +283,8 @@ def test_an_inline_search_link_uses_the_supplied_case_fixture_on_android(
                  body, content_type, "turn on inline Search in the app editor")
         _pages.save_form_attributes(author, project.app_id, 2, 0, [("session_endpoint_id", "inline_visit")],
                                     "give the visit form an inline Search link")
-        ops.set_form_source(author, project.app_id, 2, 0, read_results, what="read the inline query in the form")
+        if reading != "no-read":
+            ops.set_form_source(author, project.app_id, 2, 0, read_results, what="read the inline query in the form")
         with project.released(None, database=database, label="android-inline-endpoint") as release:
             blobs, sent = Blobs(), []
             run = nav(release, blobs, label="android-inline-endpoint",
@@ -295,14 +297,18 @@ def test_an_inline_search_link_uses_the_supplied_case_fixture_on_android(
             android_walk_evidence({"answer": answer, "queries": requests, "exchanges": exchanges})
             assert answer["install"] == "Installed", answer
             opened = answer["navs"]["endpoint:inline_visit"]["landed"]["steps"][0]
-            assert opened["screen"] == FORM_ENTRY and opened["form"]["loaded"], opened
-            assert not [request for request in exchanges if "/phone/search/" in request["url"]], exchanges
-            assert any(request["status"] == 200
-                       and selected.case_id in parse_qs(urlsplit(request["url"]).query).get("case_id", ())
-                       for request in requests), requests
+            assert opened["screen"] == FORM_ENTRY, opened
+            assert opened["session"]["selectedCase"] == selected.case_id, opened
+            assert not requests and not [request for request in exchanges if "/phone/search/" in request["url"]]
+            if reading == "active-read":
+                assert not opened["form"]["loaded"] and not sent, opened
+                alert = opened["form"]["alert"]["msg"]
+                assert "/data/fixture_members" in alert and "has not been loaded" in alert, opened
+                return
+            assert opened["form"]["loaded"] and not opened["form"].get("alert"), opened
             [receipt] = sent
-            [members] = etree.fromstring(receipt).xpath("./*[local-name()='fixture_members']/text()")
-            assert selected.case_id in members.split() and other.case_id not in members.split(), members
+            members = etree.fromstring(receipt).xpath("./*[local-name()='fixture_members']/text()")
+            assert members == (["Branch was skipped"] if reading == "guarded-read" else [])
 
 
 def test_reaching_shared_forms_by_android_intent_keeps_each_routes_command_and_breadcrumb(android_documents, hq):
