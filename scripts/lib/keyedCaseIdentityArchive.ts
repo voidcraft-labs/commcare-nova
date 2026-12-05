@@ -27,7 +27,6 @@ export async function exportKeyedCaseIdentityArchive(receiptId: string) {
 					join
 						.onRef("d.id", "=", "w.deployment_id")
 						.onRef("d.app_id", "=", "w.app_id")
-						.onRef("d.project_id", "=", "w.project_id")
 						.onRef("d.server", "=", "w.server")
 						.onRef("d.domain", "=", "w.domain"),
 				)
