@@ -865,6 +865,7 @@ def test_registration_applies_an_authored_update_after_the_managed_create(
 
     from proof.editors import vellum
     from proof.hq import operations
+    from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
     from proof.matrix.bases import _pages
     from proof.matrix.variants.questions import _block, _edit, _with_blocks
 
@@ -927,7 +928,7 @@ def test_registration_applies_an_authored_update_after_the_managed_create(
             case_id = created.get("case_id")
             assert case_id
             siblings = [block for block in blocks if block.get("case_id") == case_id]
-            assert siblings == [siblings[0], created] and siblings[0] is not created
+            assert len(siblings) == 2 and siblings[1] is created
             assert [block.findtext(f"{CASE_NS}update/{CASE_NS}note") for block in siblings] == [
                 "Authored value", "Managed value",
             ]
