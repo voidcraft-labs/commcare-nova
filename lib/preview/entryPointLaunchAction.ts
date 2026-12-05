@@ -33,6 +33,7 @@ import {
 	effectiveCaseTypes,
 	entryPointInventory,
 	menuRecordTypes,
+	moduleFormsReadSearch,
 	type SuppliedCaseCreation,
 	suppliedCaseCreationSchema,
 	type Uuid,
@@ -435,7 +436,7 @@ export async function launchEntryPointAction(input: {
 						"This record has closed or left the list. You can refresh the list and try again.",
 				};
 		}
-		let result = prepareEntryPointLaunch({
+		const launchInput = {
 			...args,
 			selections,
 			doc,
@@ -445,8 +446,21 @@ export async function launchEntryPointAction(input: {
 				indices: notHeld.indices.filter((index) => !held.has(index.case_id)),
 			},
 			session: previewSessionValues(context.identity, context.device),
-			lookup: lookup ? { kind: "data", data: lookup } : { kind: "idle" },
+			lookup: lookup
+				? { kind: "data" as const, data: lookup }
+				: { kind: "idle" as const },
 			rules,
+		};
+		const waitForClaim =
+			rules.entryPointClaims === "posted" &&
+			endpoint !== undefined &&
+			!moduleFormsReadSearch(doc.modules[endpoint.target.moduleUuid]) &&
+			selections.some((selection) =>
+				selection.caseIds.some((caseId) => !held.has(caseId)),
+			);
+		let result = prepareEntryPointLaunch({
+			...launchInput,
+			...(waitForClaim && { waitForClaimBeforeVisibility: true }),
 		});
 		// Authorization and committed topology must still describe this result after
 		// its device/lookup reads. A Project move or concurrent edit retires it.
@@ -722,11 +736,9 @@ export async function launchEntryPointAction(input: {
 				},
 			};
 		}
-		/* Web Apps' claim frame posts the launch's claims before it navigates
-		 * (`endpoints.py::EndpointsHelper._add_claim_frame`): claim rows for
-		 * the worker, written after the last authorization check so a launch
-		 * this action refuses claims nothing. Android never reaches the claim,
-		 * so `claimCaseIds` is empty there. */
+		/* Web Apps posts claims and restores before checking visibility
+		 * (`endpoints.py::EndpointsHelper._add_claim_frame`). A hidden form
+		 * does not undo the claim. Android never reaches this frame. */
 		if (
 			result.kind === "ready" &&
 			rules.entryPointClaims === "posted" &&
@@ -745,10 +757,20 @@ export async function launchEntryPointAction(input: {
 				caseIds: result.claimCaseIds.filter((caseId) => !staged.has(caseId)),
 				endpointArguments: postedArguments,
 				entryPointRestoreScope: context.restoreScope,
-				...(postedArguments.length > 0 && {
-					expectedAppMutationSeq: args.expectedSeq,
-				}),
+				expectedAppMutationSeq: args.expectedSeq,
 			});
+			if (waitForClaim) {
+				const refreshed = await readCaseDatabaseSnapshot(context.store, {
+					appId: args.appId,
+					restoreScope: context.restoreScope,
+				});
+				const afterClaim = prepareEntryPointLaunch({
+					...launchInput,
+					database: refreshed,
+				});
+				if (afterClaim.kind === "refused")
+					return { ...afterClaim, claimCaseIds: result.claimCaseIds };
+			}
 		}
 		if (
 			result.kind === "ready" &&
