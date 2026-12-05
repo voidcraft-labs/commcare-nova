@@ -13533,17 +13533,23 @@
 	{
 		"id": "hq-case-lists/callout-with-partly-spaced-integer-sum",
 		"base": "hq-case-lists",
-		"entry": "menus-and-case-lists/lookup-enabled-lookup-action",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Patients"
-		},
+		"entry": "menus-and-case-lists/lookup-extras-global-calculations",
 		"change": {
 			"op": "named",
 			"name": "callout_with_partly_spaced_integer_sum"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/extras/0/formula/kind",
+				"value": "arith"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/extras/0/savedSpelling",
+				"value": "1+ 2"
+			}
+		]
 	},
 	{
 		"id": "hq-case-lists/calculation-loading-faster",
