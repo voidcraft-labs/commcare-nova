@@ -2135,17 +2135,24 @@ export function searchAddressMatchesBlankPicker(
 // spaces, punctuation or non-ASCII text. Its case-matching path is separate.
 // HQ's Search editor preserves the literal key
 // (`views/modules.py::_update_search_properties`).
+// Keep the Unicode checks here. JSON Schema patterns lose the JS regex
+// flags when the authored model schema is reconstructed.
 const searchInputBase = z.strictObject({
 	uuid: uuidSchema,
 	name: z
 		.string()
-		.regex(SEARCH_INPUT_NAME_PATTERN, SEARCH_INPUT_NAME_REJECTION),
+		.min(1)
+		.refine(
+			(name) => SEARCH_INPUT_NAME_PATTERN.test(name),
+			SEARCH_INPUT_NAME_REJECTION,
+		),
 	label: z.string(),
 	group: uuidSchema.optional(),
 	/** A saved group key where HQ has no corresponding heading. */
 	savedGroupKey: z
 		.string()
-		.regex(SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN)
+		.min(1)
+		.refine((name) => SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(name))
 		.optional(),
 });
 
@@ -2164,9 +2171,14 @@ export const searchInputGroupSchema = z.strictObject({
 	/** Legacy rows can name the grouping key and the label entry separately. */
 	savedGroupKey: z
 		.string()
-		.regex(SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN)
+		.min(1)
+		.refine((name) => SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(name))
 		.optional(),
-	savedLabelKey: z.string().regex(SEARCH_LABEL_KEY_PATTERN).optional(),
+	savedLabelKey: z
+		.string()
+		.min(1)
+		.refine((name) => SEARCH_LABEL_KEY_PATTERN.test(name))
+		.optional(),
 	/** A heading reads the wording emitted by this field's derived Search check. */
 	validationCaptionInput: uuidSchema.optional(),
 	/** Saved placement when HQ puts a heading somewhere other than before its own fields. */
