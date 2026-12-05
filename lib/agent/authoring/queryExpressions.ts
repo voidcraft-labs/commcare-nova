@@ -634,7 +634,7 @@ function compiler(bindings: QueryBindings) {
 				),
 			};
 		}
-		if (name === "position") {
+		if (name === "position" || name === "uuid") {
 			arity(name, args);
 			return { kind: "call", fn: name, args: args.map(value) };
 		}

@@ -60,6 +60,8 @@ export function compileDetailCaseCollection(
 		{
 			kind: "cases",
 			source: context.reading === "results" ? "search-results" : "casedb",
+			// Children can arrive as supporting rows in the same Search reply.
+			...(context.reading === "results" && { includeRelatedSearchRows: true }),
 			where: [],
 		},
 		context,

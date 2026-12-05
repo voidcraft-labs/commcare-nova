@@ -257,6 +257,8 @@ export interface TermCompileContext {
 	reading: CaseReading;
 	/** Completed remote results are a separate instance within the same query. */
 	sealedSearchResults?: true;
+	/** In a live Results page, the records delivered only to support the primary hits. */
+	readonly searchResultSupportingIds?: readonly string[];
 	/** A surrounding statement supplies the submitted-device metadata column. */
 	deviceCaseMetadata?: true;
 	db: Kysely<Database>;

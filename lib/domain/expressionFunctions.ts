@@ -375,6 +375,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"coalesce",
 		"if",
 		"cond",
+		"uuid",
 		"starts-with",
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);

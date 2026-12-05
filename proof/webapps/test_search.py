@@ -3153,7 +3153,7 @@ def test_search_locale_keys_keep_interior_but_not_trailing_space_or_equals(
     "default-visible", "default-hidden", "default-empty", "default-address",
     "formatted", "translated", "reversed-roster-guard", "inline-default-name", "inline-custom-name",
     "list-first-without-flag", "list-first-casedb", "list-first-results",
-    "standalone-result-record", "standalone-result-count",
+    "standalone-result-record", "standalone-result-count", "positive-roster-boundary",
 ])
 def test_search_calculation_distinguishes_input_and_record_sources(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, scenario,
@@ -3188,6 +3188,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         "restored-count": "count(instance('casedb')/casedb/case[@case_type = 'client'])",
         "standalone-result-record": "instance('results')/results/case[@case_id = current()/@case_id]/case_name",
         "standalone-result-count": "count(instance('results')/results/case)",
+        "positive-roster-boundary": "count(instance('results')/results/case)",
         "default-visible": f"string({field})",
         "default-address": f"if(count({field}) > 0, string({field}), 'Missing')",
         "default-hidden": f"string({field})",
@@ -3204,6 +3205,8 @@ def test_search_calculation_distinguishes_input_and_record_sources(
     formula = f"if(count(current()/../../results) > 0, concat('Found: ', {values[scenario]}), concat('Local: ', ./case_name))"
     if scenario == "translated":
         formula = f"if(count(current()/../../results) > 0, {values[scenario]}, $local)"
+    if scenario == "positive-roster-boundary":
+        formula = formula.replace("count(current()/../../results) > 0", "count(current()/../../results) >= 1")
     if scenario == "reversed-roster-guard":
         formula = f"if(0 >= count(current()/../../results), concat('Local: ', ./case_name), concat('Found: ', {values[scenario]}))"
     list_first = scenario.startswith("list-first-")
@@ -3316,6 +3319,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             "restored-count": [(False, "2")],
             "standalone-result-record": [(False, client.name)],
             "standalone-result-count": [(False, "1")],
+            "positive-roster-boundary": [(False, "1")],
             "default-visible": [(False, "Seeded on entry"), (True, "Manually entered")],
             "default-address": [(False, "Seeded on entry"), (True, "Missing")],
             "default-hidden": [(False, "Seeded on entry")],
@@ -3395,10 +3399,15 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             with author.step("related-result-source-reader"):
                 credential = operations.seed_api_user(unit, READER, mobile_access=True)
-            responses = retain.app_reads(author, app_id, credential)
-            data_reads, media = retain.project_data_reads(author, app_id, credential)
-        source = retain.reading_input(responses, data_reads, media, registry.base(document.id), claims="full")
-        source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+        def source_input():
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                responses = retain.app_reads(author, app_id, credential)
+                data_reads, media = retain.project_data_reads(author, app_id, credential)
+            captured = retain.reading_input(responses, data_reads, media, registry.base(document.id), claims="full")
+            captured["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+            return captured
+
+        source = source_input()
         evidence(f"result-calculation-{scenario}-reader-source", source)
         request = {"id": f"result-calculation-{scenario}", "mode": "first-read", "input": source,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
@@ -3426,6 +3435,33 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         with project.released(formplayer_runner, database=data, driver=editor_driver, saves=sections,
                               label=f"result-calculation-{scenario}-reopened") as release:
             run_worker(release, "reopened", "Search calculation checked")
+        if scenario in {"standalone-result-count", "standalone-result-record"}:
+            [published_read] = retain.run_bundle([{
+                **request, "id": f"result-calculation-{scenario}-published", "input": source_input(),
+            }])
+            assert published_read["kind"] == "read", published_read.get("findings")
+            finished = published_read["held"][0]["found"]
+            expected = {key: value for key, value in finished.items() if key not in {"fieldParent", "refIndex"}}
+            current = operations.held_app(unit, app_id)
+            [native] = [item for item in current.modules[0].case_details.long.columns
+                        if item.header.get("en") == "Search calculation checked"]
+            native.header["en"] = "Search roster confirmed in HQ"
+            current.save()
+            with project.released(formplayer_runner, database=data, driver=editor_driver, saves=sections,
+                                  label=f"result-calculation-{scenario}-later") as release:
+                run_worker(release, "later-hq-edit", "Search roster confirmed in HQ")
+            [updated] = retain.run_bundle([{
+                **request, "id": f"result-calculation-{scenario}-later", "input": source_input(),
+                "expected": expected, "reviewChanges": True,
+            }])
+            assert updated["kind"] == "read", updated.get("findings")
+            review = updated["review"]
+            evidence(f"result-calculation-{scenario}-later-review", review)
+            assert review["kind"] == "changes", review
+            [revised] = [item for item in review["target"]["modules"][menu_uuid]["caseListConfig"]["columns"]
+                         if item["uuid"] == column["uuid"]]
+            assert revised["header"] == "Search roster confirmed in HQ"
+            assert revised["searchResultCalculation"] == column["searchResultCalculation"]
 
 
 @pytest.mark.parametrize(("key", "dates"), [

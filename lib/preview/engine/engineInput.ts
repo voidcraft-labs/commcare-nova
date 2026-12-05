@@ -19,6 +19,7 @@ import {
 	caseNameUsesSavedValidation,
 } from "@/lib/domain/caseScalarTextGuard";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formWireName } from "@/lib/domain/formWireName";
 import type { FormEngineInput } from "./formEngine";
@@ -47,6 +48,12 @@ function rootCaseCreates(
 			id,
 		]),
 	);
+	const physicalFields = new Map<Uuid, Uuid>();
+	for (const [fieldUuid, field] of formStructure(doc, formUuid)?.fields ?? []) {
+		const stored = doc.fields[fieldUuid];
+		if (field.kind === "case_change" && stored?.kind === "case_change")
+			physicalFields.set(stored.operationUuid, fieldUuid);
+	}
 	return sequence.flatMap((op) => {
 		if (
 			op.action !== "create" &&
@@ -59,10 +66,12 @@ function rootCaseCreates(
 		)
 			return [];
 		const datum = datums.get(op.uuid);
+		const atField = physicalFields.get(op.uuid);
 		return [
 			{
 				uuid: op.uuid,
 				...(datum !== undefined && { datum }),
+				...(atField !== undefined && { atField }),
 				...(op.target?.kind === "new" &&
 					op.target.expr !== undefined && { exact: true as const }),
 			},

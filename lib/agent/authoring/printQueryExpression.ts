@@ -370,6 +370,7 @@ export function queryPrinter(context: QueryPrintContext) {
 					);
 				if (
 					value.fn === "position" ||
+					value.fn === "uuid" ||
 					value.fn === "string-length" ||
 					value.fn === "normalize-space" ||
 					value.fn === "string"

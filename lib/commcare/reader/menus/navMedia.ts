@@ -50,6 +50,10 @@ import {
 	take,
 } from "../claims";
 import type { ReadContext } from "../context";
+import {
+	generatedKeyOwner,
+	type MediaKeyReading,
+} from "../generatedTranslationKeys";
 import { compareCodePoints } from "../hqText";
 import { isJsonObject, type JsonCursor, pointerToken } from "../jsonCursor";
 import {
@@ -702,20 +706,71 @@ function sourceCaseImageOverrideKeys(ctx: ReadContext): Set<string> {
 	return keys;
 }
 
+/** A generated image or audio key has a native consumer only when the
+ * corresponding navigation item already presents that media role. */
+export function sourceNavigationMediaReading(
+	modules: unknown,
+	langs: readonly string[],
+	one: HeldGeneratedKey,
+): MediaKeyReading | undefined {
+	const owner = generatedKeyOwner(one.key);
+	if (owner.kind === "app") return undefined;
+	const menu = Array.isArray(modules) ? modules[owner.menu] : undefined;
+	const block = (value: unknown) =>
+		isJsonObject(value)
+			? (value as Readonly<Record<string, unknown>>)
+			: NO_ENTRIES;
+	const shows = (
+		holder: Readonly<Record<string, unknown>>,
+		key: "media_image" | "media_audio",
+	): MediaKeyReading => {
+		const shown = shownBlockMedia((name) => holder[name], key, langs);
+		// A map holding a value that is no path is the media reader's to refuse; the override
+		// waits with it.
+		if (shown === undefined) return { kind: "read" };
+		if (Object.values(shown).every((path) => path === ""))
+			return { kind: "unread" };
+		return { kind: "shows", value: shown[one.language] ?? "" };
+	};
+	const mediaOf = (holder: unknown, prefix: string) => {
+		if (one.key === `${prefix}.icon`)
+			return shows(block(holder), "media_image");
+		if (one.key === `${prefix}.audio`)
+			return shows(block(holder), "media_audio");
+		return undefined;
+	};
+	if (owner.kind === "form") {
+		const forms = block(menu).forms;
+		return mediaOf(
+			Array.isArray(forms) ? forms[owner.form] : undefined,
+			`forms.m${owner.menu}f${owner.form}`,
+		);
+	}
+	return (
+		mediaOf(menu, `modules.m${owner.menu}`) ??
+		mediaOf(block(menu).case_list, `case_lists.m${owner.menu}`) ??
+		mediaOf(block(menu).case_list_form, `case_list_form.m${owner.menu}`)
+	);
+}
+
 export function pathsNamedByMediaOverrides(
 	ctx: ReadContext,
 ): ReadonlySet<string> {
 	const known = generatedMediaOverridePaths.get(ctx);
 	if (known !== undefined) return known;
 	const paths = new Set<string>();
-	const locale =
-		/^(?:modules\.m\d+|forms\.m\d+f\d+|case_lists\.m\d+|case_list_form\.m\d+)\.(?:icon|audio)$/;
+	const app = applicationReading(ctx);
 	const caseImages = sourceCaseImageOverrideKeys(ctx);
-	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
+	for (const held of app?.generatedKeys ?? []) {
 		if (
 			typeof held.value === "string" &&
 			held.value &&
-			(locale.test(held.key) || caseImages.has(held.key))
+			(caseImages.has(held.key) ||
+				sourceNavigationMediaReading(
+					ctx.input.source.raw.modules,
+					app?.languages.codes ?? [],
+					held,
+				)?.kind === "shows")
 		) {
 			paths.add(held.value);
 			const installed = androidNavigationMediaPath(held.value);

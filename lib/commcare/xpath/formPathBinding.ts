@@ -1053,19 +1053,7 @@ function instancePath(
 			inferred?.kind === "case"
 				? inferred
 				: { kind: "case", root: id === "casedb" ? "casedb" : "results:inline" };
-		// A search's rows are the searched module's case type, so a custom
-		// property binds to that type even where another type declares it too.
-		const source =
-			resultSupplier?.module ?? context.supplies.searchResults?.module;
-		const searched =
-			id.startsWith("results:") &&
-			typed.caseType === undefined &&
-			!includeRelated &&
-			source !== undefined &&
-			!readsProjectSearchResults(context, source)
-				? context.facts.moduleCaseTypes.get(source)
-				: undefined;
-		row = searched === undefined ? typed : { ...typed, caseType: searched };
+		row = typed;
 	} else if (
 		(id === "groups" || id === "locations") &&
 		steps.length === 1 &&

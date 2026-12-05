@@ -51,6 +51,7 @@ import {
 	moduleOwnFormsReadSearch,
 	parentPathSearchRequestKey,
 	projectSearchOf,
+	requestedRecordTypes,
 	SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES,
 	searchInputRequestKey,
 	searchInputRuntimeValueType,
@@ -278,6 +279,7 @@ export interface ExpressionFacts {
 	readonly organizationLevels: Readonly<Record<string, OrganizationLevel>>;
 	readonly locationProperties: ReadonlyMap<Uuid, LocationProperty>;
 	readonly moduleCaseTypes: ReadonlyMap<Uuid, string>;
+	readonly moduleSearchRecordTypes?: ReadonlyMap<Uuid, readonly string[]>;
 	readonly projectSearchMenus?: ReadonlySet<Uuid>;
 	readonly moduleUuids: ReadonlySet<Uuid>;
 	readonly operationCaseTypes: ReadonlyMap<Uuid, string>;
@@ -549,6 +551,13 @@ export function untypedExpressionFacts(
 				.filter((module) => projectSearchOf(module) !== undefined)
 				.map((module) => module.uuid),
 		),
+		moduleSearchRecordTypes: new Map(
+			Object.values(doc.modules).flatMap((module) => {
+				const menu = menuWithInheritedCaseSettings(doc, module.uuid);
+				if (menu?.caseType === undefined) return [];
+				return [[module.uuid, requestedRecordTypes(menu.caseType, menu.caseListConfig)] as const];
+			}),
+		),
 		moduleCaseTypes: new Map(
 			Object.values(doc.modules).flatMap((module) => {
 				const value = menuWithInheritedCaseSettings(doc, module.uuid)?.caseType;
@@ -560,8 +569,7 @@ export function untypedExpressionFacts(
 	return result;
 }
 
-/** A project service returns its own rows. Ordinary search guarantees one
- * record type and can add related cases beside the actual matches. */
+/** A project service returns its own rows rather than a declared type roster. */
 export function readsProjectSearchResults(
 	ctx: ExpressionContext,
 	supplier?: Uuid,
@@ -570,6 +578,16 @@ export function readsProjectSearchResults(
 	return (
 		source !== undefined && ctx.facts.projectSearchMenus?.has(source) === true
 	);
+}
+
+/** Types of the records requested by the supplying Search. Related-only
+ * records can have other types and are handled by the caller. */
+export function searchResultTypesFor(ctx: ExpressionContext, supplier?: Uuid) {
+	const source = supplier ?? ctx.supplies.searchResults?.module;
+	if (source === undefined || readsProjectSearchResults(ctx, source)) return [];
+	const primary = ctx.facts.moduleCaseTypes.get(source);
+	return ctx.facts.moduleSearchRecordTypes?.get(source) ??
+		(primary === undefined ? [] : [primary]);
 }
 
 export function expressionFacts(doc: BlueprintDoc): ExpressionFacts {

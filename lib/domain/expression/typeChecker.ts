@@ -64,6 +64,7 @@ import {
 	type RecordQueryRowScope,
 	type RowScope,
 	readsProjectSearchResults,
+	searchResultTypesFor,
 	type TypingContext,
 	withFormContextNode,
 	withProjectedNode,
@@ -1696,9 +1697,16 @@ function admission(
 					["cases", "table-rows"].includes(expression.via.kind)))
 		)
 			return undefined;
+		const generatesSubmissionId =
+			expression.kind === "call" &&
+			expression.fn === "uuid" &&
+			ctx.slot.entity === "form" &&
+			"member" in ctx.slot &&
+			"operationUuid" in ctx.slot.member;
 		if (
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
-					!(
+				!generatesSubmissionId &&
+				!(
 					expression.kind === "call" &&
 					workerSearchValue(ctx.slot.slot) &&
 					(expression.fn === "number" ||
@@ -2516,14 +2524,9 @@ function searchResultsRowFindings(
 	whereTypes: readonly (NodeType | undefined)[],
 	errors: CheckError[],
 ): void {
-	const searched =
-		ctx.supplies.searchResults === undefined ||
-		expression.includeRelatedSearchRows ||
-		readsProjectSearchResults(ctx, expression.supplier)
-			? undefined
-			: ctx.facts.moduleCaseTypes.get(
-					expression.supplier ?? ctx.supplies.searchResults.module,
-				);
+	const searched = expression.includeRelatedSearchRows
+		? []
+		: searchResultTypesFor(ctx, expression.supplier);
 	for (const [index, where] of expression.where.entries()) {
 		const path: CheckPath = ["cases", "where", index];
 		const data = scalarDataType(whereTypes[index]?.data);
@@ -2534,7 +2537,7 @@ function searchResultsRowFindings(
 				...searchResultsOrder(),
 				path,
 			});
-		if (searched === undefined) continue;
+		if (!searched.length) continue;
 		const conjuncts: Expression[] = [];
 		const add = (node: Expression): void => {
 			if (node.kind === "and") for (const clause of node.clauses) add(clause);
@@ -2552,13 +2555,13 @@ function searchResultsRowFindings(
 					left.term.kind === "case-row-type" &&
 					right.kind === "term" &&
 					right.term.kind === "case-type" &&
-					right.term.caseType !== searched
+					!searched.includes(right.term.caseType)
 				)
 					errors.push({
 						path,
 						code: "search-results-other-type",
 						reason: "other-type",
-						message: `This search only finds ${searched} cases, so no result is a ${right.term.caseType} case.`,
+						message: `This search only finds ${searched.join(" and ")} cases, so no result is a ${right.term.caseType} case.`,
 					});
 		}
 	}
@@ -2670,17 +2673,13 @@ export function expressionRowScope(
 		else conjuncts.push(node);
 	};
 	for (const predicate of expression.where) add(predicate);
-	const searched =
+	const resultTypes =
 		expression.source === "search-results" &&
 		"supplies" in ctx &&
-		!expression.includeRelatedSearchRows &&
-		!readsProjectSearchResults(ctx) &&
-		ctx.supplies.searchResults !== undefined
-			? ctx.facts.moduleCaseTypes.get(
-					expression.supplier ?? ctx.supplies.searchResults.module,
-				)
-			: undefined;
-	let caseType: string | undefined = searched;
+		!expression.includeRelatedSearchRows
+			? searchResultTypesFor(ctx, expression.supplier)
+			: [];
+	let caseType = resultTypes.length === 1 ? resultTypes[0] : undefined;
 	if (caseType === undefined)
 		for (const predicate of conjuncts) {
 			if (predicate.kind !== "eq") continue;
