@@ -445,6 +445,8 @@ export type AppTestScreen =
 			listsNoRow?: true;
 			searchAnswers?: readonly { name: string; value: string }[];
 			resultSnapshot?: SearchResultsSnapshot;
+			/** The primary records offered on this served Results page. */
+			offeredResultIds?: readonly string[];
 			completedInlineSearch?: true;
 			resultDetails?: readonly {
 				readonly caseId: string;

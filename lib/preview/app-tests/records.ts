@@ -12,6 +12,7 @@ import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import { readCases } from "../engine/caseDataBindingHelpers";
+import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
@@ -201,13 +202,12 @@ export async function appTestRecords(
 			screen.moduleUuid,
 			context.doc.formOrder[screen.moduleUuid]?.[0],
 		);
-	const prior =
-		state.screen.kind === "records" ? state.screen.resultSnapshot : undefined;
-	screen.resultSnapshot = searched && answers === undefined ? prior : undefined;
-	const retainInstance =
-		searched &&
-		!screen.resultSnapshot &&
-		hasSearchRecordTabs(context.doc, menu);
+	const captured: {
+		snapshot?: typeof screen.resultSnapshot;
+		primaryIds?: ReadonlySet<string>;
+	} = {};
+	screen.offeredResultIds = undefined;
+	const retainInstance = searched && hasSearchRecordTabs(context.doc, menu);
 	const result =
 		refusal !== undefined
 			? ({
@@ -234,19 +234,27 @@ export async function appTestRecords(
 							retainInstance && read.searchPopulation?.request
 								? {
 										keepInstance: async (instance) => {
-											screen.resultSnapshot = searchResultsSnapshotFromInstance(
+											captured.snapshot = searchResultsSnapshotFromInstance(
 												instance,
 												false,
 												read.searchResultStorage === "indexed"
 													? true
 													: undefined,
 											);
+											captured.primaryIds = new Set(instance.primaryIds);
 											return undefined;
 										},
 									}
 								: undefined,
 						),
 					);
+	screen.resultSnapshot = captured.snapshot;
+	const primary = captured.primaryIds;
+	if (primary && result?.kind === "rows" && automaticMaximum === undefined) {
+		screen.offeredResultIds = offeredAppTestRows(result).flatMap(
+			({ case_id }) => (primary.has(case_id) ? [case_id] : []),
+		);
+	}
 	const detailIds = resultColumns.flatMap((column) =>
 		"onDetail" in column && column.onDetail ? [column.columnUuid] : [],
 	);
@@ -335,6 +343,14 @@ export async function appTestRecords(
 					? alwaysOfferedRegistrationForm(context, screen.moduleUuid)
 					: undefined,
 	};
+}
+
+export function offeredAppTestRows(
+	result: Extract<LoadCasesResult, { kind: "rows" }>,
+) {
+	return result.grouped
+		? result.grouped.groups.flatMap((group) => group.rows.slice(0, 1))
+		: result.rows;
 }
 
 /** A registration a records screen offers: the form, the menu that holds

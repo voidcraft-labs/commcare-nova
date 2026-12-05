@@ -1453,8 +1453,9 @@ def test_web_apps_keeps_the_tile_setting_but_uses_it_only_for_a_single_case_datu
     evidence("persistent-tile-on-scalar-and-collection-entries", observed)
 
 
+@pytest.mark.parametrize("view", ("table", "tile"))
 def test_hq_detail_tab_lists_and_orders_the_selected_households_open_members(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, view,
 ):
     from xml.etree import ElementTree
 
@@ -1500,6 +1501,10 @@ def test_hq_detail_tab_lists_and_orders_the_selected_households_open_members(
                     ("name", "plain", "Household"), ("name", "plain", "Member"), ("notes", "invisible", "Rank"),
                 )
             ]
+            if view == "tile":
+                detail.case_tile_template = "custom"
+                for column in detail.columns[:2]:
+                    column.grid_x, column.grid_y, column.width, column.height = 2, 0, 6, 1
             detail.tabs = [
                 DetailTab.wrap({"starting_index": 0, "isTab": True, "header": {"en": "Household"}}),
                 DetailTab.wrap({"starting_index": 1, "isTab": True, "header": {"en": "Members"},
@@ -1522,21 +1527,33 @@ def test_hq_detail_tab_lists_and_orders_the_selected_households_open_members(
                     ("household-opened", ["Zulu member", "Alpha member"]),
                     ("household-neighbor", ["List is empty."]),
                 ):
-                    run = Session(release, editor_driver).run([
+                    if view == "tile" and household_id == "household-opened":
+                        wanted = ["Alpha member", "Zulu member"]
+                    actions = [
                         *steps.open_app("Member visits"), *steps.choose(menu_name), *steps.choose(followup),
                         *steps.click(f"#menu-region [id='row-{household_id}']"),
                         *steps.click("#case-detail-modal .js-detail-tabs [role='tab']", tab_name), steps.SCREEN,
-                    ], deadline=45)
+                    ]
+                    if view == "tile":
+                        actions.append({"call": "webapps/case_layout", "arg": {"surface": "detail"}})
+                    run = Session(release, editor_driver).run(actions, deadline=45)
                     detail_screen = run.screens[0]["detail"]
                     evidence(f"{label}-{household_id}", detail_screen)
                     assert not run.page_errors and not run.dialogs, run.screens
                     assert detail_screen["tabs"] == [
                         {"title": "Household", "active": False}, {"title": tab_name, "active": True},
                     ]
-                    assert [row["value"] for row in detail_screen["rows"] if row["value"]] == wanted, detail_screen
-                    assert all(row["header"] in ("Member", "", None) for row in detail_screen["rows"]), detail_screen
-                    assert any(row["header"] == "Member" for row in detail_screen["rows"]), detail_screen
-
+                    if view == "tile":
+                        layout = run.value(-1)
+                        evidence(f"{label}-{household_id}-layout", layout)
+                        assert layout["cells"] == [
+                            {"value": name, "position": "1 / 3 / 2 / 9"} for name in
+                            (wanted if household_id == "household-opened" else [])
+                        ], layout
+                    else:
+                        assert [row["value"] for row in detail_screen["rows"] if row["value"]] == wanted, detail_screen
+                        assert all(row["header"] in ("Member", "", None) for row in detail_screen["rows"]), detail_screen
+                        assert any(row["header"] == "Member" for row in detail_screen["rows"]), detail_screen
 
         exercise("hq-authored-members", "Households", "Members")
         from proof.formplayer.test_restored_case_name_search import _republish_search
