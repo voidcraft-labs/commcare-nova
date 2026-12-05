@@ -1,13 +1,16 @@
 import type { Transaction } from "kysely";
-import { loadCanonicalBlueprintAtSequence } from "@/lib/agent/change-set/baseLoader";
+import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
 import { retainedKeyedCaseIds } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
+import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { readFoldOperatorBaseline } from "@/lib/deployment/store";
 import { isDeploymentServer } from "@/lib/deployment/types";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { keyedCaseOriginFactsSchema } from "../migrations/step7-keyed-cases";
+import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
 
 export function endedCaseKeySources(
 	tx: Transaction<AppDatabase>,
@@ -29,7 +32,6 @@ export function endedCaseKeySources(
 				.onRef("r.server", "=", "d.server")
 				.onRef("r.domain", "=", "d.domain"),
 		)
-		.where("d.state", "=", "ended")
 		.where("r.kind", "=", "app")
 		.where("r.ownership", "in", ["adopted", "nova-created"])
 		.where("r.superseded_at", "is not", null)
@@ -102,21 +104,24 @@ export async function endedKeyedCaseOriginFacts(
 			throw new Error(
 				"The stopped publication's original HQ source cannot be verified.",
 			);
-		const reference = await loadCanonicalBlueprintAtSequence(tx, {
+		const inputs = await readCanonicalFoldInputs(tx, {
 			appId: scope.appId,
 			seq: baseline.novaRevision,
-			expectedDigest: null,
+		});
+		const reference = foldCanonicalAppChangeSuffixBounded(inputs, {
+			projectBaseline: projectKeyedCaseHistory(scope.appId),
 		});
 		if (
-			reference.doc.appId !== scope.appId ||
+			reference.snapshot.appId !== scope.appId ||
 			reference.projectId !== scope.projectId
 		)
 			throw new Error(
 				"The stopped case-key revision belongs to a different app or Project.",
 			);
-		published.set(row.deploymentId, reference.doc);
+		const doc = hydratePersistedBlueprint(reference.snapshot);
+		published.set(row.deploymentId, doc);
 		const keyedIds = retainedKeyedCaseIds(
-			reference.doc,
+			doc,
 			sourceFromBaseline(baseline.source),
 		);
 		for (const { operationUuid, caseType, prefix } of keyedIds) {
@@ -168,7 +173,6 @@ export async function keyedCaseOriginFacts(
 		.where("r.kind", "=", "app")
 		.where("r.ownership", "in", ["adopted", "nova-created"])
 		.where("r.superseded_at", "is", null)
-		.where("r.remote_missing_at", "is", null)
 		.where("d.state", "!=", "ended")
 		.select([
 			"d.app_id as appId",

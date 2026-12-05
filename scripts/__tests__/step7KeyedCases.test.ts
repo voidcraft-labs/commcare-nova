@@ -1,12 +1,57 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import {
 	EMITTED_KEYED_PREFIX,
 	keyedCreateApp,
 } from "@/lib/deployment/reading/__tests__/servedHqApp";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
-import { convertKeyedCaseOrigins } from "../migrations/step7-keyed-cases";
+import { projectKeyedCaseHistory } from "../lib/keyedCaseOriginHistory";
+import {
+	convertKeyedCaseOrigins,
+	heldKeyedScopes,
+} from "../migrations/step7-keyed-cases";
+
+it("finds a historical keyed change after replaying a released Connect-shaped baseline", () => {
+	const doc = keyedCreateApp();
+	const { connectRoles, ...snapshot } = toPersistableDoc(doc);
+	expect(connectRoles ?? []).toEqual([]);
+	const observed: string[] = [];
+	const result = foldCanonicalAppChangeSuffixBounded(
+		{
+			baselineSnapshotText: JSON.stringify({ ...snapshot, connectType: null }),
+			baselineSeq: 8,
+			baselineProjectId: "a-project",
+			targetSeq: 9,
+			suffix: [
+				{
+					seq: 9,
+					batch_id: "historic-batch",
+					run_id: null,
+					actor_id: "historic-builder",
+					kind: "autosave",
+					mutationsText: JSON.stringify([
+						{ kind: "setAppName", name: "Published samples" },
+					]),
+					from_project_id: null,
+					to_project_id: null,
+				},
+			],
+		},
+		{
+			projectBaseline: projectKeyedCaseHistory(doc.appId),
+			observe(held, projectId) {
+				expect(projectId).toBe("a-project");
+				expect(heldKeyedScopes(held)).toEqual(heldKeyedScopes(doc));
+				observed.push(held.appName);
+			},
+		},
+	);
+	expect(observed).toEqual([doc.appName, "Published samples"]);
+	expect(result.snapshot.appName).toBe("Published samples");
+});
 
 it.each(["adopted", "nova-created"] as const)(
 	"recovers a shared key for an existing app from a %s target",
@@ -156,6 +201,37 @@ it.each(["adopted", "nova-created"] as const)(
 				bothTargets.forms[group[0]].caseOperations?.[0].placement;
 			expect(placement).toMatchObject({
 				keyedCaseOrigin: { prefix: group[1], legacyScopes: expect.any(Array) },
+			});
+		}
+		const addedToSharedKey = additional[1];
+		const expanded = convertKeyedCaseOrigins(
+			moreForms,
+			{
+				...facts,
+				rows: [
+					...facts.rows.map((row) => ({ ...row, ended: true as const })),
+					...[
+						...(ownership === "adopted" ? [operation.uuid] : []),
+						otherCreate,
+						addedToSharedKey.operationUuid,
+					].map((operationUuid) => ({
+						...common,
+						operationUuid,
+						baselineRevision: "12",
+						deploymentId: testUuid("expanded-deployment"),
+						mappingId: testUuid("expanded-mapping"),
+					})),
+				],
+			},
+			scope,
+		);
+		for (const uuid of [source.uuid, otherForm, addedToSharedKey.formUuid]) {
+			const placement = expanded.forms[uuid].caseOperations?.[0].placement;
+			expect(placement).toMatchObject({
+				keyedCaseOrigin: {
+					prefix,
+					legacyScopes: expect.arrayContaining([anchor, addedToSharedKey]),
+				},
 			});
 		}
 		if (ownership === "nova-created")

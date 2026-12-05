@@ -119,8 +119,7 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 				? 1
 				: left.deploymentId.localeCompare(right.deploymentId);
 	});
-	const origins = new Map<string, KeyedCaseOrigin>();
-	for (const target of candidates) {
+	const inferred = candidates.map((target) => {
 		const byOperation = new Map(target.map((row) => [row.operationUuid, row]));
 		const observedPrefixes = new Set(target.map(({ prefix }) => prefix));
 		const groups = new Map<
@@ -142,13 +141,33 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 			if (prefix === fallback) group.anchor = member;
 			groups.set(prefix, group);
 		}
+		return { target, groups };
+	});
+	// The same exact wire prefix can acquire more members in a later publication.
+	// A member missing from an older publication supplies no conflicting ID.
+	const membership = new Map<
+		string,
+		{ members: Map<string, KeyedCaseScope>; anchor?: KeyedCaseScope }
+	>();
+	for (const { groups } of inferred) {
 		for (const [prefix, { anchor, members }] of groups) {
-			members.sort((left, right) =>
+			const union = membership.get(prefix) ?? { members: new Map() };
+			for (const member of members) union.members.set(scopeKey(member), member);
+			if (anchor !== undefined) union.anchor = anchor;
+			membership.set(prefix, union);
+		}
+	}
+	const origins = new Map<string, KeyedCaseOrigin>();
+	for (const { groups, target } of inferred) {
+		for (const [prefix, { members: observedMembers }] of groups) {
+			const union = membership.get(prefix);
+			if (union === undefined) continue;
+			const members = [...union.members.values()].sort((left, right) =>
 				scopeKey(left).localeCompare(scopeKey(right)),
 			);
 			const shared = members.length > 1;
 			if (!shared && target[0].ownership === "nova-created") continue;
-			for (const member of members) {
+			for (const member of observedMembers) {
 				const key = scopeKey(member);
 				if (!current.has(key)) continue;
 				const earlier = origins.get(key);
@@ -164,7 +183,8 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 					caseType: member.caseType,
 					prefix,
 					...(shared && { legacyScopes: members }),
-					...(shared && anchor !== undefined && { legacyAnchor: anchor }),
+					...(shared &&
+						union.anchor !== undefined && { legacyAnchor: union.anchor }),
 				});
 			}
 		}
