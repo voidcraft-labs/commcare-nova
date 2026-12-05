@@ -619,6 +619,7 @@ async function observeScreen(
 					record: read.result.kind === "row" ? read.result.row : undefined,
 					unavailable: read.result.kind !== "row",
 					fields: read.fields,
+					...(read.records && { records: read.records }),
 					...(read.tabs && { tabs: read.tabs }),
 					canContinue:
 						read.result.kind === "row" &&
@@ -1252,7 +1253,10 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError(
 					"This tab is unavailable for the selected case.",
 				);
-			next = { ...state, screen: { ...screen, tabUuid: action.tabUuid } };
+			next = {
+				...state,
+				screen: { ...screen, tabUuid: action.tabUuid, offset: undefined },
+			};
 			break;
 		}
 		case "routeBack":
@@ -1510,9 +1514,16 @@ async function advanceAppTestOnScreen(
 			break;
 		}
 		case "page": {
-			if (screen.kind !== "records")
+			if (screen.kind !== "records" && screen.kind !== "details")
 				throw new AppTestActionError(
-					"Open a record list before changing pages.",
+					"Open a record list or Details tab before changing pages.",
+				);
+			if (
+				screen.kind === "details" &&
+				!(await appTestDetails(context, scope, state)).records
+			)
+				throw new AppTestActionError(
+					"Open a Details tab that lists records before changing pages.",
 				);
 			next = { ...state, screen: { ...screen, offset: action.offset } };
 			break;

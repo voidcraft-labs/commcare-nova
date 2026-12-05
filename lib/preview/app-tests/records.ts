@@ -16,6 +16,7 @@ import {
 	retainSearchCalculation,
 	submittedSearchResultDetailAnswers,
 } from "../engine/searchResultDetailProjection";
+import { searchResultsSnapshotFromInstance } from "../engine/searchResultsSnapshot";
 import {
 	type ServerSearchWorld,
 	serverRecordsRead,
@@ -160,6 +161,12 @@ export async function appTestRecords(
 			screen.moduleUuid,
 			context.doc.formOrder[screen.moduleUuid]?.[0],
 		);
+	screen.resultSnapshot = undefined;
+	const retainInstance =
+		searched &&
+		menu.caseListConfig?.detailTabs?.some(
+			({ rowSource }) => rowSource !== undefined,
+		);
 	const result =
 		refusal !== undefined
 			? ({
@@ -170,17 +177,34 @@ export async function appTestRecords(
 			: read === undefined
 				? undefined
 				: await readingSurface("list", () =>
-						readCases(context.store, {
-							...read,
-							...(resultSearchAnswers && { resultSearchAnswers }),
-							...(automaticMaximum === undefined
-								? { page: { offset: screen.offset ?? 0, limit: 50 } }
-								: {
-										datumOrder: true,
-										automaticMaximum,
-										...(boundedFlatClose && { boundedFlatClose: true }),
-									}),
-						}),
+						readCases(
+							context.store,
+							{
+								...read,
+								...(resultSearchAnswers && { resultSearchAnswers }),
+								...(automaticMaximum === undefined
+									? { page: { offset: screen.offset ?? 0, limit: 50 } }
+									: {
+											datumOrder: true,
+											automaticMaximum,
+											...(boundedFlatClose && { boundedFlatClose: true }),
+										}),
+							},
+							retainInstance && read.searchPopulation?.request
+								? {
+										keepInstance: async (instance) => {
+											screen.resultSnapshot = searchResultsSnapshotFromInstance(
+												instance,
+												false,
+												read.searchResultStorage === "indexed"
+													? true
+													: undefined,
+											);
+											return undefined;
+										},
+									}
+								: undefined,
+						),
 					);
 	const detailIds = resultColumns.flatMap((column) =>
 		"onDetail" in column && column.onDetail ? [column.columnUuid] : [],

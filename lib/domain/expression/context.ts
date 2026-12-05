@@ -619,6 +619,7 @@ export function recordQueryContext(input: {
 	readonly currentCaseType?: string;
 	readonly lookupTables?: LookupTypeIndex;
 	readonly lookupTableId?: LookupTableId;
+	readonly locationRow?: boolean;
 	readonly formFieldTypes?: RecordQueryContext["bindings"]["formFieldTypes"];
 	readonly calculationOf?: RecordQueryContext["bindings"]["calculationOf"];
 	readonly formFieldHeld?: RecordQueryContext["bindings"]["formFieldHeld"];
@@ -641,8 +642,9 @@ export function recordQueryContext(input: {
 			userPropertySlugs: input.userPropertySlugs ?? new Map(),
 			organizationLevels: input.organizationLevels ?? {},
 		},
-		rows:
-			input.lookupTableId === undefined
+		rows: input.locationRow
+			? [row, { kind: "location" }]
+			: input.lookupTableId === undefined
 				? [row]
 				: [{ kind: "table", tableId: input.lookupTableId, capturedCase: row }],
 		lookupTables: input.lookupTables ?? new Map(),
