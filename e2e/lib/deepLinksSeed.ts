@@ -2,7 +2,7 @@
  * A distractor sorts first, so falling back to the first case cannot pass. */
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import { asUuid, NEW_APP_SETTINGS } from "@/lib/domain";
+import { asUuid, NEW_APP_SETTINGS, simpleSearchInputDef } from "@/lib/domain";
 import { buildUrl } from "@/lib/routing/location";
 import { buildFormLinksBlueprint, FORM_LINKS_SEED } from "./formLinksSeed";
 
@@ -83,9 +83,10 @@ export const BATCH_DEEP_LINK_SEED = {
 	entryPointUuid: testUuid("deep-links-batch-endpoint"),
 	caseType: "visit",
 	fieldLabel: "Reason",
+	fixtureLabel: "Records sent by the link",
 } as const;
 
-export function buildBatchDeepLinkBlueprint(appId: string) {
+export function buildBatchDeepLinkBlueprint(appId: string, inline = false) {
 	const seed = BATCH_DEEP_LINK_SEED;
 	return buildDoc(
 		{
@@ -97,9 +98,21 @@ export function buildBatchDeepLinkBlueprint(appId: string) {
 				{
 					name: seed.moduleName,
 					caseType: seed.caseType,
+					...(inline && { caseSearchConfig: { formsReadSearch: true } }),
 					caseListConfig: {
 						...caseListConfig([{ field: "case_name", header: "Name" }]),
 						selection: { kind: "multiple", maximum: 2 },
+						...(inline && {
+							searchInputs: [
+								simpleSearchInputDef(
+									testUuid("batch-link-search-name"),
+									"name",
+									"Name",
+									"text",
+									"case_name",
+								),
+							],
+						}),
 					},
 					forms: [
 						{
@@ -109,6 +122,17 @@ export function buildBatchDeepLinkBlueprint(appId: string) {
 							postSubmit: "app_home",
 							fields: [
 								f({ kind: "text", id: "reason", label: seed.fieldLabel }),
+								...(inline
+									? [
+											f({
+												kind: "text",
+												id: "search_count",
+												label: seed.fixtureLabel,
+												default_value:
+													"count(instance('results:inline')/results/case)",
+											}),
+										]
+									: []),
 							],
 						},
 					],

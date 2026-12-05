@@ -1317,6 +1317,13 @@ export interface CaseStore extends SchemaCaseStore {
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
+	/** The native case-fixture query reads the supplied identities and their
+	 * live hierarchy, independent of the worker's ordinary restore. */
+	readEndpointCaseFixture(args: {
+		readonly appId: string;
+		readonly caseTypes: readonly string[];
+		readonly caseIds: readonly string[];
+	}): Promise<SearchResultInstance>;
 
 	/** The patch a committed submission of this actor's form entry left on the
 	 * device (`SubmissionEnvelopeResult.caseDatabasePatch`), read from its
