@@ -6,10 +6,6 @@ import {
 import { searchResultsNameSchema } from "../../lib/domain/modules";
 import { uuidSchema } from "../../lib/domain/uuid";
 import {
-	convertKeyedCaseOrigins,
-	keyedCaseOriginFactsSchema,
-} from "./step7-keyed-cases";
-import {
 	convert as convertLocation,
 	sourceRevision,
 } from "./step7-location-capture.mjs";
@@ -57,7 +53,6 @@ const frozenSearchResultsSchema = z.strictObject({
 			source_digest: z.string().regex(/^[a-f0-9]{64}$/),
 			nova_revision: z.union([z.string(), z.number()]),
 			observed_by: z.string().min(1),
-			resultMode: z.enum(["indexed", "unindexed"]).nullable(),
 			menus: z.array(
 				z.strictObject({
 					menu: uuidSchema,
@@ -73,7 +68,6 @@ export const completionSettingsSchema = z.strictObject({
 	locationCapture: z.json(),
 	menuLayouts: frozenMenuLayoutsSchema,
 	searchResults: frozenSearchResultsSchema,
-	keyedCaseOrigins: keyedCaseOriginFactsSchema,
 });
 
 /** Each current, published, historical and private snapshot takes the same
@@ -95,12 +89,7 @@ export function convert(
 		settings.menuLayouts.decisions,
 		coordinate,
 	);
-	const keyedCases = convertKeyedCaseOrigins(
-		layouts,
-		settings.keyedCaseOrigins,
-		coordinate,
-	);
-	return convertSearchResults(keyedCases, settings, {
+	return convertSearchResults(layouts, settings, {
 		appId: coordinate.appId,
 		projectId: coordinate.projectId,
 		purpose: coordinate.purpose,

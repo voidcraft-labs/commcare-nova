@@ -4,9 +4,18 @@ import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { retainedSourceBody } from "@/lib/commcare/reader/__tests__/readerInput";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
 import { birthAdoptedApp } from "@/lib/deployment/__tests__/adoptedBirth";
+import { loadReferenceDocument } from "@/lib/deployment/hqChanges/reference";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import {
+	applySearchResultModeRepair,
+	scanSearchResultModeRepair,
+	verifySearchResultModeRepair,
+} from "../lib/searchResultModeRepair";
 import {
 	checkSearchResultsSourceFacts,
+	searchResultModeAdoptions,
 	searchResultsSourceFacts,
 } from "../lib/searchResultsAdoption";
 import { convertSearchResults } from "../migrations/step7-search-results.mjs";
@@ -54,7 +63,11 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 		.execute();
 	const facts = await db.transaction().execute(searchResultsSourceFacts);
 	expect(facts.targets).toHaveLength(1);
-	expect(facts.targets[0].resultMode).toBeNull();
+	expect(facts.targets[0]).not.toHaveProperty("resultMode");
+	expect(
+		(await db.transaction().execute(searchResultModeAdoptions)).targets[0]
+			.resultMode,
+	).toBeNull();
 	expect(facts.targets[0].menus).toEqual([
 		{ menu: birth.moduleUuid, uniqueId: "a".repeat(32), name: "Région2" },
 	]);
@@ -88,7 +101,7 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 	await db
 		.transaction()
 		.execute((tx) => checkSearchResultsSourceFacts(tx, facts));
-	for (const indexResults of [false, true]) {
+	for (const indexResults of [true, false]) {
 		const activeBytes = Buffer.from(
 			JSON.stringify({
 				...source,
@@ -115,14 +128,40 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 			})
 			.where("deployment_id", "=", birth.deployment.deployment.id)
 			.execute();
-		const active = await db.transaction().execute(searchResultsSourceFacts);
+		const active = await db.transaction().execute(searchResultModeAdoptions);
 		expect(active.targets[0].resultMode).toBe(
 			indexResults ? "indexed" : "unindexed",
 		);
-		expect(
-			convertSearchResults(old, { searchResults: active }, address).appSettings,
-		).toEqual(indexResults ? undefined : { searchResultMode: "unindexed" });
+		expect((await scanSearchResultModeRepair(appId)).entries).toHaveLength(
+			indexResults ? 0 : 1,
+		);
 	}
+	const base = await loadApp(appId);
+	if (!base) throw new Error("The adopted app is missing.");
+	await softDeleteApp(appId, actor);
+	const plan = verifySearchResultModeRepair(
+		await scanSearchResultModeRepair(appId),
+	);
+	const [entry] = plan.entries;
+	if (!entry)
+		throw new Error("The app should be recoverable with unindexed Search.");
+	expect(await applySearchResultModeRepair(entry)).toBe("repaired");
+	expect(await applySearchResultModeRepair(entry)).toBe("already-applied");
+	await restoreApp(appId, actor);
+	const repaired = await loadApp(appId);
+	if (!repaired) throw new Error("The repaired app is missing.");
+	const doc = hydratePersistedBlueprint(repaired.blueprint);
+	expect(doc.appSettings.searchResultMode).toBe("unindexed");
+	const reference = await loadReferenceDocument({
+		appId,
+		novaRevision: base.mutation_seq,
+		head: { doc, seq: repaired.mutation_seq },
+	});
+	expect(reference).toMatchObject({
+		kind: "ok",
+		doc: { appSettings: { searchResultMode: "unindexed" } },
+	});
+	expect((await scanSearchResultModeRepair(appId)).entries).toEqual([]);
 	await db
 		.updateTable("app_deployment_baselines")
 		.set({ observed_by: "another-actor" })
