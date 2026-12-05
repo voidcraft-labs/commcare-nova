@@ -271,12 +271,30 @@ export function searchResultPropertyRows(expression: Expression) {
 	return { rows: expression.of, value: expression.value };
 }
 
-/** A result's case ID is unique in the returned roster. An ID predicate can
- * be combined with filters that further restrict that one case. */
+/** Some functions consume the complete set of matching property nodes. */
+export function searchResultCollectionArgument(expression: Expression) {
+	if (expression.kind !== "call") return;
+	const { fn, args } = expression;
+	const index =
+		fn === "join" && args.length === 2
+			? 1
+			: ["sum", "min", "max"].includes(fn) && args.length === 1
+				? 0
+				: undefined;
+	if (index === undefined) return;
+	const projection = searchResultPropertyRows(args[index]);
+	if (projection) return { index, projection };
+}
+
+/** Select one native roster position or the unique match for an ID. */
 export function singleSearchResultProperty(expression: Expression) {
 	const projected = searchResultPropertyRows(expression);
 	if (!projected) return;
-	if (restoredCasePosition(projected.rows) !== undefined) return projected;
+	if (
+		projected.rows.currentSearchResultRow ||
+		restoredCasePosition(projected.rows) !== undefined
+	)
+		return projected;
 	function selectsId(test: Expression): boolean {
 		if (test.kind === "and") return test.clauses.some(selectsId);
 		if (test.kind !== "eq") return false;

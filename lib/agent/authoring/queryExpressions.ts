@@ -634,7 +634,7 @@ function compiler(bindings: QueryBindings) {
 				),
 			};
 		}
-		if (name === "position" || name === "sum") {
+		if (["position", "sum", "min", "max", "join"].includes(name)) {
 			arity(name, args);
 			return { kind: "call", fn: name, args: args.map(value) };
 		}
@@ -777,9 +777,9 @@ function compiler(bindings: QueryBindings) {
 		if (name === "search-results" || name === "search-result-at") {
 			arity(name, args);
 			const scope = string(args[0]);
-			if (scope !== "all" && scope !== "matches")
+			if (scope !== "all" && scope !== "matches" && scope !== "displayed")
 				throw new AuthoringInputError(
-					"Choose all Search results or only the matches.",
+					"Choose all Search results, the matches, or the displayed case.",
 				);
 			const positioned = name === "search-result-at";
 			const position = positioned ? number(args[1]) : undefined;
@@ -793,10 +793,15 @@ function compiler(bindings: QueryBindings) {
 					"Choose a whole Search result position from 1 through 2,147,483,647.",
 				);
 			const filters = args.slice(positioned ? 2 : 1);
+			if (scope === "displayed" && (positioned || filters.length))
+				throw new AuthoringInputError(
+					"The displayed case uses its own position without filters.",
+				);
 			return {
 				kind: "cases",
 				source: "search-results",
-				...(scope === "all" && { includeRelatedSearchRows: true }),
+				...(scope !== "matches" && { includeRelatedSearchRows: true }),
+				...(scope === "displayed" && { currentSearchResultRow: true }),
 				...(position === 1 && { first: true }),
 				...(position !== undefined &&
 					position > 1 && { restoredPosition: position }),

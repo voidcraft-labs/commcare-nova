@@ -880,6 +880,7 @@ export type InstanceArm =
 			source: "casedb" | "search-results";
 			supplier?: Uuid;
 			includeRelatedSearchRows?: true;
+			currentSearchResultRow?: true;
 			first?: true;
 			restoredPosition?: number;
 			where: Expression[];
@@ -1315,6 +1316,8 @@ const instanceSchemas = [
 			supplier: uuidSchema.optional(),
 			/** Native query storage also holds cases included for related details. */
 			includeRelatedSearchRows: z.literal(true).optional(),
+			/** A bare case path in a result column inherits the displayed row in Core. */
+			currentSearchResultRow: z.literal(true).optional(),
 			first: z.literal(true).optional(),
 			restoredPosition: z.number().int().min(2).max(2_147_483_647).optional(),
 			where: z.array(E),
@@ -1333,6 +1336,19 @@ const instanceSchemas = [
 			{
 				path: ["includeRelatedSearchRows"],
 				message: "Related search rows belong to a completed search.",
+			},
+		)
+		.refine(
+			(rows) =>
+				rows.currentSearchResultRow === undefined ||
+				(rows.source === "search-results" &&
+					rows.includeRelatedSearchRows === true &&
+					rows.where.length === 0 &&
+					rows.first === undefined &&
+					rows.restoredPosition === undefined),
+			{
+				path: ["currentSearchResultRow"],
+				message: "The displayed result uses the case path without filters.",
 			},
 		)
 		.refine(

@@ -1007,6 +1007,16 @@ function instancePath(
 				whole,
 				"This form’s entry has not loaded that search.",
 			);
+		const currentSearchResultRow =
+			inResultColumn && rowsStep.where.length === 0;
+		const wholeRoster =
+			inResultColumn &&
+			predicates.length === 1 &&
+			position === undefined &&
+			last?.kind === "call" &&
+			last.name === "true" &&
+			last.args.length === 0;
+		if (wholeRoster) predicates = [];
 		base = {
 			kind: "cases",
 			...(resultSupplier !== undefined &&
@@ -1016,6 +1026,10 @@ function instancePath(
 			source: id === "casedb" ? "casedb" : "search-results",
 			where: [],
 			...(includeRelated && { includeRelatedSearchRows: true }),
+			...(currentSearchResultRow && {
+				currentSearchResultRow: true,
+				includeRelatedSearchRows: true,
+			}),
 			...(position === 1 && { first: true }),
 			...(position !== undefined &&
 				position > 1 && { restoredPosition: position }),

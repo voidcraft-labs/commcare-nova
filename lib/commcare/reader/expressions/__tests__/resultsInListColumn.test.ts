@@ -284,7 +284,7 @@ describe("a list column that reads a search's results", () => {
 		).toEqual([[COLUMN, "listed-case-in-query"]]);
 	});
 
-	it("keeps an unguarded roster count on standalone Search results", async () => {
+	it("counts the displayed row when the native case path has no predicate", async () => {
 		const formula = "count(instance('results')/results/case)";
 		const body = withColumn(app(false), formula, "long");
 		body.cloudcare_enabled = true;
@@ -309,6 +309,7 @@ describe("a list column that reads a search's results", () => {
 							source: "search-results",
 							where: [],
 							includeRelatedSearchRows: true,
+							currentSearchResultRow: true,
 						},
 					},
 				},
@@ -322,7 +323,12 @@ describe("a list column that reads a search's results", () => {
 
 	it.each([
 		"count(instance('results')/results/case/village)",
+		"count(instance('results')/results/case[true()]/village)",
 		"sum(instance('results')/results/case/village)",
+		"min(instance('results')/results/case/village)",
+		"max(instance('results')/results/case/village)",
+		"join(' / ', instance('results')/results/case/case_name)",
+		"join(' / ', instance('results')/results/case[true()]/case_name)",
 		"count(instance('results')/results/case[@status = 'open'])",
 		"instance('results')/results/case[@case_id = 'known-id']/case_name",
 		"instance('results')/results/case[1]/case_name",

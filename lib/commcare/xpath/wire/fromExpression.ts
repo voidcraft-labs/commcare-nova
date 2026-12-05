@@ -1331,6 +1331,14 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "cases": {
 			const child = queryContext(expr, ctx);
 			const position = restoredCasePosition(expr);
+			const explicitWholeRoster =
+				expr.source === "search-results" &&
+				expr.includeRelatedSearchRows &&
+				!expr.currentSearchResultRow &&
+				!expr.where.length &&
+				position === undefined &&
+				ctx.types.slot.slot === "case_list_column_expression" &&
+				ctx.types.slot.member.branch === "search-result";
 			return caseNodes(child.root, [
 				...(expr.source === "search-results" &&
 				!expr.includeRelatedSearchRows &&
@@ -1344,6 +1352,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 							),
 						]
 					: []),
+				...(explicitWholeRoster ? [w.call("true")] : []),
 				...expr.where.map((where) => emitExpression(where, child)),
 				...(position === undefined ? [] : [w.num(position)]),
 			]);

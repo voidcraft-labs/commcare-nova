@@ -3183,7 +3183,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
     if multiple_matches:
         client = dataclasses.replace(client, properties=(*client.properties, ("village", "2.5")))
     if scenario == "standalone-result-order":
-        other = dataclasses.replace(other, properties=(("last_visit", "2025-03-01"),))
+        other = dataclasses.replace(other, properties=(("last_visit", "2025-03-01"), ("village", "7")))
     data = dataclasses.replace(data, cases=(client, other))
     inline_search = scenario.startswith("inline-")
     query_name = "journey" if scenario == "inline-custom-name" else "inline"
@@ -3203,7 +3203,11 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         "standalone-result-order": (
             "concat(instance('results')/results/case[1]/case_name, ' → ', "
             "instance('results')/results/case[@status = 'open'][2]/case_name, ' → ', "
-            "count(instance('results')/results/case[3]))"
+            "count(instance('results')/results/case[3]), ' / ', "
+            "join(' → ', instance('results')/results/case[true()]/case_name), ' / ', "
+            "min(instance('results')/results/case[true()]/village), '–', "
+            "max(instance('results')/results/case[true()]/village), ' / ', "
+            "join(' → ', instance('results')/results/case/case_name))"
         ),
         "default-visible": f"string({field})",
         "default-address": f"if(count({field}) > 0, string({field}), 'Missing')",
@@ -3344,7 +3348,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             "standalone-result-property-count": [(False, "1")],
             "standalone-result-sum": [(False, "2.5")],
             "standalone-two-results": [(False, client.name)],
-            "standalone-result-order": [(False, f"{other.name} → {client.name} → 0")],
+            "standalone-result-order": [(False, f"{other.name} → {client.name} → 0 / {other.name} → {client.name} / 2.5–7 / {client.name}")],
             "default-visible": [(False, "Seeded on entry"), (True, "Manually entered")],
             "default-address": [(False, "Seeded on entry"), (True, "Missing")],
             "default-hidden": [(False, "Seeded on entry")],

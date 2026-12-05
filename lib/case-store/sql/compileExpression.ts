@@ -60,6 +60,7 @@ import {
 	isRestoredCaseCountSource,
 	readsRestoredCaseCount,
 	restoredColumnCountMatch,
+	searchResultCollectionArgument,
 	searchResultPropertyRows,
 	singleSearchResultProperty,
 } from "@/lib/domain/expression/ruleSets";
@@ -388,19 +389,34 @@ export function compileExpression(
 		case "case-list-lookup-count":
 		case "case-list-lookup-counts":
 		case "call": {
-			if (
-				expr.kind === "call" &&
-				expr.fn === "sum" &&
-				expr.args[0] &&
-				ctx.reading === "results"
-			) {
-				const result = searchResultPropertyRows(expr.args[0]);
-				if (result) {
-					const { query, value } = compileSearchResultPropertyRows(result, ctx);
-					const number = coreNumber(value, ctx.bindings.viewerTimeZone);
-					return query.select(
-						sql<number>`coalesce(sum(${number}), 0::float8)`.as("n"),
+			if (expr.kind === "call" && ctx.reading === "results") {
+				const argument = searchResultCollectionArgument(expr);
+				if (argument) {
+					const { query, value, order } = compileSearchResultPropertyRows(
+						argument.projection,
+						ctx,
 					);
+					if (expr.fn === "join") {
+						const separator = compileReadingText(expr.args[0], ctx);
+						return query.select(
+							sql<string>`coalesce(string_agg(
+							coalesce(${value}::text, ''), coalesce(${separator}::text, '') order by ${order}), '')`.as(
+								"joined",
+							),
+						);
+					}
+					const number = coreNumber(
+						sql`coalesce(${value}::text, '')`,
+						ctx.bindings.viewerTimeZone,
+					);
+					const aggregate =
+						expr.fn === "sum"
+							? sql<number>`coalesce(sum(${number} order by ${order}), 0::float8)`
+							: expr.fn === "min"
+								? sql<number>`case when count(*) = 0 or bool_or(${number} = 'NaN'::float8)
+								then 'NaN'::float8 else least(min(${number}), '1.7976931348623157e308'::float8) end`
+								: sql<number>`coalesce(max(${number}), 'NaN'::float8)`;
+					return query.select(aggregate.as("n"));
 				}
 			}
 			if (expr.kind === "call" && expr.fn === "string") {
@@ -596,6 +612,12 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const projected =
+		ctx.reading === "results" && singleSearchResultProperty(expr);
+	if (projected) {
+		const { query, value } = compileSearchResultPropertyRows(projected, ctx);
+		return query.select(value.as("result_value"));
+	}
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
 	if (
 		ctx.reading === "casedb" &&
@@ -1743,7 +1765,8 @@ function compileSearchResultPropertyRows(
 	const present = RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(property)
 		? sql<boolean>`${compileTerm(projection.value, rowContext)} is not null`
 		: sql<boolean>`${sql.ref(`${rowAlias}.properties`)} -> ${property} is not null`;
-	return { query: query.where(present), value };
+	const order = sql`array_position(${ctx.searchResultIds ?? []}::text[], ${sql.ref(`${rowAlias}.case_id`)})`;
+	return { query: query.where(present), value, order };
 }
 
 function compileRestoredCaseCount(
@@ -1765,6 +1788,10 @@ export function compileRestoredCaseCollection(
 	const depth = (ctx.relationPathDepth ?? 0) + 1;
 	const rowAlias = `restored_type_case_${depth}`;
 	let query = restoredTypeRows(ctx, undefined, rowAlias);
+	if (source.currentSearchResultRow)
+		query = query.where(
+			sql<boolean>`${sql.ref(`${rowAlias}.case_id`)} = ${sql.ref(`${ctx.listedCaseAlias ?? ctx.anchorAlias}.case_id`)}`,
+		);
 	if (source.source === "search-results" && !source.includeRelatedSearchRows) {
 		query = query.where(
 			sql<boolean>`coalesce(${sql.ref(`${rowAlias}.properties`)} ->> 'commcare_is_related_case', '') = ''`,

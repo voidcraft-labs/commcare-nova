@@ -114,6 +114,7 @@ import {
 	positionedRestoredSearchProperty,
 	type RecordPosition,
 	recordPositionVerdict,
+	searchResultCollectionArgument,
 	searchResultPropertyRows,
 	singleSearchResultProperty,
 	TEXT_SHAPED_TYPES,
@@ -1018,13 +1019,11 @@ export function checkExpression(
 						searchResultPropertyRows(node.via)
 					)
 						consumed.add(JSON.stringify([...path, "count", "via"]));
-					if (
-						node.kind === "call" &&
-						node.fn === "sum" &&
-						node.args[0] &&
-						searchResultPropertyRows(node.args[0])
-					)
-						consumed.add(JSON.stringify([...path, "call", "args", 0]));
+					const argument = searchResultCollectionArgument(node);
+					if (argument)
+						consumed.add(
+							JSON.stringify([...path, "call", "args", argument.index]),
+						);
 				}
 				const resultProjection = resultColumn && searchResultPropertyRows(node);
 				const many = resultProjection && !singleSearchResultProperty(node);
@@ -1032,7 +1031,7 @@ export function checkExpression(
 					errors.push({
 						...refusal(
 							"arm-unavailable",
-							"Count or add the returned property values, or choose one case by ID or position.",
+							"Use a function that reads several returned values, or choose one case by ID or position.",
 							"search-result-scalar",
 						),
 						path,
@@ -1352,6 +1351,19 @@ function admission(
 		);
 	if (
 		expression.kind === "cases" &&
+		expression.currentSearchResultRow &&
+		!(
+			ctx.slot.slot === "case_list_column_expression" &&
+			ctx.slot.member.branch === "search-result"
+		)
+	)
+		return refusal(
+			"arm-unavailable",
+			"The displayed Search result is available in a Results column.",
+			"search-result-row-context",
+		);
+	if (
+		expression.kind === "cases" &&
 		restoredCasePosition(expression) !== undefined &&
 		!(expression.source === "casedb"
 			? ctx.slot.slot === "case_search_filter"
@@ -1640,10 +1652,7 @@ function admission(
 				(collection.kind === "cases" &&
 					collection.source === "search-results") ||
 				(!isRelationPath(collection) && searchResultPropertyRows(collection)) ||
-				(expression.kind === "call" &&
-					expression.fn === "sum" &&
-					expression.args[0] &&
-					searchResultPropertyRows(expression.args[0]))
+				searchResultCollectionArgument(expression)
 			)
 				return undefined;
 		}
@@ -3434,7 +3443,8 @@ function inferNode(
 							: "location",
 				"string",
 				expression.kind === "cases" &&
-					restoredCasePosition(expression) !== undefined
+					(expression.currentSearchResultRow ||
+						restoredCasePosition(expression) !== undefined)
 					? "one"
 					: "many",
 			);
@@ -3614,6 +3624,12 @@ function inferNode(
 			}
 			const spec = FUNCTION_REGISTRY.get(expression.fn);
 			const ordered = ORDERED_NODESET_FUNCTIONS.has(expression.fn);
+			const orderedResult =
+				"slot" in ctx &&
+				ctx.slot.slot === "case_list_column_expression" &&
+				ctx.slot.member.branch === "search-result"
+					? searchResultCollectionArgument(expression)?.index
+					: undefined;
 			const branches =
 				spec?.returnsBranch && spec.passThrough?.(expression.args.length);
 			const argumentNodes = expression.args.map((argument, index) => {
@@ -3637,7 +3653,7 @@ function inferNode(
 							: read(argument, path);
 				if (spec?.paramTypes?.[index] === "number")
 					numericLiteral(argument, ["call", "args", index], errors);
-				if (ordered && readsSearchResults(argument))
+				if (ordered && index !== orderedResult && readsSearchResults(argument))
 					errors.push({
 						...searchResultsOrder(),
 						path: ["call", "args", index],

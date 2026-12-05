@@ -1508,6 +1508,14 @@ describe("a completed search's snapshot", () => {
 		const returned = testUuid("count-all-search-records");
 		const secondHit = testUuid("second-search-hit");
 		const lastDelivered = testUuid("last-delivered-search-record");
+		const displayedCase = testUuid("displayed-search-record");
+		const joined = testUuid("joined-search-records");
+		const roster = {
+			kind: "cases",
+			source: "search-results",
+			where: [],
+			includeRelatedSearchRows: true,
+		} as const;
 		const page = await store.querySearchResults({
 			...args,
 			calculated: [
@@ -1557,6 +1565,29 @@ describe("a completed search's snapshot", () => {
 						value: { kind: "prop", property: "case_name" },
 					},
 				},
+				{
+					uuid: displayedCase,
+					expression: {
+						kind: "project",
+						of: { ...roster, where: [], currentSearchResultRow: true },
+						value: { kind: "prop", property: "case_name" },
+					},
+				},
+				{
+					uuid: joined,
+					expression: {
+						kind: "call",
+						fn: "join",
+						args: [
+							term(literal(" / ")),
+							{
+								kind: "project",
+								of: { ...roster, where: [] },
+								value: { kind: "prop", property: "case_name" },
+							},
+						],
+					},
+				},
 			],
 		});
 		expect(page.primaryCount).toBe(3);
@@ -1567,6 +1598,8 @@ describe("a completed search's snapshot", () => {
 				[returned]: String(fixture.rows.length),
 				[secondHit]: "house-a",
 				[lastDelivered]: fixture.rows.at(-1)?.case_name,
+				[displayedCase]: row.case_id,
+				[joined]: fixture.rows.map(({ case_name }) => case_name).join(" / "),
 			});
 		expect(page.rows.map((row) => row.case_id).sort()).toEqual([
 			"house-a",

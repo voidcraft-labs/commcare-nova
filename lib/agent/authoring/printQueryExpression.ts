@@ -371,6 +371,9 @@ export function queryPrinter(context: QueryPrintContext) {
 				if (
 					value.fn === "position" ||
 					value.fn === "sum" ||
+					value.fn === "min" ||
+					value.fn === "max" ||
+					value.fn === "join" ||
 					value.fn === "string-length" ||
 					value.fn === "normalize-space" ||
 					value.fn === "string"
@@ -465,7 +468,13 @@ export function queryPrinter(context: QueryPrintContext) {
 						);
 					return call(
 						position === undefined ? "search-results" : "search-result-at",
-						quote(value.includeRelatedSearchRows ? "all" : "matches"),
+						quote(
+							value.currentSearchResultRow
+								? "displayed"
+								: value.includeRelatedSearchRows
+									? "all"
+									: "matches",
+						),
 						...(position === undefined ? [] : [String(position)]),
 						...value.where.map(printerForRows(value).predicate),
 					);
