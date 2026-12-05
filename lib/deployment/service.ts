@@ -108,7 +108,7 @@ import {
 import type { WebAppsChange } from "@/lib/publish/webApps";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
-import { keyedCaseOriginsForTarget } from "./adoption";
+import { keyedCaseObservationsForTarget } from "./adoption";
 import { attachmentUrlTarget } from "./attachmentTarget";
 import {
 	asksSaveToCase,
@@ -2701,13 +2701,11 @@ export async function publishAppToHq(
 			const caseKeyAliases =
 				pushBaseline.write.origin === "push"
 					? [
-							...keyedCaseOriginsForTarget(
+							...keyedCaseObservationsForTarget(
 								prepared.doc,
 								targetIdentity.keyedCaseIds,
-							),
-						].flatMap(([wirePrefix, localPrefix]) =>
-							wirePrefix === localPrefix ? [] : [{ wirePrefix, localPrefix }],
-						)
+							).values(),
+						]
 					: [];
 
 			const imported = await recordRemoteResource(

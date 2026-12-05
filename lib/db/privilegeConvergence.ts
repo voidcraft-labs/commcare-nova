@@ -217,6 +217,7 @@ const RUNTIME_READ_WRITE_TABLES = [
  * may row-lock or update a request, step, stage, change-set handle, or
  * receipt row — retention is a future, separately-owned service path. */
 const RUNTIME_APPEND_ONLY_TABLES = [
+	"app_hq_case_key_aliases",
 	"preview_search_setting_receipts",
 	"form_opening_data",
 	"thread_source_contents",
@@ -321,6 +322,7 @@ const RUNTIME_INSERT_DELETE_TABLES = [
  * cannot forge one. An API key's grant epoch is written only by its
  * `SECURITY DEFINER` trigger, so serving code reads it and cannot reset it. */
 const RUNTIME_READ_ONLY_TABLES = [
+	"app_recovered_case_keys",
 	"app_deployment_fold_references",
 	"authoring_workspace_folds",
 	"authoring_step_folds",

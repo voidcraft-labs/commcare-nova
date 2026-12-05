@@ -65,6 +65,7 @@ import {
 } from "@/lib/publish/firstPublishChangeIds";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
+import type { HqCaseKeyObservation } from "./adoption";
 import { heldMediaPathRows } from "./adoption";
 import type { PublishedEntryPointManifest } from "./entryPointTypes";
 import {
@@ -2932,10 +2933,7 @@ export interface RecordRemoteAppInput
 	 * HQ's read of the app right after this upload, or the fact that Nova
 	 * could not read it, written with the mapping so the two never disagree.
 	 */
-	readonly caseKeyAliases?: readonly {
-		wirePrefix: string;
-		localPrefix: string;
-	}[];
+	readonly caseKeyAliases?: readonly HqCaseKeyObservation[];
 	readonly baseline: AppBaselineWrite;
 }
 
@@ -5090,10 +5088,7 @@ export interface HqChangesTaken extends DeploymentFence {
 		readonly read: TargetIdentity;
 		readonly next: TargetIdentity;
 	};
-	readonly caseKeyAliases?: readonly {
-		wirePrefix: string;
-		localPrefix: string;
-	}[];
+	readonly caseKeyAliases?: readonly HqCaseKeyObservation[];
 	readonly firstPublish: HqChangesFirstPublish;
 }
 
@@ -5400,17 +5395,19 @@ async function retainHqCaseKeyAliases(
 	tx: Transaction<AppDatabase>,
 	deploymentId: string,
 	remoteAppId: string,
-	aliases: readonly { wirePrefix: string; localPrefix: string }[] | undefined,
+	aliases: readonly HqCaseKeyObservation[] | undefined,
 ) {
 	if (aliases?.length) {
 		await tx
 			.insertInto("app_hq_case_key_aliases")
 			.values(
-				aliases.map(({ wirePrefix, localPrefix }) => ({
+				aliases.map(({ wirePrefix, localPrefix, originalScope }) => ({
 					deployment_id: deploymentId,
 					remote_app_id: remoteAppId,
 					wire_prefix: wirePrefix,
 					local_prefix: localPrefix,
+					original_scope:
+						originalScope === undefined ? null : JSON.stringify(originalScope),
 				})),
 			)
 			.onConflict((conflict) => conflict.doNothing())

@@ -27,6 +27,7 @@ import {
 	caseIdScopeWithOrigin,
 } from "@/lib/domain/caseOperationIdentity";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
+import type { KeyedCaseScope } from "@/lib/domain/placements";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { PreparedExportBoundary } from "@/lib/export/boundaryValidation";
 import {
@@ -190,39 +191,47 @@ export function keyedCaseIdPrefixesFor(
 	return prefixes;
 }
 
-/** Recover the Preview namespace from the exact prefix this target received. */
-export function keyedCaseOriginsForTarget(
+export interface HqCaseKeyObservation {
+	readonly wirePrefix: string;
+	readonly localPrefix: string;
+	readonly originalScope?: KeyedCaseScope;
+}
+
+/** The exact wire namespace the publisher writes, and its Preview identity. */
+export function keyedCaseObservationsForTarget(
 	doc: BlueprintDoc,
 	keyedCaseIds: readonly AdoptedKeyedCaseId[],
-) {
+): ReadonlyMap<string, HqCaseKeyObservation> {
 	const overrides = keyedCaseIdPrefixesFor(doc, keyedCaseIds);
-	const origins = new Map<string, string>();
+	const observations = new Map<string, HqCaseKeyObservation>();
 	for (const form of Object.values(doc.forms)) {
 		for (const operation of form.caseOperations ?? []) {
 			if (
 				operation.action !== "create" ||
+				operation.target.kind !== "new" ||
+				operation.target.idFrom === undefined ||
 				operation.placement?.kind !== "save-to-case"
 			)
 				continue;
-			const origin = operation.placement.keyedCaseOrigin;
-			if (origin?.caseType !== operation.caseType) continue;
-			const targetPrefix =
-				overrides.get(operation.uuid) ??
-				authoredCaseIdPrefix(
-					caseIdScopeWithOrigin(
-						{
-							appId: doc.appId,
-							formUuid: form.uuid,
-							operationUuid: operation.uuid,
-							caseType: operation.caseType,
-						},
-						origin,
-					),
-				);
-			origins.set(targetPrefix, origin.prefix);
+			const scope = {
+				formUuid: form.uuid,
+				operationUuid: operation.uuid,
+				caseType: operation.caseType,
+			};
+			const held = operation.placement.keyedCaseOrigin;
+			const origin = held?.caseType === scope.caseType ? held : undefined;
+			const derived = authoredCaseIdPrefix(
+				caseIdScopeWithOrigin({ appId: doc.appId, ...scope }, origin),
+			);
+			const wirePrefix = overrides.get(operation.uuid) ?? derived;
+			observations.set(wirePrefix, {
+				wirePrefix,
+				localPrefix: origin?.prefix ?? derived,
+				...(origin === undefined && { originalScope: scope }),
+			});
 		}
 	}
-	return origins;
+	return observations;
 }
 
 // ── Media paths ──────────────────────────────────────────────────────────

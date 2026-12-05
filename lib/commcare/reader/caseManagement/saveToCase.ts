@@ -5033,8 +5033,13 @@ function operationOf(
 			? (input.knownKeyedCaseOrigins?.get(one.target.idPrefix) ??
 				one.target.idPrefix)
 			: undefined;
+	const freshNamespace =
+		sourcePrefix !== undefined &&
+		input.knownNewCaseNamespaces?.has(sourcePrefix);
 	const legacyScopes =
-		sourcePrefix === undefined ? undefined : sharedKeys.get(sourcePrefix);
+		sourcePrefix === undefined || freshNamespace
+			? undefined
+			: sharedKeys.get(sourcePrefix);
 	const legacyAnchor =
 		sourcePrefix === undefined || legacyScopes === undefined
 			? undefined
@@ -5042,7 +5047,7 @@ function operationOf(
 	const previousKey = input.knownKeyedCaseMembership?.get(one.uuid);
 	const newNamespace =
 		sourcePrefix !== undefined &&
-		(input.knownNewCaseNamespaces?.has(sourcePrefix) ||
+		(freshNamespace ||
 			legacyScopes?.length === 0 ||
 			(legacyScopes === undefined &&
 				previousKey !== undefined &&
@@ -5419,6 +5424,7 @@ export function readSharedKeyedCaseScopes(
 				const prefix =
 					ctx.input.knownKeyedCaseOrigins?.get(one.target.idPrefix) ??
 					one.target.idPrefix;
+				if (ctx.input.knownNewCaseNamespaces?.has(prefix)) continue;
 				const previous = ctx.input.knownKeyedCaseMembership?.get(one.uuid);
 				if (previous !== undefined && previous.prefix !== prefix) {
 					// This block follows its new key space. Its old Preview

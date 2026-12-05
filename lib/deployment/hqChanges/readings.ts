@@ -61,7 +61,10 @@ import { isMediaKind } from "@/lib/domain/multimedia";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { Finding } from "@/lib/publish/hqFindings";
-import { keyedCaseOriginsForTarget } from "../adoption";
+import {
+	type HqCaseKeyObservation,
+	keyedCaseObservationsForTarget,
+} from "../adoption";
 import type { HqMediaPath } from "../hqMedia";
 import {
 	hqSourceBaselineText,
@@ -102,10 +105,7 @@ export interface HqChangeReadings {
 	 *  first-publish register over each. */
 	readonly inputs: { readonly base: ReaderInput; readonly now: ReaderInput };
 	/** Aliases authenticated against the confirmed source and target ledger. */
-	readonly caseKeyAliases: readonly {
-		wirePrefix: string;
-		localPrefix: string;
-	}[];
+	readonly caseKeyAliases: readonly HqCaseKeyObservation[];
 	/** Media references with no file the base reading leaves out where the app runs: the
 	 *  base's side of the register's `mediaClaims`. */
 	readonly baseMediaClaims: readonly HqMediaClaim[];
@@ -149,7 +149,6 @@ export interface HqChangeReadingsInput {
 	/** The entities of the deployment's target-identity record (`store.ts::readTargetIdentity`). */
 	readonly targetIdentity: TargetIdentity;
 	readonly retiredKeys?: RetainedKeyNamespaces;
-	readonly retiredCaseKeyAliases?: ReadonlyMap<string, string>;
 	readonly media: {
 		/** Every file the reference publishes to the deployment, settled against the source now
 		 *  (`hqMediaStandings`, then `settleHqMedia`): no path `moved` or `unrecorded`. */
@@ -395,11 +394,14 @@ export function* makeHqChangeReadingsSteps(
 					: [],
 			),
 	);
+	const targetKeys = keyedCaseObservationsForTarget(
+		reference.doc,
+		target.keyedCaseIds,
+	);
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
-		knownKeyedCaseOrigins: keyedCaseOriginsForTarget(
-			reference.doc,
-			target.keyedCaseIds,
+		knownKeyedCaseOrigins: new Map(
+			[...targetKeys].map(([wire, fact]) => [wire, fact.localPrefix]),
 		),
 		knownNewCaseNamespaces: new Set(
 			retainedOrigins.flatMap((origin) =>
@@ -545,18 +547,20 @@ export function* makeHqChangeReadingsSteps(
 	const knownSharedCaseKeys = new Map<string, readonly KeyedCaseScope[]>(
 		shared.knownSharedCaseKeys,
 	);
-	const caseKeyAliases = [];
-	const knownKeyedCaseOrigins = new Map(input.retiredCaseKeyAliases);
-	for (const { prefix } of base.draft.identities.keyedCreates) {
-		const localPrefix = shared.knownKeyedCaseOrigins.get(prefix);
-		if (localPrefix === undefined) {
-			// The authenticated baseline uses this prefix literally.
-			knownKeyedCaseOrigins.set(prefix, prefix);
-		} else {
-			knownKeyedCaseOrigins.set(prefix, localPrefix);
-			if (localPrefix !== prefix)
-				caseKeyAliases.push({ wirePrefix: prefix, localPrefix });
-		}
+	const caseKeyAliases: HqCaseKeyObservation[] = [];
+	const baselineKeys = base.draft.identities.keyedCreates;
+	const knownKeyedCaseOrigins =
+		baselineKeys.length || input.retiredKeys?.aliases.size
+			? new Map(input.retiredKeys?.aliases)
+			: shared.knownKeyedCaseOrigins;
+	for (const { prefix } of baselineKeys) {
+		const fact = targetKeys.get(prefix);
+		knownKeyedCaseOrigins.set(prefix, fact?.localPrefix ?? prefix);
+		if (
+			fact?.originalScope !== undefined ||
+			(fact && fact.localPrefix !== prefix)
+		)
+			caseKeyAliases.push(fact);
 	}
 
 	const knownKeyedCaseMembership = new Map(input.retiredKeys?.memberships);
