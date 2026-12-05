@@ -242,14 +242,19 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
     pytest.param("worker", ("notaЖ",), True, id="worker"),
     pytest.param("worker", ("region", "Region", "Status", "commcare_role", "xml_note", "user_type", "w" + "e" * 254),
                  True, id="worker-case-only-keys"),
-    pytest.param("worker", ("first_name", "username", "email"), False, id="worker-profile-keys"),
-    pytest.param("worker", ("external_id",), False, id="worker-external-id"),
-    pytest.param("worker", ("hq_user_id",), False, id="worker-hq-user-id"),
+    pytest.param("worker", ("first_name", "username", "email"), True, id="worker-profile-keys"),
+    pytest.param("worker", ("external_id",), True, id="worker-external-id"),
+    pytest.param("worker", ("hq_user_id",), True, id="worker-hq-user-id"),
+    pytest.param("worker", ("w" + "e" * 255, "w" + "e" * 1023), False, id="worker-long-case-keys"),
 ])
 def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(
-    hq, editor_driver, target, keys, round_trip,
+    hq, editor_driver, monkeypatch, target, keys, round_trip,
 ):
+    from corehq.apps.callcenter.sync_usercase import sync_usercases
+    from corehq.form_processor.models import CommCareCase
+
     from proof.android import observe
+    from proof.android.hq import DevicePeer
     from proof.editors import pages, vellum
     from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
@@ -305,13 +310,35 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(
             submitted, stored = [], []
             command = f"m0-f{position}"
             with forms_hq.serve(state, None, app_id, database=database) as release:
+                observed_sync = []
+                original_receipts = DevicePeer._stored
+
+                def capture_profile_sync(peer, submissions):
+                    receipts = original_receipts(peer, submissions)
+                    if target != "worker" or not receipts:
+                        return receipts
+                    submitted = CommCareCase.objects.get_case(release.usercase_id, release.domain)
+                    before = {"caseId": submitted.case_id, "externalId": submitted.external_id,
+                              "properties": dict(submitted.case_json)}
+                    with release.unit.committing(), release.operation("sync-worker-profile", b"case-write"):
+                        sync_usercases(release.worker, release.domain, sync_call_center=False)
+                    after = CommCareCase.objects.get_case_by_external_id(
+                        release.domain, release.worker.get_id, "commcare-user",
+                    )
+                    assert after is not None
+                    observed_sync.append((before, {"caseId": after.case_id, "externalId": after.external_id,
+                                                   "properties": dict(after.case_json)}))
+                    return receipts
+
                 blobs = Blobs()
-                observed = observe.app(
-                    release, blobs, label=f"unicode-basic-{target}-{stage}", archive=observe.release_archive(release),
-                    installation_languages=("en",), delivered=True, commands=[command], sent=submitted, stored=stored,
-                    questions={question: [ANSWER], "/data/head_name": ["Family"], "/data/household_ref": ["family-1"],
-                               "/data/members": ["2"]},
-                )
+                with monkeypatch.context() as patch:
+                    patch.setattr(DevicePeer, "_stored", capture_profile_sync)
+                    observed = observe.app(
+                        release, blobs, label=f"unicode-basic-{target}-{stage}", archive=observe.release_archive(release),
+                        installation_languages=("en",), delivered=True, commands=[command], sent=submitted, stored=stored,
+                        questions={question: [ANSWER], "/data/head_name": ["Family"], "/data/household_ref": ["family-1"],
+                                   "/data/members": ["2"]},
+                    )
                 write_evidence(f"unicode-{target}-{stage}-receipt", {
                     "device": blobs.get_json(observed["answer"]), "hq": stored,
                 })
@@ -327,31 +354,22 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(
                 assert row["type"] == target_type, receipt
                 if target == "worker":
                     assert case_id == release.usercase_id
-                    from corehq.apps.callcenter.sync_usercase import _get_sync_usercase_helper
-                    from corehq.form_processor.models import CommCareCase
-
-                    submitted = CommCareCase.objects.get_case(case_id, release.domain)
+                    [(before, after)] = observed_sync
                     assert all(
-                        (submitted.external_id if name == "external_id" else submitted.case_json.get(name)) == ANSWER
+                        (before["externalId"] if name == "external_id" else before["properties"].get(name)) == ANSWER
                         for name in keys
-                    ), (submitted.external_id, submitted.case_json)
-                    sync = _get_sync_usercase_helper(release.worker, release.domain, target_type, release.worker.get_id)
-                    blocks = [etree.fromstring(item.as_text().encode()) for item in sync.case_blocks]
+                    ), before
                     if any(name in keys for name in ("external_id", "hq_user_id")):
-                        assert submitted.external_id == ANSWER
-                        assert len(blocks) == 1 and blocks[0].find(f"{{{CASE}}}create") is not None
-                        assert blocks[0].get("case_id") != case_id
-                    elif not round_trip:
-                        [profile] = blocks
-                        assert profile.get("case_id") == case_id
-                        assert all(profile.findtext(f"{{{CASE}}}update/{{{CASE}}}{name}") != ANSWER for name in keys)
-                    elif blocks:
-                        assert all(block.find(f"{{{CASE}}}update/{{{CASE}}}{name}") is None
-                                   for block in blocks for name in keys)
-                    write_evidence(f"worker-{keys[0]}-{stage}-profile-sync", {
-                        "caseId": case_id, "externalId": submitted.external_id,
-                        "stored": submitted.case_json, "nextSync": [etree.tostring(item, encoding="unicode") for item in blocks],
-                    })
+                        assert before["externalId"] == ANSWER and before["caseId"] != after["caseId"]
+                        assert after["externalId"] == release.worker.get_id
+                        assert after["properties"]["hq_user_id"] == release.worker.get_id
+                    elif keys == ("first_name", "username", "email"):
+                        assert after["caseId"] == before["caseId"]
+                        assert all(after["properties"].get(name) != ANSWER for name in keys)
+                    else:
+                        assert after["caseId"] == before["caseId"]
+                        assert all(after["properties"].get(name) == ANSWER for name in keys)
+                    write_evidence(f"worker-{keys[0]}-{stage}-profile-sync", {"before": before, "after": after})
                 else:
                     assert row["properties"][key] == ANSWER, receipt
                     assert block.findtext(f"{{{CASE}}}index/{{{CASE}}}parent") in receipt["cases"]
