@@ -78,6 +78,7 @@ import {
 	lookupReadNames,
 	lookupReadPath,
 } from "../../lookup/readPath";
+import { isSearchChoiceFixture } from "../../queriedChoices";
 import { isBuiltInSearchSetting } from "../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
@@ -2675,7 +2676,7 @@ function readPrompt(
 		const choiceScope =
 			selection &&
 			instanceIdsIn(selection).some(
-				(id) => id.startsWith("item-list:") && !suiteSources.has(id),
+				(id) => isSearchChoiceFixture(id) && !suiteSources.has(id),
 			)
 				? [suiteSearchScope(module.index)]
 				: undefined;

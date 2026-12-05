@@ -793,6 +793,7 @@ export function CaseListScreen({
 			...(lookupStatus.kind === "data" && { lookup: lookupStatus.data }),
 			sessionData: stepSession.data,
 			caseDatabase: navigationDeviceCases.snapshot,
+			installationProfileUuid: language.profileUuid,
 		}),
 		[
 			menuSource.doc,
@@ -800,6 +801,7 @@ export function CaseListScreen({
 			lookupStatus,
 			stepSession.data,
 			navigationDeviceCases.snapshot,
+			language.profileUuid,
 		],
 	);
 

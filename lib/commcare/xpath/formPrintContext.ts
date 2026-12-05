@@ -5,6 +5,7 @@ import {
 } from "@/lib/domain/expression/context";
 import { formFieldPath } from "@/lib/domain/expression/formStructure";
 import type { FormPrintContext } from "@/lib/domain/expression/print";
+import { isSearchChoiceSlot } from "@/lib/domain/expression/types";
 import { lookupReadType, lookupReadTypes } from "@/lib/domain/lookupRead";
 import {
 	locationPropertiesOf,
@@ -19,7 +20,10 @@ import {
 } from "../formLinkProjection";
 import { lookupInstanceIdForScope } from "../lookup/naming";
 import { lookupReadSteps } from "../lookup/read";
-import { inlineSearchInstance } from "../suite/case-search/types";
+import {
+	inlineSearchInstance,
+	searchInputInstanceForModule,
+} from "../suite/case-search/types";
 import { itextIdFor } from "../xform/itextIds";
 import { formNodeProjection } from "./formNodeProjection";
 import type { FormParseScope } from "./formParseScope";
@@ -76,6 +80,12 @@ export function formPrintContext(
 			: { graph: projection.graph, step: projection.step }),
 		sourceNode: context.sourceNode,
 		contextNode: context.contextNode,
+		...(context.slot.entity === "module" &&
+			isSearchChoiceSlot(context.slot.slot) && {
+				searchChoiceAnswerInstance: searchInputInstanceForModule(
+					scope.doc.modules[context.slot.uuid],
+				),
+			}),
 		fieldPathSegments: (uuid) =>
 			form === undefined
 				? names.fieldPathSegments(uuid)

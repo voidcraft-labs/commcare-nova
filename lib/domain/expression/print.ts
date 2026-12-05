@@ -43,6 +43,7 @@ export interface FormPrintContext {
 	readonly namedEntrySupply?: (datum: DatumRef) => string | undefined;
 	readonly datumId?: (datum: DatumRef) => string | undefined;
 	readonly searchResultsId?: (supplier?: Uuid) => string | undefined;
+	readonly searchChoiceAnswerInstance?: string;
 	readonly selectedCasesId?: (module: Uuid) => string | undefined;
 	readonly tableTag?: (table: LookupTableId) => string | undefined;
 	readonly tableColumnName?: (
@@ -436,7 +437,7 @@ function printWith(
 			}
 			case "search-field-nodes":
 				emit(
-					`instance('${term.legacySearchInstance ? "search-input" : "search-input:results"}')/input/${term.anyChild ? "*" : "field"}`,
+					`instance('${term.legacySearchInstance ? "search-input" : (ctx.searchChoiceAnswerInstance ?? "search-input:results")}')/input/${term.anyChild ? "*" : "field"}`,
 				);
 				break;
 			case "session-user":

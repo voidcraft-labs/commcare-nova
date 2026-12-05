@@ -920,6 +920,20 @@ it.each([false, true])(
 			}),
 		).toMatchObject({ ok: true });
 		expect(await read()).toEqual({ ...before, label: "Choose a client name" });
+		await expect(
+			h.call("updateSearchInput", {
+				moduleUuid: "Clients",
+				searchInputUuid: before.uuid,
+				searchInput: {
+					...field,
+					options: {
+						...options,
+						rows: "instance('search-input:results:another_query')/input/field",
+					},
+				},
+			}),
+		).rejects.toThrow("answers from this Search");
+		expect(await read()).toEqual({ ...before, label: "Choose a client name" });
 	},
 );
 
@@ -962,6 +976,23 @@ it("requires a second table used by Search choice order to be loaded by the same
 	});
 	expect(JSON.stringify(unbound)).toContain("same Search entry");
 	expect(h.currentDoc()).toEqual(before);
+	expect(
+		await h.call("addSearchInputs", {
+			moduleUuid: "Clients",
+			searchInputs: [
+				{
+					...field,
+					name: "guarded_service",
+					options: {
+						...field.options,
+						rowSort: "name",
+						rowLabel:
+							"name[if(true(), true(), count(instance('item-list:wards')/wards_list/wards) > 0)]",
+					},
+				},
+			],
+		}),
+	).toMatchObject({ ok: true });
 	const alsoReadsWards = {
 		kind: "hidden",
 		name: "seed",
@@ -974,4 +1005,11 @@ it("requires a second table used by Search choice order to be loaded by the same
 			searchInputs: [field, alsoReadsWards],
 		}),
 	).toMatchObject({ ok: true });
+	const configured = h.currentDoc();
+	const removingDeclaration = await h.call("removeSearchInput", {
+		moduleUuid: "Clients",
+		searchInputUuid: "seed",
+	});
+	expect(JSON.stringify(removingDeclaration)).toContain("same Search entry");
+	expect(h.currentDoc()).toEqual(configured);
 });

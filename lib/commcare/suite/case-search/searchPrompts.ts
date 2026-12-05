@@ -455,14 +455,8 @@ export function buildSearchPrompts(
 					xel("sort", { xpath: { ref: wire.itemset.sort } }, projection),
 				]),
 			);
-			// A lookup fixture read by a projection has to be declared by the
-			// query, a datum or another part of the physical entry. HQ’s suite
-			// post-processor scans the nodeset, not these three refs.
-			instances.add(
-				projectionReads
-					.declarations()
-					.filter(({ id }) => !id.startsWith("item-list:")),
-			);
+			// HQ’s suite post-processor scans the nodeset. Fixtures read
+			// by the label, value or sort come from the rest of the entry.
 		}
 		if (wire.required !== undefined) {
 			const message = wire.required.message;
