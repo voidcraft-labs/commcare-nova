@@ -31,6 +31,7 @@ IMAGE = "jr://file/commcare/image/"
 CASE_IMAGES = {lang: f"{IMAGE}list-clinic-{lang}.png" for lang in ("en", "fra")}
 QUESTION_IMAGES = {lang: f"{IMAGE}form-clinic-{lang}.png" for lang in ("en", "fra")}
 LATER_IMAGE = f"{IMAGE}form-clinic-new-fra.png"
+NOVA_DEFAULT = "Scheduled clinic visit"
 PEOPLE = (("en", "east-worker", "east"), ("fra", "west-worker", "west"), ("en", "unassigned-worker", None))
 CASE_NS = "http://commcarehq.org/case/transaction/v2"
 VISIBLE_CHOICES = {"eval": """() => {
@@ -179,21 +180,29 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
                     fixture = _fixture(unit, released.worker, region)
                     session = Session(released, editor_driver)
                     start = [*steps.open_app(APP), steps.SCREEN, *steps.choose(MENU),
-                             *steps.choose(form_name), steps.SCREEN]
+                             steps.SCREEN]
                     picture = {"eval": f"""() => [...document.querySelectorAll('#row-{CASE_ID} img')]
                         .map(image => image.src.split('/').pop())"""}
                     picture_step = len(start)
-                    start.extend([picture, *steps.select_case(CASE_ID)])
+                    start.extend([picture, *steps.select_case(CASE_ID), steps.SCREEN, *steps.choose(form_name)])
                     if region is None:
-                        run = session.run([*start, *steps.arrive(any_screen=True), steps.SCREEN], worker_language=lang)
+                        run = session.run([*start, *steps.arrive(any_screen=True), steps.SCREEN], worker_language=lang, deadline=50)
                         assert not session.hq.submissions, run.screens
                         assert run.screens[-1].get("form") is None, run.screens[-1]
                     else:
                         entered = [*start, *steps.arrive(form=True), steps.SCREEN]
                         run = session.run([
                             *entered, VISIBLE_CHOICES,
-                            *steps.answer("0", "2"), *steps.answer("1", f"Visit from {worker}"), *steps.submit_form(),
-                        ], worker_language=lang)
+                            {"mark": True},
+                            {"eval": """() => {
+                                const radio = document.querySelectorAll('#webforms .q input[type=radio]')[1];
+                                radio.labels[0].click();
+                                return radio.value;
+                            }"""},
+                            {"awaitRequest": {"method": "POST", "pathname": steps.ANSWER}, "sinceMark": True},
+                            steps.SETTLE,
+                            *steps.answer("1", f"Visit from {worker}"), *steps.submit_form(),
+                        ], worker_language=lang, deadline=50)
                         assert run.value(len(entered)) == ["Riverside", "Riverside", "Mobile clinic"]
                         # Web Apps binds radio choices by label and encodes the
                         # first index for an exactly repeated label.
@@ -212,10 +221,9 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
                         assert processed.touched[CASE_ID].case.case_json["last_clinic"] == f"{region}-clinic-a"
                         site, note = run.screens[-1]["form"]["questions"]
                         assert site["label"] == ("Clinic" if lang == "en" else "Clinique")
-                        assert note["label"] == (
-                            "Record the visit for the linked case" if stage == "nova-republished" and lang == "en"
-                            else "Notes de visite" if lang == "fra" else "Visit notes"
-                        )
+                        assert note["label"] == ("Notes de visite" if lang == "fra" else "Visit notes")
+                        opened_note = run.value(len(entered) - 1)["form"]["questions"][1]
+                        assert opened_note["answer"] == (NOVA_DEFAULT if stage == "nova-republished" else "")
                         assert any(item["src"].rsplit("/", 1)[-1] == PurePosixPath(QUESTION_IMAGES[lang]).name
                                    for item in site["media"]), site
                     assert run.screens[0]["menuLayout"] == "grid", run.screens[0]
@@ -227,7 +235,10 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
         def capture(source):
             evidence("assigned-grid-reader-source", source)
 
-        later_review = republish_linked_form(author, BASE, app_id, 0, 0, "/data/note", "assigned-grid", capture_source=capture)
+        later_review = republish_linked_form(
+            author, BASE, app_id, 0, 0, "/data/note", "assigned-grid", capture_source=capture,
+            first_edit=(NOVA_DEFAULT, {"default_value": {"kind": "term", "term": {"kind": "literal", "value": NOVA_DEFAULT}}}),
+        )
         observe("nova-republished")
 
         def edit_media():
