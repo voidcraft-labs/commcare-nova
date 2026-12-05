@@ -5,7 +5,6 @@ import {
 import {
 	CASE_TYPE_REGEX,
 	MAX_CASE_INDEX_IDENTIFIER_LENGTH,
-	MAX_CASE_PROPERTY_LENGTH,
 	MAX_CASE_TYPE_LENGTH,
 } from "@/lib/commcare/constants";
 import { inertLookupWireNaming } from "@/lib/commcare/lookup/naming";
@@ -54,6 +53,7 @@ import {
 	caseCreateHasNoManagedIdentity,
 	caseDataTypeForFieldKind,
 	caseOperationRunsPerSelectedCase,
+	casePropertyNameFitsHqSubmission,
 	caseSelectionCardinality,
 	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
@@ -65,6 +65,7 @@ import {
 	formFieldCanSetCaseRelationship,
 	formFieldCorrelatesWithCreate,
 	formFieldSharesCreateKey,
+	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 	hasUpdateOnlyCaseFacets,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
@@ -1868,10 +1869,19 @@ function validateWriteProperty(
 			.find((caseType) => caseType.name === destination)
 			?.properties.some((entry) => entry.name === property);
 	const invalidPropertyFormat = !isCaseOperationProperty(property);
-	const propertyTooLong = property.length > MAX_CASE_PROPERTY_LENGTH;
+	if (!casePropertyNameFitsHqSubmission(property)) {
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_UNKNOWN_PROPERTY",
+				HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
+			),
+		);
+		return;
+	}
 	if (
 		!invalidPropertyFormat &&
-		!propertyTooLong &&
 		(declared === true || isWritableStandardCaseProperty(property))
 	)
 		return;
@@ -1882,9 +1892,7 @@ function validateWriteProperty(
 			"CASE_OPERATION_UNKNOWN_PROPERTY",
 			invalidPropertyFormat
 				? `Case property "${property}" is invalid. ${CASE_OPERATION_PROPERTY_FORMAT_MESSAGE}`
-				: propertyTooLong
-					? `Case property "${property}" is longer than ${MAX_CASE_PROPERTY_LENGTH} characters.`
-					: `Case property "${property}" is not declared on ${destination}.`,
+				: `Case property "${property}" is not declared on ${destination}.`,
 		),
 	);
 }
@@ -2045,7 +2053,7 @@ function validateVia(
 			answer.link ||
 			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
 			!isCaseOperationProperty(write.property) ||
-			write.property.length > MAX_CASE_PROPERTY_LENGTH ||
+			!casePropertyNameFitsHqSubmission(write.property) ||
 			!answerType ||
 			answerType === "datetime" ||
 			(isStandardCaseListProperty(write.property) &&

@@ -21,10 +21,14 @@ import {
 import { projectSearchOf } from "@/lib/domain/modules";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { caseListStep } from "../caseListPhase";
-import { parentCaseConstraint } from "../caseSelectionNavigation";
+import {
+	parentCaseConstraint,
+	previewCaseSelectionPath,
+} from "../caseSelectionNavigation";
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import {
+	menuWithWorkerSelection,
 	projectWorkerModule,
 	type WorkerListPurpose,
 	workerListFor,
@@ -77,6 +81,7 @@ export interface ServerSearchWorld {
 /** What the worker did on the records screen. */
 export interface ServerSearchRequest {
 	readonly completeForForm?: boolean;
+	readonly selectingForModuleUuid?: Uuid;
 	readonly advancedListItem?: boolean;
 	readonly formEntry?: {
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
@@ -145,12 +150,24 @@ export async function serverRecordsRead(
 		world.language,
 		request.moduleUuid,
 	);
+	const source =
+		request.selectingForModuleUuid &&
+		previewCaseSelectionPath(world.doc, request.selectingForModuleUuid).find(
+			({ detail }) => detail === request.moduleUuid,
+		)?.source;
+	const selected =
+		source && source !== request.moduleUuid
+			? world.doc.modules[source]
+			: undefined;
 	const listPurpose: WorkerListPurpose | undefined = request.formEntry
 		? "form-selection"
 		: request.advancedListItem
 			? "advanced-list-item"
 			: undefined;
-	const mod = workerListFor(menu, listPurpose);
+	const mod = workerListFor(
+		menuWithWorkerSelection(menu, selected),
+		listPurpose,
+	);
 	if (!mod?.caseType) throw refuse("no-record-list");
 	const caseType = mod.caseType;
 	const search = await evaluateSearch(
@@ -195,6 +212,7 @@ export async function serverRecordsRead(
 		world.doc,
 		request.moduleUuid,
 		world.selections,
+		request.selectingForModuleUuid,
 	);
 	if (!listPurpose && caseContext.requiredParentCase)
 		throw refuse("parent-required");
@@ -320,7 +338,7 @@ export async function serverRecordsRead(
 							? undefined
 							: parentCaseConstraint(
 									world.doc,
-									request.moduleUuid,
+									source ?? request.moduleUuid,
 									caseContext.parentCase,
 								),
 					inputValues: registeredCaseId ? undefined : search.inputValues,

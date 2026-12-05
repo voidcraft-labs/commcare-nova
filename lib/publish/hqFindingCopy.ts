@@ -963,6 +963,11 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "A value in {name} exceeds CommCare’s storage limit on a worker’s device.",
 		next: "You can shorten it in CommCare HQ, then check again.",
 	},
+	"case-property-name-too-long": {
+		title: "CommCare HQ cannot receive this case property name",
+		body: "A case change writes a property whose name exceeds CommCare HQ’s 50,000-byte XML name limit.",
+		next: "You can shorten the property name in CommCare HQ, then check again.",
+	},
 	"table-cell-unrepresentable": {
 		title: "A lookup table holds a character CommCare can't carry",
 		body: "The lookup table {name} in {space} holds a character CommCare can't carry in a value.",

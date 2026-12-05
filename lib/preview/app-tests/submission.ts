@@ -399,6 +399,7 @@ export async function submitAppTest(
 				lookup: context.lookup,
 				session: {
 					appId: scope.appId,
+					routeModuleUuid: screen.moduleUuid,
 					menuSelections: launch?.selections ?? state.selections,
 				},
 				searches: formContext.searches,

@@ -1244,8 +1244,9 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
 
 @pytest.mark.parametrize("inline, held, prompt_read", [
     (False, True, None), (True, True, None), (True, False, None),
-    (True, True, "guarded"), (True, True, "reached"),
-], ids=["standalone", "inline-held", "inline-unheld", "inline-form-guards-prompt", "inline-form-needs-prompt"])
+    (True, True, "guarded"), (True, True, "reached"), (True, True, "short-column"),
+], ids=["standalone", "inline-held", "inline-unheld", "inline-form-guards-prompt", "inline-form-needs-prompt",
+        "inline-short-column-needs-prompt"])
 def test_android_result_columns_read_the_returned_cases_without_search_answers(
     android_documents, hq, editor_driver, android_walk_evidence, inline, held, prompt_read,
 ):
@@ -1296,7 +1297,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             menu.case_details.short.instance_name = "casedb"
             menu.case_details.long.instance_name = "casedb"
         app.save()
-        if prompt_read:
+        if prompt_read in ("guarded", "reached"):
             from lxml import etree
             def prompt_relevance(root, _form):
                 model, = root.xpath("//*[local-name()='model']")
@@ -1317,7 +1318,9 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
                     bind.set("relevant", expression)
             ops.set_form_source(author, project.app_id, 0, 1, prompt_relevance, what="branch on the Search answer in the form")
             ops.builder_save(author, project.app_id, 0, 1)
-        for side, title, formula in [("short", "Returned matches", count), ("long", "Result record name", own)]:
+        prompt_column = "instance('search-input:results:inline')/input/field[@name = 'client_name']"
+        short = prompt_column if prompt_read == "short-column" else count
+        for side, title, formula in [("short", "Returned matches", short), ("long", "Result record name", own)]:
             detail = getattr(menu.case_details, side)
             rows = [column.to_json() for column in detail.columns]
             rows[0].update(field=formula, useXpathExpression=True, header={"en": title})
@@ -1353,6 +1356,11 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             }
             android_walk_evidence(observations)
             assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+            if prompt_read == "short-column":
+                assert answer.get("completedSearches"), walk
+                assert answer["completedSearches"][0]["sources"].get("search-input:results:inline") is False, walk
+                assert any("roster-alpha" in str(step) for step in walk["steps"]) or "search-input:results:inline" in str(walk), walk
+                return
             if prompt_read == "reached":
                 assert answer.get("completedSearches"), walk
                 assert "search-input:results:inline" in str(walk), walk
@@ -1395,7 +1403,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         from proof.editors.conftest import write_evidence
         case_scope = prompt_read or ("held" if held else "unheld")
         write_evidence(f"android-search-roster-{storage.replace(':', '-')}-{case_scope}-hq-source", source)
-        if prompt_read == "reached":
+        if prompt_read in ("reached", "short-column"):
             return
         [reading] = retain.run_bundle([request])
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")

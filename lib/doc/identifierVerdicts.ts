@@ -32,23 +32,24 @@
 import {
 	CASE_TYPE_REGEX,
 	MAX_CASE_INDEX_IDENTIFIER_LENGTH,
-	MAX_CASE_PROPERTY_LENGTH,
 	MAX_CASE_TYPE_LENGTH,
 } from "@/lib/commcare/constants";
 import {
 	ADVANCED_CASE_INDEX_IDENTIFIER_FORMAT_MESSAGE,
-	authoredCasePropertyNameSchema,
 	type BlueprintDoc,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
+	casePropertyNameFitsHqSubmission,
 	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	type FreeNameOffer,
+	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
 	isReservedCaseOperationWrite,
+	readCasePropertyNameSchema,
 	type Uuid,
 } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
@@ -538,7 +539,13 @@ export function caseOperationWritePropertyVerdict(
 			userMessage: CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
 		};
 	}
-	const authoredName = authoredCasePropertyNameSchema.safeParse(trimmed);
+	if (!casePropertyNameFitsHqSubmission(trimmed))
+		return {
+			ok: false,
+			code: "too_long",
+			userMessage: HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
+		};
+	const authoredName = readCasePropertyNameSchema.safeParse(trimmed);
 	if (!authoredName.success) {
 		return {
 			ok: false,
@@ -546,13 +553,6 @@ export function caseOperationWritePropertyVerdict(
 			userMessage:
 				authoredName.error.issues[0]?.message ??
 				"Enter a valid Nova case property name.",
-		};
-	}
-	if (trimmed.length > MAX_CASE_PROPERTY_LENGTH) {
-		return {
-			ok: false,
-			code: "too_long",
-			userMessage: `Keep it to ${MAX_CASE_PROPERTY_LENGTH} characters or fewer.`,
 		};
 	}
 	if (

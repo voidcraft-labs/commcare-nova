@@ -51,7 +51,10 @@ import { uuidSchema } from "@/lib/domain/uuid";
 import { getLookupDefinitions } from "@/lib/lookup/service";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { parentCaseConstraint } from "../caseSelectionNavigation";
+import {
+	parentCaseConstraint,
+	previewCaseSelectionPath,
+} from "../caseSelectionNavigation";
 import { previewPlatformRules } from "../platform";
 import { formEntryClaimChoices } from "../searchClaims";
 import { workerListDocument } from "../workerModule";
@@ -641,13 +644,18 @@ async function readOpening(
 				args.bound &&
 				!validSelectionIds(
 					args.bound,
-					caseSelectionMaximum(doc.modules[args.module]),
+					caseSelectionMaximum(
+						menuWithInheritedCaseSettings(doc, args.module) ??
+							doc.modules[args.module],
+					),
 				)
 			)
 				return unavailable;
 			for (const [menu, ids] of Object.entries(args.parentChoices ?? {})) {
-				const list = doc.modules[menu as Uuid];
-				if (!list || !validSelectionIds(ids, caseSelectionMaximum(list)))
+				if (
+					!doc.modules[menu] ||
+					!validSelectionIds(ids, CASE_SELECTION_MAXIMUM)
+				)
 					return reopen;
 			}
 			const tableIds = tablesForOpening(doc, args.form);
@@ -836,12 +844,15 @@ async function readOpening(
 			explicit = false,
 			chosenCaseIds?: Readonly<Record<string, string>>,
 			boundAfterSubmit = false,
+			selectionSourceUuid?: Uuid,
 		) {
 			if (ids.length === 0) return true;
 			const listed = workerListDocument(
 				doc,
 				module,
 				explicit ? "form-selection" : undefined,
+				true,
+				selectionSourceUuid,
 			);
 			const list = listed.modules[module];
 			if (
@@ -917,32 +928,35 @@ async function readOpening(
 			prior.primaryCaseIds;
 		const parentChoices: Readonly<Record<string, readonly string[]>> =
 			args.parentChoices ?? prior.parentChoices ?? {};
-		const chain: Uuid[] = [];
 		const selectingMenu =
 			args.recordSelection?.sourceModule ??
 			prior.recordSelection?.sourceModule ??
 			args.firstMenuSupplier ??
 			prior.firstMenuSupplier ??
 			args.module;
-		const seen = new Set<Uuid>([selectingMenu]);
-		let parent = doc.modules[selectingMenu]?.parentCaseModuleUuid;
-		while (parent && !seen.has(parent)) {
-			seen.add(parent);
-			chain.unshift(parent);
-			parent = doc.modules[parent]?.parentCaseModuleUuid;
-		}
+		const chain = previewCaseSelectionPath(doc, selectingMenu).slice(0, -1);
 		const advancedEntry = menuEmittedAdvanced(doc, args.module);
-		for (const menu of chain) {
+		for (const [index, { detail: menu, source }] of chain.entries()) {
 			const ids = parentChoices[menu];
 			if (!ids?.length) continue;
-			const type = doc.modules[menu].caseType;
-			const ancestor = doc.modules[menu].parentCaseModuleUuid;
+			const type = menuWithInheritedCaseSettings(doc, source)?.caseType;
+			const ancestor = index > 0 ? chain[index - 1].detail : undefined;
 			const under = ancestor
-				? parentCaseConstraint(doc, menu, menuSelections[ancestor])
+				? parentCaseConstraint(doc, source, menuSelections[ancestor])
 				: undefined;
 			if (
 				!type ||
-				(!args.previous && !(await available(menu, ids, under, advancedEntry)))
+				(ancestor !== undefined && under === undefined) ||
+				(!args.previous &&
+					!(await available(
+						menu,
+						ids,
+						under,
+						advancedEntry,
+						undefined,
+						false,
+						source,
+					)))
 			)
 				return reopen;
 			menuSelections[menu] = {
@@ -973,7 +987,7 @@ async function readOpening(
 					))
 			)
 				return unavailable;
-			const parent = doc.modules[selectingMenu].parentCaseModuleUuid;
+			const parent = chain.at(-1)?.detail;
 			const under = parent
 				? parentCaseConstraint(doc, selectingMenu, menuSelections[parent])
 				: undefined;
@@ -1065,7 +1079,9 @@ async function readOpening(
 		if (args.androidLookup?.length) {
 			if (args.previous) return unavailable;
 			const listOrder = [
-				...chain.filter((menu) => parentChoices[menu]?.length),
+				...chain
+					.map(({ detail }) => detail)
+					.filter((menu) => parentChoices[menu]?.length),
 				...(bound.length > 0 ? [selectingMenu] : []),
 			];
 			const receipts = new Map(
@@ -1097,6 +1113,7 @@ async function readOpening(
 		const resolve = (choices: FormOpeningProjection["choices"]) =>
 			entrySessionData(doc, args.form, {
 				appId: args.app,
+				routeModuleUuid: args.module,
 				entryKey: args.entry,
 				caseDatabase: snapshot,
 				session,
