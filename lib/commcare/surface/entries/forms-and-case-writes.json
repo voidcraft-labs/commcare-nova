@@ -3703,12 +3703,12 @@
 		"surfaceKeys": ["schema:UpdateCaseAction.update"],
 		"valueClass": "basic-update-with-a-roman-numeral",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ's form builder marks the saved Case Property name as an error.",
+		"dispositionCell": "**REFUSED**: HQ saves and builds the mapping, but Web Apps and Android stop at the generated update element before a worker can submit the form.",
 		"subject": "case-property-names",
 		"reasons": [
 			{
-				"kind": "not-hq-editable",
-				"named": "The form builder's Case Property validator accepts ASCII word characters and hyphens. A mapping such as aⅣ fails that check."
+				"kind": "broken-at-runtime",
+				"named": "The pinned Android and Web Apps XML parsers both report SAXParseException while reading the generated case update element for aⅣ."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
