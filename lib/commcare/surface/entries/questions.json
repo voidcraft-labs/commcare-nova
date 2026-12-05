@@ -3918,7 +3918,7 @@
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "basic-own-optional-text-after-authored-update",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a basic single-case follow-up keeps one root authored update from fixed text or a root Text answer, and the later Case Management update from an optional root Text answer. A blank optional answer still clears the earlier value.",
+		"dispositionCell": "**HELD**: a Basic single-case follow-up keeps authored direct property updates, including calculations, before the appended Case Management update. A visible blank answer clears an earlier value. A hidden answer is omitted.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

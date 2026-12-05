@@ -21919,19 +21919,42 @@
 	{
 		"id": "hq-case-management/save-to-case-computed-write-beside-own",
 		"base": "hq-case-management",
-		"entry": "questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 2,
-			"menuName": "Households",
-			"name": "Followup"
-		},
+		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_computed_write_beside_own"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [
+							0,
+							2
+						]
+					}
+				],
+				"pointer": "/caseOperations/3/writes/0/value/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [
+							0,
+							2
+						]
+					}
+				],
+				"pointer": "/caseOperations/3/placement/path",
+				"value": [
+					"nova_operations",
+					"again"
+				]
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/save-to-case-positioned-beside-own",
@@ -21994,20 +22017,41 @@
 	{
 		"id": "hq-case-management/save-to-case-positioned-computed-write-beside-own",
 		"base": "hq-case-management",
-		"entry": "questions/a-positioned-case-change-coupled-to-an-hq-case-action",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 2,
-			"menuName": "Households",
-			"formName": "Followup",
-			"path": "again"
-		},
+		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_positioned_computed_write_beside_own"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [
+							0,
+							2
+						]
+					}
+				],
+				"pointer": "/caseOperations/3/writes/0/value/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [
+							0,
+							2
+						]
+					}
+				],
+				"pointer": "/caseOperations/3/placement/path",
+				"value": [
+					"again"
+				]
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/save-to-case-close-worker-record",
@@ -22051,19 +22095,42 @@
 	{
 		"id": "hq-case-management/save-to-case-worker-overlapping-computed-text",
 		"base": "hq-case-management",
-		"entry": "questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 1,
-			"menuName": "Households",
-			"name": "Followup Form"
-		},
+		"entry": "questions/a-basic-worker-text-write-after-an-authored-update",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_worker_overlapping_computed_text"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [
+							0,
+							1
+						]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/0/value/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [
+							0,
+							1
+						]
+					}
+				],
+				"pointer": "/caseOperations/1/placement/path",
+				"value": [
+					"nova_operations",
+					"worker"
+				]
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/save-to-case-worker-overlapping",
