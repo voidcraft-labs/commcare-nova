@@ -94,6 +94,18 @@ describe("caseListStep", () => {
 				).toBe("browse");
 	});
 
+	it.each(["searchFirst", "skipToResults"] as const)(
+		"waits for the worker to send an inline Android query under %s",
+		(workflow) => {
+			const inline = { workflow, rules: ANDROID_RULES, formsReadSearch: true };
+			expect(step(inline)).toBe("search");
+			expect(step({ ...inline, hasSubmitted: true })).toBe("results");
+			expect(
+				step({ ...inline, hasSubmitted: true, submittedFoundNothing: true }),
+			).toBe("search");
+		},
+	);
+
 	it("browses in Web Apps where the Search button's condition is false", () => {
 		for (const workflow of WORKFLOWS)
 			expect(

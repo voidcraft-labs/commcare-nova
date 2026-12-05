@@ -82,6 +82,7 @@ import {
 import { parentCaseSelectorLocation } from "@/lib/preview/screenProjection";
 import {
 	claimableCaseIds,
+	INLINE_SEARCH_REFRESH_REQUIRED,
 	parentSelectClaimChoices,
 } from "@/lib/preview/searchClaims";
 import { useLocation, useNavigate } from "@/lib/routing/hooks";
@@ -92,7 +93,9 @@ import {
 	usePreviewEntryPointLaunch,
 	usePreviewMenuCaseSelections,
 	usePreviewParentCaseRequest,
+	usePreviewPlatformRules,
 	usePreviewTaskContinuation,
+	useSetPreviewAtDeviceHome,
 	useSetPreviewCaseTarget,
 	useSetPreviewParentCaseRequest,
 	useSetPreviewTaskContinuation,
@@ -130,6 +133,8 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 	const docApi = useBlueprintDocApi();
 	const isReady = useBuilderIsReady();
 	const mode = useEditMode();
+	const platformRules = usePreviewPlatformRules();
+	const setPreviewAtDeviceHome = useSetPreviewAtDeviceHome();
 	const setPreviewCaseTarget = useSetPreviewCaseTarget();
 	const setPreviewParentCaseRequest = useSetPreviewParentCaseRequest();
 	const previewParentCaseRequest = usePreviewParentCaseRequest();
@@ -435,6 +440,12 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 				: [];
 		const claimIds = claimableCaseIds(choices);
 		if (claimIds.length > 0) {
+			if (platformRules.inlineSearchCaseNotHeld === "refresh-required") {
+				navigate.goHome();
+				setPreviewAtDeviceHome(true);
+				showToast("error", INLINE_SEARCH_REFRESH_REQUIRED);
+				return;
+			}
 			const outcome = await claimSearchedCases(claimIds, choices);
 			if (outcome.kind === "superseded") return;
 			if (outcome.kind !== "claimed" && outcome.kind !== "claimed-selection") {

@@ -2326,9 +2326,18 @@ export class PostgresCaseStore implements CaseStore {
 		// The cases-side scalar columns flow through untouched
 		// because the prefix puts the calculated slots in a disjoint
 		// keyspace.
-		const rows = (await qb.execute()) as Array<
-			CaseRow & Record<string, unknown>
-		>;
+		const rows = (await qb.execute().catch((error: unknown) => {
+			if (args.appId === "signed-hq-android-inline-search" && error instanceof Error) {
+				const match = /parameter \$(\d+)/.exec(error.message);
+				if (match) {
+					const query = qb.compile();
+					const marker = "$" + match[1];
+					const from = query.sql.indexOf(marker);
+					throw new Error(error.message + " near " + query.sql.slice(Math.max(0, from - 155), from + 175) + " parameter " + JSON.stringify(query.parameters[Number(match[1]) - 1]), { cause: error });
+				}
+			}
+			throw error;
+		})) as Array<CaseRow & Record<string, unknown>>;
 
 		const shaped = rows.map((row) =>
 			this.shapeCaseRow(
