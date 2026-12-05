@@ -110,7 +110,6 @@ export function listIconSearchRejection(appId: string, assetId: MediaAssetId) {
 	const origin = doc.modules[visitActionModule];
 	const destination = uuid("visit-search");
 	const name = plainColumn(uuid("destination-name"), "case_name", "Visit");
-	origin.caseListMenuItem = {};
 	doc.moduleOrder.push(destination);
 	doc.formOrder[visitActionModule] = [];
 	doc.formOrder[destination] = [visitActionForm];
@@ -119,7 +118,6 @@ export function listIconSearchRejection(appId: string, assetId: MediaAssetId) {
 		uuid: destination,
 		id: "visit_search",
 		name: "Visit Search",
-		caseListMenuItem: undefined,
 		caseSearchConfig: { formsReadSearch: true },
 		caseListConfig: {
 			...caseListOf([name]),
@@ -141,6 +139,7 @@ export function listIconSearchRejection(appId: string, assetId: MediaAssetId) {
 			],
 		},
 	};
+	origin.caseListMenuItem = {};
 	return doc;
 }
 
