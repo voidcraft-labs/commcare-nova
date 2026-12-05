@@ -4711,7 +4711,17 @@ async function applyOperationEffects(
 
 		if (entry.retypeFromGuard !== undefined) {
 			const caseType = entry.retypeFromGuard;
-			keepDeviceText(localId, "case_type", undefined);
+			// The guard can repeat the calculated type in a separate block.
+			// Core still applies the original submission's spelling there.
+			const deviceType =
+				caseType === (operation.retype ?? operation.caseType)
+					? (entry.deviceCaseType ?? caseType)
+					: normalizeCaseScalarTextValue(caseType);
+			keepDeviceText(
+				localId,
+				"case_type",
+				deviceType === caseType ? undefined : deviceType,
+			);
 			blocks.push({
 				caseId: entry.caseId,
 				rank: "update",
