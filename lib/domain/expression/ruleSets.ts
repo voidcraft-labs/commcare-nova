@@ -322,18 +322,6 @@ function restoredCaseTextComparison(
 	};
 }
 
-export function restoredSearchIndexMatch(expression: Expression) {
-	const match = restoredCaseTextComparison(expression, false);
-	return match?.right.kind === "case-index" &&
-		match.right.caseType === match.caseType
-		? {
-				caseType: match.caseType,
-				property: match.property,
-				identifier: match.right.identifier,
-			}
-		: undefined;
-}
-
 export function restoredCasePropertyMatch(
 	expression: Expression,
 	allowInequality = false,
@@ -366,20 +354,13 @@ export function restoredCasePropertyMatch(
 		};
 }
 
-export function isSearchRequiredCaseQuery(expression: Expression): boolean {
-	return (
-		(isRestoredCaseCountSource(expression) && expression.where.length === 0) ||
-		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression) !== undefined ||
-		restoredSearchIndexMatch(expression) !== undefined
-	);
-}
-
-export function readsSearchRequiredCaseQuery(expression: Expression): boolean {
+export function readsSearchConstraintCaseQuery(
+	expression: Expression,
+): boolean {
 	let reads = false;
 	walkExpression(expression, {
 		visitExpression(node) {
-			if (isSearchRequiredCaseQuery(node)) reads = true;
+			if (isRestoredCaseCountSource(node)) reads = true;
 		},
 	});
 	return reads;

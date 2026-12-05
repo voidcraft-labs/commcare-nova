@@ -62,7 +62,7 @@ import {
 } from "@/lib/db/formAttachments";
 import {
 	previewProjectSpaceFor,
-	previewProjectSpaceForSubmission,
+	previewRestoreSettingsForSubmission,
 } from "@/lib/deployment/previewSpace";
 import {
 	hydratePersistedBlueprint,
@@ -210,11 +210,13 @@ import {
 	previewAsPersona,
 	previewSessionValues,
 	type ResolvedPreviewIdentity,
+	withoutWorkerProfileRecords,
 } from "./identity";
 import {
 	defaultPreviewDevice,
 	type PreviewDevice,
 	previewDeviceInput,
+	withRecordedWorkerRestore,
 } from "./previewDevice";
 import {
 	previewCaseStoreBindings,
@@ -245,7 +247,7 @@ import {
 	evaluatePreviewSearchExpression,
 	type PreviewSearchEnvironment,
 	parseExcludedOwnerIds,
-	searchRequirementsReadRestoredCases,
+	searchConstraintsReadRestoredCases,
 } from "./searchExpressionEvaluation";
 import {
 	searchFindsNothing,
@@ -693,7 +695,7 @@ async function prepareRunningCaseRead(
 		inputValues !== undefined &&
 		args.caseListConfig !== undefined &&
 		rules.searchFieldChecks &&
-		searchRequirementsReadRestoredCases(args.caseListConfig.searchInputs);
+		searchConstraintsReadRestoredCases(args.caseListConfig.searchInputs);
 	const deviceCasePatch =
 		!searched || checksReadCases
 			? await submittedDeviceCaseRead(args.appId, context, args.deviceJournal)
@@ -2575,12 +2577,14 @@ export async function loadCaseDatabaseSnapshotAction(
 	 * worker's own, so asking for them reveals nothing the worker's device
 	 * would not hold. */
 	includePlaces = false,
+	device?: PreviewDevice,
 ): Promise<LoadCaseDatabaseSnapshotResult> {
 	try {
 		const context = await resolveAuthorizedPreviewContext({
 			workerSession: true,
 			appId,
 			personaUuid,
+			device,
 			required: "view",
 			loadBlueprint: true,
 		});
@@ -3320,7 +3324,7 @@ export async function submitFormAction(
 		 * conditions read `commcare_project` exactly as the form engine did
 		 * when it showed them. The receipt digest covers only the actor,
 		 * owner, and persona, so this cannot disturb replay. */
-		const projectSpace = await previewProjectSpaceForSubmission(
+		const restore = await previewRestoreSettingsForSubmission(
 			{
 				appId,
 				projectId: authorized.projectId,
@@ -3329,12 +3333,13 @@ export async function submitFormAction(
 			},
 			suppliedDevice?.searchConfiguration,
 		);
-		if (projectSpace === undefined)
+		if (restore === undefined)
 			return {
 				kind: "error",
 				message:
 					"The project space changed while this form was open. Reopen the form and try again.",
 			};
+		const { projectSpace, workerRecords } = restore;
 		let identity: ResolvedPreviewIdentity | null;
 		if (personaUuid === undefined) {
 			identity = previewAsMe(
@@ -3361,9 +3366,11 @@ export async function submitFormAction(
 			);
 		}
 		if (!identity) return { kind: "unauthenticated" };
+		if (workerRecords === false)
+			identity = withoutWorkerProfileRecords(identity);
 		const admitted = admitPreviewDevice(
 			authorized.app.blueprint,
-			suppliedDevice,
+			withRecordedWorkerRestore(suppliedDevice, workerRecords),
 		);
 		if (admitted.kind !== "device") return admitted;
 		/* Membership BEFORE the program build: the build reads the

@@ -106,6 +106,8 @@ export interface ResolvedPreviewIdentity {
 	readonly ownerId: string;
 	readonly session: PreviewSearchSessionValues;
 	readonly usercase: Readonly<Record<string, string>>;
+	/** The selected Preview restore has no profile-managed worker record. */
+	readonly withoutWorkerProfileRecords?: true;
 	readonly personaUuid?: string;
 }
 
@@ -385,6 +387,12 @@ export const UNAVAILABLE_BUILT_IN_USER_PROPERTIES =
  * references) from a real identity change that must rebuild evaluation
  * state.
  */
+export function withoutWorkerProfileRecords(
+	identity: ResolvedPreviewIdentity,
+): ResolvedPreviewIdentity {
+	return { ...identity, usercase: {}, withoutWorkerProfileRecords: true };
+}
+
 export function samePreviewIdentity(
 	a: ResolvedPreviewIdentity | null,
 	b: ResolvedPreviewIdentity | null,
@@ -394,6 +402,7 @@ export function samePreviewIdentity(
 		a.actorUserId === b.actorUserId &&
 		a.ownerId === b.ownerId &&
 		a.personaUuid === b.personaUuid &&
+		a.withoutWorkerProfileRecords === b.withoutWorkerProfileRecords &&
 		sameStringRecord(a.session.context, b.session.context) &&
 		sameStringRecord(a.session.user, b.session.user) &&
 		sameStringRecord(

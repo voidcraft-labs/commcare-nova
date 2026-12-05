@@ -16,7 +16,7 @@ import {
 	syncUsercaseRow,
 	workerFromPersona,
 } from "@/lib/db/syncUsercaseRow";
-import { previewProjectSpaceFor } from "@/lib/deployment/previewSpace";
+import { previewRestoreSettingsFor } from "@/lib/deployment/previewSpace";
 import {
 	ownRecordValue,
 	type PersistableDoc,
@@ -33,11 +33,13 @@ import {
 	previewAsMe,
 	previewAsPersona,
 	type ResolvedPreviewIdentity,
+	withoutWorkerProfileRecords,
 } from "./identity";
 import {
 	defaultPreviewDevice,
 	type PreviewDevice,
 	previewDeviceInput,
+	withRecordedWorkerRestore,
 } from "./previewDevice";
 import { resolveRestoreScope, type WorkerRestoreScope } from "./restoreScope";
 import type { PreviewLookupScope } from "./workerLookupScope";
@@ -180,7 +182,7 @@ export async function resolveAuthorizedPreviewContext(args: {
 	 * while the browser's copy carries it would make one expression answer
 	 * two ways depending on which side evaluated it — the hardest kind of
 	 * difference to notice, because both halves look right alone. */
-	const projectSpace = await previewProjectSpaceFor(
+	const { projectSpace, workerRecords } = await previewRestoreSettingsFor(
 		{
 			appId: args.appId,
 			projectId: access.projectId,
@@ -224,7 +226,10 @@ export async function resolveAuthorizedPreviewContext(args: {
 	/* The device is checked against the same locked snapshot as the persona:
 	 * a platform the committed app no longer declares, or a language it no
 	 * longer holds, refuses rather than reading as another device. */
-	const admitted = admitPreviewDevice(blueprint, suppliedDevice);
+	const admitted = admitPreviewDevice(
+		blueprint,
+		withRecordedWorkerRestore(suppliedDevice, workerRecords),
+	);
 	if (admitted.kind !== "device") return admitted;
 	const device = admitted.device;
 
@@ -248,13 +253,16 @@ export async function resolveAuthorizedPreviewContext(args: {
 	// rather than to a broken screen. A member whose role cannot write case
 	// data (a viewer) never attempts the create: they read the row where one
 	// exists and the derived record where none does.
-	const identityOnRecord = await withMaterializedUsercase({
-		appId: args.appId,
-		identity,
-		blueprint,
-		store,
-		mayCreate: roleAllowsApp(access.role, "edit"),
-	});
+	const identityOnRecord: ResolvedPreviewIdentity =
+		workerRecords === false
+			? withoutWorkerProfileRecords(identity)
+			: await withMaterializedUsercase({
+					appId: args.appId,
+					identity,
+					blueprint,
+					store,
+					mayCreate: roleAllowsApp(access.role, "edit"),
+				});
 
 	const restoreScope = await resolveRestoreScope({
 		projectId: access.projectId,
@@ -375,8 +383,8 @@ async function withMaterializedUsercase(args: {
 		identity.personaUuid === undefined
 			? undefined
 			: ownRecordValue(personasOf(blueprint), identity.personaUuid);
-	// Previewing as the signed-in member: they are a worker too, and HQ gives
-	// every worker a usercase. The session's username is the honest name — a
+	// Previewing as the signed-in member: in a restore with worker records,
+	// they have one too. The session's username is the honest name — a
 	// member is a Nova account rather than a worker the app defines, so there
 	// is nothing else to call them.
 	const memberName = identity.session.context.username ?? identity.ownerId;

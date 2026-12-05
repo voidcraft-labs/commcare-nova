@@ -142,6 +142,16 @@ describe("the authorized running form's immutable opening", () => {
 		}
 	});
 
+	it("does not carry a receipt between restores with different worker records", () => {
+		const withRecord = { ...audience.device, searchConfiguration: { revision: "enabled" } };
+		const withoutRecord = {
+			...audience.device,
+			searchConfiguration: { revision: "disabled", withoutWorkerProfileRecords: true as const },
+		};
+		expect(openingCarryScope({ ...audience, device: withRecord })).toBe(openingCarryScope(audience));
+		expect(openingCarryScope({ ...audience, device: withoutRecord })).not.toBe(openingCarryScope(audience));
+	});
+
 	it("rehydrates its exact opening and rejects cross-session, cross-entry, cross-project and changed payloads", async () => {
 		const signed = await signFormOpening(secret, audience, projection);
 		await expect(verifyFormOpening(secret, audience, signed)).resolves.toEqual(

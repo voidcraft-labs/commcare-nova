@@ -1724,6 +1724,9 @@ function flatCloseSelectionOf(
 		caseIds,
 		caseType: ordinary.caseType,
 		ownerIds: opening.currentOwnerIds,
+		...(opening.withoutWorkerProfileRecords && {
+			withoutWorkerProfileRecords: true as const,
+		}),
 		...(deviceRows.length > 0 && {
 			deviceCasePatch: { rows: deviceRows, indices: [] },
 		}),
@@ -1835,6 +1838,9 @@ export async function executeSubmissionEnvelope(
 			appId: args.appId,
 			projectId: host.projectId,
 			ownerIds: opening.currentOwnerIds,
+			...(opening.withoutWorkerProfileRecords && {
+				withoutWorkerProfileRecords: true as const,
+			}),
 		});
 	const sessionAnchors = await loadSelectedCaseAnchors(
 		trx,
@@ -2593,6 +2599,9 @@ async function resolveOperationProgram(
 						appId,
 						projectId: host.projectId,
 						ownerIds: opening.currentOwnerIds,
+						...(opening.withoutWorkerProfileRecords && {
+							withoutWorkerProfileRecords: true as const,
+						}),
 					})
 				: undefined;
 		const scoped = (currentAccess?.creator ?? trx)
@@ -3042,6 +3051,9 @@ async function resolveOperationProgram(
 			appId,
 			projectId: host.projectId,
 			ownerIds: opening.currentOwnerIds,
+			...(opening.withoutWorkerProfileRecords && {
+				withoutWorkerProfileRecords: true as const,
+			}),
 		});
 	const knownRows = await loadTargetRows(
 		trx,
@@ -5088,8 +5100,12 @@ async function applyOperationEffects(
 				caseId,
 				rank: "update",
 				apply: async () => {
-					const named = writes.findLast((write) => write.property === "case_name");
-					const owned = writes.findLast((write) => write.property === "owner_id");
+					const named = writes.findLast(
+						(write) => write.property === "case_name",
+					);
+					const owned = writes.findLast(
+						(write) => write.property === "owner_id",
+					);
 					const part = partitionWrites(
 						writes.filter(
 							(write) =>
@@ -5121,7 +5137,9 @@ async function applyOperationEffects(
 										case_name: storedText(named.value),
 									}),
 									...scalars,
-									...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+									...(Object.keys(patch).length > 0
+										? { properties: patch }
+										: {}),
 								},
 							},
 							part.copiedCaseLeaves,

@@ -2021,7 +2021,7 @@ export class PostgresCaseStore implements CaseStore {
 		const scope = buildRestoreScope(trx, {
 			appId: args.appId,
 			projectId: this.requireProjectId(),
-			ownerIds: args.restoreScope.ownerIds,
+			...args.restoreScope,
 		});
 		return scope.liveRows
 			.where(sql<boolean>`live.case_id = ANY(${sql.val(args.caseIds)}::text[])`)
@@ -2046,7 +2046,7 @@ export class PostgresCaseStore implements CaseStore {
 			const rowRestore = buildRestoreScope(trx, {
 				appId: args.appId,
 				projectId,
-				ownerIds: args.restoreScope.ownerIds,
+				...args.restoreScope,
 			});
 			// Read each authorized case by its primary key. On a fresh tenant
 			// PostgreSQL estimates a single case and can otherwise repeatedly
@@ -2348,12 +2348,18 @@ export class PostgresCaseStore implements CaseStore {
 			caseIds: readonly string[];
 			caseType: string;
 			ownerIds: readonly string[];
+			withoutWorkerProfileRecords?: true;
 			deviceCasePatch?: DeviceCaseDatabase;
 		},
 	): Promise<void> {
 		const selected = await this.readFlatCloseSelectionInTransaction(tx, {
 			...args,
-			restoreScope: { ownerIds: args.ownerIds },
+			restoreScope: {
+				ownerIds: args.ownerIds,
+				...(args.withoutWorkerProfileRecords && {
+					withoutWorkerProfileRecords: true,
+				}),
+			},
 		});
 		if (!selected)
 			throw new CaptureSubmissionRejectedError(
@@ -7176,7 +7182,7 @@ export class PostgresCaseStore implements CaseStore {
 			: buildRestoreScope(db, {
 					appId,
 					projectId: this.requireProjectId(),
-					ownerIds: scope.ownerIds,
+					...scope,
 				});
 	}
 

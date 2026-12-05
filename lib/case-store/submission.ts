@@ -228,6 +228,7 @@ export interface OwnCaseProgram {
 export interface OpeningReadSet {
 	readonly aliasLinks?: import("./aliasLinkWitness").AliasLinkWitnesses;
 	readonly currentOwnerIds: readonly string[];
+	readonly withoutWorkerProfileRecords?: true;
 	/** Cases this actor's own unsynced submissions left on the device, which
 	 * the signed opening carries: the device holds them though the current
 	 * restore may not (a case one of them closed), so a write may still

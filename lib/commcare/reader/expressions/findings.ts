@@ -16,7 +16,7 @@ import {
 	formStructure,
 } from "@/lib/domain/expression/formStructure";
 import {
-	readsSearchRequiredCaseQuery,
+	readsSearchConstraintCaseQuery,
 	searchSessionContextPairOrder,
 	searchSessionTextOrder,
 } from "@/lib/domain/expression/ruleSets";
@@ -2196,7 +2196,7 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	search_input_required_when: {
 		...fixed(C["required-test-text"].entry, M6),
 		held(_doc, _ref, bound) {
-			return readsSearchRequiredCaseQuery(bound)
+			return readsSearchConstraintCaseQuery(bound)
 				? C["required-condition-counts-restored-cases"].entry
 				: C["required-test-text"].entry;
 		},

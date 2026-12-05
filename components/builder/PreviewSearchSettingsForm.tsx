@@ -56,6 +56,7 @@ function formValues(values: PreviewSearchValues) {
 		timeZone: values.timeZone ?? "",
 		maximum: values.maximum,
 		caseListMap: values.caseListMap ?? null,
+		workerRecords: values.workerRecords ?? null,
 		confirmed: config !== null,
 		rows,
 	};
@@ -66,6 +67,9 @@ function persistedValues(data: FormValues): PreviewSearchValues {
 		maximum: data.maximum,
 		timeZone: data.timeZone.trim() || null,
 		...(data.caseListMap === null ? {} : { caseListMap: data.caseListMap }),
+		...(data.workerRecords === null
+			? {}
+			: { workerRecords: data.workerRecords }),
 		propertyMatchers: data.confirmed
 			? {
 					fuzzyProperties: data.rows.flatMap((r) =>
@@ -356,6 +360,27 @@ export function PreviewSearchSettingsForm({
 				change={(value) =>
 					change({
 						caseListMap: value === "unknown" ? null : value === "available",
+					})
+				}
+			/>
+			<SearchSettingChoice
+				label="Worker records in the restore"
+				value={
+					data.workerRecords === null
+						? "unknown"
+						: data.workerRecords
+							? "included"
+							: "absent"
+				}
+				disabled={locked}
+				options={[
+					["unknown", "Not recorded"],
+					["included", "Included"],
+					["absent", "Absent"],
+				]}
+				change={(value) =>
+					change({
+						workerRecords: value === "unknown" ? null : value === "included",
 					})
 				}
 			/>

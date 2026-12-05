@@ -34,7 +34,7 @@ export interface WorkerGroupRead {
 	projectId?: string;
 	identity: Pick<
 		ResolvedPreviewIdentity,
-		"actorUserId" | "ownerId" | "personaUuid"
+		"actorUserId" | "ownerId" | "personaUuid" | "withoutWorkerProfileRecords"
 	>;
 	blueprint: PersistableDoc | undefined;
 }
@@ -88,8 +88,11 @@ export async function workerRestoreScope(
 		blueprint &&
 		identity.personaUuid &&
 		ownRecordValue(personasOf(blueprint), identity.personaUuid);
+	const workerRecords = identity.withoutWorkerProfileRecords
+		? { withoutWorkerProfileRecords: true as const }
+		: {};
 	if (!person || !blueprint)
-		return { ownerIds: [identity.ownerId], groups: [] };
+		return { ownerIds: [identity.ownerId], groups: [], ...workerRecords };
 	const {
 		rows: [revisions],
 	} = await sql<{
@@ -136,6 +139,7 @@ export async function workerRestoreScope(
 		groups,
 		placeGroupCount,
 		ownerIds: [...new Set([identity.ownerId, ...groups.map((row) => row.id)])],
+		...workerRecords,
 		revisions,
 	};
 }
@@ -152,7 +156,11 @@ export async function resolveRestoreScope(
 		blueprint === undefined ||
 		!ownRecordValue(personasOf(blueprint), identity.personaUuid)
 	)
-		return { ownerIds: [identity.ownerId], groups: [] };
+		return {
+			ownerIds: [identity.ownerId],
+			groups: [],
+			...(identity.withoutWorkerProfileRecords && { withoutWorkerProfileRecords: true }),
+		};
 	return withAppTx((tx) => workerRestoreScope(tx, args), {
 		isolationLevel: "repeatable read",
 	});

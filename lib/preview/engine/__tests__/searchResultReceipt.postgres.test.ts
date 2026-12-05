@@ -186,6 +186,16 @@ it.each(["literal", "property", "all types"] as const)(
 				caseType: "visitor",
 				caseTypeSchemas: schemas,
 			});
+		if (match === "all types") {
+			await resolveAuthorizedPreviewContext({
+				appId: APP,
+				required: "view",
+				loadBlueprint: true,
+			});
+			expect(await store.readWorkerRecord?.(APP)).toMatchObject({
+				hasHistory: true,
+			});
+		}
 		const saved = await setPreviewSearchSettings(
 			{ appId: APP, projectId: PROJECT },
 			ACTOR,
@@ -193,6 +203,7 @@ it.each(["literal", "property", "all types"] as const)(
 			"0",
 			{
 				maximum: 500,
+				...(match === "all types" && { workerRecords: false }),
 				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
 			},
 		);

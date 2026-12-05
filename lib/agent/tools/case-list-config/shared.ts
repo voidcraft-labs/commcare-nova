@@ -88,7 +88,7 @@ import {
 	valueSchema,
 } from "@/lib/domain/expression";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
-import { isSearchRequiredCaseQuery } from "@/lib/domain/expression/ruleSets";
+import { isRestoredCaseCountSource } from "@/lib/domain/expression/ruleSets";
 import {
 	projectChoiceSearchInput,
 	projectRangeSearchInput,
@@ -640,37 +640,26 @@ function refineSearchInputBoundary(
 		});
 	}
 	if (input.kind === "address") return;
-	if (
-		input.required?.when !== undefined &&
-		expressionReadsCaseData(
-			mapExpressionAst(input.required.when, {
-				// Ignore only the checked count while looking for other case reads.
-				mapExpression: (node) =>
-					node.kind === "count" &&
-					!isRelationPath(node.via) &&
-					isSearchRequiredCaseQuery(node.via)
-						? term(literal(0))
-						: undefined,
-			}),
-		)
-	) {
-		ctx.addIssue({
-			code: "custom",
-			path: ["required", "when"],
-			message:
-				"A Search requirement can count all of the worker’s restored cases or count one case type, optionally matching a text property to a fixed value. It can also compare Search answers (#search/name), fixed values, or worker information.",
+	for (const [path, predicate] of [
+		[["required", "when"], input.required?.when],
+		[["validation", "rule"], input.validation?.rule],
+	] as const) {
+		if (predicate === undefined) continue;
+		const withoutRestoredCounts = mapExpressionAst(predicate, {
+			mapExpression: (node) =>
+				node.kind === "count" &&
+				!isRelationPath(node.via) &&
+				isRestoredCaseCountSource(node.via)
+					? term(literal(0))
+					: undefined,
 		});
-	}
-	if (
-		input.validation !== undefined &&
-		expressionReadsCaseData(input.validation.rule)
-	) {
-		ctx.addIssue({
-			code: "custom",
-			path: ["validation", "rule"],
-			message:
-				"A check runs on the Search screen before any case is selected, so it cannot read case properties or relationships. Test the answer itself and the other search inputs, fixed values, or current-user/session values.",
-		});
+		if (expressionReadsCaseData(withoutRestoredCounts))
+			ctx.addIssue({
+				code: "custom",
+				path: [...path],
+				message:
+					"A Search rule runs before any case is selected. It can count the worker’s restored cases, compare Search answers, or use fixed values and worker information.",
+			});
 	}
 }
 
