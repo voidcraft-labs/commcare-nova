@@ -346,6 +346,12 @@ function compiler(bindings: QueryBindings) {
 		if (node.kind === "call") {
 			const { name, args } = node;
 			arity(name, args);
+			if (name === "server-number")
+				return termSchema.parse({
+					kind: "literal",
+					value: string(args[0]),
+					serverNumber: true,
+				});
 			if (name === "property" && args[2] && isCall(args[2], "reached")) {
 				// A walk of each named link to whatever record it reaches, of any type: the
 				// property is read as that record holds it, declared or not.

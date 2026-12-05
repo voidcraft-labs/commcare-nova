@@ -190,7 +190,11 @@ export function appendedRootCaseOperations(
 		}
 		if (placement.slot === "own") {
 			const own = operations.find(({ action }) => action === "own");
-			return own === undefined ? [] : [own.uuid];
+			if (own === undefined) return [];
+			const assigned = placements.get(own.uuid)?.placement;
+			return assigned?.kind === "basic" && assigned.slot === "own"
+				? [own.uuid]
+				: [];
 		}
 		if (placement.slot !== "usercase") return [];
 		const worker = operations.find(({ uuid }) => {

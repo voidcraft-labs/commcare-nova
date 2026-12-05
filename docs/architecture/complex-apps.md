@@ -1880,7 +1880,20 @@ absolute tolerance. Unknown numeric/text conversions keep both branches
 reachable. This prevents admission from discarding the actual runtime branch
 when checking whether a fixed result can be quoted in the server query.
 
-For equality between a custom date property and a fractional number, HQ uses the exact text index. Preview compares the same JVM double spelling Elasticsearch queries. For example, `0.00001` matches stored `1.0E-5`. Calendar dates use their own comparison rules.
+For equality between a custom date property and a numeric Search value, HQ uses
+the exact text index. Preview compares the same keyword Elasticsearch queries.
+An integer keeps its decimal digits. A double uses the JVM spelling, so
+`0.00001` matches stored `1.0E-5` and `2147483648.0` matches
+`2.147483648E9`. The reader stores numeric tokens as text where JSON would
+lose their precision, their sign, or the distinction between integers and
+doubles. Calendar dates use their own comparison rules.
+
+A top-level restored case-list filter can calculate with counts from
+different case types. The device restore can include a type owned by another
+app or a type the builder has retired from the catalog. Preview counts only
+the cases in the worker’s authorized restore. Division by zero follows Core’s
+numeric rules, including unordered comparisons with the result of zero
+divided by zero.
 
 A search reads `today()` as the worker's day: Nova sends Core's `today()` in a
 runtime segment, so the device's list, HQ's search and Preview read one day.

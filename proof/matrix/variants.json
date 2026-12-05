@@ -10129,18 +10129,44 @@
 	{
 		"id": "hq-case-lists/filter-divides-by-the-count-of-a-different-case-type",
 		"base": "hq-case-lists",
-		"entry": "menus-and-case-lists/detail-filter-value-outside-predicate",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Patients"
-		},
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/filter",
 			"value": "count(instance('casedb')/casedb/case[@case_type = 'patient']) > 2 div count(instance('casedb')/casedb/case[@case_type = 'visit'])"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/filter/right/op",
+				"value": "div"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/filter/left/via/where/0/right/term/caseType",
+				"value": "patient"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/filter/right/right/via/where/0/right/term/caseType",
+				"value": "visit"
+			}
+		]
 	},
 	{
 		"id": "hq-case-lists/filter-reading-the-host",
@@ -44367,13 +44393,7 @@
 	{
 		"id": "hq-search/date-tested-for-equality-with-a-large-decimal",
 		"base": "hq-search",
-		"entry": "case-search/xpath-query-condition-nova-s-checker-refuses",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 1,
-			"name": "Active clients"
-		},
+		"entry": "case-search/xpath-query-condition-outside-what-nova-types",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config/default_properties/-",
@@ -44382,7 +44402,29 @@
 				"doc_type": "DefaultCaseSearchProperty",
 				"defaultValue": "\"dob = 2147483648.0\""
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/right/term/value",
+				"value": "2147483648.0"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/right/term/serverNumber",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-search/date-tested-for-equality-with-an-integer-outside-the-native-authoring-bound",

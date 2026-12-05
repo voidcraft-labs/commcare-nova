@@ -3245,7 +3245,7 @@
 		"surfaceKeys": ["schema:Detail.filter"],
 		"valueClass": "lifts-into-predicate",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `caseListConfig.filter`. An ordinary device list can require a minimum number of restored cases of its own type or compare that count with a whole-number multiple of itself.",
+		"dispositionCell": "**HELD**: `caseListConfig.filter`. An ordinary device list can calculate with counts of the worker’s restored records across case types, including types from outside the app’s catalog.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
