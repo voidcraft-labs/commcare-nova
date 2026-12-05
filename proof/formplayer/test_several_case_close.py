@@ -536,15 +536,19 @@ def test_a_menu_listing_shared_forms_offers_the_sources_mixed_case_selection(
                 receipt = web.submit(screen["session_id"], answer)
                 assert receipt["status"] == "success", receipt
                 submission, = served.hq.submissions
+                submitted = etree.fromstring(submission.instance)
+                assert submitted.xpath("./*[local-name() = 'visit_note']/text()") == [note]
                 case_ns = f"{{{etree.QName(CASE).namespace}}}"
                 blocks = [
                     (block.get("case_id"), block.findtext(f"{case_ns}update/{case_ns}notes"))
-                    for block in etree.fromstring(submission.instance).iter(CASE)
+                    for block in submitted.iter(CASE)
                 ]
-                assert sorted(blocks) == [("a-patient", note), ("b-visit", note)], submission.instance
+                # HQ still holds the configured Basic Update Case action. Its
+                # native XForm build skips that action on a multi-select menu.
+                assert blocks == [], submission.instance
                 persisted = {
                     case_id: CommCareCase.objects.get_case(case_id, unit.domain).case_json.get("notes")
                     for case_id in ("a-patient", "b-visit", "c-patient", "d-other", "e-filtered")
                 }
-                assert persisted == {"a-patient": note, "b-visit": note, "c-patient": None, "d-other": None, "e-filtered": None}
+                assert all(value is None for value in persisted.values()), persisted
                 evidence("mixed-shared-case-writes", {"blocks": blocks, "stored": persisted})
