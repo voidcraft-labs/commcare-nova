@@ -118,7 +118,8 @@ relationship write lock.
 ## The atomic submission envelope — `applySubmission`
 
 A worker-record write resolves exactly one open `commcare-user` row by
-`hq_user_id` inside the bound app and Project before any submission effects.
+`hq_user_id` in its opening restore before any submission effects. The write
+locks the physical row inside the bound app and Project.
 Its owner must match the acting worker. Missing, closed, wrong-owner or duplicate
 records refuse; an ordinary case whose id equals the worker id is never a
 substitute. The resolved case id, which may be historical, also identifies the
@@ -126,8 +127,10 @@ worker row in the transaction-captured device patch and durable replay. No
 submission reconstructs it from the acting user id or creates a missing record. A guarded root update
 checks its condition against the submitted answers and the signed case snapshot.
 When the guard holds, the row in that snapshot supplies the physical ID. The
-executor locks that same ID and checks the live worker mapping before applying
-any effect. An absent, closed or replaced row requires a fresh opening. A false
+executor checks the physical row's current access and status before applying
+any effect. An absent or closed row requires a fresh opening. A profile save
+can replace the worker case for subsequent forms while the open form still
+writes to its original case. A false
 condition skips target lookup and leaves the signed opening requirement in force.
 One update in an ordinary repeat locks the same retained case when there are live
 entries. Those entries write in row order. A direct answer excluded by relevance

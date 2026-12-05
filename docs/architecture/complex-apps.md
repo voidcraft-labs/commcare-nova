@@ -1064,8 +1064,9 @@ a keyed create that replaces the case’s type. The create preserves the
 closed status. A separate close in each repeat row can also address the
 case under the shared key. A direct property written only by the close
 survives either arrangement.
-The worker's record keeps `hq_user_id` in step with the worker, so no form writes it there
-(`USERCASE_BUILT_IN_KEYS`); a worker detail named `location_id` is the
+A form can write `hq_user_id` on the worker's record. Its effect on the
+external ID follows the same HQ rule, so a later profile save can create
+a replacement worker case. A worker detail named `location_id` is the
 record's location column, as HQ's user-case sync leaves it
 (`lib/db/syncUsercaseRow.ts`). `category` and `state` are
 ordinary properties on both runtimes: Core keeps each in the case's property
@@ -1624,17 +1625,14 @@ overwhelmingly common commit that touches no worker at all. It diffs like
 remove one. That is the whole non-clobbering contract — a value a form wrote
 through `usercase_update` survives until a persona edit names that same
 property. `owner_id` is the persona's own uuid (HQ passes `user.get_id`), the
-case id IS the persona uuid so a double sync collides with itself instead of
-racing, and removing a persona CLOSES the row rather than deleting it. Two
-values are deliberately not written: `case_name` carries the worker's display
-name with HQ's own `user.name or user.raw_username` fallback because
-`cases.case_name` is `NOT NULL`, and **`external_id` is left empty**.
-`external_id` is HQ's READ key for finding a usercase
+initial case ID is the persona UUID, and removing a persona closes the row.
+Profile sync serializes with form submissions, and a new profile case receives a
+distinct physical ID if a form has changed the old case's profile key.
+`case_name` uses HQ's `user.name or user.raw_username` fallback.
+`external_id` is HQ's key for finding a user case
 (`CommCareCase.objects.get_case_by_external_id`, reached from
-`CouchUser.get_usercase`); `_get_user_case_fields` never writes it and
-`create_usercase` never passes it, so writing it would make an
-`external_id = ''` comparison answer one way in Preview and the other in the
-field.
+`CouchUser.get_usercase`). For legacy Nova rows with a null external ID,
+profile sync can find the row by its saved worker key.
 
 **A form can save an answer into it.** The worker's record is a case
 operation's target, `{ kind: "worker-record" }`, on any form including a survey
@@ -1642,12 +1640,13 @@ with no case type of its own. Separate direct updates can write different
 properties when each runs at most once. A basic managed worker update can
 accompany a namespaced repeated create because the worker has an independent
 UUID. A single direct Save to Case update can also run once for each entry of
-one top-level repeat, including a query-driven repeat. An ordinary property
-write addresses a declared worker property. A Save to Case block for the
+one top-level repeat, including a query-driven repeat. A property may live on
+the worker case without a corresponding profile field. A Save to Case block for the
 submitting worker may also change the case's name or owner with a separate
-condition on either effect. It keeps the same case ID and `hq_user_id`.
-Signed Preview holds the ID seen at entry and verifies the worker can still
-access it at submission. A transfer can remove the record from the original
+condition on either effect. The write keeps the case's physical ID. Signed
+Preview holds that ID from entry and checks that the worker can still update it
+at submission, including when a later profile save created a replacement.
+A transfer can remove the record from the original
 worker's next restore. A later profile sync can set the name and owner back
 on the same row. Workspace roles and the worker's identity stay independent
 of those case effects. A basic worker update populates `usercase_update` and emits the

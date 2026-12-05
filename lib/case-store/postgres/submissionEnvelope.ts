@@ -2554,17 +2554,20 @@ async function resolveOperationProgram(
 
 	// An irrelevant block supplies no target. Resolve an executing worker
 	// update before any effect and keep its physical identity from the
-	// signed restore where the conditional or repeated Save to Case selector ran.
+	// signed opening. HQ evaluates the worker case ID when the form opens.
+	// Profile sync can create a replacement while the form is still open.
 	let workerRecordCaseId: string | undefined;
 	const directWorkerUpdates = instances.filter(
 		({ envelope }, index) =>
 			executing[index] && envelope.operation.target.kind === "worker-record",
 	);
 	if (directWorkerUpdates.length > 0) {
-		const openingScoped = directWorkerUpdates.some(({ envelope }) =>
-			workerUpdateUsesOpeningCase(envelope.operation),
-		);
 		const opening = program.openingReads;
+		const openingScoped =
+			opening !== undefined ||
+			directWorkerUpdates.some(({ envelope }) =>
+				workerUpdateUsesOpeningCase(envelope.operation),
+			);
 		const reopenWorker = () =>
 			new CaptureSubmissionRejectedError(
 				"The worker's record is missing or has changed. Reopen the form to load the current record.",
@@ -2595,20 +2598,14 @@ async function resolveOperationProgram(
 			.selectFrom("cases as worker")
 			.where("app_id", "=", appId)
 			.where("project_id", "=", host.projectId)
-			.where("case_type", "=", USERCASE_CASE_TYPE)
-			.where(sql<string>`properties->>'hq_user_id'`, "=", host.actingUserId);
-		const target =
-			held === undefined
-				? scoped
-				: scoped
-						.where("case_id", "=", held.case_id)
-						.where(({ not, exists }) =>
-							not(
-								exists(
-									scoped.select("case_id").where("case_id", "!=", held.case_id),
-								),
-							),
-						);
+			.where("case_type", "=", USERCASE_CASE_TYPE);
+		const target = held
+			? scoped.where("case_id", "=", held.case_id)
+			: scoped.where(
+					sql<string>`properties->>'hq_user_id'`,
+					"=",
+					host.actingUserId,
+				);
 		const locks = target
 			.select(["case_id", "status", "owner_id"])
 			.orderBy("case_id")
@@ -2622,7 +2619,7 @@ async function resolveOperationProgram(
 		if (
 			rows[0] === undefined ||
 			rows[0].status !== "open" ||
-			(!openingScoped && rows[0].owner_id !== host.actingUserId)
+			rows[0].owner_id !== host.actingUserId
 		)
 			throw openingScoped
 				? reopenWorker()

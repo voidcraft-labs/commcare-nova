@@ -400,8 +400,6 @@ export const VALIDITY_CLASS_BY_CODE = {
 	// Save to Case block writes one of these property names.
 	CASE_PROPERTY_NAME_FORM_BUILDER_CANNOT_KEEP: "soundness",
 	CASE_HASHTAG_ON_CREATE_FORM: "soundness",
-	USERCASE_WRITE_UNDECLARED_PROPERTY: "soundness",
-	USERCASE_WRITE_MANAGED_PROPERTY: "soundness",
 	FIELD_SUBMISSION_PLACEMENT: "soundness",
 	DUPLICATE_FIELD_ID: "soundness",
 	// A root field and a Connect block of one form would be two elements of
