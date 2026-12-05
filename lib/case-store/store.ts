@@ -153,10 +153,15 @@ export interface ClaimCasesArgs {
  */
 export type CaseRow = Omit<
 	Selectable<CasesTable>,
-	PrivateCaseColumn | "location_id" | "modified_by" | "legacy_time_tags"
+	| PrivateCaseColumn
+	| "location_id"
+	| "modified_by"
+	| "closed_by"
+	| "legacy_time_tags"
 > & {
 	readonly location_id?: string | null;
 	readonly modified_by?: string | null;
+	readonly closed_by?: string | null;
 	/** The migration's exact old clock spellings, optional in saved receipts. */
 	readonly legacy_time_tags?: Readonly<Record<string, string>>;
 	/** Properties holding numeric JSON that the device renders as Java decimals. */
@@ -220,6 +225,7 @@ export type CaseInsert = Omit<
 	| PrivateCaseColumn
 	| "owner_id"
 	| "modified_by"
+	| "closed_by"
 	| "properties"
 	| "legacy_time_tags"
 > & {

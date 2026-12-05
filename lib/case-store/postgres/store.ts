@@ -222,6 +222,7 @@ import {
 	prepareSubmissionEnvelope,
 	type ReceivedCaseDevicePatch,
 	type SubmissionEnvelopeHost,
+	type SubmittedCaseAttribution,
 	submittedCaseStamp,
 } from "./submissionEnvelope";
 import {
@@ -3649,6 +3650,7 @@ export class PostgresCaseStore implements CaseStore {
 			allowEmptyName?: true;
 			keepNameText?: true;
 			submittedScalars?: true;
+			attribution?: SubmittedCaseAttribution;
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			caseIdTaken?: () => never;
@@ -3723,8 +3725,12 @@ export class PostgresCaseStore implements CaseStore {
 			...(args.workerProfileOriginId && {
 				worker_profile_origin_id: args.workerProfileOriginId,
 			}),
-			modified_by: this.requireOwnerId(),
+			modified_by: args.attribution?.worker ?? this.requireOwnerId(),
 			...creationStamps(args.row),
+			...(args.attribution?.at !== undefined && {
+				opened_on: args.row.opened_on ?? args.attribution.at,
+				modified_on: args.attribution.at,
+			}),
 			parent_case_id: parentColumn(
 				args.row.parent_case_id,
 				args.parentIdentifier,
@@ -4283,6 +4289,7 @@ export class PostgresCaseStore implements CaseStore {
 						...(a.allowEmptyName && { allowEmptyName: true as const }),
 						...(a.keepNameText && { keepNameText: true as const }),
 						submittedScalars: true,
+						attribution: a.attribution,
 						...(a.neutralTextProperties !== undefined && {
 							neutralTextProperties: a.neutralTextProperties,
 						}),
@@ -4675,6 +4682,7 @@ export class PostgresCaseStore implements CaseStore {
 			appId: string;
 			caseId: string;
 			patch: CaseUpdate;
+			attribution?: SubmittedCaseAttribution;
 			submittedCaseType?: string;
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
@@ -4846,7 +4854,8 @@ export class PostgresCaseStore implements CaseStore {
 		await trx
 			.updateTable("cases as c")
 			.set({
-				...(submitted && submittedCaseStamp(this.requireOwnerId())),
+				...(submitted &&
+					submittedCaseStamp(this.requireOwnerId(), args.attribution)),
 				...normalizedPatch,
 				...(args.workerProfileSync && { owner_id: workerId }),
 				...(existing.case_type === USERCASE_CASE_TYPE &&
@@ -4855,7 +4864,8 @@ export class PostgresCaseStore implements CaseStore {
 					existing.properties.hq_user_id !== "" && {
 						worker_profile_origin_id: existing.properties.hq_user_id,
 					}),
-				modified_by: workerId,
+				modified_by: args.attribution?.worker ?? workerId,
+				...(args.patch.closed_on === null && { closed_by: null }),
 				...(!submitted && { modified_on: sql<Date>`now()` }),
 				...(mergedProperties !== undefined
 					? {
@@ -4924,7 +4934,11 @@ export class PostgresCaseStore implements CaseStore {
 	 */
 	private async closeCaseInTransaction(
 		trx: Transaction<Database>,
-		args: { appId: string; caseId: string },
+		args: {
+			appId: string;
+			caseId: string;
+			attribution?: SubmittedCaseAttribution;
+		},
 		lockedFlatCloseCaseType?: string,
 		submitted = false,
 	): Promise<void> {
@@ -4947,9 +4961,10 @@ export class PostgresCaseStore implements CaseStore {
 			.set(
 				submitted
 					? {
-							...submittedCaseStamp(this.requireOwnerId()),
+							...submittedCaseStamp(this.requireOwnerId(), args.attribution),
 							status: "closed",
-							closed_on: sql<Date>`now()`,
+							closed_on: args.attribution?.at ?? sql<Date>`now()`,
+							closed_by: args.attribution?.worker ?? this.requireOwnerId(),
 						}
 					: {
 							owner_id: sql<

@@ -703,7 +703,15 @@ export function linksCaseIdWithoutTypeAssertion(
  * keeps the change in CommCare HQ, held so a later publish keeps it there.
  * No mutation payload carries it.
  */
+const submittedCaseAttributionShape = {
+	/** Explicit values supplied by a form at submission. An empty slot uses
+	 * the submitting worker and form completion time. */
+	modifiedAt: valueSchema.optional(),
+	modifiedBy: valueSchema.optional(),
+} as const;
+
 const caseOperationCommonShape = {
+	...submittedCaseAttributionShape,
 	uuid: uuidSchema,
 	id: z.string(),
 	caseType: z.string(),
@@ -724,6 +732,7 @@ const caseOperationCommonShape = {
  * own, and it runs once per submission, never per repeat row.
  */
 export const ownCaseOperationSchema = z.strictObject({
+	...submittedCaseAttributionShape,
 	uuid: uuidSchema,
 	id: z.string(),
 	action: z.literal("own"),
@@ -967,6 +976,8 @@ export function operationSavesOnlyChanged(operation: {
 }
 
 type CaseOperationFacets = {
+	modifiedAt?: Expression;
+	modifiedBy?: Expression;
 	uuid: Uuid;
 	id: string;
 	name?: Expression;
@@ -1034,6 +1045,12 @@ export type TargetedCaseOperation = CaseOperationFacets & {
  * `operationCaseType` and `operationTarget`.
  */
 export type CaseOperation = OwnCaseOperation | TargetedCaseOperation;
+
+export function caseHasSubmittedAttribution(operation: CaseOperation): boolean {
+	return (
+		operation.modifiedAt !== undefined || operation.modifiedBy !== undefined
+	);
+}
 
 /**
  * The same strict runtime parser with its output viewed through the common

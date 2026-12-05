@@ -162,6 +162,24 @@ function advanced(second: CaseOperation): BlueprintDoc {
 	}).doc;
 }
 
+it("reads the date and worker of an authored case block independently of Case Management", async () => {
+	const attribution = {
+		modifiedAt: term(literal("2026-04-05T12:34:56.000Z")),
+		modifiedBy: term(literal("worker-for-this-close")),
+	};
+	const doc = app("followup", [
+		ownWrites,
+		{ ...sessionClose(), ...attribution },
+	]);
+	expect(gateCodes(doc)).toEqual([]);
+	const outcome = await readBack(doc);
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	expect(outcome.draft.doc.forms[FORM].caseOperations?.[1]).toMatchObject(
+		attribution,
+	);
+});
+
 describe("a Save to Case change of the form's own case beside the form's own change of it", () => {
 	const cases: readonly (readonly [string, string, () => BlueprintDoc])[] = [
 		[

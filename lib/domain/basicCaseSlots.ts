@@ -43,6 +43,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationWrite,
+	caseHasSubmittedAttribution,
 	caseOperationRunsPerSelectedCase,
 	type Form,
 	operationSavesOnlyChanged,
@@ -718,6 +719,7 @@ export function ownSlotReasons(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
 ): PlacementIneligibility[] {
+	if (caseHasSubmittedAttribution(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (operation.action !== "own") return [SUBJECT_CANNOT_HOLD];
 	const reasons: PlacementIneligibility[] = [];
 	if (f.severalCases) reasons.push({ reason: "several-cases" });
@@ -773,6 +775,7 @@ export function usercaseSlotReasons(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
 ): PlacementIneligibility[] {
+	if (caseHasSubmittedAttribution(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (!isWorkerRecordUpdate(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (operation.forEach !== undefined) return [SUBJECT_CANNOT_HOLD];
 	const reasons: PlacementIneligibility[] = tagged(
@@ -808,6 +811,7 @@ export function subcaseReasons(
 	operation: CaseOperation,
 	context: SubcaseContext,
 ): PlacementIneligibility[] {
+	if (caseHasSubmittedAttribution(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (operation.action !== "create") return [SUBJECT_CANNOT_HOLD];
 	if (
 		operation.retype !== undefined ||
