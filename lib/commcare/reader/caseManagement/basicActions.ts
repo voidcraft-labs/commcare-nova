@@ -30,6 +30,7 @@ import {
 	type RelationStep,
 	type Uuid,
 } from "@/lib/domain";
+import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName";
 import {
 	dateCoerce,
 	formatDate,
@@ -309,11 +310,19 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/update-key-holding-a-character-validate-property-accepts-that-is`,
 		"schema:OpenSubCaseAction.case_properties",
 	),
+	secondaryAndroidUpdateKey: take(
+		`${F}/basic-android-secondary-case-property-name`,
+		"schema:UpdateCaseAction.update",
+	),
+	androidUpdateKey: take(
+		`${F}/basic-android-case-property-name`,
+		"schema:UpdateCaseAction.update",
+	),
 	uncasedUpdateKey: refuse(
 		`${F}/basic-update-key-with-an-unaddressable-uncased-letter`,
 		"schema:UpdateCaseAction.update",
 	),
-	accentedEditorKey: refuse(
+	accentedEditorKey: take(
 		`${F}/basic-update-key-with-an-accented-latin-name`,
 		"schema:UpdateCaseAction.update",
 	),
@@ -321,7 +330,7 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/basic-update-key-with-a-roman-numeral`,
 		"schema:UpdateCaseAction.update",
 	),
-	cyrillicEditorKey: refuse(
+	cyrillicEditorKey: take(
 		`${F}/basic-update-key-with-a-cyrillic-letter`,
 		"schema:UpdateCaseAction.update",
 	),
@@ -1928,6 +1937,39 @@ function isBasicCyrillicEditorKey(name: string): boolean {
 		name.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 		/[Ѐ-ӿ]/u.test(name) &&
 		/^[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*$/u.exec(name)?.[0] === name &&
+/** The first key Vellum assigns to each mapped question. Use HQ's
+ * get_case_mappings order, including the open name and saved conflicts. */
+function firstBasicEditorMappings(
+	actions: unknown,
+	update: unknown,
+	conflicts: unknown,
+): ReadonlyMap<string, string> {
+	const ordered = new Map<string, string[]>();
+	const record = (key: string, entries: unknown[]) => {
+		const paths = entries.flatMap((entry) => {
+			const path = isJsonObject(entry) ? entry.question_path : undefined;
+			if (typeof path !== "string" || path === "") return [];
+			chargeWork("visit", path.length + 1);
+			return [path];
+		});
+		if (paths.length > 0) ordered.set(key, paths);
+	};
+	const rows = (entries: unknown) => (Array.isArray(entries) ? entries : []);
+	const open = isJsonObject(actions) ? actions.open_case : undefined;
+	if (isJsonObject(open))
+		record("name", [open.name_update, ...rows(open.conflicts)]);
+	const values = isJsonObject(update) ? update : NO_ENTRIES;
+	const disputed = isJsonObject(conflicts) ? conflicts : NO_ENTRIES;
+	for (const [key, mapping] of Object.entries(values))
+		record(key, [mapping, ...rows(disputed[key])]);
+	for (const [key, entries] of Object.entries(disputed))
+		if (!Object.hasOwn(values, key)) record(key, rows(entries));
+	const first = new Map<string, string>();
+	for (const [key, paths] of ordered)
+		for (const path of paths) if (!first.has(path)) first.set(path, key);
+	return first;
+}
+
 		isPortableName(name, ["android"])
 	);
 }
@@ -2146,6 +2188,7 @@ function readUpdateMap(
 		: undefined;
 	if (bare !== undefined) {
 		parent.refuse("update", BASIC_CLAIMS.bareString, { name: bare[0] });
+	let firstEditorMappings: ReadonlyMap<string, string> | undefined;
 		return out;
 	}
 	const values = parent.map("update", "ConditionalCaseUpdate", mapClaim);
@@ -2267,34 +2310,58 @@ function readUpdateMap(
 		const viaFacet =
 			via !== undefined && (property === "name" || property === "owner_id");
 		const categoryOrState = property === "category" || property === "state";
-		if (!facet && !viaFacet && !categoryOrState) {
+		const androidKey =
+			slot === "own" &&
+			propertyNameClass(property) === "non-ascii" &&
+			property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
+			advancedCasePropertyNeedsAndroid(property);
+		let androidClaim: Claim<"take"> | undefined;
+		if (androidKey) {
+			const question = cursor.peek("question_path");
+			firstEditorMappings ??= firstBasicEditorMappings(
+				r.form.json.peek("actions"),
+				stored,
+				parent.peek("conflicts"),
+			);
+			const primary =
+				typeof question === "string"
+					? firstEditorMappings.get(question)
+					: undefined;
+			const secondary =
+				primary !== undefined &&
+				primary !== key &&
+				((isJsonObject(stored) && Object.hasOwn(stored, primary)) ||
+					(primary === "name" && r.type === "registration")) &&
+				primary
+					.split("/")
+					.every((step) => BASIC_CASE_PROPERTY_NAME_PATTERN.test(step));
+			androidClaim = secondary
+				? BASIC_CLAIMS.secondaryAndroidUpdateKey
+				: BASIC_CLAIMS.androidUpdateKey;
 			if (
-				slot === "own" &&
+				!secondary &&
 				indices.length === 0 &&
 				conditionType(parent.peek("condition")) === "always"
 			) {
-				let editorRefusal = isBasicAccentedEditorKey(property)
+				let editorClaim = isBasicAccentedEditorKey(property)
 					? BASIC_CLAIMS.accentedEditorKey
-					: property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
-							/[Ⅰ-ⅿ]/u.test(property) &&
-							/^[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*$/u.test(property)
-						? BASIC_CLAIMS.romanNumeralEditorKey
-						: undefined;
-				if (editorRefusal === undefined && isBasicCyrillicEditorKey(property)) {
+					: undefined;
+				if (editorClaim === undefined && isBasicCyrillicEditorKey(property)) {
 					isCyrillicEditorInput ??= cyrillicEditorInput(r, parent, stored);
 					if (isCyrillicEditorInput(cursor.peek("question_path")))
-						editorRefusal = BASIC_CLAIMS.cyrillicEditorKey;
+						editorClaim = BASIC_CLAIMS.cyrillicEditorKey;
 				}
 				if (
-					editorRefusal !== undefined &&
+					editorClaim !== undefined &&
 					hasBasicAccentedEditorWrite(
 						r,
 						cursor,
-						editorRefusal === BASIC_CLAIMS.cyrillicEditorKey,
+						editorClaim === BASIC_CLAIMS.cyrillicEditorKey,
 					)
+		}
+		if (!facet && !viaFacet && !categoryOrState && !androidKey) {
 				) {
-					refuseEntry(cursor, editorRefusal, key);
-					continue;
+					androidClaim = editorClaim;
 				}
 			}
 			const named = propertyNameFinding(property, false);
@@ -2307,8 +2374,15 @@ function readUpdateMap(
 					named === BASIC_CLAIMS.nonAsciiKey &&
 					slot === "own" &&
 					indices.length === 0 &&
-					basicUpdateHasUnaddressableLetter(property)
-						? BASIC_CLAIMS.uncasedUpdateKey
+					property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
+						? basicUpdateHasUnaddressableLetter(property)
+							? BASIC_CLAIMS.uncasedUpdateKey
+							: /[Ⅰ-ⅿ]/u.test(property) &&
+									/^[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*$/u.test(property) &&
+									conditionType(parent.peek("condition")) === "always" &&
+									hasBasicAccentedEditorWrite(r, cursor, false)
+								? BASIC_CLAIMS.romanNumeralEditorKey
+								: named
 						: named;
 				refuseEntry(cursor, claim, key);
 				continue;
@@ -2339,31 +2413,34 @@ function readUpdateMap(
 				: BASIC_CLAIMS.editElsewhere;
 		// The rows the own case's `update` names by its key: a key through the
 		// cases above the loaded one is its own row's.
-		const keyClaim = fromLinkedRecord
-			? indices.length === 1 && indices[0] === "user"
-				? BASIC_CLAIMS.linkedUser
-				: indices.length === 1 && indices[0] === "parent"
-					? BASIC_CLAIMS.linkedParent
-					: BASIC_CLAIMS.linkedPath
-			: typedUserPath && via !== undefined
-				? BASIC_CLAIMS.viaUserHeld
-				: viaFacet
-					? BASIC_CLAIMS.viaFacet
-					: via !== undefined
-						? BASIC_CLAIMS.viaOnLoad
-						: slot !== "own" || indices.length > 0
-							? undefined
-							: property === "name" && r.type !== "registration"
-								? BASIC_CLAIMS.nameKey
-								: property === "owner_id"
-									? BASIC_CLAIMS.ownerKey
-									: categoryOrState
-										? BASIC_CLAIMS.categoryStateKey
-										: facet
-											? undefined
-											: property === "location_id" || property === "hq_user_id"
-												? BASIC_CLAIMS.locationOrWorkerKey
-												: BASIC_CLAIMS.asciiKey;
+		const keyClaim =
+			androidClaim ??
+			(fromLinkedRecord
+				? indices.length === 1 && indices[0] === "user"
+					? BASIC_CLAIMS.linkedUser
+					: indices.length === 1 && indices[0] === "parent"
+						? BASIC_CLAIMS.linkedParent
+						: BASIC_CLAIMS.linkedPath
+				: typedUserPath && via !== undefined
+					? BASIC_CLAIMS.viaUserHeld
+					: viaFacet
+						? BASIC_CLAIMS.viaFacet
+						: via !== undefined
+							? BASIC_CLAIMS.viaOnLoad
+							: slot !== "own" || indices.length > 0
+								? undefined
+								: property === "name" && r.type !== "registration"
+									? BASIC_CLAIMS.nameKey
+									: property === "owner_id"
+										? BASIC_CLAIMS.ownerKey
+										: categoryOrState
+											? BASIC_CLAIMS.categoryStateKey
+											: facet
+												? undefined
+												: property === "location_id" ||
+														property === "hq_user_id"
+													? BASIC_CLAIMS.locationOrWorkerKey
+													: BASIC_CLAIMS.asciiKey);
 		const reachedType = via?.[0]?.throughCaseType;
 		const linkedDay =
 			via?.length === 1 &&

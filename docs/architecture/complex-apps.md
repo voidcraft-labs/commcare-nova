@@ -1021,6 +1021,16 @@ case-reserved-words list plus `name` and `owner_id` — extended with
 
 `location_id` and `hq_user_id` are written as CommCare HQ's server stores
 them (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`),
+For Basic Case Management, Vellum assigns the first case property mapped to
+a question to its property editor. It displays subsequent assignments in
+Case Management. HQ assembles the open-case name mapping followed by the
+update map and conflicts. Vellum can flag the spelling of a primary mapping
+while keeping it through an unrelated edit and save. Basic updates can keep an
+Android-readable Unicode property on the form's own case or on a linked case.
+On a registration, the first publish can move the name mapping to the usual
+trimmed value and leave the Unicode property writing the original answer.
+Nova keeps the update keys and checks platform support for every written name.
+
 whichever action or Save to Case block writes them. A written `location_id`
 is the case's own location: an opaque text, not one of the Project's places
 and no grant of access, which the case store keeps in the nullable
