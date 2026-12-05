@@ -23,7 +23,7 @@ import {
 	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
 import { describeCarrier, walkAssetRefs } from "@/lib/domain/mediaRefs";
-import { navigationAssetPackaged } from "@/lib/domain/navigationMedia";
+import { navigationAssetPackaged } from "@/lib/domain/navigationPackaging";
 import type { HqAppSource } from "./hq/appSource";
 import { type AssetManifest, jrFileRef } from "./multimedia/assetWirePath";
 import { placedMediaRef } from "./multimedia/placedFiles";

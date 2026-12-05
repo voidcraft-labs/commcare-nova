@@ -467,6 +467,26 @@ Run `scripts/scan-submitted-property-values.ts` against a restored checkpoint be
 
 New signed openings use a version that the previous reader refuses. The recovery scan also checks retained submission and App Test snapshots for clocks the previous reader would misread. The previous decoder requires its original declaration shapes. Use the migration’s reverse path only while the scan reports zero values requiring the new reader. Otherwise recover forward or restore the matching checkpoint with writes drained. A historical tagged clock does not identify which writer produced it. Use the original submission when recovering its intended spelling.
 
+### Shared case keys on already-adopted apps
+
+Run `scripts/scan-hq-keyed-case-origins.ts --out <private-plan>` on a restored
+checkpoint. The scan pairs held case-ID prefixes with the same app, Project
+and HQ claim, including claims a recently deleted app can recover. Inspect
+the plan and repeat it after the rollout’s writer drain. The original Step 7
+migration and its receipt stay in place.
+
+After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
+<private-plan> --digest <reviewed-digest> --execute` with the candidate’s
+migration connection. Each app’s original revision and HQ evidence must
+still match. A retry verifies the recorded batch against the original plan;
+if an unmigrated app changed, scan it again. Verify that the remaining scan
+is empty and that signed Preview reaches the same case from both forms.
+Check that Review can still compare a later HQ edit against the existing
+publication, even where an intervening Nova edit is unpublished. Keep the
+pre-cutover checkpoint and matching application revision. Once workers can
+submit against shared keys, use forward recovery or restore the matching
+checkpoint with writes drained.
+
 Bringing in shared Save to Case keys uses the recorded HQ case-ID prefixes and
 keeps existing Preview rows under their original IDs. This needs no case-ID
 migration. If Preview finds distinct cases holding the same key under former

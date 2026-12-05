@@ -90,8 +90,6 @@ const QUESTION_ID =
 const OUTSIDE = "questions/savetocase-block-outside-nova-s-own-block-shape";
 const READS_MENU_CASE =
 	"questions/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none";
-const DECLARED_TYPE =
-	"questions/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches";
 const CASE_TYPE_NAME =
 	"questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters";
 const LONG_TYPE = `v${"x".repeat(299)}`;
@@ -322,12 +320,7 @@ const cases: readonly (readonly [
 					]),
 			] as const,
 	),
-	[
-		"a create keyed by a multi-select answer",
-		"CASE_OPERATION_TARGET_INVALID",
-		AUTHORED_ID,
-		() => app("followup", [own, keyedCreate(MANY as Uuid)]),
-	],
+
 	[
 		"a create at the root keyed by an answer in a repeat",
 		"CASE_OPERATION_REPEAT_CORRELATION",
@@ -417,16 +410,6 @@ const cases: readonly (readonly [
 			app("followup", [
 				own,
 				visitCreate({ links: [sessionLink(`p${"a".repeat(299)}`, "patient")] }),
-			]),
-	],
-	[
-		"a link whose case type is not the type of the case a menu chose",
-		"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-		DECLARED_TYPE,
-		() =>
-			app("followup", [
-				own,
-				visitCreate({ links: [sessionLink("parent", "visit")] }),
 			]),
 	],
 
@@ -551,6 +534,41 @@ describe("Save to Case blocks the gate refuses on their own", () => {
 			expect(outcome.findings.map((one) => one.code)).toEqual([entry]);
 			expect(outcome.findings[0]?.place).toMatchObject({ kind: "question" });
 		});
+
+	it("keeps a multiple-choice answer as the authored case key", async () => {
+		const doc = app("followup", [own, keyedCreate(MANY as Uuid)]);
+		expect(gateCodes(doc)).toEqual([]);
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(operation) => operation.action === "create",
+			)?.target,
+		).toMatchObject({ kind: "new", idFrom: MANY });
+	});
+
+	it("keeps the saved link label and uses the selected case ID", async () => {
+		const doc = app("followup", [
+			own,
+			visitCreate({ links: [sessionLink("parent", "visit")] }),
+		]);
+		expect(gateCodes(doc)).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const create = outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(operation) => operation.action === "create",
+		);
+		expect(create?.links).toEqual([
+			{
+				...sessionLink("parent", "visit"),
+				keepTargetId: true,
+			},
+		]);
+	});
 
 	it("keeps the editor's type label on a conditional write to an earlier create", async () => {
 		const requested = update({
@@ -784,9 +802,8 @@ describe("Save to Case blocks a device refuses, as a person writes them in HQ", 
 // write it in HQ, which Core resolves to the same nodes. Either way the source
 // is one finding at the block, never a reader defect and never an expression
 // Core cannot evaluate:
-// - from the root, the block-shape entry: Nova writes a form's root blocks
-//   before its repeats', so the change's case id reads a block after it, which
-//   no block Nova writes for a document the gate admits does;
+// - at the root, an unqualified repeat path does not name one case ID,
+//   so both spellings point to the case-ID expression;
 // - from another repeat, the gate's refusal, the entry of a case id outside
 //   Nova's typed vocabularies (`index.ts::settleCaseChanges`), where the id is
 //   read from `current()`; and the block-shape entry where it is spelled by
@@ -834,7 +851,7 @@ const opTargets: readonly (readonly [
 				}),
 			]),
 		"current()/../../../../kids/nova_operations/mk/case/@case_id",
-		{ printed: OUTSIDE, absolute: OUTSIDE },
+		{ printed: EXPRESSION_OUTSIDE, absolute: EXPRESSION_OUTSIDE },
 	],
 	[
 		"a change in another repeat of the case a repeat's create makes",
@@ -1274,14 +1291,16 @@ describe("a Save to Case create's calculated type", () => {
 			),
 		);
 		expect(outcome.defects).toEqual([]);
-		expect(outcome.kind).toBe("account");
-		if (outcome.kind !== "account") throw new Error("Expected a finding.");
-		expect(outcome.findings).toEqual([
-			expect.objectContaining({
-				code: "questions/savetocase-case-type-given-as-an-xpath",
-				place: expect.objectContaining({ path: "nova_operations/mk" }),
-			}),
-		]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(operation) => operation.action === "create",
+			),
+		).toMatchObject({
+			caseType: "visit",
+			typeChoice: { otherwise: "commcare-user" },
+		});
 	});
 });
 
@@ -1360,17 +1379,13 @@ it("round trips a create that chooses one of two declared case types from an ans
 		xml: (source) =>
 			source.replace("&apos;patient&apos;)", "&apos;commcare-user&apos;)"),
 	});
-	expect(workerRecord.kind).toBe("account");
 	if (workerRecord.kind !== "read")
-		expect(workerRecord.findings).toContainEqual(
-			expect.objectContaining({
-				code: "questions/savetocase-case-type-given-as-an-xpath",
-				detail: expect.objectContaining({
-					name: "commcare-user",
-					reason: "platform-owned-output",
-				}),
-			}),
-		);
+		throw new Error(JSON.stringify(workerRecord.findings));
+	const ordinaryCreate = workerRecord.draft.doc.forms[
+		FORM
+	].caseOperations?.find((operation) => operation.action === "create");
+	expect(JSON.stringify(ordinaryCreate)).toContain("commcare-user");
+	expect(gateCodes(workerRecord.draft.doc)).toEqual([]);
 	const outcome = await readBack(doc);
 	expect(outcome.defects).toEqual([]);
 	if (outcome.kind !== "read")

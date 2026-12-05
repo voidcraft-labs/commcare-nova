@@ -161,9 +161,10 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
 
 @pytest.mark.parametrize(("french_hint", "hidden_carrier"), [
     (None, False), ("text-absent", False), ("image-absent", False), ("missing-file", False),
-    (None, True), ("image-absent", True),
+    (None, True), ("image-absent", True), ("different-file", True),
 ], ids=[
     "one-language", "missing-text", "missing-image", "missing-file", "unshown-control", "unshown-control-named-installs",
+    "unshown-control-with-a-distinct-translation",
 ])
 def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
     hq, editor_driver, webapps_documents, evidence, french_hint, hidden_carrier,
@@ -189,6 +190,7 @@ def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
         app = operations.held_app(project.unit, project.app_id)
         [hint] = [path for path in app.multimedia_map if path.endswith("/note_count_hint.png")]
         [unused] = [path for path in app.multimedia_map if path.endswith("/unused_picture.png")]
+        [alternate] = [path for path in app.multimedia_map if path.endswith("/animal_name.png")]
         author = Authoring(project.unit, {}, "hq-media", editor_driver, project.unit.operation)
         translations = {lang: dict(entries) for lang, entries in app.translations.items()}
         translations.setdefault("en", {}).update({"modules.m0.icon": hint, "modules.m1.icon": unused})
@@ -212,6 +214,8 @@ def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
                     french.remove(text)
                 elif french_hint == "image-absent":
                     text.remove(media)
+                elif french_hint == "different-file":
+                    media.text = alternate
                 else:
                     media.text = "jr://file/commcare/image/data/absent-hint.png"
 
@@ -263,7 +267,8 @@ def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
         evidence("hint-carries-menu-picture", {"paths": locations, "named": original_profiles, "menuPicture": hint})
         if french_hint is not None:
             # Saving the new label in Vellum fills its missing French value.
-            assert original_profiles == {"english": True, "french": hidden_carrier}, original_profiles
+            expected_french = hidden_carrier and french_hint != "different-file"
+            assert original_profiles == {"english": True, "french": expected_french}, original_profiles
         assert keeps_hint(locations), locations
         assert not any(path.endswith("/data/unused_picture.png") for path in locations), locations
         unit = project.unit
@@ -335,4 +340,8 @@ def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
             "paths": reopened_paths, "named": named(reopened), "menuPicture": hint,
         })
         assert keeps_hint(reopened_paths), reopened_paths
+        if hidden_carrier:
+            assert named(reopened) == original_profiles
+        if french_hint == "different-file":
+            assert alternate in reopened.get_module(1).get_form(0).all_media_paths(lang="fr")
         assert not any(path.endswith("/data/unused_picture.png") for path in reopened_paths), reopened_paths

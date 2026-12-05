@@ -31,6 +31,7 @@ import {
 	navigationFilesInLanguage,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
+import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 import { contentRunsOn } from "@/lib/domain/platformUses";
 import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
 import { previewNavigationMedia } from "@/lib/preview/engine/navigationMedia";
@@ -1140,6 +1141,46 @@ describe("an override of a generated media key in `translations`", () => {
 			outcome.draft.doc.modules[outcome.draft.doc.moduleOrder[0]]
 				.mediaByLanguage?.eng?.iconOverride,
 		).toBe(id);
+	});
+
+	it("follows the last emitted carrier when its validation is removed", () => {
+		const image = testMediaAssetId("other-icon");
+		const doc = produce(app(), (draft) => {
+			const menu = draft.modules[draft.moduleOrder[0]];
+			menu.icon = testMediaAssetId("menu-icon");
+			menu.mediaByLanguage = { eng: { iconOverride: image } };
+			const question = Object.values(draft.fields)[0];
+			if (question?.kind !== "text") throw new Error("Missing Text question.");
+			question.validate = { kind: "match-none" };
+			question.validate_msg = proseText("Check the answer");
+			question.retainedMedia = { constraintMsg: { image } };
+		});
+		const first = Object.values(doc.fields)[0];
+		const packaging = (candidate: BlueprintDoc) =>
+			ordinaryAssetInInstallation(
+				candidate,
+				effectiveAppLocalization(candidate.localization),
+				"icon",
+				image,
+			);
+		expect(packaging(doc)).toBe(true);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const cleared = produce(doc, (draft) => {
+			const question = draft.fields[first.uuid];
+			if (question.kind !== "text") throw new Error("Missing Text question.");
+			delete question.validate;
+		});
+		expect(packaging(cleared)).toBe(false);
+		expect(runValidation(cleared, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({ code: "MENU_MEDIA_LANGUAGE" }),
+		);
+		const restored = produce(cleared, (draft) => {
+			const question = draft.fields[first.uuid];
+			if (question.kind !== "text") throw new Error("Missing Text question.");
+			question.label_media = { image };
+		});
+		expect(packaging(restored)).toBe(true);
+		expect(runValidation(restored, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
 	it("keeps a form's generated spoken label on that form and locale", async () => {
