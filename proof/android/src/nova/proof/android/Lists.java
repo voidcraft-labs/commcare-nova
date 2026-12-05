@@ -76,7 +76,7 @@ final class Lists {
     /** Controlled replies once at each named physical case selector in one walk. */
     static JSONObject lookupReturnsByDetail;
     /** Use the legacy reporting-domain input only while creating this lookup activity. */
-    static boolean legacyLookupMode;
+    static Boolean legacyLookupMode;
     /** Set where a request reads lists only to pass them (a form saved before an update): no Sort, no search. */
     static boolean brief;
     /** Set by the walk for the list it is about to read: the list's action to take there, or null. */
@@ -309,13 +309,13 @@ final class Lists {
 
     private static EntitySelectActivity openList(Intent started) {
         ActivityController<EntitySelectActivity> controller = Opened.build(EntitySelectActivity.class, started);
-        if (!legacyLookupMode || (lookupReturns == null && lookupReturnsByDetail == null)) {
+        if (legacyLookupMode == null || (lookupReturns == null && lookupReturnsByDetail == null)) {
             return controller.setup().get();
         }
         SharedPreferences preferences = CommCareApplication.instance().getCurrentApp().getAppPreferences();
         String key = "cc_user_domain";
         String domain = preferences.getString(key, null);
-        preferences.edit().putString(key, "icds-cas.commcarehq.org").commit();
+        preferences.edit().putString(key, legacyLookupMode ? "icds-cas.commcarehq.org" : "proof.commcarehq.org").commit();
         try {
             // Android chooses the lookup mode and builds its Intent during onCreate.
             controller.create();

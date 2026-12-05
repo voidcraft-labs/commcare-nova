@@ -436,3 +436,88 @@ def test_search_check_reads_a_filtered_restore_before_sending_the_answer(
         observe("source")
         _republish_search(unit, editor_driver, app_id, module, 0, "Check the worker’s visiting records")
         observe("reopened")
+
+
+@pytest.mark.parametrize(("leaf", "label", "value", "sort", "labels", "values"), [
+    pytest.param("/code", "case_name", "case_name", "case_name", None, None, id="retained-absent-column"),
+    pytest.param("/code", ".", ".", ".", None, None, id="absent-column-alone"),
+    pytest.param("/id", ".", ".", ".", ["d1", "d2"], ["d1", "d2"], id="leaf-value"),
+    pytest.param("/id", "../name", ".", "../name", None, None, id="parent-label"),
+    pytest.param("/id[. = 'd2']", ".", ".", ".", ["d2"], ["d2"], id="self-filter"),
+    pytest.param("/id[. = 'd2']", "../name", ".", "../name", None, None, id="parent-label-and-filter"),
+    pytest.param("", "name", "id", "instance('item-list:districts')/districts_list/districts[1]/name",
+                 ["Upper valley", "Lower valley"], ["d1", "d2"], id="absolute-sort"),
+    pytest.param("", "name[. != '']", "id", "name",
+                 ["Lower valley", "Upper valley"], ["d2", "d1"], id="filtered-label"),
+    pytest.param("", "jr:itext(name)", "id", "name",
+                 ["Lower valley", "Upper valley"], ["d2", "d1"], id="label-with-translation-marker"),
+])
+def test_search_itemset_over_lookup_nodes(
+    hq, editor_driver, formplayer_runner, evidence, leaf, label, value, sort, labels, values,
+):
+    row, = [variant for variant in load_variants()
+            if variant.id == "hq-search/choices-read-from-a-child-of-the-editor-itemset"]
+    source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
+    prompt = dict(row.change["value"])
+    prompt["itemset"] = {
+        **prompt["itemset"],
+        "nodeset": f"instance('item-list:districts')/districts_list/districts{leaf}",
+        "label": label, "value": value, "sort": sort,
+    }
+    source["modules"][0]["search_config"]["properties"][5] = prompt
+    source["cloudcare_enabled"] = True
+    config = Configuration(
+        flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
+               "SYNC_SEARCH_CASE_CLAIM"},
+        privileges={"CLOUDCARE", "LOOKUP_TABLES"},
+        case_search_enabled=True,
+    )
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), ())
+    with hq_check(config) as (unit, _):
+        with unit.operation("lookup-choice-node:import", leaf.encode()):
+            assert operations.upload_lookup_workbook(unit, _districts(), replace=False).errors == []
+            app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Lookup node choices")])
+        module = operations.held_app(unit, app_id).modules[0]
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        stored = operations.held_app(unit, app_id).modules[0].search_config.properties[5].itemset
+        assert stored.to_json() == prompt["itemset"]
+        def observe(stage):
+            with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served, served.run(stage):
+                web = apps.web(formplayer_runner, served)
+                menu = web.navigate(["0"])
+                if label == "../name":
+                    evidence(f"lookup-node-{stage}-unresolvable-parent", {"stored": stored.to_json(), "screen": menu})
+                    assert menu["status"] == "error"
+                    assert "Binding path [../name] not allowed" in menu["exception"], menu
+                    assert not served.hq.searches
+                    return
+                assert screen_kind(menu) == "commands", menu
+                path = [*menu["selections"], "1"]
+                search = web.navigate(path)
+                if screen_kind(search) == "entities":
+                    action, = (index for index, item in enumerate(search["actions"])
+                               if item["text"] == "Search All Cases")
+                    path = [*search["selections"], f"action {action}"]
+                    search = web.navigate(path)
+                evidence(f"lookup-node-{stage}-query", {"stored": stored.to_json(), "screen": search})
+                if leaf == "/code":
+                    assert search["status"] == "error" and "item-list:districts" in search["exception"], search
+                    assert not served.hq.searches
+                    return
+                assert screen_kind(search) == "query", search
+                display, = [entry for entry in search["displays"] if entry["id"] == "district"]
+                assert (display["itemsetChoices"], display["itemsetChoicesKey"]) == (labels, values), display
+                selected = values[-1]
+                web.navigate(path, query_data={search["queryKey"]: {
+                    "inputs": {"district": selected}, "execute": True,
+                }})
+                request, = served.hq.searches
+                assert request.values("district") == (selected,), request.params
+                evidence(f"lookup-node-{stage}-request", request.params)
+
+        observe("source")
+        if labels is not None and not label.startswith("jr:itext("):
+            _republish_search(unit, editor_driver, app_id, module, 0, "Clients by district")
+            assert operations.held_app(unit, app_id).modules[0].search_config.properties[5].itemset.to_json() == prompt["itemset"]
+            observe("reopened")

@@ -70,6 +70,7 @@ import {
 	valueSchema,
 	XML_ELEMENT_NAME_PATTERN,
 } from "./expression/types";
+import { queriedOptionsSourceSchema } from "./fields/selectOptionsSource";
 import {
 	persistableJsonIntegerSchema,
 	persistableJsonNonnegativeIntegerSchema,
@@ -2362,9 +2363,37 @@ const restoredCaseNameSearchOptionsSchema = z.strictObject({
 export type RestoredCaseNameSearchOptions = z.infer<
 	typeof restoredCaseNameSearchOptionsSchema
 >;
+/** HQ's selected table is editor state. The worker's path can read
+ * another instance or select nodes inside a table's rows. */
+export const queriedSearchInputOptionsSchema = queriedOptionsSourceSchema
+	.extend({ tableId: lookupTableIdSchema })
+	.strict();
+export type QueriedSearchInputOptions = z.infer<
+	typeof queriedSearchInputOptionsSchema
+>;
+
+export const SEARCH_CHOICE_EXPRESSION_SLOTS = {
+	rows: "search_choice_rows",
+	rowLabel: "search_choice_label",
+	rowValue: "search_choice_value",
+	rowSort: "search_choice_sort",
+} as const;
+
+export type SearchChoiceExpressionPart = keyof typeof SEARCH_CHOICE_EXPRESSION_SLOTS;
+
+export function searchChoiceExpressions(options: QueriedSearchInputOptions): Expression[] {
+	return [
+		options.rows,
+		options.rowLabel,
+		options.rowValue,
+		...(options.rowSort === undefined ? [] : [options.rowSort]),
+	];
+}
+
 const ordinarySearchInputOptionsSchema = z.discriminatedUnion("kind", [
 	searchInputLookupOptionsSchema,
 	restoredCaseNameSearchOptionsSchema,
+	queriedSearchInputOptionsSchema,
 ]);
 export type OrdinarySearchInputOptions = z.infer<
 	typeof ordinarySearchInputOptionsSchema
@@ -2477,7 +2506,10 @@ export const projectChoiceSearchInput = visibleSearchInputBase
 	.extend({
 		...projectParameter,
 		type: z.enum(SELECT_SEARCH_INPUT_TYPES),
-		options: searchInputLookupOptionsSchema,
+		options: z.discriminatedUnion("kind", [
+			searchInputLookupOptionsSchema,
+			queriedSearchInputOptionsSchema,
+		]),
 		default: valueSchema.optional(),
 	})
 	.strict();
@@ -2917,7 +2949,7 @@ interface SimpleSelectSearchInputSlots extends SearchInputCommonSlots {
 	readonly matching?: "project-space";
 	readonly via?: RelationPath;
 	/** The lookup table and columns the prompt's choices come from. */
-	readonly options: SearchInputLookupOptions;
+	readonly options: OrdinarySearchInputOptions;
 	/** A choice widget admits only exact matching; omitted when absent. */
 	readonly mode?: Extract<SearchInputMode, { kind: "exact" }>;
 }
@@ -3057,7 +3089,7 @@ export function advancedSearchInputDef(
 	type: SelectSearchInputType,
 	predicate: Expression,
 	slots: SearchInputCommonSlots & {
-		readonly options: SearchInputLookupOptions;
+		readonly options: OrdinarySearchInputOptions;
 	},
 ): AdvancedSelectSearchInputDef;
 export function advancedSearchInputDef(
@@ -3067,7 +3099,7 @@ export function advancedSearchInputDef(
 	type: SearchInputType,
 	predicate: Expression,
 	slots?: SearchInputCommonSlots & {
-		readonly options?: SearchInputLookupOptions;
+		readonly options?: OrdinarySearchInputOptions;
 	},
 ): AdvancedSearchInputDef;
 export function advancedSearchInputDef(
@@ -3077,7 +3109,7 @@ export function advancedSearchInputDef(
 	type: SearchInputType,
 	predicate: Expression,
 	slots: SearchInputCommonSlots & {
-		readonly options?: SearchInputLookupOptions;
+		readonly options?: OrdinarySearchInputOptions;
 	} = {},
 ): AdvancedSearchInputDef {
 	const candidate: Record<string, unknown> = {
