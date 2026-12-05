@@ -17,7 +17,9 @@ import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
 import { getHqCredentials } from "@/lib/db/settings";
 import {
 	type BlueprintDoc,
+	type EntrySelectionIdentity,
 	entryPointInventory,
+	matchSuppliedEntrySelections,
 	type SuppliedCaseCreation,
 	suppliedCreationIssue,
 } from "@/lib/domain";
@@ -39,21 +41,22 @@ function refuse(message: string): never {
 /** HQ splits collection arguments on commas; there is no escaping convention. */
 export function entryPointArguments(
 	entry: PublishedEntryPoint,
-	selections: readonly { moduleUuid: string; caseIds: readonly string[] }[],
+	selections: readonly (EntrySelectionIdentity & {
+		readonly caseIds: readonly string[];
+	})[],
 	creations: readonly SuppliedCaseCreation[] = [],
 ): URLSearchParams {
 	const args = new URLSearchParams();
-	if (
-		selections.length !== entry.requiredSelections.length ||
-		new Set(selections.map((s) => s.moduleUuid)).size !== selections.length
-	)
+	const supplied = matchSuppliedEntrySelections(
+		entry.requiredSelections,
+		selections,
+	);
+	if (!supplied)
 		refuse(
-			"Choose a case selection for every required module, without extra or repeated selections.",
+			"Choose one case selection for every argument this deep link takes, without extra or repeated selections.",
 		);
-	for (const required of entry.requiredSelections) {
-		const ids = selections.find(
-			(s) => s.moduleUuid === required.moduleUuid,
-		)?.caseIds;
+	for (const [index, required] of entry.requiredSelections.entries()) {
+		const ids = supplied[index]?.caseIds;
 		if (
 			!ids ||
 			ids.length === 0 ||
@@ -113,7 +116,9 @@ export async function getEntryPointLink(input: {
 	/** Sequence from the same authorized snapshot as doc, never client asserted. */
 	sourceSequence: number;
 	entryPointUuid: string;
-	selections: readonly { moduleUuid: string; caseIds: readonly string[] }[];
+	selections: readonly (EntrySelectionIdentity & {
+		readonly caseIds: readonly string[];
+	})[];
 	creations?: readonly SuppliedCaseCreation[];
 }): Promise<EntryPointLink> {
 	const { scope, target } = input;

@@ -3,9 +3,12 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	type EntryPointTarget,
+	entrySelectionKey,
 	listedFormLinkPause,
 	type Uuid,
 } from "@/lib/domain";
+import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { emissionPlan } from "./emissionPlan";
 import {
 	commonPrefixById,
@@ -24,6 +27,8 @@ import { rethrowWorkStop } from "./workMeter";
 
 export interface EntryPointRequiredSelection {
 	readonly moduleUuid: Uuid;
+	/** The advanced form's manual selection, independent of the list it uses. */
+	readonly selectionUuid?: Uuid;
 	readonly caseType: string;
 	readonly cardinality: "one" | "multiple";
 	readonly maximum: number;
@@ -211,6 +216,31 @@ export function projectEntryPoint(
 			(datum) => datum.id,
 		),
 	);
+	const formChoices = new Map(
+		target.kind !== "form" ||
+			entrySelectionSettings(doc.forms[target.formUuid]) === undefined
+			? []
+			: formCaseSelections(doc, target.formUuid).map(
+					(row) => [row.uuid, row.source] as const,
+				),
+	);
+	const choiceByDatum = new Map(
+		target.kind !== "form"
+			? []
+			: entryDatumIds(doc, context, target.moduleUuid, target.formUuid).flatMap(
+					({ id, refs }) => {
+						const choices = refs.filter(
+							(ref) =>
+								ref.kind === "form-selection" &&
+								formChoices.get(ref.selection)?.kind === "choose",
+						);
+						const [choice] = choices;
+						return choices.length === 1 && choice?.kind === "form-selection"
+							? [[id, choice.selection] as const]
+							: [];
+					},
+				),
+	);
 	const requiredSelections = frame.flatMap((child) => {
 		if (
 			child.type !== "datum" ||
@@ -223,9 +253,11 @@ export function projectEntryPoint(
 			throw new Error("The entry point has an unresolved case selection.");
 		const home = homeCases.get(d.id);
 		const destinationConsumers = home && [...home.destinationModules];
+		const selectionUuid = choiceByDatum.get(d.id);
 		return [
 			{
 				moduleUuid: d.selectionSourceModuleUuid,
+				...(selectionUuid && { selectionUuid }),
 				...(home && {
 					firstMenuConsumers: [d.selectionSourceModuleUuid, ...home.modules],
 				}),
@@ -270,11 +302,11 @@ export function projectEntryPoint(
 			);
 	}
 	if (
-		new Set(requiredSelections.map((s) => s.moduleUuid)).size !==
+		new Set(requiredSelections.map(entrySelectionKey)).size !==
 		requiredSelections.length
 	)
 		throw new Error(
-			"This entry point requires conflicting selections from the same module.",
+			"This entry point has two arguments with the same selection identity.",
 		);
 	const requiredCreations =
 		target.kind === "form"

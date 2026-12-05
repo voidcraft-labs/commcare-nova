@@ -1735,8 +1735,10 @@ attachment links open.
 A publish that stops for destination place IDs can be resumed after a workbook import. `prepare_place_id_workbook` takes `app_id`, `server` and `domain`. Download the returned private resource with the same authorized editor credential. The person importing it can verify each destination row on CommCare HQ’s Organization page. Call the upload tool again to verify the saved IDs and finish the publish.
 
 `get_entry_point_link` takes `app_id`, `server`, `domain`,
-`entry_point_uuid`, and `selections: [{ module_uuid, case_ids }]`. Supply every
-required selection from `get_entry_points`, using **external case IDs from
+`entry_point_uuid`, and `selections: [{ module_uuid, case_ids }]`. Include
+`selection_uuid` when the required selection has a `selectionUuid` in
+`get_entry_points`. A form can ask for distinct choices from the same case
+list. Supply every required selection using **external case IDs from
 that HQ project space**, never Nova Preview row IDs. Use an empty array when
 no cases are required. When a Web Apps link takes several cases, send the IDs
 in the order the form should receive them. An ID can appear more than once.

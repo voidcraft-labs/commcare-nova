@@ -2,7 +2,12 @@ import { buildCaseTypeMap } from "@/lib/case-store";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import type { entryPointRequirements } from "@/lib/doc/entryPointProjection";
-import { type BlueprintDoc, effectiveCaseTypes, type Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type EntrySelectionIdentity,
+	effectiveCaseTypes,
+	entrySelectionKey,
+} from "@/lib/domain";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
@@ -25,20 +30,25 @@ import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
 export function entrySelectionsBefore(
 	selections: EntryPointPreviewLaunch["menuSelections"],
-	requirements: readonly { moduleUuid: Uuid }[],
-	moduleUuid: Uuid,
+	requirements: readonly EntrySelectionIdentity[],
+	requirement: EntrySelectionIdentity,
 ): EntryPointPreviewLaunch["menuSelections"] {
+	const key = entrySelectionKey(requirement);
 	const position = requirements.findIndex(
-		(item) => item.moduleUuid === moduleUuid,
+		(item) => entrySelectionKey(item) === key,
 	);
-	const earlier = new Set<string>(
-		requirements.slice(0, Math.max(0, position)).map((item) => item.moduleUuid),
-	);
-	return Object.fromEntries(
+	const earlier = requirements.slice(0, Math.max(0, position));
+	const earlierKeys = new Set(earlier.map(entrySelectionKey));
+	const result = Object.fromEntries(
 		Object.entries(selections).filter(([key, choice]) =>
-			earlier.has(choice.firstMenuSupplier ?? key),
+			earlierKeys.has(choice.firstMenuSupplier ?? key),
 		),
 	);
+	for (const row of earlier) {
+		const choice = selections[entrySelectionKey(row)];
+		if (choice) result[row.moduleUuid] ??= choice;
+	}
+	return result;
 }
 
 /** The plain selection datum reads the worker's restore, even where
@@ -74,15 +84,16 @@ export async function firstUnavailableBrowseDatum(args: {
 	const lookup = lookupBundle && previewLookupData(lookupBundle);
 	const rules = previewPlatformRules(context.device.platform);
 	for (const requirement of requirements.requiredSelections) {
-		const { moduleUuid, cardinality, caseType } = requirement;
-		const choice = launch.menuSelections[moduleUuid]?.cases[0];
-		if (cardinality !== "one" || !choice) continue;
+		const { moduleUuid, cardinality, caseType, selectionUuid } = requirement;
+		const choice =
+			launch.menuSelections[entrySelectionKey(requirement)]?.cases[0];
+		if (cardinality !== "one" || selectionUuid || !choice) continue;
 		const supplier = menuWithInheritedCaseSettings(doc, moduleUuid);
 		if (!supplier) continue;
 		const before = entrySelectionsBefore(
 			launch.menuSelections,
 			requirements.requiredSelections,
-			moduleUuid,
+			requirement,
 		);
 		const parent = parentCaseConstraint(
 			doc,
@@ -135,7 +146,7 @@ export async function firstUnavailableBrowseDatum(args: {
 			}),
 		);
 		if (!rows.some(({ status }) => status !== "closed"))
-			return { moduleUuid, caseId: choice.caseId, before };
+			return { requirement, caseId: choice.caseId, before };
 	}
 	return undefined;
 }

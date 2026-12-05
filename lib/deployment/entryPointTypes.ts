@@ -13,6 +13,7 @@ export const getEntryPointLinkSchema = deploymentTargetSchema
 		selections: z.array(
 			z.strictObject({
 				moduleUuid: uuidSchema,
+				selectionUuid: uuidSchema.optional(),
 				caseIds: z.array(z.string().min(1)).min(1),
 			}),
 		),
@@ -32,6 +33,8 @@ export interface PublishedEntryPoint {
 	readonly argumentOrder?: readonly string[];
 	readonly requiredSelections: readonly {
 		readonly moduleUuid: string;
+		readonly selectionUuid?: string;
+		readonly selectionName?: string;
 		readonly caseType: string;
 		readonly cardinality: "one" | "multiple";
 		readonly maximum: number;

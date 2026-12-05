@@ -4821,6 +4821,116 @@ it("checks current project membership and restored record access on every entry 
 	).toBe("opening");
 });
 
+it.each(["training-1", "training-2"])(
+	"submits two independently addressed cases from one list through a signed link (%s)",
+	async (secondId) => {
+		const endpoint = { uuid: testUuid("signed-linked-pair"), id: "two_people" };
+		const { app, pool, request, device, doc, module } = await openPracticeForm(
+			3,
+			(blueprint) => {
+				const form = Object.values(blueprint.forms).find(
+					({ name }) => name === "Visit two people",
+				);
+				if (!form) throw new Error("Missing visit form");
+				form.entryPoint = endpoint;
+			},
+			true,
+		);
+		const form = doc.forms[request.form];
+		const choices = form.caseSelections?.filter(
+			({ source }) => source.kind === "choose",
+		);
+		if (choices?.length !== 2)
+			throw new Error("Missing the two independent choices");
+		const [first, second] = choices;
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "view",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || context.baseSeq === undefined)
+			throw new Error("No signed Preview context");
+		const result = await launchEntryPointAction({
+			appId: app,
+			entryPointUuid: endpoint.uuid,
+			expectedSeq: context.baseSeq,
+			device,
+			selections: [
+				{ moduleUuid: module, selectionUuid: second.uuid, caseIds: [secondId] },
+				{
+					moduleUuid: module,
+					selectionUuid: first.uuid,
+					caseIds: ["training-1"],
+				},
+			],
+		});
+		if (result.kind !== "ready" || !result.launch.formTarget?.entryChoices)
+			throw new Error(JSON.stringify(result));
+		const carried = result.launch.formTarget.entryChoices.map(
+			({ selectionUuid, caseId }) => ({
+				selection: selectionUuid,
+				caseId,
+			}),
+		);
+		expect(carried).toEqual([
+			{ selection: first.uuid, caseId: "training-1" },
+			{ selection: second.uuid, caseId: secondId },
+		]);
+		const opened = await readFormOpeningAction(
+			{
+				...request,
+				entry: testUuid("visit-from-two-arguments"),
+				carried,
+			},
+			device,
+		);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		expect(opened.next).toBeUndefined();
+		expect(opened.projection.choices).toEqual(carried);
+		expect(opened.projection.primaryCaseIds).toEqual([secondId]);
+		const fieldUuid = doc.fieldOrder[request.form].find(
+			(id) => doc.fields[id].id === "note",
+		);
+		if (!fieldUuid) throw new Error("The visit needs a notes question");
+		const answer = "Linked visit review";
+		const sent = await submitFormAction(
+			{
+				kind: "followup",
+				caseIds: [secondId],
+				formUuid: request.form,
+				entryKey: testUuid("visit-from-two-arguments"),
+				attachmentRefs: [],
+				operationAnswers: { root: [{ fieldUuid, value: answer }], repeats: [] },
+				formOpening: { module, run: request.run, evidence: opened.evidence },
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			request.run,
+		);
+		expect(sent.kind, JSON.stringify(sent)).toBe("followup");
+		const { rows } = await pool.query(
+			`SELECT case_id, properties->>'first_note' = $2 AS first,
+					properties->>'second_note' = $2 AS second
+				FROM cases WHERE app_id = $1 AND case_id LIKE 'training-%' ORDER BY case_id`,
+			[app, answer],
+		);
+		expect(rows).toEqual(
+			["training-1", "training-2", "training-3"].map((case_id) => ({
+				case_id,
+				first: case_id === "training-1",
+				second: case_id === secondId ? true : null,
+			})),
+		);
+	},
+);
+
 it("holds a later linked choice until the worker picks the earlier record from the same list", async () => {
 	const { request, device, doc, next } = await openPracticeForm(3);
 	const manual = doc.forms[request.form].caseSelections?.filter(

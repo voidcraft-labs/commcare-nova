@@ -10,6 +10,7 @@ import type { ReceiptRunTransition } from "./engine/formOpeningSnapshot";
 
 export interface EntryPointSelection {
 	readonly moduleUuid: Uuid;
+	readonly selectionUuid?: Uuid;
 	readonly caseIds: readonly string[];
 }
 export type EndpointArgumentEdit =
@@ -31,6 +32,7 @@ export type EntryPointLaunchSelection =
 	| EntryPointSelection
 	| {
 			readonly moduleUuid: Uuid;
+			readonly selectionUuid?: Uuid;
 			readonly argumentDraft: {
 				readonly id: Uuid;
 				readonly editRevision: Uuid;

@@ -1,6 +1,8 @@
 import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
 import {
 	type BlueprintDoc,
+	entrySelectionKey,
+	matchSuppliedEntrySelections,
 	moduleEntriesOffTheMenu,
 	moduleFormsReadSearch,
 	moduleHasOwnScreen,
@@ -8,11 +10,18 @@ import {
 	suppliedCreationIssue,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	formCaseSelections,
+	ownFormSelectionIndex,
+} from "@/lib/domain/advancedEntryDatums";
 import { entryPointInventory } from "@/lib/domain/entryPoints";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
-import type { PreviewMenuCaseSelection } from "@/lib/session/types";
+import type {
+	PreviewEntryChoice,
+	PreviewMenuCaseSelection,
+} from "@/lib/session/types";
 import { parentCaseConstraint } from "./caseSelectionNavigation";
 import { caseRowToFormPreload } from "./engine/caseDataBindingClient";
 import { readPreviewScreen } from "./engine/dataRefusal";
@@ -101,11 +110,8 @@ export function prepareEntryPointLaunch(args: {
 		creations,
 	);
 	if (creationIssue) return refuse(creationIssue);
-	if (
-		args.selections.length !== required.length ||
-		new Set(args.selections.map((x) => x.moduleUuid)).size !==
-			args.selections.length
-	)
+	const supplied = matchSuppliedEntrySelections(required, args.selections);
+	if (!supplied)
 		return refuse("Choose cases for each required selection and try again.");
 	const rows = new Map(args.database.rows.map((row) => [row.case_id, row]));
 	const unavailableIds = new Set([
@@ -128,10 +134,9 @@ export function prepareEntryPointLaunch(args: {
 	// This plan crosses a Server Action boundary; React requires plain objects.
 	const menuSelections: Record<string, PreviewMenuCaseSelection> = {};
 	const firstMenuSelections: Record<string, PreviewMenuCaseSelection> = {};
-	for (const requirement of required) {
-		const selection = args.selections.find(
-			(x) => x.moduleUuid === requirement.moduleUuid,
-		);
+	const entryChoices: PreviewEntryChoice[] = [];
+	for (const [index, requirement] of required.entries()) {
+		const selection = supplied[index];
 		// Formplayer instantiates every argument value in its supplied
 		// order. The limit on the list only governs the worker's checks.
 		if (
@@ -169,7 +174,7 @@ export function prepareEntryPointLaunch(args: {
 			return refuse(
 				"One or more cases are unavailable to this Preview worker. Choose cases this worker has. Preview uses this worker’s cases, including ones they chose from a search.",
 			);
-		menuSelections[requirement.moduleUuid] = {
+		const menuChoice = {
 			caseType: requirement.caseType,
 			cases: selectedRows.map((row) => {
 				if (!row)
@@ -190,24 +195,32 @@ export function prepareEntryPointLaunch(args: {
 				};
 			}),
 		};
+		menuSelections[entrySelectionKey(requirement)] = menuChoice;
+		menuSelections[requirement.moduleUuid] ??= menuChoice;
+		if (requirement.selectionUuid) {
+			const [choice] = menuChoice.cases;
+			if (choice)
+				entryChoices.push({
+					...choice,
+					selectionUuid: requirement.selectionUuid,
+				});
+		}
 		for (const recipient of requirement.destinationConsumers ?? [])
 			menuSelections[recipient] = carriedFirstMenuSelection(
-				menuSelections[requirement.moduleUuid],
+				menuChoice,
 				requirement.moduleUuid,
 			);
 		for (const recipient of requirement.firstMenuConsumers ?? []) {
 			if (args.rules.poppedEntrySelections === "session")
 				firstMenuSelections[recipient] =
 					recipient === requirement.moduleUuid
-						? menuSelections[requirement.moduleUuid]
-						: carriedFirstMenuSelection(
-								menuSelections[requirement.moduleUuid],
-								requirement.moduleUuid,
-							);
+						? menuChoice
+						: carriedFirstMenuSelection(menuChoice, requirement.moduleUuid);
 		}
 	}
 	for (const requirement of required) {
 		if (
+			requirement.selectionUuid !== undefined ||
 			(args.verifyParentInBrowseDatum && requirement.cardinality === "one") ||
 			args.doc.modules[requirement.moduleUuid]?.parentCaseModuleUuid ===
 				undefined
@@ -246,6 +259,19 @@ export function prepareEntryPointLaunch(args: {
 				);
 		}
 	}
+
+	const target = item.target;
+	const ownIndex =
+		target.kind === "form" && entryChoices.length > 0
+			? ownFormSelectionIndex(args.doc, target.formUuid)
+			: undefined;
+	const ownSelection =
+		target.kind === "form" && ownIndex !== undefined
+			? formCaseSelections(args.doc, target.formUuid)[ownIndex]?.uuid
+			: undefined;
+	const ownEntryChoice = entryChoices.find(
+		({ selectionUuid }) => selectionUuid === ownSelection,
+	);
 	const deviceCases: NavigationDeviceCases = {
 		snapshot: args.database,
 		caseTypes: args.doc.caseTypes ?? [],
@@ -312,13 +338,19 @@ export function prepareEntryPointLaunch(args: {
 				item.target.moduleUuid,
 				menuSelections,
 			).selectedCase;
+			const caseId =
+				entryChoices.length > 0
+					? ownEntryChoice?.caseId
+					: selection?.cases.length === 1
+						? selection.cases[0].caseId
+						: undefined;
 			const selectedCase =
-				selection?.cases.length === 1
+				caseId !== undefined
 					? navigationSelectedCase(
 							args.doc,
 							item.target.moduleUuid,
 							item.target.formUuid,
-							selection.cases[0].caseId,
+							caseId,
 							caseListStepSession(args.doc, item.target.moduleUuid, {
 								menuSelections,
 								caseDatabase: args.database,
@@ -352,7 +384,6 @@ export function prepareEntryPointLaunch(args: {
 				);
 		}
 	}
-	const target = item.target;
 	/* Web Apps' claim frame posts a claim for each chosen case missing from its restore before it
 	 * navigates, except in a menu whose forms read the search; Android keeps
 	 * only the last command and never reaches the claim. */
@@ -363,7 +394,7 @@ export function prepareEntryPointLaunch(args: {
 					...new Set(
 						required.flatMap(
 							(requirement) =>
-								menuSelections[requirement.moduleUuid]?.cases
+								menuSelections[entrySelectionKey(requirement)]?.cases
 									.map((choice) => choice.caseId)
 									.filter((caseId) => !rows.has(caseId)) ?? [],
 						),
@@ -397,18 +428,22 @@ export function prepareEntryPointLaunch(args: {
 				? {
 						formTarget: {
 							formUuid: target.formUuid,
+							...(entryChoices.length > 0 && { entryChoices }),
 							...(creations.length > 0 && {
 								entrySupplies: {
 									entryPointUuid: args.entryPointUuid,
 									creations,
 								},
 							}),
-							cases:
-								previewMenuCaseContext(
-									{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
-									target.moduleUuid,
-									menuSelections,
-								).selectedCase?.cases ?? [],
+							cases: entryChoices.length
+								? ownEntryChoice
+									? [ownEntryChoice]
+									: []
+								: (previewMenuCaseContext(
+										{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
+										target.moduleUuid,
+										menuSelections,
+									).selectedCase?.cases ?? []),
 						},
 					}
 				: {}),

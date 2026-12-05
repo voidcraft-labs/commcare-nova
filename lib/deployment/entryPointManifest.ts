@@ -8,6 +8,7 @@ import { buildLookupFixtures } from "@/lib/commcare/lookup/fixtures";
 import type { RuntimeTarget } from "@/lib/commcare/runtimeTarget";
 import type { HqApplication } from "@/lib/commcare/types";
 import { entryPointInventory } from "@/lib/domain";
+import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import type { PreparedExportBoundary } from "@/lib/export/boundaryValidation";
 import type { PublishedEntryPoint } from "./entryPointTypes";
 
@@ -52,6 +53,13 @@ export function publishedEntryPoints(
 		if (!signature)
 			throw new Error("The compiled suite omitted a published entry point.");
 		const projection = projectEntryPoint(loweredDoc, target, ctx);
+		const names = new Map(
+			(target.kind === "form" &&
+			projection.requiredSelections.some(({ selectionUuid }) => selectionUuid)
+				? formCaseSelections(loweredDoc, target.formUuid)
+				: []
+			).map(({ uuid, name }) => [uuid, name]),
+		);
 		return {
 			target,
 			uuid: entryPoint.uuid,
@@ -61,8 +69,19 @@ export function publishedEntryPoints(
 			 * projection's Preview-only fields (where Android keeps a case on
 			 * Home) stay out of it. */
 			requiredSelections: projection.requiredSelections.map(
-				({ moduleUuid, caseType, cardinality, maximum, argumentId }) => ({
+				({
 					moduleUuid,
+					selectionUuid,
+					caseType,
+					cardinality,
+					maximum,
+					argumentId,
+				}) => ({
+					moduleUuid,
+					...(selectionUuid && {
+						selectionUuid,
+						selectionName: names.get(selectionUuid),
+					}),
 					caseType,
 					cardinality,
 					maximum,
