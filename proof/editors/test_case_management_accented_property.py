@@ -121,11 +121,12 @@ def test_basic_case_management_saves_the_accented_key_without_changing_its_spell
 @pytest.mark.parametrize(("key", "submits"), [
     (ACCENTED, True), ("aЖ", True), ("aΩ", True), ("aⅣ", False),
 ], ids=["accented", "cyrillic", "greek", "roman-numeral"])
-def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypatch, evidence, key, submits):
+def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypatch, key, submits):
     from corehq.form_processor.models import CommCareCase
 
     from proof.android import observe
     from proof.android.hq import DevicePeer
+    from proof.editors.conftest import write_evidence
     from proof.formplayer import hq as forms_hq
     from proof.observe import casedata
     from proof.observe.record import Blobs
@@ -154,7 +155,7 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
                 installation_languages=("en",), views=True, sent=sent, stored=stored,
             )
             walk = blobs.get_json(result["answer"])["walks"]["m0-f0"]
-            evidence("android-basic-property-name", {"key": key, "walk": walk, "hq": received_properties})
+            write_evidence("android-basic-property-name", {"key": key, "walk": walk, "hq": received_properties})
             if not submits:
                 assert sent == [] and received_properties == [], walk
                 assert key in json.dumps(walk, ensure_ascii=False), walk
