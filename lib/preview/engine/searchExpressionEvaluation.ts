@@ -83,6 +83,7 @@ import { setStartingRangeValues } from "./searchRangeAnswer";
 import {
 	type CaseDatabaseSnapshot,
 	SEARCH_INPUT_INSTANCE_ID,
+	searchInputXPathInstance,
 	searchScreenXPathInstances,
 	secondaryXPathInstances,
 } from "./xpathInstances";
@@ -103,6 +104,11 @@ export interface PreviewSearchEnvironment {
 	readonly caseDatabase?: CaseDatabaseSnapshot | null;
 	readonly installationProfileUuid?: Uuid;
 	readonly searchFormCommand?: Extract<CalloutCommand, { kind: "form" }>;
+	/** Answer records of completed inline queries on this worker’s route. */
+	readonly earlierSearchAnswers?: ReadonlyMap<
+		Uuid,
+		Readonly<Record<string, string>>
+	>;
 }
 
 const searchProjectionDeclarations = new WeakMap<
@@ -672,6 +678,11 @@ export function resolveSearchInputChoices(
 		if (searchChoicesReadRestoredCases([input]) && !caseDatabase)
 			return undefined;
 		const options = input.options;
+		const slot = searchInputContext(
+			environment,
+			input.uuid,
+			"search_choice_rows",
+		);
 		if (
 			searchChoiceExpressions(options).some(
 				(expression) => !expressionLookupsCovered(expression, lookup),
@@ -709,6 +720,16 @@ export function resolveSearchInputChoices(
 				organization: doc,
 			}),
 		);
+		for (const [supplier, name] of slot.searchChoiceSuppliers ?? []) {
+			const answers = environment.earlierSearchAnswers?.get(supplier);
+			if (answers) {
+				const id = `search-input:results:${name}` as const;
+				available.set(
+					id,
+					searchInputXPathInstance(new Map(Object.entries(answers)), id),
+				);
+			}
+		}
 		for (const [id, declaration] of declared ?? [])
 			if (
 				declaration !== searchChoiceFixtureSource(id) &&

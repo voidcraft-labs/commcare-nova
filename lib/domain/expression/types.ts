@@ -522,9 +522,10 @@ const choiceRowNodeSchema = z.strictObject({
 		])
 		.optional(),
 });
-/** The collection of answers supplied by the Search screen itself. */
+/** A collection of answers from the current or a completed named Search. */
 const searchFieldNodesSchema = z.strictObject({
 	kind: z.literal("search-field-nodes"),
+	supplier: uuidSchema.optional(),
 	legacySearchInstance: z.literal(true).optional(),
 	anyChild: z.literal(true).optional(),
 });

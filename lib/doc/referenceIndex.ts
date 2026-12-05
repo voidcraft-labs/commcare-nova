@@ -1208,6 +1208,10 @@ function termEdges(
 		case "repeat-row":
 			sink.edge(entityTargetKey(term.repeat), slot);
 			return;
+		case "search-field-nodes":
+			if (term.supplier !== undefined)
+				sink.edge(entityTargetKey(term.supplier), slot);
+			return;
 		case "input":
 			sink.edge(entityTargetKey(term.searchInputUuid), slot);
 			if (term.supplier !== undefined)
@@ -1302,7 +1306,6 @@ function termEdges(
 		case "literal":
 		case "restored-links":
 		case "choice-row-node":
-		case "search-field-nodes":
 		case "restored-property":
 		case "search-result-field":
 		case "case-row-type":

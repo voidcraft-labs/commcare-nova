@@ -277,6 +277,17 @@ export function startingDatetimeWire(
 	return deviceTemporalValue(normalized, context);
 }
 /** The context `toWire` emits in, and the expression normalized in it. */
+function suppliedSearchChoiceInstance(
+	supplier: Uuid | undefined,
+	types: ExpressionContext,
+): SearchInputInstanceId | undefined {
+	const name =
+		supplier === undefined
+			? undefined
+			: types.searchChoiceSuppliers?.get(supplier);
+	return name === undefined ? undefined : `search-input:results:${name}`;
+}
+
 function prepareWire(
 	expr: Expression,
 	ctx: WireBuildContext,
@@ -627,7 +638,9 @@ function term(input: Term, ctx: Context): WireExpr {
 			return w.str(input.caseType);
 		case "search-field-nodes": {
 			const instance = searchInputInstance(
-				bindings.searchInputInstanceId ?? "search-input:results",
+				suppliedSearchChoiceInstance(input.supplier, ctx.types) ??
+					bindings.searchInputInstanceId ??
+					"search-input:results",
 			);
 			return w.instance(
 				input.legacySearchInstance
@@ -786,6 +799,7 @@ function term(input: Term, ctx: Context): WireExpr {
 				);
 			const id =
 				bindings.searchAnswerInstances?.get(input.searchInputUuid) ??
+				suppliedSearchChoiceInstance(input.supplier, ctx.types) ??
 				bindings.searchInputInstanceId ??
 				"search-input:results";
 			const instance = searchInputInstance(id);

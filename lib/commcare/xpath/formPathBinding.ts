@@ -793,8 +793,14 @@ function instancePath(
 		id.startsWith("search-input:results:") ||
 		(searchChoice && id === "search-input")
 	) {
+		const earlierSearch = searchChoice
+			? [...(context.searchChoiceSuppliers ?? [])].find(
+					([, name]) => id === `search-input:results:${name}`,
+				)?.[0]
+			: undefined;
 		if (
 			searchChoice &&
+			earlierSearch === undefined &&
 			id !== "search-input" &&
 			context.slot.entity === "module" &&
 			id !==
@@ -805,7 +811,7 @@ function instancePath(
 			refuse(
 				"search-answer-unloaded",
 				whole,
-				"This choice path needs the answers from this Search.",
+				"This choice needs answers from a Search that hasn't run on every route to this screen.",
 			);
 		// Core builds this instance as <input><field name="…">answer</field>
 		// …</input> (`VirtualInstances.java::buildSearchInputInstance`), so an
@@ -833,6 +839,7 @@ function instancePath(
 			const rows = binder.term(
 				{
 					kind: "search-field-nodes",
+					...(earlierSearch !== undefined && { supplier: earlierSearch }),
 					...(anyField && { anyChild: true as const }),
 					...(id === "search-input" && { legacySearchInstance: true as const }),
 				},
@@ -897,7 +904,8 @@ function instancePath(
 				"This form’s entry has not loaded that search. Choose a case through this search to use its answers.",
 			);
 		const external =
-			supplier?.module === form?.moduleUuid ? undefined : supplier?.module;
+			earlierSearch ??
+			(supplier?.module === form?.moduleUuid ? undefined : supplier?.module);
 		const input = fields?.find(
 			(input) =>
 				("wireName" in input ? (input.wireName ?? input.name) : input.name) ===

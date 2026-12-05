@@ -4082,7 +4082,9 @@ function inferTerm(
 			const inputs =
 				"bindings" in ctx ? ctx.bindings.knownInputs : ctx.profile.searchInputs;
 			const input = inputs.find(
-				(candidate) => candidate.uuid === term.searchInputUuid,
+				(candidate) =>
+					candidate.uuid === term.searchInputUuid &&
+					(!("slot" in ctx) || candidate.supplier === term.supplier),
 			);
 			return input === undefined
 				? fail(
@@ -4416,7 +4418,11 @@ function inferTerm(
 				? nodes(ctx.projectedNode === "lookup-count" ? "int" : "text", "string")
 				: fail("row-scope", "This expression reads one choice row.");
 		case "search-field-nodes":
-			return "slot" in ctx && isSearchChoiceSlot(ctx.slot.slot)
+			return "slot" in ctx &&
+				isSearchChoiceSlot(ctx.slot.slot) &&
+				(term.supplier === undefined ||
+					(!term.legacySearchInstance &&
+						ctx.searchChoiceSuppliers?.has(term.supplier)))
 				? nodes("text", "string", "many")
 				: fail(
 						"row-scope",
