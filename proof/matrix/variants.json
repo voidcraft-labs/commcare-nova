@@ -33341,12 +33341,17 @@
 		"holds": [
 			{
 				"key": ["form", { "$xmlns": [0, 1] }],
-				"pointer": "/caseOperations/1/rename/parts/0/term/value",
+				"pointer": "/caseOperations/0/name/parts/0/term/value",
 				"value": "  "
 			},
 			{
 				"key": ["form", { "$xmlns": [0, 1] }],
-				"pointer": "/caseOperations/1/placement/rawRename",
+				"pointer": "/caseOperations/0/name/parts/1/term/value",
+				"value": "Reopened  "
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/0/placement/rawRename",
 				"value": true
 			}
 		]

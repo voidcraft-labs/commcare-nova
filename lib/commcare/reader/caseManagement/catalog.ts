@@ -15,6 +15,7 @@ import {
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
 	caseListColumnTextShows,
+	type Module,
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
@@ -33,6 +34,7 @@ import {
 } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
+import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import {
 	hiddenWriterVerdicts,
@@ -62,6 +64,7 @@ import {
 import { declaredTypeHolds } from "../../validator/rules/fieldKindMatchesPropertyType";
 import { rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
+import { additionalListTypesOf } from "../caseList/sourceRecordTypes";
 import { defineClaims, refuse, take } from "../claims";
 import type { DraftApp, DraftForm, ReadContext } from "../context";
 import {
@@ -598,6 +601,9 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		const stored = module.module.caseType ?? module.json.peek("case_type");
 		noteType(caseTypes, typeof stored === "string" ? stored : undefined);
 	}
+	for (const module of app.modules)
+		for (const type of additionalListTypesOf(module.json.peek("search_config")))
+			noteType(caseTypes, type);
 	const links: ReadLink[] = [];
 	const writes: CatalogWrite[] = [];
 	const linkedWrites: CatalogWrite[] = [];
@@ -983,36 +989,23 @@ function fieldsOf(
  *  whose read the list's field prints, and a field's with a `via` on the type
  *  the relation reaches, whose read the search's own filter prints. */
 function listProperties(
-	module: Readonly<Record<string, unknown>>,
+	doc: BlueprintDoc,
+	module: Module,
 	caseType: string,
 	caseTypes: Parameters<typeof resolveRelationDestination>[2],
 ): { caseType: string; property: string }[] {
 	const out: { caseType: string; property: string }[] = [];
-	const config = module.caseListConfig as
-		| {
-				columns?: readonly Readonly<Record<string, unknown>>[];
-				searchInputs?: readonly Readonly<Record<string, unknown>>[];
-		  }
-		| undefined;
+	const config = module.caseListConfig;
 	for (const column of config?.columns ?? []) {
-		if (typeof column.field !== "string") continue;
+		if (column.kind === "calculated") continue;
 		// The worker's own record is no case type the app declares: a column
 		// reads its property as the record holds it, declared or not.
 		if (column.readFrom === "worker-record") continue;
-		if (column.via === undefined) {
-			out.push({ caseType, property: column.field });
-			continue;
+		for (const origin of columnCaseScopes(doc, module, column)) {
+			const type = columnPropertyCaseType(column, origin, caseTypes);
+			if (type !== undefined)
+				out.push({ caseType: type, property: column.field });
 		}
-		const destination = resolveRelationDestination(
-			{
-				kind: "ancestor",
-				via: column.via,
-			} as Parameters<typeof resolveRelationDestination>[0],
-			caseType,
-			caseTypes,
-		);
-		if (destination.ok)
-			out.push({ caseType: destination.caseType, property: column.field });
 	}
 	for (const input of config?.searchInputs ?? []) {
 		if (input.kind !== "simple" || typeof input.property !== "string") continue;
@@ -1021,7 +1014,7 @@ function listProperties(
 			continue;
 		}
 		const destination = resolveRelationDestination(
-			input.via as Parameters<typeof resolveRelationDestination>[0],
+			input.via,
 			caseType,
 			caseTypes,
 		);
@@ -1344,8 +1337,11 @@ export function catalogAsRead(
 				if (owner !== undefined) noteProperty(draft, owner, lookup);
 			}
 			if (module?.caseType === undefined) continue;
+			for (const type of module.caseListConfig?.additionalCaseTypes ?? [])
+				noteType(draft, type);
 			for (const one of listProperties(
-				module as unknown as Readonly<Record<string, unknown>>,
+				doc,
+				module,
 				module.caseType,
 				effectiveTypes,
 			)) {
@@ -1361,8 +1357,6 @@ export function catalogAsRead(
 					draft.push({ name: one.caseType, properties: [] });
 				noteProperty(draft, one.caseType, one.property);
 			}
-			for (const type of module.caseListConfig?.additionalCaseTypes ?? [])
-				noteType(draft, type);
 			for (const filter of module.caseListConfig?.searchFilters ?? [])
 				if ("kind" in filter && filter.kind === "request-record-type")
 					noteType(draft, filter.caseType);
