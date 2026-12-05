@@ -42,6 +42,7 @@ import {
 } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { up as migrateSubmittedPropertyValues } from "../../migrations/20261210020000_submitted_property_values";
+import { nativeSearchPropertyText } from "../../postgres/nativeSearchMatching";
 import { PostgresCaseStore } from "../../postgres/store";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import {
@@ -90,6 +91,54 @@ function context(
 		compilePredicate: (predicate, ctx) => compilePredicate(predicate, ctx),
 	};
 }
+
+test("indexes and restores a legacy case with no status as open", async ({
+	db,
+}) => {
+	await seed(db);
+	for (const [caseId, status] of [
+		[CHILD, null],
+		[SECOND, "closed"],
+	] as const)
+		await db
+			.updateTable("cases")
+			.where("app_id", "=", APP)
+			.where("case_id", "=", caseId)
+			.set({ status })
+			.execute();
+
+	const status = term(prop("visit", "status"));
+	const rows = await db
+		.selectFrom("cases as c")
+		.select([
+			"c.case_id",
+			nativeSearchPropertyText("@status").as("indexed"),
+			compileExpression(status, context(db, "UTC", "search")).as("search"),
+			compileExpression(status, context(db, "UTC", "results")).as("results"),
+			compileExpression(status, context(db, "UTC", "casedb")).as("restored"),
+		])
+		.where("c.app_id", "=", APP)
+		.where("c.case_type", "=", "visit")
+		.orderBy("c.case_id")
+		.execute();
+
+	expect(rows).toEqual([
+		{
+			case_id: CHILD,
+			indexed: "open",
+			search: "open",
+			results: "open",
+			restored: "open",
+		},
+		{
+			case_id: SECOND,
+			indexed: "closed",
+			search: "closed",
+			results: "closed",
+			restored: "closed",
+		},
+	]);
+});
 
 test("keeps the explicit offset in device reads and compares Time leaves as text", async ({
 	db,
