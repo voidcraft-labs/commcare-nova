@@ -6803,3 +6803,96 @@ it.each(["browse", "search"] as const)(
 		await step({ kind: "finish" });
 	},
 );
+
+it("uses the HQ language value in signed Preview list and Details calculations", {
+	timeout: 30_000,
+}, async () => {
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/calculated-detail-language.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...source, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const original = { ...reading.doc, appId: scope.appId };
+	const [menu] = original.moduleOrder;
+	const [, form] = original.formOrder[menu];
+	const edit = mutationCommitVerdict(
+		original,
+		[{ kind: "renameModule", uuid: menu, newId: "Household language values" }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+	const doc = edit.nextDoc;
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(doc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	const call = sharedJourneyCalls(doc);
+	for (const [language, expected] of [
+		["eng", "worker-zone-1"],
+		["fra", "worker-zone-2"],
+	] as const) {
+		let current = stepSchema.parse(
+			await call("startAppTest", {
+				purpose: "Read the calculated household language value",
+				platform: "web-apps",
+				language: { language },
+				scenario: {
+					records: [
+						{ id: "locale-household", caseType: "household", name: "Amina" },
+					],
+				},
+			}),
+		);
+		const step = async (action: AppTestAction) => {
+			current = stepSchema.parse(
+				await call("continueAppTest", {
+					testId: current.testId,
+					expectedStep: current.step,
+					action,
+				}),
+			);
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		try {
+			const menuObservation = await step({ kind: "menu", moduleUuid: menu });
+			const listed =
+				menuObservation.screen === "menu"
+					? await step({ kind: "form", formUuid: form })
+					: menuObservation;
+			expect(listed).toMatchObject({
+				renderedResults: {
+					rows: [
+						{
+							recordId: "locale-household",
+							cells: expect.arrayContaining([
+								expect.objectContaining({
+									label: "List",
+									text: `List: ${expected}`,
+								}),
+							]),
+						},
+					],
+				},
+			});
+			expect(
+				await step({ kind: "select", caseIds: ["locale-household"] }),
+			).toMatchObject({
+				screen: "details",
+				fields: expect.arrayContaining([
+					expect.objectContaining({
+						label: "Details",
+						text: `Details: ${expected}`,
+					}),
+				]),
+			});
+		} finally {
+			await step({ kind: "finish" });
+		}
+	}
+});

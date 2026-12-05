@@ -96,7 +96,7 @@ def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driv
 
 
 def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_name, *, evidence=None,
-                      expected_finding=None, review_prompt=None, detail_tab=None):
+                      expected_finding=None, review_prompt=None, detail_tab=None, review_detail_language=False):
     from corehq import privileges
 
     from proof.hq import redis as hq_redis
@@ -148,7 +148,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
     edited = operations.held_app(unit, app_id)
     assert edited.modules[menu_index].unique_id == module.unique_id
     assert edited.modules[menu_index].name["en"] == changed_name
-    section = pages.CASE_DETAIL if detail_tab is not None else pages.CASE_SEARCH
+    section = pages.CASE_DETAIL if detail_tab is not None or review_detail_language else pages.CASE_SEARCH
     reopened = pages.fresh_section_save(editor_driver, unit, section, app_id, module.unique_id)
     assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
     saved_app = operations.held_app(unit, app_id)
@@ -180,6 +180,29 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         assert new_tab == {**old_tab, "title": updated_label}, incoming
         if evidence is not None:
             evidence("case-detail-review", incoming["review"])
+    if review_detail_language:
+        request = {
+            "id": "reopened-detail-language", "mode": "first-read", "input": capture(credential),
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+        [adopted] = retain.run_bundle([request])
+        assert adopted["kind"] == "read", adopted
+        previous = {key: value for key, value in adopted["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
+        updated = "worker-zone-reviewed-in-hq"
+        ops.set_json(authoring, app_id, "/translations/fr/lang.current", updated)
+        [incoming] = retain.run_bundle([{
+            **request, "id": "reviewed-detail-language", "input": capture(credential),
+            "expected": previous, "reviewChanges": True,
+        }])
+        assert incoming["kind"] == "read" and incoming["review"]["kind"] == "changes", incoming
+        key = "tu1:9:generated3:app14:detailLanguage"
+        old_words = previous["localization"]["translations"]["fra"]
+        new_words = incoming["review"]["target"]["localization"]["translations"]["fra"]
+        assert old_words[key]["value"] == "worker-zone-2", old_words
+        assert new_words == {**old_words, key: {**old_words[key], "value": updated}}, incoming
+        if evidence is not None:
+            evidence("case-detail-language-review", incoming["review"])
     if review_prompt is not None:
         position, = [
             index for index, field in enumerate(saved_app.modules[menu_index].search_config.properties)
