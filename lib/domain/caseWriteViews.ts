@@ -398,7 +398,9 @@ function deriveFormViews(
 			slot: "name" | "owner",
 			value: Expression | undefined,
 		): void => {
-			const read = caseWriteValueField(value);
+			const day =
+				slot === "name" ? caseNameCalendarDayRead(doc, value) : undefined;
+			const read = caseWriteValueField(day ?? value);
 			if (read === undefined) return;
 			add(
 				{
@@ -412,6 +414,7 @@ function deriveFormViews(
 							? operation.nameOnlyIfChanged
 							: operation.ownerOnlyIfChanged) === true,
 					link: read.link,
+					...(day !== undefined && { calendarDay: true }),
 					destination,
 				},
 				read.field,
