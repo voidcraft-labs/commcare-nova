@@ -240,6 +240,56 @@ def test_generated_navigation_icon_needs_a_file_in_the_full_release(
     assert visit["image"]["held"] == expected_file, visit
 
 
+@pytest.mark.parametrize("address", [
+    "not-an-installation-file", "/hq/multimedia/file/missing.png", "jr://unmapped/icon.png",
+], ids=["bare-name", "root-relative", "unknown-mount"])
+def test_hq_saves_a_generated_icon_address_android_cannot_resolve(
+    hq, android_documents, android_walk_evidence, address,
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    key = "modules.m0.icon"
+    document = android_documents[DOCUMENT]
+    with published(document, None) as app:
+        def change(stored):
+            author = Authoring(app.unit, {}, document.id, operation=app.unit.operation)
+            _pages.save_ui_translations(author, app.app_id, {"en": {key: address}})
+            saved = operations.held_app(app.unit, app.app_id)
+            assert saved.translations["en"][key] == address
+            stored.clear()
+            stored.update(saved.to_json())
+
+        with formplayer_hq.serve(app.unit, document, app.app_id, change=change) as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as files:
+                assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == address
+            blobs = Blobs()
+            observed = nav(served, blobs, label="unresolved-generated-icon", archive=archive, paths=[[]])
+            answer = blobs.get_json(observed["answer"])
+
+    android_walk_evidence(answer)
+    assert answer["install"] == "Installed", answer
+    assert answer["signIn"].startswith("Success("), answer
+    walk = answer["navs"][FIRST_MENU]
+    assert "raised" not in walk, walk
+    (visit,) = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
+    assert visit["image"] is None or (
+        visit["image"]["uri"] == address
+        and visit["image"]["held"] in (False, "raised InvalidReferenceException")
+    ), visit
+
+
 def test_other_language_carrier_only_packages_a_generated_icon_when_the_profile_includes_it(
     hq, android_documents, android_walk_evidence
 ):

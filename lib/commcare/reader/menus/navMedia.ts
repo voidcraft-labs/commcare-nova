@@ -20,6 +20,7 @@ import {
 	isNavigationIconAddress,
 	isRetainedNavigationAudioAddress,
 	isUnmappedNavigationRecording,
+	isUnresolvedNavigationIconAddress,
 	type NavigationMedia,
 	navigationAudioAddress,
 	navigationIconAddress,
@@ -313,6 +314,10 @@ const generatedIconAddress = take(
 	"application-and-settings/translations-generated-navigation-icon-address",
 	"schema:Application.translations",
 );
+const generatedUnresolvedIconAddress = take(
+	"application-and-settings/translations-generated-navigation-unresolved-icon-address",
+	"schema:Application.translations",
+);
 const generatedAudioAddress = take(
 	"application-and-settings/translations-generated-navigation-audio-without-local-reference",
 	"schema:Application.translations",
@@ -352,6 +357,7 @@ const generatedMediaNoEffect = account(
 defineClaims("menus.navMedia", {
 	generatedMediaClaim,
 	generatedIconAddress,
+	generatedUnresolvedIconAddress,
 	generatedAudioAddress,
 	generatedMediaNotPackaged,
 	generatedMenuIconWithoutMapping,
@@ -1053,7 +1059,9 @@ export function accountNavigationMediaOverride(
 					? retainedLocalNavigationAddress(ctx, override)
 					: audio
 						? generatedAudioAddress
-						: generatedIconAddress,
+						: isNavigationIconAddress(override.path)
+							? generatedIconAddress
+							: generatedUnresolvedIconAddress,
 				() => override.path,
 			).value;
 		} else {
@@ -1152,7 +1160,8 @@ function readOverrides(
 		const retainsAddress =
 			mediaKind === "audio"
 				? isRetainedNavigationAudioAddress(path)
-				: isNavigationIconAddress(path);
+				: isNavigationIconAddress(path) ||
+					isUnresolvedNavigationIconAddress(path);
 		if (resolution.kind === "no-entry" && retainsAddress) {
 			overrides.set(tag, { address: path });
 			acceptedOverrides.set(held, {

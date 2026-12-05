@@ -1402,35 +1402,48 @@ describe("an override of a generated media key in `translations`", () => {
 	});
 
 	it.each([
-		["jr://file/commcare/image/unmapped.png", undefined],
+		[
+			"jr://file/commcare/image/unmapped.png",
+			"translations-generated-menu-icon-without-mapping",
+		],
 		[
 			"not-an-installation-file",
-			"translations-generated-navigation-file-not-packaged",
+			"translations-generated-navigation-unresolved-icon-address",
 		],
 	])(
-		"distinguishes an unmapped local icon from an unrecognized icon literal (%s)",
+		"keeps an unresolved generated navigation icon without a file hand-off (%s)",
 		async (path, entry) => {
 			const outcome = await readWithMedia(app(), (json) => {
 				json.modules[0].media_image = { en: MENU_ICON };
 				overriding(json, { "modules.m0.icon": path });
 			});
-			expect(findings(outcome)).toEqual(
-				entry ? [`application-and-settings/${entry}`] : [],
-			);
-			if (!entry) {
-				if (outcome.kind !== "read") throw new Error("The menu did not read.");
-				const doc = outcome.draft.doc;
-				expect(
-					doc.modules[doc.moduleOrder[0]].mediaByLanguage?.eng
-						?.iconAddressOverride,
-				).toBe(path);
-			}
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The menu did not read.");
+			const doc = outcome.draft.doc;
+			expect(
+				doc.modules[doc.moduleOrder[0]].mediaByLanguage?.eng
+					?.iconAddressOverride,
+			).toBe(path);
+			expect(translationEntries(outcome)).toContain(entry);
 			expect(outcome.claims.handOffs.map((ref) => ref.subject)).not.toContain(
 				path,
 			);
 			expect(translationEntries(outcome)).not.toContain(
 				"translations-generated-navigation-file",
 			);
+			const assets = manifestFor(doc);
+			const runtimeTarget = {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			} as const;
+			const { tables } = compileCczParts(
+				expandDoc(doc, { assets, runtimeTarget }),
+				doc.appName,
+				doc,
+				{ assets, runtimeTarget },
+			);
+			expect(tables.en.get("modules.m0.icon")).toBe(path);
 		},
 	);
 

@@ -261,6 +261,9 @@ in the installation. Android Preview shows the stop only when the current
 language resolves a network icon on a visible choice of the current screen.
 Other screens and languages continue with their own icons. Web Apps passes a direct lowercase HTTP
 address to the browser and consults the released media map for other values.
+For an address outside the media map, the Android reference mounts and the
+network schemes, the reader holds the exact locale value without adopting
+an asset. The menu falls back to its ordinary display when no image loads.
 A failed request for a direct HTTP icon leaves the reserved image area
 blank. Switching the item back to its shared icon removes the override.
 

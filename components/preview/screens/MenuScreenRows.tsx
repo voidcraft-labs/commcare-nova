@@ -18,6 +18,7 @@ import { usePreviewNavigationIconResetSource } from "@/lib/doc/hooks/usePreviewN
 import type { Form } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import { formTypeIcons } from "@/lib/domain/formTypeIcons";
+import { isNavigationIconAddress } from "@/lib/domain/navigationMedia";
 import type { PreviewCaseListMenuEntry } from "@/lib/preview/menuProjection";
 import { usePreviewPlatform } from "@/lib/session/hooks";
 import { PreviewMenuChoice, useMenuIconFit } from "./MenuLayout";
@@ -50,7 +51,8 @@ export function PreviewNavigationIcon({
 	const platform = usePreviewPlatform();
 	const backgroundSize = useMenuIconFit();
 	const stopAndroidMenu = useContext(AndroidNavigationIconScope);
-	if (platform === "android" && address && stopAndroidMenu !== undefined)
+	const online = address !== undefined && isNavigationIconAddress(address);
+	if (platform === "android" && online && stopAndroidMenu !== undefined)
 		return (
 			<AndroidNetworkIcon
 				className={className}
@@ -60,7 +62,7 @@ export function PreviewNavigationIcon({
 		);
 	if (assetId)
 		return <ProjectMediaImage assetId={assetId} alt="" className={className} />;
-	if (!address || platform !== "web-apps" || !address.startsWith("http://"))
+	if (!online || platform !== "web-apps" || !address.startsWith("http://"))
 		return fallback;
 	// Web Apps paints a direct address as a menu background, including
 	// the browser's loading and blank result when the image is unavailable.
