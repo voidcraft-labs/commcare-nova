@@ -116,6 +116,7 @@ from proof.checks.manifest_value_classes import (
     standalone_result_detail_fixed_text,
     standalone_result_calculation,
     standalone_result_detail_text,
+    standalone_result_detail_without_prompt,
     standalone_result_list_text,
     three_parent_links_text_prompt_key,
     two_parent_links_text_prompt_key,
@@ -143,6 +144,7 @@ SEARCH_DETAIL_PROJECTIONS = {
     "menus-and-case-lists/standalone-search-result-list-text": standalone_result_list_text,
     "menus-and-case-lists/standalone-search-result-detail-fixed-text": standalone_result_detail_fixed_text,
     "menus-and-case-lists/standalone-search-result-detail-text": standalone_result_detail_text,
+    "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt": standalone_result_detail_without_prompt,
     "menus-and-case-lists/inline-search-result-own-text-property": inline_search_result_own_text_property,
 }
 PARENT_USER_WRITE = "forms-and-case-writes/update-key-through-a-typed-user-index"
