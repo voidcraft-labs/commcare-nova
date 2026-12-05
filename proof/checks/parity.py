@@ -104,6 +104,8 @@ from proof.checks.manifest_value_classes import (
     save_to_case_before_optional_own_update,
     save_to_case_shared_whole_number_key,
     save_to_case_retype_property_types,
+    save_to_case_conditionally_replaces_text_with_date,
+    save_to_case_calculated_create_type,
     save_to_case_write_with_old_editor_type,
     a_direct_write_to_an_earlier_create_keeps_its_saved_type_label,
     worker_record_save_to_case_shape,
@@ -133,6 +135,7 @@ HQ_BUILD_REASON = "not-hq-buildable"
 DIRECT_PARENT_PROMPT = "case-search/prompt-key-matching-a-direct-parent-property"
 LATER_OWNER_ON_FRESH_CREATE = "questions/savetocase-guarded-owner-after-fresh-create"
 TYPED_CREATE = "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case"
+CALCULATED_CREATE_TYPE = "questions/savetocase-calculated-create-type"
 CHOSEN_CREATE_TYPE_WITH_LABEL = "questions/a-case-type-choice-with-its-original-editor-guard-label"
 UNICODE_PRIMARY_ROOT = "questions/answer-root-with-a-non-ascii-name"
 SEARCH_DETAIL_PROJECTIONS = {
@@ -586,7 +589,8 @@ REQUIRED_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-
 OPTIONAL_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-an-optional-date"
 DIRECT_CREATE_EDITOR_LABEL = "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label"
 RETYPE_OLD_EDITOR_LABEL = "questions/a-root-update-with-a-case-type-label-from-before-retype"
-RETYPE_ENTRIES = {RETYPE_TEXT_CHOICE, DATE_TO_TEXT, RETYPE_NUMERIC_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
+RETYPE_DATE_TEXT = "questions/retype-keeps-text-on-date-properties"
+RETYPE_ENTRIES = {RETYPE_DATE_TEXT, RETYPE_TEXT_CHOICE, DATE_TO_TEXT, RETYPE_NUMERIC_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
 REGISTRATION_ENTRIES = {PARENT_FOLLOW_UP, CHILD_REGISTRATION, ADVANCED_REGISTRATION}
 REGISTRATION_KEYS = {"schema:Module.case_list_form", "schema:AdvancedModule.case_list_form"}
 ADVANCED_TAG_KEYS = frozenset({"schema:AdvancedOpenCaseAction.case_tag", "schema:LoadUpdateAction.case_tag"})
@@ -1031,7 +1035,7 @@ def _forms_variant_uses(found, held, entries):
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
-        PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, GROUPED_PASSIVE_LABEL, REPEATED_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, GROUPED_PASSIVE_LABEL, REPEATED_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
     }.intersection(entries)
     if not wanted:
         return
@@ -1075,6 +1079,10 @@ def _forms_variant_uses(found, held, entries):
         if (TYPED_CREATE in wanted and use.key == "xform:model/bind@calculate"
                 and guarded_save_to_case_type_choice(use) in ("restore", "declared")):
             yield Decided(use, manifest_usage.HELD, (by_id[TYPED_CREATE],))
+        if (CALCULATED_CREATE_TYPE in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and save_to_case_calculated_create_type(use)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[CALCULATED_CREATE_TYPE],))
         if (CHOSEN_CREATE_TYPE_WITH_LABEL in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and guarded_save_to_case_type_choice(use) == "chosen-primary-label"):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
@@ -1113,6 +1121,8 @@ def _forms_variant_uses(found, held, entries):
             elif (types and types[0] in {"string", "select1", "listItem"} and types[1] in {"int", "integer", "double"}
                   and RETYPE_NUMERIC_TEXT in wanted):
                 yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_NUMERIC_TEXT],))
+            elif types == ("string", "date") and RETYPE_DATE_TEXT in wanted and save_to_case_conditionally_replaces_text_with_date(use):
+                yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_DATE_TEXT],))
             elif types == ("string", "date"):
                 required = save_to_case_retype_property_types(use, required_date=True) is not None
                 if required and REQUIRED_DATE_RETYPE in wanted:
@@ -1533,7 +1543,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         return record.standing == "not-yet", record.entry in resting
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
-        REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        REQUIRED_DATE_RETYPE, RETYPE_DATE_TEXT, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }

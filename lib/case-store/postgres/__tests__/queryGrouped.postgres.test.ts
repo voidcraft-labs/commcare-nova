@@ -24,10 +24,13 @@
 // `insert` calls `db.transaction()`, which Kysely lowers to a literal
 // `BEGIN` that cannot nest inside the shared-transaction fixture.
 
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
-import type { CaseTileConnectionPredicate } from "@/lib/domain/caseTileConnectionTest";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTilePositionOperand,
+} from "@/lib/domain/caseTileConnectionTest";
 import {
 	eq,
 	ifExpr,
@@ -70,6 +73,28 @@ beforeEach(async () => {
 		INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
 		VALUES ('${APP_ID}', 'owner-a', '${PROJECT_ID}', 'Grouped', 'grouped')
 	`);
+});
+
+it("uses Java's binary64 overflow, underflow and remainder in connection calculations", async () => {
+	const cases = [
+		["mod", "-8.2", "2.5", -8.2 % 2.5],
+		["mod", "1e200", "1e-200", 1e200 % 1e-200],
+		["mod", "1e308", "5e-324", 1e308 % 5e-324],
+		["*", "1e308", "-2", Number.NEGATIVE_INFINITY],
+		["*", "1e-308", "-1e-308", -0],
+		["div", "5e-324", "-2", -0],
+		["div", "0", "0", Number.NaN],
+		["div", "1", "-0", Number.NEGATIVE_INFINITY],
+	] as const;
+	for (const [op, left, right, expected] of cases) {
+		const { value } = await sql<{
+			value: number;
+		}>`select public.nova_device_float_math(
+			${op}, (${left}::text)::float8, (${right}::text)::float8) as value`
+			.execute(dbHandle.db as unknown as Kysely<Database>)
+			.then(({ rows: [result] }) => result);
+		expect(value, `${left} ${op} ${right}`).toBe(expected);
+	}
 });
 
 function makeStore(): PostgresCaseStore {
@@ -489,6 +514,85 @@ describe("PostgresCaseStore.queryGrouped", () => {
 			["", ["Ada", "Eve"]],
 			["child", ["Ben", "Cal", "Dot"]],
 		]);
+		const evenPosition = {
+			kind: "compare-position",
+			operation: "=",
+			left: { operation: "mod", left: "position", right: 2 },
+			right: 0,
+		} as const;
+		const secondFromPosition = {
+			kind: "calculate-position",
+			value: {
+				operation: "-",
+				left: { operation: "*", left: "position", right: 2 },
+				right: 1.8,
+			},
+		} as const;
+		const second = { kind: "position", position: 2 } as const;
+		expect(await names([evenPosition])).toEqual(await names([second]));
+		expect(await names([secondFromPosition])).toEqual(await names([second]));
+		expect(await names([child, evenPosition])).toEqual([
+			["", ["Ada", "Ben", "Cal", "Dot", "Eve"]],
+		]);
+		const conditionalPosition = {
+			kind: "calculate-position",
+			value: {
+				operation: "choose",
+				when: child,
+				yes: "position",
+				no: 0,
+			},
+		} as const;
+		expect(await names([conditionalPosition])).toEqual(await names([child]));
+		const positionOrCondition = {
+			kind: "choose",
+			when: child,
+			yes: {
+				kind: "compare-position",
+				operation: "=",
+				left: { operation: "int", value: 1.9 },
+				right: "position",
+			},
+			no: { kind: "constant", matches: true },
+		} as const;
+		expect(await names([positionOrCondition])).toEqual(await names([first]));
+		const nan = { operation: "div", left: 0, right: 0 } as const;
+		const positiveInfinity = { operation: "div", left: 1, right: 0 } as const;
+		const negativeInfinity = {
+			operation: "div",
+			left: 1,
+			right: { operation: "negate", value: 0 },
+		} as const;
+		const filters: [
+			CaseTilePositionOperand,
+			CaseTilePositionOperand,
+			boolean,
+		][] = [
+			[{ operation: "+", left: 0.1, right: 0.2 }, 0.3, true],
+			[nan, 0, false],
+			[positiveInfinity, 2, true],
+			[negativeInfinity, 0, false],
+		];
+		for (const [left, right, keep] of filters) {
+			expect(
+				await names([
+					child,
+					{ kind: "compare-position", operation: ">", left, right },
+				]),
+			).toEqual(
+				await names(
+					keep ? [child, first] : [child, { kind: "position", position: 0 }],
+				),
+			);
+		}
+		expect(
+			await names([
+				{
+					kind: "position-truth",
+					value: { operation: "div", left: "position", right: 1e13 },
+				},
+			]),
+		).toEqual(await names([{ kind: "position", position: 0 }]));
 		const firstByComparison = {
 			kind: "compare-position",
 			operation: "<",

@@ -2717,8 +2717,11 @@ still parses the grouping even when it displays each case as a separate tile.
 
 A tile may select a named connection or choose among all direct connections.
 Position tests run in the order the builder sets them, starting again at one
-after a filter. The displayed group and the value passed into its form use the
-same connection. A wildcard needs to resolve to at most one connection for
+after a filter. A condition keeps each match. A numeric calculation selects
+a connection only when the truncated result equals that connection's
+position among the remaining candidates. Preview's grouping query and
+connection count use Core's binary64 arithmetic and comparison rules.
+The displayed group and the value passed into its form use the same connection. A wildcard needs to resolve to at most one connection for
 each case.
 
 Nova emits `<group function="string(./index/<id>)" header-rows="N"/>` on both

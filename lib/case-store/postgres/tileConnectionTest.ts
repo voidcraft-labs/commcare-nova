@@ -37,10 +37,24 @@ const POSITION_OPERATORS = {
 	">=": sql`>=`,
 } as const;
 
-function positionRead(operand: CaseTilePositionOperand) {
+function positionRead(
+	operand: CaseTilePositionOperand,
+	readField: ConnectionValueReader,
+): RawBuilder<number> {
 	if (operand === "position")
-		return sql.ref("grouping_index.connection_position");
-	return sql`${operand}::double precision`;
+		return sql`${sql.ref("grouping_index.connection_position")}::float8`;
+	if (typeof operand === "number") return sql`${operand}::float8`;
+	if ("value" in operand) {
+		const value = positionRead(operand.value, readField);
+		return operand.operation === "negate"
+			? sql`(-${value})`
+			: sql`trunc(${value})`;
+	}
+	if (operand.operation === "choose")
+		return sql`(case when ${tileConnectionTest(operand.when, readField)}
+			then ${positionRead(operand.yes, readField)} else ${positionRead(operand.no, readField)} end)`;
+	return sql`public.nova_device_float_math(
+		${operand.operation}, ${positionRead(operand.left, readField)}, ${positionRead(operand.right, readField)})`;
 }
 
 type ConnectionValueReader = (
@@ -71,12 +85,18 @@ function tileConnectionTest(
 			if (typeof test.left === "number" && typeof test.right === "number")
 				return sql<boolean>`${caseTileConnectionMatches(test, () => "", 0)}::boolean`;
 			if (test.operation === "=" || test.operation === "!=") {
-				const equal = sql`abs(${positionRead(test.left)} - ${positionRead(test.right)}) < 1e-12`;
+				const equal = sql`abs(public.nova_device_float_math('-', ${positionRead(test.left, readField)}, ${positionRead(test.right, readField)})) < 1e-12`;
 				return test.operation === "="
 					? sql<boolean>`(${equal})`
 					: sql<boolean>`not (${equal})`;
 			}
-			return sql<boolean>`${positionRead(test.left)} ${POSITION_OPERATORS[test.operation]} ${positionRead(test.right)}`;
+			return sql<boolean>`(select lhs <> 'NaN'::float8 and rhs <> 'NaN'::float8
+				and lhs ${POSITION_OPERATORS[test.operation]} rhs
+				from (select ${positionRead(test.left, readField)} as lhs, ${positionRead(test.right, readField)} as rhs offset 0) operands)`;
+		}
+		case "position-truth": {
+			return sql<boolean>`(select value <> 'NaN'::float8 and abs(value) > 1e-12
+				from (select ${positionRead(test.value, readField)} as value offset 0) operand)`;
 		}
 		case "is":
 			return sql<boolean>`${readField(test.field)} = ${test.value}`;
@@ -148,11 +168,19 @@ export function tileConnectionRows(
 			query = sql`select grouping_index.* from ${input} order by ${byIdentifier}
 				limit ${position === 0 ? 0 : 1} offset ${Math.max(0, position - 1)}`;
 		} else {
-			const ranked = isTilePositionTest(step)
-				? sql`(select grouping_index.*, row_number() over (order by ${byIdentifier}) as connection_position
+			const ranked =
+				step.kind === "calculate-position" || isTilePositionTest(step)
+					? sql`(select grouping_index.*, row_number() over (order by ${byIdentifier}) as connection_position
 					from ${input}) as grouping_index`
-				: input;
-			query = sql`select ${columns} from ${ranked} where ${tileConnectionTest(step, readField)}`;
+					: input;
+			const matches =
+				step.kind === "calculate-position"
+					? sql`(select case when value = 'NaN'::float8 then false else
+						trunc(greatest(0::float8, least(2147483647::float8, value))) =
+						grouping_index.connection_position::float8 end
+						from (select ${positionRead(step.value, readField)} as value offset 0) calculated)`
+					: tileConnectionTest(step, readField);
+			query = sql`select ${columns} from ${ranked} where ${matches}`;
 		}
 	}
 	return query;

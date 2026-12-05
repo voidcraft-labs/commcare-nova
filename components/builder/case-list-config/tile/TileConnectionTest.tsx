@@ -18,6 +18,7 @@ import {
 	type CaseTileTextOperand,
 	caseTileConnectionFields,
 	caseTileTextComparisons,
+	tilePositionOperators,
 } from "@/lib/domain/caseTileConnectionTest";
 
 const START: CaseTileConnectionTest = {
@@ -55,7 +56,18 @@ const positionOperatorLabels = {
 	">=": "Is at least",
 } as const;
 
-function PositionOperand({
+const POSITION_ARITHMETIC = {
+	"+": "Add",
+	"-": "Subtract",
+	"*": "Multiply",
+	div: "Divide",
+	mod: "Remainder",
+	negate: "Change sign",
+	int: "Keep the whole part",
+	choose: "Choose by condition",
+} as const;
+
+export function PositionOperand({
 	label,
 	value,
 	onChange,
@@ -69,10 +81,34 @@ function PositionOperand({
 		<Field>
 			<FieldLabel htmlFor={id}>{label}</FieldLabel>
 			<Select
-				value={typeof value === "number" ? "number" : value}
+				value={
+					typeof value === "number"
+						? "number"
+						: value === "position"
+							? value
+							: value.operation
+				}
 				onValueChange={(choice) => {
 					if (choice === "position") onChange(choice);
 					else if (choice === "number") onChange(1);
+					else if (choice === "negate" || choice === "int")
+						onChange({ operation: choice, value });
+					else if (choice === "choose")
+						onChange({ operation: choice, when: START, yes: value, no: 0 });
+					else {
+						const operation = tilePositionOperators.find(
+							(option) => option === choice,
+						);
+						if (operation) {
+							const left =
+								typeof value === "object" && "left" in value
+									? value.left
+									: value;
+							const right =
+								typeof value === "object" && "left" in value ? value.right : 1;
+							onChange({ operation, left, right });
+						}
+					}
 				}}
 			>
 				<SelectTrigger id={id}>
@@ -81,6 +117,13 @@ function PositionOperand({
 				<SelectContent>
 					<SelectItem value="position">Connection position</SelectItem>
 					<SelectItem value="number">Number</SelectItem>
+					{([...tilePositionOperators, "negate", "int", "choose"] as const).map(
+						(operator) => (
+							<SelectItem value={operator} key={operator}>
+								{POSITION_ARITHMETIC[operator]}
+							</SelectItem>
+						),
+					)}
 				</SelectContent>
 			</Select>
 			{typeof value === "number" && (
@@ -95,6 +138,47 @@ function PositionOperand({
 						else event.currentTarget.value = String(value);
 					}}
 				/>
+			)}
+			{typeof value === "object" && (
+				<div className="space-y-2 border-l pl-3">
+					{value.operation === "choose" ? (
+						<>
+							<ConnectionCondition
+								value={value.when}
+								onChange={(when) => onChange({ ...value, when })}
+							/>
+							<PositionOperand
+								label="When the condition matches"
+								value={value.yes}
+								onChange={(yes) => onChange({ ...value, yes })}
+							/>
+							<PositionOperand
+								label="When the condition does not match"
+								value={value.no}
+								onChange={(no) => onChange({ ...value, no })}
+							/>
+						</>
+					) : "value" in value ? (
+						<PositionOperand
+							label="Value"
+							value={value.value}
+							onChange={(next) => onChange({ ...value, value: next })}
+						/>
+					) : (
+						<>
+							<PositionOperand
+								label="First operand"
+								value={value.left}
+								onChange={(left) => onChange({ ...value, left })}
+							/>
+							<PositionOperand
+								label="Second operand"
+								value={value.right}
+								onChange={(right) => onChange({ ...value, right })}
+							/>
+						</>
+					)}
+				</div>
 			)}
 		</Field>
 	);
@@ -217,6 +301,17 @@ function ConnectionConditionActions({
 			<Button type="button" variant="ghost" onClick={() => onChange(alternate)}>
 				{label}
 			</Button>
+			{value.kind !== "position-truth" && (
+				<Button
+					type="button"
+					variant="ghost"
+					onClick={() =>
+						onChange({ kind: "position-truth", value: "position" })
+					}
+				>
+					Check whether a position value is true
+				</Button>
+			)}
 			{value.kind !== "text-present" && (
 				<Button
 					type="button"
@@ -334,6 +429,22 @@ function ConnectionCondition({
 			</div>
 		);
 	}
+	if (value.kind === "position-truth")
+		return (
+			<div className="space-y-2">
+				<PositionOperand
+					label="Value to check"
+					value={value.value}
+					onChange={(operand) => onChange({ ...value, value: operand })}
+				/>
+				<ConnectionConditionActions
+					value={value}
+					onChange={onChange}
+					alternate={POSITION_COMPARE}
+					label="Compare positions"
+				/>
+			</div>
+		);
 	if (value.kind === "match-text")
 		return (
 			<div className="space-y-2">
