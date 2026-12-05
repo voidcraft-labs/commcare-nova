@@ -40,6 +40,7 @@ import {
 	type BlueprintDoc,
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	CASE_LOADING_FORM_TYPES,
+	caseCreateHasNoManagedIdentity,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
@@ -2622,10 +2623,14 @@ function validateCreateTypeChoice(
 				runConditionReason,
 			),
 		);
-	if (choice.reapplyPrimaryAtEnd) {
+	const ordinarySystemLabel =
+		RESERVED_CASE_OPERATION_TYPES.has(choice.otherwise) &&
+		caseCreateHasNoManagedIdentity(operation);
+	if (choice.reapplyPrimaryAtEnd || ordinarySystemLabel) {
 		if (
 			caseOperationCaseTypeNameProblem(choice.otherwise) !== undefined ||
-			RESERVED_CASE_OPERATION_TYPES.has(choice.otherwise)
+			(RESERVED_CASE_OPERATION_TYPES.has(choice.otherwise) &&
+				!ordinarySystemLabel)
 		)
 			errors.push(
 				opError(
@@ -2656,6 +2661,7 @@ function validateCreateTypeChoice(
 				ctx,
 				operation,
 				new Set([operation.caseType, choice.otherwise]),
+				ordinarySystemLabel ? choice.otherwise : undefined,
 			);
 	// The reference itself consumes the allocated ID, independent of the
 	// type that supplies the downstream write's property schema.
@@ -2735,6 +2741,7 @@ function writesFitCaseTypes(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
 	caseTypes: ReadonlySet<string>,
+	ordinarySystemLabel?: string,
 ): boolean {
 	return (operation.writes ?? []).every((write) => {
 		if (
@@ -2745,6 +2752,7 @@ function writesFitCaseTypes(
 		if (Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property))
 			return true;
 		const signature = (caseType: string) => {
+			if (caseType === ordinarySystemLabel) return JSON.stringify(["text", []]);
 			const property = ctx.caseTypesByName
 				.get(caseType)
 				?.properties.find((property) => property.name === write.property);

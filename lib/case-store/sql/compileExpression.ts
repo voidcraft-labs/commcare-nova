@@ -419,6 +419,20 @@ export function compileExpression(
 					return query.select(aggregate.as("n"));
 				}
 			}
+			if (expr.kind === "call" && expr.fn === "uuid") {
+				const [length] = expr.args;
+				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
+				const size = numericCaseValue(length, ctx);
+				// Core's optional length gives independent uppercase base-36
+				// characters. Generate one string per evaluation of the call.
+				return sql<string>`(select coalesce(
+					string_agg(substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
+					from (select ${size} as n offset 0) as length
+					cross join lateral generate_series(1, case
+						when n is null or n = 'NaN'::numeric then 0
+						when n >= 2147483647 then 2147483647
+						when n <= 0 then 0 else trunc(n)::int end))`;
+			}
 			if (expr.kind === "call" && expr.fn === "string") {
 				const answer = submittedAnswerOperand(expr);
 				if (answer !== undefined)

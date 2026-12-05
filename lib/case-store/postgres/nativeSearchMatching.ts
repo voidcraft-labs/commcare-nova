@@ -13,7 +13,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "../sql/compileRelationPath";
-import { storedJsonbText } from "../sql/restoredCaseText";
+import { caseStatusAt, storedJsonbText } from "../sql/restoredCaseText";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
 
 type Truth = RawBuilder<boolean | null>;
@@ -207,11 +207,11 @@ export function nativeSearchTruth(
 				if (target.kind === "record-name")
 					return sql`${read(source, "case_name")}`;
 				if (target.kind === "attribute") {
+					if (target.attribute === "status") return caseStatusAt(source);
 					const column = {
 						id: "case_id",
 						type: "case_type",
 						owner: "owner_id",
-						status: "status",
 					}[target.attribute];
 					return sql`${read(source, column)}`;
 				}
@@ -272,7 +272,7 @@ export function nativeSearchTruth(
 				target.attribute === "status" &&
 				!criterion.fuzzy &&
 				values.length === 1
-					? sql<boolean>`${values[0] !== ""} and ${read(path.leafAlias, "status")} = ${values[0] === "closed" ? "closed" : "open"}`
+					? sql<boolean>`${values[0] !== ""} and ${caseStatusAt(path.leafAlias)} = ${values[0] === "closed" ? "closed" : "open"}`
 					: propertyMatches(
 							sourceValue(path.leafAlias),
 							values,
@@ -351,7 +351,7 @@ export function nativeSearchPropertyText(key: string) {
 		case "@owner_id":
 			return sql`c.owner_id`;
 		case "@status":
-			return sql`c.status`;
+			return caseStatusAt("c");
 		case "case_name":
 		case "name":
 			return sql`c.case_name`;

@@ -14,6 +14,12 @@ export function caseTypeAt(alias: string, reading?: CaseReading) {
 		: sql<string>`${value}`;
 }
 
+/** HQ restores and indexes every case as either closed or open. Older
+ * Nova rows can leave the latter implicit in a null storage column. */
+export function caseStatusAt(alias: string) {
+	return sql<string>`case when ${sql.ref(`${alias}.status`)} = 'closed' then 'closed' else 'open' end`;
+}
+
 /** Use the normal type index for exact spellings, and the small restored-type
  * index only for rows whose type changes when Core restores it. */
 export function matchesCaseTypes(

@@ -215,19 +215,21 @@ export type CaseOperationDataChild = {
 	readonly element: Element;
 } & (
 	| { readonly placement?: "prepend" | "append" }
+	| { readonly placement: "before"; readonly sibling: string }
 	| { readonly placement: "replace"; readonly following: readonly Element[] }
 );
 
-export interface CaseOperationBodyChild {
+export type CaseOperationBodyChild = {
 	/** Undefined means the form body itself; otherwise the exact authored repeat. */
 	readonly parentRepeatPath?: FormPath;
 	/**
-	 * The root `nova_operations` group leads the body, as its data leads
-	 * `/data`; every other control follows the authored ones of its parent.
+	 * The adopted root group can stand between its existing controls.
 	 */
-	readonly placement: "prepend" | "append";
 	readonly element: Element;
-}
+} & (
+	| { readonly placement: "prepend" | "append" }
+	| { readonly placement: "before"; readonly sibling: string }
+);
 
 export interface CaseOperationsEmission {
 	readonly dataChildren: readonly CaseOperationDataChild[];
@@ -2799,32 +2801,58 @@ export function buildCaseOperations(
 			context,
 			group.controls,
 		);
-	for (const group of operationGroups.values()) {
-		if (group.children.length === 0) continue;
-		if (selectedItemKeys.has(group.parentPath.toXPath())) continue;
-		const root = atRoot(group.parentPath);
+	const groupPositions = new Map(
+		(doc.forms[formUuid]?.caseChangeGroups ?? []).flatMap((position) => {
+			const uuid = position.parent;
+			const field = uuid === undefined ? undefined : doc.fields[uuid];
+			const path =
+				uuid === undefined
+					? FormPath.root(form.dataRootName)
+					: fields.get(uuid)?.path;
+			if (path === undefined) return [];
+			const parent =
+				field === undefined ? path : descendFormPathIntoField(field, path);
+			return [[parent.child(position.group).toXPath(), position] as const];
+		}),
+	);
+	const placement = (
+		before: Uuid | "end" | undefined,
+		control: boolean,
+		append: boolean,
+	) => {
+		if (before === undefined)
+			return { placement: append ? ("append" as const) : ("prepend" as const) };
+		if (before === "end") return { placement: "append" as const };
+		const anchor = fields.get(before)?.path;
+		const field = doc.fields[before];
+		if (anchor === undefined || field === undefined)
+			return { placement: "append" as const };
+		return {
+			placement: "before" as const,
+			sibling: control
+				? descendFormPathIntoField(field, anchor).toXPath()
+				: field.id,
+		};
+	};
+	const appendGroupAt = (group: GeneratedGroup, append: boolean) => {
+		const position = groupPositions.get(group.path.toXPath());
 		dataChildren.push({
+			...placement(position?.beforeDataField, false, append),
 			parentPath: group.parentPath,
-			element: el(group.name, {}, group.children),
-		});
-		bodyChildren.push({
-			...(!root && { parentRepeatPath: group.parentPath }),
-			placement: root ? "prepend" : "append",
-			element: groupControl(group),
-		});
-	}
-	for (const group of subcaseGroups.values()) {
-		dataChildren.push({
-			parentPath: group.parentPath,
-			placement: "append",
 			element: el(group.name, {}, group.children),
 		});
 		bodyChildren.push({
 			...(!atRoot(group.parentPath) && { parentRepeatPath: group.parentPath }),
-			placement: "append",
+			...placement(position?.beforeControlField, true, append),
 			element: groupControl(group),
 		});
+	};
+	for (const group of operationGroups.values()) {
+		if (group.children.length === 0) continue;
+		if (selectedItemKeys.has(group.parentPath.toXPath())) continue;
+		appendGroupAt(group, !atRoot(group.parentPath));
 	}
+	for (const group of subcaseGroups.values()) appendGroupAt(group, true);
 
 	for (const scope of selectedScopes.values()) {
 		const scopeGroups = [...operationGroups.values()].filter(
@@ -3093,6 +3121,22 @@ function emitSelectedCountPlacement(
 	});
 }
 
+function insertCaseOperationGroup(
+	parent: Element,
+	group: Element,
+	matches: (node: Element) => boolean,
+): void {
+	const index = parent.children.findIndex(
+		(node) => isTag(node) && matches(node),
+	);
+	if (index < 0) appendChildren(parent, [group]);
+	else {
+		group.parent = parent;
+		parent.children.splice(index, 0, group);
+		relinkSiblings(parent.children);
+	}
+}
+
 /** Attach operation groups under `/data` or their exact repeat template. */
 export function attachCaseOperationData(
 	data: Element,
@@ -3132,6 +3176,12 @@ export function attachCaseOperationData(
 			for (const node of replacements) node.parent = parent;
 			parent.children.splice(index, 1, ...replacements);
 			relinkSiblings(parent.children);
+		} else if (child.placement === "before") {
+			insertCaseOperationGroup(
+				parent,
+				child.element,
+				(node) => node.name === child.sibling,
+			);
 		} else if (child.placement === "append") {
 			appendChildren(parent, [child.element]);
 		} else if (segments.length === 1) {
@@ -3168,7 +3218,22 @@ export function attachCaseOperationBody(
 			}
 			parent = repeat;
 		}
-		if (child.placement === "prepend") prependChildren(parent, [child.element]);
+		if (child.placement === "before")
+			insertCaseOperationGroup(
+				parent,
+				child.element,
+				(node) =>
+					node.attribs.ref === child.sibling ||
+					findOne(
+						(nested) =>
+							nested.name === "repeat" &&
+							nested.attribs.nodeset === child.sibling,
+						node.children,
+						false,
+					) !== null,
+			);
+		else if (child.placement === "prepend")
+			prependChildren(parent, [child.element]);
 		else appendChildren(parent, [child.element]);
 	}
 }
