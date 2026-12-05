@@ -325,40 +325,55 @@ test("a deep link creates its case at the supplied ID and refuses reuse", {
 	await expect(page).toHaveURL(new RegExp(`${detailRoute}$`));
 });
 
-test("a Web Apps link opens with repeated case arguments above the list limit", {
-	tag: "@seed:batch-deep-link",
-}, async ({ scenario, page }) => {
-	const { route, appId } = seedFor(scenario, "batch-deep-link");
-	const seed = BATCH_DEEP_LINK_SEED;
-	await openBuilder(page, route);
-	const cases = page.getByRole("combobox", {
-		name: `${seed.moduleName} cases`,
-		exact: true,
+for (const [profile, title] of [
+	[
+		"batch-deep-link",
+		"a Web Apps link opens with repeated case arguments above the list limit",
+	],
+	[
+		"batch-inline-deep-link",
+		"a Web Apps link supplies the cases and the form’s inline Search result",
+	],
+] as const) {
+	test(title, { tag: `@seed:${profile}` }, async ({ scenario, page }) => {
+		const { route, appId } = seedFor(scenario, profile);
+		const seed = BATCH_DEEP_LINK_SEED;
+		await openBuilder(page, route);
+		const cases = page.getByRole("combobox", {
+			name: `${seed.moduleName} cases`,
+			exact: true,
+		});
+		const remove = page.getByRole("button", { name: "Remove", exact: true });
+		for (const [index, name] of [
+			"Bravo",
+			"Alpha",
+			"Control",
+			"Bravo",
+		].entries()) {
+			await cases.click();
+			await page.getByRole("option", { name, exact: true }).click();
+			await expect(remove).toHaveCount(index + 1);
+		}
+		await remove.nth(2).click();
+		await expect(remove).toHaveCount(3);
+		const launch = page.getByRole("button", {
+			name: "Test in Preview",
+			exact: true,
+		});
+		await expect(launch).toBeEnabled();
+		await launch.click();
+		await expect(page).toHaveURL(
+			new RegExp(`/build/${appId}/${seed.formUuid}$`),
+		);
+		const form = page.locator("main");
+		if (profile === "batch-inline-deep-link")
+			await expect(
+				form.getByRole("textbox", { name: seed.fixtureLabel }),
+			).toHaveValue("2");
+		await form
+			.getByRole("textbox", { name: seed.fieldLabel })
+			.fill("Visit complete");
+		await form.getByRole("button", { name: "Submit", exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`/build/${appId}$`));
 	});
-	const remove = page.getByRole("button", { name: "Remove", exact: true });
-	for (const [index, name] of [
-		"Bravo",
-		"Alpha",
-		"Control",
-		"Bravo",
-	].entries()) {
-		await cases.click();
-		await page.getByRole("option", { name, exact: true }).click();
-		await expect(remove).toHaveCount(index + 1);
-	}
-	await remove.nth(2).click();
-	await expect(remove).toHaveCount(3);
-	const launch = page.getByRole("button", {
-		name: "Test in Preview",
-		exact: true,
-	});
-	await expect(launch).toBeEnabled();
-	await launch.click();
-	await expect(page).toHaveURL(new RegExp(`/build/${appId}/${seed.formUuid}$`));
-	const form = page.locator("main");
-	await form
-		.getByRole("textbox", { name: seed.fieldLabel })
-		.fill("Visit complete");
-	await form.getByRole("button", { name: "Submit", exact: true }).click();
-	await expect(page).toHaveURL(new RegExp(`/build/${appId}$`));
-});
+}

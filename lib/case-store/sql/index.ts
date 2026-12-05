@@ -64,7 +64,10 @@ export type {
 	RestoreScopeArgs,
 	RestoreScopeQuery,
 } from "./compileRestoreScope";
-export { buildRestoreScope } from "./compileRestoreScope";
+export {
+	buildRestoreScope,
+	searchRelatedLiveScope,
+} from "./compileRestoreScope";
 export type {
 	FormFieldBindingValue,
 	TermBindings,

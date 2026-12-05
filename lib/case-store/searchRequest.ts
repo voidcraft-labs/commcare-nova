@@ -16,6 +16,9 @@ export interface SearchConfigurationSelection {
  * question about what is outside a worker's restore have no result cap. */
 export interface CaseSearchRequest {
 	readonly maximum: 500 | 1500 | null;
+	/** A rebuilt Web Apps endpoint sends its supplied IDs as a Search
+	 * filter before ranking and the server limit. */
+	readonly endpointCaseIds?: readonly string[];
 	readonly parameters?: readonly CaseSearchParameter[];
 	/** The fields whose prompts a default search leaves out of the request:
 	 *  Core skips every prompt answer on the menu's default search

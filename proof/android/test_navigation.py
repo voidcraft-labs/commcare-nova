@@ -250,7 +250,7 @@ def test_an_inline_search_link_uses_the_supplied_case_fixture_on_android(
     database = replace(database, cases=(selected, other))
 
     def configure(config):
-        return replace(config, flags=config.flags | {"SESSION_ENDPOINTS", "CASE_SEARCH_ADVANCED"},
+        return replace(config, flags=config.flags | {"SESSION_ENDPOINTS", "CASE_SEARCH_ADVANCED", "SYNC_SEARCH_CASE_CLAIM"},
                        case_search_enabled=True)
 
     def read_results(root, _form):
