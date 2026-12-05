@@ -526,16 +526,17 @@ def _uses(xml, manifest, key, artifact="form:0.0", readings=None):
 
 
 
-def test_keyed_repeat_requires_an_earlier_root_close(manifest):
+@pytest.mark.parametrize("closed_type", ["visit", "household"])
+def test_keyed_repeat_requires_an_earlier_root_close(manifest, closed_type):
     case = "http://commcarehq.org/case/transaction/v2"
-    close = (f'<actions><shut vellum:role="SaveToCase" vellum:case_type="visit">'
+    close = (f'<actions><shut vellum:role="SaveToCase" vellum:case_type="{closed_type}">'
              f'<case xmlns="{case}" case_id=""><close/></case></shut></actions>')
     repeat = (f'<members><name/><actions><make vellum:role="SaveToCase" vellum:case_type="visit">'
               f'<case xmlns="{case}" case_id=""><create><case_type/></create></case></make></actions></members>')
     key = "current()/../../../../name"
     prefix = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:"
     expr = f"if(string-length({key}) > 0 and string-length({key}) <= 205, concat('{prefix}', {key}), '')"
-    target = "instance('casedb')/casedb/case[@case_id = /data/selected and @case_type = 'visit']/@case_id"
+    target = f"instance('casedb')/casedb/case[@case_id = /data/selected and @case_type = '{closed_type}']/@case_id"
     model = (
         '<bind nodeset="/data/selected" type="xsd:string"/>'
         '<bind nodeset="/data/actions/shut/case/@case_id" '
