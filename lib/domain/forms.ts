@@ -1154,6 +1154,11 @@ export function caseOperationRunsPerSelectedCase(
 	operation: CaseOperation,
 ): boolean {
 	if (operation.action === "own") return true;
+	if (
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.runsPerSelectedCase
+	)
+		return true;
 	if (operation.action === "create")
 		return (operation.links ?? []).some(
 			(link) => link.target?.kind === "session",
@@ -1175,6 +1180,95 @@ export function orderedCaseOperations(form: {
 	return [...(form.caseOperations ?? [])];
 }
 
+/** Reorder the surviving recorded siblings while leaving slots for new
+ * siblings in the sequence chosen by the current editor. */
+export function orderHeldCaseChangeSiblings<T>(
+	items: readonly T[],
+	held: readonly string[] | undefined,
+	nameOf: (item: T) => string | undefined,
+): T[] {
+	if (!held?.length) return [...items];
+	const order = new Map(held.map((name, index) => [name, index]));
+	const rank = (item: T) => order.get(nameOf(item) ?? "");
+	const surviving = items.flatMap((item) => {
+		const index = rank(item);
+		return index === undefined ? [] : [{ item, index }];
+	});
+	surviving.sort((a, b) => a.index - b.index);
+	let next = 0;
+	return items.map((item) =>
+		rank(item) === undefined ? item : surviving[next++].item,
+	);
+}
+
+/** Relative positions of each adopted case-change group in the data
+ * instance and editor controls. The two orders can differ. */
+export const caseChangeGroupPositionsSchema = z
+	.array(
+		z.strictObject({
+			group: z.string().regex(XML_NCNAME_PATTERN),
+			parent: uuidSchema.optional(),
+			defaultPosition: z.enum(["first", "last"]),
+			beforeDataField: z.union([uuidSchema, z.literal("end")]).optional(),
+			beforeControlField: z.union([uuidSchema, z.literal("end")]).optional(),
+			/** For a selected-case repeat, the groups in its row and the
+			 * original order of the generated case blocks within each group. */
+			selectedRowGroups: z
+				.array(
+					z.strictObject({
+						group: z.string().regex(XML_NCNAME_PATTERN),
+						children: z.array(z.string().regex(XML_NCNAME_PATTERN)),
+					}),
+				)
+				.min(1)
+				.optional(),
+		}),
+	)
+	.min(1)
+	.refine(
+		(positions) =>
+			new Set(positions.map(({ group, parent }) => `${parent ?? ""}/${group}`))
+				.size === positions.length,
+	);
+
+/** An explicit operation move changes the relative slots of the moved
+ * changes in the selected row. Keep the other controls and case blocks in
+ * their held slots. */
+export function caseChangeGroupsAfterOperationMove(
+	form: Pick<Form, "caseChangeGroups">,
+	operations: readonly CaseOperation[],
+) {
+	return form.caseChangeGroups?.map((outer) => {
+		if (!outer.selectedRowGroups) return outer;
+		return {
+			...outer,
+			selectedRowGroups: outer.selectedRowGroups.map((inner) => {
+				const order = operations.flatMap((operation) => {
+					const position = operation.placement;
+					if (
+						operation.action === "own" ||
+						position?.kind !== "save-to-case" ||
+						(position.parent ?? position.repeat) !== outer.parent ||
+						position.path[0] !== outer.group ||
+						position.path[2] !== inner.group ||
+						!position.path[3]
+					)
+						return [];
+					return [position.path[3]];
+				});
+				return {
+					...inner,
+					children: orderHeldCaseChangeSiblings(
+						inner.children,
+						order,
+						(name) => name,
+					),
+				};
+			}),
+		};
+	});
+}
+
 export const formSchema = z.strictObject({
 	/** Source or first-published names of the records this form opens. */
 	heldSelectionTags: z.record(uuidSchema, advancedTagSchema).optional(),
@@ -1186,6 +1280,9 @@ export const formSchema = z.strictObject({
 	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
 	/** Adopted assignments keep their saved map order when questions move. */
 	heldOpeningOrder: z.literal(true).optional(),
+	/** Adopted case-change groups can have different positions in the
+	 * submitted data and in the form editor's controls. */
+	caseChangeGroups: caseChangeGroupPositionsSchema.optional(),
 	/** The opened record's saved assignment map in an adopted basic form.
 	 * Its case editor preserves that map. New forms get an editor with an
 	 * Add property control for these values. */
@@ -1194,25 +1291,6 @@ export const formSchema = z.strictObject({
 	 * default; an explicitly empty source is a button with no text. Other
 	 * languages use the form's submit-label translation unit. */
 	submitLabel: z.strictObject({ text: z.string().optional() }).optional(),
-/** Relative positions of each adopted case-change group in the data
- * instance and editor controls. The two orders can differ. */
-export const caseChangeGroupPositionsSchema = z
-	.array(
-		z.strictObject({
-			group: z.string().regex(XML_NCNAME_PATTERN),
-			parent: uuidSchema.optional(),
-			defaultPosition: z.enum(["first", "last"]),
-			beforeDataField: z.union([uuidSchema, z.literal("end")]).optional(),
-			beforeControlField: z.union([uuidSchema, z.literal("end")]).optional(),
-		}),
-	)
-	.min(1)
-	.refine(
-		(positions) =>
-			new Set(positions.map(({ group, parent }) => `${parent ?? ""}/${group}`))
-				.size === positions.length,
-	);
-
 	/** The Web Apps receipt, keyed by the account language on the server.
 	 * HQ keeps saved text for a language after it is removed from the app. */
 	submissionConfirmation: z
@@ -1224,9 +1302,6 @@ export const caseChangeGroupPositionsSchema = z
 			).optional(),
 		})
 		.optional(),
-	/** Adopted case-change groups can have different positions in the
-	 * submitted data and in the form editor's controls. */
-	caseChangeGroups: caseChangeGroupPositionsSchema.optional(),
 	dataRootName: formRootNameSchema.optional(),
 	entryPoint: formEntryPointSchema.optional(),
 	/** Case creations whose IDs a caller supplies when opening this form through a deep link.

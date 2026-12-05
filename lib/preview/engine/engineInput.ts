@@ -1,5 +1,5 @@
 import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
-import { placedBasic } from "@/lib/commcare/placement";
+import { placedBasic, planPlacements } from "@/lib/commcare/placement";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import {
 	type BlueprintDoc,
@@ -55,6 +55,7 @@ function rootCaseCreates(
 			id,
 		]),
 	);
+	const placements = planPlacements(doc, formUuid).placements;
 	const physicalFields = new Map<Uuid, Uuid>();
 	const structure = formStructure(doc, formUuid);
 	for (const [fieldUuid, field] of structure?.fields ?? []) {
@@ -74,8 +75,9 @@ function rootCaseCreates(
 		)
 			return [];
 		const datum = datums.get(op.uuid);
+		const placement = placements.get(op.uuid)?.placement;
 		const group =
-			op.placement?.kind === "save-to-case" ? op.placement.path[0] : undefined;
+			placement?.kind === "save-to-case" ? placement.path[0] : undefined;
 		const atField =
 			physicalFields.get(op.uuid) ??
 			doc.forms[formUuid]?.caseChangeGroups?.find(

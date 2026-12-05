@@ -1073,6 +1073,7 @@ export function saveToCaseBlocks(
 ): readonly SaveToCaseBlock[] {
 	const blocks: SaveToCaseBlock[] = [];
 	const authored = authoredCaseChangePaths(doc, formUuid);
+	const fields = collectFieldLocations(doc, formUuid);
 	const { placements } = planPlacements(
 		doc,
 		formUuid,
@@ -1088,7 +1089,9 @@ export function saveToCaseBlocks(
 			key === "own-close"
 				? { kind: "own-close" }
 				: { kind: "operation", operationUuid: key };
-		const repeat = planned.placement.repeat;
+		const parent = planned.placement.parent ?? planned.placement.repeat;
+		const path = parent === undefined ? undefined : fields.get(parent)?.path;
+		const field = parent === undefined ? undefined : doc.fields[parent];
 		const authoredPath =
 			subject.kind === "operation"
 				? authored.get(subject.operationUuid)?.path
@@ -1096,10 +1099,9 @@ export function saveToCaseBlocks(
 		blocks.push({
 			subject,
 			scope:
-				repeat === undefined
+				path === undefined || field === undefined
 					? FormPath.root(doc.forms[formUuid]?.dataRootName)
-					: (repeatRowPath(doc, formUuid, repeat) ??
-						FormPath.root(doc.forms[formUuid]?.dataRootName)),
+					: descendFormPathIntoField(field, path),
 			path: planned.placement.path,
 			held: planned.held,
 			...(authoredPath !== undefined && { authoredPath }),

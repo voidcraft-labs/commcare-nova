@@ -77,9 +77,11 @@ export type AdvancedPlacement = z.infer<typeof advancedPlacementSchema>;
 /** A Save to Case block in the form. */
 export const saveToCasePlacementSchema = z.strictObject({
 	kind: z.literal("save-to-case"),
-	/** The `forEach` repeat the block was placed in; absent at the form root. */
+	/** The `forEach` repeat that determines when the block runs. */
 	repeat: uuidSchema.optional(),
-	/** Element names from that scope (the form root, or the repeat's row) to the
+	/** An authored group that contains the block within its repeat or form. */
+	parent: uuidSchema.optional(),
+	/** Element names from its parent group, repeat row or form root to the
 	 *  element that carries `vellum:role="SaveToCase"`, every segment. */
 	path: z.tuple([xmlNameSchema], xmlNameSchema),
 	/** Vellum's saved type label, including a blank dropdown, when the
@@ -89,6 +91,8 @@ export const saveToCasePlacementSchema = z.strictObject({
 		.optional(),
 	/** The block reads the ID of an explicit Advanced case selection directly. */
 	directSelectionId: z.literal(true).optional(),
+	/** A saved block runs in the selected-case repeat even without a link. */
+	runsPerSelectedCase: z.literal(true).optional(),
 	/** The native block calculates its case ID without checking the saved type label. */
 	keepTargetId: z.literal(true).optional(),
 	/** A saved link or close block that has no update action. */
@@ -176,8 +180,10 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 			return (
 				b.kind === "save-to-case" &&
 				a.repeat === b.repeat &&
+				a.parent === b.parent &&
 				a.editorCaseType === b.editorCaseType &&
 				a.directSelectionId === b.directSelectionId &&
+				a.runsPerSelectedCase === b.runsPerSelectedCase &&
 				a.keepTargetId === b.keepTargetId &&
 				a.noImplicitUpdate === b.noImplicitUpdate &&
 				a.rawRename === b.rawRename &&
@@ -230,6 +236,7 @@ export const ownClosePlacementSchema = saveToCasePlacementSchema.omit({
 	repeat: true,
 	editorCaseType: true,
 	directSelectionId: true,
+	runsPerSelectedCase: true,
 	keepTargetId: true,
 	noImplicitUpdate: true,
 	rawRename: true,
