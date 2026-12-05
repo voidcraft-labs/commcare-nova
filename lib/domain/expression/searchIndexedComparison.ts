@@ -59,7 +59,12 @@ export function searchIndexedComparison(
 		right.kind === "term" && right.term.kind === "literal"
 			? right.term.value
 			: undefined;
+	const serverNumber =
+		right.kind === "term" &&
+		right.term.kind === "literal" &&
+		right.term.serverNumber === true;
 	if (equality) {
+		if (serverNumber) return "exact-text";
 		// HQ sends numeric literals to the exact text index of a custom date.
 		// The wire emits a plain decimal. Preview compares its Elasticsearch
 		// keyword spelling, which can use an exponent. Calendar dates stay on
@@ -94,8 +99,7 @@ export function searchIndexedComparison(
 	if (
 		leftType === "date" &&
 		(rightType === "int" || rightType === "decimal") &&
-		typeof value === "number" &&
-		Number.isFinite(value)
+		(serverNumber || (typeof value === "number" && Number.isFinite(value)))
 	)
 		return "number";
 	if (leftType !== "text" && leftType !== "time") return;

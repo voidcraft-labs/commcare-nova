@@ -23,7 +23,6 @@ import {
 	csqlPositions,
 } from "@/lib/domain/expression/csqlPositions";
 import {
-	canonicalIntegerText,
 	literalShape,
 	positionedRestoredSearchProperty,
 } from "@/lib/domain/expression/ruleSets";
@@ -51,6 +50,7 @@ import {
 	type Term,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
+import { isPersistableJsonNumber } from "@/lib/domain/jsonNumber";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
@@ -1176,25 +1176,6 @@ class CsqlBinder {
 				);
 		}
 		const anchor = this.anchor(leftAt, rowType);
-		const numberToken =
-			rightAt.kind === "negative" ? bare(rightAt.value) : rightAt;
-		if (
-			(kind === "eq" || kind === "neq") &&
-			numberToken.kind === "number" &&
-			Number.isSafeInteger(numberToken.value) &&
-			canonicalIntegerText(
-				String(
-					rightAt.kind === "negative" ? -numberToken.value : numberToken.value,
-				),
-			) === undefined &&
-			this.csqlText.slice(numberToken.from, numberToken.to).includes(".") &&
-			scalarDataType(typeOf(anchor, this.oppositeContext(anchor))?.data) ===
-				"date"
-		) {
-			// HQ keeps float tokens as doubles in the keyword query. The
-			// integral AST value would print as an integer and change its key.
-			refuseWith(M7, "csql:whole-double-for-date-text");
-		}
 		if (
 			this.state.proposals &&
 			kind === "eq" &&
@@ -1350,11 +1331,11 @@ class CsqlBinder {
 			case "string":
 				return this.stringValue(at.value, opposite, ordering);
 			case "number":
-				return term({ kind: "literal", value: at.value });
+				return this.numericValue(at);
 			case "negative": {
 				const inner = bare(at.value);
 				if (inner.kind !== "number") refuseWith(HQ_REFUSES, "csql:arithmetic");
-				return term({ kind: "literal", value: -inner.value });
+				return this.numericValue(inner, true);
 			}
 			case "call":
 				return this.valueCall(at, rowType);
@@ -1367,6 +1348,24 @@ class CsqlBinder {
 			default:
 				refuseWith(HQ_REFUSES, "csql:property-on-right");
 		}
+	}
+
+	private numericValue(
+		token: Extract<FormSyntax, { kind: "number" }>,
+		negative = false,
+	) {
+		const spelling = this.csqlText.slice(token.from, token.to);
+		const value = negative ? -token.value : token.value;
+		if (
+			isPersistableJsonNumber(value) &&
+			!(Number.isInteger(value) && spelling.includes("."))
+		)
+			return term({ kind: "literal", value });
+		return term({
+			kind: "literal",
+			value: negative ? `-${spelling}` : spelling,
+			serverNumber: true,
+		});
 	}
 
 	/** A string HQ reads: one hole, text and holes, or a literal typed by its shape. */
