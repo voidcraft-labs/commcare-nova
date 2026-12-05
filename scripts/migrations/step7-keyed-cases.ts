@@ -4,7 +4,7 @@ import {
 	authoredCaseIdPrefix,
 	isAuthoredCaseIdPrefix,
 } from "@/lib/domain/caseOperationIdentity";
-import type { KeyedCaseScope } from "@/lib/domain/placements";
+import type { CasePlacement, KeyedCaseScope } from "@/lib/domain/placements";
 import { uuidSchema } from "@/lib/domain/uuid";
 
 export const keyedCaseOriginFactsSchema = z.strictObject({
@@ -17,6 +17,7 @@ export const keyedCaseOriginFactsSchema = z.strictObject({
 			mappingId: uuidSchema,
 			mappingToken: uuidSchema,
 			ownership: z.enum(["adopted", "nova-created"]).optional(),
+			ended: z.literal(true).optional(),
 			baselineDigest: z.string().nullable().optional(),
 			baselineRevision: z.string().regex(/^\d+$/).nullable().optional(),
 			baselineRemoteAppId: z.string().nullable().optional(),
@@ -29,6 +30,9 @@ export const keyedCaseOriginFactsSchema = z.strictObject({
 });
 
 type Snapshot = Pick<BlueprintDoc, "appId" | "forms">;
+type KeyedCaseOrigin = NonNullable<
+	Extract<CasePlacement, { kind: "save-to-case" }>["keyedCaseOrigin"]
+>;
 
 export function heldKeyedScopes(snapshot: Snapshot): KeyedCaseScope[] {
 	return Object.values(snapshot.forms).flatMap((form) =>
@@ -55,10 +59,10 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	facts: z.infer<typeof keyedCaseOriginFactsSchema>,
 	context: { appId: string; projectId: string; purpose?: string },
 	published: ReadonlyMap<string, Snapshot> = new Map(),
-	olderAnchors: ReadonlyMap<string, readonly KeyedCaseScope[]> = new Map(),
+	olderScopes: ReadonlyMap<string, readonly KeyedCaseScope[]> = new Map(),
 ): T {
 	if (context.purpose === "private-genesis") return snapshot;
-	let rows = facts.rows.filter((row) => row.appId === context.appId);
+	const rows = facts.rows.filter((row) => row.appId === context.appId);
 	if (rows.length === 0) return snapshot;
 	if (
 		snapshot.appId !== context.appId ||
@@ -67,7 +71,9 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 		throw new Error(
 			"Keyed case origin evidence belongs to a different app or Project.",
 		);
-	const adopted = rows.filter(({ ownership }) => ownership !== "nova-created");
+	const adopted = rows.filter(
+		({ ended, ownership }) => !ended && ownership !== "nova-created",
+	);
 	if (new Set(adopted.map(({ deploymentId }) => deploymentId)).size > 1)
 		throw new Error(
 			"More than one adopted target supplies keyed case origins for this app.",
@@ -80,7 +86,7 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	const scopesFor = (deployment: string) => {
 		const reference = published.get(deployment);
 		const scopes = [
-			...(olderAnchors.get(deployment) ?? []),
+			...(olderScopes.get(deployment) ?? []),
 			...(reference === undefined ? [] : heldKeyedScopes(reference)),
 			...currentScopes,
 		];
@@ -91,30 +97,20 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	const derived = (scope: KeyedCaseScope) =>
 		authoredCaseIdPrefix({ appId: context.appId, ...scope });
 	const byTarget = new Map<string, typeof rows>();
-	for (const row of adopted.length > 0 ? adopted : rows) {
+	for (const row of rows) {
 		if (row.ownership === "nova-created" && !row.baselineDigest) continue;
 		const found = byTarget.get(row.deploymentId);
 		if (found === undefined) byTarget.set(row.deploymentId, [row]);
 		else found.push(row);
 	}
-	const candidates = [...byTarget.values()].filter(
-		(target) =>
-			adopted.length > 0 ||
-			target.some(
-				(row) =>
-					scopesFor(row.deploymentId).some(
-						(scope) =>
-							scope.operationUuid !== row.operationUuid &&
-							derived(scope) === row.prefix,
-					) ||
-					target.some(
-						(other) =>
-							other.operationUuid !== row.operationUuid &&
-							other.prefix === row.prefix,
-					),
-			),
-	);
+	const candidates = [...byTarget.values()];
 	candidates.sort(([left], [right]) => {
+		const ended = Number(Boolean(left.ended)) - Number(Boolean(right.ended));
+		if (ended !== 0) return ended;
+		const owned =
+			Number(left.ownership === "nova-created") -
+			Number(right.ownership === "nova-created");
+		if (owned !== 0) return owned;
 		const a = BigInt(left.baselineRevision ?? "-1");
 		const b = BigInt(right.baselineRevision ?? "-1");
 		return a > b
@@ -123,36 +119,57 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 				? 1
 				: left.deploymentId.localeCompare(right.deploymentId);
 	});
-	rows = candidates[0] ?? [];
-	if (rows.length === 0) return snapshot;
-	const byOperation = new Map(rows.map((row) => [row.operationUuid, row]));
-	const anchored = new Map<string, KeyedCaseScope>();
-	const scopes = new Map<string, KeyedCaseScope[]>();
-	const prefixes = new Map<string, string>();
-	const observedPrefixes = new Set(rows.map(({ prefix }) => prefix));
-	for (const member of scopesFor(rows[0].deploymentId)) {
-		const override = byOperation.get(member.operationUuid);
-		const fallback = derived(member);
-		const prefix =
-			override?.caseType === member.caseType
-				? override.prefix
-				: override === undefined && fallback && observedPrefixes.has(fallback)
-					? fallback
-					: undefined;
-		if (prefix === undefined) continue;
-		if (current.has(scopeKey(member)))
-			prefixes.set(member.operationUuid, prefix);
-		const members = scopes.get(prefix);
-		if (members === undefined) scopes.set(prefix, [member]);
-		else members.push(member);
-		if (prefix === fallback) anchored.set(prefix, member);
+	const origins = new Map<string, KeyedCaseOrigin>();
+	for (const target of candidates) {
+		const byOperation = new Map(target.map((row) => [row.operationUuid, row]));
+		const observedPrefixes = new Set(target.map(({ prefix }) => prefix));
+		const groups = new Map<
+			string,
+			{ members: KeyedCaseScope[]; anchor?: KeyedCaseScope }
+		>();
+		for (const member of scopesFor(target[0].deploymentId)) {
+			const override = byOperation.get(member.operationUuid);
+			const fallback = derived(member);
+			const prefix =
+				override?.caseType === member.caseType
+					? override.prefix
+					: override === undefined && observedPrefixes.has(fallback)
+						? fallback
+						: undefined;
+			if (prefix === undefined) continue;
+			const group = groups.get(prefix) ?? { members: [] };
+			group.members.push(member);
+			if (prefix === fallback) group.anchor = member;
+			groups.set(prefix, group);
+		}
+		for (const [prefix, { anchor, members }] of groups) {
+			members.sort((left, right) =>
+				scopeKey(left).localeCompare(scopeKey(right)),
+			);
+			const shared = members.length > 1;
+			if (!shared && target[0].ownership === "nova-created") continue;
+			for (const member of members) {
+				const key = scopeKey(member);
+				if (!current.has(key)) continue;
+				const earlier = origins.get(key);
+				if (earlier?.legacyScopes !== undefined) {
+					if (shared && !sameMembers(earlier.legacyScopes, members))
+						throw new Error(
+							"Publications disagree on which form changes use the same case key.",
+						);
+					continue;
+				}
+				if (earlier !== undefined && !shared) continue;
+				origins.set(key, {
+					caseType: member.caseType,
+					prefix,
+					...(shared && { legacyScopes: members }),
+					...(shared && anchor !== undefined && { legacyAnchor: anchor }),
+				});
+			}
+		}
 	}
-	for (const members of scopes.values())
-		members.sort((left, right) => {
-			const a = `${left.formUuid}:${left.operationUuid}:${left.caseType}`;
-			const b = `${right.formUuid}:${right.operationUuid}:${right.caseType}`;
-			return a < b ? -1 : a > b ? 1 : 0;
-		});
+	if (origins.size === 0) return snapshot;
 	const forms = Object.fromEntries(
 		Object.entries(snapshot.forms).map(([uuid, form]) => {
 			if (form.caseOperations === undefined) return [uuid, form];
@@ -161,33 +178,25 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 				{
 					...form,
 					caseOperations: form.caseOperations.map((operation) => {
-						const prefix = prefixes.get(operation.uuid);
 						if (
-							prefix === undefined ||
 							operation.placement?.kind !== "save-to-case" ||
 							operation.placement.keyedCaseOrigin !== undefined ||
 							operation.caseType === undefined
 						)
 							return operation;
-						const members = scopes.get(prefix);
-						if (
-							members === undefined ||
-							(rows[0]?.ownership === "nova-created" && members.length < 2)
-						)
-							return operation;
-						const anchor = anchored.get(prefix);
+						const origin = origins.get(
+							scopeKey({
+								formUuid: form.uuid,
+								operationUuid: operation.uuid,
+								caseType: operation.caseType,
+							}),
+						);
+						if (origin === undefined) return operation;
 						return {
 							...operation,
 							placement: {
 								...operation.placement,
-								keyedCaseOrigin: {
-									caseType: operation.caseType,
-									prefix,
-									...(members.length > 1 && {
-										legacyScopes: members,
-										...(anchor !== undefined && { legacyAnchor: anchor }),
-									}),
-								},
+								keyedCaseOrigin: origin,
 							},
 						};
 					}),
@@ -196,4 +205,19 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 		}),
 	);
 	return { ...snapshot, forms };
+}
+
+function sameMembers(
+	left: readonly KeyedCaseScope[],
+	right: readonly KeyedCaseScope[],
+) {
+	return (
+		left.length === right.length &&
+		left.every(
+			(scope, index) =>
+				scope.formUuid === right[index].formUuid &&
+				scope.operationUuid === right[index].operationUuid &&
+				scope.caseType === right[index].caseType,
+		)
+	);
 }
