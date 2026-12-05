@@ -18,6 +18,7 @@ import { isContainer, isDeviceCaseOptionsSource } from "./fields";
 import { DEFAULT_FORM_SUBMIT_LABEL } from "./formSubmitLabel";
 import {
 	type GeneratedWording,
+	generatedWordingId,
 	generatedWordingUnits,
 } from "./generatedWording";
 import {
@@ -29,6 +30,7 @@ import {
 	effectiveAppLocalization,
 	type LanguageTag,
 	type LocalizedValue,
+	languageEntries,
 	makeTranslationUnitId,
 	type TranslationEntry,
 	type TranslationUnitId,
@@ -1616,6 +1618,24 @@ export function translationIsOutOfDate(
 	);
 }
 
+/** The scalar a calculated case column reads from the active locale. */
+export function detailLanguageValue(
+	doc: BlueprintDoc,
+	wireCode?: string,
+): string {
+	const app = effectiveAppLocalization(doc.localization);
+	const tag =
+		app.languageOrder.find((one) => app.wireCodes[one] === wireCode) ??
+		app.defaultLanguage;
+	const id = generatedWordingId("app", "detailLanguage");
+	const fallback = app.wireCodes[tag];
+	if (!languageEntries(app, tag)?.[id]?.value) return fallback;
+	const unit = snapshotTranslationUnits(doc).get(id);
+	const value =
+		unit && !unit.generated?.dormant && storedTranslationValue(doc, tag, unit);
+	return typeof value === "string" && value !== "" ? value : fallback;
+}
+
 /** The wording produced without an override of this particular output. */
 export function defaultWording(
 	doc: BlueprintDoc,
@@ -1638,6 +1658,8 @@ export function defaultWording(
 				effectiveAppLocalization(doc.localization).wireCodes[language]
 			] ?? ""
 		);
+	if (unit.generated?.role === "detailLanguage")
+		return effectiveAppLocalization(doc.localization).wireCodes[language];
 	const base =
 		unit.generated?.base &&
 		snapshotTranslationUnits(doc).get(unit.generated.base);

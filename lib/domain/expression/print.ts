@@ -790,6 +790,9 @@ function printWith(
 				if (node.args.length === 0) emit(`${node.fn}()`);
 				else call(node.fn, () => list(node, "args", node.args, path, ctx));
 				break;
+			case "detail-language":
+				emit("detail-language()");
+				break;
 			case "case-text": {
 				call("case-text", () => literal(node.textUuid, path));
 				break;

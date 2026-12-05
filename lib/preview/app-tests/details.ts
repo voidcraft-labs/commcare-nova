@@ -350,6 +350,8 @@ function displayRowArgs(
 				"tool",
 			),
 			context.clock.timeZone,
+			null,
+			context.doc,
 		),
 		lookupTableSchemas: workerLookupSchemas(scope.projectId, context.lookup),
 		// A record chosen from a search's Results reads as the search found it.

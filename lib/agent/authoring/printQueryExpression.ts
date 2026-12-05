@@ -359,6 +359,8 @@ export function queryPrinter(context: QueryPrintContext) {
 				throw new Error(
 					`The saved ${value.fn}() call has no record value spelling.`,
 				);
+			case "detail-language":
+				return call(value.kind);
 			case "case-text":
 				return call("case-text", quote(value.textUuid));
 			case "id-of":

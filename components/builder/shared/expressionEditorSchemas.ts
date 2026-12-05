@@ -75,6 +75,7 @@ import {
 	CaseListLookupCountCard,
 	CaseListSearchTextCard,
 	ChoicePositionCard,
+	DetailLanguageCard,
 	HereCard,
 	NegateCard,
 	ValueListCard,
@@ -251,6 +252,14 @@ export const expressionCardSchemas: {
 				);
 			return { kind: "case-list-lookup-count", module };
 		},
+	},
+	"detail-language": {
+		kind: "detail-language",
+		label: "Language value",
+		icon: tablerVariable,
+		description: "Use the language value the app provides to calculated case columns",
+		component: DetailLanguageCard,
+		defaultValue: () => ({ kind: "detail-language" }),
 	},
 	"case-list-search-text": {
 		kind: "case-list-search-text",
@@ -466,6 +475,8 @@ export function isAuthorableExpressionKind(
 			ctx?.expressionContext !== undefined &&
 			choiceCandidatePositionAvailable(ctx.expressionContext)
 		);
+	if (kind === "detail-language")
+		return ctx?.expressionContext?.profile.detailLanguage === true;
 	if (kind === "case-text")
 		return Boolean(ctx?.expressionContext?.caseTexts?.length);
 	// The worker's location has a handler only in a case list's calculated column.

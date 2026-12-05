@@ -1303,6 +1303,8 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				? nodes()
 				: guardAbsentNode(nodes([w.num(1)]), nodes());
 		}
+		case "detail-language":
+			return { k: "detail-language-var" };
 		case "case-text":
 			return { k: "case-text-variable", textUuid: expr.textUuid };
 		case "itext": {

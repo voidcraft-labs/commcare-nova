@@ -857,6 +857,7 @@ export type ValueArm =
 	| { kind: "negate"; value: Expression }
 	| { kind: "call"; fn: CallFunction; args: Expression[] }
 	| { kind: "case-text"; textUuid: Uuid }
+	| { kind: "detail-language" }
 	| { kind: "itext"; unit: ItextUnit }
 	| { kind: "choice-name"; field: Uuid; value: Expression }
 	| { kind: "here" }
@@ -949,6 +950,7 @@ const VALUE_KINDS = new Set<string>([
 	"negate",
 	"call",
 	"case-text",
+	"detail-language",
 	"itext",
 	"choice-name",
 	"here",
@@ -1266,6 +1268,7 @@ const valueSchemas = [
 		args: z.array(E),
 	}),
 	z.strictObject({ kind: z.literal("case-text"), textUuid: uuidSchema }),
+	z.strictObject({ kind: z.literal("detail-language") }),
 	z.strictObject({ kind: z.literal("itext"), unit: itextUnitSchema }),
 	z.strictObject({
 		kind: z.literal("choice-name"),

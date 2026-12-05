@@ -1408,6 +1408,12 @@ function admission(
 			"Choose translated text that belongs to this calculated field.",
 			"case-text",
 		);
+	if (expression.kind === "detail-language" && !profile.detailLanguage)
+		return refusal(
+			"arm-unavailable",
+			"The Details language value is available in calculated case list and Details columns.",
+			expression.kind,
+		);
 	if (expression.kind === "itext" || expression.kind === "choice-name") {
 		const refused = formTextAdmission(expression, ctx);
 		if (refused !== undefined) return refused;
@@ -3593,6 +3599,7 @@ function inferNode(
 				{ reason: "selected-cases", module: expression.module },
 			);
 		case "case-text":
+		case "detail-language":
 		case "itext":
 			return scalar("text");
 		case "choice-name":

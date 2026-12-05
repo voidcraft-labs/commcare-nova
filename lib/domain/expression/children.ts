@@ -266,6 +266,7 @@ export function expressionChildren(
 		case "acting-user":
 		case "unowned":
 		case "case-text":
+		case "detail-language":
 		case "itext":
 		case "here":
 		case "case-list-search-text":

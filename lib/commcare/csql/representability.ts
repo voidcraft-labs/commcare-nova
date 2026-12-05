@@ -662,6 +662,7 @@ function checkRuntimeNode(
 			});
 			return;
 		case "call":
+		case "detail-language":
 		case "case-text":
 		case "itext":
 		case "choice-name":
