@@ -4,6 +4,7 @@ import { produce } from "immer";
 import { type Kysely, sql } from "kysely";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { writeHorizonInTransaction } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
@@ -39,9 +40,11 @@ import {
 	admitAppWrite,
 	applyDeploymentObservation,
 	foldDeploymentAttempt,
+	readAppBaseline,
 	readTargetIdentity,
 	recordCreatedRemoteApp,
 	recordImportAcknowledgement,
+	recordRefreshedAppBaseline,
 	recordRemoteResource,
 	settleReleasedClaims,
 	settleRemoteWrites,
@@ -72,6 +75,11 @@ import {
 	verifyFormOpening,
 } from "@/lib/preview/engine/signedFormOpening";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import {
+	scanDeploymentFold,
+	writeDeploymentAwareFold,
+} from "../deploymentFold";
+import { sameRepresentationFold } from "../deploymentFoldArtifacts";
 import { exportKeyedCaseIdentityArchive } from "../keyedCaseIdentityArchive";
 import { keyedCaseOriginRepair } from "../keyedCaseOriginRepair";
 import { repairAuthoringBaseline } from "../repairAuthoringBaselines";
@@ -651,6 +659,11 @@ it.each([
 		baselineAfterRemoval: "changes in the runtime schema",
 		caseType: "sample",
 	},
+	{
+		ownership: "adopted",
+		baselineAfterRemoval: "changes after an identity-only certificate refresh",
+		caseType: "sample",
+	},
 ] as const)(
 	"recovers the removed $caseType member of an $ownership HQ claim after $baselineAfterRemoval",
 	async ({ ownership, baselineAfterRemoval, caseType }) => {
@@ -711,6 +724,76 @@ it.each([
 		 VALUES ($1,$2,$3,$4,'Original sample',$5,'open','{}')`,
 			[appId, project, old.caseId, caseType, actor],
 		);
+		if (
+			baselineAfterRemoval ===
+			"changes after an identity-only certificate refresh"
+		) {
+			const input = {
+				appId,
+				projectId: project,
+				headSeq: before.mutation_seq,
+				migration: sameRepresentationFold,
+			};
+			const inventory = await h
+				.db()
+				.transaction()
+				.setAccessMode("read only")
+				.setIsolationLevel("repeatable read")
+				.execute((tx) => scanDeploymentFold(tx, input));
+			await h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					writeDeploymentAwareFold(tx, input, inventory, (doc, seq) =>
+						writeHorizonInTransaction(
+							tx,
+							appId,
+							doc,
+							seq,
+							"hq-round-trip-expressions",
+						),
+					),
+				);
+			const scope = {
+				appId,
+				projectId: project,
+				actorUserId: actor,
+				role: "owner",
+			} as const;
+			const target = {
+				server: "production",
+				domain: "synthetic-samples",
+			} as const;
+			const bound = await readAppBaseline(scope, target);
+			if (!bound || bound.origin === "unread" || !bound.foldBinding)
+				throw new Error(
+					"The original comparison must have a fold certificate.",
+				);
+			const rebound = hqSourceBaselineText({
+				...(bound.source as Record<string, unknown>),
+				name: "Refreshed HQ source",
+			});
+			const sourceDigest = createHash("sha256").update(rebound).digest("hex");
+			const saved = await recordRefreshedAppBaseline(scope, target, {
+				remoteAppId: bound.remoteAppId,
+				expectedEndings: 0,
+				comparedDigest: bound.sourceDigest,
+				comparedPushToken: bound.foldBinding.mappingToken,
+				comparedRevision: bound.novaRevision,
+				comparedFold: bound.foldBinding.foldSeq,
+				read: {
+					sourceGzip: gzipSync(rebound),
+					sourceBytes: Buffer.byteLength(rebound),
+					sourceDigest,
+					observedAt: new Date(Date.parse(bound.observedAt) + 1).toISOString(),
+				},
+			});
+			expect(saved.outcome).toBe("current");
+			expect(await readAppBaseline(scope, target)).toMatchObject({
+				sourceDigest,
+				foldBinding: { foldSeq: bound.foldBinding.foldSeq, sourceDigest },
+			});
+		}
 		const checkpoint = await h
 			.db()
 			.startTransaction()
@@ -767,6 +850,8 @@ it.each([
 						? "changes"
 						: "push",
 					nova_revision: saved.seq,
+					reference_fold_seq: null,
+					reference_source_digest: null,
 					source_gzip: gzipSync(newSource),
 					source_bytes: Buffer.byteLength(newSource),
 					source_digest: createHash("sha256").update(newSource).digest("hex"),
@@ -964,6 +1049,8 @@ it.each([
 	"removed-non-anchor",
 	"removed-last-row-after-import",
 	"removed-last-row-with-archive",
+	"removed-last-row-with-archive-and-move",
+	"joined-a-different-key-while-both-forms-survived",
 	"stopped-origin",
 	"displaced-origin",
 	"stopped-preflight",
@@ -1043,14 +1130,21 @@ it.each([
 					: undefined;
 		const stopped = endedReason !== undefined;
 		const pendingRestore = history === "restored-with-a-pending-write";
+		const joinedDifferentKey =
+			history === "joined-a-different-key-while-both-forms-survived";
 		const removeFirstForm =
 			history !== "both-forms" &&
+			!joinedDifferentKey &&
 			!pendingRestore &&
 			history !== "remote-missing" &&
 			(!stopped || history.endsWith("-after-republish") || replacing);
 		const publishedRemoval = removeFirstForm && history !== "removed-locally";
+		const moving = history === "removed-last-row-with-archive-and-move";
 		const recoverFromArchive =
-			history === "removed-last-row-with-archive" || replacing;
+			history === "removed-last-row-with-archive" ||
+			moving ||
+			replacing ||
+			joinedDifferentKey;
 		const recoverFromImport =
 			history === "removed-last-row-after-import" || recoverFromArchive;
 		const removedMember =
@@ -1080,15 +1174,26 @@ it.each([
 		);
 		let archived: Awaited<ReturnType<typeof exportKeyedCaseIdentityArchive>> =
 			{};
+		if (joinedDifferentKey)
+			await h
+				.db()
+				.updateTable("app_deployment_keyed_case_ids")
+				.set({
+					case_id_prefix: `nova-case-v1:${testUuid("the original second namespace")}:`,
+				})
+				.where("deployment_id", "=", deployment)
+				.where("nova_operation_uuid", "=", removedMember.operationUuid)
+				.execute();
 		if (recoverFromImport) {
 			// A released publisher omitted the operation whose namespace was
 			// already its derivation. Its sibling still had a ledger override.
-			await h
-				.db()
-				.deleteFrom("app_deployment_keyed_case_ids")
-				.where("deployment_id", "=", deployment)
-				.where("nova_operation_uuid", "=", firstScope.operationUuid)
-				.execute();
+			if (!joinedDifferentKey)
+				await h
+					.db()
+					.deleteFrom("app_deployment_keyed_case_ids")
+					.where("deployment_id", "=", deployment)
+					.where("nova_operation_uuid", "=", firstScope.operationUuid)
+					.execute();
 			const beforeImport = await h
 				.db()
 				.selectFrom("app_deployment_resources")
@@ -1133,15 +1238,17 @@ it.each([
 		}
 		let appMutationSeq = base.mutation_seq;
 		const caseDb = h.db() as unknown as Kysely<Database>;
-		const store = new PostgresCaseStore({
-			projectId: project,
-			actorUserId: actor,
-			ownerId: actor,
-			db: caseDb,
-			sampleGenerator: new HeuristicCaseGenerator(),
-			authorizeMutation: async () => ({ appMutationSeq }),
-		});
-		await store.applySchemaChange({
+		let activeProject: string = project;
+		const caseStore = () =>
+			new PostgresCaseStore({
+				projectId: activeProject,
+				actorUserId: actor,
+				ownerId: actor,
+				db: caseDb,
+				sampleGenerator: new HeuristicCaseGenerator(),
+				authorizeMutation: async () => ({ appMutationSeq }),
+			});
+		await caseStore().applySchemaChange({
 			appId,
 			caseType: "sample",
 			caseTypeSchemas: buildCaseTypeMap(
@@ -1159,7 +1266,7 @@ it.each([
 			const entry = testUuid(`migrated case key entry ${id}`);
 			const audience = {
 				app: appId,
-				project,
+				project: activeProject,
 				actor,
 				worker: actor,
 				session: "test-session",
@@ -1196,7 +1303,7 @@ it.each([
 				identity,
 				opening: await verifyFormOpening(secret, audience, signed),
 			});
-			const result = await store.applySubmission(
+			const result = await caseStore().applySubmission(
 				submissionEnvelopeArgs(mutation, appId, {
 					...built,
 					submissionReceipt: {
@@ -1215,13 +1322,69 @@ it.each([
 		}
 
 		const created = [];
-		if (
+		if (moving) {
+			// Use a row from before submission intents existed. The current move
+			// endpoint correctly refuses apps that have captured submissions.
+			const old = deriveAuthoredCaseId(
+				{ appId, ...removedMember, caseType: "sample" },
+				"A17",
+			);
+			if (!old.ok) throw new Error("The older keyed case needs an ID.");
+			await h.pool().query(
+				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,owner_id,status,properties)
+				 VALUES ($1,$2,$3,'sample','Original sample',$4,'open','{}')`,
+				[appId, project, old.caseId, actor],
+			);
+			created.push(old.caseId);
+		} else if (
 			stopped ||
+			joinedDifferentKey ||
 			removeFirstForm ||
 			pendingRestore ||
 			history === "remote-missing"
 		)
 			created.push(await submit(base, removedMember));
+		if (joinedDifferentKey) {
+			const newSource = publishedSource(
+				hydratePersistedBlueprint(base.blueprint),
+				heldPrefix,
+			);
+			source = newSource;
+			const saved = await commitGuardedBatch({
+				appId,
+				actorUserId: actor,
+				expectedProjectId: project,
+				kind: "autosave",
+				batchId: testUuid("a later edit to a form using the joined namespace"),
+				mutations: admitMutationBatch([
+					{
+						kind: "renameForm",
+						uuid: removedMember.formUuid,
+						newId: "Confirm the sample",
+					},
+				]),
+			});
+			publishedRevision = saved.seq;
+			await h
+				.db()
+				.updateTable("app_deployment_keyed_case_ids")
+				.set({ case_id_prefix: heldPrefix })
+				.where("deployment_id", "=", deployment)
+				.execute();
+			await h
+				.db()
+				.updateTable("app_deployment_baselines")
+				.set({
+					origin: "changes",
+					nova_revision: publishedRevision,
+					source_gzip: gzipSync(source),
+					source_bytes: Buffer.byteLength(source),
+					source_digest: createHash("sha256").update(source).digest("hex"),
+					observed_at: new Date(),
+				})
+				.where("deployment_id", "=", deployment)
+				.execute();
+		}
 		if (removeFirstForm) {
 			await commitGuardedBatch({
 				appId,
@@ -1487,6 +1650,40 @@ it.each([
 			expect(observed.applied).toBe(true);
 			expect(observed.view.active[0]?.remoteMissingAt).toBeTruthy();
 		}
+		if (moving) {
+			const destination = "project-with-older-publish-receipt";
+			await h.seedProjectMember(actor, destination, "owner");
+			const moved = await h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					commitAppProjectMoveInTransaction(
+						tx,
+						{
+							appId,
+							expectedFromProjectId: project,
+							toProjectId: destination,
+							actorUserId: actor,
+							assetIdMap: new Map(),
+						},
+						{
+							batchId: testUuid(
+								"move beyond an older accepted publish receipt",
+							),
+						},
+					),
+				);
+			expect(moved).toMatchObject({ kind: "moved" });
+			const [receiptId] = Object.keys(archived);
+			const oldReceipt = await h
+				.db()
+				.selectFrom("hq_remote_writes")
+				.select("project_id")
+				.where("id", "=", receiptId)
+				.executeTakeFirstOrThrow();
+			expect(oldReceipt.project_id).toBe(project);
+			activeProject = destination;
+		}
 		const {
 			apply: applyKeyedCaseOriginRepair,
 			scan: scanKeyedCaseOriginRepair,
@@ -1593,18 +1790,35 @@ it.each([
 		);
 		if (removeFirstForm)
 			expect(doc.forms[removedMember.formUuid]).toBeUndefined();
+		if (joinedDifferentKey) {
+			for (const { formUuid } of survivingForms)
+				expect(
+					doc.forms[formUuid].caseOperations?.[0]?.placement,
+				).toMatchObject({
+					keyedCaseOrigin: { prefix: heldPrefix, legacyScopes: [firstScope] },
+				});
+		}
 		for (const form of survivingForms)
 			created.push(await submit(repaired, form));
 		const saved = await caseDb
 			.selectFrom("cases")
 			.select(["case_id", "case_name"])
 			.where("app_id", "=", appId)
+			.where("project_id", "=", activeProject)
 			.where("case_type", "=", "sample")
 			.execute();
-		expect(saved).toEqual([
-			{ case_id: created[0], case_name: survivingForms.at(-1)?.id },
-		]);
-		expect(created[1]).toBe(created[0]);
+		if (joinedDifferentKey) {
+			expect(created[1]).not.toBe(created[0]);
+			expect(created[2]).toBe(created[1]);
+			expect(new Set(saved.map(({ case_id }) => case_id))).toEqual(
+				new Set(created),
+			);
+		} else {
+			expect(saved).toEqual([
+				{ case_id: created[0], case_name: survivingForms.at(-1)?.id },
+			]);
+			expect(created[1]).toBe(created[0]);
+		}
 		for (const snapshot of [doc, reference.doc]) {
 			const identities = survivingForms.map(({ formUuid, operationUuid }) => {
 				const placement =
@@ -1615,13 +1829,15 @@ it.each([
 				if (publishedRemoval)
 					expect(placement.keyedCaseOrigin?.legacyAnchor).toEqual(firstScope);
 				expect(placement.keyedCaseOrigin?.legacyScopes).toEqual(
-					expect.arrayContaining(
-						forms.map(({ formUuid, operationUuid }) => ({
-							formUuid,
-							operationUuid,
-							caseType: "sample",
-						})),
-					),
+					joinedDifferentKey
+						? [firstScope]
+						: expect.arrayContaining(
+								forms.map(({ formUuid, operationUuid }) => ({
+									formUuid,
+									operationUuid,
+									caseType: "sample",
+								})),
+							),
 				);
 				return deriveAuthoredCaseId(
 					caseIdScopeWithOrigin(
