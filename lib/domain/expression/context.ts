@@ -96,6 +96,7 @@ import {
 	type FormNodeRef,
 	formReadNode,
 	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
 	type SlotContextRef,
 } from "./types";
 
@@ -1639,6 +1640,45 @@ export function slotContext(
 				kind: "search",
 				module: moduleUuid,
 			});
+		if (isSearchChoiceSlot(slot.slot)) {
+			if (
+				input === undefined ||
+				!("options" in input) ||
+				input.options?.kind !== "query"
+			)
+				return undefined;
+			profile = slotProfile(
+				"form",
+				"global",
+				["SU", "HQ", "PV"],
+				slot.slot === "search_choice_rows"
+					? { kind: "value", many: true }
+					: { kind: "value" },
+				{ formAnswers: false, caseData: true, searchInputs },
+			);
+			if (
+				slot.slot !== "search_choice_rows" &&
+				"member" in slot &&
+				"searchInputUuid" in slot.member
+			) {
+				const source = input.options.rows;
+				const base = slotContext(
+					doc,
+					{ ...slot, slot: "search_choice_rows", member: slot.member },
+					lookupTables,
+					options,
+				);
+				if (!base) return undefined;
+				projectedNode = projectedNodeKind(source);
+				let selected = source;
+				while (selected.kind === "filtered-nodes") selected = selected.of;
+				const row =
+					selected.kind === "project"
+						? undefined
+						: expressionRowScope(selected, base);
+				rows = row ? [row] : [];
+			}
+		}
 		if (slot.slot === "search_input_options") {
 			if (
 				input === undefined ||

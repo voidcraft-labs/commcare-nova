@@ -12,7 +12,7 @@ import {
 	resolveAuthorizedAppSnapshot,
 } from "@/lib/db/appAccess";
 import {
-	storedUsercaseProperties,
+	readOnlyUsercase,
 	syncUsercaseRow,
 	workerFromPersona,
 } from "@/lib/db/syncUsercaseRow";
@@ -253,9 +253,9 @@ export async function resolveAuthorizedPreviewContext(args: {
 	// rather than to a broken screen. A member whose role cannot write case
 	// data (a viewer) never attempts the create: they read the row where one
 	// exists and the derived record where none does.
-	const identityOnRecord: ResolvedPreviewIdentity =
+	const workerRecord =
 		workerRecords === false
-			? withoutWorkerProfileRecords(identity)
+			? { identity: withoutWorkerProfileRecords(identity) }
 			: await withMaterializedUsercase({
 					appId: args.appId,
 					identity,
@@ -264,6 +264,7 @@ export async function resolveAuthorizedPreviewContext(args: {
 					mayCreate: roleAllowsApp(access.role, "edit"),
 				});
 
+	const identityOnRecord = workerRecord.identity;
 	const restoreScope = await resolveRestoreScope({
 		projectId: access.projectId,
 		appId: args.appId,
@@ -275,7 +276,10 @@ export async function resolveAuthorizedPreviewContext(args: {
 		identity: identityOnRecord,
 		...(session?.session?.id && { sessionId: session.session.id }),
 		device,
-		restoreScope,
+		restoreScope:
+			workerRecord.profile === undefined
+				? restoreScope
+				: { ...restoreScope, readOnlyWorkerProfile: workerRecord.profile },
 		store,
 		scope: {
 			projectId: access.projectId,
@@ -376,9 +380,12 @@ async function withMaterializedUsercase(args: {
 	readonly blueprint: PersistableDoc | undefined;
 	readonly store: CaseStore;
 	readonly mayCreate: boolean;
-}): Promise<ResolvedPreviewIdentity> {
+}): Promise<{
+	identity: ResolvedPreviewIdentity;
+	profile?: import("@/lib/case-store").ReadOnlyWorkerProfile;
+}> {
 	const { appId, identity, blueprint, store, mayCreate } = args;
-	if (blueprint === undefined) return identity;
+	if (blueprint === undefined) return { identity };
 	const persona =
 		identity.personaUuid === undefined
 			? undefined
@@ -401,26 +408,32 @@ async function withMaterializedUsercase(args: {
 	const authored =
 		persona === undefined ? {} : personaUserData(persona, blueprint);
 	try {
-		const stored = mayCreate
-			? (
-					await syncUsercaseRow(store, {
-						appId,
-						worker,
-						authored,
-						doc: blueprint,
-						projectSpace: null,
-						// Existence only. Keeping the row in step is the commit path's
-						// job, and a diff here would overwrite whatever a form last
-						// wrote onto the record with the persona's own blank for that
-						// property.
-						ensureOnly: true,
-					})
-				).stored
-			: await storedUsercaseProperties(store, appId);
-		if (stored === undefined) return identity;
+		const profile = {
+			appId,
+			worker,
+			authored,
+			doc: blueprint,
+			projectSpace: null,
+		};
+		if (!mayCreate) {
+			const read = await readOnlyUsercase(store, profile);
+			return {
+				identity:
+					read.stored === undefined
+						? identity
+						: { ...identity, usercase: read.stored },
+				profile: read.profile,
+			};
+		}
+		// A Preview open ensures existence. Persona edits synchronize the
+		// profile so opening again keeps changes made by a form.
+		const { stored } = await syncUsercaseRow(store, {
+			...profile,
+			ensureOnly: true,
+		});
 		return {
-			...identity,
-			usercase: stored,
+			identity:
+				stored === undefined ? identity : { ...identity, usercase: stored },
 		};
 	} catch (err) {
 		log.warn("[preview] usercase row read failed", {
@@ -428,6 +441,6 @@ async function withMaterializedUsercase(args: {
 			workerId: worker.id,
 			error: err instanceof Error ? err.message : String(err),
 		});
-		return identity;
+		return { identity };
 	}
 }

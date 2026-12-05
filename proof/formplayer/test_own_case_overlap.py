@@ -238,9 +238,10 @@ def test_positioned_expression_target_runs_before_managed_case_update(
 
     from proof.hq import operations
     from proof.matrix import ops
+    from proof.matrix.registry import base
     from proof.matrix.variants.questions import SESSION_INSTANCE, _block, _change
 
-    document = formplayer_documents["hq-advanced" if advanced else BASE]
+    document = formplayer_documents[base("hq-advanced" if advanced else BASE).id]
     configuration = document.exports["minimum"].configuration.hq()
     configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     menu, form_index = (1, 0) if advanced else (0, 2)
@@ -364,3 +365,83 @@ def test_positioned_expression_target_runs_before_managed_case_update(
             unit, app_id, "expression", editor_driver, evidence, base=document.id, menu=menu, form_index=form_index,
         )
         observe("reopened", title)
+
+
+@pytest.mark.parametrize(("kind", "answer", "target", "editor_type"), [
+    pytest.param("xsd:int", "317", "317", "household", id="whole-number"),
+    pytest.param("xsd:decimal", "3.25", "3.25", "household", id="decimal"),
+    pytest.param("xsd:date", "2025-12-02", "2025-12-02", "household", id="date"),
+    pytest.param("xsd:string", "existing-worker-labeled-case", "existing-worker-labeled-case",
+                 "commcare-user", id="worker-label-on-an-ordinary-case"),
+])
+def test_editor_keeps_a_case_id_from_a_typed_answer(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence,
+    kind, answer, target, editor_type,
+):
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.registry import base
+    from proof.matrix.variants.questions import _block, _change
+
+    document = formplayer_documents[base(BASE).id]
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    database = _database(document)
+    [primary] = database.cases
+    database = replace(database, cases=(
+        primary,
+        replace(primary, case_id=target, case_type="retired_type"),
+    ))
+    title = "Visit a case named by an answer"
+    with hq_check(configuration) as (unit, _):
+        with unit.operation("author a case update governed by an answer", kind.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+            app = operations.held_app(unit, app_id)
+            app.cloudcare_enabled = True
+            app.save()
+        author = Authoring(unit, {}, BASE, editor_driver, unit.operation)
+        ops.set_json(author, app_id, "/modules/0/forms/2/name/en", title)
+        nodes, binds = _block(
+            "answer_update", editor_type, "<update><note/></update>", "/data/target_id",
+            [("update/note", "calculate=\"'Updated by the identifier'\"")],
+            group="/data/targets",
+        )
+        _change(
+            author, app_id, "select a case by the saved value of an answer",
+            ("<new_member />", f"<target_id/><targets>{nodes}</targets><new_member />", 1),
+            ("<itext>", f'<bind nodeset="/data/target_id" type="{kind}"/>{binds}<itext>', 1),
+            ("<h:body>", '<h:body><input ref="/data/target_id"><label>Target case</label></input>'
+                        '<group ref="/data/targets"/>', 1),
+            menu=0, form=2,
+        )
+
+        def observe(stage, form_title):
+            with formplayer.serve(unit, document, app_id, runner=formplayer_runner, database=database,
+                                  label=f"typed-id-{stage}") as served, served.run(stage):
+                web = apps.web(formplayer_runner, served)
+                opened = _open_followup(web, form_title)
+                fields = {node.get("binding"): node for node in questions(opened["tree"])}
+                visited = fields["/data/visited"]
+                no = [word.lower() for word in visited["choices"]].index("no") + 1
+                reply = web.submit(opened["session_id"], {
+                    fields["/data/target_id"]["ix"]: answer, visited["ix"]: str(no),
+                    fields["/data/member_left"]["ix"]: "2",
+                })
+                assert reply["status"] == "success", reply
+                [submission] = served.hq.submissions
+                source = etree.fromstring(submission.instance)
+                changed = [
+                    block.get("case_id") for block in source.iter(f"{CASE_NS}case")
+                    if block.findtext(f"{CASE_NS}update/{CASE_NS}note") == "Updated by the identifier"
+                ]
+                assert changed == [target], submission.instance
+                assert CommCareCase.objects.get_case(target, served.domain).get_case_property("note") == "Updated by the identifier"
+                assert CommCareCase.objects.get_case(CASE_ID, served.domain).get_case_property("note") == ""
+                evidence(f"typed-case-id-{stage}", {"target": target, "changed": changed, "label": editor_type})
+
+        observe("source", title)
+        nova_title = _republish_overlap(unit, app_id, f"typed-id-{kind}", editor_driver, evidence)
+        observe("reopened", nova_title)

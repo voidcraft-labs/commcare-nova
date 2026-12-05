@@ -1,7 +1,7 @@
 import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import { slotContext } from "@/lib/domain/expression/context";
-import type { Expression } from "@/lib/domain/expression/types";
+import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import type {
 	LookupFixtureRow,
@@ -32,17 +32,33 @@ export function compileChoiceProjection(
 	expression: Expression,
 	entry?: ChoiceFormEntry,
 ) {
-	if (carrier.owner.kind !== "field")
-		throw new Error("A projected choice belongs to a form question.");
-	const slot =
-		role === "label"
-			? "choice_row_label"
-			: role === "value"
-				? "choice_row_value"
-				: "choice_row_sort";
+	const { owner } = carrier;
+	const ref: SlotContextRef =
+		owner.kind === "field"
+			? {
+					entity: "field",
+					uuid: owner.fieldUuid,
+					slot:
+						role === "label"
+							? "choice_row_label"
+							: role === "value"
+								? "choice_row_value"
+								: "choice_row_sort",
+				}
+			: {
+					entity: "module",
+					uuid: owner.moduleUuid,
+					member: { searchInputUuid: owner.inputUuid },
+					slot:
+						role === "label"
+							? "search_choice_label"
+							: role === "value"
+								? "search_choice_value"
+								: "search_choice_sort",
+				};
 	const types = slotContext(
 		doc,
-		{ entity: "field", uuid: carrier.owner.fieldUuid, slot },
+		ref,
 		new Map([[table.id, lookupReadTypes(table)]]),
 	);
 	if (!types) throw new Error("The projected choice has no form context.");
@@ -51,7 +67,12 @@ export function compileChoiceProjection(
 		target: "preview",
 		form: entry?.projection,
 		types,
-		bindings: { lookup: { naming, instanceScope: "xform" } },
+		bindings: {
+			lookup: {
+				naming,
+				instanceScope: owner.kind === "field" ? "xform" : "suite",
+			},
+		},
 	});
 	const xpath = serializeWire(wire, { target: "preview" }).text;
 	const read =

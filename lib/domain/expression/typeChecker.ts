@@ -2,6 +2,7 @@ import { loadedSearchModules } from "../entryDatumSupplies";
 import {
 	formPositionField,
 	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
 	restoredCaseAttribute,
 	restoredCasePosition,
 	submittedAnswerOperand,
@@ -4012,6 +4013,15 @@ function inferTerm(
 			);
 		}
 		case "input": {
+			if (
+				term.legacySearchInstance &&
+				!("bindings" in ctx) &&
+				!isSearchChoiceSlot(ctx.slot.slot)
+			)
+				return fail(
+					"unknown-search-input",
+					"The older Search answer instance belongs to the Search choice screen.",
+				);
 			if (
 				(term.relativeToAnswer || term.originalSearchContext) &&
 				!("bindings" in ctx) &&

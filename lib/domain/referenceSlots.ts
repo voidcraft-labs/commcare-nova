@@ -1250,6 +1250,38 @@ export const MODULE_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "module",
+		slot: "search_choice_rows",
+		path: "caseListConfig.searchInputs[].options.rows",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_label",
+		path: "caseListConfig.searchInputs[].options.rowLabel",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_value",
+		path: "caseListConfig.searchInputs[].options.rowValue",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_sort",
+		path: "caseListConfig.searchInputs[].options.rowSort",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
 		slot: "search_input_required_when",
 		path: "caseListConfig.searchInputs[].required.when",
 		kind: "expression",
@@ -1602,6 +1634,10 @@ function expressionRefForEntry(
 			case "search_input_default":
 			case "search_input_predicate":
 			case "search_input_options":
+			case "search_choice_rows":
+			case "search_choice_label":
+			case "search_choice_value":
+			case "search_choice_sort":
 			case "search_input_required_when":
 			case "search_input_validation_rule":
 			case "search_input_hidden_value": {
@@ -2827,6 +2863,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].text": "display-text",
 	"caseListConfig.searchInputs[].uuid": "identity",
 	"caseListConfig.searchInputs[].kind": "discriminator",
+	"caseListConfig.searchInputs[].options.labelAsTranslationId": "config",
 	"caseListConfig.searchInputs[].matching": "config",
 	"caseListConfig.searchInputs[].allowBlank": "config",
 	"caseListConfig.searchInputs[].sendAnswer": "config",

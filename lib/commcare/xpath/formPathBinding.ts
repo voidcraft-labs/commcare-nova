@@ -26,6 +26,7 @@ import {
 	type FormNodeRef,
 	type FormStepFilter,
 	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
 	isTerm,
 	restoredCaseAttribute,
 	SESSION_CONTEXT_FIELDS,
@@ -767,7 +768,12 @@ function instancePath(
 			} instead.`,
 		);
 	}
-	if (id === "search-input:results" || id.startsWith("search-input:results:")) {
+	const searchChoice = isSearchChoiceSlot(context.slot.slot);
+	if (
+		id === "search-input:results" ||
+		id.startsWith("search-input:results:") ||
+		(searchChoice && id === "search-input")
+	) {
 		// Core builds this instance as <input><field name="…">answer</field>
 		// …</input> (`VirtualInstances.java::buildSearchInputInstance`), so an
 		// answer is read as /input/field[@name = '<name>'] with the name quoted.
@@ -805,7 +811,9 @@ function instancePath(
 			);
 		const fields =
 			form?.searchInputs ??
-			(binder.scope.reading === undefined && companionSearch === undefined
+			(binder.scope.reading === undefined &&
+			companionSearch === undefined &&
+			!searchChoice
 				? undefined
 				: context.profile.searchInputs);
 		const supplier = form?.searchSuppliers?.find(
@@ -843,6 +851,7 @@ function instancePath(
 			{
 				kind: "input",
 				searchInputUuid: input.uuid,
+				...(id === "search-input" && { legacySearchInstance: true as const }),
 				...(external !== undefined && { supplier: external }),
 			},
 			whole,
@@ -1377,6 +1386,7 @@ function bindFormNodePath(
 		path.root === undefined &&
 		(context.projectedNode ||
 			(context.slot.slot !== "choice_rows" &&
+				context.slot.slot !== "search_choice_rows" &&
 				isQueriedChoiceSlot(context.slot.slot)))
 	) {
 		// Form emission writes the predicate's "." as "./." so HQ keeps

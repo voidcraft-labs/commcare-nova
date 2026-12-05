@@ -16,7 +16,11 @@
 import "server-only";
 
 import { v5 as uuidv5 } from "uuid";
-import type { CaseRow, CaseStore } from "@/lib/case-store";
+import type {
+	CaseRow,
+	CaseStore,
+	ReadOnlyWorkerProfile,
+} from "@/lib/case-store";
 import {
 	assignedLocationUuids,
 	isStandardCaseListProperty,
@@ -85,6 +89,36 @@ function splitRecord(record: Record<string, string>): {
 			? {}
 			: { locationId: record.location_id }),
 		properties,
+	};
+}
+
+/** A viewing session uses the same first record as an editor's first restore. */
+export async function readOnlyUsercase(
+	store: Pick<CaseStore, "readWorkerRecord">,
+	args: Pick<
+		SyncUsercaseRowArgs,
+		"appId" | "worker" | "authored" | "doc" | "projectSpace"
+	>,
+): Promise<{
+	stored?: Readonly<Record<string, string>>;
+	profile?: ReadOnlyWorkerProfile;
+}> {
+	const saved = await store.readWorkerRecord?.(args.appId);
+	if (saved === undefined) return {};
+	if (saved.hasHistory) return { stored: deviceWorkerRecord(saved) };
+	const stored = usercaseRecord(
+		args.worker,
+		args.authored,
+		args.doc,
+		args.projectSpace,
+	);
+	return {
+		stored,
+		profile: {
+			...splitRecord(stored),
+			caseId: usercaseIdFor(args.appId, args.worker),
+			workerId: args.worker.id,
+		},
 	};
 }
 
