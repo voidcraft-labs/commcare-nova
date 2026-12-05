@@ -1,7 +1,10 @@
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
-import type { entryPointRequirements } from "@/lib/doc/entryPointProjection";
+import type {
+	EntryPointSelectionRequirement,
+	entryPointRequirements,
+} from "@/lib/doc/entryPointProjection";
 import {
 	type BlueprintDoc,
 	type EntrySelectionIdentity,
@@ -67,6 +70,7 @@ export async function firstUnavailableBrowseDatum(args: {
 		| Awaited<ReturnType<typeof readPreviewLookup>>
 		| undefined;
 	readonly timeZone: string;
+	readonly consider?: (requirement: EntryPointSelectionRequirement) => boolean;
 }) {
 	const {
 		context,
@@ -84,6 +88,7 @@ export async function firstUnavailableBrowseDatum(args: {
 	const lookup = lookupBundle && previewLookupData(lookupBundle);
 	const rules = previewPlatformRules(context.device.platform);
 	for (const requirement of requirements.requiredSelections) {
+		if (args.consider && !args.consider(requirement)) continue;
 		const { moduleUuid, cardinality, caseType, selectionUuid } = requirement;
 		const choice =
 			launch.menuSelections[entrySelectionKey(requirement)]?.cases[0];

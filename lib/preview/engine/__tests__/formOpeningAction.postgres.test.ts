@@ -12,6 +12,11 @@ import {
 } from "@/lib/__tests__/listIconVisits";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
+import {
+	ENDPOINT_FORM,
+	ENDPOINT_MODULE,
+	endpointWireFixture,
+} from "@/lib/commcare/__tests__/endpointWireFixture";
 import { mediaIds } from "@/lib/commcare/__tests__/mediaWireFixtures";
 import {
 	formFrameChildren,
@@ -4820,6 +4825,131 @@ it("checks current project membership and restored record access on every entry 
 		).kind,
 	).toBe("opening");
 });
+
+it.each([false, true])(
+	"claims a child before replaying its ancestor Search and checks the ordinary child list (%s)",
+	async (filtered) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed mixed endpoint");
+		const app = "signed-mixed-endpoint";
+		const doc = endpointWireFixture("child");
+		doc.appId = app;
+		doc.appSettings.runsOnlyOn = "web-apps";
+		const parent = doc.moduleOrder[0];
+		const parentList = doc.modules[parent].caseListConfig;
+		const childList = doc.modules[ENDPOINT_MODULE].caseListConfig;
+		const endpoint = doc.forms[ENDPOINT_FORM].entryPoint;
+		if (!parentList || !childList || !endpoint)
+			throw new Error("The route needs both case lists and a form link.");
+		doc.modules[parent].caseSearchConfig = { formsReadSearch: true };
+		doc.modules[parent].searchResultsName = "parent_results";
+		parentList.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("mother-name"),
+				"name",
+				"Name",
+				"text",
+				"case_name",
+			),
+		];
+		parentList.searchFilters = [
+			{
+				uuid: testUuid("mother-id"),
+				target: { kind: "record-id" },
+				value: term(literal("case-arg-mother")),
+			},
+		];
+		if (filtered)
+			childList.filter = eq(
+				prop("baby", "case_name"),
+				literal("Child control"),
+			);
+		const verdict = evaluateCommit({
+			nextDoc: doc,
+			lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+		});
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			 VALUES ($1,$2,'case-arg-mother','mother','Mother','open',$3,'{}'),
+			        ($1,$2,'case-arg-child','baby','Linked child','open','other-worker','{}'),
+			        ($1,$2,'case-arg-control','baby','Child control','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+			VALUES ('case-arg-child','case-arg-mother','mother','parent','child',1),
+			       ('case-arg-control','case-arg-mother','mother','parent','child',1)`,
+		);
+		const searchTarget = { kind: "local" } as const;
+		const settings = await setPreviewSearchSettings(
+			{ appId: app, projectId: project },
+			member.id,
+			searchTarget,
+			"0",
+			{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+		);
+		if (settings.kind !== "saved") throw new Error(JSON.stringify(settings));
+		const device = {
+			...webAppsDevice(),
+			searchConfiguration: {
+				target: searchTarget,
+				revision: resolvePreviewSearchFacts(settings.catalog, searchTarget)
+					.revision,
+			},
+		};
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "view",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || context.baseSeq === undefined)
+			throw new Error(JSON.stringify(context));
+		const result = await launchEntryPointAction({
+			appId: app,
+			entryPointUuid: endpoint.uuid,
+			expectedSeq: context.baseSeq,
+			device,
+			selections: [
+				{ moduleUuid: parent, caseIds: ["case-arg-mother"] },
+				{ moduleUuid: ENDPOINT_MODULE, caseIds: ["case-arg-child"] },
+			],
+		});
+		if (result.kind !== "ready") throw new Error(JSON.stringify(result));
+		expect(result.claimCaseIds).toEqual(["case-arg-child"]);
+		expect(await context.store.countClaims({ appId: app })).toBe(1);
+		if (filtered) {
+			expect(result.launch).toMatchObject({
+				location: { kind: "cases", moduleUuid: ENDPOINT_MODULE },
+				menuSelections: {
+					[parent]: { cases: [{ caseId: "case-arg-mother" }] },
+				},
+			});
+			expect(result.launch.formTarget).toBeUndefined();
+		} else {
+			expect(result.launch).toMatchObject({
+				location: {
+					kind: "form",
+					moduleUuid: ENDPOINT_MODULE,
+					formUuid: ENDPOINT_FORM,
+				},
+				formTarget: { cases: [{ caseId: "case-arg-child" }] },
+			});
+		}
+	},
+);
 
 it.each(["training-1", "training-2"])(
 	"submits two independently addressed cases from one list through a signed link (%s)",
