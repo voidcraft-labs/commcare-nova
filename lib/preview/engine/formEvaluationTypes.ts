@@ -95,6 +95,11 @@ export interface FormEvaluationContext {
 	/** The actual completed Search, or the separately opened manager's raw
 	 * starting answers. The form turns this held state into its instance once. */
 	readonly searches?: readonly CompletedFormSearch[];
+	/** Answers from completed inline queries on the current device route. */
+	readonly earlierSearchAnswers?: ReadonlyMap<
+		string,
+		Readonly<Record<string, string>>
+	>;
 	/** The Search answers a form of a search-first module reads when the
 	 * input supplies none: each Search field's starting value. */
 	searchAnswers?: readonly { name: string; value: string }[];

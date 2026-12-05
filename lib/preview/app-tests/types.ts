@@ -445,6 +445,7 @@ export type AppTestScreen =
 			listsNoRow?: true;
 			searchAnswers?: readonly { name: string; value: string }[];
 			resultSnapshot?: SearchResultsSnapshot;
+			completedInlineSearch?: true;
 			resultDetails?: readonly {
 				readonly caseId: string;
 				readonly values: readonly import("../engine/searchResultDetailProjection").RetainedSearchCalculation[];
