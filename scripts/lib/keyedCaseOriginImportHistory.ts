@@ -239,6 +239,7 @@ export async function publishedCaseKeyCandidates(
 	appId: string,
 	projectId: string,
 	revision: number,
+	formIds?: Set<string>,
 ) {
 	const boundaries = await tx
 		.selectFrom("app_change_fold_baselines")
@@ -258,6 +259,8 @@ export async function publishedCaseKeyCandidates(
 				observe(snapshot, heldProject) {
 					if (heldProject !== projectId || snapshot.forms === previous) return;
 					previous = snapshot.forms;
+					if (formIds)
+						for (const uuid of Object.keys(snapshot.forms)) formIds.add(uuid);
 					for (const scope of heldKeyedScopes(snapshot))
 						scopes.set(JSON.stringify(scope), scope);
 				},

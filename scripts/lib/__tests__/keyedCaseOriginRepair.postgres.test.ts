@@ -96,10 +96,16 @@ const forms = ["start", "continue"].map((id) => ({
 	operationUuid: testUuid(`key operation ${id}`),
 }));
 
-function fixture(entries = forms) {
+function fixture(entries = forms, separateCaseType = false) {
+	const separateOperation = separateCaseType
+		? forms[1].operationUuid
+		: undefined;
 	const doc = buildDoc(
 		{
-			caseTypes: [{ name: "sample", properties: [] }],
+			caseTypes: [
+				{ name: "sample", properties: [] },
+				...(separateCaseType ? [{ name: "visit", properties: [] }] : []),
+			],
 			modules: [
 				{
 					name: "Samples",
@@ -126,7 +132,7 @@ function fixture(entries = forms) {
 						uuid: operationUuid,
 						id: "save_sample",
 						action: "create",
-						caseType: "sample",
+						caseType: operationUuid === separateOperation ? "visit" : "sample",
 						target: { kind: "new", idFrom: fieldUuid },
 						name: term(literal(doc.forms[formUuid].name)),
 					},
@@ -250,23 +256,161 @@ it.each(["local removal", "ended claim"] as const)(
 	},
 );
 
+it.each([2, 3])(
+	"uses a checkpoint to rule out a Nova-only form only across consecutive saves (HQ version %i)",
+	async (reviewedVersion) => {
+		const local = {
+			id: "local_visit",
+			formUuid: testUuid("local visit form"),
+			fieldUuid: testUuid("local visit code"),
+			operationUuid: testUuid("local visit case change"),
+		};
+		const appId = await h.seedAppWithBlueprint(fixture(), {
+			owner: actor,
+			projectId: project,
+		});
+		await h.seedProjectMember(actor, project, "owner");
+		await repairAuthoringBaseline(appId);
+		const birth = await loadApp(appId);
+		if (!birth) throw new Error("The original app is missing.");
+		const original = hydratePersistedBlueprint(birth.blueprint);
+		const deployment = await adopted(
+			appId,
+			birth.mutation_seq,
+			prefix,
+			publishedSource(original, prefix),
+		);
+		const recordComparison = async (seq: number, version: number) => {
+			const app = await loadApp(appId);
+			if (!app) throw new Error("The comparison app is missing.");
+			const source = publishedSource(
+				hydratePersistedBlueprint(app.blueprint),
+				prefix,
+			);
+			await h
+				.db()
+				.transaction()
+				.execute(async (tx) => {
+					await tx
+						.updateTable("app_deployment_baselines")
+						.set({
+							origin: "changes",
+							nova_revision: seq,
+							reviewed_remote_revision: version,
+							source_gzip: gzipSync(source),
+							source_bytes: Buffer.byteLength(source),
+							source_digest: createHash("sha256").update(source).digest("hex"),
+						})
+						.where("deployment_id", "=", deployment)
+						.execute();
+					await tx
+						.updateTable("app_deployment_resources")
+						.set({
+							reviewed_nova_revision: seq,
+							reviewed_remote_revision: version,
+						})
+						.where("deployment_id", "=", deployment)
+						.where("kind", "=", "app")
+						.execute();
+				});
+		};
+		await recordComparison(birth.mutation_seq, 1);
+		const checkpoint = await h
+			.db()
+			.startTransaction()
+			.setAccessMode("read only")
+			.setIsolationLevel("repeatable read")
+			.execute();
+		try {
+			await checkpoint
+				.selectFrom("app_deployment_baselines")
+				.select("source_digest")
+				.where("deployment_id", "=", deployment)
+				.executeTakeFirstOrThrow();
+			const localSource = fixture([local]);
+			const edited = produce(original, (doc) => {
+				doc.forms[local.formUuid] = localSource.forms[local.formUuid];
+				doc.fields[local.fieldUuid] = localSource.fields[local.fieldUuid];
+				doc.formOrder[doc.moduleOrder[0]].push(local.formUuid);
+				doc.fieldOrder[local.formUuid] = [local.fieldUuid];
+			});
+			await commitGuardedBatch({
+				appId,
+				actorUserId: actor,
+				expectedProjectId: project,
+				kind: "autosave",
+				batchId: testUuid("author an independent case form"),
+				mutations: admitMutationBatch(diffDocsToMutations(original, edited)),
+			});
+			const old = deriveAuthoredCaseId(
+				{ appId, ...local, caseType: "sample" },
+				"C1",
+			);
+			if (!old.ok) throw new Error("The local form's case ID is missing.");
+			await h.pool().query(
+				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,owner_id,status,properties)
+				 VALUES ($1,$2,$3,'sample','An independent sample',$4,'open','{}')`,
+				[appId, project, old.caseId, actor],
+			);
+			const removed = await commitGuardedBatch({
+				appId,
+				actorUserId: actor,
+				expectedProjectId: project,
+				kind: "autosave",
+				batchId: testUuid("remove the independent case form"),
+				mutations: admitMutationBatch([
+					{ kind: "removeForm", uuid: local.formUuid },
+					{ kind: "setAppName", name: "Samples for this year" },
+				]),
+			});
+			await recordComparison(removed.seq, reviewedVersion);
+			const repair = keyedCaseOriginRepair({}, checkpoint);
+			if (reviewedVersion !== 2) {
+				await expect(repair.scan(appId)).rejects.toThrow("original HQ source");
+				return;
+			}
+			const [plan] = repair.verify(await repair.scan(appId)).entries;
+			if (!plan)
+				throw new Error("The original HQ group should survive repair.");
+			expect(await repair.apply(plan)).toBe("repaired");
+			const updated = await loadApp(appId);
+			expect(
+				updated?.blueprint.forms[forms[0].formUuid]?.caseOperations?.[0]
+					.placement,
+			).toMatchObject({
+				keyedCaseOrigin: {
+					prefix,
+					legacyScopes: expect.not.arrayContaining([
+						expect.objectContaining({
+							formUuid: local.formUuid,
+						}),
+					]),
+				},
+			});
+		} finally {
+			await checkpoint.rollback().execute();
+		}
+	},
+);
+
 function publishedSource(
 	doc: ReturnType<typeof fixture>,
 	caseIdPrefix: string,
 ) {
 	const { source } = servedHqApp(doc, 1, (xml) =>
-		forms.reduce(
-			(text, scope) =>
-				text.replaceAll(
-					authoredCaseIdPrefix({
-						appId: doc.appId,
-						...scope,
-						caseType: "sample",
-					}),
-					caseIdPrefix,
-				),
-			xml,
-		),
+		Object.values(doc.forms).reduce((text, form) => {
+			const change = form.caseOperations?.[0];
+			if (!change) return text;
+			return text.replaceAll(
+				authoredCaseIdPrefix({
+					appId: doc.appId,
+					formUuid: form.uuid,
+					operationUuid: change.uuid,
+					caseType: change.caseType,
+				}),
+				caseIdPrefix,
+			);
+		}, xml),
 	);
 	if (typeof source.body !== "string")
 		throw new Error("Missing the HQ source.");
@@ -276,13 +420,25 @@ function publishedSource(
 	return normalized.text;
 }
 
-it.each(["adopted", "nova-created"] as const)(
-	"recovers a removed HQ member from the original checkpoint for a %s claim",
-	async (ownership) => {
-		const appId = await h.seedAppWithBlueprint(fixture(), {
-			owner: actor,
-			projectId: project,
-		});
+it.each([
+	{ ownership: "adopted", baselineAfterRemoval: "changes", caseType: "sample" },
+	{
+		ownership: "nova-created",
+		baselineAfterRemoval: "changes",
+		caseType: "sample",
+	},
+	{ ownership: "adopted", baselineAfterRemoval: "push", caseType: "sample" },
+	{ ownership: "adopted", baselineAfterRemoval: "changes", caseType: "visit" },
+] as const)(
+	"recovers the removed $caseType member of an $ownership HQ claim after $baselineAfterRemoval",
+	async ({ ownership, baselineAfterRemoval, caseType }) => {
+		const appId = await h.seedAppWithBlueprint(
+			fixture(forms, caseType === "visit"),
+			{
+				owner: actor,
+				projectId: project,
+			},
+		);
 		await h.seedProjectMember(actor, project, "owner");
 		await repairAuthoringBaseline(appId);
 		const before = await loadApp(appId);
@@ -318,15 +474,20 @@ it.each(["adopted", "nova-created"] as const)(
 				.execute();
 		}
 		const member = forms[1];
-		const old = deriveAuthoredCaseId(
-			{ appId, ...member, caseType: "sample" },
-			"A17",
-		);
+		if (caseType === "visit")
+			await h
+				.db()
+				.updateTable("app_deployment_keyed_case_ids")
+				.set({ case_type: caseType })
+				.where("deployment_id", "=", deployment)
+				.where("nova_operation_uuid", "=", member.operationUuid)
+				.execute();
+		const old = deriveAuthoredCaseId({ appId, ...member, caseType }, "A17");
 		if (!old.ok) throw new Error("The old submission lost its case ID.");
 		await h.pool().query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,owner_id,status,properties)
-		 VALUES ($1,$2,$3,'sample','Original sample',$4,'open','{}')`,
-			[appId, project, old.caseId, actor],
+		 VALUES ($1,$2,$3,$4,'Original sample',$5,'open','{}')`,
+			[appId, project, old.caseId, caseType, actor],
 		);
 		const checkpoint = await h
 			.db()
@@ -350,6 +511,26 @@ it.each(["adopted", "nova-created"] as const)(
 					{ kind: "removeForm", uuid: member.formUuid },
 				]),
 			});
+			if (baselineAfterRemoval === "push") {
+				// A no-mutation take still sets this coordinate. A subsequent
+				// same-claim publish replaces the baseline without clearing it.
+				await h
+					.db()
+					.updateTable("app_deployment_resources")
+					.set({ reviewed_nova_revision: saved.seq })
+					.where("deployment_id", "=", deployment)
+					.where("kind", "=", "app")
+					.execute();
+				expect(
+					await h
+						.db()
+						.selectFrom("app_changes")
+						.select("seq")
+						.where("app_id", "=", appId)
+						.where("kind", "=", "hq-changes")
+						.execute(),
+				).toEqual([]);
+			}
 			const later = await loadApp(appId);
 			if (!later) throw new Error("The adopted app should still be present.");
 			const newSource = publishedSource(
@@ -360,7 +541,7 @@ it.each(["adopted", "nova-created"] as const)(
 				.db()
 				.updateTable("app_deployment_baselines")
 				.set({
-					origin: "changes",
+					origin: baselineAfterRemoval,
 					nova_revision: saved.seq,
 					source_gzip: gzipSync(newSource),
 					source_bytes: Buffer.byteLength(newSource),
@@ -395,7 +576,7 @@ it.each(["adopted", "nova-created"] as const)(
 						{
 							formUuid: member.formUuid,
 							operationUuid: member.operationUuid,
-							caseType: "sample",
+							caseType,
 						},
 					]),
 				},

@@ -18,6 +18,25 @@ import {
 import { parseXFormSource } from "../xform/parse";
 import { keyedKey } from "./saveToCase";
 
+export function sourceFormNamespaces(source: HqAppSource): ReadonlySet<string> {
+	return new Set(
+		source.modules.flatMap((module) =>
+			module.forms.flatMap(({ xmlns }) => (xmlns === null ? [] : [xmlns])),
+		),
+	);
+}
+
+export function sourceNamespaceMatchesForm(
+	appId: string,
+	formUuid: string,
+	xmlns: string,
+): boolean {
+	return (
+		xmlns === derivedFormXmlns(formUuid) ||
+		mintEntityUuid(appId, externalKey.form(xmlns)) === formUuid
+	);
+}
+
 /** The exact prefixes bound to already identified case creates in a retained HQ
  * publication. Only the form namespace and the saved operation's physical
  * path are used for identity; positional form IDs belong to the source alone.
@@ -43,8 +62,7 @@ export function retainedKeyedCaseIds(
 		const matches = sourceForms.filter(
 			({ xmlns }) =>
 				xmlns !== null &&
-				(xmlns === derivedFormXmlns(form.uuid) ||
-					mintEntityUuid(doc.appId, externalKey.form(xmlns)) === form.uuid),
+				sourceNamespaceMatchesForm(doc.appId, form.uuid, xmlns),
 		);
 		if (matches.length === 0) continue;
 		if (matches.length !== 1)

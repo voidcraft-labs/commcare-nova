@@ -1,9 +1,16 @@
 import { type Kysely, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
+import {
+	sourceFormNamespaces,
+	sourceNamespaceMatchesForm,
+} from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
+import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { loadFoldOperatorReference } from "@/lib/deployment/hqChanges/reference";
+import { readFoldOperatorBaseline } from "@/lib/deployment/store";
+import { isDeploymentServer } from "@/lib/deployment/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
 	AUTHORED_CASE_ID_PREFIX_LENGTH,
@@ -370,6 +377,13 @@ export function keyedCaseOriginRepair(
 			// Local edits after its last possible read cannot supply its membership.
 			const readRevisions = new Map<string, number>();
 			for (const claim of claims) {
+				if (claim.reviewedNovaRevision !== null) {
+					readRevisions.set(
+						claim.mappingId,
+						safePersistedSequence(claim.reviewedNovaRevision),
+					);
+					continue;
+				}
 				if (claim.baselineOrigin === "read") continue;
 				if (
 					claim.baselineOrigin === "changes" &&
@@ -411,18 +425,60 @@ export function keyedCaseOriginRepair(
 						safePersistedSequence(lastTake.seq),
 					);
 			}
+			const excluded = [];
 			if (readRevisions.size) {
-				const survivingTypes = new Set(
-					heldKeyedScopes(before).map(({ caseType }) => caseType),
-				);
 				const anchored = new Set(
-					originRows.map(({ mappingId, caseType, prefix }) =>
-						JSON.stringify([mappingId, caseType, prefix]),
+					originRows.map(({ mappingId, prefix }) =>
+						JSON.stringify([mappingId, prefix]),
 					),
 				);
 				const histories = new Map<number, KeyedCaseScope[]>();
 				const prefixes = new Set<string>();
-				for (const [mappingId, revision] of readRevisions) {
+				for (const claim of claims) {
+					const { mappingId } = claim;
+					const revision = readRevisions.get(mappingId);
+					if (revision === undefined) continue;
+					const comparison = checkpointFacts?.comparisons.get(mappingId);
+					const earlierForms = new Set<string>();
+					let currentNamespaces: ReadonlySet<string> | undefined;
+					let currentDigest: string | undefined;
+					// An older Nova-only form can be ruled out only when the two
+					// observed HQ saves cover its lifetime without an unseen save.
+					if (
+						comparison !== undefined &&
+						comparison.revision < revision &&
+						claim.baselineOrigin === "changes" &&
+						claim.baselineRevision !== null &&
+						safePersistedSequence(claim.baselineRevision) === revision &&
+						claim.baselineReviewedVersion !== null &&
+						safePersistedSequence(claim.baselineReviewedVersion) ===
+							comparison.version + 1 &&
+						isDeploymentServer(claim.server)
+					) {
+						const baseline = await readFoldOperatorBaseline(
+							tx,
+							coordinate,
+							{ server: claim.server, domain: claim.domain },
+							"certificates",
+						);
+						if (
+							baseline?.origin === "changes" &&
+							baseline.remoteAppId === claim.remoteAppId &&
+							baseline.novaRevision === revision
+						) {
+							currentNamespaces = sourceFormNamespaces(
+								sourceFromBaseline(baseline.source),
+							);
+							currentDigest = baseline.sourceDigest;
+							await publishedCaseKeyCandidates(
+								tx,
+								coordinate.appId,
+								coordinate.projectId,
+								comparison.revision,
+								earlierForms,
+							);
+						}
+					}
 					let historical = histories.get(revision);
 					if (historical === undefined) {
 						historical = await publishedCaseKeyCandidates(
@@ -437,17 +493,36 @@ export function keyedCaseOriginRepair(
 						const member = caseKeyMember(scope);
 						if (
 							scopes.has(member) ||
-							!survivingTypes.has(scope.caseType) ||
 							known.has(JSON.stringify([mappingId, member]))
 						)
 							continue;
+						if (
+							comparison !== undefined &&
+							currentNamespaces !== undefined &&
+							!earlierForms.has(scope.formUuid) &&
+							![...comparison.namespaces, ...currentNamespaces].some((xmlns) =>
+								sourceNamespaceMatchesForm(
+									coordinate.appId,
+									scope.formUuid,
+									xmlns,
+								),
+							)
+						) {
+							excluded.push({
+								mappingId,
+								scope,
+								revision,
+								digest: currentDigest,
+								previousRevision: comparison.revision,
+								previousDigest: comparison.digest,
+							});
+							continue;
+						}
 						const prefix = authoredCaseIdPrefix({
 							appId: coordinate.appId,
 							...scope,
 						});
-						if (
-							!anchored.has(JSON.stringify([mappingId, scope.caseType, prefix]))
-						)
+						if (!anchored.has(JSON.stringify([mappingId, prefix])))
 							prefixes.add(prefix);
 					}
 				}
@@ -471,7 +546,10 @@ export function keyedCaseOriginRepair(
 					published,
 					olderScopes,
 				),
-				basisDigest: facts.digest,
+				basisDigest: canonicalJsonDigest({
+					originFacts: facts.digest,
+					excluded,
+				}),
 			};
 		},
 		checkMutations(mutations) {

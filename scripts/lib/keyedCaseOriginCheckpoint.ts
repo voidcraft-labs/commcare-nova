@@ -7,7 +7,10 @@ import {
 } from "kysely";
 import { Pool } from "pg";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
-import { retainedKeyedCaseIds } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
+import {
+	retainedKeyedCaseIds,
+	sourceFormNamespaces,
+} from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
@@ -15,6 +18,7 @@ import { readFoldOperatorBaseline } from "@/lib/deployment/store";
 import { isDeploymentServer } from "@/lib/deployment/types";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
+import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
 
 export function caseKeyCheckpointConnection() {
@@ -79,12 +83,14 @@ export function historicalCaseKeyClaims(
 			sql<Date | null>`uuid_extract_timestamp(r.id)`.as("startedAt"),
 			"b.origin as baselineOrigin",
 			"b.nova_revision as baselineRevision",
+			"r.reviewed_nova_revision as reviewedNovaRevision",
+			"b.reviewed_remote_revision as baselineReviewedVersion",
 			"r.superseded_at as endedAt",
 		])
 		.orderBy("r.id");
 }
 
-type Claim = Awaited<
+export type HistoricalCaseKeyClaim = Awaited<
 	ReturnType<ReturnType<typeof historicalCaseKeyClaims>["execute"]>
 >[number];
 
@@ -95,11 +101,20 @@ type Claim = Awaited<
 export async function keyedCaseOriginsFromCheckpoint(
 	tx: Transaction<AppDatabase>,
 	checkpoint: Kysely<AppDatabase>,
-	claims: readonly Claim[],
+	claims: readonly HistoricalCaseKeyClaim[],
 	headSeq: number,
 ) {
 	const rows = [];
 	const published = new Map<string, BlueprintDoc>();
+	const comparisons = new Map<
+		string,
+		{
+			readonly revision: number;
+			readonly version: number;
+			readonly digest: string;
+			readonly namespaces: ReadonlySet<string>;
+		}
+	>();
 	for (const claim of claims) {
 		if (!isDeploymentServer(claim.server)) continue;
 		const target = { server: claim.server, domain: claim.domain } as const;
@@ -111,15 +126,22 @@ export async function keyedCaseOriginsFromCheckpoint(
 				.where("d.project_id", "=", claim.projectId)
 				.executeTakeFirst();
 			if (archived === undefined) return null;
-			return readFoldOperatorBaseline(archive, claim, target, "certificates");
+			const baseline = await readFoldOperatorBaseline(
+				archive,
+				claim,
+				target,
+				"certificates",
+			);
+			return { baseline, version: archived.baselineReviewedVersion };
 		};
-		const baseline = checkpoint.isTransaction
+		const saved = checkpoint.isTransaction
 			? await read(checkpoint as Transaction<AppDatabase>)
 			: await checkpoint
 					.transaction()
 					.setAccessMode("read only")
 					.setIsolationLevel("repeatable read")
 					.execute(read);
+		const baseline = saved?.baseline;
 		if (
 			!baseline ||
 			baseline.origin === "unread" ||
@@ -155,9 +177,10 @@ export async function keyedCaseOriginsFromCheckpoint(
 		if (folded.projectId !== claim.projectId)
 			throw new Error("The checkpoint case keys belong to another Project.");
 		const doc = hydratePersistedBlueprint(folded.snapshot);
+		const source = sourceFromBaseline(baseline.source);
 		for (const { operationUuid, caseType, prefix } of retainedKeyedCaseIds(
 			doc,
-			sourceFromBaseline(baseline.source),
+			source,
 		)) {
 			rows.push({
 				appId: claim.appId,
@@ -176,6 +199,13 @@ export async function keyedCaseOriginsFromCheckpoint(
 			});
 		}
 		published.set(claim.mappingId, doc);
+		if (baseline.origin === "changes" && saved?.version != null)
+			comparisons.set(claim.mappingId, {
+				revision: baseline.novaRevision,
+				version: safePersistedSequence(saved.version),
+				digest: baseline.sourceDigest,
+				namespaces: sourceFormNamespaces(source),
+			});
 	}
-	return { rows, published };
+	return { rows, published, comparisons };
 }
