@@ -184,7 +184,11 @@ describe("entry point launch responses", () => {
 			appId: "app",
 			entryPointUuid: E,
 			selections: [],
+			creations: undefined,
 			personaUuid: undefined,
+			listIcon: undefined,
+			listIconRun: undefined,
+			viewerTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			expectedSeq: 4,
 			/* The device the session plays, measured at the request. */
 			device: expect.objectContaining({ platform: "web-apps" }),

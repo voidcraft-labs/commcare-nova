@@ -66,11 +66,16 @@ Preview uses real Nova case data available to that worker. It checks the
 selected cases, parent relationships, and display conditions before opening
 anything. When a case is unavailable, Nova asks you to choose again.
 
-When Preview runs as Web Apps, opening an entry point claims any of its chosen
-cases missing from the worker’s device. When it runs as Android it claims nothing, and you can choose
-a case the worker's phone doesn't have to see the form open without its saved
-values. Preview's case choices test your app in Nova; they do not fill the case
-IDs for a shared HQ link.
+In Web Apps Preview, opening an entry point can claim a case for the worker
+and add it to their device. On Android Preview, you can choose a case outside
+the worker's device and open the form with its saved values blank. Preview
+choices stay in Nova. A shared HQ link needs case IDs from the HQ project space.
+
+When a linked form reads Search, Web Apps runs that menu's Search with the
+link's case IDs and the authored Search settings. If a supplied case can't
+be selected in those Results, Web Apps and Preview show empty Results with
+the unavailable case identified. To try the link in an app with no HQ
+destination, choose **Local Preview** in **Preview search and map settings**.
 
 ## Share a CommCare HQ link
 
