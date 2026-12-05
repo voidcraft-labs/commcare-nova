@@ -1243,6 +1243,9 @@ async function readOpening(
 			primaryCaseIds,
 			...(activity && { webActivity: activity }),
 			...(actions?.caseCreateIds && { caseCreateIds: actions.caseCreateIds }),
+			...(actions?.openingCheckpoint && {
+				openingCheckpoint: actions.openingCheckpoint,
+			}),
 			...(submittedCaseIds.size > 0 && {
 				submittedCaseIds: [...submittedCaseIds],
 			}),

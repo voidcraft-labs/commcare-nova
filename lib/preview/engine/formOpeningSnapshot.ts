@@ -192,6 +192,8 @@ export interface FormOpeningProjection {
 	readonly caseListLookupCounts?: readonly number[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
+	/** The same initial values used by ready actions that assigned signed IDs. */
+	readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 	readonly complete: boolean;
 }
 

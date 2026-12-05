@@ -2230,8 +2230,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`A setting in ${q(formName(e))} reads one selected case, but this form handles several cases together. Remove that case reference, or use it inside a Case change whose “Which case” is “The case this form opened.”`,
 	MULTI_SELECT_APP_OPERATION_CASE_READ: (e) =>
 		`A Case change in ${q(formName(e))} runs once for the form but reads one selected case. Set its “Which case” to “The case this form opened,” or remove that case reference.`,
-	MULTI_SELECT_AUTHORED_KEY_CREATE: (e) =>
-		`The Case change ${q(det(e, "operationId", "that creates a case"))} uses one form answer as the identity for every new case. Under Identity, choose “A distinct case each time.”`,
 	MULTI_SELECT_SESSION_OPERATION_LINK: (e) =>
 		`A connection in the Case change ${q(det(e, "operationId", "in this form"))} points to “The case this form opened,” but this change runs once for the form, and that means several cases here. Set its “Which case” to “The case this form opened,” or connect it to a case made earlier in the form or a case found by a calculation.`,
 	MULTI_SELECT_OPERATION_ORDER: (e) =>

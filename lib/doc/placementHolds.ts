@@ -39,6 +39,7 @@ import { retainedExternalIdDayRead } from "@/lib/domain/basicCaseSlots";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formOfField } from "@/lib/domain/fieldForm";
 import { queryRepeatPlacementExpresses } from "@/lib/domain/queryRepeatPlacement";
+import { submissionLayout } from "@/lib/domain/submissionLayout";
 
 export type { PlacementHoldEntry };
 export { placementTargetKey };
@@ -58,7 +59,8 @@ export type PlacementTarget =
 	| { readonly target: "own-close"; readonly formUuid: Uuid }
 	| { readonly target: "query-repeat"; readonly fieldUuid: Uuid }
 	| { readonly target: "module-kind"; readonly moduleUuid: Uuid }
-	| { readonly target: "basic-opening"; readonly formUuid: Uuid };
+	| { readonly target: "basic-opening"; readonly formUuid: Uuid }
+	| { readonly target: "case-change-groups"; readonly formUuid: Uuid };
 
 /** A `PlacementHoldEntry` that holds a placement rather than clearing one. */
 export type PlacementHold = PlacementHoldEntry & {
@@ -116,8 +118,9 @@ export function placementTargetOf(entry: PlacementTarget): PlacementTarget {
 			return { target: "query-repeat", fieldUuid: entry.fieldUuid };
 		case "module-kind":
 			return { target: "module-kind", moduleUuid: entry.moduleUuid };
+		case "case-change-groups":
 		case "basic-opening":
-			return { target: "basic-opening", formUuid: entry.formUuid };
+			return { target: entry.target, formUuid: entry.formUuid };
 	}
 }
 
@@ -167,6 +170,14 @@ export function placementHoldEntry(
 					{ target: "module-kind" }
 				>["placement"],
 			};
+		case "case-change-groups":
+			return {
+				...target,
+				placement: placement as Extract<
+					PlacementHoldEntry,
+					{ target: "case-change-groups" }
+				>["placement"],
+			};
 		case "basic-opening":
 			return {
 				...target,
@@ -213,6 +224,7 @@ export function placementTargetExists(
 		case "form-selection":
 		case "own-close":
 		case "basic-opening":
+		case "case-change-groups":
 			return ownRecordValue(doc.forms, target.formUuid) !== undefined;
 		case "query-repeat":
 			return queryRepeatField(doc, target.fieldUuid) !== undefined;
@@ -247,6 +259,13 @@ export function heldPlacementOf(
 			return queryRepeatField(doc, target.fieldUuid)?.placement ?? null;
 		case "module-kind":
 			return ownRecordValue(doc.modules, target.moduleUuid)?.heldKind ?? null;
+		case "case-change-groups": {
+			const positions = ownRecordValue(
+				doc.forms,
+				target.formUuid,
+			)?.caseChangeGroups;
+			return positions ? { kind: "case-change-groups", positions } : null;
+		}
 		case "basic-opening":
 			return (
 				ownRecordValue(doc.forms, target.formUuid)?.heldBasicOpening ?? null
@@ -301,6 +320,15 @@ export function readPlacementHolds(
 					target: "own-close",
 					formUuid,
 					placement: form.ownClosePlacement,
+				});
+			if (form.caseChangeGroups !== undefined)
+				add({
+					target: "case-change-groups",
+					formUuid,
+					placement: {
+						kind: "case-change-groups",
+						positions: form.caseChangeGroups,
+					},
 				});
 			if (form.heldBasicOpening !== undefined)
 				add({
@@ -377,6 +405,27 @@ export function holdExpresses(
 		}
 		case "module-kind":
 			return heldKindExpresses(doc, entry.moduleUuid);
+		case "case-change-groups": {
+			const layout = submissionLayout(
+				entry.formUuid,
+				doc.fields,
+				doc.fieldOrder,
+			);
+			return entry.placement.positions.every(
+				({ parent, beforeDataField, beforeControlField }) => {
+					const scope = parent ?? entry.formUuid;
+					return (
+						layout.children.has(scope) &&
+						(beforeDataField === undefined ||
+							beforeDataField === "end" ||
+							layout.parents.get(beforeDataField) === scope) &&
+						(beforeControlField === undefined ||
+							beforeControlField === "end" ||
+							layout.controlParents.get(beforeControlField) === scope)
+					);
+				},
+			);
+		}
 		case "basic-opening":
 			return basicOpeningExpresses(doc, entry.formUuid);
 	}

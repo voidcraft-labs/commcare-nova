@@ -26,6 +26,7 @@
  */
 
 import type { HqApplication } from "@/lib/commcare";
+import { saveToCaseBlocks } from "@/lib/commcare/casePlacementPlan";
 import { emissionPlan } from "@/lib/commcare/emissionPlan";
 import {
 	holdsQuestionAppearance,
@@ -176,11 +177,20 @@ function emittedCaseRegion(doc: BlueprintDoc, formUuid: Uuid): string[] {
 		if (field?.kind === "repeat")
 			scopes.push(descendFormPathIntoField(field, location.path));
 	}
-	return scopes.flatMap((scope) => [
-		scope.child(plan.operations(scope)).toXPath(),
-		scope.child(plan.subcases(scope)).toXPath(),
-		scope.child(plan.selectedCases(scope)).toXPath(),
-	]);
+	const regions = new Set(
+		scopes.flatMap((scope) => [
+			scope.child(plan.operations(scope)).toXPath(),
+			scope.child(plan.subcases(scope)).toXPath(),
+			scope.child(plan.selectedCases(scope)).toXPath(),
+		]),
+	);
+	for (const { authoredPath, scope, path } of saveToCaseBlocks(
+		wireDoc,
+		formUuid,
+	))
+		if (authoredPath === undefined && path.length > 1)
+			regions.add(scope.child(path[0]).toXPath());
+	return [...regions];
 }
 
 /** One side of a form as the comparison takes it. */
