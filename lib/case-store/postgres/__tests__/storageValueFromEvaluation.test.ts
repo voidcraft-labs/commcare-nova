@@ -163,7 +163,17 @@ describe("received datetime-shaped case text", () => {
 		["2025-04-06t00:24:47Z", "2025-04-06t00:24:47Z"],
 		["2025-02-29T00:24:47Z", "2025-02-29T00:24:47Z"],
 		["2025-04-06", "2025-04-06"],
+		["0999-04-06T00:24:47Z", "999-04-06T00:24:47.000000Z"],
+		["0001-01-01T01:00:00+01:00", "1-01-01T00:00:00.000000Z"],
+		["9999-12-31T22:59:59.999999-01:00", "9999-12-31T23:59:59.999999Z"],
 	])("matches the pinned receiving parser for %s", (sent, restored) => {
 		expect(receivedCaseDatetimeText(sent)).toBe(restored);
 	});
+	it.each(["0001-01-01T00:00:00+01:00", "9999-12-31T23:00:00-02:00"])(
+		"rejects a UTC conversion beyond HQ’s date range in %s",
+		(value) =>
+			expect(() => receivedCaseDatetimeText(value)).toThrow(
+				"outside CommCare HQ’s UTC range",
+			),
+	);
 });
