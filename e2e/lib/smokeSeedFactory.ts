@@ -39,7 +39,7 @@ import {
 	loadAppInTransaction,
 } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
-import { createReadyAsset, insertReadyAsset } from "@/lib/db/mediaAssets";
+import { createReadyAsset } from "@/lib/db/mediaAssets";
 import { getAppDb, withAppTx } from "@/lib/db/pg";
 import {
 	loadThread,
@@ -80,6 +80,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { remapAssetRefs } from "@/lib/domain/mediaRefs";
 import { asMediaAssetId, gcsObjectKeyFor } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { createManagedLookupTablesInTransaction } from "@/lib/lookup/managed";
@@ -1528,22 +1529,9 @@ export async function createSmokeBuilders(
 			const [importedImage] = broughtIn.media?.files ?? [];
 			if (!importedImage || importedImage.contentHash !== contentHash)
 				throw new Error("The retained HQ icon must match the seeded image bytes.");
-			const groupedAssetId = asMediaAssetId(importedImage.assetId);
-			await insertReadyAsset({
-				assetId: groupedAssetId,
-				owner: SEED.userId,
-				project_id: seedProjectId,
-				contentHash,
-				mimeType: "image/png",
-				kind: "image",
-				extension: ".png",
-				sizeBytes: bytes.length,
-				gcsObjectKey: gcsObjectKeyFor(seedProjectId, contentHash, ".png"),
-				originalFilename: "grouped-record-visit.png",
-				mediaFormat: "png",
-			});
+			const assets = new Map([[asMediaAssetId(importedImage.assetId), assetId]]);
 			const edited = mutationCommitVerdict(
-				grouped,
+				hydratePersistedBlueprint(remapAssetRefs(toPersistableDoc(grouped), assets)),
 				[
 					{
 						kind: "updateField",
@@ -1627,7 +1615,6 @@ export async function createSmokeBuilders(
 					appId,
 					assetId,
 					bytes: bytes.toString("base64"),
-					groupedAssetId,
 					groupedRoute: buildUrl(`/build/${groupedAppId}`, {
 						kind: "cases",
 						moduleUuid: groupedModule.uuid,
