@@ -11,6 +11,7 @@ import {
 	caseTileTextOperations,
 	isTilePositionTest,
 	tileConnectionPosition,
+	tilePositionOperators,
 } from "@/lib/domain/caseTileConnectionTest";
 import {
 	FUNCTION_REGISTRY,
@@ -44,18 +45,52 @@ function positionOperand(
 ): CaseTilePositionOperand | undefined {
 	if (node.kind === "group") return positionOperand(node.value);
 	if (node.kind === "number" && Number.isFinite(node.value)) return node.value;
-	if (
-		node.kind === "negative" &&
-		node.value.kind === "number" &&
-		Number.isFinite(node.value.value)
-	)
-		return -node.value.value || 0;
-	if (
-		node.kind === "call" &&
-		node.args.length === 0 &&
-		node.name === "position"
-	)
-		return node.name;
+	if (node.kind === "negative") {
+		const value = positionOperand(node.value);
+		if (value !== undefined)
+			return typeof value === "number" && value !== 0
+				? -value
+				: { operation: "negate", value };
+	}
+	if (node.kind === "binary") {
+		const operation = tilePositionOperators.find((op) => op === node.op);
+		if (operation) {
+			const left = positionOperand(node.left);
+			const right = positionOperand(node.right);
+			if (left !== undefined && right !== undefined)
+				return { operation, left, right };
+		}
+	}
+	if (node.kind !== "call") return;
+	if (node.name === "position" && node.args.length === 0) return node.name;
+	if (node.name === "int" && node.args.length === 1) {
+		const value = positionOperand(node.args[0]);
+		if (value !== undefined) return { operation: "int", value };
+	}
+	if (isChoiceCall(node)) return positionChoice(node.args);
+}
+
+function isChoiceCall(node: Extract<FormSyntax, { kind: "call" }>): boolean {
+	return (
+		(node.name === "if" && node.args.length === 3) ||
+		(node.name === "cond" &&
+			node.args.length >= 3 &&
+			node.args.length % 2 === 1)
+	);
+}
+
+function positionChoice(
+	args: readonly FormSyntax[],
+): CaseTilePositionOperand | undefined {
+	if (args.length === 1) return positionOperand(args[0]);
+	const when = booleanTest(args[0]);
+	if (!when) return;
+	const yes = positionOperand(args[1]);
+	const no = positionChoice(args.slice(2));
+	if (yes !== undefined && no !== undefined)
+		return { operation: "choose", when, yes, no };
+	const fixed = fixedTruth(args[0], when);
+	if (fixed !== undefined) return fixed ? yes : no;
 }
 
 function textOperand(node: FormSyntax): CaseTileTextOperand | undefined {
@@ -85,11 +120,14 @@ function booleanTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 	const value = textOperand(node);
 	if (value) return { kind: "text-present", value };
 	const position = positionOperand(node);
-	if (position !== undefined)
+	if (position !== undefined) {
+		if (typeof position === "object")
+			return { kind: "position-truth", value: position };
 		return {
 			kind: "constant",
 			matches: position === "position" || Math.abs(position) > 1e-12,
 		};
+	}
 }
 
 function fixedTruth(
@@ -125,13 +163,7 @@ function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 			return { kind: "constant", matches: node.name === "true" };
 		if (node.name === "boolean" && node.args.length === 1)
 			return booleanTest(node.args[0]);
-		if (
-			(node.name === "if" && node.args.length === 3) ||
-			(node.name === "cond" &&
-				node.args.length >= 3 &&
-				node.args.length % 2 === 1)
-		)
-			return choiceTest(node.args);
+		if (isChoiceCall(node)) return choiceTest(node.args);
 		const operation = caseTileTextOperations.find(
 			(match) => match === node.name,
 		);
@@ -198,11 +230,60 @@ function combineTests(
 	};
 }
 
-function predicate(node: FormSyntax): CaseTileConnectionPredicate | undefined {
+function predicate(
+	node: FormSyntax,
+	at: 1 | "position" = "position",
+): CaseTileConnectionPredicate | undefined {
+	if (node.kind === "group") return predicate(node.value, at);
 	const selected = positionOperand(node);
 	if (selected === "position") return { kind: "each-position" };
-	if (selected !== undefined) return { kind: "position", position: selected };
-	return connectionTest(node);
+	if (typeof selected === "number")
+		return { kind: "position", position: selected };
+	if (selected !== undefined)
+		return { kind: "calculate-position", value: selected };
+	const condition = connectionTest(node);
+	if (condition || node.kind !== "call" || !isChoiceCall(node))
+		return condition;
+	return predicateChoice(node.args, at);
+}
+
+function predicateChoice(
+	args: readonly FormSyntax[],
+	at: 1 | "position",
+): CaseTileConnectionTest | undefined {
+	if (args.length === 1)
+		return positionPredicateCondition(predicate(args[0], at), at);
+	const when = booleanTest(args[0]);
+	if (!when) return;
+	const yes = positionPredicateCondition(predicate(args[1], at), at);
+	const no = predicateChoice(args.slice(2), at);
+	if (yes && no) return { kind: "choose", when, yes, no };
+	const fixed = fixedTruth(args[0], when);
+	if (fixed !== undefined) return fixed ? yes : no;
+}
+
+function positionPredicateCondition(
+	test: CaseTileConnectionPredicate | undefined,
+	at: 1 | "position" = "position",
+): CaseTileConnectionTest | undefined {
+	if (test?.kind === "each-position")
+		return { kind: "constant", matches: true };
+	if (test?.kind === "position" && at === 1)
+		return {
+			kind: "constant",
+			matches: tileConnectionPosition(test.position) === 1,
+		};
+	if (test?.kind === "calculate-position" || test?.kind === "position")
+		return {
+			kind: "compare-position",
+			operation: "=",
+			right: at,
+			left:
+				test.kind === "position"
+					? tileConnectionPosition(test.position)
+					: { operation: "int", value: test.value },
+		};
+	return test;
 }
 
 function selectsNoConnections(predicate: CaseTileConnectionPredicate): boolean {
@@ -288,19 +369,13 @@ function readKeyTests(
 ): boolean {
 	for (const filter of filters) {
 		const projected = projectKeyTest(filter, attribute);
-		const test = projected && predicate(projected);
+		const test = projected && predicate(projected, 1);
 		if (!test) {
 			if (room.some(selectsNoConnections)) continue;
 			return false;
 		}
-		room.push(
-			test.kind === "position"
-				? {
-						kind: "constant",
-						matches: tileConnectionPosition(test.position) === 1,
-					}
-				: test,
-		);
+		const condition = positionPredicateCondition(test, 1);
+		if (condition) room.push(condition);
 	}
 	return true;
 }
@@ -413,6 +488,7 @@ function readTileGroupIdentifier(
 		(step): step is CaseTileConnectionTest =>
 			step.kind !== "position" &&
 			step.kind !== "each-position" &&
+			step.kind !== "calculate-position" &&
 			!isTilePositionTest(step),
 	);
 	return {

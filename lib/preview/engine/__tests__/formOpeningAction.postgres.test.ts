@@ -521,6 +521,11 @@ it.each([
 		existing: false,
 	},
 	{
+		fixture: "generated-case-id-past-end",
+		keyField: "substring-past-end",
+		existing: false,
+	},
+	{
 		fixture: "case-id-after-ready-assignment",
 		keyField: "ready-calculation",
 		existing: false,
@@ -587,6 +592,7 @@ it.each([
 		const generated = [
 			"standard-uuid",
 			"short-uuid",
+			"substring-past-end",
 			"ready-calculation",
 		].includes(keyField);
 		const create = edited.nextDoc.forms[form].caseOperations?.find(
@@ -719,6 +725,8 @@ it.each([
 			);
 			if (keyField === "ready-calculation")
 				expect(added?.case_id).toBe(`${startingName}-assigned`);
+			else if (keyField === "substring-past-end")
+				expect(added?.case_id).toBe("household-");
 			else if (generated)
 				expect(added?.case_id).toMatch(
 					keyField === "short-uuid"

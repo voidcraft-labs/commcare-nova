@@ -4199,7 +4199,7 @@
 		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
 		"valueClass": "grouping-by-wildcard-or-position",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the group reads the ordered connection selection and keeps the requested case ID, type or kind. A case with two selected connections stops the Web Apps list with CommCare's cardinality error.",
+		"dispositionCell": "**HELD**: the group reads the ordered connection selection, including conditions and calculated positions, and keeps the requested case ID, type or kind. A case with two selected connections stops the Web Apps list with CommCare's cardinality error.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

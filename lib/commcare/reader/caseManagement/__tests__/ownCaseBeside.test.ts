@@ -2,17 +2,9 @@
  * A Save to Case block that changes the form's own case beside the form's own
  * change of it.
  *
- * Contract: the commit gate keeps one write of each property of the form's own
- * case and lets no other change close it
- * (`validator/rules/caseOperations.ts::ownCaseIndependenceFindings`:
- * `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`,
- * `CASE_OPERATION_CLOSES_OWN_CASE`), while CommCare HQ's form builder keeps
- * such a block and a device and HQ's server run both. So a reading of one is
- * one finding at the form under
- * `a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`
- * (`index.ts::settleCaseChanges`), with no defect, and a block of the own case
- * that writes only what the own change does not reads into a document the gate
- * admits.
+ * Managed updates and authored blocks keep their separate placements and
+ * conditions when they overlap on a selected case. Other overlaps remain
+ * visible to the reader and validator at the form that holds them.
  *
  * The plausible failure: the block read as a plain update or close of the
  * session's case, into a document the gate refuses with no finding (the
@@ -197,21 +189,6 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 				]),
 		],
 		[
-			"a follow-up's close of its own case on a condition",
-			"CASE_OPERATION_CLOSES_OWN_CASE",
-			() => app("followup", [ownWrites, sessionClose(onYes)]),
-		],
-		[
-			"a follow-up's close of its own case",
-			"CASE_OPERATION_CLOSES_OWN_CASE",
-			() => app("followup", [ownWrites, sessionClose()]),
-		],
-		[
-			"a close form's close of its own case",
-			"CASE_OPERATION_CLOSES_OWN_CASE",
-			() => app("close", [ownWrites, sessionClose(onYes)]),
-		],
-		[
 			"a registration's update of the case its own change creates",
 			"CASE_WRITE_DUPLICATE_PROPERTY",
 			() =>
@@ -219,25 +196,6 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 					{ ...ownWrites, name: answer },
 					sessionUpdate({ target: { kind: "op", opUuid: OWN } }),
 				]),
-		],
-		[
-			"an advanced follow-up's update of a property its own load writes",
-			"CASE_WRITE_DUPLICATE_PROPERTY",
-			() =>
-				advanced({
-					uuid: OP("again"),
-					id: "again",
-					action: "update",
-					caseType: "member",
-					target: { kind: "session" },
-					writes: [
-						{
-							property: "age",
-							value: read("age"),
-							condition: eq(read("name"), literal("x")),
-						},
-					],
-				}),
 		],
 	];
 	for (const [name, code, make] of cases)
@@ -253,6 +211,62 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 			expect(outcome.findings.map((one) => one.code)).toEqual([BESIDE]);
 			expect(outcome.findings[0]?.place).toMatchObject({ kind: "form" });
 		});
+
+	it.each([
+		["followup", onYes],
+		["followup", undefined],
+		["close", onYes],
+	] as const)(
+		"keeps a %s's separate close with condition %j",
+		async (type, condition) => {
+			const source = app(type, [ownWrites, sessionClose(condition)]);
+			expect(gateCodes(source)).toEqual([]);
+			const outcome = await readBack(source);
+			if (outcome.kind !== "read")
+				throw Error(JSON.stringify(outcome.findings));
+			const form = outcome.draft.doc.forms[FORM];
+			expect(form.type).toBe(type);
+			expect(
+				form.caseOperations?.find(({ action }) => action === "close"),
+			).toMatchObject({
+				target: { kind: "session" },
+				placement: { kind: "save-to-case" },
+				...(condition !== undefined && { condition }),
+			});
+		},
+	);
+
+	it("keeps the writes and separate close before an Advanced managed update", async () => {
+		const condition = eq(read("name"), literal("x"));
+		const source = advanced({
+			uuid: OP("again"),
+			id: "again",
+			action: "close",
+			caseType: "member",
+			target: { kind: "session" },
+			closeCondition: condition,
+			writes: [{ property: "age", value: read("age"), condition }],
+		});
+		expect(gateCodes(source)).toEqual([]);
+		const outcome = await readBack(source);
+		if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+		const form = Object.values(outcome.draft.doc.forms).find(
+			({ name }) => name === "Under test",
+		);
+		expect(form?.caseOperations).toMatchObject([
+			{
+				action: "own",
+				placement: { kind: "advanced" },
+				writes: [{ property: "age" }],
+			},
+			{
+				action: "close",
+				placement: { kind: "save-to-case" },
+				closeCondition: condition,
+				writes: [{ property: "age", condition }],
+			},
+		]);
+	});
 
 	it("keeps the guarded authored write and later Basic write of the same property", async () => {
 		const update = sessionUpdate({});

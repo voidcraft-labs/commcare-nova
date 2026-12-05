@@ -185,6 +185,8 @@ export function expressionFunctionReference(name: string): string | undefined {
 	if (!forms && !records) return;
 	if (name === "numeric")
 		return "numeric(value). In a Search screen calculation, give it the value to read as a number. Text that cannot be read as a number does not satisfy an ordering comparison. In a case operation, a whole-number answer plus numeric(a Text answer) can save a sum to a Text property. If the Text answer cannot be read as a number, the sum is blank.";
+	if (name === "substr")
+		return "substr(text, start) or substr(text, start, end). In a form or case operation, offsets start at zero and count UTF-16 units. Negative offsets count from the end. For a generated case ID with a fixed prefix and five random characters, use concat('visit-', uuid(5)).";
 	if (forms && records && forms === records)
 		return `${name}(): ${functionArgumentCount(forms)}. Available in forms and record expressions.`;
 	return [

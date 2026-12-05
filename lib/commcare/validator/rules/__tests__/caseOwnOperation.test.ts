@@ -20,6 +20,7 @@ import { planPlacements } from "@/lib/commcare/placement";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import { concat, literal, term } from "@/lib/domain/expression";
 import type { ValidationError, ValidationErrorCode } from "../../errors";
 import { runValidation } from "../../runner";
 
@@ -236,10 +237,8 @@ describe("the own case's independence", () => {
 		const closeForm = placementFixture("close", {
 			operations: () => [own(), close()],
 		});
-		expect(
-			findings(closeForm.doc, "CASE_OPERATION_CLOSES_OWN_CASE")[0]?.message,
-		).toBe(
-			"“Under test” already closes its own case. You can remove “shut”, or set when it closes in the form's settings.",
+		expect(findings(closeForm.doc, "CASE_OPERATION_CLOSES_OWN_CASE")).toEqual(
+			[],
 		);
 	});
 
@@ -308,7 +307,18 @@ describe("the builder's sentences", () => {
 			"\"again\" saves age to this form's case, which this form's own change already saves. You can save it in one of the two.",
 		);
 		const closing = placementFixture("close", {
-			operations: () => [own(), update("shut", { action: "close" })],
+			operations: () => [
+				own({
+					placement: { kind: "save-to-case", path: ["manual_own"] },
+					writes: [
+						{
+							property: "note",
+							value: concat(read("name"), term(literal(" today"))),
+						},
+					],
+				}),
+				update("shut", { action: "close" }),
+			],
 		});
 		expect(
 			userFacingError(

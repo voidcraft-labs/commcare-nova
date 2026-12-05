@@ -3933,6 +3933,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-managed-case-write-after-an-authored-update-or-close",
+		"area": "questions",
+		"section": "Question types",
+		"item": "An authored update or close and an appended Case Management block write the same property of a selected case",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "managed-own-case-property-after-authored-change",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the authored block keeps its original place and both blocks run. An appended property value, including a visible blank, replaces the earlier value when its leaf is present. Closing the case does not suppress that update.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The source case block and appended Basic or Advanced action remain separate.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
 		"area": "questions",
 		"section": "Question types",

@@ -767,15 +767,20 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     assert applied.touched[expected_id].case.type == "visit"
 
 
-@pytest.mark.parametrize(("length", "expected_pattern"), [
-    (None, r"household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"),
-    (8, r"household-[0-9A-Z]{8}"),
-    (0, r"household-"),
-    (-2, r"household-"),
-    (3.75, r"household-[0-9A-Z]{3}"),
-], ids=["standard-uuid", "short-uuid", "zero-length", "negative-length", "fractional-length"])
+@pytest.mark.parametrize(("length", "slice_args", "expected_pattern", "suffix_override"), [
+    (None, None, r"household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", None),
+    (8, None, r"household-[0-9A-Z]{8}", None),
+    (0, None, r"household-", None),
+    (-2, None, r"household-", None),
+    (3.75, None, r"household-[0-9A-Z]{3}", None),
+    (300, "295, 300", r"household-[0-9A-Z]{5}", None),
+    (300, "-5", r"household-[0-9A-Z]{5}", None),
+    (300, "295, 301", r"household-", None),
+    (None, None, r"household-😀", "concat(substr('😀', 0, 1), substr('😀', 1, 2))"),
+], ids=["standard-uuid", "short-uuid", "zero-length", "negative-length", "fractional-length",
+        "long-intermediate", "negative-start", "past-end", "joined-utf16-pair"])
 def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, editor_driver, tmp_path,
-                                                          length, expected_pattern):
+                                                          length, slice_args, expected_pattern, suffix_override, request):
     import os
     import re
     from dataclasses import replace
@@ -787,8 +792,11 @@ def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, edit
     with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, variant)
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
-        source = f"concat('household-', uuid({'' if length is None else length}))"
-        if length is not None:
+        suffix = suffix_override or f"uuid({'' if length is None else length})"
+        if slice_args is not None:
+            suffix = f"substr({suffix}, {slice_args})"
+        source = f"concat('household-', {suffix})"
+        if length is not None or suffix_override is not None:
             def edit(root, _form):
                 [assignment] = root.xpath("//*[local-name()='setvalue' and contains(@ref, 'make_household/case/@case_id')]")
                 assignment.set("value", source)
@@ -801,7 +809,7 @@ def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, edit
         generated_ids = set()
         for stage in ("hq-source", "nova-reopened"):
             if stage == "nova-reopened":
-                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"generated-case-id-{length}")
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"generated-case-id-{request.node.callspec.id}")
             built = compare.build(state, app_id, record)
             assert not built.errors, built.errors
             xml = etree.fromstring(built.files["modules-0/forms-0.xml"])
@@ -818,7 +826,7 @@ def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, edit
                     assert guard.get("case_id") == case_id
                     # The Core proof runner reseeds its randomness before each run.
                     # The same seed lets this proof compare the published effect exactly.
-                    if os.environ.get("PROOF_ENTROPY") == "real" and (length is None or length >= 1):
+                    if os.environ.get("PROOF_ENTROPY") == "real" and re.fullmatch(r"household-[0-9A-Z-]+", case_id, re.IGNORECASE):
                         assert case_id not in generated_ids
                         generated_ids.add(case_id)
                     else:
@@ -829,7 +837,7 @@ def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, edit
                     assert applied.refusal is None
                     received = applied.touched[case_id].case
                     assert (received.case_id, received.type, received.name) == (case_id, "household", name)
-                    write_evidence(f"{stage}-{name.split()[0].lower()}", {"id": case_id, "form": submitted.decode()})
+                    write_evidence(f"{request.node.callspec.id}-{stage}-{name.split()[0].lower()}", {"id": case_id, "form": submitted.decode()})
 
 
 @pytest.mark.parametrize("placement", ["after-assignment", "before-assignment", "between-groups", "volatile-answer"])

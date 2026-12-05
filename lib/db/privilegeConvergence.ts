@@ -747,6 +747,16 @@ const DEVICE_DECIMAL_TEXT = {
 	identityArguments: "value double precision",
 } as const;
 
+const DEVICE_FLOAT_MATH = {
+	name: "nova_device_float_math",
+	identityArguments: "op text, lhs double precision, rhs double precision",
+} as const;
+
+const DEVICE_UTF16_ROUTINES = [
+	{ name: "nova_device_utf16", identityArguments: "value text" },
+	{ name: "nova_device_utf16_text", identityArguments: "value bytea" },
+] as const;
+
 const EXPECTED_PUBLIC_ROUTINES = [
 	{
 		name: "nova_reject_deployment_fold_reference_update",
@@ -763,6 +773,8 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	EXPIRED_CASE_SELECTIONS,
 	EXPIRED_ANDROID_CALLOUTS,
 	DEVICE_DECIMAL_TEXT,
+	DEVICE_FLOAT_MATH,
+	...DEVICE_UTF16_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
@@ -820,6 +832,8 @@ const RUNTIME_ROUTINES = [
 	EXPIRED_CASE_SELECTIONS,
 	EXPIRED_ANDROID_CALLOUTS,
 	DEVICE_DECIMAL_TEXT,
+	DEVICE_FLOAT_MATH,
+	...DEVICE_UTF16_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
 	{
