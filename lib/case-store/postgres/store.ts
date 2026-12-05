@@ -1598,14 +1598,41 @@ export class PostgresCaseStore implements CaseStore {
 				.select("live.case_id")
 				.orderBy("live.case_id")
 				.execute();
-			return this.readSearchInstanceByIds(
+			const supporting = related
+				.map(({ case_id }) => case_id)
+				.filter((caseId) => !matched.has(caseId));
+			const fixture = await this.readSearchInstanceByIds(
 				tx,
 				args.appId,
 				primary,
-				related
-					.map(({ case_id }) => case_id)
-					.filter((caseId) => !matched.has(caseId)),
+				supporting,
 			);
+			if (!args.scalarDatum) return fixture;
+			const delivered = [...primary, ...supporting];
+			// case_fixture sends a CaseDBFixture without adding the Search
+			// results' related marker. Its hierarchy is part of this datum.
+			const datum = this.buildCaseSelect(
+				{
+					...args.scalarDatum,
+					appId: args.appId,
+					reading: { filter: "results", columns: "results" },
+				},
+				tx,
+				delivered,
+			);
+			const selectable = await datum.qb
+				.where(sql<boolean>`c.case_id = any(${delivered}::text[])`)
+				.where("c.status", "=", "open")
+				.where(
+					sql<boolean>`coalesce(c.properties ->> 'commcare_is_related_case', '') = ''`,
+				)
+				.clearSelect()
+				.select("c.case_id")
+				.execute();
+			return {
+				...fixture,
+				selectableIds: selectable.map(({ case_id }) => case_id),
+			};
 		}, true);
 	}
 

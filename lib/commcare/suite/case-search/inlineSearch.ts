@@ -32,6 +32,7 @@ import type {
 	SessionQueryMetadata,
 	SessionQueryProjection,
 } from "../../session";
+import { searchRequestKey } from "./nativeFilters";
 import { buildSearchQuery, searchQueryHasPrompts } from "./searchSession";
 import { searchWireShape } from "./searchWireShape";
 import { inlineSearchInstance, type WireShape } from "./types";
@@ -67,6 +68,13 @@ function inlineSearchPlan(mod: Module, moduleIndex: number) {
 		caseType: mod.caseType,
 		hasPrompts: searchQueryHasPrompts(caseListConfig),
 		defaultSearch: wire.defaultSearch,
+		hasCaseIdFilter: caseSearchConfig.projectSearch
+			? caseSearchConfig.projectSearch.defaults.some(
+					({ name }) => name === "case_id",
+				)
+			: (caseListConfig.searchFilters ?? []).some(
+					(filter) => searchRequestKey(filter) === "case_id",
+				),
 	};
 	return { caseSearchConfig, caseListConfig, wire, metadata };
 }
@@ -119,6 +127,7 @@ export function buildInlineSearch(args: {
 	const query: SessionQuery = {
 		...metadata,
 		element: emission.element,
+		caseFixtureData: emission.caseFixtureData,
 		instances: [...emission.instances],
 	};
 	return {

@@ -1324,6 +1324,18 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly appId: string;
 		readonly caseTypes: readonly string[];
 		readonly caseIds: readonly string[];
+		/** A scalar datum checks that its value belongs to the first
+		 * instance. Only that fixture and its hierarchy are visible. */
+		readonly scalarDatum?: Pick<
+			QueryArgs,
+			| "caseType"
+			| "additionalCaseTypes"
+			| "caseTypeSchemas"
+			| "lookupTableSchemas"
+			| "bindings"
+			| "parentCases"
+			| "predicate"
+		>;
 	}): Promise<SearchResultInstance>;
 
 	/** The patch a committed submission of this actor's form entry left on the

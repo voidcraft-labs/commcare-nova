@@ -11,6 +11,7 @@ import { parser } from "@/lib/commcare/xpath";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { blueprintDocSchema } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { compileCcz } from "../compiler";
 import {
 	entryPointProjectionIssue,
@@ -396,6 +397,45 @@ describe("entry points", () => {
 			}),
 		).readAsText("suite.xml");
 		expect(endpointSuiteSignature(suite, "visit")).toBeDefined();
+	});
+	it("keeps the Search data HQ copies to the endpoint's initial case fixture", () => {
+		const doc = endpointWireFixture("inline");
+		const list = doc.modules[M].caseListConfig;
+		if (!list) throw new Error("Missing the linked menu's case list.");
+		doc.caseTypes = [
+			...(doc.caseTypes ?? []),
+			{ name: "guest", properties: [] },
+		];
+		list.searchFilters = [
+			{
+				uuid: testUuid("fixture-guest-type"),
+				kind: "request-record-type",
+				caseType: "guest",
+			},
+			{
+				uuid: testUuid("fixture-starting-case"),
+				target: { kind: "record-id" },
+				value: term(literal("reserved-patient")),
+			},
+		];
+		const wire = buildEntryPointSuite(doc, formLinkProjectionContext(doc));
+		const xml = serializeXml(wire.endpoints[0]);
+		expect(xml).toContain('datum id="case_id" value="$case_id"');
+		const [endpoint] = parseDocument(xml, { xmlMode: true }).children.filter(
+			isTag,
+		);
+		const [stack] = endpoint.children
+			.filter(isTag)
+			.filter(({ name }) => name === "stack");
+		const [query] = stack.children
+			.filter(isTag)
+			.flatMap((push) => push.children.filter(isTag))
+			.filter(({ name }) => name === "query");
+		expect(query.children.filter(isTag).map(({ attribs }) => attribs)).toEqual([
+			{ key: "case_type", ref: "'patient'" },
+			{ key: "case_type", ref: "'guest'" },
+			{ key: "case_id", ref: "'reserved-patient'" },
+		]);
 	});
 	it("writes a registration's supplied operation ID on the source form and the native endpoint without a claim", () => {
 		const doc = endpointWireFixture("registration-supplied");

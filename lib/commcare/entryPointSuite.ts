@@ -10,6 +10,7 @@ import {
 	projectEntryPoint,
 } from "./entryPointProjection";
 import {
+	caseFixtureQueryData,
 	type FormLinkProjectionContext,
 	sessionDataRef,
 } from "./formLinkProjection";
@@ -151,43 +152,37 @@ export function buildEntryPointSuite(
 			if (child.type === "command")
 				return [xel("command", { xpath: { value: w.str(child.id) } }, context)];
 			const d = child.datum;
-			if (d.query) {
+			const query = d.query;
+			if (query) {
 				if (d.caseType === undefined) {
 					throw new Error(
 						`Entry point '${entryPoint.id}' has a case hydration query without its case type. Check the projected navigation frame.`,
 					);
 				}
 				return [
-					el("query", { id: d.id, value: urls.caseFixture }, [
-						xel(
-							"data",
-							{
-								attributes: { key: "case_type" },
-								xpath: { ref: w.str(d.caseType) },
-							},
-							context,
+					el(
+						"query",
+						{ id: d.id, value: urls.caseFixture },
+						caseFixtureQueryData(
+							query,
+							query.nextDatumIsCollection
+								? {
+										key: "case_id",
+										ref: w.context(),
+										nodeset: w.instance(
+											selectedCasesInstance(query.nextDatumId),
+											[w.step("results"), w.step("value")],
+										),
+									}
+								: { key: "case_id", ref: w.caseIdVar() },
+						).map(({ key, ref, nodeset }) =>
+							xel(
+								"data",
+								{ attributes: { key }, xpath: { ref, nodeset } },
+								context,
+							),
 						),
-						xel(
-							"data",
-							{
-								attributes: { key: "case_id" },
-								xpath: {
-									ref: d.query.nextDatumIsCollection
-										? w.context()
-										: w.caseIdVar(),
-									...(d.query.nextDatumIsCollection
-										? {
-												nodeset: w.instance(
-													selectedCasesInstance(d.query.nextDatumId),
-													[w.step("results"), w.step("value")],
-												),
-											}
-										: {}),
-								},
-							},
-							context,
-						),
-					]),
+					),
 				];
 			}
 			const selected = argumentsById.get(d.id);

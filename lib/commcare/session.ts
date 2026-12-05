@@ -226,6 +226,7 @@ export interface SessionQueryMetadata {
 	 *  query as a selecting step in frames (`WorkflowQueryMeta.requires_selection`). */
 	readonly hasPrompts: boolean;
 	readonly defaultSearch: boolean;
+	readonly hasCaseIdFilter: boolean;
 }
 
 export interface SessionQueryProjection extends SessionQueryMetadata {
@@ -237,6 +238,7 @@ export interface SessionQuery extends SessionQueryMetadata {
 	readonly element: Element;
 	/** Instances the query body reads, declared on the surrounding entry. */
 	readonly instances: readonly InstanceDecl[];
+	readonly caseFixtureData: readonly StackQueryData[];
 }
 
 export function sessionDatumRequiresSelection(datum: SessionDatum): boolean {
