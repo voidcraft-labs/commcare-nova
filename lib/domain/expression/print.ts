@@ -473,7 +473,12 @@ function printWith(
 						: ctx.tableReadPath?.(term.tableId, term.columnId),
 					path,
 				);
-				if (name !== undefined) emit(name);
+				if (name !== undefined)
+					emit(
+						term.relativeToValue
+							? name.slice(name.lastIndexOf("/@") + 1)
+							: name,
+					);
 				break;
 			}
 			case "choice": {

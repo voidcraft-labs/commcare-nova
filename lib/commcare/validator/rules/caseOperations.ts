@@ -838,9 +838,11 @@ function validateOperation(
 			directlyCreated ||
 			directlySelected ||
 			directOpeningChoice ||
-			directWorker
+			directWorker ||
+			keepTargetId
 		) ||
 			(RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) &&
+				!keepTargetId &&
 				!(
 					editorCaseType === USERCASE_CASE_TYPE &&
 					operation.action === "update" &&
@@ -856,7 +858,7 @@ function validateOperation(
 				ctx,
 				operation,
 				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-				"This saved case type label belongs to a case selected or created by this form. Keep that target when editing the change.",
+				"This saved case type label belongs to a case this form identifies. Keep that target when editing the change.",
 				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
 			),
 		);

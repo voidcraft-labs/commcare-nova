@@ -841,3 +841,70 @@ it("reads captured-file case writes through both form and operation reads", asyn
 	const result = await h.call("getCaseOperations", { formUuid: "Visit" });
 	expect(JSON.stringify(result)).toContain("capture-link(#form/portrait)");
 });
+
+it("edits a Search choice path using the expressions returned by getModule", async () => {
+	const h = await populatedApp();
+	const field = {
+		kind: "simple",
+		type: "select",
+		name: "client_name",
+		label: "Client name",
+		property: "case_name",
+		options: {
+			kind: "query",
+			tableId: services.id,
+			rows: "instance('item-list:services')/services_list/services/code[. = 'one']",
+			rowLabel: ".",
+			rowValue: ".",
+			rowSort: ".",
+		},
+	};
+	expect(
+		await h.call("addSearchInputs", {
+			moduleUuid: "Clients",
+			searchInputs: [field],
+		}),
+	).toMatchObject({ ok: true });
+	const read = async () => {
+		const result = z
+			.object({
+				case_list_config: z.object({
+					searchInputs: z.array(
+						z.object({
+							uuid: z.string(),
+							name: z.string(),
+							label: z.string(),
+							options: z.unknown().optional(),
+						}),
+					),
+				}),
+			})
+			.parse(await h.call("getModule", { moduleUuid: "Clients" }));
+		const saved = result.case_list_config.searchInputs.find(
+			({ name }) => name === field.name,
+		);
+		if (!saved)
+			throw new Error("The calculated Search choices were not returned.");
+		return saved;
+	};
+	const before = await read();
+	const options = z
+		.object({
+			rows: z.string(),
+			rowLabel: z.string(),
+			rowValue: z.string(),
+			rowSort: z.string(),
+		})
+		.passthrough()
+		.parse(before.options);
+	expect(options.rows).toContain("services");
+	expect(options.rowValue).toBe(".");
+	expect(
+		await h.call("updateSearchInput", {
+			moduleUuid: "Clients",
+			searchInputUuid: before.uuid,
+			searchInput: { ...field, label: "Choose a client name", options },
+		}),
+	).toMatchObject({ ok: true });
+	expect(await read()).toEqual({ ...before, label: "Choose a client name" });
+});

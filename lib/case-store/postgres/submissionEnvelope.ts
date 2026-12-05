@@ -3514,10 +3514,24 @@ async function resolveOperationProgram(
 		}
 
 		if (
+			usesCalculatedId &&
+			target.snapshotCaseType !== undefined &&
+			target.snapshotCaseType !== USERCASE_CASE_TYPE &&
+			RESERVED_CASE_OPERATION_TYPES.has(target.snapshotCaseType)
+		) {
+			throw new SubmissionRejectedError({
+				kind: "target",
+				operationUuid: operation.uuid,
+				slot: "target",
+				reason: "case-type-mismatch",
+			});
+		}
+		if (
 			target.snapshotCaseType === USERCASE_CASE_TYPE &&
 			(operation.action !== "update" ||
 				closes ||
 				operation.retype ||
+				operation.retypeExpression ||
 				((operation.owner || operation.rename) &&
 					operation.target.kind !== "worker-record" &&
 					!(
