@@ -146,6 +146,7 @@ export function hqExpressionField(
 		lookupNaming,
 	),
 	rewrites?: RewriteControl,
+	resultRewrites?: RewriteControl,
 ): WireExpr {
 	if (column.kind === "calculated") {
 		const inlineProperty = ownInlineResultProperty(column, mod.caseType);
@@ -184,6 +185,7 @@ export function hqExpressionField(
 			const result = resultCalculationExpressionWire(expression, {
 				...options,
 				branch: "search-result",
+				rewrites: resultRewrites,
 			});
 			const branch = searchOnly
 				? result
@@ -285,6 +287,7 @@ export function hqExpressionFieldText(
 		lookupNaming,
 	),
 	rewrites?: RewriteControl,
+	resultRewrites?: RewriteControl,
 ): string {
 	try {
 		return serializeWire(
@@ -296,6 +299,7 @@ export function hqExpressionFieldText(
 				lookupNaming,
 				expressions,
 				rewrites,
+				resultRewrites,
 			),
 			{ target: "hq-json", interpolation: "none" },
 		).text;
@@ -399,6 +403,7 @@ export function caseListOrderOptions(
 				lookupNaming,
 				expressions,
 				columnRewrites?.(column.uuid),
+				columnRewrites?.(column.uuid, "search-result"),
 			),
 	};
 }
@@ -429,7 +434,10 @@ function orderValueType(
 
 /** The reader's control over one calculated column's print, by the column's UUID, asked once
  *  per print; undefined where the column prints as an export prints it. */
-export type ColumnRewrites = (columnUuid: string) => RewriteControl | undefined;
+export type ColumnRewrites = (
+	columnUuid: string,
+	branch?: "search-result",
+) => RewriteControl | undefined;
 
 /**
  * The plan of one module's list, over the module's effective case type

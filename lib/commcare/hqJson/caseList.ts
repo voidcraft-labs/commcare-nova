@@ -317,6 +317,7 @@ function projectColumnBody(
 			ctx.lookupNaming,
 			ctx.expressions,
 			ctx.columnRewrites?.(column.uuid),
+			ctx.columnRewrites?.(column.uuid, "search-result"),
 		);
 	const expressionField = () => hqXPath(expressionWire());
 	if (column.kind === "calculated") {
@@ -623,6 +624,7 @@ function projectColumnForShortDetail(
 									ctx.lookupNaming,
 									ctx.expressions,
 									ctx.columnRewrites?.(column.uuid),
+									ctx.columnRewrites?.(column.uuid, "search-result"),
 								),
 							)
 						: joinText,

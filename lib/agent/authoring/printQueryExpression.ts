@@ -351,6 +351,7 @@ export function queryPrinter(context: QueryPrintContext) {
 					value.clock === "project-space" ? "project-today" : "today",
 				);
 			case "now":
+				return call(value.clock === undefined ? "now" : `${value.clock}-time`);
 			case "here":
 			case "acting-user":
 			case "unowned":
