@@ -873,7 +873,7 @@ export function readSearchSettings(
 					ctx.draft.modules.map((menu) => menu.module.caseType),
 				);
 				const missing = firstAdditionalRecordTypeLostOnEditorSave(
-					values as string[],
+					additional,
 					choices,
 				);
 				if (
@@ -1653,7 +1653,7 @@ function searchSlotTree(
 					return input.options.rowLabel;
 				case "search_choice_value":
 					return input.options.rowValue;
-				case "search_choice_sort":
+				default:
 					return input.options.rowSort;
 			}
 		}

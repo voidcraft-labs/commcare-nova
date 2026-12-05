@@ -42,7 +42,7 @@ interface RepairPolicy {
 	): Promise<readonly string[]>;
 	recover(
 		tx: Transaction<AppDatabase>,
-		coordinate: { appId: string; projectId: string },
+		coordinate: { appId: string; projectId: string; headSeq: number },
 		before: BlueprintDoc,
 	): Promise<{ doc: BlueprintDoc; basisDigest: string }>;
 	checkMutations(mutations: readonly Mutation[]): void;
@@ -59,7 +59,7 @@ async function inspect(
 	const before = hydratePersistedBlueprint(app.blueprint);
 	const { doc: after, basisDigest } = await policy.recover(
 		tx,
-		{ appId, projectId: app.project_id },
+		{ appId, projectId: app.project_id, headSeq: app.mutation_seq },
 		before,
 	);
 	const target = toPersistableDoc(after);
