@@ -78,13 +78,15 @@ function requireNonblankProjectId(value: string, context: string): string {
  */
 export function parseFoldBaselineSnapshot(
 	snapshotText: string,
+	projectSnapshot?: (snapshot: unknown) => unknown,
 ): ReturnType<typeof hydratePersistedBlueprint> {
+	const snapshot = parsePersistedJsonText(
+		snapshotText,
+		"app_change_fold_baselines.snapshot",
+	);
 	return hydratePersistedBlueprint(
 		blueprintDocSchema.parse(
-			parsePersistedJsonText(
-				snapshotText,
-				"app_change_fold_baselines.snapshot",
-			),
+			projectSnapshot ? projectSnapshot(snapshot) : snapshot,
 		),
 	);
 }
@@ -100,6 +102,11 @@ type ObserveFoldState = (
 	doc: FoldSuffixCoreResult["folded"],
 	projectId: string,
 ) => void;
+
+interface FoldOptions {
+	readonly observe?: ObserveFoldState;
+	readonly projectBaseline?: (snapshot: unknown) => unknown;
+}
 
 /**
  * The shared fold core: strictly admit the contiguous suffix after one
@@ -117,9 +124,12 @@ function foldSuffixCore(
 		readonly targetSeqContext: string;
 		readonly suffix: readonly CanonicalAppChangeSuffixRow[];
 	},
-	observe?: ObserveFoldState,
+	{ observe, projectBaseline }: FoldOptions = {},
 ): FoldSuffixCoreResult {
-	let folded = parseFoldBaselineSnapshot(input.baselineSnapshotText);
+	let folded = parseFoldBaselineSnapshot(
+		input.baselineSnapshotText,
+		projectBaseline,
+	);
 	let foldedProjectId = requireNonblankProjectId(
 		input.baselineProjectId,
 		"app_change_fold_baselines.project_id",
@@ -267,7 +277,7 @@ export function replayCanonicalAppChangeSuffix(
  */
 export function foldCanonicalAppChangeSuffixBounded(
 	input: BoundedCanonicalAppChangeFoldInput,
-	observe?: ObserveFoldState,
+	options?: FoldOptions,
 ): CanonicalAppChangeFoldResult {
 	const core = foldSuffixCore(
 		{
@@ -278,7 +288,7 @@ export function foldCanonicalAppChangeSuffixBounded(
 			targetSeqContext: "design_change_sets.base_seq",
 			suffix: input.suffix,
 		},
-		observe,
+		options,
 	);
 	const snapshot = toPersistableDoc(core.folded);
 	blueprintDocSchema.parse(snapshot);
