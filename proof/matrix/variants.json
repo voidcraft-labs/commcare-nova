@@ -43255,17 +43255,29 @@
 	{
 		"id": "hq-search/unlisted-checked-type-alongside-a-visible-type",
 		"base": "hq-search",
-		"entry": "case-search/additional-record-type-without-menu",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/additional-case-types",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/additional_case_types",
 			"value": ["client", "household"]
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/additionalCaseTypes",
+				"value": ["household"]
+			}
+		]
+	},
+	{
+		"id": "hq-search/unlisted-type-alongside-another-offered-type",
+		"base": "hq-search",
+		"entry": "case-search/additional-record-type-without-menu",
+		"standing": "fix-in-hq",
+		"place": { "kind": "search", "menu": 0, "name": "Clients" },
+		"change": {
+			"op": "named",
+			"name": "additional_search_type_that_the_settings_editor_would_drop"
 		}
 	},
 	{

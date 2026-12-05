@@ -6,10 +6,12 @@ import { retainedSourceBody } from "@/lib/commcare/reader/__tests__/readerInput"
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
 import { birthAdoptedApp } from "@/lib/deployment/__tests__/adoptedBirth";
+import { stopHere } from "@/lib/deployment/__tests__/stopHere";
 import { loadReferenceDocument } from "@/lib/deployment/hqChanges/reference";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	applySearchResultModeRepair,
+	scanSearchIndexingReviews,
 	scanSearchResultModeRepair,
 	verifySearchResultModeRepair,
 } from "../lib/searchResultModeRepair";
@@ -130,10 +132,23 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 			.execute();
 		const active = await db.transaction().execute(searchResultModeAdoptions);
 		expect(active.targets[0].resultMode).toBe(
-			indexResults ? "indexed" : "unindexed",
+			indexResults ? "requested" : "unindexed",
 		);
 		expect((await scanSearchResultModeRepair(appId)).entries).toHaveLength(
 			indexResults ? 0 : 1,
+		);
+		expect(await scanSearchIndexingReviews(appId)).toEqual(
+			indexResults
+				? [
+						{
+							appId,
+							deploymentId: birth.deployment.deployment.id,
+							server: "production",
+							domain: "clinic",
+							state: "review-with-hq",
+						},
+					]
+				: [],
 		);
 	}
 	const base = await loadApp(appId);
@@ -170,6 +185,13 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 	await expect(
 		db.transaction().execute(searchResultsSourceFacts),
 	).rejects.toThrow("verified source");
+	expect(
+		(
+			await db
+				.transaction()
+				.execute((tx) => searchResultModeAdoptions(tx, { appId }))
+		).targets,
+	).toHaveLength(1);
 	await db
 		.updateTable("app_deployment_baselines")
 		.set({ observed_by: actor })
@@ -186,4 +208,61 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 	expect(await db.transaction().execute(searchResultsSourceFacts)).toEqual({
 		targets: [],
 	});
+});
+
+it("recovers app-wide Search from a stopped adoption without menu overrides", async () => {
+	const actor = "stopped-owner";
+	const projectId = "project-stopped";
+	const appId = testUuid("stopped-search");
+	await harness.seedProjectMember(actor, projectId, "owner");
+	const birth = await birthAdoptedApp(harness, {
+		appId,
+		projectId,
+		actorUserId: actor,
+		target: { server: "production", domain: "stopped-search" },
+		remoteAppId: "c".repeat(32),
+	});
+	const bytes = Buffer.from(
+		JSON.stringify({
+			...retainedSourceBody("shell/app-source"),
+			modules: [
+				{
+					doc_type: "Module",
+					unique_id: "d".repeat(32),
+					name: { en: "Search" },
+					case_type: "patient",
+					forms: [],
+					search_config: {
+						instance_name: "Region",
+						properties: [{ name: "village" }],
+					},
+				},
+			],
+		}),
+	);
+	const db = harness.db();
+	await db
+		.updateTable("app_deployment_baselines")
+		.set({
+			source_gzip: gzipSync(bytes),
+			source_bytes: bytes.length,
+			source_digest: createHash("sha256").update(bytes).digest("hex"),
+		})
+		.where("deployment_id", "=", birth.deployment.deployment.id)
+		.execute();
+	await stopHere(birth.scope, birth.target);
+	expect(
+		await db
+			.selectFrom("app_deployment_identities")
+			.selectAll()
+			.where("deployment_id", "=", birth.deployment.deployment.id)
+			.execute(),
+	).toEqual([]);
+	const [entry] = (await scanSearchResultModeRepair(appId)).entries;
+	if (!entry)
+		throw new Error("The stopped adoption should still need its repair.");
+	expect(await applySearchResultModeRepair(entry)).toBe("repaired");
+	expect((await loadApp(appId))?.blueprint.appSettings.searchResultMode).toBe(
+		"unindexed",
+	);
 });

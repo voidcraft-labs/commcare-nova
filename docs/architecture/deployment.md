@@ -420,25 +420,6 @@ choices, recover forward to a reader that supports it. A return to the
 matching checkpoint requires drained writes and restores the app and its
 history together.
 
-### Search result mode on an adopted app
-
-The completion scan reads the latest retained HQ source for each live
-adoption. It checks the source digest and the menu identities in the
-deployment ledger. A baseline that offers Search and never requested
-indexing supplies an unindexed mode to the converted Blueprint. A request
-for indexing in an old source records what HQ stored. Import and Review
-also obtain the current project flag from HQ to determine the active mode.
-
-Rehearse `scripts/scan-hq-round-trip-completion.ts` and
-`scripts/migrate-hq-round-trip-completion.ts` on a restored checkpoint with
-the exact released reader and candidate converter. Inspect any conflicting
-active adoption before cutover. The converter checks those retained sources
-again inside the fenced transaction and updates the Blueprint settings.
-After approval, keep the release's matching
-database checkpoint and reader until Preview and Review verify an adopted
-Search on each result mode. If a reader rollback would discard an accepted
-mode, recover forward or restore its matching checkpoint with writes drained.
-
 ### Worker case identity
 
 Run `scripts/scan-worker-profile-origins.ts` on the restored checkpoint before
@@ -472,9 +453,12 @@ New signed openings use a version that the previous reader refuses. The recovery
 An HQ app can return Search results without indexing those cases. Run
 `scripts/scan-hq-search-result-mode.ts --out <private-plan>` on the restored
 checkpoint and again with writers drained. The scan reads the retained source
-from the original HQ app. It includes recoverable apps and leaves an explicit
-Nova setting in place. If HQ has already overwritten a source, the current
-baseline cannot establish the earlier setting.
+from the original HQ app. It includes recoverable apps and retained source
+from a stopped publication. An explicit Nova setting stays in place.
+If HQ has already overwritten a source, the current baseline can establish
+only the saved setting. A profile request to index cases needs the live
+project flag to confirm the effective mode. Use Review for each active
+target the scan lists and verify the result with signing enabled in Preview.
 
 After rollout approval, apply the reviewed plan with
 `scripts/migrate-hq-search-result-mode.ts --plan <private-plan> --digest

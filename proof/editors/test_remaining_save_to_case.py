@@ -2646,6 +2646,7 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
     pytest.param(True, "household", "renamed", None, id="optional-retype-renamed-type-menu"),
     pytest.param(True, "household", "mixed", None, id="mixed-types-settings-lose-unlisted-type"),
     pytest.param(True, "household", "mixed-flag-off", None, id="mixed-types-settings-keep-unlisted-with-flag-off"),
+    pytest.param(True, "household", "mixed-offered", None, id="mixed-types-settings-drop-unlisted-beside-visible-additional"),
 ])
 def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
     hq, core_runner, editor_driver, tmp_path, conditional_retype, selected_type, menu_state, create_id,
@@ -2690,7 +2691,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             for position in (0, 1):
                 ops.upload_form_source(author, app_id, 1, position, registration_source, f"secondary-{position}")
             _pages.save_case_actions(author, app_id, 1, 0, name_path="/data/full_name")
-            if menu_state == "mixed-flag-off":
+            if menu_state in {"mixed-flag-off", "mixed-offered"}:
                 _pages.new_case_module(author, app_id, name="Facilities", case_type="facility")
                 for position in (0, 1):
                     ops.upload_form_source(author, app_id, 2, position, registration_source, f"facility-{position}")
@@ -2698,6 +2699,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             requested = {
                 "mixed": ["case", selected_type],
                 "mixed-flag-off": ["facility", selected_type],
+                "mixed-offered": ["facility", selected_type],
             }.get(menu_state, [selected_type])
             _pages.save_module_attributes(author, app_id, 0, [
                 ("additional_case_types", one) for one in requested
@@ -2720,10 +2722,11 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
                 "renamed": ([], [selected_type]),
                 "mixed": (["case"], ["case"]),
                 "mixed-flag-off": ([], before),
+                "mixed-offered": (["facility"], ["facility"]),
             }
             assert (sent, held) == expected[menu_state], (sent, held)
             write_evidence(f"{witness}-settings-save", {"requested": requested, "sent": sent, "held": held})
-            if menu_state == "mixed":
+            if menu_state in {"mixed", "mixed-offered"}:
                 return
 
         def authored_form(name):

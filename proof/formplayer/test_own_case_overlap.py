@@ -42,7 +42,8 @@ def _open_followup(web, title):
     return screen
 
 
-def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", note_relevance=False, case_name=None):
+def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", note_relevance=False,
+            case_name=None, close_when=None):
     from corehq.form_processor.models import CommCareCase
 
     observations = {}
@@ -87,6 +88,10 @@ def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", n
                 assert len(selected_blocks) == blocks, etree.tostring(root)
                 observed = CommCareCase.objects.get_case(CASE_ID, served.domain)
                 assert observed.get_case_property("note") == final
+                if close_when is not None:
+                    assert observed.closed is (visited in close_when), observed
+                    close_blocks = [i for i, block in enumerate(selected_blocks) if block.find(f"{CASE_NS}close") is not None]
+                    assert close_blocks == ([0] if visited in close_when else []), etree.tostring(root)
                 if case_name is not None:
                     assert observed.name == case_name
                     assert [
@@ -275,6 +280,46 @@ def test_an_authored_rename_and_property_update_precede_case_management(
         )
         assert reopened == native
     evidence("own-case-overlap-with-rename", native)
+
+
+@pytest.mark.parametrize("combine", [False, True], ids=["close-only", "write-and-close"])
+def test_hq_applies_managed_updates_after_an_authored_conditional_close(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, combine,
+):
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix.variants.questions import MENU_CASE, _block, _edit, _with_blocks
+
+    document = formplayer_documents[BASE]
+    configuration = replace(document.exports["minimum"].configuration.hq(),
+                            privileges=document.exports["minimum"].configuration.hq().privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        with unit.operation("own-case-overlap:close", BASE.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=BASE, operation=unit.operation)
+        form_id = operations.held_app(unit, app_id).modules[0].forms[2].unique_id
+        update = "<update><note/></update>" if combine else ""
+        writes = [("update/note", "calculate=\"'Author note'\"")] if combine else []
+        block = _block(
+            "complete", "household", f"{update}<close/>", MENU_CASE,
+            [*writes, ("close", "relevant=\"/data/visited = 'yes'\"")],
+        )
+        _edit(authoring, app_id, "close before Case Management",
+              lambda source: _with_blocks(
+                  source, [block], data_before="<visited />", binds_before="<itext>", group_after="<h:body>",
+              ), form=2)
+        saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        written_first = ["Author note"] if combine else []
+        control = [
+            ("yes", [*written_first, MANAGED], MANAGED, 2),
+            ("no", [*written_first, None], "", 2 if combine else 1),
+        ]
+        observed = _worker(
+            unit, app_id, document, formplayer_runner, "hq-close-before-managed", control, close_when={"yes"},
+        )
+        evidence("manage-after-close", observed)
 
 
 @pytest.mark.parametrize("advanced", [False, True], ids=["basic", "advanced"])
