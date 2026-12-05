@@ -1,5 +1,6 @@
 import type { Field, FieldKind } from "./fields";
 import { ownRecordValue } from "./records";
+import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -58,7 +59,39 @@ export const PLACEMENT_PROBLEMS = {
 	repeat: "Keep the submitted value and its question in the same repeat entry.",
 } as const;
 
+const layouts = new WeakMap<
+	Readonly<Record<string, Field>>,
+	WeakMap<
+		Readonly<Record<string, readonly Uuid[]>>,
+		Map<Uuid, SubmissionLayout>
+	>
+>();
+
 export function submissionLayout(
+	form: Uuid,
+	fields: Readonly<Record<string, Field>>,
+	controlOrder: Readonly<Record<string, readonly Uuid[]>>,
+): SubmissionLayout {
+	if (!isDeeplySettled(fields) || !isDeeplySettled(controlOrder))
+		return deriveSubmissionLayout(form, fields, controlOrder);
+	let byOrder = layouts.get(fields);
+	if (!byOrder) {
+		byOrder = new WeakMap();
+		layouts.set(fields, byOrder);
+	}
+	let byForm = byOrder.get(controlOrder);
+	if (!byForm) {
+		byForm = new Map();
+		byOrder.set(controlOrder, byForm);
+	}
+	const existing = byForm.get(form);
+	if (existing) return existing;
+	const layout = deriveSubmissionLayout(form, fields, controlOrder);
+	byForm.set(form, layout);
+	return layout;
+}
+
+function deriveSubmissionLayout(
 	form: Uuid,
 	fields: Readonly<Record<string, Field>>,
 	controlOrder: Readonly<Record<string, readonly Uuid[]>>,
