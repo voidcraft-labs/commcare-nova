@@ -716,6 +716,8 @@ def test_repeat_rows_can_each_close_the_case_created_under_their_shared_key(
     from dataclasses import replace
 
     from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.matrix.variants.questions import _block
 
     key = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:7"
     earlier_case = _case(key, _create("household", "Earlier name"))
@@ -727,34 +729,43 @@ def test_repeat_rows_can_each_close_the_case_created_under_their_shared_key(
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_by_number_from_outside_its_row")
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
 
+        group = "/data/members/nova_operations"
+        witness = f"repeat-closes-shared-key-{existing}"
+
         def close_each(root, _form):
-            [kid] = root.xpath("//*[local-name()='kid']")
-            close = etree.SubElement(kid.getparent(), f"{{{etree.QName(kid).namespace}}}complete")
-            close.attrib.update(kid.attrib)
-            case = etree.SubElement(close, f"{CASE}case", case_id="", date_modified="", user_id="")
-            etree.SubElement(etree.SubElement(case, f"{CASE}update"), f"{CASE}closed_reason")
-            etree.SubElement(case, f"{CASE}close")
+            data, binds = _block(
+                "complete", "visit", "<update><closed_reason/></update><close/>",
+                "../../../kid/case/@case_id",
+                [("update/closed_reason", 'calculate="&apos;Reached the same case&apos;"'),
+                 ("close", 'relevant="true()"')],
+                group=group,
+            )
+            [container] = root.xpath("//*[local-name()='members']/*[local-name()='nova_operations']")
             [model] = root.xpath("//*[local-name()='model']")
-            path = "/data/members/nova_operations/complete/case"
-            for suffix, calculation in [
-                ("@case_id", "current()/../../../kid/case/@case_id"),
-                ("@date_modified", "/data/meta/timeEnd"),
-                ("@user_id", "/data/meta/userID"),
-                ("update/closed_reason", "'Reached the same case'"),
-            ]:
-                bind = etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind",
-                                        nodeset=f"{path}/{suffix}", calculate=calculation)
-                if suffix == "@date_modified":
-                    bind.set("type", "xsd:dateTime")
+            instance_ns = etree.QName(container).namespace
+            xforms_ns = etree.QName(model).namespace
+            container.extend(etree.fromstring(
+                f'<nodes xmlns="{instance_ns}" xmlns:vellum="{VELLUM[1:-1]}">{data}</nodes>'.encode(),
+            )[:])
+            model.extend(etree.fromstring(
+                f'<nodes xmlns="{xforms_ns}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">{binds}</nodes>'.encode(),
+            )[:])
 
         ops.set_form_source(author, app_id, 0, 0, close_each, what="close the repeated case")
+        before = operations.held_app(state, app_id).get_module(0).get_form(0).source
+        write_evidence(f"{witness}-before-vellum", before)
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        write_evidence(f"{witness}-after-vellum", saved.stored_source)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
-        assert "complete/case/@case_id" in saved.stored_source
+        root = etree.fromstring(saved.stored_source.encode())
+        [case_id] = root.xpath(
+            "//*[local-name()='bind' and @nodeset=$path]/@calculate", path=f"{group}/complete/case/@case_id",
+        )
+        assert case_id == "../../../kid/case/@case_id", case_id
         form = operations.held_app(state, app_id).get_module(0).get_form(0)
         for stage in ("hq-source", "nova-reopened"):
             if stage == "nova-reopened":
-                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"repeat-closes-shared-key-{existing}")
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, witness)
             built = compare.build(state, app_id, record)
             assert not built.errors, built.errors
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
