@@ -3,6 +3,8 @@ import { placedBasic } from "@/lib/commcare/placement";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import {
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
+	caseOperationRunsPerSelectedCase,
 	caseScalarTextGuards,
 	caseSelectionCardinality,
 	isContainer,
@@ -19,6 +21,7 @@ import {
 	caseNameUsesSavedValidation,
 } from "@/lib/domain/caseScalarTextGuard";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formWireName } from "@/lib/domain/formWireName";
 import type { FormEngineInput } from "./formEngine";
@@ -28,9 +31,14 @@ import type { FormEngineInput } from "./formEngine";
 function rootCaseCreates(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
+	selectsSeveral: boolean,
 ): FormEngineInput["rootCaseCreates"] {
 	const form = doc.forms[formUuid];
-	const sequence = orderedCaseOperations(form);
+
+	const sequence = orderedCaseOperations(form).filter(
+		(operation) =>
+			!selectsSeveral || !caseOperationRunsPerSelectedCase(operation),
+	);
 	if (
 		!sequence.some(
 			(op) =>
@@ -47,6 +55,13 @@ function rootCaseCreates(
 			id,
 		]),
 	);
+	const physicalFields = new Map<Uuid, Uuid>();
+	const structure = formStructure(doc, formUuid);
+	for (const [fieldUuid, field] of structure?.fields ?? []) {
+		const stored = doc.fields[fieldUuid];
+		if (field.kind === "case_change" && stored?.kind === "case_change")
+			physicalFields.set(stored.operationUuid, fieldUuid);
+	}
 	return sequence.flatMap((op) => {
 		if (
 			op.action !== "create" &&
@@ -59,10 +74,20 @@ function rootCaseCreates(
 		)
 			return [];
 		const datum = datums.get(op.uuid);
+		const group =
+			op.placement?.kind === "save-to-case" ? op.placement.path[0] : undefined;
+		const atField =
+			physicalFields.get(op.uuid) ??
+			doc.forms[formUuid]?.caseChangeGroups?.find(
+				(position) => position.parent === undefined && position.group === group,
+			)?.beforeDataField;
 		return [
 			{
 				uuid: op.uuid,
 				...(datum !== undefined && { datum }),
+				...(atField === "end"
+					? { atEnd: true as const }
+					: atField !== undefined && { atField }),
 				...(op.target?.kind === "new" &&
 					op.target.expr !== undefined && { exact: true as const }),
 			},
@@ -98,7 +123,13 @@ export function buildEngineInput(
 		requiresSelectedRecord: record.requiresCase,
 		wireName: formWireName(doc, formUuid),
 		repeatCountNames: repeatCountNamesOf(doc, formUuid),
-		rootCaseCreates: rootCaseCreates(doc, formUuid),
+		rootCaseCreates: rootCaseCreates(
+			doc,
+			formUuid,
+			CASE_LOADING_FORM_TYPES.has(form.type) &&
+				module !== undefined &&
+				caseSelectionCardinality(module) === "multiple",
+		),
 		caseScalarTextGuards: Object.fromEntries(
 			[
 				...caseScalarTextGuards(doc, formUuid, {

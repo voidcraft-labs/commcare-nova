@@ -38,6 +38,7 @@ import {
 } from "./placements";
 import { ownRecordSchema } from "./records";
 import { type Uuid, uuidSchema } from "./uuid";
+import { XML_NCNAME_PATTERN } from "./xmlName";
 
 /** One physical form text, even when several question or choice slots use it:
  *  the slot that carries it and every other slot that shares it. */
@@ -1179,6 +1180,25 @@ export const formSchema = z.strictObject({
 	 * default; an explicitly empty source is a button with no text. Other
 	 * languages use the form's submit-label translation unit. */
 	submitLabel: z.strictObject({ text: z.string().optional() }).optional(),
+/** Relative positions of each adopted case-change group in the data
+ * instance and editor controls. The two orders can differ. */
+export const caseChangeGroupPositionsSchema = z
+	.array(
+		z.strictObject({
+			group: z.string().regex(XML_NCNAME_PATTERN),
+			parent: uuidSchema.optional(),
+			defaultPosition: z.enum(["first", "last"]),
+			beforeDataField: z.union([uuidSchema, z.literal("end")]).optional(),
+			beforeControlField: z.union([uuidSchema, z.literal("end")]).optional(),
+		}),
+	)
+	.min(1)
+	.refine(
+		(positions) =>
+			new Set(positions.map(({ group, parent }) => `${parent ?? ""}/${group}`))
+				.size === positions.length,
+	);
+
 	/** The Web Apps receipt, keyed by the account language on the server.
 	 * HQ keeps saved text for a language after it is removed from the app. */
 	submissionConfirmation: z
@@ -1190,6 +1210,9 @@ export const formSchema = z.strictObject({
 			).optional(),
 		})
 		.optional(),
+	/** Adopted case-change groups can have different positions in the
+	 * submitted data and in the form editor's controls. */
+	caseChangeGroups: caseChangeGroupPositionsSchema.optional(),
 	dataRootName: formRootNameSchema.optional(),
 	entryPoint: formEntryPointSchema.optional(),
 	/** Case creations whose IDs a caller supplies when opening this form through a deep link.
