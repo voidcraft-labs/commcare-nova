@@ -195,6 +195,7 @@ import { ordinaryCaseResultCell } from "@/lib/preview/caseMap";
 import {
 	caseSelectionRouteCaseAction,
 	caseSelectionRowAction,
+	previewCaseSelectionPath,
 	parentCaseConstraint as selectedParentConstraint,
 } from "@/lib/preview/caseSelectionNavigation";
 import {
@@ -351,6 +352,7 @@ import {
 	searchAfterClear,
 } from "@/lib/preview/searchStanding";
 import {
+	menuWithWorkerSelection,
 	projectWorkerColumn,
 	type WorkerListPurpose,
 	workerListDocument,
@@ -676,6 +678,12 @@ export function CaseListScreen({
 		language.profileUuid,
 	);
 	const routeModuleUuid = requestingModuleUuid ?? moduleUuid;
+	const selectionSourceUuid =
+		requestingModuleUuid === undefined
+			? undefined
+			: previewCaseSelectionPath(menuSource.doc, requestingModuleUuid).find(
+					({ detail }) => detail === moduleUuid,
+				)?.source;
 	const advancedSelection =
 		routeModuleUuid !== undefined &&
 		menuEntriesAreAdvanced(menuSource.doc, routeModuleUuid);
@@ -688,15 +696,32 @@ export function CaseListScreen({
 				? "form-selection"
 				: undefined;
 	const mod = useMemo(
-		() => workerListFor(workerMenu, listPurpose),
-		[listPurpose, workerMenu],
+		() =>
+			workerListFor(
+				menuWithWorkerSelection(
+					workerMenu,
+					selectionSourceUuid === undefined ||
+						selectionSourceUuid === moduleUuid
+						? undefined
+						: workerListDocument(menuSource.doc, selectionSourceUuid).modules[
+								selectionSourceUuid
+							],
+				),
+				listPurpose,
+			),
+		[listPurpose, workerMenu, menuSource.doc, moduleUuid, selectionSourceUuid],
 	);
 	const menuCaseContext = useMemo(
 		() =>
 			moduleUuid
-				? previewMenuCaseContext(menuSource, moduleUuid, menuCaseSelections)
+				? previewMenuCaseContext(
+						menuSource,
+						moduleUuid,
+						menuCaseSelections,
+						requestingModuleUuid,
+					)
 				: undefined,
-		[menuCaseSelections, menuSource, moduleUuid],
+		[menuCaseSelections, menuSource, moduleUuid, requestingModuleUuid],
 	);
 	/* The parent's list's own Back (`previewParentCaseStepBack`): after a
 	 * case chosen on an earlier selector of the request, that selector's list
@@ -749,8 +774,15 @@ export function CaseListScreen({
 	const config = mod?.caseListConfig;
 	const ownWording = caseListOwnWording(platformRules, config);
 	const listDoc = useMemo(
-		() => workerListDocument(menuSource.doc, moduleUuid, listPurpose),
-		[menuSource.doc, moduleUuid, listPurpose],
+		() =>
+			workerListDocument(
+				menuSource.doc,
+				moduleUuid,
+				listPurpose,
+				true,
+				selectionSourceUuid,
+			),
+		[menuSource.doc, moduleUuid, listPurpose, selectionSourceUuid],
 	);
 	const resultDetailMenu = listDoc.modules[moduleUuid];
 	const canonicalConfig = resultDetailMenu?.caseListConfig;
@@ -1224,8 +1256,21 @@ export function CaseListScreen({
 		() =>
 			readsSearchResults
 				? listDoc
-				: workerListDocument(menuSource.doc, moduleUuid, listPurpose, false),
-		[readsSearchResults, listDoc, menuSource.doc, moduleUuid, listPurpose],
+				: workerListDocument(
+						menuSource.doc,
+						moduleUuid,
+						listPurpose,
+						false,
+						selectionSourceUuid,
+					),
+		[
+			readsSearchResults,
+			listDoc,
+			menuSource.doc,
+			moduleUuid,
+			listPurpose,
+			selectionSourceUuid,
+		],
 	);
 	const readConfig = readDoc.modules[moduleUuid]?.caseListConfig;
 	/* Assigned-case exclusions constrain the Results population itself. They
@@ -1689,8 +1734,12 @@ export function CaseListScreen({
 	const selectedParentCases = menuCaseContext?.parentCase;
 	const parentCaseConstraint = useMemo(
 		() =>
-			selectedParentConstraint(menuSource.doc, moduleUuid, selectedParentCases),
-		[menuSource.doc, moduleUuid, selectedParentCases],
+			selectedParentConstraint(
+				menuSource.doc,
+				selectionSourceUuid ?? moduleUuid,
+				selectedParentCases,
+			),
+		[menuSource.doc, moduleUuid, selectedParentCases, selectionSourceUuid],
 	);
 	const lookupReadsResults = lookupArgumentFormulas.some((formula) => {
 		let reads = false;

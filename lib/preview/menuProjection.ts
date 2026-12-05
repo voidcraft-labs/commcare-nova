@@ -26,7 +26,10 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	basicMenuSelectionPath,
+	menuWithInheritedCaseSettings,
+} from "@/lib/domain/listedForms";
 import {
 	type ModuleHierarchySource,
 	moduleParent,
@@ -680,12 +683,22 @@ export function previewMenuCaseContext(
 	doc: PreviewMenuSource,
 	moduleUuid: Uuid,
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
+	selectingForModuleUuid?: Uuid,
 ): PreviewMenuCaseContext {
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (!mod) return emptyCaseContext();
+	const listing = selectingForModuleUuid ?? moduleUuid;
+	const from = doc.modules[listing]?.formsFromMenu;
+	const steps = from ? basicMenuSelectionPath(doc, listing) : undefined;
+	const step = steps?.findIndex(({ detail }) => detail === moduleUuid) ?? -1;
+	const source = step >= 0 ? steps?.[step]?.source : undefined;
+	const type =
+		source === undefined
+			? mod.caseType
+			: menuWithInheritedCaseSettings(doc, source)?.caseType;
 
 	const held = selections[moduleUuid];
-	const direct = matchingSelection(held, mod.caseType);
+	const direct = matchingSelection(held, type);
 	const structuralParentUuid = moduleParent(doc, moduleUuid);
 	const structuralParentSelection =
 		structuralParentUuid === undefined || structuralParentUuid === null
@@ -696,7 +709,7 @@ export function previewMenuCaseContext(
 				);
 	const inherited =
 		structuralParentSelection !== undefined &&
-		structuralParentSelection.caseType === mod.caseType &&
+		structuralParentSelection.caseType === type &&
 		structuralParentUuid !== undefined &&
 		structuralParentUuid !== null &&
 		caseSelectionCanFlowBetweenModules(doc.modules[structuralParentUuid], mod)
@@ -709,18 +722,23 @@ export function previewMenuCaseContext(
 			? (structuralParentUuid ?? undefined)
 			: undefined;
 
-	if (!mod.caseType) {
+	if (!type) {
 		return {
 			...emptyCaseContext(),
 			selectedCase,
 			selectedByModuleUuid,
 		};
 	}
-	const caseParentModuleUuid = mod.parentCaseModuleUuid;
+	const parentStep = step > 0 ? steps?.[step - 1] : undefined;
+	const caseParentModuleUuid =
+		step < 0 ? mod.parentCaseModuleUuid : parentStep?.detail;
 	// The menu a selection names may list another menu's forms, and so hold
 	// its case type only through that source (`menuWithInheritedCaseSettings`).
 	const parentCaseType = caseParentModuleUuid
-		? menuWithInheritedCaseSettings(doc, caseParentModuleUuid)?.caseType
+		? menuWithInheritedCaseSettings(
+				doc,
+				parentStep?.source ?? caseParentModuleUuid,
+			)?.caseType
 		: undefined;
 	if (!parentCaseType) {
 		return {
@@ -811,6 +829,10 @@ export function dependentMenuSelectionUuids(
 			const module = doc.modules[candidate];
 			if (
 				module?.parentCaseModuleUuid === uuid ||
+				(module?.formsFromMenu !== undefined &&
+					basicMenuSelectionPath(doc, candidate)
+						.slice(0, -1)
+						.some(({ detail }) => detail === uuid)) ||
 				module?.parentModuleUuid === uuid
 			)
 				affected.add(candidate);

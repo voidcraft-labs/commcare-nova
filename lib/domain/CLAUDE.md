@@ -294,11 +294,9 @@ an Android-only declaration. Basic and Save to Case changes use the ASCII link g
 A native property column reads through `PropertyRef.readReached`: the walk
 prints and compiles with no case-type predicate, and its value is text unless
 every known destination agrees on a type and no hop is open. Property names
-have two grammars: `readCasePropertyNameSchema` (no length bound, for reads,
-catalog declarations and the identity of an existing property in a removal,
-move or rename source) and `authoredCasePropertyNameSchema` (255 at most, for
-every name an author or a case write introduces). Both preserve exact
-portable name units after the ASCII initial required by HQ. Save to Case
+preserve exact portable name units after the ASCII initial required by HQ.
+The HQ Data Dictionary has a 255-character limit on the names it can catalog.
+The form editor and case transaction can keep longer keys. Save to Case
 uses its ASCII editor grammar. Advanced Case Management can keep
 Android-readable Unicode write keys. For Basic Case Management, Vellum
 validates the first property mapped to each question and displays later

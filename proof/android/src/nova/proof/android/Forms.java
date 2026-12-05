@@ -457,6 +457,9 @@ final class Forms {
         }
         javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
+        // This probe reads a form the synthetic worker has already submitted.
+        // The desktop JVM's default XML name ceiling is smaller than Android's.
+        factory.setAttribute("jdk.xml.maxXMLNameLimit", 65535);
         org.w3c.dom.Document instance;
         java.io.InputStream saved;
         try {
