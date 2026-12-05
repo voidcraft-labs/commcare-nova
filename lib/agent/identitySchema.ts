@@ -154,7 +154,11 @@ export function classifyIdentity(
 		(tool === "edit_form_entry" && property === "parentFormUuid")
 	)
 		return "form";
-	if (pointer.endsWith("/source/under/relationship/question")) return "field";
+	if (
+		pointer.endsWith("/source/under/relationship/question") ||
+		pointer.endsWith("/links/*/relationshipQuestion")
+	)
+		return "field";
 	if (
 		pointer.endsWith("/addressReceiver/source") ||
 		pointer.endsWith("/addressReceiver/subscriptions/*/event/source") ||

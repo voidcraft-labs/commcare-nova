@@ -94,6 +94,7 @@ export type {
 	ParkedValueEntry,
 	ParkedValueStanding,
 	QueryArgs,
+	ReadOnlyWorkerProfile,
 	RelatedRead,
 	ResetSampleDataArgs,
 	RestoreScope,

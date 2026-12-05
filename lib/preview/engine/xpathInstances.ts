@@ -1410,7 +1410,10 @@ export function searchScreenXPathInstances(args: {
 	readonly sessionData?: Readonly<Record<string, string>>;
 	readonly caseDatabase?: CaseDatabaseSnapshot;
 	readonly caseTypes?: readonly CaseType[];
+	readonly organization?: OrganizationCollections;
 }): ReadonlyMap<string, XPathInstance> {
+	const locations = args.caseDatabase?.locations;
+	const groups = args.caseDatabase?.workerGroups;
 	return new Map<string, XPathInstance>([
 		[
 			"commcaresession",
@@ -1427,6 +1430,17 @@ export function searchScreenXPathInstances(args: {
 					[
 						"casedb",
 						caseDatabaseXPathInstance(args.caseDatabase, args.caseTypes),
+					] as const,
+				]),
+		...(groups === undefined
+			? []
+			: [[GROUPS_INSTANCE.id, workerGroupsXPathInstance(groups)] as const]),
+		...(locations === undefined || args.organization === undefined
+			? []
+			: [
+					[
+						"locations",
+						locationsXPathInstance(locations, args.organization),
 					] as const,
 				]),
 		...lookupXPathInstances(args.lookupData ?? null, {

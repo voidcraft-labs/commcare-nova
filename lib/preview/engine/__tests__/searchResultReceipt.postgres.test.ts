@@ -44,6 +44,7 @@ import { resolvePreviewSearchFacts } from "../../searchSettings";
 import {
 	claimSearchedCasesAction,
 	loadCaseDataAction,
+	loadCaseDatabaseSnapshotAction,
 	loadCasesAction,
 	loadSearchResultsSnapshotAction,
 	openPreviewSelectionAction,
@@ -2948,3 +2949,132 @@ it("shows the HQ-authored Date answer in signed Results and updates only the sel
 		await controller.awaitSettled();
 	}
 }, 20_000);
+
+it("gives a viewer the worker profile in the signed restore without saving a case", async () => {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const doc = buildDoc({
+		appId: APP,
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListMenuItem: {},
+				caseSearchConfig: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("viewer-worker-profile-search"),
+							"name",
+							"Name",
+							"text",
+							"case_name",
+							{
+								required: {
+									when: gt(
+										count({ kind: "cases", source: "casedb", where: [] }),
+										term(literal(1)),
+									),
+									message: "Enter a name",
+								},
+							},
+						),
+					],
+				},
+			},
+		],
+	});
+	await h.seedAppWithBlueprint(doc, {
+		id: APP,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "patient",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	await store.insert({
+		appId: APP,
+		row: {
+			case_id: "restore-patient",
+			case_type: "patient",
+			case_name: "Geeta",
+			properties: {},
+		},
+	});
+	let revision = "0";
+	for (const workerRecords of [true, false]) {
+		await h.seedProjectMember(ACTOR, PROJECT, "owner");
+		const saved = await setPreviewSearchSettings(
+			{ appId: APP, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			revision,
+			{
+				maximum: 500,
+				workerRecords,
+				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+			},
+		);
+		if (saved.kind !== "saved")
+			throw new Error(`Search settings refused: ${saved.kind}`);
+		revision = saved.savedRevision;
+		await h.seedProjectMember(ACTOR, PROJECT, "viewer");
+		const device = {
+			...webAppsDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+			},
+		};
+		const restore = await loadCaseDatabaseSnapshotAction(
+			APP,
+			undefined,
+			false,
+			device,
+		);
+		if (restore.kind !== "data") throw new Error(JSON.stringify(restore));
+		expect(
+			restore.snapshot.rows.map(({ case_type }) => case_type).sort(),
+		).toEqual(workerRecords ? ["commcare-user", "patient"] : ["patient"]);
+		if (workerRecords)
+			expect(restore.snapshot.rows).toContainEqual(
+				expect.objectContaining({
+					case_type: "commcare-user",
+					external_id: ACTOR,
+					owner_id: ACTOR,
+					properties: expect.objectContaining({ hq_user_id: ACTOR }),
+				}),
+			);
+		const moduleUuid = doc.moduleOrder[0];
+		expect(
+			await loadCasesAction({
+				appId: APP,
+				moduleUuid,
+				caseType: "patient",
+				blueprint: toRscSerializableDoc(doc),
+				caseListConfig: doc.modules[moduleUuid].caseListConfig,
+				device,
+				search: true,
+				searchSubmission: crypto.randomUUID(),
+				inputValues: {},
+				page: { offset: 0, limit: 10 },
+			}),
+		).toMatchObject(
+			workerRecords
+				? { kind: "invalid-search", message: "Enter a name" }
+				: { kind: "rows", rows: [{ case_id: "restore-patient" }] },
+		);
+		expect(await store.readWorkerRecord?.(APP)).toEqual({
+			case: undefined,
+			hasHistory: false,
+		});
+	}
+});

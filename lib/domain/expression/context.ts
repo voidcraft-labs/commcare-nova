@@ -38,6 +38,7 @@ import type {
 	LookupMemberId,
 	LookupTableId,
 } from "../lookupIds";
+import { readColumnId } from "../lookupRead";
 import {
 	afterEmptySearchRegistrationFormOf,
 	caseListsOffering,
@@ -96,6 +97,7 @@ import {
 	type FormNodeRef,
 	formReadNode,
 	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
 	type SlotContextRef,
 } from "./types";
 
@@ -198,6 +200,30 @@ export function projectedNodeKind(
 		return "group-detail";
 	return "value";
 }
+/** The identified lookup value selected by the surrounding binding. A
+ *  projection of its own attribute is already a scalar and has no details. */
+function projectedTableColumn(source: Expression) {
+	while (source.kind === "filtered-nodes") source = source.of;
+	const leaf =
+		source.kind === "project"
+			? source.value
+			: source.kind === "term"
+				? source.term
+				: undefined;
+	if (
+		leaf?.kind !== "table-column" ||
+		leaf.relativeToValue ||
+		(typeof leaf.columnId !== "string" &&
+			("attributeId" in leaf.columnId ||
+				leaf.columnId.propertyId !== undefined))
+	)
+		return undefined;
+	const columnId = readColumnId(leaf.columnId);
+	return columnId === undefined
+		? undefined
+		: { tableId: leaf.tableId, columnId };
+}
+
 export function withProjectedNode(
 	ctx: ExpressionContext,
 	source: Expression,
@@ -207,6 +233,7 @@ export function withProjectedNode(
 		rows: [],
 		contextNode: undefined,
 		projectedNode: projectedNodeKind(source),
+		projectedLookupColumn: projectedTableColumn(source),
 	};
 }
 
@@ -337,6 +364,7 @@ export interface ExpressionContext {
 	/** The query instance a companion formula can read when its result list is open. */
 	readonly companionSearchStorage?: "results" | `results:${string}`;
 	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
+	readonly projectedLookupColumn?: ReturnType<typeof projectedTableColumn>;
 	readonly slot: SlotContextRef;
 	readonly ruleSet: RuleSet;
 	readonly profile: SlotProfile;
@@ -919,6 +947,7 @@ export function slotContext(
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
 	let projectedNode: ExpressionContext["projectedNode"];
+	let projectedLookupColumn: ExpressionContext["projectedLookupColumn"];
 	let sourceNode: FormNodeRef | undefined;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
@@ -1013,6 +1042,7 @@ export function slotContext(
 				});
 				if (!source || !base) return undefined;
 				projectedNode = projectedNodeKind(source);
+				projectedLookupColumn = projectedTableColumn(source);
 				let nodes = source;
 				while (nodes.kind === "filtered-nodes") nodes = nodes.of;
 				// A projection selects the leaf. Filters retain that leaf's identity.
@@ -1639,6 +1669,46 @@ export function slotContext(
 				kind: "search",
 				module: moduleUuid,
 			});
+		if (isSearchChoiceSlot(slot.slot)) {
+			if (
+				input === undefined ||
+				!("options" in input) ||
+				input.options?.kind !== "query"
+			)
+				return undefined;
+			profile = slotProfile(
+				"form",
+				"global",
+				["SU", "HQ", "PV"],
+				slot.slot === "search_choice_rows"
+					? { kind: "value", many: true }
+					: { kind: "value" },
+				{ formAnswers: false, caseData: true, searchInputs },
+			);
+			if (
+				slot.slot !== "search_choice_rows" &&
+				"member" in slot &&
+				"searchInputUuid" in slot.member
+			) {
+				const source = input.options.rows;
+				const base = slotContext(
+					doc,
+					{ ...slot, slot: "search_choice_rows", member: slot.member },
+					lookupTables,
+					options,
+				);
+				if (!base) return undefined;
+				projectedNode = projectedNodeKind(source);
+				projectedLookupColumn = projectedTableColumn(source);
+				let selected = source;
+				while (selected.kind === "filtered-nodes") selected = selected.of;
+				const row =
+					selected.kind === "project"
+						? undefined
+						: expressionRowScope(selected, base);
+				rows = row ? [row] : [];
+			}
+		}
 		if (slot.slot === "search_input_options") {
 			if (
 				input === undefined ||
@@ -1716,6 +1786,7 @@ export function slotContext(
 			}),
 		profile,
 		...(projectedNode && { projectedNode }),
+		...(projectedLookupColumn && { projectedLookupColumn }),
 		facts,
 		...(form === undefined ? {} : { form }),
 		...(sourceNode === undefined
