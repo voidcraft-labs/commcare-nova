@@ -11,12 +11,15 @@ import { namedFormLinkTargetDatums } from "@/lib/doc/formLinkReview";
 import { prepareFormRecordName } from "@/lib/doc/formRecordName";
 import {
 	type BlueprintDoc,
+	emptyCaseListConfig,
 	type FormType,
 	fieldKinds,
 	formLinkTargetSchema,
 	formTypeLabels,
 	moduleUuidOfForm,
 	resolveFormLinkTarget,
+	SEARCH_CHOICE_EXPRESSION_SLOTS,
+	searchInputDefSchema,
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
@@ -35,6 +38,8 @@ import {
 	type FormExpressionSlotRef,
 	formLinkDatumNameSchema,
 	formLinkSelectionName,
+	isSearchChoiceSlot,
+	type ModuleExpressionSlotRef,
 } from "@/lib/domain/expression/types";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import { TEXT_KEYPADS } from "@/lib/domain/fields/text";
@@ -67,7 +72,16 @@ const activitySlots = {
 } as const satisfies Record<string, FieldExpressionSlotRef["slot"]>;
 
 type Input = Record<string, unknown>;
-type FormSlot = FieldExpressionSlotRef | FormExpressionSlotRef;
+type SearchChoiceSlot = Extract<
+	ModuleExpressionSlotRef,
+	{ member: { searchInputUuid: Uuid } }
+> & {
+	readonly slot: (typeof SEARCH_CHOICE_EXPRESSION_SLOTS)[keyof typeof SEARCH_CHOICE_EXPRESSION_SLOTS];
+};
+type FormSlot =
+	| FieldExpressionSlotRef
+	| FormExpressionSlotRef
+	| SearchChoiceSlot;
 const object = z.record(z.string(), z.unknown());
 const objects = z.array(object);
 const pathKey = (path: AuthoringPath) => JSON.stringify(path);
@@ -294,6 +308,107 @@ function withPendingCaseListRegistration(
 	};
 }
 
+/** Make only the declarations a Search formula needs. The shared input
+ * schema and commit gate still validate the complete edited fields. */
+function pendingSearchChoiceSlots(
+	toolName: string,
+	raw: Input,
+	doc: BlueprintDoc,
+	moduleUuid: Uuid | undefined,
+) {
+	const slots = new Map<string, SearchChoiceSlot>();
+	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
+	if (!moduleUuid || !module) return { doc, slots };
+	const inputs =
+		toolName === "updateSearchInput"
+			? [
+					{
+						path: ["searchInput"],
+						raw: object.parse(raw.searchInput),
+						uuid: uuidSchema.parse(raw.searchInputUuid),
+					},
+				]
+			: toolName === "addSearchInputs" || toolName === "configureCaseList"
+				? objects.parse(raw.searchInputs ?? []).map((entry, index) => ({
+						path: ["searchInputs", index],
+						raw: entry,
+						uuid: uuidSchema.parse(entry.searchInputUuid),
+					}))
+				: [];
+	if (
+		!inputs.some(
+			({ raw }) => object.safeParse(raw.options).data?.kind === "query",
+		)
+	)
+		return { doc, slots };
+
+	const declarations = inputs.map(({ path, raw, uuid }) => {
+		const source = object.safeParse(raw.options).data;
+		let options: Input | undefined = source && { ...source, filter: undefined };
+		if (source?.kind === "query") {
+			const tableId = lookupTableIdSchema.parse(source.tableId);
+			const node: Expression = {
+				kind: "term",
+				term: { kind: "choice-row-node" },
+			};
+			options = {
+				kind: "query",
+				tableId,
+				rows: { kind: "table-rows", tableId, where: [] },
+				rowLabel: node,
+				rowValue: node,
+			};
+			for (const [part, slot] of Object.entries(
+				SEARCH_CHOICE_EXPRESSION_SLOTS,
+			)) {
+				slots.set(pathKey([...path, "options", part]), {
+					entity: "module",
+					uuid: moduleUuid,
+					slot,
+					member: { searchInputUuid: uuid },
+				});
+			}
+		}
+		return searchInputDefSchema.parse({
+			uuid,
+			kind: raw.kind,
+			type: raw.type,
+			name: raw.name,
+			label: raw.label,
+			...(options && { options }),
+			...(raw.kind === "simple" && {
+				property: raw.property,
+				matching: raw.matching,
+				via: raw.via,
+				mode: raw.mode,
+			}),
+			...(raw.kind === "advanced" && { predicate: { kind: "match-all" } }),
+			...(raw.kind === "parameter" && { sendAnswer: raw.sendAnswer }),
+		});
+	});
+	const config = module.caseListConfig ?? emptyCaseListConfig();
+	const edited = new Set(declarations.map(({ uuid }) => uuid));
+	return {
+		doc: {
+			...doc,
+			modules: {
+				...doc.modules,
+				[moduleUuid]: {
+					...module,
+					caseListConfig: {
+						...config,
+						searchInputs: [
+							...config.searchInputs.filter(({ uuid }) => !edited.has(uuid)),
+							...declarations,
+						],
+					},
+				},
+			},
+		},
+		slots,
+	};
+}
+
 /** A call-local declaration view, never an incomplete document. It carries
  * final identities and memoizes the production parser for pending slots. */
 export function prepareFormAuthoring(args: {
@@ -301,6 +416,7 @@ export function prepareFormAuthoring(args: {
 	input: Input;
 	ctx: ToolInvocationContext;
 	formUuid?: Uuid;
+	moduleUuid?: Uuid;
 	authoringAt(path: AuthoringPath): FormParseScope["authoring"];
 	lookup(): LookupDefinitionIndex;
 }) {
@@ -314,7 +430,13 @@ export function prepareFormAuthoring(args: {
 	);
 	// Read an incoming formula in its final ordered slot. Its value isn't
 	// needed to bind references; earlier choices and their identities are.
-	let doc = baseline;
+	const search = pendingSearchChoiceSlots(
+		toolName,
+		input,
+		baseline,
+		args.moduleUuid,
+	);
+	let doc = search.doc;
 	let incomingSlot: FormSlot | undefined;
 	if (toolName === "editFormEntry" && formUuid) {
 		const edit = structuredClone(object.parse(input.edit));
@@ -422,6 +544,8 @@ export function prepareFormAuthoring(args: {
 			);
 		visiting.add(key);
 		try {
+			if (slot.entity === "module" && slot.slot !== "search_choice_rows")
+				read({ ...slot, slot: "search_choice_rows" });
 			const form =
 				slot.entity === "form"
 					? forms.get(slot.uuid)
@@ -437,6 +561,21 @@ export function prepareFormAuthoring(args: {
 				},
 				pending.source,
 			);
+			if (
+				slot.entity === "module" &&
+				slot.slot === "search_choice_rows" &&
+				value !== undefined
+			) {
+				doc = produce(doc, (draft) => {
+					const input = draft.modules[
+						slot.uuid
+					]?.caseListConfig?.searchInputs.find(
+						({ uuid }) => uuid === slot.member.searchInputUuid,
+					);
+					if (input && "options" in input && input.options.kind === "query")
+						input.options.rows = value;
+				});
+			}
 			parsed.set(key, value);
 			return value;
 		} finally {
@@ -667,6 +806,9 @@ export function prepareFormAuthoring(args: {
 	}
 
 	function slotAt(path: AuthoringPath): FormSlot | undefined {
+		const searchSlot = search.slots.get(pathKey(path));
+		if (searchSlot !== undefined && isSearchChoiceSlot(searchSlot.slot))
+			return searchSlot;
 		if (toolName === "setFieldOptionsSource" && path[0] === "source")
 			return fieldSlot(
 				uuidSchema.parse(input.fieldUuid),
