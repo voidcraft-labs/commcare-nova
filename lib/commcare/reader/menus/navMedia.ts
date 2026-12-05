@@ -27,9 +27,9 @@ import {
 	navigationAudioAddress,
 	navigationIconAddress,
 	navigationMediaOverride,
-	ordinaryAssetInInstallation,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
+import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 import {
 	NO_ENTRIES,
 	recordFromEntries,

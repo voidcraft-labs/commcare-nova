@@ -16,10 +16,8 @@ import {
 	mediaSiteKey,
 	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
-import {
-	isNavigationIconAddress,
-	ordinaryAssetInInstallation,
-} from "@/lib/domain/navigationMedia";
+import { isNavigationIconAddress } from "@/lib/domain/navigationMedia";
+import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 import type { Platform } from "@/lib/domain/platforms";
 
 import { previewPlatformRules } from "./platform";
