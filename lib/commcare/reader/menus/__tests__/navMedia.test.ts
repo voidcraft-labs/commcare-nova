@@ -1375,6 +1375,65 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
+	it.each([false, true])(
+		"keeps a translated Android mount and its separately installed file (%s)",
+		async (packaged) => {
+			const address = "jr://media/site/menu.png";
+			const installedPath = "jr://file/commcare/media/site/menu.png";
+			const outcome = await readWithMedia(
+				app(),
+				(json) => {
+					json.modules[0].media_image = { en: MENU_ICON };
+					if (packaged) {
+						(json.modules[0].forms[0] as Record<string, unknown>).media_image =
+							{
+								en: installedPath,
+							};
+						json.multimedia_map = {
+							[installedPath]: {
+								media_type: "CommCareImage",
+								multimedia_id: "installed-image",
+							},
+						};
+					}
+					overriding(json, { "modules.m0.icon": address });
+				},
+				undefined,
+				{ ...ASSETS, [installedPath]: ASSETS[OTHER_ICON] },
+			);
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The menu did not read.");
+			const doc = outcome.draft.doc;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const assets = manifestFor(doc);
+			const runtimeTarget = {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			} as const;
+			const expanded = expandDoc(doc, { assets, runtimeTarget });
+			expect(expanded.translations?.en["modules.m0.icon"]).toBe(address);
+			if (packaged)
+				expect(expanded.modules[0].forms[0].media_image?.en).toBe(
+					installedPath,
+				);
+			expect(
+				previewNavigationMedia(doc, "eng", undefined, "web-apps").projected(
+					menu,
+				).icon,
+			).toBeUndefined();
+			expect(
+				previewNavigationMedia(doc, "eng", undefined, "android").projected(menu)
+					.icon,
+			).toBe(packaged ? testMediaAssetId("other-icon") : undefined);
+			expect(translationEntries(outcome)).toContain(
+				packaged
+					? "translations-generated-navigation-installed-media-alias"
+					: "translations-generated-navigation-local-address-without-file",
+			);
+		},
+	);
+
 	it("keeps a generated override whose file HQ leaves out of the installation", async () => {
 		const outcome = await readWithMedia(app(), (json) => {
 			json.modules[0].media_image = { en: MENU_ICON };

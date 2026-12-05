@@ -4,6 +4,7 @@ import {
 	type BlueprintDoc,
 	effectiveAppLocalization,
 	type LanguageTag,
+	type Platform,
 	type Uuid,
 } from "@/lib/domain";
 import { installationLanguages } from "@/lib/domain/installationProfiles";
@@ -15,6 +16,7 @@ import {
 	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
 import {
+	androidNavigationMediaPath,
 	isNavigationIconAddress,
 	type NavigationMedia,
 	navigationFilesInLanguage,
@@ -25,6 +27,7 @@ export function previewNavigationMedia(
 	doc: BlueprintDoc,
 	language?: LanguageTag,
 	profileUuid?: Uuid,
+	platform?: Platform,
 ) {
 	const app = effectiveAppLocalization(doc.localization);
 	const order =
@@ -38,6 +41,10 @@ export function previewNavigationMedia(
 		doc,
 		placements.values(),
 		codes,
+	);
+	const placementsByPath = Map.groupBy(
+		placements.values(),
+		(file) => file.sourcePath,
 	);
 	const isPlacedFileInstalled = (
 		carrier: NavigationMedia,
@@ -96,7 +103,7 @@ export function previewNavigationMedia(
 			)
 				return carrier;
 			let placementAvailable: boolean | undefined;
-			const { icon } = navigationFilesInLanguage(
+			const { icon, iconAddress } = navigationFilesInLanguage(
 				carrier,
 				language,
 				app,
@@ -111,23 +118,48 @@ export function previewNavigationMedia(
 						);
 				},
 			);
+			const selectedAddress =
+				platform === "android" && iconAddress !== undefined
+					? readLocaleValueAsCore("icon", iconAddress)
+					: undefined;
+			const translated =
+				selectedAddress === undefined
+					? undefined
+					: androidNavigationMediaPath(selectedAddress);
+			const translatedIcon =
+				translated === undefined
+					? undefined
+					: placementsByPath
+							.get(translated)
+							?.find(
+								(file) =>
+									isRetainedFileInstalled(file.asset, translated) === true,
+							)?.asset;
 			return {
 				...carrier,
 				icon:
-					placementAvailable === false
-						? undefined
-						: placementAvailable === true
-							? icon
-							: icon !== undefined &&
-									order !== undefined &&
-									icon !== doc.logo &&
-									!ordinaryAssetInInstallation(doc, app, "icon", icon, order) &&
-									!Object.values(carrier.mediaByLanguage ?? {}).some(
-										(slots) =>
-											slots.iconOverride === icon && slots.iconPackagedByLogo,
-									)
-								? undefined
-								: icon,
+					translatedIcon !== undefined
+						? translatedIcon
+						: placementAvailable === false
+							? undefined
+							: placementAvailable === true
+								? icon
+								: icon !== undefined &&
+										order !== undefined &&
+										icon !== doc.logo &&
+										!ordinaryAssetInInstallation(
+											doc,
+											app,
+											"icon",
+											icon,
+											order,
+										) &&
+										!Object.values(carrier.mediaByLanguage ?? {}).some(
+											(slots) =>
+												slots.iconOverride === icon && slots.iconPackagedByLogo,
+										)
+									? undefined
+									: icon,
 				audioLabel: audioAt(carrier).audioLabel,
 			};
 		},

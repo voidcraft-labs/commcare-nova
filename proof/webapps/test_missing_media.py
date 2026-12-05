@@ -215,6 +215,28 @@ def test_hq_saves_a_generated_icon_address_web_apps_cannot_resolve(
     assert visit["image"] is None, visit
 
 
+@pytest.mark.parametrize(("address", "packaged"), [
+    ("jr://media/site/menu.png", True),
+    ("jr://media/site/menu.png", False),
+    ("jr://asset/site/menu.png", False),
+    ("jr://archive/unused-root/site/menu.png", False),
+], ids=["media-with-file", "media-without-file", "apk", "archive"])
+def test_translated_menu_icon_reference_mount_in_web_apps(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, address, packaged,
+):
+    document = webapps_documents[DOCUMENT]
+    with webapps_hq.project(document) as project, project.released(
+        formplayer_runner, change=apps.translated_menu_icon_mount(project, address, package_media_file=packaged),
+    ) as release:
+        assert release.doc["translations"]["en"]["modules.m0.icon"] == address
+        run = Session(release, editor_driver).run([*steps.open_app("Missing media"), steps.SCREEN])
+    evidence("icon-mount", {"address": address, "packaged": packaged, "screens": run.screens})
+    assert not run.page_errors, run.page_errors
+    [menu] = run.screens
+    [item] = [item for item in menu["commands"] if item["text"] == "Visits"]
+    assert item["image"] is None, item
+
+
 def test_hq_authored_unresolved_icon_survives_a_nova_edit_and_hq_reopening(
     hq, formplayer_runner, editor_driver, evidence,
 ):
