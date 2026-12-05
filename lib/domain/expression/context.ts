@@ -1310,13 +1310,17 @@ export function slotContext(
 					: slot.slot === "case_operation_type_expression" ||
 							slot.slot === "case_operation_retype_expression"
 						? { kind: "value", type: "text" }
-						: {
-								kind: "assignment",
-								destinations: [...destinations],
-								...(facetText && {
-									identifierText: true as const,
-								}),
-							},
+						: slot.slot === "case_operation_target_expression" &&
+								operation.placement?.kind === "save-to-case" &&
+								operation.placement.keepTargetId
+							? { kind: "value" }
+							: {
+									kind: "assignment",
+									destinations: [...destinations],
+									...(facetText && {
+										identifierText: true as const,
+									}),
+								},
 				{
 					...(CASE_LOADING_FORM_TYPES.has(saved.type) &&
 						caseSelectionCardinality(module) === "multiple" &&

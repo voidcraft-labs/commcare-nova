@@ -29,7 +29,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
@@ -79,6 +79,9 @@ function app(
 				{
 					name: "Patients",
 					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
 					forms: [
 						{
 							uuid: "own-beside-form",
@@ -170,11 +173,6 @@ function advanced(second: CaseOperation): BlueprintDoc {
 describe("a Save to Case change of the form's own case beside the form's own change of it", () => {
 	const cases: readonly (readonly [string, string, () => BlueprintDoc])[] = [
 		[
-			"a follow-up's update of a property the own change writes",
-			"CASE_WRITE_DUPLICATE_PROPERTY",
-			() => app("followup", [ownWrites, sessionUpdate({})]),
-		],
-		[
 			"a follow-up's rename beside the own change's name",
 			"CASE_WRITE_DUPLICATE_PROPERTY",
 			() =>
@@ -255,6 +253,20 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 			expect(outcome.findings.map((one) => one.code)).toEqual([BESIDE]);
 			expect(outcome.findings[0]?.place).toMatchObject({ kind: "form" });
 		});
+
+	it("keeps the guarded authored write and later Basic write of the same property", async () => {
+		const update = sessionUpdate({});
+		const doc = app("followup", [ownWrites, update]);
+		expect(gateCodes(doc)).toEqual([]);
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(operation) => operation.action === "update",
+			)?.writes,
+		).toEqual(update.writes);
+	});
 
 	// An advanced follow-up's block of the own case that writes another
 	// property than the own load's reads back too.
