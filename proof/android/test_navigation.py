@@ -224,7 +224,10 @@ def test_an_entry_point_to_a_case_the_phone_lacks_opens_blank_and_its_completion
     assert FORM_RECORD_QUARANTINED in record["landed"]["notifications"], record["landed"]
 
 
-@pytest.mark.parametrize("choice_pair", ["different", "same", "first-unheld", "second-unheld"])
+@pytest.mark.parametrize("choice_pair", [
+    "different", "same", "first-unheld", "second-unheld",
+    "first-unheld-read", "second-unheld-read",
+])
 def test_android_entry_point_keeps_independent_choices_from_one_list(
     android_documents, hq, core_runner, android_walk_evidence, choice_pair,
 ):
@@ -233,6 +236,7 @@ def test_android_entry_point_keeps_independent_choices_from_one_list(
     from proof.android import observe
     from proof.android.navigation import nav
     from proof.formplayer import apps, hq as formplayer_hq
+    from proof.hq import operations
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
     from proof.observe.casedata import document_case_database
@@ -243,18 +247,29 @@ def test_android_entry_point_keeps_independent_choices_from_one_list(
     database = document_case_database(document)
     people = [row for row in database.cases if row.case_type == "person"]
     first, second = people[:2]
+    reads_only = choice_pair.endswith("-read")
     case_ids, preloads = {
         "different": ([first.case_id, second.case_id], [first.name, second.name]),
         "same": ([first.case_id, first.case_id], [first.name, first.name]),
         "first-unheld": ([UNHELD_CASE, second.case_id], None),
         "second-unheld": ([first.case_id, UNHELD_CASE], None),
-    }[choice_pair]
+    }[choice_pair.removesuffix("-read")]
+    if reads_only:
+        preloads = ["" if case_id == UNHELD_CASE else person.name
+                    for case_id, person in zip(case_ids, (first, second), strict=True)]
     with apps.published(document, core_runner, "maximum") as published:
         author = Authoring(published.unit, {}, document_id, operation=published.unit.operation)
         _pages.save_form_attributes(
             author, published.app_id, 0, 0, [("session_endpoint_id", "two_people")],
             "give the two separately chosen people a form link",
         )
+        if reads_only:
+            with published.unit.operation("make-both-choices-read-only", b"no-case-updates"):
+                app = operations.held_app(published.unit, published.app_id)
+                form = app.get_module(0).get_form(0)
+                for load in form.actions.load_update_cases:
+                    load.case_properties.clear()
+                app.save()
         with formplayer_hq.serve(published.unit, None, published.app_id, database=database) as served:
             blobs, sent = Blobs(), []
             observed = nav(
@@ -277,6 +292,9 @@ def test_android_entry_point_keeps_independent_choices_from_one_list(
             [submission] = sent
             payload = etree.fromstring(submission)
             assert [payload.findtext("{*}" + name) for name in ("first_record", "starting_record")] == preloads
+        if reads_only:
+            assert not payload.xpath("//*[local-name()='case'][./*[local-name()='update' or local-name()='close']]")
+            return
             for property_name, case_id in zip(("first_note", "second_note"), case_ids, strict=True):
                 [block] = payload.xpath(
                     "//*[local-name()='case'][./*[local-name()='update']/*[local-name()=$key]]",
