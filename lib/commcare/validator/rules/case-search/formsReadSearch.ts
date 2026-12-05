@@ -5,9 +5,6 @@
  * goes away, and the default results instance is named `results:inline`.
  * The entry that selects the case can belong to a form chosen from a mixed menu.
  *
- *   - `FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION`: the inline shape has
- *     no Search button on a list, so a condition on that button has nowhere
- *     to land.
  *   - `FORMS_READ_SEARCH_UNIQUE_INSTANCE`: CommCare HQ names every module's
  *     results instance `results:inline` and refuses two of them on one
  *     session (`non-unique instance name with parent module` /
@@ -41,24 +38,6 @@ import {
 import { menuEntriesAreAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { parentSelectModuleUuid } from "../../../formLinkProjection";
 import { type ValidationError, validationError } from "../../errors";
-
-export function formsReadSearchNoButtonDisplayCondition(
-	mod: Module,
-	moduleUuid: Uuid,
-	_doc: BlueprintDoc,
-): ValidationError[] {
-	const config = effectiveCaseSearchConfig(mod);
-	if (config?.formsReadSearch !== true) return [];
-	if (config.searchButtonDisplayCondition === undefined) return [];
-	return [
-		validationError(
-			"FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION",
-			"module",
-			`Module "${mod.name}" has its forms read the search, so it has no Search button for its button condition to show or hide. You can clear the condition, or turn off Forms read the search (formsReadSearch null) to bring the Search button back.`,
-			{ moduleUuid, moduleName: mod.name },
-		),
-	];
-}
 
 export function formsReadSearchUniqueInstance(
 	mod: Module,

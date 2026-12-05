@@ -163,7 +163,6 @@ export async function serverRecordsRead(
 			entry: request.entry,
 			answers: request.answers,
 			completeForForm: request.completeForForm,
-			...(request.endpointCaseIds !== undefined && { replayEntryQuery: true }),
 		},
 		{
 			identity: world.identity,
@@ -362,10 +361,8 @@ export async function serverRecordsRead(
 													moduleUuid: request.moduleUuid,
 												},
 												search.defaultSearch,
+												request.endpointCaseIds,
 											),
-											...(request.endpointCaseIds !== undefined && {
-												endpointCaseIds: request.endpointCaseIds,
-											}),
 										},
 									}),
 								},

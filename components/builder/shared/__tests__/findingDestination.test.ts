@@ -162,7 +162,7 @@ describe("a finding opens the place it names", () => {
 
 	it("opens a Forms read the search finding in the module's Search settings", () => {
 		for (const code of [
-			"FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION",
+			"FORMS_READ_SEARCH_UNIQUE_INSTANCE",
 			"CASE_LIST_REGISTRATION_REQUIRES_FORMS_READ_SEARCH",
 		])
 			expect(

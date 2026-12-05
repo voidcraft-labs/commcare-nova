@@ -197,6 +197,31 @@ describe("the blanks HQ's Case List page writes", () => {
 	});
 });
 
+it("holds the Search action condition through an HQ inline Search round-trip", async () => {
+	const doc = patients(COLUMNS, { searchInputs: [NOTES] });
+	const reading = await readLists(doc, {
+		edit: (app) => {
+			Object.assign(searchConfig(app), {
+				auto_launch: true,
+				inline_search: true,
+				search_button_display_condition: "false()",
+			});
+		},
+	});
+	expect(closedCodes(reading)).toEqual([]);
+	expect(searchOf(reading)).toMatchObject({
+		formsReadSearch: true,
+		searchButtonDisplayCondition: { kind: "match-none" },
+	});
+	const saved = reading.ctx.doc;
+	if (!saved) throw new Error("The Case Search settings did not read.");
+	expect(searchConfig(await emittedApp(saved))).toMatchObject({
+		auto_launch: true,
+		inline_search: true,
+		search_button_display_condition: "false()",
+	});
+});
+
 describe("additional case types", () => {
 	it.each([false, true])(
 		"rejects contradictory project settings across menus: %s",

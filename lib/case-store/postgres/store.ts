@@ -1412,14 +1412,7 @@ export class PostgresCaseStore implements CaseStore {
 			},
 			tx,
 		);
-		let candidates = server.qb.clearSelect().selectAll("c");
-		if (request.endpointCaseIds !== undefined) {
-			// A remote Search takes case IDs as a set. The signed form's
-			// selected-entities instance separately retains each occurrence.
-			candidates = candidates.where(
-				sql<boolean>`c.case_id = ANY(${[...new Set(request.endpointCaseIds)]}::text[])`,
-			);
-		}
+		const candidates = server.qb.clearSelect().selectAll("c");
 		return searchPopulationIds(tx, candidates, server.ctx, {
 			...request,
 			maximum:
