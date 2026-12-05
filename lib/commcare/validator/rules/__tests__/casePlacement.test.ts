@@ -428,10 +428,10 @@ describe("HELD_PLACEMENT_INEXPRESSIBLE for a menu's held kind", () => {
 			operations: () => [advancedOwn()],
 			configure(doc) {
 				const module = doc.modules[HOUSEHOLDS];
+				if (!module.caseListConfig)
+					throw new Error("The module has no case list.");
 				module.caseListConfig = {
 					...module.caseListConfig,
-					columns: module.caseListConfig?.columns ?? [],
-					searchInputs: module.caseListConfig?.searchInputs ?? [],
 					selection: { kind: "multiple", maximum: 5 },
 				};
 			},
