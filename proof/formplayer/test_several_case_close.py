@@ -630,7 +630,9 @@ def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_i
 
 
 @pytest.mark.parametrize("search_case", [
-    "all-supplied", "filtered-all-match", "filtered-supplied", "hidden-search-button",
+    "all-supplied", "filtered-all-match", "filtered-supplied", "filtered-result",
+    "hidden-search-button", "hidden-button-filtered", "scalar-result-filter",
+    "scalar-result-filter-with-default-search", "scalar-request-filter",
 ])
 def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_results(
     hq, formplayer_runner, formplayer_documents, evidence, search_case,
@@ -655,7 +657,14 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                       properties=(*seed.properties, ("region", "north")))
     control = replace(seed, case_id="arg-search-control", name="Not supplied",
                       properties=(*seed.properties, ("region", "north")))
-    held_region = "south" if search_case == "filtered-supplied" else "north"
+    scalar = search_case.startswith("scalar-")
+    scalar_result_filter = search_case.startswith("scalar-result-filter")
+    default_search = search_case == "scalar-result-filter-with-default-search"
+    request_filters = search_case in {"filtered-all-match", "filtered-supplied", "hidden-button-filtered", "scalar-request-filter"}
+    hidden_button = search_case in {"hidden-search-button", "hidden-button-filtered"}
+    is_excluded = search_case in {"filtered-supplied", "filtered-result", "hidden-button-filtered", "scalar-request-filter"}
+    is_excluded = is_excluded or scalar_result_filter
+    held_region = "south" if is_excluded else "north"
     held = replace(seed, case_id="arg-search-held", name="In the worker restore",
                    properties=(*seed.properties, ("region", held_region)))
     database = replace(database, cases=(household, outside, control, held))
@@ -669,10 +678,11 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
         search = {
             "properties": [{"name": "name", "label": "Name", "appearance": ""}],
             "default_properties": [{"property": "region", "defaultValue": "'north'"}]
-            if search_case.startswith("filtered-") else [],
-            "search_button_display_condition": "false()" if search_case == "hidden-search-button" else "",
+            if request_filters else [],
+            "search_button_display_condition": "false()" if hidden_button else "",
             "custom_sort_properties": [],
             "auto_launch": True,
+            "default_search": default_search,
             "inline_search": True,
         }
         module = operations.held_app(project.unit, project.app_id).get_module(0)
@@ -683,6 +693,10 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                  body, content_type, "turn on inline Search in the app editor")
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/auto_select", False)
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/max_select_value", 2)
+        if scalar:
+            ops.set_json(author, project.app_id, "/modules/0/case_details/short/multi_select", False)
+        if search_case == "filtered-result" or scalar_result_filter:
+            ops.set_json(author, project.app_id, "/modules/0/case_details/short/filter", "region = 'north'")
         _pages.save_form_attributes(author, project.app_id, 0, 0, [("session_endpoint_id", "inline_batch")],
                                     "give a batch form an inline Search endpoint")
 
@@ -704,20 +718,29 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
             with served.run("inline-argument-hydration"):
                 served.hq.capture_search_fixtures = True
                 web = apps.web(formplayer_runner, served)
-                ordered = [outside.case_id, held.case_id, outside.case_id]
+                ordered = [held.case_id] if scalar else [outside.case_id, held.case_id, outside.case_id]
+                arguments = {"case_id": held.case_id} if scalar else {"selected_cases": ",".join(ordered)}
                 opened = web.navigate([], route="get_endpoint", endpoint_id="inline_batch",
-                                      endpoint_args={"selected_cases": ",".join(ordered)})
+                                      endpoint_args=arguments)
                 evidence("inline-argument-opening", opened)
-                if search_case == "filtered-supplied":
-                    expected_missing = held.case_id
-                    assert screen_kind(opened) == "entities" and opened["selections"] == ["0"], opened
-                    assert f"Could not select case {expected_missing}" in opened["notification"]["message"]
-                    assert not opened["entities"] and not served.hq.submissions
+                if is_excluded:
                     replayed = [
                         {"params": record.params, "body": record.fixture.decode() if record.fixture else None}
                         for record in served.hq.searches
                     ]
-                    assert any(dict(row["params"]).get("region") for row in replayed), replayed
+                    expected_missing = held.case_id
+                    if scalar_result_filter:
+                        expected_screen = "entities" if default_search else "query"
+                        assert screen_kind(opened) == expected_screen and opened["selections"] == ["0"], opened
+                        assert not (opened.get("notification") or {}).get("error"), opened
+                        assert bool(replayed) == default_search, replayed
+                        assert not served.hq.submissions
+                        return
+                    assert screen_kind(opened) == "entities" and opened["selections"] == ["0"], opened
+                    assert f"Could not select case {expected_missing}" in opened["notification"]["message"]
+                    assert not opened["entities"] and not served.hq.submissions
+                    if request_filters:
+                        assert any(dict(row["params"]).get("region") for row in replayed), replayed
                     effects = _held(served.domain, ordered)
                     assert all(not record["closed"] for record in effects.values())
                     evidence("filtered-inline-endpoint-stops-before-form", {"searched": replayed, "hq": effects})

@@ -181,3 +181,90 @@ def test_generated_navigation_icon_uses_web_apps_resource_resolution(
         assert unquote(visit["image"]) == address, visit
     else:
         assert visit["image"] is None, visit
+
+
+@pytest.mark.parametrize("address", [
+    "not-an-installation-file", "/hq/multimedia/file/missing.png", "jr://unmapped/icon.png",
+], ids=["bare-name", "root-relative", "unknown-mount"])
+def test_hq_saves_a_generated_icon_address_web_apps_cannot_resolve(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, address,
+):
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+
+    key = "modules.m0.icon"
+    document = webapps_documents[DOCUMENT]
+    with webapps_hq.project(document) as project:
+        def change(stored):
+            author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+            _pages.save_ui_translations(author, project.app_id, {"en": {key: address}})
+            saved = operations.held_app(project.unit, project.app_id)
+            assert saved.translations["en"][key] == address
+            stored.clear()
+            stored.update(saved.to_json())
+
+        with project.released(formplayer_runner, change=change) as release:
+            assert release.doc["translations"]["en"][key] == address
+            run = Session(release, editor_driver).run([*steps.open_app("Missing media"), steps.SCREEN])
+
+    evidence("unresolved-generated-icon", {"address": address, "screens": run.screens})
+    assert not run.page_errors, run.page_errors
+    (menu,) = run.screens
+    (visit,) = [item for item in menu["commands"] if item["text"] == "Visits"]
+    assert visit["image"] is None, visit
+
+
+def test_hq_authored_unresolved_icon_survives_a_nova_edit_and_hq_reopening(
+    hq, formplayer_runner, editor_driver, evidence,
+):
+    from dataclasses import replace
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.new_app import BASE, registration_source
+
+    name = "Menu icon translations"
+    key, address = "modules.m0.icon", "jr://unmapped/field-team.png"
+    ordinary = "jr://file/commcare/image/ordinary.png"
+    base = replace(BASE, configuration=replace(BASE.configuration, privileges={"CLOUDCARE"}))
+
+    with hq_check(base.configuration) as (state, _):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        _pages.rename_app(author, app_id, name)
+        _pages.turn_web_apps_on(author, app_id)
+        _pages.new_survey_module(author, app_id, name="About this app")
+        ops.upload_form_source(author, app_id, 1, 0, registration_source, "survey question")
+        _pages.attach_media(author, app_id, ordinary)
+        _pages.save_menu_media(author, app_id, 0, image=ordinary)
+        _pages.save_ui_translations(author, app_id, {"en": {key: address}})
+        module_name = operations.held_app(state, app_id).get_module(0).default_name()
+
+        def check(stage):
+            app = operations.held_app(state, app_id)
+            assert app.translations["en"][key] == address
+            assert app.get_module(0).media_image["en"] == ordinary
+            assert ordinary in app.multimedia_map and address not in app.multimedia_map
+            with formplayer_hq.serve(state, None, app_id, runner=formplayer_runner) as release:
+                run = Session(release, editor_driver).run([*steps.open_app(name), steps.SCREEN])
+            evidence(f"unresolved-icon-journey-{stage}", {
+                "address": address, "screens": run.screens, "errors": run.page_errors,
+            })
+            assert not run.page_errors, run.page_errors
+            (menu,) = run.screens
+            (command,) = [row for row in menu["commands"] if row["text"] == module_name]
+            assert command["image"] is None, command
+
+        check("source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/full_name", "unresolved-navigation-icon",
+            capture_source=lambda source: evidence("unresolved-icon-journey-reader-source", source),
+        )
+        check("reopened")
+        later_review()

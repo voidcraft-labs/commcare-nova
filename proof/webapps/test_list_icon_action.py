@@ -11,9 +11,9 @@ from proof.webapps.session import Session
 DOCUMENT = "targeted-case-list-icon-action"
 
 
-@pytest.mark.parametrize("inline_search", [False, True], ids=["case-list", "inline-search"])
+@pytest.mark.parametrize("scenario", ["case-list", "inline-search", "other-menu-excludes-case"])
 def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
-    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, inline_search
+    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, scenario,
 ):
     import json
     from dataclasses import replace
@@ -26,17 +26,43 @@ def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
 
     document = webapps_documents[DOCUMENT]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    inline_search = scenario != "case-list"
+    excluded = scenario == "other-menu-excludes-case"
+    if excluded:
+        database = replace(database, cases=tuple(
+            replace(case, properties=(*case.properties, ("region", "south" if case.case_id == "second-visit" else "north")))
+            for case in database.cases
+        ))
+
     def configure(config):
         return replace(config, flags=config.flags | {"CASE_SEARCH_ADVANCED", "SYNC_SEARCH_CASE_CLAIM"},
                        case_search_enabled=True)
 
     with webapps_hq.project(document, configure=configure if inline_search else None) as project:
+        target_menu, target_form = 0, 0
         if inline_search:
             author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             menu = held_app(project.unit, project.app_id).get_module(0)
+            if excluded:
+                original = menu.get_form(0)
+                _pages.save_form_attributes(
+                    author, project.app_id, 0, 0, [("session_endpoint_id", "")], "clear the old action target",
+                )
+                target_menu = len(held_app(project.unit, project.app_id).modules)
+                _pages.new_case_module(author, project.app_id, name="Follow-up actions", case_type=menu.case_type)
+                _pages.delete_form(author, project.app_id, target_menu, 0)
+                body, content_type = ops.form_body([("to_module_id", str(target_menu))])
+                ops.post(author, "copy_form", [project.app_id, original.unique_id], body,
+                         content_type, "copy the action form into a menu with its own Search", redirects=True)
+                menu = held_app(project.unit, project.app_id).get_module(target_menu)
+                target_form = len(menu.forms) - 1
+                _pages.save_form_attributes(
+                    author, project.app_id, target_menu, target_form,
+                    [("session_endpoint_id", "mark-visit")], "direct the icon to the copied action form",
+                )
             search = {
                 "properties": [{"name": "name", "label": "Name", "appearance": ""}],
-                "default_properties": [],
+                "default_properties": [{"property": "region", "defaultValue": "'north'"}] if excluded else [],
                 "custom_sort_properties": [],
                 "auto_launch": True,
                 "default_search": True,
@@ -59,12 +85,12 @@ def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
                                  calculate="join(' ', instance('results:inline')/results/case/@case_id)",
                                  type="xsd:string")
 
-            ops.set_form_source(author, project.app_id, 0, 0, read_results, what="read Search in the action form")
-            _pages.save_form_attributes(author, project.app_id, 0, 0, [("post_form_workflow", "root")],
+            ops.set_form_source(author, project.app_id, target_menu, target_form, read_results, what="read Search in the action form")
+            _pages.save_form_attributes(author, project.app_id, target_menu, target_form, [("post_form_workflow", "root")],
                                         "save the automatic form with a workflow supported by inline Search")
 
         held = held_app(project.unit, project.app_id)
-        form = held.get_module(0).get_form(0)
+        form = held.get_module(target_menu).get_form(target_form)
         saved = vellum.open_and_save(editor_driver, project.unit, project.app_id, form.unique_id)
         assert saved.loaded and saved.saved and saved.save_button == "saved", (saved.load_error, saved.save_refusal)
         reopened = held_app(project.unit, project.app_id)
@@ -100,8 +126,17 @@ def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
             evidence("saved-list-icon", {
                 "offered": offered, "updated": updated, "search_members": search_members,
                 "endpoint": [request.request_json() for request in requests], "after": run.screens[-1],
+                "endpointResponses": [request.json() for request in requests],
+                "pageErrors": run.page_errors,
             })
             assert not run.page_errors, run.page_errors
+            if excluded:
+                [request] = requests
+                response = request.json()
+                assert "Could not select case second-visit" in response["notification"]["message"]
+                assert not updated and not session.hq.submissions
+                assert any(row["id"] == "row-second-visit" for row in run.screens[-1]["list"]["rows"])
+                return
             assert len(requests) == 1 and run.answered("get_details"), run.formplayer
             assert updated == [("second-visit", "visited")]
             if inline_search:

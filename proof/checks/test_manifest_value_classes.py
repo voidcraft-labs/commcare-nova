@@ -2349,6 +2349,15 @@ def _settings_and_forms():
             accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
                      standing=manifest_usage.HELD),
         ),
+        "application-and-settings/translations-generated-navigation-unresolved-icon-address": (
+            refused("app", navigation_icon("not-an-installation-file"), translations, "/translations"),
+            refused("app", navigation_icon("/hq/multimedia/file/missing.png"), translations, "/translations"),
+            refused("app", navigation_icon("jr://unmapped/icon.png"), translations, "/translations"),
+            accepted("app", navigation_icon("http://example.invalid/icon.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+            accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+        ),
         "application-and-settings/translations-generated-navigation-local-address-without-file": (
             refused("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations"),
             accepted("app", navigation_icon("https://example.invalid/icon.png"), translations, "/translations",

@@ -2032,6 +2032,28 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A generated navigation locale names an icon address outside its ordinary media map, local package and network address",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-unresolved-icon-address",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserves the exact locale value. Web Apps draws no supplied image and Android uses the ordinary fallback icon when it cannot load the reference.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved value under the navigation item's current generated locale key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-audio-without-local-reference",
 		"area": "application-and-settings",
 		"section": "Application",

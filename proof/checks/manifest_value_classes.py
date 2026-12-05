@@ -2710,11 +2710,24 @@ def generated_navigation_audio_without_local_reference(use, manifest):
     )
 
 
+def _navigation_network_address(value):
+    return bool(re.fullmatch(r"https?://[^\s/?#\x00]+(?:[/?#][^\r\n\x00]*)?", value, flags=re.IGNORECASE))
+
+
 def generated_navigation_icon_address(use, manifest):
     """Android's network factory reads HTTP and HTTPS schemes case-insensitively."""
     return _generated_navigation_address(
         use, "icon", "media_image",
-        lambda value: bool(re.fullmatch(r"https?://[^\s/?#\x00]+(?:[/?#][^\r\n\x00]*)?", value, flags=re.IGNORECASE)),
+        _navigation_network_address,
+    )
+
+
+def generated_unresolved_navigation_icon_address(use, manifest):
+    """An effective generated icon value which neither a file nor a network address supplies."""
+    return _generated_navigation_address(
+        use, "icon", "media_image",
+        lambda value: not any(ch in value for ch in ("\x00", "\r"))
+        and re.match(r"^(?:https?://|jr://(?:asset|archive|file|media)/)", value, re.IGNORECASE) is None,
     )
 
 
@@ -17526,6 +17539,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
     "application-and-settings/translations-generated-case-image": generated_case_image,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
+    "application-and-settings/translations-generated-navigation-unresolved-icon-address": generated_unresolved_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-local-address-without-file": generated_navigation_local_address_without_file,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
         generated_navigation_audio_without_local_reference
