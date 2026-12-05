@@ -2275,6 +2275,13 @@ function readPrompt(
 							: input === "checkbox"
 								? "checkboxes"
 								: "multi-select";
+					if (translationLabel !== undefined && type !== "multi-select")
+						ctx.accounting.claimEntry(
+							{ json: cursor, key: "label" },
+							"case-search/search-choice-translation-key-label",
+							"schema:Itemset.label",
+							place,
+						);
 					options = {
 						kind: "query",
 						tableId,

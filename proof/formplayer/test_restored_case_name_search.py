@@ -593,6 +593,7 @@ def test_search_itemset_over_lookup_nodes(
     "current-answer-path", "legacy-answer-path", "lookup-root-wildcard",
     "lookup-row-wildcard", "lookup-value-wildcard", "search-input-collection",
     "search-input-filtered-rows", "search-input-wildcard-rows",
+    "no-editor-source-lookup-path", "no-editor-source-answer-path",
 ])
 def test_search_choice_paths_share_the_devices_instances(
     hq, editor_driver, formplayer_runner, evidence, scenario,
@@ -617,6 +618,13 @@ def test_search_choice_paths_share_the_devices_instances(
         itemset["nodeset"] = "instance('item-list:districts')/*/districts"
     if scenario == "lookup-row-wildcard":
         itemset["nodeset"] = "instance('item-list:districts')/districts_list/*"
+    if scenario.startswith("no-editor-source-"):
+        del itemset["instance_id"]
+        if scenario == "no-editor-source-lookup-path":
+            itemset["nodeset"] = "instance('item-list:districts')/districts_list/*"
+        else:
+            itemset.update(nodeset="instance('search-input:results')/input/field", label="@name",
+                           value=".", sort=".")
     if scenario == "lookup-value-wildcard":
         itemset.update(nodeset=nodes + "/*[. = 'd2']", label=".", value=".", sort=".")
     if scenario == "search-input-collection":
@@ -662,6 +670,13 @@ def test_search_choice_paths_share_the_devices_instances(
             app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Shared choice instances")])
         module = operations.held_app(unit, app_id).modules[0]
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        if scenario.startswith("no-editor-source-"):
+            evidence("choice-path-without-editor-source", {
+                "status": saved.save.status if saved.save else None, "alerts": saved.alerts,
+                "unsent": saved.unsent, "stored": module.search_config.properties[5].itemset.to_json(),
+            })
+            assert saved.refused and any("instance_id" in message for message in saved.alerts), saved
+            return
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
 
         def observe(stage):

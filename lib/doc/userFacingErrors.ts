@@ -779,6 +779,11 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} asks for one date, which Android doesn't show.`,
 		alternative: "ask for a date range instead",
 	},
+	"search-choice-translation-label": {
+		lead: (subject) =>
+			`${subject} uses a translation key for its choices. Android needs choice labels that return text.`,
+		alternative: "use a calculation that returns the label as text",
+	},
 	"search-unmatched-heading": {
 		lead: (subject) =>
 			`${subject} has a Search field assigned to a missing heading. Web Apps cannot display the screen.`,
