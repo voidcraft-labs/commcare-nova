@@ -4,11 +4,13 @@ import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationF
 import type { AppDatabase } from "@/lib/db/pg";
 import { readCutoverTargetIdentityRows } from "@/lib/deployment/store";
 import type { TargetIdentity } from "@/lib/deployment/targetIdentity";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
-import { heldKeyedScopes } from "../migrations/step7-keyed-cases";
+import {
+	caseKeyMember,
+	heldKeyedScopes,
+} from "../migrations/step7-keyed-cases";
 import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
 import { caseKeysFromImportReceipt } from "./keyedCaseOriginReceipt";
 
@@ -39,23 +41,35 @@ export function historicalCaseKeyImports(
 				.onRef("r.domain", "=", "w.domain")
 				.onRef("r.remote_id", "=", "w.resource_id")
 				.on(
-					sql<SqlBool>`coalesce(r.claim_generation, r.id) = w.claim_generation`,
+					sql<SqlBool>`w.claim_generation IS NOT NULL AND (
+						coalesce(r.claim_generation, r.id) = w.claim_generation OR
+						(uuid_extract_timestamp(r.id) <= w.opened_at
+						AND (r.superseded_at IS NULL OR w.opened_at <= r.superseded_at))
+					)`,
 				),
 		)
-		.innerJoin("app_deployment_baselines as b", (join) =>
-			join
-				.onRef("b.deployment_id", "=", "d.id")
-				.onRef("b.remote_app_id", "=", "w.resource_id"),
-		)
+		.leftJoin("app_deployment_baselines as b", "b.deployment_id", "d.id")
 		.where("r.kind", "=", "app")
 		.where("r.ownership", "in", ["adopted", "nova-created"])
 		.where("w.resource_kind", "=", "app")
 		.where("w.write_kind", "=", "import")
 		.where("w.accepted_remote_revision", "is not", null)
 		.where("w.identity_digest", "is not", null)
-		.where("b.source_digest", "is not", null)
-		.where("b.nova_revision", "is not", null)
-		.whereRef("w.opened_at", "<", "b.observed_at")
+		.where((eb) =>
+			eb.or([
+				eb.and([
+					eb("r.superseded_at", "is not", null),
+					eb("r.ended_reason", "in", ["stopped", "claimed-elsewhere"]),
+				]),
+				eb.and([
+					eb("r.superseded_at", "is", null),
+					eb("b.source_digest", "is not", null),
+					eb("b.nova_revision", "is not", null),
+					eb("b.remote_app_id", "=", eb.ref("w.resource_id")),
+					eb("w.opened_at", "<", eb.ref("b.observed_at")),
+				]),
+			]),
+		)
 		.where((eb) =>
 			eb.or([
 				eb("a.deleted_at", "is", null),
@@ -92,9 +106,7 @@ export async function keyedCaseOriginsFromImportHistory(
 	headSeq: number,
 	archivedIdentities: Readonly<Record<string, unknown>>,
 ) {
-	const live = new Set(
-		heldKeyedScopes(doc).map(({ operationUuid }) => operationUuid),
-	);
+	const live = new Set(heldKeyedScopes(doc).map(caseKeyMember));
 	const evidence = [];
 	const scopes = new Map<string, ReturnType<typeof heldKeyedScopes>>();
 	const unresolved = [];
@@ -134,20 +146,17 @@ export async function keyedCaseOriginsFromImportHistory(
 		const revision = safePersistedSequence(coordinate.seq);
 		let historical = coordinates.get(revision);
 		if (historical === undefined) {
-			const folded = foldCanonicalAppChangeSuffixBounded(
-				await readCanonicalFoldInputs(tx, { appId: doc.appId, seq: revision }),
-				{ projectBaseline: projectKeyedCaseHistory(doc.appId) },
+			historical = await publishedCaseKeyCandidates(
+				tx,
+				doc.appId,
+				projectId,
+				revision,
 			);
-			historical =
-				folded.projectId !== projectId
-					? []
-					: heldKeyedScopes(hydratePersistedBlueprint(folded.snapshot));
 			coordinates.set(revision, historical);
 		}
-		if (!historical.some(({ operationUuid }) => live.has(operationUuid)))
-			continue;
+		if (!historical.some((scope) => live.has(caseKeyMember(scope)))) continue;
 		const removed = historical.filter(
-			({ operationUuid }) => !live.has(operationUuid),
+			(scope) => !live.has(caseKeyMember(scope)),
 		);
 		if (!removed.length) continue;
 		const identity = await readCutoverTargetIdentityRows(tx, row.deploymentId, {
@@ -185,18 +194,16 @@ export async function keyedCaseOriginsFromImportHistory(
 		if (keys === undefined) {
 			unresolved.push({
 				receiptId: row.receiptId,
-				deploymentId: row.deploymentId,
+				mappingId: row.mappingId,
 				removed,
 			});
 			continue;
 		}
-		const prior = witnessed.get(row.deploymentId) ?? new Set<string>();
-		const additions = keys.filter(
-			({ operationUuid }) => !prior.has(operationUuid),
-		);
+		const prior = witnessed.get(row.mappingId) ?? new Set<string>();
+		const additions = keys.filter((key) => !prior.has(caseKeyMember(key)));
 		if (!additions.length) continue;
-		scopes.set(row.deploymentId, [
-			...(scopes.get(row.deploymentId) ?? []),
+		scopes.set(row.mappingId, [
+			...(scopes.get(row.mappingId) ?? []),
 			...historical,
 		]);
 		receipts.push({
@@ -206,7 +213,7 @@ export async function keyedCaseOriginsFromImportHistory(
 			revision,
 		});
 		for (const key of additions) {
-			prior.add(key.operationUuid);
+			prior.add(caseKeyMember(key));
 			evidence.push({
 				appId: doc.appId,
 				projectId,
@@ -219,7 +226,44 @@ export async function keyedCaseOriginsFromImportHistory(
 				...key,
 			});
 		}
-		witnessed.set(row.deploymentId, prior);
+		witnessed.set(row.mappingId, prior);
 	}
 	return { evidence, scopes, unresolved, receipts };
+}
+
+/** Admission follows compilation. An edit between them may already have
+ * removed a member. The receipt digest selects the prior target identity;
+ * an admission timestamp only bounds the local history it could have used. */
+export async function publishedCaseKeyCandidates(
+	tx: Transaction<AppDatabase>,
+	appId: string,
+	projectId: string,
+	revision: number,
+) {
+	const boundaries = await tx
+		.selectFrom("app_change_fold_baselines")
+		.where("app_id", "=", appId)
+		.where("seq", "<=", revision)
+		.select("seq")
+		.orderBy("seq", "desc")
+		.execute();
+	const scopes = new Map<string, ReturnType<typeof heldKeyedScopes>[number]>();
+	let edge = revision;
+	for (const { seq } of boundaries) {
+		let previous: BlueprintDoc["forms"] | undefined;
+		foldCanonicalAppChangeSuffixBounded(
+			await readCanonicalFoldInputs(tx, { appId, seq: edge }),
+			{
+				projectBaseline: projectKeyedCaseHistory(appId),
+				observe(snapshot, heldProject) {
+					if (heldProject !== projectId || snapshot.forms === previous) return;
+					previous = snapshot.forms;
+					for (const scope of heldKeyedScopes(snapshot))
+						scopes.set(JSON.stringify(scope), scope);
+				},
+			},
+		);
+		edge = safePersistedSequence(seq) - 1;
+	}
+	return [...scopes.values()];
 }
