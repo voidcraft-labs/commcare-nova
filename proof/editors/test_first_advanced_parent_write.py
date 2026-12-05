@@ -88,7 +88,7 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
 
 def republish_linked_form(
     authoring, base, app_id, menu, form, question, journey,
-    *, capture_source=None, extra_mutations=None,
+    *, capture_source=None, extra_mutations=None, module_order=None,
 ):
     from corehq import privileges
     from proof.editors import vellum
@@ -105,6 +105,8 @@ def republish_linked_form(
 
     original = identities()
     form_id = original[menu][1][form][0]
+    published_order = original if module_order is None else [original[index] for index in module_order]
+    published_menu = menu if module_order is None else module_order.index(menu)
     with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
         with authoring.step("linked-write-reader"):
             credential = operations.seed_api_user(unit, "linked-write-reader@example.com", edit_locations=True)
@@ -141,8 +143,8 @@ def republish_linked_form(
     with authoring.step("linked-write-first-publish"):
         result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
     assert result.status == 200 and result.response["success"], result
-    assert edit in ops.builder_save(authoring, app_id, menu, form).stored_source
-    assert identities() == original
+    assert edit in ops.builder_save(authoring, app_id, published_menu, form).stored_source
+    assert identities() == published_order
     published, _ = read("published")
 
     def later_review(later_edit=None):
@@ -158,7 +160,7 @@ def republish_linked_form(
         assert reviewed["review"]["target"]["fields"][field_id]["label"] == {
             "parts": [{"kind": "text", "text": title}],
         }
-        assert identities() == original
+        assert identities() == published_order
         return reviewed["review"]["target"]
 
     return later_review
