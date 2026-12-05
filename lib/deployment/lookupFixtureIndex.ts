@@ -353,6 +353,7 @@ export async function readGlobalSourceChoices(
 	actorUserId: string,
 	definition: LookupTableDefinition,
 	doc: BlueprintDoc,
+	definitions: readonly LookupTableDefinition[],
 ) {
 	definition = currentLookupSourceDefinition(definition);
 	const { origin, connection, table, unavailable, check } =
@@ -376,7 +377,7 @@ export async function readGlobalSourceChoices(
 			fixtureIndexFailure(fixture, definition);
 			throw unavailable();
 		}
-		await fixture.verify(doc);
+		await fixture.verify(doc, definitions);
 		const findings = fixture.findings(doc);
 		if (!findings) throw unavailable();
 		return { definition: fixture.definition, findings, check };

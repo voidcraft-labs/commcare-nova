@@ -1064,7 +1064,7 @@ function instancePath(
 		name(steps[0].node)?.name === id &&
 		!name(steps[0].node)?.attribute
 	) {
-		const root: Expression = {
+		const root: Extract<Expression, { kind: "worker-groups" | "locations" }> = {
 			kind: id === "groups" ? "worker-groups" : "locations",
 			rootOnly: true,
 			where: [],
@@ -1533,7 +1533,11 @@ function bindFormNodePath(
 		) {
 			const detail = name(first.node);
 			const { tableId, columnId } = context.projectedLookupColumn;
-			if (detail?.attribute && binder.scope.lookup !== "unavailable") {
+			if (
+				detail?.attribute &&
+				columnId !== undefined &&
+				binder.scope.lookup !== "unavailable"
+			) {
 				const table = binder.scope.lookup.get(tableId);
 				const member = table?.columns
 					.find((c) => c.id === columnId)
