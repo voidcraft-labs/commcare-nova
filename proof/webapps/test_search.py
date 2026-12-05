@@ -3423,9 +3423,11 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             run_worker(release, "reopened", "Search calculation checked")
 
 
-@pytest.mark.parametrize("key", ["_x", "date-opened", "external-id"])
+@pytest.mark.parametrize(("key", "dates"), [
+    ("_x", False), ("date-opened", False), ("external-id", False), ("date-opened", True),
+], ids=["underscore", "hyphenated-date", "hyphenated-external-id", "range-with-default"])
 def test_hq_search_reads_exact_stored_property_names_outside_nova_simple_fields(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, key,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, key, dates,
 ):
     from xml.etree import ElementTree
 
@@ -3444,10 +3446,14 @@ def test_hq_search_reads_exact_stored_property_names_outside_nova_simple_fields(
     target = dataclasses.replace(seed, case_id="exact-search-key")
     control = dataclasses.replace(seed, case_id="different-search-key")
     database = dataclasses.replace(database, cases=(target, control))
+    case_values = ((target, "2025-03-31"), (control, "2025-04-01")) if dates else (
+        (target, "Match me"), (control, "Different"),
+    )
+    sent = "__range__2025-03-01__2025-03-31" if dates else "Match me"
 
     def add_literal_case_property(_held):
         cases = []
-        for record, value in ((target, "Match me"), (control, "Different")):
+        for record, value in case_values:
             block = CaseBlock(
                 case_id=record.case_id, user_id=database.user_id,
                 update={"literal_search_property": value},
@@ -3457,7 +3463,7 @@ def test_hq_search_reads_exact_stored_property_names_outside_nova_simple_fields(
             leaf.tag = f"{namespace}}}{key}" if namespace else key
             cases.append(ElementTree.tostring(block, encoding="unicode"))
         submit_case_blocks(cases, project.unit.domain, user_id=database.user_id)
-        for record, value in ((target, "Match me"), (control, "Different")):
+        for record, value in case_values:
             stored = CommCareCase.objects.get_case(record.case_id, project.unit.domain)
             assert stored.get_case_property(key) == value
 
@@ -3465,10 +3471,15 @@ def test_hq_search_reads_exact_stored_property_names_outside_nova_simple_fields(
     def configure(app):
         app["cloudcare_enabled"] = True
         app["modules"][0]["search_config"]["properties"] = [
-            {"doc_type": "CaseSearchProperty", "name": key, "label": {"en": "Reference"}}
+            {
+                "doc_type": "CaseSearchProperty", "name": key, "label": {"en": "Reference"},
+                **({"input_": "daterange", "default_value": "'2025-03-01 to 2025-03-31'"} if dates else {}),
+            },
         ]
 
-    with webapps_hq.authored_project(document, "A") as project:
+    from proof.observe.search_address import enable_address_search
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search if dates else None) as project:
         menu_id = save_search_prompts(project, configure)
         app = operations.held_app(project.unit, project.app_id)
         menu = app.get_module_by_unique_id(menu_id)
@@ -3482,11 +3493,11 @@ def test_hq_search_reads_exact_stored_property_names_outside_nova_simple_fields(
             run = Session(release, editor_driver).run([
                 *steps.open_app("Client search"), *steps.choose(menu_name),
                 *steps.choose("Followup Form"), steps.SCREEN,
-                *steps.type_prompt(0, "Match me"), *steps.run_search(), steps.SCREEN,
+                *([] if dates else steps.type_prompt(0, "Match me")), *steps.run_search(), steps.SCREEN,
             ])
             [request] = release.hq.searches
             assert not run.page_errors and not run.dialogs, run.screens
-            assert request.values(key) == ("Match me",), request.params
+            assert request.values(key) == (sent,), request.params
             fixture = etree.fromstring(request.fixture)
             evidence("worker-search-exact-stored-property", {
                 "key": key, "stage": stage, "request": request.params, "fixture": request.fixture.decode(),
