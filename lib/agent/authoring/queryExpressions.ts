@@ -644,6 +644,13 @@ function compiler(bindings: QueryBindings) {
 			arity(name, args);
 			return { kind: "today", clock: "project-space" };
 		}
+		if (name === "form-start-time" || name === "form-completion-time") {
+			arity(name, args);
+			return {
+				kind: "now",
+				clock: name === "form-start-time" ? "form-start" : "form-completion",
+			};
+		}
 		if (["today", "now", "here", "acting-user", "unowned"].includes(name)) {
 			arity(name, args);
 			return { kind: name };
