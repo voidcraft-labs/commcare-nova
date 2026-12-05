@@ -113,6 +113,16 @@ export interface ReceiptRunTransition {
 	readonly signature: string;
 }
 
+export const androidEntryPointOpeningSchema = z.strictObject({
+	entryPoint: uuidSchema,
+	blankCaseIds: z.array(z.string().min(1)),
+	signature: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+export type AndroidEntryPointOpening = z.infer<
+	typeof androidEntryPointOpeningSchema
+>;
+
 export const sealedPreviewSelectionSchema = z.strictObject({
 	id: uuidSchema,
 	revision: uuidSchema,
@@ -156,6 +166,8 @@ export interface FormOpeningProjection {
 		readonly selection: Uuid;
 		readonly caseId: string;
 	}[];
+	/** Android endpoint arguments unavailable on the phone at opening. */
+	readonly androidEndpointBlankCases?: readonly string[];
 	/** The entry's own cases and its automatically reached values are signed
 	 * separately: a blank text value is distinct from an absent selection. */
 	readonly primaryCaseIds: readonly string[];

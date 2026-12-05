@@ -14,6 +14,7 @@ import {
 	canonicalTextDigest,
 } from "@/lib/utils/canonicalJson";
 import type {
+	AndroidEntryPointOpening,
 	FormOpeningAudience,
 	FormOpeningProjection,
 	ReceiptRunTransition,
@@ -88,6 +89,57 @@ const transitionSchema = z.strictObject({
 	entry: z.uuid().optional(),
 	signature: z.string().regex(/^[0-9a-f]{64}$/),
 });
+
+type AndroidEntryPointAudience = Omit<
+	FormOpeningAudience,
+	"entry" | "blueprintDigest"
+>;
+
+type AndroidEntryPointChoices = readonly {
+	readonly selection: string;
+	readonly caseId: string;
+}[];
+
+export function signAndroidEntryPointOpening(
+	secret: string,
+	audience: AndroidEntryPointAudience,
+	grant: Omit<AndroidEntryPointOpening, "signature">,
+	choices: AndroidEntryPointChoices,
+): AndroidEntryPointOpening {
+	if (!secret)
+		throw new Error("An Android entry point needs the service secret.");
+	const signature = createHmac("sha256", secret)
+		.update("nova:android-entry-point-opening:v1\u0000")
+		.update(
+			canonicalJsonText({
+				scope: openingCarryScope(audience),
+				module: audience.module,
+				form: audience.form,
+				revision: audience.revision,
+				...grant,
+				choices,
+			}),
+		)
+		.digest("hex");
+	return { ...grant, signature };
+}
+
+export function verifiesAndroidEntryPointOpening(
+	secret: string,
+	audience: AndroidEntryPointAudience,
+	proof: AndroidEntryPointOpening,
+	choices: AndroidEntryPointChoices,
+): boolean {
+	if (audience.device.platform !== "android" || !secret) return false;
+	const { signature, ...grant } = proof;
+	return timingSafeEqual(
+		Buffer.from(signature, "hex"),
+		Buffer.from(
+			signAndroidEntryPointOpening(secret, audience, grant, choices).signature,
+			"hex",
+		),
+	);
+}
 
 /** The requested journal for comparison with an already accepted receipt.
  * This does not authorize a transition or change the immutable receipt. */

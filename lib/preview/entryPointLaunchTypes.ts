@@ -63,6 +63,7 @@ export interface ListIconReturn {
 export interface EntryPointPreviewLaunch {
 	readonly listIconReturn?: ListIconReturn;
 	readonly receiptRunTransition?: ReceiptRunTransition;
+	readonly androidOpening?: import("./engine/formOpeningSnapshot").AndroidEntryPointOpening;
 	readonly entryPointUuid: Uuid;
 	readonly expectedSeq: number;
 	/** Run that owns the supplied case arguments before the first screen opens. */
