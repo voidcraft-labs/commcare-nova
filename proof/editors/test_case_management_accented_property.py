@@ -237,9 +237,30 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
 
 
 @pytest.mark.reader("android")
-@pytest.mark.parametrize("target", ["child", "worker"])
-def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq, editor_driver, target):
+@pytest.mark.parametrize(("target", "keys"), [
+    pytest.param("child", ("notaЖ",), id="child"),
+    pytest.param("worker", ("notaЖ",), id="worker"),
+    pytest.param("worker", ("region", "Region", "Status", "commcare_role", "xml_note", "user_type", "w" + "e" * 254),
+                 id="worker-case-only-keys"),
+    pytest.param("worker", ("first_name", "username", "email"), id="worker-profile-keys"),
+    pytest.param("worker", ("external_id",), id="worker-external-id"),
+    pytest.param("worker", ("hq_user_id",), id="worker-hq-user-id"),
+    pytest.param("child", ("c" * 256, "d" * 1024), id="child-long-keys"),
+    pytest.param("worker", ("w" * 256, "v" * 1024), id="worker-long-keys"),
+])
+def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(
+    hq, editor_driver, monkeypatch, request, target, keys,
+):
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    from corehq.apps.app_manager.tasks import refresh_data_dictionary_from_app
+    from corehq.apps.callcenter.sync_usercase import sync_usercases
+    from corehq.form_processor.models import CommCareCase
+    from django.db import DataError, transaction
+
     from proof.android import observe
+    from proof.android.hq import DevicePeer
     from proof.editors import pages, vellum
     from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
@@ -250,7 +271,6 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
     from proof.observe import casedata
     from proof.observe.record import Blobs
 
-    key = "notaЖ"
     position = 0 if target == "child" else 1
     question = "/data/first_member" if target == "child" else "/data/visit_note"
     target_type = "member" if target == "child" else "commcare-user"
@@ -258,22 +278,24 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
 
     def change(actions):
         mapping = {"question_path": question, "update_mode": "always", "doc_type": "ConditionalCaseUpdate"}
-        if target == "child":
-            actions["subcases"][0]["case_properties"][key] = mapping
-        else:
-            actions["usercase_update"]["update"][key] = mapping
+        writes = actions["subcases"][0]["case_properties"] if target == "child" else actions["usercase_update"]["update"]
+        writes.update({name: dict(mapping) for name in keys})
 
     def stored_mapping(state, app_id):
         actions = operations.held_app(state, app_id).get_module(0).get_form(position).actions
         return actions.subcases[0].case_properties if target == "child" else actions.usercase_update.update
 
-    with hq_check(source.configuration) as (state, _):
+    # Production refreshes the Data Dictionary in a separate Celery task.
+    # The proof's eager Celery setting would roll back the editor save too.
+    long_keys = any(len(name) > 255 for name in keys)
+    queue = patch.object(refresh_data_dictionary_from_app, "apply_async") if long_keys else nullcontext()
+    with hq_check(source.configuration) as (state, _), queue as scheduled:
         author = Authoring(state, {}, source.id, editor_driver, state.operation)
         app_id = source.build(author)
         _pages.save_case_management(
             author, app_id, 0, position, change=change, what=f"map an answer to the {target} case",
         )
-        assert stored_mapping(state, app_id)[key].question_path == question
+        assert all(stored_mapping(state, app_id)[name].question_path == question for name in keys)
         form = operations.held_app(state, app_id).get_module(0).get_form(position)
         case_management = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
         write_evidence(f"unicode-{target}-case-management", {
@@ -287,7 +309,12 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
             "keys": list(stored_mapping(state, app_id)),
         })
         assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
-        assert stored_mapping(state, app_id)[key].question_path == question
+        assert all(stored_mapping(state, app_id)[name].question_path == question for name in keys)
+        if scheduled is not None:
+            assert any(call.args[0] == (state.domain, app_id) for call in scheduled.call_args_list)
+            with pytest.raises(DataError, match=r"character varying\(255\)") as refused, transaction.atomic():
+                refresh_data_dictionary_from_app.run(state.domain, app_id)
+            write_evidence("case-dictionary-refresh", {"status": str(refused.value)})
 
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(_case(SELECTED, _create("household", "Member household")).encode()))
@@ -297,13 +324,35 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
             submitted, stored = [], []
             command = f"m0-f{position}"
             with forms_hq.serve(state, None, app_id, database=database) as release:
+                observed_sync = []
+                original_receipts = DevicePeer._stored
+
+                def capture_profile_sync(peer, submissions):
+                    receipts = original_receipts(peer, submissions)
+                    if target != "worker" or not receipts:
+                        return receipts
+                    submitted = CommCareCase.objects.get_case(release.usercase_id, release.domain)
+                    before = {"caseId": submitted.case_id, "externalId": submitted.external_id,
+                              "properties": dict(submitted.case_json)}
+                    with release.unit.committing(), release.operation("sync-worker-profile", b"case-write"):
+                        sync_usercases(release.worker, release.domain, sync_call_center=False)
+                    after = CommCareCase.objects.get_case_by_external_id(
+                        release.domain, release.worker.get_id, "commcare-user",
+                    )
+                    assert after is not None
+                    observed_sync.append((before, {"caseId": after.case_id, "externalId": after.external_id,
+                                                   "properties": dict(after.case_json)}))
+                    return receipts
+
                 blobs = Blobs()
-                observed = observe.app(
-                    release, blobs, label=f"unicode-basic-{target}-{stage}", archive=observe.release_archive(release),
-                    installation_languages=("en",), delivered=True, commands=[command], sent=submitted, stored=stored,
-                    questions={question: [ANSWER], "/data/head_name": ["Family"], "/data/household_ref": ["family-1"],
-                               "/data/members": ["2"]},
-                )
+                with monkeypatch.context() as patch:
+                    patch.setattr(DevicePeer, "_stored", capture_profile_sync)
+                    observed = observe.app(
+                        release, blobs, label=f"unicode-basic-{target}-{stage}", archive=observe.release_archive(release),
+                        installation_languages=("en",), delivered=True, commands=[command], sent=submitted, stored=stored,
+                        questions={question: [ANSWER], "/data/head_name": ["Family"], "/data/household_ref": ["family-1"],
+                                   "/data/members": ["2"]},
+                    )
                 write_evidence(f"unicode-{target}-{stage}-receipt", {
                     "device": blobs.get_json(observed["answer"]), "hq": stored,
                 })
@@ -334,21 +383,19 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
                     else:
                         assert after["caseId"] == before["caseId"]
                         assert all(after["properties"].get(name) == ANSWER for name in keys)
-                    write_evidence(f"worker-{keys[0]}-{stage}-profile-sync", {"before": before, "after": after})
+                    write_evidence(f"worker-{stage}-profile-sync", {"before": before, "after": after})
                 else:
-                    assert row["properties"][key] == ANSWER, receipt
+                    assert all(row["properties"][name] == ANSWER for name in keys), receipt
                     assert block.findtext(f"{{{CASE}}}index/{{{CASE}}}parent") in receipt["cases"]
 
         observe_submission("hq")
-        if not round_trip:
-            return
 
         def check_imported(source):
             if target == "worker":
                 assert all(prop["slug"] not in keys for prop in source.get("userProperties", {}).values())
             return []
 
-        journey = f"basic-{target}-{key}"
+        journey = f"basic-{request.node.callspec.id}"
         later_review = republish_linked_form(
             author, source, app_id, 0, position, question, journey,
             capture_source=lambda value: write_evidence(f"{journey}-reader-source", value),

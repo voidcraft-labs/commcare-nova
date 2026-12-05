@@ -644,15 +644,20 @@ describe("case-operation identifier vocabulary", () => {
 });
 
 describe("identifier length and duplicate boundaries", () => {
-	it("admits 255 characters and refuses 256 for case types, properties and links", () => {
+	it("keeps the name limits for case types and links separate from case properties", () => {
 		for (const verdict of [
 			caseTypeNameVerdict,
-			caseOperationWritePropertyVerdict,
 			caseOperationLinkIdentifierVerdict,
 		]) {
 			expect(verdict("a".repeat(255), new Set()).ok).toBe(true);
 			expect(verdict("a".repeat(256), new Set()).ok).toBe(false);
 		}
+		expect(
+			caseOperationWritePropertyVerdict("a".repeat(256), new Set()).ok,
+		).toBe(true);
+		expect(
+			caseOperationWritePropertyVerdict("a".repeat(1024), new Set()).ok,
+		).toBe(true);
 	});
 	it("refuses duplicate operation, property and link names with each owner", () => {
 		for (const verdict of [
