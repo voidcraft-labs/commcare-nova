@@ -70,6 +70,7 @@ export interface ServerSearchWorld {
 	readonly caseTypeSchemas: ReadonlyMap<string, CaseType> | undefined;
 	readonly timeZone: string;
 	readonly restoreScope: RestoreScope;
+	readonly earlierSearchAnswers?: FormEvaluationContext["earlierSearchAnswers"];
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 }
 
@@ -170,6 +171,7 @@ export async function serverRecordsRead(
 			device: world.device,
 			cases: world.deviceCases,
 			lookup: world.lookup,
+			earlierSearchAnswers: world.earlierSearchAnswers,
 		},
 	);
 	const rules = previewPlatformRules(world.device.platform);

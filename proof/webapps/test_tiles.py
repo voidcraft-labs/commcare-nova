@@ -1451,3 +1451,97 @@ def test_web_apps_keeps_the_tile_setting_but_uses_it_only_for_a_single_case_datu
             assert changed["review"]["kind"] == "changes", changed["review"]
             assert changed["review"]["target"]["forms"][form_uuid]["name"] == later
     evidence("persistent-tile-on-scalar-and-collection-entries", observed)
+
+
+def test_hq_detail_tab_lists_and_orders_the_selected_households_open_members(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from xml.etree import ElementTree
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.app_manager.models import DetailColumn, DetailTab
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.hq import operations
+
+    stamp = "2025-12-01T08:00:00.000Z"
+
+    def case(identity, name, case_type, *, parent=None, priority=None):
+        return casedata.CaseRecord(
+            identity, case_type, name, casedata.USER_ID, stamp, stamp, None,
+            (("notes", priority),) if priority is not None else (),
+            (("parent", "household", parent, "child"),) if parent else (),
+        )
+
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        case("household-opened", "Selected household", "household"),
+        case("household-neighbor", "Empty household", "household"),
+        case("household-outside", "Different household", "household"),
+        case("member-later", "Alpha member", "member", parent="household-opened", priority="zulu"),
+        case("member-earlier", "Zulu member", "member", parent="household-opened", priority="alpha"),
+        case("member-closed", "Closed member", "member", parent="household-opened", priority="middle"),
+        case("member-outside", "Different household's member", "member", parent="household-outside", priority="first"),
+    ))
+
+    def enable_web_apps(config):
+        return replace(config, privileges=config.privileges | {"CLOUDCARE"})
+
+    with webapps_hq.authored_project(webapps_documents["hq-advanced"], "A", configure=enable_web_apps) as project:
+        with project.unit.committing():
+            app = operations.held_app(project.unit, project.app_id)
+            app.cloudcare_enabled = True
+            menu = app.get_module(0)
+            followup = menu.get_form(1).name["en"]
+            detail = menu.case_details.long
+            detail.columns = [
+                DetailColumn.wrap({"model": "case", "field": field, "format": fmt, "header": {"en": title}})
+                for field, fmt, title in (
+                    ("name", "plain", "Household"), ("name", "plain", "Member"), ("notes", "invisible", "Rank"),
+                )
+            ]
+            detail.tabs = [
+                DetailTab.wrap({"starting_index": 0, "isTab": True, "header": {"en": "Household"}}),
+                DetailTab.wrap({"starting_index": 1, "isTab": True, "header": {"en": "Members"},
+                                "has_nodeset": True, "nodeset_case_type": "member"}),
+            ]
+            app.save()
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_DETAIL, project.app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+
+        def close_member(_):
+            block = CaseBlock(case_id="member-closed", close=True, user_id=database.user_id,
+                              date_modified=casedata._datetime("2025-12-02T08:00:00.000Z"))
+            submit_case_blocks([ElementTree.tostring(block.as_xml(), encoding="unicode")],
+                               project.unit.domain, user_id=database.user_id)
+            assert CommCareCase.objects.get_case("member-closed", project.unit.domain).closed
+
+        def exercise(label, menu_name, tab_name):
+            with project.released(formplayer_runner, database=database, change=close_member, label=label) as release:
+                for household_id, wanted in (
+                    ("household-opened", ["Zulu member", "Alpha member"]),
+                    ("household-neighbor", ["List is empty."]),
+                ):
+                    run = Session(release, editor_driver).run([
+                        *steps.open_app("Member visits"), *steps.choose(menu_name), *steps.choose(followup),
+                        *steps.click(f"#menu-region [id='row-{household_id}']"),
+                        *steps.click("#case-detail-modal .js-detail-tabs [role='tab']", tab_name), steps.SCREEN,
+                    ], deadline=45)
+                    detail_screen = run.screens[0]["detail"]
+                    evidence(f"{label}-{household_id}", detail_screen)
+                    assert not run.page_errors and not run.dialogs, run.screens
+                    assert detail_screen["tabs"] == [
+                        {"title": "Household", "active": False}, {"title": tab_name, "active": True},
+                    ]
+                    assert [row["value"] for row in detail_screen["rows"] if row["value"]] == wanted, detail_screen
+                    assert all(row["header"] in ("Member", "", None) for row in detail_screen["rows"]), detail_screen
+                    assert any(row["header"] == "Member" for row in detail_screen["rows"]), detail_screen
+
+
+        exercise("hq-authored-members", "Households", "Members")
+        from proof.formplayer.test_restored_case_name_search import _republish_search
+
+        renamed_menu = "Households and members"
+        _republish_search(project.unit, editor_driver, project.app_id, menu, 0, renamed_menu,
+                          evidence=evidence, detail_tab="Members")
+        exercise("nova-published-members", renamed_menu, "Members edited in HQ")

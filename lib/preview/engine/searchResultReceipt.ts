@@ -69,6 +69,7 @@ export interface SearchResultDetailCalculation {
 }
 
 export interface SearchResultDetailFrame {
+	readonly resultInstanceReceipt?: string;
 	readonly visibleCaseIds: readonly string[];
 	readonly calculations?: readonly SearchResultDetailCalculation[];
 	readonly answers: readonly SearchResultDetailAnswer[];
@@ -231,6 +232,9 @@ export async function keepSearchResultDetail(
 		encodeSearchResultDetail({
 			visibleCaseIds: frame.visibleCaseIds,
 			answers: frame.answers,
+			...(frame.resultInstanceReceipt && {
+				resultInstanceReceipt: frame.resultInstanceReceipt,
+			}),
 			...(resultParts.length > 0 && { resultParts }),
 		}),
 	);
@@ -345,6 +349,9 @@ export async function readKeptSearchResultDetailFrame(
 			return {
 				visibleCaseIds: frame.visibleCaseIds,
 				answers: frame.answers,
+				...(frame.resultInstanceReceipt && {
+					resultInstanceReceipt: frame.resultInstanceReceipt,
+				}),
 				...(values && {
 					calculations: [
 						{

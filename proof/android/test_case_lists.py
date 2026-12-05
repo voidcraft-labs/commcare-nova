@@ -368,6 +368,15 @@ def test_android_map_uses_locations_shapes_and_colors_from_both_installed_archiv
             }, name
 
 
+def test_installed_detail_tabs_read_each_nodeset_in_the_selected_case_context():
+    from proof.android.selfcheck import DetailSelfCheck
+
+    # The pinned Android repository supplies this archive. Its two tabs read
+    # all of the chosen case's open children and just the first one.
+    name = "test_a_detail_tab_that_lists_a_row_a_node_shows_a_row_for_each_node"
+    getattr(DetailSelfCheck(name), name)()
+
+
 @pytest.mark.parametrize("scenario", ["detail-tabs", "detail-layout", "named-layout"])
 def test_details_and_named_results_on_each_android_archive(android_documents, hq, scenario):
     from proof.observe.visit_layout_data import visits

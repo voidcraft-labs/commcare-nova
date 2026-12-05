@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, withProjectContext } from "@/lib/case-store";
+import { appTestNamespace } from "@/lib/case-store/appTestNamespace";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -32,6 +33,8 @@ import { searchOwnerOverride } from "@/lib/domain/modules";
 import { createManagedLookupTablesInTransaction } from "@/lib/lookup/managed";
 import { createLookupTable, replaceLookupRows } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
+import type { AppTestAction } from "@/lib/preview/app-tests/types";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	type LaneReadInput,
@@ -3500,4 +3503,142 @@ it("matches literal HQ Search property keys without treating them as record meta
 		projection: { complete: true, primaryCaseIds: ["literal-search-wanted"] },
 		evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
 	});
+});
+
+it("records a signed visit after choosing from the HQ child Search’s named parent answer", async () => {
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/named-parent-search-choice.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...source, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const lookup = await seedRetainedDistricts(reading.lookup);
+	const appId = "named-parent-search-choice";
+	const original = { ...reading.doc, appId };
+	const [parent, child] = original.moduleOrder;
+	const [parentForm] = original.formOrder[parent];
+	const [visit] = original.formOrder[child];
+	const edit = mutationCommitVerdict(
+		original,
+		[
+			{
+				kind: "renameModule",
+				uuid: child,
+				newId: "Household visits by cohort",
+			},
+		],
+		{ kind: "available", ...lookup, projectId: PROJECT },
+	);
+	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+	await h.seedAppWithBlueprint(edit.nextDoc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const proofScope = { appId, projectId: PROJECT, actorUserId: ACTOR };
+	const started = await startAppTest(proofScope, {
+		requestId: "named-parent-start",
+		expectedBlueprintSeq: 0,
+		input: {
+			purpose: "Record a visit from the parent’s chosen cohort",
+			platform: "web-apps",
+			scenario: {
+				records: [
+					{
+						id: "district-1",
+						caseType: "district",
+						name: "District 1",
+						properties: { region: "North" },
+					},
+					{
+						id: "district-2",
+						caseType: "district",
+						name: "District 2",
+						properties: { region: "West" },
+					},
+					{
+						id: "household-1",
+						caseType: "household",
+						name: "Pilot Zinnia",
+						parentId: "district-1",
+						properties: { cohort: "Pilot" },
+					},
+					{
+						id: "household-2",
+						caseType: "household",
+						name: "Pilot Aster",
+						parentId: "district-2",
+						properties: { cohort: "Pilot" },
+					},
+					{
+						id: "person-1",
+						caseType: "person",
+						name: "Zinnia resident",
+						parentId: "household-1",
+						properties: { visit_note: "Original Zinnia" },
+					},
+					{
+						id: "person-2",
+						caseType: "person",
+						name: "Aster resident",
+						parentId: "household-2",
+						properties: { visit_note: "Original Aster" },
+					},
+				],
+			},
+		},
+	});
+	let current = started;
+	let request = 0;
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(proofScope, {
+			testId: started.testId,
+			expectedStep: current.step,
+			requestId: `named-parent-${++request}`,
+			action,
+		});
+		expect(current.observation.error).toBeUndefined();
+		return current.observation;
+	};
+	const parentMenu = await step({ kind: "menu", moduleUuid: parent });
+	if (parentMenu.screen === "menu")
+		await step({ kind: "form", formUuid: parentForm });
+	expect(
+		await step({
+			kind: "search",
+			answers: [{ name: "cohort", value: "Pilot" }],
+		}),
+	).toMatchObject({ results: { kind: "rows" } });
+	const household = await step({ kind: "select", caseIds: ["household-2"] });
+	if (household.screen === "details") await step({ kind: "continue" });
+	const childMenu = await step({ kind: "menu", moduleUuid: child });
+	if (childMenu.screen === "menu")
+		await step({ kind: "form", formUuid: visit });
+	expect(
+		await step({
+			kind: "search",
+			answers: [{ name: "parent_cohort", value: "Pilot" }],
+		}),
+	).toMatchObject({
+		results: { kind: "rows", rows: [{ case_id: "person-2" }] },
+	});
+	const chosen = await step({ kind: "select", caseIds: ["person-2"] });
+	const next =
+		chosen.screen === "details" ? await step({ kind: "continue" }) : chosen;
+	if (next.screen === "menu") await step({ kind: "form", formUuid: visit });
+	const note = "Visit recorded from the parent’s Search";
+	await step({ kind: "answer", answers: [{ path: "note", value: note }] });
+	expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+	const cases = await sql<{ case_id: string; note: string }>`
+		select case_id, properties ->> 'visit_note' as note
+		from ${sql.id(appTestNamespace(started.testId), "cases")}
+		where case_type = 'person' order by case_id
+	`.execute(h.db());
+	expect(cases.rows).toEqual([
+		{ case_id: "person-1", note: "Original Zinnia" },
+		{ case_id: "person-2", note },
+	]);
+	await step({ kind: "finish" });
 });
