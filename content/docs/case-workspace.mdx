@@ -435,7 +435,7 @@ Web Apps loads the whole list later instead and keeps nothing between visits.
 The project space you publish to needs CommCare HQ's case list optimizations
 setting, and Nova checks for it before it publishes.
 
-On a top-level list that uses the worker’s restored cases, a calculated column can count the cases where two text properties match. A filter can compare the full count with a whole-number multiple of that count.
+On a top-level list that uses the worker’s restored cases, a calculated column can count the cases where two text properties match. A filter can compare counts across types, including records in the worker’s restore whose type another app manages.
 
 A basic follow-up brought in from CommCare HQ can keep an authored update and a later Case Management update of the same Text property. Each reads a separate root Text answer. The later answer wins, including an empty answer that clears the property.
 

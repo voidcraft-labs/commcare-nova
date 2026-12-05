@@ -111,7 +111,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import { basicOwnTextOverlap, planPlacements } from "@/lib/commcare/placement";
+import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
@@ -3218,8 +3218,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 	 * operation that names the case it creates inherits that condition, as a
 	 * consumer of any conditional create inherits its producer's. */
 	const ownOpenCondition = ownCase?.openCondition;
-	const overlap =
-		entryUuid === formUuid ? basicOwnTextOverlap(doc, formUuid) : undefined;
 
 	const appendedRoot = appendedRootCaseOperations(
 		doc,
@@ -3304,8 +3302,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 					: write.value,
 			);
 			return (
-				(overlap?.own === operation.uuid &&
-					overlap.property === write.property) ||
 				answer === undefined ||
 				answer.link ||
 				!absentRootFields.has(answer.field as string)
