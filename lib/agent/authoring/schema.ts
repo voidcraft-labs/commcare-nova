@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { automationMessageTemplateSchema } from "@/lib/domain/automations";
 import {
+	ALL_ICON_SLUGS,
 	FORM_ICON_SLUGS,
 	formIconRefSchema,
+	iconRefSchema,
 	MODULE_ICON_SLUGS,
 	moduleIconRefSchema,
 } from "@/lib/domain/builtinIcons";
@@ -21,6 +23,7 @@ export type AuthoringValueFamily =
 	| "value"
 	| "reference"
 	| "relationship"
+	| "icon"
 	| "moduleIcon"
 	| "formIcon"
 	| "datum";
@@ -45,6 +48,7 @@ const families = new Map<object, AuthoringValueFamily>([
 	[expressions.unownedSchema._zod.def, "value"],
 	[expressions.relationPathSchema._zod.def, "relationship"],
 	[expressions.formLinkDatumNameSchema._zod.def, "datum"],
+	[iconRefSchema._zod.def, "icon"],
 	[(moduleIconRefSchema as z.core.$ZodType)._zod.def, "moduleIcon"],
 	[(formIconRefSchema as z.core.$ZodType)._zod.def, "formIcon"],
 	...[
@@ -119,6 +123,9 @@ const valueSchemas = {
 		.describe(
 			"Record relationship: children('Visit'), ancestor('parent'), or self().",
 		),
+	icon: z
+		.union([z.enum(ALL_ICON_SLUGS), mediaAssetIdSchema])
+		.describe("A built-in icon name or an uploaded image's asset id."),
 	moduleIcon: z
 		.union([z.enum(MODULE_ICON_SLUGS), mediaAssetIdSchema])
 		.describe("A built-in topic icon name, or an uploaded image's asset id."),

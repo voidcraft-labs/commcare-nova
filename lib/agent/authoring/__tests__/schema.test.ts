@@ -34,6 +34,7 @@ const unavailable: AuthoringValueDecoders = {
 	value: noDecoder,
 	reference: noDecoder,
 	relationship: noDecoder,
+	icon: noDecoder,
 	moduleIcon: noDecoder,
 	formIcon: noDecoder,
 	datum: noDecoder,

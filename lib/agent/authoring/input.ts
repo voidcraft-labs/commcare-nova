@@ -602,6 +602,7 @@ async function prepareInput<S extends z.ZodType>(args: {
 		value: scanFamily("value"),
 		reference: scanFamily("reference"),
 		relationship: scanFamily("relationship"),
+		icon: scanFamily("icon"),
 		moduleIcon: scanFamily("moduleIcon"),
 		formIcon: scanFamily("formIcon"),
 		datum: scanFamily("datum"),
@@ -673,6 +674,7 @@ async function prepareInput<S extends z.ZodType>(args: {
 				? z.string().parse(value)
 				: textAt(value, path);
 		},
+		icon: parseAuthoringIcon,
 		moduleIcon: parseAuthoringIcon,
 		formIcon: parseAuthoringIcon,
 	};

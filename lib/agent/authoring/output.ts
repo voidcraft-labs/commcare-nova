@@ -339,6 +339,7 @@ export function authoringEncoders(
 				? content
 				: printAuthoringText(content, options.doc);
 		},
+		icon: printAuthoringIcon,
 		moduleIcon: printAuthoringIcon,
 		formIcon: printAuthoringIcon,
 	};
