@@ -457,6 +457,20 @@ describe("case-list author command boundaries", () => {
 				default: { from: "2024-03-01", to: "2024-04-01" },
 			},
 		});
+		const storedKeyDefault = updateSearchInputTool.inputSchema.parse({
+			...base,
+			searchInput: {
+				kind: "parameter",
+				name: "date-opened",
+				label: "Visit window",
+				type: "date-range",
+				sendAnswer: true,
+				default: { from: "2024-03-01", to: "2024-04-01" },
+			},
+		});
+		expect(storedKeyDefault.searchInput).toMatchObject({
+			default: { kind: "term", term: { value: "__range__2024-03-01__2024-04-01" } },
+		});
 		const missingMode = updateSearchInputTool.inputSchema.safeParse({
 			...base,
 			searchInput: {
