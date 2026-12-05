@@ -78,6 +78,40 @@ describe("Running screen route admission", () => {
 			project({ kind: "module", moduleUuid: testUuid("unknown-module") }),
 		).toEqual({ type: "home" });
 	});
+	it("keeps the listing menu and source form together when the route offers that form", () => {
+		const listing = testUuid("screen-listed-forms");
+		const displayed = {
+			...doc.modules[child],
+			uuid: listing,
+			name: "Today's visits",
+			formsFromMenu: { menuUuid: child },
+		};
+		const location = {
+			kind: "form",
+			moduleUuid: listing,
+			formUuid: childForm,
+		} as const;
+		const route = (excludedFormUuids?: Uuid[]) =>
+			locationToPreviewScreen(
+				location,
+				[...doc.moduleOrder, listing],
+				{
+					...doc.modules,
+					[listing]: {
+						...displayed,
+						formsFromMenu: { ...displayed.formsFromMenu, excludedFormUuids },
+					},
+				},
+				doc.formOrder,
+				new Map([[listing, "shown"]]),
+			);
+		expect(route()).toEqual({
+			type: "form",
+			moduleUuid: listing,
+			formUuid: childForm,
+		});
+		expect(route([childForm])).toEqual({ type: "module", moduleUuid: listing });
+	});
 	it("direct child module, case and form routes cannot bypass a hidden or pending structural ancestor", () => {
 		const routes: Location[] = [
 			{ kind: "module", moduleUuid: child },

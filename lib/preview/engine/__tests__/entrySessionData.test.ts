@@ -235,6 +235,56 @@ describe("entrySessionData", () => {
 		]);
 	});
 
+	it("a listed form reads the parent selected by its executing menu", () => {
+		const doc = households();
+		const owner = testUuid("mod-patients");
+		const listing = testUuid("mod-listed-patients");
+		const otherParent = testUuid("mod-reviewed-households");
+		const route = {
+			...doc,
+			moduleOrder: [...doc.moduleOrder, otherParent, listing],
+			modules: {
+				...doc.modules,
+				[otherParent]: {
+					...doc.modules[HOUSEHOLDS],
+					uuid: otherParent,
+					name: "Reviewed households",
+				},
+				[listing]: {
+					...doc.modules[owner],
+					uuid: listing,
+					name: "Listed patients",
+					caseType: undefined,
+					formsFromMenu: { menuUuid: owner },
+					parentCaseModuleUuid: otherParent,
+				},
+			},
+			formOrder: { ...doc.formOrder, [otherParent]: [], [listing]: [] },
+		};
+		const menuSelections = {
+			[HOUSEHOLDS]: {
+				caseType: "household",
+				cases: [{ caseId: "owner-parent" }],
+			},
+			[otherParent]: {
+				caseType: "household",
+				cases: [{ caseId: "route-parent" }],
+			},
+		};
+		const boundCases = [{ caseId: "patient" }];
+		expect(session(route, VISIT, { menuSelections, boundCases }).data).toEqual({
+			parent_id: "owner-parent",
+			case_id: "patient",
+		});
+		expect(
+			session(route, VISIT, {
+				menuSelections,
+				boundCases,
+				routeModuleUuid: listing,
+			}).data,
+		).toEqual({ parent_id: "route-parent", case_id: "patient" });
+	});
+
 	it("names a carried case from the device's row when the choice has no name", () => {
 		const doc = households();
 		const map = session(doc, UPDATE, {

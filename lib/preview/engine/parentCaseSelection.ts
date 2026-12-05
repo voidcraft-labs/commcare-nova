@@ -41,6 +41,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { routeContainsForm } from "@/lib/domain/listedForms";
+import { previewCaseSelectionPath } from "../caseSelectionNavigation";
 import {
 	collectedBefore,
 	collectSharedDatums,
@@ -62,17 +63,11 @@ function contextOf(doc: BlueprintDoc): FormLinkProjectionContext {
 /** The modules whose cases the module's entries choose before its own, its
  *  `parentCaseModuleUuid` and that one's, and so on. */
 function parentChain(doc: BlueprintDoc, moduleUuid: Uuid): Set<Uuid> {
-	const chain = new Set<Uuid>();
-	for (
-		let current = doc.modules[moduleUuid]?.parentCaseModuleUuid;
-		current !== undefined &&
-		current !== moduleUuid &&
-		!chain.has(current) &&
-		doc.modules[current] !== undefined;
-		current = doc.modules[current]?.parentCaseModuleUuid
-	)
-		chain.add(current);
-	return chain;
+	return new Set(
+		previewCaseSelectionPath(doc, moduleUuid)
+			.slice(0, -1)
+			.map(({ detail }) => detail),
+	);
 }
 
 /** Whether the datum is a parent case of the module's: a selection a module
@@ -152,7 +147,7 @@ export function previewParentCaseListHasDetails(
 	const ctx = contextOf(doc);
 	const entries: (readonly SessionDatum[])[] =
 		formUuid !== undefined &&
-		(doc.formOrder[requestingModuleUuid] ?? []).includes(formUuid)
+		routeContainsForm(doc, requestingModuleUuid, formUuid)
 			? [entrySessionDatums(doc, ctx, requestingModuleUuid, formUuid)]
 			: previewParentCaseBeforeMenu(doc, requestingModuleUuid)
 				? screenEntryDatums(doc, ctx, {
@@ -191,8 +186,6 @@ export function previewLeafAsksParentCase(
 			isParentDatum(ctx, chain, datum),
 		);
 	}
-	if (!(doc.formOrder[moduleUuid] ?? []).includes(formUuid)) return false;
-	if (formUuid === undefined) return true;
 	if (!routeContainsForm(doc, moduleUuid, formUuid)) return false;
 	const ctx = contextOf(doc);
 	return entrySessionDatums(doc, ctx, moduleUuid, formUuid).some((datum) =>
