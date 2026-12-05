@@ -5158,13 +5158,15 @@ it.each([false, true])(
 );
 
 it.each([
-	["same", "training-1", "training-1", false],
-	["different", "training-1", "training-2", false],
-	["first unheld", "protected-other-worker", "training-2", true],
-	["second unheld", "training-1", "protected-other-worker", true],
+	["same", "training-1", "training-1", false, false],
+	["different", "training-1", "training-2", false, false],
+	["first unheld", "protected-other-worker", "training-2", true, false],
+	["second unheld", "training-1", "protected-other-worker", true, false],
+	["read first unheld", "protected-other-worker", "training-2", true, true],
+	["read second unheld", "training-1", "protected-other-worker", true, true],
 ] as const)(
 	"keeps two independently addressed cases from one list through a signed link (%s)",
-	async (_variant, firstId, secondId, android) => {
+	async (_variant, firstId, secondId, android, readOnly) => {
 		const endpoint = { uuid: testUuid("signed-linked-pair"), id: "two_people" };
 		const { app, pool, request, device, doc, module } = await openPracticeForm(
 			3,
@@ -5174,6 +5176,13 @@ it.each([
 				);
 				if (!form) throw new Error("Missing visit form");
 				form.entryPoint = endpoint;
+				if (readOnly) {
+					form.caseOperations = form.caseOperations?.flatMap((operation) =>
+						operation.action === "own"
+							? [{ ...operation, writes: undefined }]
+							: [],
+					);
+				}
 			},
 			true,
 			android ? androidDevice() : webAppsDevice(),
@@ -5285,7 +5294,16 @@ it.each([
 			expect(
 				opened.projection.cases.rows.map(({ case_id }) => case_id),
 			).not.toContain("protected-other-worker");
-			expect(sent.kind, JSON.stringify(sent)).not.toBe("followup");
+			if (readOnly) {
+				expect(sent.kind, JSON.stringify(sent)).toBe("followup");
+				expect(sent.kind === "followup" && sent.caseDatabasePatch?.rows.map(({ case_id }) => case_id))
+					.not.toContain("protected-other-worker");
+			} else {
+				expect(sent).toMatchObject({
+					kind: "submission-rejected",
+					rejection: { reason: "not-found-or-out-of-scope" },
+				});
+			}
 			const { rows } = await pool.query(
 				`SELECT case_id FROM cases WHERE app_id = $1
 					AND (properties->>'first_note' = $2 OR properties->>'second_note' = $2

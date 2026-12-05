@@ -1831,6 +1831,7 @@ export async function executeSubmissionEnvelope(
 	const deviceUnchangedTimes = new Map<string, Date | null>();
 	const { selectedCaseIds, operations } = prepared;
 	const opening = args.operations?.openingReads ?? args.selectionOpening;
+	const blankCases = new Set(opening?.androidEndpointBlankCases);
 	const currentAccess =
 		opening &&
 		buildRestoreScope(trx, {
@@ -1843,7 +1844,7 @@ export async function executeSubmissionEnvelope(
 		host,
 		args.appId,
 		args.ordinary,
-		selectedCaseIds,
+		selectedCaseIds.filter((caseId) => !blankCases.has(caseId)),
 		currentAccess,
 		opening?.submittedCaseIds,
 		opening?.cases.rows,
@@ -3099,8 +3100,11 @@ async function resolveOperationProgram(
 		opening && new Map(opening.cases.rows.map((row) => [row.case_id, row]));
 	const resolvedInstances: ResolvedInstance[] = [];
 	const hiddenReceivedIds = new Set(opening?.cases.unsyncedReceivedCaseIds);
+	const blankEndpointIds = new Set(opening?.androidEndpointBlankCases);
 	const knownDeviceRow = (id: string) =>
-		id === "" || hiddenReceivedIds.has(id) ? undefined : knownRows.get(id);
+		id === "" || hiddenReceivedIds.has(id) || blankEndpointIds.has(id)
+			? undefined
+			: knownRows.get(id);
 	const heldIds = new Set(opening?.submittedCaseIds);
 	const receivedFromThisDevice = new Set(
 		opening?.cases.rows.flatMap(({ case_id, deviceReceivedCaseId }) =>
@@ -3114,7 +3118,17 @@ async function resolveOperationProgram(
 	for (const [index, openedInstance] of instances.entries()) {
 		let instance = openedInstance;
 		let operation = instance.envelope.operation;
-		if (!executing[index]) {
+		const omittedLoad =
+			instance.envelope.advancedLoadBlock === "omitted" &&
+			instance.sessionCaseId !== undefined &&
+			blankEndpointIds.has(instance.sessionCaseId) &&
+			operation.target.kind === "session" &&
+			instance.envelope.closeLeaf === undefined &&
+			!operation.links?.length &&
+			!operation.writes?.length &&
+			operation.owner === undefined &&
+			operation.rename === undefined;
+		if (!executing[index] || omittedLoad) {
 			resolvedInstances.push({
 				instance,
 				index,
@@ -3305,7 +3319,9 @@ async function resolveOperationProgram(
 							reason: "not-found-or-out-of-scope",
 						});
 					}
-					const row = knownRows.get(instance.sessionCaseId);
+					const row = blankEndpointIds.has(instance.sessionCaseId)
+						? undefined
+						: knownRows.get(instance.sessionCaseId);
 					if (row === undefined) {
 						throw new SubmissionRejectedError({
 							kind: "target",

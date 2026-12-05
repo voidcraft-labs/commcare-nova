@@ -3524,8 +3524,9 @@ export class PostgresCaseStore implements CaseStore {
 				args,
 				prepared,
 			);
-			const opening = (args.operations?.openingReads ?? args.selectionOpening)
-				?.cases;
+			const openingReads = args.operations?.openingReads ?? args.selectionOpening;
+			const opening = openingReads?.cases;
+			const blankEndpointIds = new Set(openingReads?.androidEndpointBlankCases);
 			const unchanged = new Set(effects.primaryCaseIds);
 			for (const effect of effects.operations)
 				if (effect.childlessBlock || effect.executed)
@@ -3567,7 +3568,7 @@ export class PostgresCaseStore implements CaseStore {
 				...effects.createdChildren.map((child) => child.caseId),
 				...deviceModifiedIds,
 				...deviceUnchangedTimes.keys(),
-			].filter((id) => !keptIds.has(id));
+			].filter((id) => !keptIds.has(id) && !blankEndpointIds.has(id));
 			const locallyOpenedIds = new Set(
 				[...deviceWrites].flatMap(([id, change]) =>
 					!openedWrittenRows.has(id) &&
