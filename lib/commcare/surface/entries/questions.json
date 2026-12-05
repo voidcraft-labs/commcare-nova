@@ -4263,6 +4263,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-repeat-create-with-a-shared-outer-answer",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A repeated Save to Case create uses the same text, decimal, choice, temporal, location or calculated answer outside its repeat as its key",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "shared-outer-answer-create-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: each inner row uses the same namespaced ID for its enclosing answer. The worker’s form converts that answer to text using the question’s CommCare representation.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The case ID calculation reads the answer in its enclosing scope.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/savetocase-create-at-the-form-root-whose-authored-case-id-xpath",
 		"area": "questions",
 		"section": "Question types",

@@ -40350,7 +40350,7 @@
 	{
 		"id": "hq-questions/save-to-case-keyed-by-decimal-from-outside-its-row",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-case-id-expression-on-a-create",
+		"entry": "questions/a-repeat-create-with-a-shared-outer-answer",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_keyed_by_decimal_from_outside_its_row"

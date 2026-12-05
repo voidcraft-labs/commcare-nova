@@ -313,6 +313,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-repeat-create-with-one-whole-number-key-outside-the-repeat`,
 		MUG,
 	),
+	sharedOuterAnswerKey: take(
+		`${Q}/a-repeat-create-with-a-shared-outer-answer`,
+		MUG,
+	),
 	retypedEditorLabel: take(
 		`${Q}/a-root-update-with-a-case-type-label-from-before-retype`,
 		MUG,
@@ -6792,14 +6796,12 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 					);
 				if (operation.target.kind !== "new") continue;
 				const key = operation.target.idFrom;
-				if (
-					key !== undefined &&
-					operation.target.shareKeyAcrossRows &&
-					settled.fields[key]?.kind === "int"
-				)
+				if (key !== undefined && operation.target.shareKeyAcrossRows)
 					xform.cursor.within(
 						{ element: block.element },
-						SAVE_TO_CASE_CLAIMS.sharedWholeNumberKey,
+						settled.fields[key]?.kind === "int"
+							? SAVE_TO_CASE_CLAIMS.sharedWholeNumberKey
+							: SAVE_TO_CASE_CLAIMS.sharedOuterAnswerKey,
 						[MUG],
 					);
 				continue;
