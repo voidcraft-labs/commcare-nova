@@ -5,14 +5,40 @@ import {
 	EMITTED_KEYED_PREFIX,
 	keyedCreateApp,
 } from "@/lib/deployment/reading/__tests__/servedHqApp";
+import { canonicalTargetIdentity, EMPTY_TARGET_IDENTITY } from "@/lib/deployment/targetIdentity";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { caseKeysFromImportReceipt } from "../lib/keyedCaseOriginReceipt";
 import { projectKeyedCaseHistory } from "../lib/keyedCaseOriginHistory";
 import {
 	convertKeyedCaseOrigins,
 	heldKeyedScopes,
 } from "../migrations/step7-keyed-cases";
+
+it("recovers an earlier case type without carrying its key into the changed type", () => {
+	const appId = "app-for-retyped-case";
+	const anchor = { formUuid: testUuid("case-key-anchor-form"), operationUuid: testUuid("case-key-anchor"), caseType: "sample" };
+	const original = { formUuid: testUuid("case-key-form"), operationUuid: testUuid("retyped-case-key"), caseType: "sample" };
+	const retyped = { ...original, caseType: "other" };
+	const older = {
+		operationUuid: original.operationUuid, caseType: original.caseType,
+		prefix: authoredCaseIdPrefix({ appId, ...anchor }),
+	};
+	const remaining = {
+		operationUuid: original.operationUuid, caseType: retyped.caseType,
+		prefix: authoredCaseIdPrefix({ appId, ...retyped, operationUuid: testUuid("different key") }),
+	};
+	const digest = canonicalJsonDigest(canonicalTargetIdentity({
+		...EMPTY_TARGET_IDENTITY, keyedCaseIds: [older],
+	}));
+	expect(caseKeysFromImportReceipt(
+		appId,
+		{ ...EMPTY_TARGET_IDENTITY, keyedCaseIds: [remaining] },
+		[anchor, original, retyped], [original], digest,
+	)).toEqual([older]);
+});
 
 it("finds a historical keyed change after replaying a released Connect-shaped baseline", () => {
 	const doc = keyedCreateApp();

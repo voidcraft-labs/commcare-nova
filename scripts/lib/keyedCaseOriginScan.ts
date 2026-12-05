@@ -77,7 +77,7 @@ export async function endedKeyedCaseOriginFacts(
 	const evidence = [];
 	const published = new Map<string, BlueprintDoc>();
 	for (const row of await endedCaseKeySources(tx, scope.appId).execute()) {
-		if (published.has(row.deploymentId)) continue;
+		if (published.has(row.mappingId)) continue;
 		if (row.projectId !== scope.projectId)
 			throw new Error(
 				"The stopped case-key publication belongs to a different Project.",
@@ -119,7 +119,7 @@ export async function endedKeyedCaseOriginFacts(
 				"The stopped case-key revision belongs to a different app or Project.",
 			);
 		const doc = hydratePersistedBlueprint(reference.snapshot);
-		published.set(row.deploymentId, doc);
+		published.set(row.mappingId, doc);
 		const keyedIds = retainedKeyedCaseIds(
 			doc,
 			sourceFromBaseline(baseline.source),

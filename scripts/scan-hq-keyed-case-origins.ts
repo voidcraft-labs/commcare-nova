@@ -6,6 +6,7 @@ import {
 	exportKeyedCaseIdentityArchive,
 	readKeyedCaseIdentityArchive,
 } from "./lib/keyedCaseIdentityArchive";
+import { caseKeyCheckpointConnection } from "./lib/keyedCaseOriginCheckpoint";
 import { keyedCaseOriginRepair } from "./lib/keyedCaseOriginRepair";
 import { runMain } from "./lib/main";
 import { targetProdDb } from "./lib/prodDb";
@@ -27,11 +28,13 @@ const options = new Command()
 	}>();
 if (options.prod) targetProdDb();
 runMain(async () => {
+	const checkpoint = caseKeyCheckpointConnection();
 	try {
 		const result = options.exportReceipt
 			? await exportKeyedCaseIdentityArchive(options.exportReceipt)
 			: await keyedCaseOriginRepair(
 					await readKeyedCaseIdentityArchive(options.identityArchive),
+					checkpoint,
 				).scan(options.app);
 		await writeFile(options.out, JSON.stringify(result, null, 2), {
 			mode: 0o600,
@@ -46,6 +49,6 @@ runMain(async () => {
 				JSON.stringify({ apps: result.entries.length, digest: result.digest }),
 			);
 	} finally {
-		await closeCaseStoreDatabase();
+		await Promise.all([closeCaseStoreDatabase(), checkpoint?.destroy()]);
 	}
 });

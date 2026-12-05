@@ -34,6 +34,13 @@ type KeyedCaseOrigin = NonNullable<
 	Extract<CasePlacement, { kind: "save-to-case" }>["keyedCaseOrigin"]
 >;
 
+export function caseKeyMember({
+	operationUuid,
+	caseType,
+}: Pick<KeyedCaseScope, "operationUuid" | "caseType">): string {
+	return JSON.stringify([operationUuid, caseType]);
+}
+
 export function heldKeyedScopes(snapshot: Snapshot): KeyedCaseScope[] {
 	return Object.values(snapshot.forms).flatMap((form) =>
 		(form.caseOperations ?? []).flatMap((operation) =>
@@ -83,10 +90,10 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	const scopeKey = ({ formUuid, operationUuid, caseType }: KeyedCaseScope) =>
 		JSON.stringify([formUuid, operationUuid, caseType]);
 	const current = new Set(currentScopes.map(scopeKey));
-	const scopesFor = (deployment: string) => {
-		const reference = published.get(deployment);
+	const scopesFor = (mapping: string) => {
+		const reference = published.get(mapping);
 		const scopes = [
-			...(olderScopes.get(deployment) ?? []),
+			...(olderScopes.get(mapping) ?? []),
 			...(reference === undefined ? [] : heldKeyedScopes(reference)),
 			...currentScopes,
 		];
@@ -99,8 +106,8 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	const byTarget = new Map<string, typeof rows>();
 	for (const row of rows) {
 		if (row.ownership === "nova-created" && !row.baselineDigest) continue;
-		const found = byTarget.get(row.deploymentId);
-		if (found === undefined) byTarget.set(row.deploymentId, [row]);
+		const found = byTarget.get(row.mappingId);
+		if (found === undefined) byTarget.set(row.mappingId, [row]);
 		else found.push(row);
 	}
 	const candidates = [...byTarget.values()];
@@ -117,22 +124,22 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 			? -1
 			: a < b
 				? 1
-				: left.deploymentId.localeCompare(right.deploymentId);
+				: left.mappingId.localeCompare(right.mappingId);
 	});
 	const inferred = candidates.map((target) => {
-		const byOperation = new Map(target.map((row) => [row.operationUuid, row]));
+		const byOperation = new Map(target.map((row) => [caseKeyMember(row), row]));
 		const observedPrefixes = new Set(target.map(({ prefix }) => prefix));
 		const groups = new Map<
 			string,
 			{ members: KeyedCaseScope[]; anchor?: KeyedCaseScope }
 		>();
-		for (const member of scopesFor(target[0].deploymentId)) {
-			const override = byOperation.get(member.operationUuid);
+		for (const member of scopesFor(target[0].mappingId)) {
+			const override = byOperation.get(caseKeyMember(member));
 			const fallback = derived(member);
 			const prefix =
-				override?.caseType === member.caseType
+				override !== undefined
 					? override.prefix
-					: override === undefined && observedPrefixes.has(fallback)
+					: observedPrefixes.has(fallback)
 						? fallback
 						: undefined;
 			if (prefix === undefined) continue;

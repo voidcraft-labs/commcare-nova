@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type Kysely, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
@@ -15,15 +15,21 @@ import { uuidSchema } from "@/lib/domain/uuid";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import {
+	caseKeyMember,
 	convertKeyedCaseOrigins,
 	heldKeyedScopes,
 	keyedCaseOriginFactsSchema,
 } from "../migrations/step7-keyed-cases";
 import { hqAdoptionRepair } from "./hqAdoptionRepair";
+import {
+	historicalCaseKeyClaims,
+	keyedCaseOriginsFromCheckpoint,
+} from "./keyedCaseOriginCheckpoint";
 import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
 import {
 	historicalCaseKeyImports,
 	keyedCaseOriginsFromImportHistory,
+	publishedCaseKeyCandidates,
 } from "./keyedCaseOriginImportHistory";
 import {
 	endedCaseKeySources,
@@ -71,7 +77,7 @@ async function findHistoricScopes(
 	const found = new Map<string, KeyedCaseScope>();
 	const match = (keyScope: KeyedCaseScope) => {
 		const prefix = authoredCaseIdPrefix({ appId: scope.appId, ...keyScope });
-		const member = memberKey(keyScope);
+		const member = caseKeyMember(keyScope);
 		const anchorMatch = prefixes.delete(prefix);
 		const memberMatch = members.delete(member);
 		if (anchorMatch || memberMatch) found.set(member, keyScope);
@@ -130,12 +136,9 @@ async function findHistoricScopes(
 	return [...found.values()];
 }
 
-function memberKey(scope: Pick<KeyedCaseScope, "operationUuid" | "caseType">) {
-	return JSON.stringify([scope.operationUuid, scope.caseType]);
-}
-
 export function keyedCaseOriginRepair(
 	archivedIdentities: Readonly<Record<string, unknown>> = {},
+	checkpoint?: Kysely<AppDatabase>,
 ) {
 	return hqAdoptionRepair({
 		format: "hq-keyed-case-origin-1",
@@ -151,7 +154,16 @@ export function keyedCaseOriginRepair(
 				.select("a.id as appId")
 				.distinct()
 				.execute();
-			return [...live.rows, ...ended, ...historic].map((row) => row.appId);
+			const adopted = await historicalCaseKeyClaims(tx, appId)
+				.where("r.ownership", "=", "adopted")
+				.clearSelect()
+				.clearOrderBy()
+				.select("a.id as appId")
+				.distinct()
+				.execute();
+			return [...live.rows, ...ended, ...historic, ...adopted].map(
+				(row) => row.appId,
+			);
 		},
 		async recover(tx, coordinate, before) {
 			const scopes = new Map(
@@ -163,7 +175,10 @@ export function keyedCaseOriginRepair(
 						operation.placement?.kind === "save-to-case"
 							? [
 									[
-										operation.uuid,
+										caseKeyMember({
+											operationUuid: operation.uuid,
+											caseType: operation.caseType,
+										}),
 										{
 											needed: operation.placement.keyedCaseOrigin === undefined,
 											prefix: authoredCaseIdPrefix({
@@ -184,6 +199,18 @@ export function keyedCaseOriginRepair(
 			const live = await keyedCaseOriginFacts(tx, coordinate);
 			const ended = await endedKeyedCaseOriginFacts(tx, coordinate);
 			const current = [...live.rows, ...ended.rows];
+			const adopted = await historicalCaseKeyClaims(tx, coordinate.appId)
+				.where("r.ownership", "=", "adopted")
+				.execute();
+			const checkpointFacts =
+				checkpoint && adopted.length
+					? await keyedCaseOriginsFromCheckpoint(
+							tx,
+							checkpoint,
+							adopted,
+							coordinate.headSeq,
+						)
+					: undefined;
 			const imports = await keyedCaseOriginsFromImportHistory(
 				tx,
 				before,
@@ -192,37 +219,41 @@ export function keyedCaseOriginRepair(
 				archivedIdentities,
 			);
 			const known = new Set(
-				current.map(({ deploymentId, operationUuid }) =>
-					JSON.stringify([deploymentId, operationUuid]),
+				current.map((row) =>
+					JSON.stringify([row.mappingId, caseKeyMember(row)]),
 				),
 			);
-			const rows = [
-				...current,
-				...imports.evidence.filter(
-					({ deploymentId, operationUuid }) =>
-						!known.has(JSON.stringify([deploymentId, operationUuid])),
-				),
-			];
+			const additionalRows = [];
+			for (const row of [
+				...imports.evidence,
+				...(checkpointFacts?.rows ?? []),
+			]) {
+				const key = JSON.stringify([row.mappingId, caseKeyMember(row)]);
+				if (known.has(key)) continue;
+				known.add(key);
+				additionalRows.push(row);
+			}
+			const rows = [...current, ...additionalRows];
 			const facts = keyedCaseOriginFactsSchema.parse({
 				rows,
 				digest: canonicalJsonDigest({ rows, receipts: imports.receipts }),
 			});
 			const originRows = facts.rows;
 			const targetPrefix = (row: (typeof originRows)[number]) =>
-				JSON.stringify([row.deploymentId, row.prefix]);
+				JSON.stringify([row.mappingId, row.prefix]);
 			const currentPrefixes = new Set(
 				[...scopes.values()].map(({ prefix }) => prefix),
 			);
 			const missing = new Set(
 				originRows
-					.filter((row) => !scopes.has(row.operationUuid))
+					.filter((row) => !scopes.has(caseKeyMember(row)))
 					.map(targetPrefix),
 			);
 			const unknownLegacyRoots = new Set(
 				originRows
 					.filter(
 						(row) =>
-							scopes.get(row.operationUuid)?.needed &&
+							scopes.get(caseKeyMember(row))?.needed &&
 							(missing.has(targetPrefix(row)) ||
 								!currentPrefixes.has(row.prefix)),
 					)
@@ -232,17 +263,22 @@ export function keyedCaseOriginRepair(
 			const olderScopes = new Map<string, readonly KeyedCaseScope[]>(
 				imports.scopes,
 			);
+			for (const [mappingId, doc] of checkpointFacts?.published ?? [])
+				olderScopes.set(mappingId, [
+					...(olderScopes.get(mappingId) ?? []),
+					...heldKeyedScopes(doc),
+				]);
 			const inspected = new Set<string>();
 			for (const row of originRows) {
 				if (
 					!row.baselineRevision ||
-					inspected.has(row.deploymentId) ||
+					inspected.has(row.mappingId) ||
 					!unknownLegacyRoots.has(targetPrefix(row))
 				)
 					continue;
-				inspected.add(row.deploymentId);
+				inspected.add(row.mappingId);
 				const novaRevision = safePersistedSequence(row.baselineRevision);
-				let referenceDoc = published.get(row.deploymentId);
+				let referenceDoc = published.get(row.mappingId);
 				if (referenceDoc === undefined) {
 					const binding =
 						row.referenceFoldSeq &&
@@ -270,7 +306,7 @@ export function keyedCaseOriginRepair(
 							"The original case-key publication cannot be compared.",
 						);
 					referenceDoc = reference.doc;
-					published.set(row.deploymentId, referenceDoc);
+					published.set(row.mappingId, referenceDoc);
 				}
 				const referenceScopes = heldKeyedScopes(referenceDoc);
 				const visiblePrefixes = new Set(
@@ -279,11 +315,11 @@ export function keyedCaseOriginRepair(
 					),
 				);
 				const visibleMembers = new Set(
-					[...referenceScopes, ...heldKeyedScopes(before)].map(memberKey),
+					[...referenceScopes, ...heldKeyedScopes(before)].map(caseKeyMember),
 				);
 				const relatedRows = originRows.filter(
 					(other) =>
-						other.deploymentId === row.deploymentId &&
+						other.mappingId === row.mappingId &&
 						unknownLegacyRoots.has(targetPrefix(other)),
 				);
 				const missingPrefixes = new Set(
@@ -296,10 +332,12 @@ export function keyedCaseOriginRepair(
 						.map((other) => other.prefix),
 				);
 				const missingMembers = new Set(
-					relatedRows.map(memberKey).filter((key) => !visibleMembers.has(key)),
+					relatedRows
+						.map(caseKeyMember)
+						.filter((key) => !visibleMembers.has(key)),
 				);
-				olderScopes.set(row.deploymentId, [
-					...(olderScopes.get(row.deploymentId) ?? []),
+				olderScopes.set(row.mappingId, [
+					...(olderScopes.get(row.mappingId) ?? []),
 					...(await findHistoricScopes(
 						tx,
 						{
@@ -312,12 +350,12 @@ export function keyedCaseOriginRepair(
 					)),
 				]);
 			}
-			const unresolved = imports.unresolved.find(({ deploymentId, removed }) =>
+			const unresolved = imports.unresolved.find(({ mappingId, removed }) =>
 				removed.some(
 					({ operationUuid, caseType }) =>
 						!rows.some(
 							(row) =>
-								row.deploymentId === deploymentId &&
+								row.mappingId === mappingId &&
 								row.operationUuid === operationUuid &&
 								row.caseType === caseType,
 						),
@@ -327,6 +365,57 @@ export function keyedCaseOriginRepair(
 				throw new Error(
 					`App ${coordinate.appId} needs the earlier target identities for HQ import receipt ${unresolved.receiptId}. Use the identity archive from a matching checkpoint.`,
 				);
+			// Read-side adoption can replace its original source without any import
+			// receipt. An old case under a removed operation proves this ambiguity
+			// affects stored data and must be settled before reporting a clean scan.
+			const readClaims = adopted.filter(
+				({ mappingId, endedAt }) =>
+					endedAt !== null ||
+					originRows.some(
+						(row) =>
+							row.mappingId === mappingId && !currentPrefixes.has(row.prefix),
+					),
+			);
+			if (readClaims.length && coordinate.headSeq > 0) {
+				const historical = await publishedCaseKeyCandidates(
+					tx,
+					coordinate.appId,
+					coordinate.projectId,
+					coordinate.headSeq,
+				);
+				const unknown = historical.filter(
+					(scope) =>
+						!scopes.has(caseKeyMember(scope)) &&
+						readClaims.some(({ mappingId }) => {
+							if (known.has(JSON.stringify([mappingId, caseKeyMember(scope)])))
+								return false;
+							const prefix = authoredCaseIdPrefix({
+								appId: coordinate.appId,
+								...scope,
+							});
+							return !originRows.some(
+								(row) =>
+									row.mappingId === mappingId &&
+									row.caseType === scope.caseType &&
+									row.prefix === prefix,
+							);
+						}),
+				);
+				if (unknown.length) {
+					const prefixes = unknown.map((scope) =>
+						authoredCaseIdPrefix({ appId: coordinate.appId, ...scope }),
+					);
+					const { rows: stored } = await sql<{ present: boolean }>`
+						SELECT EXISTS (SELECT 1 FROM public.cases
+							WHERE app_id = ${coordinate.appId} AND project_id = ${coordinate.projectId}
+							AND left(case_id, 50) = ANY(${prefixes}::text[])) AS present
+					`.execute(tx);
+					if (stored[0]?.present)
+						throw new Error(
+							`App ${coordinate.appId} has cases written by a removed case change. Supply a verified checkpoint with its original HQ source.`,
+						);
+				}
+			}
 			return {
 				doc: convertKeyedCaseOrigins(
 					before,
