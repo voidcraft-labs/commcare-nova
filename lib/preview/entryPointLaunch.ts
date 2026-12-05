@@ -9,6 +9,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { entryPointInventory } from "@/lib/domain/entryPoints";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
@@ -140,6 +141,13 @@ export function prepareEntryPointLaunch(args: {
 			selection.caseIds.some((id) => !id)
 		)
 			return refuse("Choose the required cases and try again.");
+		if (
+			requirement.cardinality === "multiple" &&
+			selection.caseIds.some((id) => id.includes(","))
+		)
+			return refuse(
+				"Choose case IDs with no commas for a link that takes several cases.",
+			);
 		const selectedRows = selection.caseIds.map(
 			(id) => rows.get(id) ?? outsideRows.get(id),
 		);
@@ -148,7 +156,7 @@ export function prepareEntryPointLaunch(args: {
 				(row) =>
 					!row ||
 					!menuOffersRecordType(
-						args.doc.modules[requirement.moduleUuid],
+						menuWithInheritedCaseSettings(args.doc, requirement.moduleUuid),
 						row.case_type,
 					),
 			)
