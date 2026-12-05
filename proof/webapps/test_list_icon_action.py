@@ -22,6 +22,7 @@ def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
 
     from proof.matrix import ops
     from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
 
     document = webapps_documents[DOCUMENT]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
@@ -59,6 +60,8 @@ def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
                                  type="xsd:string")
 
             ops.set_form_source(author, project.app_id, 0, 0, read_results, what="read Search in the action form")
+            _pages.save_form_attributes(author, project.app_id, 0, 0, [("post_form_workflow", "root")],
+                                        "save the automatic form with a workflow supported by inline Search")
 
         held = held_app(project.unit, project.app_id)
         form = held.get_module(0).get_form(0)
