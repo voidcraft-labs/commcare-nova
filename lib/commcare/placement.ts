@@ -1235,7 +1235,7 @@ export function basicOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 	for (const operation of facts.operations) {
 		if (
 			plan.placements.get(operation.uuid)?.placement.kind !== "save-to-case" ||
-			operation.action !== "update" ||
+			(operation.action !== "update" && operation.action !== "close") ||
 			operation.target.kind !== "session" ||
 			operation.caseType !== caseType
 		)

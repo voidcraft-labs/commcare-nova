@@ -8,7 +8,7 @@ import pytest
 
 from proof.editors import pages
 from proof.editors.conftest import ADVANCED_APP, publish_hq_app
-from proof.editors.test_advanced_index_identifier import PARENT, _worker_case, _worker_database
+from proof.editors.test_advanced_index_identifier import PARENT, _edit_connections, _worker_case, _worker_database
 from proof.editors.test_advanced_unicode_transport import _profiles
 from proof.formplayer import apps
 from proof.formplayer.hq import serve
@@ -25,6 +25,73 @@ def _open_command(web, screen, label):
         if item["displayText"] == label
     ]
     return web.navigate([*map(str, screen.get("selections", ())), selected])
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize("reference", ["external.enrollment", "métrique"])
+def test_advanced_list_follows_a_restored_connection_this_app_does_not_write(
+    hq, formplayer_runner, editor_driver, evidence, reference,
+):
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer.test_receiving_answers import _questions
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_advanced import BASE
+
+    chosen, child = "selected-household", "selected-member"
+    database = _worker_database(
+        _worker_case(chosen, "household", "Selected household"),
+        _worker_case(child, "member", "Selected member", indices=((reference, "household", chosen, "child"),)),
+        _worker_case("different-connection", "member", "Different connection",
+                     indices=(("parent", "household", chosen, "child"),)),
+    )
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE"})
+    with hq_check(config) as (state, _):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = BASE.build(author)
+        for menu, form in BASE.vellum:
+            ops.builder_save(author, app_id, menu, form)
+        app = operations.held_app(state, app_id)
+        app.cloudcare_enabled = True
+        form_id = app.modules[1].forms[0].unique_id
+        app.save()
+        _edit_connections(editor_driver, state, app_id, form_id, reference, ["case_index.reference_id"])
+
+        def observe(phase, label):
+            kept = operations.held_app(state, app_id).get_form(form_id)
+            assert kept.actions.load_update_cases[-1].case_index.reference_id == reference
+            with serve(state, None, app_id, runner=formplayer_runner, database=database) as served:
+                with served.run(phase):
+                    web = apps.web(formplayer_runner, served)
+                    menu = _open_command(web, web.navigate(), "Member visits")
+                    assert screen_kind(menu) == "entities", menu
+                    members = web.navigate([*map(str, menu["selections"]), chosen])
+                    assert screen_kind(members) == "entities", members
+                    assert [row["id"] for row in members["entities"]] == [child], members
+                    current = web.navigate([*map(str, members["selections"]), child])
+                    if screen_kind(current) == "commands":
+                        current = _open_command(web, current, kept.name["en"])
+                    assert screen_kind(current) == "form", current
+                    questions = {question["caption"]: question for question in _questions(current["tree"])}
+                    submitted = web.submit(current["session_id"], {
+                        questions["Visited on"]["ix"]: "2026-01-30",
+                        questions[label]["ix"]: phase,
+                    })
+                    assert submitted["status"] == "success", submitted
+                    assert len(served.hq.submissions) == 1
+                    member = CommCareCase.objects.get_case(child, state.domain)
+                    neighbor = CommCareCase.objects.get_case("different-connection", state.domain)
+                    assert member.case_json["notes"] == phase
+                    assert "notes" not in neighbor.case_json
+                    assert [(row.identifier, row.referenced_id) for row in member.indices] == [(reference, chosen)]
+                    evidence(phase, {"connection": reference, "record": child, "notes": phase})
+
+        observe("hq-source", "Notes")
+        later_review = republish_linked_form(author, BASE, app_id, 1, 0, "/data/notes", reference)
+        observe("nova-reopened", "Record the visit for the linked case")
+        later_review()
 
 
 def test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route(hq, formplayer_runner, evidence):
