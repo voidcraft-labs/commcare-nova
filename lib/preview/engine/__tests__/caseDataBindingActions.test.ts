@@ -421,6 +421,8 @@ const EMPTY_CASE_DATABASE_PATCH = { rows: [], indices: [] } as const;
 function actionStore(overrides: Partial<CaseStore> = {}): CaseStore {
 	return {
 		query: appCaseQuery(),
+		readDetailCaseRows: vi.fn(),
+		readDetailFixtureRows: vi.fn(),
 		querySearchResults: vi.fn(),
 		readSearchResultInstance: vi.fn(),
 		readEndpointCaseFixture: vi.fn(),
