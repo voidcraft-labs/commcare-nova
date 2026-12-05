@@ -53,6 +53,16 @@ function nativeTextSearchValues(answer: string): string[] {
 	return parts;
 }
 
+/** The local predicate the inline datum applies to either result instance. */
+export function inlineSearchResultCondition(
+	module: Pick<Module, "caseListConfig" | "caseSearchConfig">,
+) {
+	const filter = module.caseListConfig?.filter;
+	return moduleFormsReadSearch(module) && filter !== undefined
+		? effectiveFilterForEmission(substituteUnansweredSearchInputs(filter))
+		: undefined;
+}
+
 /** A completed request has its own source order and cap. A search action's
  * Results use its primary matches; an inline datum applies its local detail
  * condition to the instance that arrived. */
@@ -238,12 +248,7 @@ export function completedSearchRequest(
 			values: [...new Set([...(saved?.values ?? []), ...endpointCaseIds])],
 		});
 	}
-	const resultCondition =
-		moduleFormsReadSearch(module) && module.caseListConfig?.filter !== undefined
-			? effectiveFilterForEmission(
-					substituteUnansweredSearchInputs(module.caseListConfig.filter),
-				)
-			: undefined;
+	const resultCondition = inlineSearchResultCondition(module);
 	let readsHitScore = searchResultsReadScore(module.caseListConfig);
 	if (resultCondition)
 		walkPropertyRefs(resultCondition, (property) => {

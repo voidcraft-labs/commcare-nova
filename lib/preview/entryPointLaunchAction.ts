@@ -13,6 +13,7 @@ import {
 	sealEndpointCaseArguments,
 } from "@/lib/case-store/postgres/previewCaseSelections";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
+import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import {
 	AppAccessError,
 	resolveAuthorizedAppSnapshot,
@@ -40,13 +41,23 @@ import {
 import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { parentCaseConstraint } from "./caseSelectionNavigation";
 import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./engine/caseDataBindingTelemetry";
+import { inlineSearchResultCondition } from "./engine/completedSearchRequest";
 import { SearchInputValuesError } from "./engine/dateRangeInputValidation";
 import { retainEndpointCaseFixture } from "./engine/endpointCaseFixture";
+import { caseListStepSession } from "./engine/entrySessionData";
 import type { SealedPreviewSelection } from "./engine/formOpeningSnapshot";
 import { previewLookupData } from "./engine/lookupEvaluation";
-import { searchInputInstanceValues } from "./engine/runtimeBindings";
+import {
+	previewCaseStoreBindings,
+	searchInputInstanceValues,
+} from "./engine/runtimeBindings";
+import {
+	evaluateEndpointCaseFixtureFilters,
+	SEARCH_CSQL_UNEVALUATED_MESSAGE,
+} from "./engine/searchCsqlRuntime";
 import { serverPreviewDataRefusalOf } from "./engine/serverDataRefusal";
 import {
 	serverRecordsRead,
@@ -62,9 +73,11 @@ import { prepareEntryPointLaunch } from "./entryPointLaunch";
 import type {
 	EntryPointLaunchResult,
 	EntryPointLaunchSelection,
+	EntryPointPreviewLaunch,
 	EntryPointSelection,
 	ListIconSource,
 } from "./entryPointLaunchTypes";
+import { previewMenuCaseContext } from "./menuProjection";
 
 const endpointArgumentEdit = z.strictObject({
 	appId: z.string().min(1),
@@ -92,6 +105,24 @@ const endpointArgumentEdit = z.strictObject({
 });
 
 class EndpointCaseArgumentsChanged extends Error {}
+
+function entrySelectionsBefore(
+	selections: EntryPointPreviewLaunch["menuSelections"],
+	requirements: readonly { moduleUuid: Uuid }[],
+	moduleUuid: Uuid,
+): EntryPointPreviewLaunch["menuSelections"] {
+	const position = requirements.findIndex(
+		(item) => item.moduleUuid === moduleUuid,
+	);
+	const earlier = new Set<string>(
+		requirements.slice(0, Math.max(0, position)).map((item) => item.moduleUuid),
+	);
+	return Object.fromEntries(
+		Object.entries(selections).filter(([key, choice]) =>
+			earlier.has(choice.firstMenuSupplier ?? key),
+		),
+	);
+}
 
 const entryCaseArgumentsChanged = {
 	kind: "refused",
@@ -433,7 +464,12 @@ export async function launchEntryPointAction(input: {
 				message:
 					"The app changed while the entry point was loading. Try again.",
 			};
-		if (result.kind === "ready" && pending.length && argumentRun) {
+		if (
+			result.kind === "ready" &&
+			pending.length &&
+			argumentRun &&
+			requirements?.available
+		) {
 			const db = await getCaseStoreDatabase();
 			const prepared = result.launch;
 			const saved = await db.transaction().execute(async (tx) => {
@@ -455,18 +491,101 @@ export async function launchEntryPointAction(input: {
 					({ moduleUuid }) => moduleUuid === fixture.moduleUuid,
 				);
 				if (!selection) return entryCaseArgumentsChanged;
-				// Formplayer loads the case fixture to rebuild the endpoint
-				// frame, then starts its Search again with these IDs as request
-				// extras. Forms read the result of that second request.
-				const supplier = menuWithInheritedCaseSettings(doc, fixture.moduleUuid);
-				await context.store.readEndpointCaseFixture({
-					appId: args.appId,
-					caseTypes: menuRecordTypes(
-						fixture.caseType,
-						supplier?.caseListConfig,
-					),
-					caseIds: selection.caseIds,
+				const supplier = menuWithInheritedCaseSettings(
+					doc,
+					fixture.searchModuleUuid,
+				);
+				if (!supplier) return entryCaseArgumentsChanged;
+				const before = entrySelectionsBefore(
+					prepared.menuSelections,
+					requirements.requiredSelections,
+					fixture.moduleUuid,
+				);
+				const caseScope = { ...doc, caseTypes: [...effectiveCaseTypes(doc)] };
+				const schemas = buildCaseTypeMap(doc);
+				const session = previewSessionValues(context.identity, context.device);
+				const step = caseListStepSession(doc, fixture.searchModuleUuid, {
+					menuSelections: before,
+					caseDatabase: database,
+					session,
 				});
+				const list = supplier.caseListConfig;
+				const query =
+					list &&
+					(await evaluateEndpointCaseFixtureFilters({
+						doc,
+						moduleUuid: fixture.searchModuleUuid,
+						caseListConfig: list,
+						session,
+						sessionData: step.data,
+						caseDatabase: database,
+						lookup,
+					}));
+				if (list && !query)
+					return { kind: "refused", message: SEARCH_CSQL_UNEVALUATED_MESSAGE };
+				const caseTypes = menuRecordTypes(fixture.caseType, list);
+				const resumeAtSearch = (
+					searchRecovery?: EntryPointPreviewLaunch["searchRecovery"],
+				): EntryPointLaunchResult => ({
+					kind: "ready",
+					claimCaseIds: [],
+					blankCaseIds: [],
+					launch: {
+						...prepared,
+						location: { kind: "cases", moduleUuid: fixture.searchModuleUuid },
+						formTarget: undefined,
+						menuSelections: before,
+						firstMenuSelections:
+							prepared.firstMenuSelections &&
+							entrySelectionsBefore(
+								prepared.firstMenuSelections,
+								requirements.requiredSelections,
+								fixture.moduleUuid,
+							),
+						ignoreDisplayConditions: false,
+						searchRecovery,
+					},
+				});
+				const initialFixture = await context.store.readEndpointCaseFixture({
+					appId: args.appId,
+					caseTypes: [...caseTypes, ...(query?.caseTypes ?? [])],
+					caseIds: query?.caseIds ?? selection.caseIds,
+					...(fixture.cardinality === "one" && {
+						scalarDatum: {
+							caseType: fixture.caseType,
+							additionalCaseTypes: caseTypes.slice(1),
+							caseTypeSchemas: schemas,
+							lookupTableSchemas:
+								lookupBundle &&
+								workerLookupSchemas(context.scope.projectId, lookupBundle),
+							bindings: {
+								...previewCaseStoreBindings(
+									session,
+									rules,
+									[],
+									new Map(),
+									args.viewerTimeZone ?? "UTC",
+								),
+								chosenCaseIds: step.chosenCaseIds,
+							},
+							parentCases: parentCaseConstraint(
+								doc,
+								fixture.searchModuleUuid,
+								previewMenuCaseContext(
+									caseScope,
+									fixture.searchModuleUuid,
+									before,
+								).parentCase,
+							),
+							predicate: inlineSearchResultCondition(supplier),
+						},
+					}),
+				});
+				if (
+					fixture.cardinality === "one" &&
+					!initialFixture.selectableIds?.includes(selection.caseIds[0])
+				)
+					return resumeAtSearch();
 				const locale = effectiveAppLocalization(doc.localization);
 				const language = locale.languageOrder.find(
 					(tag) => locale.wireCodes[tag] === context.device.appLanguage,
@@ -476,7 +595,7 @@ export async function launchEntryPointAction(input: {
 					{
 						appId: args.appId,
 						projectId: context.scope.projectId,
-						doc: { ...doc, caseTypes: [...effectiveCaseTypes(doc)] },
+						doc: caseScope,
 						identity: context.identity,
 						device: context.device,
 						deviceCases: database,
@@ -487,12 +606,12 @@ export async function launchEntryPointAction(input: {
 						},
 						language,
 						timeZone: args.viewerTimeZone ?? "UTC",
-						caseTypeSchemas: buildCaseTypeMap(doc),
+						caseTypeSchemas: schemas,
 						restoreScope: context.restoreScope,
-						selections: prepared.menuSelections,
+						selections: before,
 					},
 					{
-						moduleUuid: fixture.moduleUuid,
+						moduleUuid: fixture.searchModuleUuid,
 						completeForForm: true,
 						endpointCaseIds: selection.caseIds,
 					},
@@ -524,39 +643,25 @@ export async function launchEntryPointAction(input: {
 							kind: "refused",
 							message: `Search couldn't select case “${unavailableCaseId}” from this link.`,
 						};
-					const { [fixture.moduleUuid]: _failedSelection, ...menuSelections } =
-						prepared.menuSelections;
-					return {
-						kind: "ready",
-						claimCaseIds: [],
-						blankCaseIds: [],
-						launch: {
-							...prepared,
-							location: { kind: "cases", moduleUuid: fixture.moduleUuid },
-							formTarget: undefined,
-							menuSelections,
-							ignoreDisplayConditions: false,
-							searchRecovery: {
-								moduleUuid: fixture.moduleUuid,
-								state: {
-									kind: "completed",
-									attempt: 1,
-									submission: `${argumentRun}-${fixture.moduleUuid}`,
-									answers: Object.fromEntries(worker.search.inputValues),
-									matchCount: snapshot.totalMatches,
-									listsNoRow: true,
-									unavailableEndpointCaseId: unavailableCaseId,
-								},
-							},
+					return resumeAtSearch({
+						moduleUuid: fixture.searchModuleUuid,
+						state: {
+							kind: "completed",
+							attempt: 1,
+							submission: `${argumentRun}-${fixture.moduleUuid}`,
+							answers: Object.fromEntries(worker.search.inputValues),
+							matchCount: snapshot.totalMatches,
+							listsNoRow: true,
+							unavailableEndpointCaseId: unavailableCaseId,
 						},
-					};
+					});
 				}
 				completed.push({
-					menu: fixture.moduleUuid,
+					menu: fixture.searchModuleUuid,
 					submission: `${argumentRun}-${fixture.moduleUuid}`,
 					answers: [
 						...searchInputInstanceValues(
-							supplier?.caseListConfig?.searchInputs ?? [],
+							supplier.caseListConfig?.searchInputs ?? [],
 							worker.search.inputValues,
 						),
 					],

@@ -34,7 +34,9 @@ export type EntryPointRequirements =
 			availableCreations: EntryPointCreationRequirement[];
 			caseFixtures: readonly {
 				readonly moduleUuid: Uuid;
+				readonly searchModuleUuid: Uuid;
 				readonly caseType: string;
+				readonly cardinality: "one" | "multiple";
 			}[];
 	  }
 	| { available: false; message: string };
@@ -73,7 +75,15 @@ export function createEntryPointRequirements(doc: BlueprintDoc) {
 						(row) => row.argumentId === step.datum.query?.nextDatumId,
 					);
 					return source
-						? [{ moduleUuid: source.moduleUuid, caseType: step.datum.caseType }]
+						? [
+								{
+									moduleUuid: source.moduleUuid,
+									searchModuleUuid:
+										step.datum.query.searchModuleUuid ?? source.moduleUuid,
+									caseType: step.datum.caseType,
+									cardinality: source.cardinality,
+								},
+							]
 						: [];
 				}),
 				requiredCreations: projection.requiredCreations.map(creation),

@@ -36,7 +36,10 @@ import type { CsqlNode } from "@/lib/commcare/csql/tree";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
-import { emitSearchFilterValue } from "@/lib/commcare/suite/case-search/nativeFilters";
+import {
+	emitSearchFilterValue,
+	searchRequestKey,
+} from "@/lib/commcare/suite/case-search/nativeFilters";
 import { getAdvancedArmPredicates } from "@/lib/commcare/suite/case-search/searchPrompts";
 import {
 	composeXPathQueryClauses,
@@ -133,6 +136,8 @@ export interface SearchCsqlWorld {
 	readonly caseListConfig: CaseListConfig;
 	/** Every value the search carries, hidden inputs' included. */
 	readonly answers: SearchInputValues;
+	/** The endpoint's first case fixture sends only its own query keys. */
+	readonly queryFilterKeys?: ReadonlySet<Uuid>;
 	readonly session: PreviewSearchSessionValues;
 	/** The datums supplied before the module's case list step. */
 	readonly sessionData?: Readonly<Record<string, string>>;
@@ -265,6 +270,41 @@ export function resendingWhenSuperseded(
 	};
 }
 
+/** Evaluate just the saved case-selection keys the stack sends to the fixture endpoint. */
+export async function evaluateEndpointCaseFixtureFilters(
+	world: Omit<SearchCsqlWorld, "answers" | "queryFilterKeys">,
+) {
+	const keys = ["case_id", "case_type"] as const;
+	const filters = (world.caseListConfig.searchFilters ?? []).filter(
+		(filter) =>
+			"value" in filter && keys.some((key) => key === searchRequestKey(filter)),
+	);
+	const result =
+		filters.length > 0
+			? await evaluateSearchCsqlRuntime({
+					...world,
+					answers: new Map(),
+					queryFilterKeys: new Set(filters.map(({ uuid }) => uuid)),
+				})
+			: undefined;
+	if (result?.unevaluated) return;
+	const values = (key: (typeof keys)[number]) =>
+		filters.flatMap((filter) => {
+			const value =
+				searchRequestKey(filter) === key
+					? result?.filterValues?.[filter.uuid]
+					: undefined;
+			return value === undefined ? [] : [value];
+		});
+	const caseIds = values("case_id");
+	return {
+		caseIds: filters.some((filter) => searchRequestKey(filter) === "case_id")
+			? caseIds
+			: undefined,
+		caseTypes: values("case_type"),
+	};
+}
+
 /**
  * Evaluate a search's runtime pieces over the Search screen's world, in the
  * order Core evaluates the request. `undefined` when the search has no
@@ -293,12 +333,15 @@ export async function evaluateSearchCsqlRuntime(
 	onDevice?: SearchCsqlDeviceEvaluator,
 	signal?: AbortSignal,
 ): Promise<SearchCsqlRuntimeWire | undefined> {
-	const clauses = searchCsqlClauses(
-		world.doc,
-		world.moduleUuid,
-		world.caseListConfig,
-		world.lookup?.naming,
-	);
+	const clauses =
+		world.queryFilterKeys === undefined
+			? searchCsqlClauses(
+					world.doc,
+					world.moduleUuid,
+					world.caseListConfig,
+					world.lookup?.naming,
+				)
+			: undefined;
 	if (clauses === undefined && !world.caseListConfig.searchFilters?.length)
 		return undefined;
 	const bindings = {
@@ -383,7 +426,12 @@ export async function evaluateSearchCsqlRuntime(
 	let unevaluated = false;
 	const filterValues: Record<string, string> = {};
 	for (const filter of world.caseListConfig.searchFilters ?? []) {
-		if (!("value" in filter)) continue;
+		if (
+			!("value" in filter) ||
+			(world.queryFilterKeys !== undefined &&
+				!world.queryFilterKeys.has(filter.uuid))
+		)
+			continue;
 		const result = await piece(
 			emitSearchFilterValue(
 				filter.value,

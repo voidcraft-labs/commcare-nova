@@ -8232,15 +8232,26 @@ it.each([
 	{ caseIds: ["outside"] },
 	{ caseIds: ["outside"], hiddenButton: true },
 	{ caseIds: ["outside"], startingCasePrompt: true },
+	{ caseIds: ["held"], filter: "results" },
+	{ caseIds: ["held"], filter: "results", defaultResults: true },
+	{ caseIds: ["held"], filter: "request" },
+	{ caseIds: ["held"], savedCaseId: "outside" },
 	{ caseIds: ["outside", "held", "outside"] },
 	{ caseIds: [...Array<string>(100).fill("outside"), "held"] },
 	{ caseIds: ["outside", "held", "outside"], filter: "request" },
 	{ caseIds: ["outside", "held", "outside"], filter: "results" },
 ])(
 	"signs the rebuilt Search before opening a form from its link (%#)",
-	async ({ caseIds, filter, hiddenButton, startingCasePrompt }) => {
+	async ({
+		caseIds,
+		filter,
+		hiddenButton,
+		startingCasePrompt,
+		defaultResults,
+		savedCaseId,
+	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic inline endpoint");
-		const app = `signed-case-fixture-${filter ?? caseIds.length}-${hiddenButton ? "hidden" : startingCasePrompt ? "prompt" : "ordinary"}`;
+		const app = `signed-case-fixture-${filter ?? caseIds.length}-${caseIds[0]}-${hiddenButton ? "hidden" : startingCasePrompt ? "prompt" : (savedCaseId ?? "ordinary")}-${defaultResults ? "default" : "ask"}`;
 		const several = caseIds.length > 1;
 		const seesHeld = several || startingCasePrompt;
 		const endpoint = testUuid("inline-case-fixture-entry-point");
@@ -8267,6 +8278,7 @@ it.each([
 						caseType: "person",
 						caseSearchConfig: {
 							formsReadSearch: true,
+							...(defaultResults && { workflow: "skipToResults" }),
 							...(hiddenButton && {
 								searchButtonDisplayCondition: { kind: "match-none" },
 							}),
@@ -8280,6 +8292,15 @@ it.each([
 										uuid: testUuid("inline-case-fixture-region"),
 										target: { kind: "property", property: "region" },
 										value: term(literal("north")),
+									},
+								],
+							}),
+							...(savedCaseId && {
+								searchFilters: [
+									{
+										uuid: testUuid("inline-case-fixture-explicit-id"),
+										target: { kind: "record-id" },
+										value: term(literal(savedCaseId)),
 									},
 								],
 							}),
@@ -8407,7 +8428,9 @@ it.each([
 			device: linkDevice,
 			selections: [{ moduleUuid, caseIds }],
 		});
-		if (filter !== undefined) {
+		if (filter !== undefined || savedCaseId !== undefined) {
+			const droppedBeforeReplay =
+				savedCaseId !== undefined || (!several && filter === "results");
 			if (launched.kind !== "ready")
 				throw new Error(launched.message, {
 					cause: vi.mocked(log.error).mock.lastCall?.[1],
@@ -8418,14 +8441,16 @@ it.each([
 				launch: {
 					location: { kind: "cases", moduleUuid },
 					formTarget: undefined,
-					searchRecovery: {
-						moduleUuid,
-						state: {
-							kind: "completed",
-							listsNoRow: true,
-							unavailableEndpointCaseId: "held",
-						},
-					},
+					searchRecovery: droppedBeforeReplay
+						? undefined
+						: {
+								moduleUuid,
+								state: {
+									kind: "completed",
+									listsNoRow: true,
+									unavailableEndpointCaseId: "held",
+								},
+							},
 				},
 			});
 			expect(
