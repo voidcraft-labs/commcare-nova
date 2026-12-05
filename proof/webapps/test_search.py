@@ -3151,7 +3151,7 @@ def test_search_locale_keys_keep_interior_but_not_trailing_space_or_equals(
 @pytest.mark.parametrize("scenario", [
     "explicit-blank", "system-value", "row-only", "restored-count",
     "default-visible", "default-hidden", "default-empty", "default-address",
-    "formatted", "translated", "inline-default-name", "inline-custom-name",
+    "formatted", "translated", "reversed-roster-guard", "inline-default-name", "inline-custom-name",
     "list-first-without-flag", "list-first-casedb", "list-first-results",
 ])
 def test_search_calculation_distinguishes_input_and_record_sources(
@@ -3193,6 +3193,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         "inline-default-name": f"string({field})",
         "inline-custom-name": f"string({field})",
         "translated": f"if(count({field}) > 0, $present, $missing)",
+        "reversed-roster-guard": f"string({field})",
         "list-first-without-flag": f"string({field})",
         "list-first-casedb": f"string({field})",
         "list-first-results": f"string({field})",
@@ -3200,6 +3201,8 @@ def test_search_calculation_distinguishes_input_and_record_sources(
     formula = f"if(count(current()/../../results) > 0, concat('Found: ', {values[scenario]}), concat('Local: ', ./case_name))"
     if scenario == "translated":
         formula = f"if(count(current()/../../results) > 0, {values[scenario]}, $local)"
+    if scenario == "reversed-roster-guard":
+        formula = f"if(0 >= count(current()/../../results), concat('Local: ', ./case_name), concat('Found: ', {values[scenario]}))"
     list_first = scenario.startswith("list-first-")
     default_launch = scenario.startswith("default-")
     legacy_flag = list_first and scenario != "list-first-without-flag"
@@ -3254,7 +3257,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             prompt.input_ = ""
         if scenario == "formatted":
             prompt.default_value = "''"
-        if scenario in ("system-value", "default-hidden") or inline_search:
+        if scenario in ("system-value", "default-hidden", "reversed-roster-guard") or inline_search:
             prompt.hidden = True
             prompt.exclude = True
             prompt.input_ = ""
@@ -3305,6 +3308,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         expected = {
             "explicit-blank": [(False, "Missing"), (True, "Present")],
             "system-value": [(False, "Seeded on entry")],
+            "reversed-roster-guard": [(False, "Seeded on entry")],
             "row-only": [(False, client.name)],
             "restored-count": [(False, "2")],
             "default-visible": [(False, "Seeded on entry"), (True, "Manually entered")],

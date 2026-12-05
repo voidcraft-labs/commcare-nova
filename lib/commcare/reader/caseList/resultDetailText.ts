@@ -68,6 +68,46 @@ export function readResultDetailText(
 		: undefined;
 }
 
+/**
+ * A count is nonnegative. These tests distinguish an absent results roster
+ * from a present one without depending on its size.
+ */
+function rosterBranch(
+	condition: FormSyntax,
+	count: FormSyntax,
+): "then" | "else" | undefined {
+	const node = ungroup(condition);
+	if (!node) return;
+	const negated = call(node, "not", 1);
+	if (negated) {
+		const branch = rosterBranch(negated[0], count);
+		if (branch !== undefined) return branch === "then" ? "else" : "then";
+		return;
+	}
+	if (node.kind !== "binary") return;
+	const left = ungroup(node.left);
+	const right = ungroup(node.right);
+	if (!left || !right) return;
+	const leftCounts = sameSyntax(left, count);
+	const operand = leftCounts ? right : left;
+	if (operand.kind !== "number" || operand.value !== 0) return;
+	if (!(leftCounts || sameSyntax(right, count))) return;
+	switch (node.op) {
+		case "=":
+			return "else";
+		case "!=":
+			return "then";
+		case ">":
+			return leftCounts ? "then" : undefined;
+		case "<":
+			return leftCounts ? undefined : "then";
+		case "<=":
+			return leftCounts ? "else" : undefined;
+		case ">=":
+			return leftCounts ? undefined : "else";
+	}
+}
+
 /** Split an authored lazy roster choice into separately typed slots. A
  * Search-only screen can also keep an unguarded value when it has no local
  * evaluation. The reader checks supply and reachability before allowing it. */
@@ -82,13 +122,10 @@ export function readSearchResultFormula(
 	const parsed = readFormSyntax(source);
 	if (!parsed.ok || !parsed.node) return;
 	const roster = readFormSyntax(
-		serializeWire(
-			w.gt(w.call("count", [resultRosterNode(options.roster)]), w.num(0)),
-			{
-				target: "hq-json",
-				interpolation: "none",
-			},
-		).text,
+		serializeWire(w.call("count", [resultRosterNode(options.roster)]), {
+			target: "hq-json",
+			interpolation: "none",
+		}).text,
 	);
 	const outer = call(parsed.node, "if", 3) ?? call(parsed.node, "cond", 3);
 	const readsAnswer = (root: FormSyntax): boolean => {
@@ -100,17 +137,17 @@ export function readSearchResultFormula(
 		});
 		return found;
 	};
-	if (
-		outer !== undefined &&
-		roster.ok &&
-		roster.node &&
-		sameSyntax(outer[0], roster.node)
-	) {
-		if (readsAnswer(outer[2])) return;
-		return {
-			result: source.slice(outer[1].from, outer[1].to),
-			local: source.slice(outer[2].from, outer[2].to),
-		};
+	if (outer !== undefined && roster.ok && roster.node) {
+		const branch = rosterBranch(outer[0], roster.node);
+		if (branch !== undefined) {
+			const [result, local] =
+				branch === "then" ? [outer[1], outer[2]] : [outer[2], outer[1]];
+			if (readsAnswer(local)) return;
+			return {
+				result: source.slice(result.from, result.to),
+				local: source.slice(local.from, local.to),
+			};
+		}
 	}
 	if (options.searchOnly && readsAnswer(parsed.node)) return { result: source };
 }

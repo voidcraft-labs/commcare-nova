@@ -41,6 +41,21 @@ describe("Search result formula scope", () => {
 		).toEqual({ result });
 	});
 
+	it.each([
+		["count(current()/../../results) != 0", false],
+		["0 < count(current()/../../results)", false],
+		["not(count(current()/../../results) = 0)", false],
+		["count(current()/../../results) <= 0", true],
+		["0 >= count(current()/../../results)", true],
+	])("keeps the branch selected by the roster test %s", (guard, inverted) => {
+		const branches = inverted ? [local, result] : [result, local];
+		expect(
+			readSearchResultFormula(`if(${guard}, ${branches.join(", ")})`, options),
+		).toEqual({
+			result,
+			local,
+		});
+	});
 	it("keeps different case-only values for Search and ordinary openings", () => {
 		const result = "concat('Found: ', ./case_name)";
 		const local = "concat('Local: ', ./case_name)";
@@ -401,7 +416,11 @@ describe("standalone Search result-detail text", () => {
 					suffix: "]",
 				});
 			} else {
-				expect(calculated.searchResultDetail).toEqual({ text: "entered=[]" });
+				expect(calculated.searchResultDetail).toEqual({
+					unboundInputName: "foreign_marker",
+					prefix: "entered=[",
+					suffix: "]",
+				});
 				expect(closedCodes(outcome)).toEqual([]);
 			}
 		},
