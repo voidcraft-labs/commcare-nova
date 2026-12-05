@@ -751,7 +751,9 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 			"member" in ref && "rowUuid" in ref.member
 				? `${ref.member.columnUuid}/${ref.member.rowUuid}`
 				: "member" in ref && "columnUuid" in ref.member
-					? ref.member.columnUuid
+					? "branch" in ref.member && ref.member.branch === "search-result"
+						? `${ref.member.columnUuid}/search-result`
+						: ref.member.columnUuid
 					: "member" in ref && "sortUuid" in ref.member
 						? ref.member.sortUuid
 						: undefined;
@@ -786,15 +788,21 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 				at(`case_list_sort_expression/${uuid}`, rule?.expression),
 			);
 		},
-		column: (columnUuid) => {
+		column: (columnUuid, branch) => {
 			const column = mod.caseListConfig?.columns.find(
 				(one) => one.uuid === columnUuid,
 			);
-			return column?.kind === "calculated"
+			if (column?.kind !== "calculated") return undefined;
+			return branch === "search-result"
 				? levelControl(
-						at(`case_list_column_expression/${columnUuid}`, column.expression),
+						at(
+							`case_list_column_expression/${columnUuid}/search-result`,
+							column.searchResultCalculation?.expression,
+						),
 					)
-				: undefined;
+				: levelControl(
+						at(`case_list_column_expression/${columnUuid}`, column.expression),
+					);
 		},
 		filter: () =>
 			levelControl(at("case_list_filter", mod.caseListConfig?.filter)),
