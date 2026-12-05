@@ -4,6 +4,7 @@ import type { BuilderSessionState } from "@/lib/session/store";
 import type {
 	PreviewCaseTarget,
 	PreviewMenuCaseSelection,
+	PreviewSearchState,
 } from "@/lib/session/types";
 import type { ReceiptRunTransition } from "./engine/formOpeningSnapshot";
 
@@ -68,6 +69,10 @@ export interface EntryPointPreviewLaunch {
 	readonly personaUuid?: string;
 	readonly menuSelections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 	readonly formTarget?: PreviewCaseTarget;
+	readonly searchRecovery?: {
+		readonly moduleUuid: Uuid;
+		readonly state: Extract<PreviewSearchState, { kind: "completed" }>;
+	};
 	readonly firstMenuSelections?: Readonly<
 		Record<string, PreviewMenuCaseSelection>
 	>;

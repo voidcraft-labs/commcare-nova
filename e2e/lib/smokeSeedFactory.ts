@@ -48,6 +48,7 @@ import {
 } from "@/lib/db/threads";
 import { writeThreadTranscript } from "@/lib/db/threadTranscript";
 import { canonicalLookupTable } from "@/lib/deployment/hqResourceBaseline";
+import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
 import { managedLookupContentOf } from "@/lib/deployment/reading/projectData/lookupTables";
 import { planManagedPlaces } from "@/lib/deployment/reading/projectData/places";
 import {
@@ -867,11 +868,24 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
-	async function seedBatchDeepLink(inline: boolean) {
+	async function seedBatchDeepLink(
+		search: Parameters<typeof buildBatchDeepLinkBlueprint>[1],
+	) {
 		const seed = BATCH_DEEP_LINK_SEED;
 		const appId = await seedRuntimeApp(seed.appName, (appId) =>
-			buildBatchDeepLinkBlueprint(appId, inline),
+			buildBatchDeepLinkBlueprint(appId, search),
 		);
+		if (search === "filtered") {
+			const settings = await setPreviewSearchSettings(
+				{ appId, projectId: seedProjectId },
+				SEED.userId,
+				{ kind: "local" },
+				"0",
+				{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+			);
+			if (settings.kind !== "saved")
+				throw new Error("Could not confirm the Search matcher.");
+		}
 		for (const name of ["Alpha", "Bravo", "Control"])
 			await caseStore.insert({
 				appId,
@@ -879,7 +893,10 @@ export async function createSmokeBuilders(
 					case_type: seed.caseType,
 					case_name: name,
 					status: "open",
-					properties: {},
+					properties:
+						search === "filtered"
+							? { region: name === "Alpha" ? "south" : "north" }
+							: {},
 				},
 			});
 		return {
@@ -1526,8 +1543,9 @@ export async function createSmokeBuilders(
 				},
 			};
 		},
-		"batch-deep-link": () => seedBatchDeepLink(false),
-		"batch-inline-deep-link": () => seedBatchDeepLink(true),
+		"batch-deep-link": () => seedBatchDeepLink("none"),
+		"batch-inline-deep-link": () => seedBatchDeepLink("inline"),
+		"batch-filtered-deep-link": () => seedBatchDeepLink("filtered"),
 		"deep-links": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
 				SEED.userId,

@@ -2434,6 +2434,21 @@ retains this Search data under the same app, Project, worker, session, link
 and Preview run as the selected records. A later update to a case can change
 the current restore without replacing the retained Search result.
 
+The query still runs when the menu hides the ordinary Search button. After
+the request and the selection screen's filter, Formplayer must be able to
+select every occurrence in the link. A failed selection returns the query's
+empty Results with the unavailable case identified, before opening or
+submitting a form. Preview installs that Results state and lets Search again
+clear it. A list icon leaves the worker on the original list when its
+background form cannot open. Successful icon opens use the same signed Search
+data, then return to that list on submission.
+
+The installed Android endpoint stack makes no remote Search request.
+`proof/android/test_navigation.py` holds a form with no Search read, a guarded
+read whose branch is skipped, and a calculation that stops on the missing
+instance. This is part of the original Web Apps platform boundary for apps
+whose forms read Search.
+
 ## `commcare_project` comes from the deployment record
 
 Preview names the project space a worker signed into exactly when one
