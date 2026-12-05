@@ -21,16 +21,21 @@ import {
 	searchResultDetailColumns,
 	showsSearchResultOnDetail,
 } from "@/lib/domain/searchResultDetail";
+import { locationFixtureRows } from "@/lib/organization/footprint";
 import { caseColumnLabel } from "../caseColumnLabel";
 import { ordinaryCaseResultCell } from "../caseMap";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
 import { tileResultsColumns } from "../caseTileRendering";
 import {
 	type ColumnDisplayContext,
+	projectCalculatedValue,
 	projectColumnDisplay,
 	resolveCalculatedTemporalType,
 } from "../columnDisplay";
-import { readCaseData } from "../engine/caseDataBindingHelpers";
+import {
+	readCaseData,
+	readDetailRecordsPage,
+} from "../engine/caseDataBindingHelpers";
 import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
 import { previewCaseListOrderLocale } from "../engine/caseListOrder";
 import { previewSessionValues } from "../engine/identity";
@@ -43,6 +48,7 @@ import {
 	searchResultDetailProjection,
 	submittedSearchResultDetailAnswers,
 } from "../engine/searchResultDetailProjection";
+import { detailSearchSnapshot } from "../engine/searchResultsSnapshot";
 import { recordsReadSearch, searchedReading } from "../engine/serverSearchRead";
 import {
 	columnOutputWording,
@@ -91,7 +97,7 @@ export async function appTestDetails(
 		throw new AppTestActionError("Select the required parent record first.");
 	const searched = recordsReadSearch(mod, screen.source);
 	const reading = searchedReading(searched);
-	const storedRow = await readDisplayRow(
+	const selectedRead = displayRowArgs(
 		context,
 		scope,
 		mod.uuid,
@@ -101,6 +107,10 @@ export async function appTestDetails(
 		screen.source.searchAnswers,
 		parentCaseConstraint(context.doc, screen.moduleUuid, selected.parentCase),
 	);
+	const storedRow = await readingSurface("list", () =>
+		readCaseData(context.store, selectedRead),
+	);
+
 	// The server persisted these submitted answers with the exact page the
 	// test selected from. A Search draft cannot enter a Details step.
 	const columns =
@@ -166,8 +176,77 @@ export async function appTestDetails(
 	const localized = workerLocalizedValues(context.doc, context.language);
 	const active =
 		tabs?.find(({ tab }) => tab.uuid === screen.tabUuid) ?? tabs?.[0];
+	const recordPage =
+		active?.tab.rowSource && result.kind === "row"
+			? await readingSurface("list", () =>
+					readDetailRecordsPage(context.store, {
+						doc: context.doc,
+						module: context.doc.modules[screen.moduleUuid],
+						language: context.language,
+						selected: {
+							...selectedRead,
+							deviceCasePatch: localDeviceCasePatch(state.deviceCases),
+						},
+						resultSnapshot:
+							screen.source.resultSnapshot &&
+							detailSearchSnapshot(
+								screen.source.resultSnapshot,
+								scope.appId,
+								scope.projectId,
+								context.restoreScope,
+							),
+						row: result.row,
+						tabId: active.tab.uuid,
+						offset: screen.offset ?? 0,
+						limit: 40,
+						loadPlaces: async () => {
+							const persona =
+								state.personaUuid && context.doc.personas?.[state.personaUuid];
+							return persona
+								? locationFixtureRows(context.doc, persona, context.locations)
+								: [];
+						},
+					}),
+				)
+			: undefined;
+	const projectRecordRows =
+		recordPage &&
+		active &&
+		appTestCellProjector(
+			context,
+			screen.moduleUuid,
+			"detail",
+			recordPage.kind === "cases"
+				? searchedReading(recordPage.reading === "results")
+				: reading,
+			{
+				start: active.start,
+				end: active.end,
+				hidden: context.doc.modules[screen.moduleUuid].caseListConfig
+					?.detailTile
+					? []
+					: (active.tab.orderFields ?? []),
+				caseType: recordPage.kind === "cases" ? recordPage.caseType : undefined,
+			},
+		);
+	const records = recordPage &&
+		projectRecordRows && {
+			offset: recordPage.offset,
+			hasMore: recordPage.hasMore,
+			rows:
+				recordPage.kind === "cases"
+					? recordPage.rows.map((row) => ({
+							id: row.case_id,
+							fields: projectRecordRows(row),
+						}))
+					: recordPage.rows.map((row) => ({
+							id: row.id,
+							fields: projectRecordRows({ fixture: row.calculated }),
+						})),
+		};
 	return {
 		result,
+		...(records && { records }),
 		tabs: tabs?.map(({ tab }) => ({
 			uuid: tab.uuid,
 			title: workerDetailTabTitle(
@@ -188,7 +267,7 @@ export async function appTestDetails(
 
 /** The rendered layout can be supplied by another menu. The caller carries
  * the selected case and its read population separately from that layout. */
-async function readDisplayRow(
+function displayRowArgs(
 	context: AppTestContext,
 	scope: AppTestScope,
 	moduleUuid: Uuid,
@@ -203,42 +282,42 @@ async function readDisplayRow(
 	if (!menu?.caseType || !config)
 		throw new AppTestActionError("This case layout is unavailable.");
 	const caseType = menu.caseType;
-	return readingSurface("list", () =>
-		readCaseData(context.store, {
-			appId: scope.appId,
-			caseType,
-			caseId,
-			caseListConfig: config,
-			contextModuleUuid: moduleUuid,
-			reading: searchedReading(searched),
-			ancestorDepth: 0,
-			locale: previewCaseListOrderLocale(
-				context.doc,
-				caseType,
-				context.language,
-			),
-			caseTypeSchemas: context.caseTypeSchemas,
-			parentCase,
-			bindings: previewCaseStoreBindings(
-				previewSessionValues(context.identity, context.device),
-				context.rules,
+	return {
+		appId: scope.appId,
+		caseType,
+		caseId,
+		caseListConfig: config,
+		contextModuleUuid: moduleUuid,
+		reading: searchedReading(searched),
+		ancestorDepth: 0,
+		locale: previewCaseListOrderLocale(context.doc, caseType, context.language),
+		caseTypeSchemas: context.caseTypeSchemas,
+		parentCase,
+		bindings: previewCaseStoreBindings(
+			previewSessionValues(context.identity, context.device),
+			context.rules,
+			config.searchInputs,
+			withSearchInputExpressionValues(
 				config.searchInputs,
-				withSearchInputExpressionValues(
-					config.searchInputs,
-					new Map(answers?.map((row) => [row.name, row.value])),
-					"tool",
-				),
-				context.clock.timeZone,
+				new Map(answers?.map((row) => [row.name, row.value])),
+				"tool",
 			),
-			lookupTableSchemas: workerLookupSchemas(scope.projectId, context.lookup),
-			// A record chosen from a search's Results reads as the search found it.
-			...(searched
-				? { searchPopulation: { heldBy: context.restoreScope } }
-				: {
-						restoreScope: context.restoreScope,
-						deviceCasePatch: localDeviceCasePatch(deviceCases),
-					}),
-		}),
+			context.clock.timeZone,
+		),
+		lookupTableSchemas: workerLookupSchemas(scope.projectId, context.lookup),
+		// A record chosen from a search's Results reads as the search found it.
+		...(searched
+			? { searchPopulation: { heldBy: context.restoreScope } }
+			: {
+					restoreScope: context.restoreScope,
+					deviceCasePatch: localDeviceCasePatch(deviceCases),
+				}),
+	} satisfies Parameters<typeof readCaseData>[1];
+}
+
+async function readDisplayRow(...args: Parameters<typeof displayRowArgs>) {
+	return readingSurface("list", () =>
+		readCaseData(args[0].store, displayRowArgs(...args)),
 	);
 }
 
@@ -383,10 +462,16 @@ export function appTestCellProjector(
 	surface: "list" | "detail",
 	/** What the read the cells come from stands for (`searchedReading`). */
 	reading: CaseQueryReading,
+	recordColumns?: {
+		start: number;
+		end: number;
+		hidden: readonly Uuid[];
+		caseType?: string;
+	},
 ) {
 	const mod = projectWorkerModule(context.doc, context.language, moduleUuid);
 	if (!mod) throw new AppTestActionError("This menu is unavailable.");
-	const columns = mod.caseListConfig
+	const allColumns = mod.caseListConfig
 		? orderedColumns(mod.caseListConfig, surface).filter((column) =>
 				surface === "list"
 					? column.visibleInList !== false &&
@@ -395,19 +480,25 @@ export function appTestCellProjector(
 					: column.visibleInDetail !== false,
 			)
 		: [];
+	const columns = recordColumns
+		? allColumns
+				.slice(recordColumns.start, recordColumns.end)
+				.filter(({ uuid }) => !recordColumns.hidden.includes(uuid))
+		: allColumns;
+	const caseType = recordColumns?.caseType ?? mod.caseType;
 	const caseTypes = effectiveCaseTypes(context.doc);
 	// A Search's Results and its Details read results rows; a browse list
 	// and its Details read casedb rows.
 	const columnsReading = reading.columns;
 	const localizedValues = workerLocalizedValues(context.doc, context.language);
 	const properties = projectLocalizedCaseProperties(
-		mod.caseType,
-		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [],
+		caseType,
+		caseTypes.find((type) => type.name === caseType)?.properties ?? [],
 		localizedValues,
 	);
 	const related = relatedColumnProperties(
 		mod.caseListConfig,
-		mod.caseType,
+		caseType,
 		caseTypes,
 		localizedValues,
 	);
@@ -420,7 +511,7 @@ export function appTestCellProjector(
 		relatedProperties: related,
 		...columnOutputWording(
 			mod.caseListConfig,
-			mod.caseType,
+			caseType,
 			caseTypes,
 			properties,
 			related,
@@ -464,7 +555,11 @@ export function appTestCellProjector(
 			projectProseTemplate(template, context.doc).text,
 	};
 	return (
-		row: import("../engine/caseDataBindingTypes").CaseRowWithCalculated,
+		row:
+			| import("../engine/caseDataBindingTypes").CaseRowWithCalculated
+			| {
+					fixture: import("@/lib/case-store/store").DetailFixtureRow["calculated"];
+			  },
 	) =>
 		columns.map((col) => {
 			const column = projectWorkerColumn(
@@ -485,7 +580,12 @@ export function appTestCellProjector(
 					column.kind === "calculated" && column.showAs
 						? column.showAs
 						: column.kind,
-				...projectColumnDisplay(column, row, display),
+				...("fixture" in row
+					? projectCalculatedValue(
+							row.fixture[column.uuid],
+							display.calculatedTemporalTypes.get(column.uuid),
+						)
+					: projectColumnDisplay(column, row, display)),
 			};
 		});
 }

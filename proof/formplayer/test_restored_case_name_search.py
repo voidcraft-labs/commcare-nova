@@ -96,7 +96,7 @@ def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driv
 
 
 def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_name, *, evidence=None,
-                      expected_finding=None, review_prompt=None):
+                      expected_finding=None, review_prompt=None, detail_tab=None):
     from corehq import privileges
 
     from proof.hq import redis as hq_redis
@@ -148,10 +148,38 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
     edited = operations.held_app(unit, app_id)
     assert edited.modules[menu_index].unique_id == module.unique_id
     assert edited.modules[menu_index].name["en"] == changed_name
-    reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+    section = pages.CASE_DETAIL if detail_tab is not None else pages.CASE_SEARCH
+    reopened = pages.fresh_section_save(editor_driver, unit, section, app_id, module.unique_id)
     assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
     saved_app = operations.held_app(unit, app_id)
     assert [(form.unique_id, form.xmlns) for form in saved_app.get_forms()] == original_forms
+    if detail_tab is not None:
+        tabs = saved_app.modules[menu_index].case_details.long.tabs
+        position, = [index for index, tab in enumerate(tabs) if tab.header["en"] == detail_tab]
+        request = {
+            "id": "reopened-detail", "mode": "first-read", "input": capture(credential),
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+        [adopted] = retain.run_bundle([request])
+        assert adopted["kind"] == "read", adopted
+        previous = {key: value for key, value in adopted["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
+        updated_label = "Members edited in HQ"
+        ops.set_json(authoring, app_id, f"/modules/{menu_index}/case_details/long/tabs/{position}/header/en",
+                     updated_label)
+        reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_DETAIL, app_id, module.unique_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+        [incoming] = retain.run_bundle([{
+            **request, "id": "reviewed-detail", "input": capture(credential),
+            "expected": previous, "reviewChanges": True,
+        }])
+        assert incoming["kind"] == "read" and incoming["review"]["kind"] == "changes", incoming
+        target = incoming["review"]["target"]
+        old_tab = previous["modules"][menu_uuid]["caseListConfig"]["detailTabs"][position]
+        new_tab = target["modules"][menu_uuid]["caseListConfig"]["detailTabs"][position]
+        assert new_tab == {**old_tab, "title": updated_label}, incoming
+        if evidence is not None:
+            evidence("case-detail-review", incoming["review"])
     if review_prompt is not None:
         position, = [
             index for index, field in enumerate(saved_app.modules[menu_index].search_config.properties)

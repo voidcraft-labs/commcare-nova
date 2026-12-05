@@ -51,6 +51,7 @@ import {
 import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
 import type {
 	CaseQueryConstraintContext,
+	DetailRecordPageRequest,
 	JsonValue,
 	LoadCaseCountResult,
 	LoadCaseDataResult,
@@ -762,6 +763,7 @@ export function useCaseData(args: {
 	 *  detail columns read from the inline query's input instance. */
 	searchAnswers?: Readonly<Record<string, string>>;
 	resultDetail?: import("../engine/caseDataBindingTypes").SearchResultDetailOpening;
+	detailPage?: DetailRecordPageRequest;
 }): {
 	state: LoadingState<LoadCaseDataResult>;
 	reload: () => Promise<void>;
@@ -784,6 +786,7 @@ export function useCaseData(args: {
 		positionScreen,
 		searchAnswers,
 		resultDetail,
+		detailPage,
 		language,
 	} = args;
 	const journal = useDeviceJournal();
@@ -810,7 +813,7 @@ export function useCaseData(args: {
 	 * case/revision for that one render would let a case-loading form submit an
 	 * identity that has already been replaced. */
 	const requestKey = ready
-		? `${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${caseId}\u0000${parentCaseSelectionKey(parentCase)}\u0000${ancestorDepth}\u0000${includeHeld === true}\u0000${deviceScoped === true}\u0000${scopeKey}\u0000${caseDataRevision}\u0000${search}\u0000${deviceKey}\u0000${searchAnswersKey}\u0000${resultDetail?.submission ?? ""}\u0000${resultDetail?.receipt ?? ""}\u0000${resultDetail?.previewRun ?? ""}\u0000${language ?? ""}\u0000${selectionMenuUuid ?? ""}`
+		? `${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${caseId}\u0000${parentCaseSelectionKey(parentCase)}\u0000${ancestorDepth}\u0000${includeHeld === true}\u0000${deviceScoped === true}\u0000${scopeKey}\u0000${caseDataRevision}\u0000${search}\u0000${deviceKey}\u0000${searchAnswersKey}\u0000${resultDetail?.submission ?? ""}\u0000${resultDetail?.receipt ?? ""}\u0000${resultDetail?.previewRun ?? ""}\u0000${language ?? ""}\u0000${selectionMenuUuid ?? ""}\u0000${detailPage?.tabId ?? ""}\u0000${detailPage?.offset ?? ""}`
 		: "";
 	const personaRequestKey = ready
 		? `${requestKey}\u0000${personaUuid ?? "me"}`
@@ -842,28 +845,26 @@ export function useCaseData(args: {
 		readonly moduleUuid: string | undefined;
 		readonly value: LoadingState<LoadCaseDataResult>;
 	}
+	const deviceJournal =
+		deviceScoped === true && journal !== undefined
+			? { run: journal.run, generation: journal.generation, last: journal.last }
+			: undefined;
 	const detailArguments: [
 		language?: string,
 		selectionMenuUuid?: string,
 		resultDetail?: typeof resultDetail,
 		deviceJournal?: DeviceJournal,
+		detailPage?: DetailRecordPageRequest,
 	] =
-		deviceScoped === true && journal !== undefined
-			? [
-					language,
-					selectionMenuUuid,
-					resultDetail,
-					{
-						run: journal.run,
-						generation: journal.generation,
-						last: journal.last,
-					},
-				]
-			: resultDetail !== undefined
-				? [language, selectionMenuUuid, resultDetail]
-				: language === undefined && selectionMenuUuid === undefined
-					? []
-					: [language, selectionMenuUuid];
+		detailPage !== undefined
+			? [language, selectionMenuUuid, resultDetail, deviceJournal, detailPage]
+			: deviceJournal !== undefined
+				? [language, selectionMenuUuid, resultDetail, deviceJournal]
+				: resultDetail !== undefined
+					? [language, selectionMenuUuid, resultDetail]
+					: language === undefined && selectionMenuUuid === undefined
+						? []
+						: [language, selectionMenuUuid];
 	const resource = useReloadableResource<KeyedCaseDataState>({
 		prepare: () =>
 			!ready || !appId || !caseType || !caseId

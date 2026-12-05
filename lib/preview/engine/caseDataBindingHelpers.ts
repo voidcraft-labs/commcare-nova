@@ -33,6 +33,7 @@ import {
 
 import "server-only";
 
+import { detailTabOrderPriorities } from "@/lib/commcare/suite/case-list/detailTabOrder";
 import { workerDistanceValueId } from "@/lib/domain";
 import {
 	entryOperationCaseType,
@@ -50,13 +51,19 @@ import {
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
 import { caseContextLine } from "@/lib/domain/caseFormContext";
+import { caseColumnRestingKey } from "@/lib/domain/caseListOrder";
 import {
 	caseNameUsesSavedRequired,
 	caseNameUsesSavedValidation,
 } from "@/lib/domain/caseScalarTextGuard";
-import { columnReadsDetailTabRow } from "@/lib/domain/detailTabs";
+import {
+	availableDetailTabs,
+	columnReadsDetailTabRow,
+} from "@/lib/domain/detailTabs";
+import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationGuardKinds } from "@/lib/domain/forms";
+import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { FormOpeningProjection } from "./formOpeningSnapshot";
 import {
@@ -89,6 +96,7 @@ import type {
 	OpeningReadSet,
 	OperationScopeIterations,
 	OrdinarySubmissionAction,
+	QueryArgs,
 	RelatedRead,
 	RestoreScope,
 	SearchPopulation,
@@ -157,8 +165,10 @@ import {
 	type FormType,
 	isCaptureFieldKind,
 	isParentUserWritePath,
+	type LanguageTag,
 	type Module,
 	orderedCaseOperations,
+	orderedColumns,
 	organizationLevelsOf,
 	ownCaseOperationHasEffects,
 	type PersistableDoc,
@@ -233,7 +243,10 @@ import type {
 	SubmissionOperationAnswers,
 	SubmissionWireMutation,
 } from "./caseDataBindingTypes";
-import type { CaseListOrderLocale } from "./caseListOrder";
+import {
+	type CaseListOrderLocale,
+	previewCaseListOrderLocale,
+} from "./caseListOrder";
 import { operationOwnerMovesToPlace } from "./dataRefusal";
 import { entryCreatedCaseKeys } from "./entrySessionData";
 import { previewSessionValues, type ResolvedPreviewIdentity } from "./identity";
@@ -665,6 +678,7 @@ export async function readCases(
 		keepDetail?: (
 			offeredPrimaryIds: readonly string[],
 			rows: readonly CaseRowWithCalculated[],
+			resultInstanceReceipt: string | undefined,
 		) => Promise<string>;
 	},
 ): Promise<LoadCasesResult> {
@@ -791,6 +805,7 @@ export async function readCases(
 				resultDetailReceipt = await retainSearchResult.keepDetail(
 					found.offeredPrimaryIds,
 					found.rows,
+					resultReceipt,
 				);
 		}
 		const common = {
@@ -1575,7 +1590,7 @@ function sortKeysForRule(
 	blanks: "first" | "last",
 	caseType: string,
 	columns: ReadonlyMap<string, Column>,
-	order: CaseStoreOrder,
+	order: Pick<CaseStoreOrder, "caseTypes" | "caseProperties" | "locale">,
 ): CaseStoreSortKey[] {
 	const source =
 		"property" in key
@@ -1935,6 +1950,170 @@ export async function readCaseData(
 			args.ancestorDepth,
 			args.deviceCasePatch,
 		),
+	};
+}
+
+/** The tab is relevant to the selected case. Its fields and order then read
+ * each record on its own page, under the same worker and query population. */
+export async function readDetailRecordsPage(
+	store: Pick<CaseStore, "readDetailCaseRows" | "readDetailFixtureRows">,
+	args: {
+		readonly doc: BlueprintDoc;
+		readonly module: Module;
+		readonly language: LanguageTag;
+		readonly selected: QueryArgs;
+		readonly resultSnapshot?: import("@/lib/case-store/store").DetailSearchSnapshot;
+		readonly row: CaseRowWithCalculated;
+		readonly tabId: Uuid;
+		readonly loadPlaces?: () => Promise<
+			readonly import("@/lib/organization/footprint").LocationFixtureRow[]
+		>;
+		readonly offset: number;
+		readonly limit: number;
+	},
+): Promise<import("./caseDataBindingTypes").DetailRecordPage | undefined> {
+	const { doc, module, language, selected, row, tabId, offset, limit } = args;
+	const config = module.caseListConfig;
+	if (!config) return;
+	const columns = orderedColumns(config, "detail").filter(
+		({ visibleInDetail }) => visibleInDetail !== false,
+	);
+	const span = availableDetailTabs(config, columns, row.calculated)?.find(
+		({ tab }) => tab.uuid === tabId,
+	);
+	if (!span?.tab.rowSource) return;
+	const source =
+		span.tab.rowSource.kind === "children"
+			? span.tab.rowSource
+			: span.tab.rowSource.rows;
+	if (
+		source.kind !== "children" &&
+		source.kind !== "cases" &&
+		source.kind !== "locations" &&
+		source.kind !== "table-rows"
+	)
+		return;
+	const fields = columns.slice(span.start, span.end);
+	const first = fields[0];
+	const scope = first && detailColumnRowScope(doc, module, first);
+	const caseType = scope?.kind === "case" ? scope.caseType : selected.caseType;
+	if (!caseType) return;
+	const locale = previewCaseListOrderLocale(doc, caseType, language);
+	const catalog = [...(selected.caseTypeSchemas?.values() ?? [])];
+	const properties =
+		catalog.find(({ name }) => name === caseType)?.properties ?? [];
+	const hidden = new Set(config.detailTile ? [] : span.tab.orderFields);
+	const byId = new Map(fields.map((column) => [column.uuid, column]));
+	const physical = detailTabOrderPriorities(span.tab, module, doc);
+	const implicit = fields.find(
+		(column) => !hidden.has(column.uuid) && column.header !== "",
+	);
+	const ordering =
+		!config.detailTile && physical.size
+			? [...physical.keys()].flatMap((id) => {
+					const field = byId.get(id);
+					return field ? [field] : [];
+				})
+			: implicit
+				? [implicit]
+				: [];
+	const sort = ordering.flatMap((column) => {
+		const raw: CaseListSortKey =
+			column.kind === "calculated"
+				? { kind: "calculated", column: column.uuid }
+				: {
+						kind: "property",
+						property: column.field,
+						via: column.via,
+						readFrom: column.readFrom,
+						workerPropertyUuid: column.workerPropertyUuid,
+						showOwner: column.showOwner,
+					};
+		const { restingKey, restingComparator } = caseColumnRestingKey(
+			column,
+			hidden.has(column.uuid),
+			(field) => {
+				const owner = columnPropertyCaseType(field, caseType, catalog);
+				return catalog
+					.find(({ name }) => name === owner)
+					?.properties.find(({ name }) => name === field.field);
+			},
+			true,
+		);
+		return sortKeysForRule(
+			restingKey ?? raw,
+			restingComparator,
+			"asc",
+			restingKey === undefined ? "first" : "last",
+			caseType,
+			byId,
+			{ caseTypes: catalog, caseProperties: properties, locale },
+		);
+	});
+	const detail = {
+		...config,
+		columns: fields.map((field) =>
+			field.kind === "calculated" ? { ...field, rowField: undefined } : field,
+		),
+		detailTabs: undefined,
+		calculatedSorts: undefined,
+	};
+	const calculated = runtimeCalculatedColumns(detail, locale) ?? [];
+	if (source.kind === "table-rows" || source.kind === "locations") {
+		if (source.kind === "locations" && !args.loadPlaces)
+			throw new Error("The worker’s place fixture is unavailable.");
+		const rows = await store.readDetailFixtureRows({
+			selected,
+			resultSnapshot: args.resultSnapshot,
+			caseId: row.case_id,
+			source:
+				source.kind === "table-rows"
+					? source
+					: {
+							kind: "places",
+							expression: source,
+							rows: (await args.loadPlaces?.()) ?? [],
+							levels: organizationLevelsOf(doc),
+							properties: Object.keys(locationPropertiesOf(doc)),
+						},
+			offset,
+			limit: limit + 1,
+			calculated,
+			sort,
+		});
+		return {
+			kind: "fixture",
+			offset,
+			rows: rows.slice(0, limit),
+			hasMore: rows.length > limit,
+		};
+	}
+	const rows = await store.readDetailCaseRows({
+		selected,
+		resultSnapshot: args.resultSnapshot,
+		caseId: row.case_id,
+		source,
+		caseType,
+		offset,
+		limit: limit + 1,
+		calculated,
+		related: runtimeRelatedReads(detail, caseType),
+		sort,
+	});
+	return {
+		kind: "cases",
+		caseType,
+		reading:
+			source.kind === "cases"
+				? source.source === "search-results"
+					? "results"
+					: "casedb"
+				: selected.reading.columns === "results"
+					? "results"
+					: "casedb",
+		offset,
+		rows: rows.slice(0, limit),
+		hasMore: rows.length > limit,
 	};
 }
 
@@ -4084,6 +4263,8 @@ export function schemaHealingCaseStore(
 		store.queryAndroidCalloutMatches?.bind(store);
 	return {
 		query: (a) => heal(() => store.query(a)),
+		readDetailCaseRows: (a) => heal(() => store.readDetailCaseRows(a)),
+		readDetailFixtureRows: (a) => heal(() => store.readDetailFixtureRows(a)),
 		...(queryAndroidCalloutMatches && {
 			queryAndroidCalloutMatches: (
 				...input: Parameters<typeof queryAndroidCalloutMatches>

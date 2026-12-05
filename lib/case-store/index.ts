@@ -86,6 +86,7 @@ export type {
 	CaseUpdateArgs,
 	ConversionImpact,
 	CountArgs,
+	DetailFixtureRow,
 	DeviceCaseDatabase,
 	GenerateSampleDataArgs,
 	GroupedQueryArgs,
