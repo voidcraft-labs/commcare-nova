@@ -39,3 +39,6 @@ jobs:
         run: node_modules/.bin/vitest run --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "keeps a case-only worker property"
       - name: Verify worker profile materialization and signed identity changes
         run: node_modules/.bin/vitest run --maxWorkers=1 lib/db/__tests__/syncUsercaseRow.postgres.test.ts lib/db/__tests__/usercaseIdentity.postgres.test.ts
+      - name: Verify signed worker writes reject invalid or unavailable targets
+        if: success() || failure()
+        run: node_modules/.bin/vitest run --maxWorkers=1 lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts -t "updates the acting worker"

@@ -455,7 +455,8 @@ it.each(["external_id", "hq_user_id"] as const)(
 			engine.setValue(`/data/${doc.fields[app.fieldUuid].id}`, answer),
 		);
 		const result = await submitOpened(mutation, app.appId, doc);
-		expect(result.kind).toBe("survey");
+		if (result.kind !== "survey")
+			throw new Error(`Worker rekey submission failed: ${JSON.stringify(result)}`);
 		const physical = async () =>
 			(
 				await h

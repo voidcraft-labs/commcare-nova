@@ -4072,6 +4072,8 @@ export function schemaHealingCaseStore(
 	const heal = <T>(run: () => Promise<T>): Promise<T> =>
 		withSchemaHeal(args, run);
 	const createPreviewSelection = store.createPreviewSelection?.bind(store);
+	const readWorkerRecord = store.readWorkerRecord?.bind(store);
+	const syncWorkerProfile = store.syncWorkerProfile?.bind(store);
 	const queryAndroidCalloutMatches =
 		store.queryAndroidCalloutMatches?.bind(store);
 	return {
@@ -4097,6 +4099,10 @@ export function schemaHealingCaseStore(
 		readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 		readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
 		readPhysicalCaseLinks: (a) => store.readPhysicalCaseLinks(a),
+		...(readWorkerRecord && { readWorkerRecord }),
+		...(syncWorkerProfile && {
+			syncWorkerProfile: (a) => heal(() => syncWorkerProfile(a)),
+		}),
 		readSearchResultInstance: (a) =>
 			heal(() => store.readSearchResultInstance(a)),
 		querySearchResults: (...args) =>
