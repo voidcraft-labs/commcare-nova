@@ -161,6 +161,101 @@ def republish_linked_form(
     return later_review
 
 
+@pytest.mark.parametrize("advanced", [False, True], ids=["basic-own", "advanced-load-and-open"])
+def test_case_management_preserves_long_case_keys_outside_the_dictionary(hq, core_runner, editor_driver, tmp_path, advanced):
+    from unittest.mock import patch
+
+    from corehq.apps.app_manager.models import AdvancedOpenCaseAction, CaseIndex, ConditionalCaseUpdate, FormActionCondition
+    from corehq.apps.app_manager.tasks import refresh_data_dictionary_from_app
+    from django.db import DataError, transaction
+
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.matrix.bases import _pages
+
+    menu, position = (1, 0) if advanced else (0, 1)
+    question = "/data/notes" if advanced else "/data/village"
+    answer = "Check the household’s visit"
+    key = "k" * 256
+    open_key = "o" * 1_024
+
+    with hq_check(BASE.configuration) as (state, record), patch.object(refresh_data_dictionary_from_app, "apply_async") as queued:
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = BASE.build(author)
+        for location in BASE.vellum:
+            ops.builder_save(author, app_id, *location)
+
+        if advanced:
+            def configure(app):
+                actions = app.get_module(menu).get_form(position).actions
+                actions.load_update_cases[0].case_properties[key] = ConditionalCaseUpdate(question_path=question)
+                actions.open_cases.append(AdvancedOpenCaseAction(
+                    case_tag="open_observation", case_type="member",
+                    open_condition=FormActionCondition(type="always"),
+                    name_update=ConditionalCaseUpdate(question_path=question),
+                    case_indices=[CaseIndex(tag=HOUSEHOLD_LOAD, reference_id="parent", relationship="child")],
+                    case_properties={open_key: ConditionalCaseUpdate(question_path=question)},
+                ))
+            _pages.change_app_model(author, app_id, "map the new and selected case properties", configure)
+        else:
+            def configure(actions):
+                actions["update_case"]["update"][key] = ConditionalCaseUpdate(question_path=question).to_json()
+            _pages.save_case_management(author, app_id, menu, position, change=configure, what="map the case property")
+
+        original = operations.held_app(state, app_id).get_module(menu).get_form(position)
+        page = pages.ADVANCED_CASE_MANAGEMENT if advanced else pages.CASE_MANAGEMENT
+        queued.reset_mock()
+        saved = pages.fresh_section_save(editor_driver, state, page, app_id, original.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        assert any(call.args[0] == (state.domain, app_id) for call in queued.call_args_list)
+        with pytest.raises(DataError, match=r"character varying\(255\)") as refused, transaction.atomic():
+            refresh_data_dictionary_from_app.run(state.domain, app_id)
+        write_evidence("case-dictionary-refresh", str(refused.value))
+
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for block in _seed():
+            restore.append(etree.fromstring(block.encode()))
+
+        def worker(stage):
+            with state.fork():
+                form = operations.held_app(state, app_id).get_module(menu).get_form(position)
+                assert form.xmlns == original.xmlns
+                mappings = form.actions.load_update_cases[0].case_properties if advanced else form.actions.update_case.update
+                assert mappings[key].question_path == question
+                if advanced:
+                    assert form.actions.open_cases[0].case_properties[open_key].question_path == question
+                built = compare.build(state, app_id, record)
+                assert not built.errors, built.errors
+                values = load_answer_table()
+                values["novaKinds"]["case-key-answer"] = [answer]
+                with admitted(core_runner, arrange(built.files, tmp_path / stage)) as opened:
+                    assert opened["admitted"], opened["problems"]
+                    walk = core_runner.session(opened["app"], restore=etree.tostring(restore), answer_table=values,
+                                               question_kinds={question: "case-key-answer"})
+                runs = [run for run in walk["runs"] if (step := form_step(run)) and step.get("xmlns") == original.xmlns]
+                assert runs and all(run["end"] == "submitted" for run in runs), runs
+                payload, _ = unmarked_submission(runs[0])
+                root = etree.fromstring(payload)
+                [modified] = [block for block in root.iter(f"{CASE}case") if block.findtext(f"{CASE}update/{CASE}{key}") == answer]
+                assert modified.get("case_id") == HOUSEHOLD
+                seed = operations.process_case_blocks(state, _submission(*_seed()))
+                assert seed.refusal is None
+                applied = operations.process_case_blocks(state, payload, cases=[one.case for one in seed.touched.values()])
+                assert applied.refusal is None
+                assert applied.touched[HOUSEHOLD].case.case_json[key] == answer
+                if advanced:
+                    [opened] = [block for block in root.iter(f"{CASE}case") if block.findtext(f"{CASE}update/{CASE}{open_key}") == answer]
+                    assert opened.findtext(f"{CASE}index/{CASE}parent") == HOUSEHOLD
+                    assert applied.touched[opened.get("case_id")].case.case_json[open_key] == answer
+                write_evidence(f"long-case-key-{stage}", {"submission": payload.decode(), "form": form.source})
+
+        worker("source")
+        later = republish_linked_form(author, BASE, app_id, menu, position, question, "long-case-key",
+                                     capture_source=lambda data: write_evidence("reader-source", data))
+        worker("published")
+        later()
+
+
 @pytest.mark.parametrize(
     ("base", "variant_name", "menu", "form_index", "origin_type", "index", "property_name", "question", "answer"),
     [

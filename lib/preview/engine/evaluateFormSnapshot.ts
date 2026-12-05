@@ -154,6 +154,7 @@ function dataRefusalSentence(
 interface AuthorizedOpening {
 	readonly includeActivity: boolean;
 	readonly entryKey: string;
+	readonly routeModuleUuid?: Uuid;
 	readonly session: import("./entrySessionData").EntrySessionData;
 }
 
@@ -199,7 +200,10 @@ async function runFormSnapshot(
 	context: FormEvaluationContext,
 	authorized?: AuthorizedOpening,
 ) {
-	const moduleUuid = moduleUuidOfForm(doc, input.formUuid);
+	const moduleUuid =
+		authorized?.routeModuleUuid ??
+		context.session?.routeModuleUuid ??
+		moduleUuidOfForm(doc, input.formUuid);
 	const module = moduleUuid ? doc.modules[moduleUuid] : undefined;
 	const engineInput = buildEngineInput(
 		doc,
@@ -290,6 +294,7 @@ async function runFormSnapshot(
 		authorized?.session ??
 		entrySessionData(doc, input.formUuid, {
 			appId: context.session?.appId,
+			routeModuleUuid: context.session?.routeModuleUuid,
 			entryChoices: opening?.entryChoices ?? context.session?.entryChoices,
 			heldEntryValues: context.session?.heldEntryValues,
 			lookupData: previewLookupData(context.lookup),

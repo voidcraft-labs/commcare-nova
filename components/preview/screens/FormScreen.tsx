@@ -40,10 +40,7 @@ import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useMaterializableCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
-import {
-	useForm as useFormEntity,
-	useModule as useModuleEntity,
-} from "@/lib/doc/hooks/useEntity";
+import { useForm as useFormEntity } from "@/lib/doc/hooks/useEntity";
 import { useEffectivePostSubmit } from "@/lib/doc/hooks/useFormLinkFacts";
 import { useHasFieldsInForm } from "@/lib/doc/hooks/useHasFieldsInForm";
 import { useFormSubmitWording } from "@/lib/doc/hooks/useLocalization";
@@ -74,6 +71,7 @@ import {
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { LanguageTag } from "@/lib/domain/localization";
 import {
 	capturesDeviceLocation,
@@ -185,7 +183,8 @@ import {
 	useCaseDataReplacementRevision,
 } from "@/lib/preview/hooks/caseDataInvalidation";
 import { showFrameFirstMenu } from "@/lib/preview/hooks/showFrameFirstMenu";
-import { useCaseData, useCases } from "@/lib/preview/hooks/useCaseDataBinding";
+import { useCaseData } from "@/lib/preview/hooks/useCaseDataBinding";
+import { usePreviewEntryAutoCases } from "@/lib/preview/hooks/usePreviewEntryAutoCases";
 import { useEngineEntry } from "@/lib/preview/hooks/useEngineEntry";
 import { useFormEngine } from "@/lib/preview/hooks/useFormEngine";
 import {
@@ -829,7 +828,10 @@ function ReadyFormScreen({
 	const selectedUuid =
 		loc.kind === "form" && routeMatchesScreen ? loc.selectedUuid : undefined;
 
-	const mod = useModuleEntity(moduleUuid);
+	const mod = useMemo(
+		() => menuWithInheritedCaseSettings(menuSource.doc, moduleUuid),
+		[menuSource.doc, moduleUuid],
+	);
 	const form = useFormEntity(formUuid);
 	const contentUuid = form?.shadowOf?.form ?? formUuid;
 	const entryRecord = formEntryRecord(menuSource.doc, formUuid);
@@ -1092,10 +1094,13 @@ function ReadyFormScreen({
 			menuCaseContext.parentCase,
 		);
 	}, [autoSelectCase, menuSource.doc, moduleUuid, menuCaseContext.parentCase]);
-	const autoCases = useCases({
+	const autoCases = usePreviewEntryAutoCases({
+		doc: menuSource.doc,
+		moduleUuid,
 		appId,
-		caseType: autoSelectCase ? mod?.caseType : undefined,
+		enabled: autoSelectCase,
 		parentCase: autoSelectParentCase,
+		menuSelections: menuCaseSelections,
 		requestScopeKey: `${moduleUuid ?? ""}\u0000${formUuid ?? ""}\u0000${restoreScopeKey}`,
 	});
 	const autoRow =
@@ -1334,11 +1339,13 @@ function ReadyFormScreen({
 							boundCases: effectiveCases ?? [],
 							menuSelections: menuCaseSelections,
 							...resumedOpening?.entrySession,
+							routeModuleUuid: moduleUuid,
 							openedEntryKey: draft.entryKey,
 							resumedCheckpoint: resumedOpening?.checkpoint,
 						}
 					: {
 							appId,
+							routeModuleUuid: moduleUuid,
 							boundCases: effectiveCases ?? [],
 							heldEntryValues,
 							openedEntryKey: opening?.entry,
@@ -1359,6 +1366,7 @@ function ReadyFormScreen({
 		[
 			appId,
 			mode,
+			moduleUuid,
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,

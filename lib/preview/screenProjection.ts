@@ -2,6 +2,7 @@
 
 import type { Uuid } from "@/lib/doc/types";
 import type { MenuScreenSource, Module } from "@/lib/domain";
+import { routeContainsForm } from "@/lib/domain/listedForms";
 import { moduleParent } from "@/lib/domain/moduleHierarchy";
 import type { NavigationItemVisibility } from "@/lib/preview/engine/displayConditionEvaluation";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
@@ -79,8 +80,7 @@ export function locationToPreviewScreen(
 		return { type: "dataReview", moduleUuid: loc.moduleUuid };
 	}
 
-	const formIds = formOrder[loc.moduleUuid] ?? [];
-	if (!formIds.includes(loc.formUuid)) {
+	if (!routeContainsForm({ modules, formOrder }, loc.moduleUuid, loc.formUuid)) {
 		return { type: "module", moduleUuid: loc.moduleUuid };
 	}
 	return {
