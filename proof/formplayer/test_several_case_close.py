@@ -464,6 +464,10 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
     pytest.param(False, False, False, "case-id-default", id="related-scalar-parent-search-keeps-case-id"),
     pytest.param(False, False, False, "filtered-child", id="related-scalar-child-excluded-by-list-filter"),
     pytest.param(False, False, False, "auto-filtered-child", id="related-scalar-child-excluded-with-module-auto-select-setting"),
+    pytest.param(False, False, False, "filtered-child-claim", id="related-scalar-child-claimed-before-list-filter"),
+    pytest.param(False, False, False, "filtered-child-bypass", id="related-scalar-child-filter-still-applies-with-relevancy-bypass"),
+    pytest.param(False, False, False, "unrelated-child", id="related-scalar-child-under-another-parent"),
+    pytest.param(False, False, False, "closed-child", id="related-scalar-child-is-closed"),
 ])
 def test_direct_arguments_supply_each_related_case(
     hq, core_runner, formplayer_runner, formplayer_documents, evidence,
@@ -487,10 +491,18 @@ def test_direct_arguments_supply_each_related_case(
     child = replace(seed, case_id="arg-child", name="Child",
                     indices=(("parent", "parent_sample", parent.case_id, "child"),))
     control = replace(seed, case_id="arg-child-control", name="Child control")
-    filtered_child = parent_search in ("filtered-child", "auto-filtered-child")
-    if filtered_child:
+    filtered_child = parent_search in (
+        "filtered-child", "auto-filtered-child", "filtered-child-claim", "filtered-child-bypass",
+    )
+    unavailable_child = filtered_child or parent_search in ("unrelated-child", "closed-child")
+    if unavailable_child:
         control = replace(control, indices=child.indices)
-    database = replace(database, cases=(parent, child, control))
+    other_parent = replace(parent, case_id="arg-other-parent", name="Other parent")
+    if parent_search == "unrelated-child":
+        child = replace(child, indices=(("parent", "parent_sample", other_parent.case_id, "child"),))
+    if parent_search == "filtered-child-claim":
+        child = replace(child, owner_id="outside-worker")
+    database = replace(database, cases=(parent, other_parent, child, control))
     def configure(config):
         return replace(config, case_search_enabled=True,
                        flags=config.flags | {"SESSION_ENDPOINTS", "SYNC_SEARCH_CASE_CLAIM", "CASE_SEARCH_ADVANCED"})
@@ -526,8 +538,13 @@ def test_direct_arguments_supply_each_related_case(
         if module_link:
             ops.set_json(author, app_id, "/modules/1/session_endpoint_id", "argument_child")
         else:
-            _pages.save_form_attributes(author, app_id, 1, 0, [("session_endpoint_id", "argument_child")],
+            attributes = [("session_endpoint_id", "argument_child")]
+            if parent_search == "filtered-child-bypass":
+                attributes.append(("access_hidden_forms", "true"))
+            _pages.save_form_attributes(author, app_id, 1, 0, attributes,
                                         "give the child form a link with two related case arguments")
+            if parent_search == "filtered-child-bypass":
+                assert not operations.held_app(unit, app_id).get_module(1).get_form(0).respect_relevancy
         if multiple_child:
             failure = "invalid parent select id" if multiple_parent else "Instance reference not recognized: parent_id"
             with pytest.raises(ReleaseRefused, match=failure) as refusal:
@@ -537,12 +554,21 @@ def test_direct_arguments_supply_each_related_case(
             return
         with apps.served(published, formplayer_runner, database=database, label="direct-related-scalars") as served:
             with served.run("direct-related-scalars"):
+                if parent_search == "closed-child":
+                    from corehq.apps.hqcase.utils import update_case
+
+                    with served.unit.committing(), served.operation("close-child", b"endpoint"):
+                        update_case(served.domain, child.case_id, close=True)
                 served.hq.capture_search_fixtures = True
                 web = apps.web(formplayer_runner, served)
                 opened = web.navigate([], route="get_endpoint", endpoint_id="argument_child",
                                       endpoint_args={"parent_id": parent.case_id, "case_id": child.case_id})
                 evidence("direct-related-case-form", opened)
-                if filtered_child:
+                if unavailable_child:
+                    if parent_search == "filtered-child-claim":
+                        claims = [request.values("case_id") for request in served.hq.claims]
+                        assert (child.case_id,) in claims
+                        evidence("claim-before-filter-fallback", claims)
                     # The basic build reads its short detail's auto_select, not
                     # the step's saved module-level setting (ModuleBase.is_auto_select).
                     assert screen_kind(opened) == "entities" and not opened.get("notification"), opened
