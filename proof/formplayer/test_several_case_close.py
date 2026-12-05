@@ -1234,3 +1234,116 @@ def test_a_menu_listing_shared_forms_offers_the_sources_mixed_case_selection(
                 }
                 assert all(value is None for value in persisted.values()), persisted
                 evidence("mixed-shared-case-writes", {"blocks": blocks, "stored": persisted})
+
+
+def test_a_shared_form_uses_the_listing_menus_parent_choice_after_same_app_publish(
+    hq, editor_driver, formplayer_runner, evidence,
+):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from corehq.apps.app_manager.models import ParentSelect, ShadowModule
+    from corehq.form_processor.models import CommCareCase
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.formplayer.hq import serve
+    from proof.formplayer.walk import questions
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_case_management import BASE
+    from proof.observe import casedata
+
+    title = "Listed visits"
+    stamp = "2025-12-01T08:00:00.000Z"
+    config = replace(
+        BASE.configuration, flags=BASE.configuration.flags | {"APP_BUILDER_SHADOW_MODULES"},
+        privileges=BASE.configuration.privileges | {"CLOUDCARE"},
+    )
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
+        casedata.CaseRecord(
+            case_id, case_type, name, casedata.USER_ID, stamp, stamp, None, (),
+            (("parent", "household", parent, "child"),) if parent else (),
+        )
+        for case_id, case_type, name, parent in (
+            ("household-a", "household", "Cedar", None),
+            ("household-b", "household", "Maple", None),
+            ("member-a", "member", "Juniper", "household-a"),
+            ("member-b", "member", "Willow", "household-b"),
+        )
+    ))
+
+    with hq_check(config) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = BASE.build(author)
+        for location in BASE.vellum:
+            ops.builder_save(author, app_id, *location)
+        _pages.delete_form(author, app_id, 0, 3)
+        _pages.turn_web_apps_on(author, app_id)
+        _pages.new_case_module(author, app_id, name="Reviewed households", case_type="household")
+
+        def configure(app):
+            original_parent, source, reviewed_parent = app.modules[:3]
+            source.parent_select = ParentSelect(active=True, module_id=original_parent.unique_id, relationship="parent")
+            reviewed_parent.case_details = deepcopy(original_parent.case_details)
+            reviewed_parent.case_details.short.filter = "case_name = 'Cedar'"
+            listing = app.add_module(ShadowModule.new_module(title, "en"))
+            listing.source_module_id = source.unique_id
+            listing.shadow_module_version = 2
+            listing.case_details = deepcopy(source.case_details)
+            listing.parent_select = ParentSelect(active=True, module_id=reviewed_parent.unique_id, relationship="parent")
+
+        _pages.change_app_model(author, app_id, "choose a different household list for the shared form", configure)
+        app = operations.held_app(unit, app_id)
+        form = app.get_module(1).get_form(0)
+        listing = app.get_module(3)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.MODULE_SETTINGS, app_id, listing.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        def worker(stage, label, note):
+            with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served, served.run(stage):
+                web = apps.web(formplayer_runner, served)
+                response = web.navigate([])
+                chosen = []
+                commands = [title, form.name["en"]]
+                traversed = []
+                for _ in range(7):
+                    kind = screen_kind(response)
+                    if kind == "form":
+                        break
+                    if kind == "commands":
+                        labels = [one["displayText"] for one in response["commands"]]
+                        names = [name for name in commands if name in labels]
+                        assert names, response
+                        choice = str(labels.index(names[0]))
+                        commands.remove(names[0])
+                    else:
+                        assert kind == "entities" and not response.get("multiSelect"), response
+                        ids = [one["id"] for one in response["entities"]]
+                        choice = ("household-a", "member-a")[len(chosen)]
+                        assert ids == [choice], response
+                        chosen.append(choice)
+                    traversed.append({"kind": kind, "selection": choice})
+                    response = web.navigate([*response.get("selections", []), choice])
+                assert screen_kind(response) == "form" and response["title"] == form.name["en"], response
+                assert chosen == ["household-a", "member-a"]
+                prompt, = [item for item in questions(response["tree"]) if item.get("caption") == label]
+                receipt = web.submit(response["session_id"], {prompt["ix"]: note})
+                assert receipt["status"] == "success", receipt
+                actual = {
+                    case_id: CommCareCase.objects.get_case(case_id, unit.domain).case_json.get("status_note")
+                    for case_id in ("household-a", "household-b", "member-a", "member-b")
+                }
+                assert actual == {"household-a": None, "household-b": None, "member-a": note, "member-b": None}, actual
+                submitted, = served.hq.submissions
+                evidence(stage, {"route": traversed, "submitted": submitted.instance.decode(), "cases": actual})
+
+        worker("shared-parent-source", "Status note", "Visit from the original HQ app")
+        later = republish_linked_form(
+            author, BASE, app_id, 1, 0, "/data/status_note", "shared-parent",
+            capture_source=lambda source: evidence("shared-parent-reader-source", source),
+        )
+        worker("shared-parent-published", "Record the visit for the linked case", "Visit from the Nova-edited HQ app")
+        later()

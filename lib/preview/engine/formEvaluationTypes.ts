@@ -109,6 +109,7 @@ export interface FormEvaluationContext {
 	 * records alone. */
 	session?: {
 		readonly appId: string;
+		readonly routeModuleUuid?: Uuid;
 		readonly entryChoices?: readonly import("@/lib/session/types").PreviewEntryChoice[];
 		readonly heldEntryValues?: Readonly<Record<string, string>>;
 		readonly menuSelections: Readonly<

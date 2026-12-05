@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	listIconVisits,
 	visitActionForm,
@@ -3267,6 +3267,205 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 		message:
 			"This data is no longer available with this connection. You can sign in and refresh it.",
 	});
+});
+
+it("opens and submits a listed Basic form through the selected parent menu", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed listed form");
+	const app = "signed-basic-listed-form";
+	const owner = testUuid("basic-listed-owner");
+	const ownerParent = testUuid("basic-listed-original-parent");
+	const routeParent = testUuid("basic-listed-route-parent");
+	const module = testUuid("basic-listed-route");
+	const form = testUuid("basic-listed-visit");
+	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const initial = buildDoc(
+		{
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{
+					name: "member",
+					parent_type: "household",
+					properties: [{ name: "visit_note", label: "Visit note" }],
+				},
+			],
+			modules: [
+				{
+					uuid: "basic-listed-original-parent",
+					name: "Households",
+					caseType: "household",
+					caseListMenuItem: { label: "Households" },
+					caseListConfig: list(),
+				},
+				{
+					uuid: "basic-listed-route-parent",
+					name: "Reviewed households",
+					caseType: "household",
+					caseListMenuItem: { label: "Reviewed households" },
+					caseListConfig: list(),
+				},
+				{
+					uuid: "basic-listed-owner",
+					name: "Visits",
+					caseType: "member",
+					parentCaseModuleUuid: "basic-listed-original-parent",
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: "basic-listed-visit",
+							name: "Review visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "text",
+									id: "notes",
+									label: proseText("Review notes"),
+									caseWrite: { caseType: "member", property: "visit_note" },
+								}),
+							],
+						},
+					],
+				},
+				{
+					uuid: "basic-listed-route",
+					name: "Listed visits",
+					caseListConfig: list(),
+				},
+			],
+		},
+		(doc) => {
+			doc.modules[module].formsFromMenu = { menuUuid: owner };
+			doc.modules[module].parentCaseModuleUuid = routeParent;
+		},
+	);
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(initial, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'household-a','household','Cedar','open',$3,'{}'),
+		 ($1,$2,'household-b','household','Maple','open',$3,'{}'),
+		 ($1,$2,'member-a','member','Juniper','open',$3,'{}'),
+		 ($1,$2,'member-b','member','Willow','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	await pool.query(
+		`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+		 VALUES ('member-a','household-a','household','parent','child',1),
+		        ('member-b','household-b','household','parent','child',1)`,
+	);
+	const device = webAppsDevice();
+	const authorization = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (authorization.kind !== "ready" || !authorization.blueprint)
+		throw new Error("Could not authorize the listed visit.");
+	const doc = hydratePersistedBlueprint(authorization.blueprint);
+	const request = {
+		app,
+		module,
+		form,
+		run: testUuid("listed-basic-run"),
+		entry: testUuid("listed-basic-entry"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+		bound: ["member-a"],
+		parentChoices: { [routeParent]: ["household-a"] },
+	};
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				parentChoices: { [ownerParent]: ["household-a"] },
+			},
+			device,
+		),
+	).toMatchObject({ kind: "reopen" });
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				parentChoices: { [routeParent]: ["household-b"] },
+			},
+			device,
+		),
+	).toMatchObject({ kind: "record-unavailable" });
+	const reached = await readFormOpeningAction(request, device);
+	if (reached.kind !== "opening" || !reached.projection.complete)
+		throw new Error(
+			`Could not reach the listed visit: ${JSON.stringify(reached)}`,
+		);
+	const cases = restoreOpeningCases(reached.projection.cases);
+	const chose = (id: string) => {
+		const row = cases.rows.find(({ case_id }) => case_id === id);
+		if (!row) throw new Error(`The signed restore omitted ${id}.`);
+		return previewCaseChoiceOf(row);
+	};
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const controller = new EngineController();
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(authorization.identity);
+		await controller.activateFormAsync(form, undefined, cases, undefined, {
+			appId: app,
+			routeModuleUuid: module,
+			boundCases: [chose("member-a")],
+			menuSelections: {
+				[routeParent]: { caseType: "household", cases: [chose("household-a")] },
+			},
+			openedEntryKey: request.entry,
+			heldEntryValues: reached.projection.resolvedEntries,
+			openingLookup: restoreOpeningLookup(reached.projection.lookup),
+		});
+		const note = "Reviewed through the shared menu";
+		expect(await controller.setValueAtAsync("/data/notes", note)).toBe(true);
+		const ready = await controller.computeSubmissionMutationAsync(
+			{ caseIds: ["member-a"] },
+			request.entry,
+		);
+		if (!ready) throw new Error("Preview did not prepare the listed visit.");
+		const result = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: request.run, module, evidence: reached.evidence },
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			request.run,
+		);
+		expect(result.kind, JSON.stringify(result)).toBe("followup");
+		const { rows } = await pool.query(
+			`SELECT case_id, properties->>'visit_note' AS note FROM cases
+			 WHERE app_id = $1 AND project_id = $2 ORDER BY case_id`,
+			[app, project],
+		);
+		expect(rows).toEqual([
+			{ case_id: "household-a", note: null },
+			{ case_id: "household-b", note: null },
+			{ case_id: "member-a", note },
+			{ case_id: "member-b", note: null },
+		]);
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
 });
 
 it("keeps the opening value in the companion result slot during signed Preview", {

@@ -413,7 +413,7 @@ function appTestParentSelectors(
 				"This worker cannot open the required menu.",
 			);
 		if (current !== moduleUuid) selectors.unshift(current);
-		current = previewMenuCaseContext(doc, current, state.selections)
+		current = previewMenuCaseContext(doc, current, state.selections, moduleUuid)
 			.requiredParentCase?.moduleUuid;
 	}
 	return selectors;
@@ -575,6 +575,7 @@ export function appTestFormOpening(
 	const snapshot = scoped ?? state.deviceCases;
 	const entry = entrySessionData(context.doc, formUuid, {
 		appId: undefined,
+		routeModuleUuid: moduleUuid,
 		entryKey: "",
 		boundCases: [],
 		menuSelections: state.selections,

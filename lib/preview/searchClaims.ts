@@ -36,6 +36,7 @@ import type {
 	PreviewCaseChoice,
 	PreviewMenuCaseSelection,
 } from "@/lib/session/types";
+import { previewCaseSelectionPath } from "./caseSelectionNavigation";
 
 export const INLINE_SEARCH_REFRESH_REQUIRED = "Session refresh required";
 
@@ -120,15 +121,10 @@ export function parentSelectClaimChoices(
 	moduleUuid: Uuid,
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
 ): readonly PreviewCaseChoice[] {
-	const choices: PreviewCaseChoice[] = [];
-	const seen = new Set<Uuid>([moduleUuid]);
-	let current = doc.modules[moduleUuid]?.parentCaseModuleUuid;
-	while (current !== undefined && !seen.has(current)) {
-		seen.add(current);
-		choices.push(...(selections[current]?.cases ?? []));
-		current = doc.modules[current]?.parentCaseModuleUuid;
-	}
-	return choices;
+	return previewCaseSelectionPath(doc, moduleUuid)
+		.slice(0, -1)
+		.reverse()
+		.flatMap(({ detail }) => selections[detail]?.cases ?? []);
 }
 
 /**

@@ -368,9 +368,22 @@ export function workerListDocument(
 	moduleUuid: Uuid,
 	purpose?: WorkerListPurpose,
 	searchResults = true,
+	selectionSourceUuid?: Uuid,
 ): BlueprintDoc {
 	const menu = menuWithInheritedCaseSettings(doc, moduleUuid);
-	const module = purpose ? workerListFor(menu, purpose) : menu;
+	const selected = selectionSourceUuid && selectionSourceUuid !== moduleUuid
+		? menuWithInheritedCaseSettings(doc, selectionSourceUuid)
+		: undefined;
+	const withSelection = selected && menu ? {
+		...menu,
+		caseType: selected.caseType,
+		caseListConfig: menu.caseListConfig && {
+			...menu.caseListConfig,
+			selection: selected.caseListConfig?.selection,
+			additionalCaseTypes: selected.caseListConfig?.additionalCaseTypes,
+		},
+	} : menu;
+	const module = purpose ? workerListFor(withSelection, purpose) : withSelection;
 	if (!module || module === doc.modules[moduleUuid]) return doc;
 	const caseListConfig = workerListReadConfig(
 		module.caseListConfig,
