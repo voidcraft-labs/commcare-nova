@@ -1913,15 +1913,6 @@ function readBlock(
 		primaryType.value !== alternateType.value
 	) {
 		const names = [primaryType.value, alternateType.value];
-		const reserved = names.find((type) =>
-			RESERVED_CASE_OPERATION_TYPES.has(type),
-		);
-		if (reserved !== undefined)
-			return fail(
-				SAVE_TO_CASE_CLAIMS.caseTypeXPath,
-				{ name: reserved, reason: "platform-owned-output" },
-				typeBind,
-			);
 		const choiceGuard = caseTypeChoiceGuard(xform, block, primaryType.value);
 		if (
 			names.every(
@@ -2900,6 +2891,15 @@ function readBlock(
 			links,
 			...(condition !== undefined && { condition }),
 			closes,
+			...(ownerCondition !== undefined && { ownerCondition }),
+			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
+			...(closeCondition !== undefined && { closeCondition }),
+			place,
+			...(sharedHolds && { shared: sharedRows }),
+		},
+	};
+}
+
 /** Relevance on any submitted ancestor can omit the block. The case ID
  * must be valid when the block runs, even if it was blank on opening. */
 function openingBlockCanBeOmitted(
@@ -2912,15 +2912,6 @@ function openingBlockCanBeOmitted(
 		if (relevant !== undefined && !isCall(relevant, "true")) return true;
 	}
 	return false;
-}
-
-			...(ownerCondition !== undefined && { ownerCondition }),
-			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
-			...(closeCondition !== undefined && { closeCondition }),
-			place,
-			...(sharedHolds && { shared: sharedRows }),
-		},
-	};
 }
 
 /**
@@ -5410,6 +5401,13 @@ function operationOf(
 		kind: "save-to-case" as const,
 		...(repeat !== undefined && { repeat }),
 		path,
+		...(one.action !== "own" &&
+			one.segments.includes("selected-case") &&
+			!(one.action === "create"
+				? one.links.some((link) => link.target?.kind === "session")
+				: one.target.kind === "session") && {
+				runsPerSelectedCase: true as const,
+			}),
 		...(one.editorCaseType !== undefined && {
 			editorCaseType: one.editorCaseType,
 		}),
@@ -5696,6 +5694,8 @@ function createPaths(form: DraftForm, reading: FormBlocks): Map<string, Uuid> {
 				one.uuid,
 			);
 	return byPath;
+}
+
 /** The generated-looking group can still have an authored place in the form. */
 function caseChangeGroupPositions(xform: ReadXForm) {
 	const groups = xform.caseRegion.flatMap((node) => {
@@ -5815,8 +5815,6 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 	return placements.length ? placements : undefined;
 }
 
-}
-
 /**
  * Writes `form`'s Save to Case operations into its draft after every other
  * case operation, in document order, with the paths the expression reader
@@ -5839,18 +5837,18 @@ export function writeSaveToCaseOperations(
 			continue;
 		}
 		operations.push(operation);
-	const groupPositions = form.xform && caseChangeGroupPositions(form.xform);
 	}
 	const ownInBlock = reading.proposals.find((one) => one.action === "own");
+	const groupPositions = form.xform && caseChangeGroupPositions(form.xform);
 	ctx.writeDraft(() => {
 		const existing = (form.form.caseOperations ?? []).filter(
 			(one) => !(ownInBlock !== undefined && one.action === "own"),
 		);
 		const own = operations.filter((one) => one.action === "own");
 		const rest = operations.filter((one) => one.action !== "own");
-		if (groupPositions) form.form.caseChangeGroups = groupPositions;
 		const all = [...own, ...existing, ...rest];
 		if (all.length > 0) form.form.caseOperations = all;
+		if (groupPositions) form.form.caseChangeGroups = groupPositions;
 		// A registration whose own case is a block reads as a survey from
 		// CommCare HQ's form actions; its block is what makes it one.
 		if (ownInBlock?.target.kind === "new") {

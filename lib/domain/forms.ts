@@ -456,6 +456,20 @@ export const RESERVED_CASE_OPERATION_TYPES: ReadonlySet<string> = new Set([
 	"user-owner-mapping-case",
 ]);
 
+/** Whether the create can label a new ordinary record with a system type
+ * without granting it a worker identity or connecting it as a claim. */
+export function caseCreateHasNoManagedIdentity(
+	operation: CaseOperation,
+): boolean {
+	return (
+		operation.action === "create" &&
+		!operation.links?.length &&
+		!operation.writes?.some(
+			({ property }) => property === "external_id" || property === "hq_user_id",
+		)
+	);
+}
+
 /** Whether an update carries the worker guard that keeps a calculated
  * create's deterministic ID tied to its original type. */
 export function caseOperationProtectsAuthoredKey(
@@ -1140,6 +1154,11 @@ export function caseOperationRunsPerSelectedCase(
 	operation: CaseOperation,
 ): boolean {
 	if (operation.action === "own") return true;
+	if (
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.runsPerSelectedCase
+	)
+		return true;
 	if (operation.action === "create")
 		return (operation.links ?? []).some(
 			(link) => link.target?.kind === "session",
@@ -1161,25 +1180,6 @@ export function orderedCaseOperations(form: {
 	return [...(form.caseOperations ?? [])];
 }
 
-export const formSchema = z.strictObject({
-	/** Source or first-published names of the records this form opens. */
-	heldSelectionTags: z.record(uuidSchema, advancedTagSchema).optional(),
-	/** Absent derives the ordinary menu choices. An empty list explicitly opens without a selection. */
-	caseSelections: z.array(formCaseSelectionSchema).optional(),
-	/** A second way to open an ordinary form, in its own menu position. */
-	shadowOf: sharedFormSchema.optional(),
-	computedDatums: z.array(computedEntryValueSchema).optional(),
-	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
-	/** Adopted assignments keep their saved map order when questions move. */
-	heldOpeningOrder: z.literal(true).optional(),
-	/** The opened record's saved assignment map in an adopted basic form.
-	 * Its case editor preserves that map. New forms get an editor with an
-	 * Add property control for these values. */
-	heldBasicOpening: z.literal(true).optional(),
-	/** The finish button on Web Apps. An absent source uses the platform's
-	 * default; an explicitly empty source is a button with no text. Other
-	 * languages use the form's submit-label translation unit. */
-	submitLabel: z.strictObject({ text: z.string().optional() }).optional(),
 /** Relative positions of each adopted case-change group in the data
  * instance and editor controls. The two orders can differ. */
 export const caseChangeGroupPositionsSchema = z
@@ -1199,6 +1199,28 @@ export const caseChangeGroupPositionsSchema = z
 				.size === positions.length,
 	);
 
+export const formSchema = z.strictObject({
+	/** Source or first-published names of the records this form opens. */
+	heldSelectionTags: z.record(uuidSchema, advancedTagSchema).optional(),
+	/** Absent derives the ordinary menu choices. An empty list explicitly opens without a selection. */
+	caseSelections: z.array(formCaseSelectionSchema).optional(),
+	/** A second way to open an ordinary form, in its own menu position. */
+	shadowOf: sharedFormSchema.optional(),
+	computedDatums: z.array(computedEntryValueSchema).optional(),
+	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
+	/** Adopted assignments keep their saved map order when questions move. */
+	heldOpeningOrder: z.literal(true).optional(),
+	/** Adopted case-change groups can have different positions in the
+	 * submitted data and in the form editor's controls. */
+	caseChangeGroups: caseChangeGroupPositionsSchema.optional(),
+	/** The opened record's saved assignment map in an adopted basic form.
+	 * Its case editor preserves that map. New forms get an editor with an
+	 * Add property control for these values. */
+	heldBasicOpening: z.literal(true).optional(),
+	/** The finish button on Web Apps. An absent source uses the platform's
+	 * default; an explicitly empty source is a button with no text. Other
+	 * languages use the form's submit-label translation unit. */
+	submitLabel: z.strictObject({ text: z.string().optional() }).optional(),
 	/** The Web Apps receipt, keyed by the account language on the server.
 	 * HQ keeps saved text for a language after it is removed from the app. */
 	submissionConfirmation: z
@@ -1210,9 +1232,6 @@ export const caseChangeGroupPositionsSchema = z
 			).optional(),
 		})
 		.optional(),
-	/** Adopted case-change groups can have different positions in the
-	 * submitted data and in the form editor's controls. */
-	caseChangeGroups: caseChangeGroupPositionsSchema.optional(),
 	dataRootName: formRootNameSchema.optional(),
 	entryPoint: formEntryPointSchema.optional(),
 	/** Case creations whose IDs a caller supplies when opening this form through a deep link.
