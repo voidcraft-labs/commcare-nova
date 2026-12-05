@@ -79,6 +79,7 @@ import {
 	casePropertyDataTypes,
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
+	usercaseChangedFields,
 } from "@/lib/domain";
 import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
 import { acceptsRetainedCaseText } from "@/lib/domain/casePropertyTypes";
@@ -3276,6 +3277,7 @@ export class PostgresCaseStore implements CaseStore {
 			origin?: "existing-record";
 			caseId?: string;
 			ownerId?: string;
+			workerProfileOriginId?: string;
 			allowEmptyName?: true;
 			keepNameText?: true;
 			submittedScalars?: true;
@@ -3350,6 +3352,9 @@ export class PostgresCaseStore implements CaseStore {
 			app_id: args.appId,
 			project_id: this.requireProjectId(),
 			owner_id: args.ownerId ?? this.requireOwnerId(),
+			...(args.workerProfileOriginId && {
+				worker_profile_origin_id: args.workerProfileOriginId,
+			}),
 			modified_by: this.requireOwnerId(),
 			...creationStamps(args.row),
 			parent_case_id: parentColumn(
@@ -4137,19 +4142,156 @@ export class PostgresCaseStore implements CaseStore {
 		});
 	}
 
-	async updateWorkerProfile(args: {
-		appId: string;
-		caseId: string;
-		patch: Pick<CaseUpdate, "case_name" | "location_id" | "properties">;
-	}): Promise<void> {
+	private workerProfileCases(db: Kysely<Database>, appId: string) {
+		return db
+			.selectFrom("cases")
+			.where("app_id", "=", appId)
+			.where("project_id", "=", this.requireProjectId())
+			.where("case_type", "=", USERCASE_CASE_TYPE);
+	}
+
+	private findWorkerProfileCase(db: Kysely<Database>, appId: string) {
+		const workerId = this.requireOwnerId();
+		// HQ looks up the profile by external ID. NULL is also the storage
+		// left by older Nova materializations, before that key was written.
+		return this.workerProfileCases(db, appId)
+			.where(({ or, and, eb }) =>
+				or([
+					eb("external_id", "=", workerId),
+					and([
+						eb("external_id", "is", null),
+						eb(sql<string>`properties->>'hq_user_id'`, "=", workerId),
+					]),
+				]),
+			)
+			.selectAll()
+			.executeTakeFirst();
+	}
+
+	async closeWorkerProfile(appId: string): Promise<void> {
 		await this.dataTransaction(async (trx) => {
-			await this.authorizeMutation(trx, args.appId);
-			await this.lockRelationshipWrites(trx, args.appId);
-			await this.updateInTransaction(trx, {
-				...args,
-				workerProfileSync: true,
-				preserveExistingProperties: true,
-			});
+			await this.authorizeMutation(trx, appId);
+			await this.lockRelationshipWrites(trx, appId);
+			const existing = await this.findWorkerProfileCase(trx, appId);
+			if (existing)
+				await this.closeCaseInTransaction(trx, {
+					appId,
+					caseId: existing.case_id,
+				});
+		});
+	}
+
+	private async workerRecordInSnapshot(db: Kysely<Database>, appId: string) {
+		const workerId = this.requireOwnerId();
+		const cases = this.workerProfileCases(db, appId);
+		const matching = await cases
+			.where(sql<string>`properties->>'hq_user_id'`, "=", workerId)
+			.limit(2)
+			.selectAll()
+			.execute();
+		const [first] = matching;
+		const hasHistory =
+			first !== undefined ||
+			(await cases
+				.where("worker_profile_origin_id", "=", workerId)
+				.select("case_id")
+				.limit(1)
+				.executeTakeFirst()) !== undefined;
+		return {
+			case:
+				matching.length === 1 &&
+				first !== undefined &&
+				first.owner_id === workerId
+					? publicCaseRow(first)
+					: undefined,
+			hasHistory,
+		};
+	}
+
+	async readWorkerRecord(appId: string) {
+		return this.dataTransaction(
+			(db) => this.workerRecordInSnapshot(db, appId),
+			true,
+		);
+	}
+
+	async syncWorkerProfile({
+		appId,
+		initialCaseId,
+		caseName,
+		locationId,
+		properties,
+		ensureOnly,
+	}: Parameters<NonNullable<CaseStore["syncWorkerProfile"]>>[0]): ReturnType<
+		NonNullable<CaseStore["syncWorkerProfile"]>
+	> {
+		const workerId = this.requireOwnerId();
+		if (properties.hq_user_id !== workerId)
+			throw new Error("The worker profile must match the case store's worker.");
+		return this.dataTransaction(async (trx) => {
+			await this.authorizeMutation(trx, appId);
+			await this.lockRelationshipWrites(trx, appId);
+			const existing = await this.findWorkerProfileCase(trx, appId);
+			if (existing === undefined || ensureOnly) {
+				const device = await this.workerRecordInSnapshot(trx, appId);
+				if (ensureOnly && (device.hasHistory || existing !== undefined))
+					return { created: false, changed: 0, ...device };
+				if (existing === undefined) {
+					await this.insertRowInTransaction(trx, {
+						appId,
+						workerProfileOriginId: workerId,
+						row: {
+							...(device.hasHistory ? {} : { case_id: initialCaseId }),
+							case_type: USERCASE_CASE_TYPE,
+							case_name: caseName,
+							external_id: workerId,
+							...(locationId !== undefined && { location_id: locationId }),
+							status: "open",
+							properties,
+						},
+					});
+					return {
+						created: true,
+						changed:
+							Object.keys(properties).length + Number(locationId !== undefined),
+						...(await this.workerRecordInSnapshot(trx, appId)),
+					};
+				}
+			}
+			const changed = usercaseChangedFields(existing.properties, properties);
+			const renamed = existing.case_name !== caseName;
+			const reopened = existing.status === "closed";
+			const relocated =
+				locationId !== undefined && existing.location_id !== locationId;
+			const restoreOwner = existing.owner_id !== workerId;
+			if (
+				renamed ||
+				reopened ||
+				relocated ||
+				restoreOwner ||
+				Object.keys(changed).length > 0
+			)
+				await this.updateInTransaction(trx, {
+					appId,
+					caseId: existing.case_id,
+					workerProfileSync: true,
+					preserveExistingProperties: true,
+					patch: {
+						...(renamed && { case_name: caseName }),
+						...(reopened && { status: "open", closed_on: null }),
+						...(relocated && { location_id: locationId }),
+						...(Object.keys(changed).length > 0 && { properties: changed }),
+					},
+				});
+			return {
+				created: false,
+				changed:
+					Object.keys(changed).length +
+					Number(relocated) +
+					Number(restoreOwner) +
+					Number(reopened),
+				...(await this.workerRecordInSnapshot(trx, appId)),
+			};
 		});
 	}
 
@@ -4200,7 +4342,13 @@ export class PostgresCaseStore implements CaseStore {
 					: undefined;
 		const existing = await trx
 			.selectFrom("cases as c")
-			.select(["c.case_type", "c.parent_case_id", "c.properties"])
+			.select([
+				"c.case_type",
+				"c.parent_case_id",
+				"c.properties",
+				"c.external_id",
+				"c.worker_profile_origin_id",
+			])
 			.where("c.app_id", "=", args.appId)
 			.where("c.case_id", "=", args.caseId)
 			.where("c.project_id", "=", this.requireProjectId())
@@ -4213,7 +4361,9 @@ export class PostgresCaseStore implements CaseStore {
 		if (
 			args.workerProfileSync &&
 			(existing.case_type !== USERCASE_CASE_TYPE ||
-				existing.properties.hq_user_id !== workerId)
+				(existing.external_id !== workerId &&
+					(existing.external_id !== null ||
+						existing.properties.hq_user_id !== workerId)))
 		)
 			throw new CaseNotFoundError(args.caseId);
 		let parentTargetType: string | undefined;
@@ -4326,6 +4476,12 @@ export class PostgresCaseStore implements CaseStore {
 				...(submitted && submittedCaseStamp(this.requireOwnerId())),
 				...normalizedPatch,
 				...(args.workerProfileSync && { owner_id: workerId }),
+				...(existing.case_type === USERCASE_CASE_TYPE &&
+					existing.worker_profile_origin_id === null &&
+					typeof existing.properties.hq_user_id === "string" &&
+					existing.properties.hq_user_id !== "" && {
+						worker_profile_origin_id: existing.properties.hq_user_id,
+					}),
 				modified_by: workerId,
 				...(!submitted && { modified_on: sql<Date>`now()` }),
 				...(mergedProperties !== undefined
@@ -7439,6 +7595,7 @@ function publicCaseRow<T extends object>(
 		project_id: _project,
 		index_history_complete: _complete,
 		cleared_index_identifiers: _clears,
+		worker_profile_origin_id: _workerProfileOrigin,
 		legacy_time_tags,
 		__nova_device_case_metadata: device,
 		...visible

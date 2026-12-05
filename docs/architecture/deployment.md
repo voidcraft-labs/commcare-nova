@@ -439,6 +439,26 @@ database checkpoint and reader until Preview and Review verify an adopted
 Search on each result mode. If a reader rollback would discard an accepted
 mode, recover forward or restore its matching checkpoint with writes drained.
 
+### Worker case identity
+
+Run `scripts/scan-worker-profile-origins.ts` on the restored checkpoint before
+release approval. Record the count of worker cases, legacy null external IDs,
+external IDs that differ from the device key, and duplicate device keys. Legacy
+nulls keep their current row and saved values. Investigate duplicates against
+their saved case history. The migration adds the profile origin column and
+indexes to the live case table and to active App Test namespaces. It copies the
+existing worker key into the origin column, preserving case identities, owner,
+external ID and all case property values.
+
+After the migration, verify an existing worker case, a new one and a form that
+changes either identity through signed Preview. Verify that a profile save
+creates the native replacement and keeps the original record and history. Retain
+the matching database checkpoint and app revision. The origin column is safe to
+leave in place during application rollback before any rekeying writes. Once a form
+or profile has used the new identity behavior, recover forward or restore the
+matching checkpoint with writes drained. Removing the origin column would lose
+the association needed to distinguish those cases from an initial Preview.
+
 ### Submitted case property values
 
 The cutover changes stored case property declarations for active, retired and linked record types. A submitted empty update leaf now remains present. A skipped leaf preserves the previous value. A fresh Time answer stores the same bare clock that HQ indexes. The migration marks existing `Z`-suffixed values declared as Time so Preview keeps the wall clock those workers were shown. The original text remains available for recovery. Preexisting explicitly zoned Time values also carry provenance for rollback. Values with an explicit UTC offset convert to the worker’s time zone when loaded into a Time question. A signed opening or receipt already held by a running device uses the stored declaration in that snapshot to recover the old clock interpretation. Earlier rows with a missing property cannot establish whether a worker once submitted an empty leaf.

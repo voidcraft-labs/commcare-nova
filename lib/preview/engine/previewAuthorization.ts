@@ -18,7 +18,6 @@ import {
 } from "@/lib/db/syncUsercaseRow";
 import { previewProjectSpaceFor } from "@/lib/deployment/previewSpace";
 import {
-	mergeOwnRecords,
 	ownRecordValue,
 	type PersistableDoc,
 	personasOf,
@@ -409,18 +408,11 @@ async function withMaterializedUsercase(args: {
 						ensureOnly: true,
 					})
 				).stored
-			: await storedUsercaseProperties(store, {
-					appId,
-					workerId: worker.id,
-					doc: blueprint,
-				});
+			: await storedUsercaseProperties(store, appId);
 		if (stored === undefined) return identity;
-		// `case_name` is a column rather than a property, so the row's
-		// properties never carry it and the derived record is the only place it
-		// lives. Layering the row OVER the record keeps it.
 		return {
 			...identity,
-			usercase: mergeOwnRecords(identity.usercase, stored),
+			usercase: stored,
 		};
 	} catch (err) {
 		log.warn("[preview] usercase row read failed", {

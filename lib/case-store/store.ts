@@ -109,7 +109,8 @@ export interface RelatedRead {
 export type PrivateCaseColumn =
 	| "project_id"
 	| "index_history_complete"
-	| "cleared_index_identifiers";
+	| "cleared_index_identifiers"
+	| "worker_profile_origin_id";
 /** One completed search and the records the worker chose from it. Its query
  * is composed on the server from the authorized document and worker. */
 export interface SearchClaimSelection {
@@ -1516,12 +1517,27 @@ export interface CaseStore extends SchemaCaseStore {
 	 * `CaseNotFoundError` when the bound Project cannot see the row.
 	 */
 	update(args: CaseUpdateArgs): Promise<void>;
-	/** Sync the case identified by the bound worker's profile, including ownership. */
-	updateWorkerProfile?(args: {
-		appId: string;
-		caseId: string;
-		patch: Pick<CaseUpdate, "case_name" | "location_id" | "properties">;
-	}): Promise<void>;
+	/** The case HQ would synchronize for the bound worker's profile. */
+	closeWorkerProfile?(appId: string): Promise<void>;
+	/** The restored worker-case values and whether this profile has a case history. */
+	readWorkerRecord?(appId: string): Promise<{
+		readonly case: CaseRow | undefined;
+		readonly hasHistory: boolean;
+	}>;
+	/** Materialize a case or apply a real profile save in one authorized transaction. */
+	syncWorkerProfile?(args: {
+		readonly appId: string;
+		readonly initialCaseId: string;
+		readonly caseName: string;
+		readonly locationId?: string;
+		readonly properties: Record<string, string>;
+		readonly ensureOnly?: boolean;
+	}): Promise<{
+		readonly created: boolean;
+		readonly changed: number;
+		readonly case: CaseRow | undefined;
+		readonly hasHistory: boolean;
+	}>;
 
 	/**
 	 * Close a case row. Atomically stamps `closed_on = now()` and the

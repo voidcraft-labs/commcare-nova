@@ -16,26 +16,20 @@
 import "server-only";
 
 import { v5 as uuidv5 } from "uuid";
-import type { CaseStore, JsonObject } from "@/lib/case-store";
+import type { CaseRow, CaseStore } from "@/lib/case-store";
 import {
 	assignedLocationUuids,
 	isStandardCaseListProperty,
 	type Persona,
 	personasOf,
 	personaUserData,
-	USERCASE_CASE_TYPE,
 	type UserCollections,
 	type UsercaseWorker,
-	usercaseCaseType,
-	usercaseChangedFields,
 	usercaseRecord,
 } from "@/lib/domain";
-import { eq, literal, prop } from "@/lib/domain/expression/builders";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
 
-/** New records are stable per app and worker. Existing rows are always found
- * by hq_user_id, so their historical case identity is preserved. Project is
- * deliberately absent: moving an app does not create a new worker record. */
+/** The first Nova materialization keeps its identity across Project moves.
+ * A subsequent HQ-style replacement has its own ID. */
 function usercaseIdFor(appId: string, worker: UsercaseWorker): string {
 	return uuidv5(
 		JSON.stringify(["nova-usercase-v1", appId, worker.id]),
@@ -43,71 +37,30 @@ function usercaseIdFor(appId: string, worker: UsercaseWorker): string {
 	);
 }
 
-/** The semantic identity used by the device: case type plus hq_user_id inside
- * this app's tenant scope. Held and closed rows still exist; materialization
- * must not replace or reopen them. A duplicate is an invariant failure, never
- * an arbitrary first-row choice. */
-export async function findUsercaseRow(
-	store: Pick<CaseStore, "query" | "insert" | "update">,
-	args: {
-		readonly appId: string;
-		readonly workerId: string;
-		readonly doc: UserCollections;
-	},
-) {
-	const rows = await store.query({
-		appId: args.appId,
-		caseType: USERCASE_CASE_TYPE,
-		// A fixed lookup of the stored row, not a device's view.
-		reading: SEARCH_READING,
-		caseTypeSchemas: new Map([
-			[USERCASE_CASE_TYPE, usercaseCaseType(args.doc)],
-		]),
-		predicate: eq(
-			prop(USERCASE_CASE_TYPE, "hq_user_id"),
-			literal(args.workerId),
-		),
-		limit: 2,
-		includeHeld: true,
-	});
-	if (rows.length > 1)
-		throw new Error("More than one worker record exists for this app.");
-	return rows[0];
-}
-
-/** A stored row's properties as text, the values `casedb` hands a device:
- *  the JSONB document and, where it holds text, the row's location column,
- *  which a restore writes as the case's `location_id` element. */
-function heldProperties(row: {
-	readonly properties?: Record<string, unknown> | null;
-	readonly location_id?: string | null;
-}): Record<string, string> {
-	const held: Record<string, string> = {};
+function deviceWorkerRecord(read: {
+	case: CaseRow | undefined;
+	hasHistory: boolean;
+}): Record<string, string> | undefined {
+	const row = read.case;
+	if (row === undefined) return read.hasHistory ? {} : undefined;
+	const values: Record<string, string> = {};
 	for (const [key, value] of Object.entries(row.properties ?? {})) {
-		if (value !== null && value !== undefined) held[key] = String(value);
+		if (value !== null && value !== undefined) values[key] = String(value);
 	}
-	if (typeof row.location_id === "string" && row.location_id !== "")
-		held.location_id = row.location_id;
-	return held;
+	values.case_name = row.case_name ?? "";
+	values.external_id = row.external_id ?? "";
+	values.location_id = row.location_id ?? "";
+	return values;
 }
 
-/**
- * The properties the worker's stored row holds, or `undefined` when it has
- * none yet. Reads only: a member whose role cannot write case data reads
- * through this, since creating the row is a case write.
- */
+/** Preview reads the case from the worker's device identity. An existing
+ * case whose identity changed does not fall back to the old profile values. */
 export async function storedUsercaseProperties(
-	store: Pick<CaseStore, "query" | "insert" | "update">,
-	args: {
-		readonly appId: string;
-		readonly workerId: string;
-		readonly doc: UserCollections;
-	},
+	store: Pick<CaseStore, "readWorkerRecord">,
+	appId: string,
 ): Promise<Record<string, string> | undefined> {
-	const current = await findUsercaseRow(store, args);
-	return current?.owner_id === args.workerId
-		? heldProperties(current)
-		: undefined;
+	const device = await store.readWorkerRecord?.(appId);
+	return device === undefined ? undefined : deviceWorkerRecord(device);
 }
 
 /** The record split the way the case store stores it: reserved scalars to
@@ -115,7 +68,7 @@ export async function storedUsercaseProperties(
 function splitRecord(record: Record<string, string>): {
 	readonly caseName: string;
 	readonly locationId?: string;
-	readonly properties: JsonObject;
+	readonly properties: Record<string, string>;
 } {
 	const properties: Record<string, string> = {};
 	for (const [key, value] of Object.entries(record)) {
@@ -167,144 +120,41 @@ export interface SyncUsercaseRowArgs {
 }
 
 /**
- * Create the worker's case if it is missing, otherwise write only what
- * changed.
- *
- * The update path is HQ's `_get_changed_fields` twice over: this picks the
- * differing keys, and `CaseStore.update` JSONB-MERGES the patch rather than
- * replacing the document, so nothing the sync did not name is disturbed.
- *
- * What that does NOT buy, and it is worth being exact: a DECLARED property the
- * persona has no value for is blank in the desired record, and blank is a real
- * value HQ writes on purpose (`UserData.to_dict()` seeds every declared field
- * before anything is layered on). So the sync overwrites it, exactly as a user
- * save does in the field. The never-remove rule protects keys OUTSIDE the
- * record, and the case type's `additionalProperties: false` means the only way
- * to have one is for the catalog to have dropped a property whose values are
- * still on the rows — which `applySchemaChange` parks. An undeclared write
- * destination is therefore unstorable rather than merely unwise, and refusing
- * one belongs to the worker-record operation's admission
- * (`USERCASE_WRITE_UNDECLARED_PROPERTY`), where an author can be told why.
+ * Profile saves synchronize the exact case HQ identifies by external ID.
+ * Opening Preview only ensures the first materialization. It never resets
+ * a worker case or creates a replacement in response to a form update.
  */
 export async function syncUsercaseRow(
-	store: Pick<CaseStore, "query" | "insert" | "update" | "updateWorkerProfile">,
+	store: Pick<CaseStore, "readWorkerRecord" | "syncWorkerProfile">,
 	args: SyncUsercaseRowArgs,
 ): Promise<{
 	readonly created: boolean;
 	readonly changed: number;
-	/** The row's properties AFTER the sync — what `casedb` would hand a
-	 *  device, which is not always what the projection derived. */
 	readonly stored: Record<string, string> | undefined;
 }> {
-	const { appId, worker, authored, doc, projectSpace } = args;
-	const caseId = usercaseIdFor(appId, worker);
-	const record = usercaseRecord(worker, authored, doc, projectSpace);
-	const { caseName, locationId, properties } = splitRecord(record);
-	const lookup = { appId, workerId: worker.id, doc };
-	let current = await findUsercaseRow(store, lookup);
-	if (current === undefined) {
-		try {
-			await store.insert({
-				appId,
-				row: {
-					case_id: caseId,
-					case_type: USERCASE_CASE_TYPE,
-					case_name: caseName,
-					...(locationId === undefined ? {} : { location_id: locationId }),
-					status: "open",
-					properties,
-				},
-			});
-			return {
-				created: true,
-				changed:
-					Object.keys(properties).length + (locationId === undefined ? 0 : 1),
-				stored: heldProperties({
-					properties,
-					...(locationId === undefined ? {} : { location_id: locationId }),
-				}),
-			};
-		} catch (error) {
-			// insert owns its transaction, which has rolled back before rejecting.
-			// A concurrent ensure may have created this exact row after our read.
-			// Re-query by semantic identity; never accept an unrelated PK collision.
-			if (
-				!(error instanceof Error) ||
-				!("code" in error) ||
-				error.code !== "23505" ||
-				!("constraint" in error) ||
-				error.constraint !== "cases_pkey"
-			)
-				throw error;
-			current = await findUsercaseRow(store, lookup);
-			if (current === undefined || current.case_id !== caseId) throw error;
-		}
+	const { appId, worker, authored, doc, projectSpace, ensureOnly } = args;
+	if (!store.readWorkerRecord || !store.syncWorkerProfile)
+		throw new Error("The case store must support worker profile records.");
+	if (ensureOnly) {
+		const device = await store.readWorkerRecord(appId);
+		if (device.hasHistory)
+			return { created: false, changed: 0, stored: deviceWorkerRecord(device) };
 	}
-
-	if (args.ensureOnly === true) {
-		return {
-			created: false,
-			changed: 0,
-			stored:
-				current.owner_id === worker.id ? heldProperties(current) : undefined,
-		};
-	}
-
-	const changed = usercaseChangedFields(
-		(current.properties ?? {}) as Record<string, unknown>,
-		// The split above emits strings only; the JSONB round-trip is what
-		// widens the type, and `usercaseChangedFields` coerces to text to
-		// absorb exactly that.
-		properties as Record<string, string>,
+	const { caseName, locationId, properties } = splitRecord(
+		usercaseRecord(worker, authored, doc, projectSpace),
 	);
-	const storedBefore = (current.properties ?? {}) as Record<string, unknown>;
-	// What the row holds once this sync lands: everything already on it, with
-	// the changed keys over the top. A MERGE, matching what `update` does —
-	// keys outside the desired record stay, which is exactly why the row and
-	// the projection can differ and why the row is the one to believe.
-	const stored: Record<string, string> = heldProperties({
-		properties: storedBefore,
-		...(current.location_id === undefined
-			? {}
-			: { location_id: current.location_id }),
-	});
-	Object.assign(stored, changed);
-	const relocated =
-		locationId !== undefined && (current.location_id ?? null) !== locationId;
-	if (relocated) {
-		if (locationId === "") delete stored.location_id;
-		else stored.location_id = locationId;
-	}
-	const renamed = current.case_name !== caseName;
-	const restoreOwner = current.owner_id !== worker.id;
-	if (
-		Object.keys(changed).length === 0 &&
-		!renamed &&
-		!relocated &&
-		!restoreOwner
-	) {
-		return { created: false, changed: 0, stored };
-	}
-	const update = {
+	const result = await store.syncWorkerProfile({
 		appId,
-		caseId: current.case_id,
-		patch: {
-			...(renamed && { case_name: caseName }),
-			...(relocated && { location_id: locationId }),
-			...(Object.keys(changed).length > 0 && { properties: changed }),
-		},
-	};
-	if (store.updateWorkerProfile) await store.updateWorkerProfile(update);
-	else {
-		if (restoreOwner)
-			throw new Error("This case store cannot sync worker record ownership.");
-		await store.update(update);
-	}
+		initialCaseId: usercaseIdFor(appId, worker),
+		caseName,
+		locationId,
+		properties,
+		ensureOnly,
+	});
 	return {
-		created: false,
-		changed:
-			Object.keys(changed).length + Number(relocated) + Number(restoreOwner),
-		stored,
+		created: result.created,
+		changed: result.changed,
+		stored: deviceWorkerRecord(result),
 	};
 }
 
