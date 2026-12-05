@@ -42,6 +42,8 @@ export async function keyedCaseOriginFacts(
 			"r.ownership",
 			"b.source_digest as baselineDigest",
 			"b.nova_revision as baselineRevision",
+			"b.remote_app_id as baselineRemoteAppId",
+			"b.reference_fold_seq as referenceFoldSeq",
 			"k.nova_operation_uuid as operationUuid",
 			"k.case_type as caseType",
 			"k.case_id_prefix as prefix",
@@ -66,11 +68,15 @@ export async function keyedCaseOriginFacts(
 			query = query.where("a.id", "=", forward.appId);
 	}
 	const rows = await query.execute();
-	const evidence = rows.map(({ baselineRevision, ...row }) => ({
-		...row,
-		baselineRevision:
-			baselineRevision === null ? null : String(baselineRevision),
-	}));
+	const evidence = rows.map(
+		({ baselineRevision, referenceFoldSeq, ...row }) => ({
+			...row,
+			baselineRevision:
+				baselineRevision === null ? null : String(baselineRevision),
+			referenceFoldSeq:
+				referenceFoldSeq === null ? null : String(referenceFoldSeq),
+		}),
+	);
 	return keyedCaseOriginFactsSchema.parse({
 		rows: evidence,
 		digest: canonicalJsonDigest(evidence),

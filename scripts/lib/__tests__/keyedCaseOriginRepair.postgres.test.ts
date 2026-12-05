@@ -10,10 +10,16 @@ import type { Database } from "@/lib/case-store/sql/database";
 import { buildCaseTypeMap } from "@/lib/case-store/store";
 import { planPlacements } from "@/lib/commcare/placement";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
-import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
+import {
+	commitGuardedBatch,
+	loadApp,
+	restoreApp,
+	softDeleteApp,
+} from "@/lib/db/apps";
 import { OWNERSHIP } from "@/lib/deployment/__tests__/adoptedBirth";
 import { loadReferenceDocument } from "@/lib/deployment/hqChanges/reference";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import {
 	caseIdScopeWithOrigin,
 	deriveAuthoredCaseId,
@@ -174,161 +180,201 @@ async function adopted(appId: string, novaRevision: number) {
 	return deployment.id;
 }
 
-it("repairs an app from the already-migrated schema, fences newer HQ evidence and keeps the adopted comparison through restore", async () => {
-	const appId = await h.seedAppWithBlueprint(fixture(), {
-		owner: actor,
-		projectId: project,
-	});
-	await repairAuthoringBaseline(appId);
-	const base = await loadApp(appId);
-	if (!base) throw new Error("The app fixture is missing.");
-	const deployment = await adopted(appId, base.mutation_seq);
-	await softDeleteApp(appId, actor);
-	const {
-		entries: [stale],
-	} = verifyKeyedCaseOriginRepair(await scanKeyedCaseOriginRepair(appId));
-	if (!stale) throw new Error("The released app must still be in the scan.");
-	await h
-		.db()
-		.updateTable("app_deployment_baselines")
-		.set({ source_digest: "e".repeat(64) })
-		.where("deployment_id", "=", deployment)
-		.execute();
-	await expect(applyKeyedCaseOriginRepair(stale)).rejects.toThrow(
-		"evidence changed",
-	);
-	await h
-		.db()
-		.updateTable("app_deployment_baselines")
-		.set({
-			source_digest: createHash("sha256")
-				.update(JSON.stringify({ name: "Samples", modules: [] }))
-				.digest("hex"),
-		})
-		.where("deployment_id", "=", deployment)
-		.execute();
-	const {
-		entries: [reviewed],
-	} = verifyKeyedCaseOriginRepair(await scanKeyedCaseOriginRepair(appId));
-	if (!reviewed) throw new Error("The rescanned app is missing.");
-	expect(await applyKeyedCaseOriginRepair(reviewed)).toBe("repaired");
-	expect(await applyKeyedCaseOriginRepair(reviewed)).toBe("already-applied");
-	expect((await scanKeyedCaseOriginRepair(appId)).entries).toEqual([]);
-	await restoreApp(appId, actor);
-	const repaired = await loadApp(appId);
-	if (!repaired) throw new Error("The repaired app is missing.");
-	const doc = hydratePersistedBlueprint(repaired.blueprint);
-	const reference = await loadReferenceDocument({
-		appId,
-		novaRevision: base.mutation_seq,
-		head: { doc, seq: repaired.mutation_seq },
-	});
-	expect(reference.kind).toBe("ok");
-	if (reference.kind !== "ok")
-		throw new Error("The HQ comparison became unavailable.");
-	const caseDb = h.db() as unknown as Kysely<Database>;
-	const store = new PostgresCaseStore({
-		projectId: project,
-		actorUserId: actor,
-		ownerId: actor,
-		db: caseDb,
-		sampleGenerator: new HeuristicCaseGenerator(),
-		authorizeMutation: async () => ({ appMutationSeq: repaired.mutation_seq }),
-	});
-	await store.applySchemaChange({
-		appId,
-		caseType: "sample",
-		caseTypeSchemas: buildCaseTypeMap(doc),
-	});
-	const device = webAppsDevice();
-	const secret = "synthetic migrated shared case key";
-	const created = [];
-	for (const { formUuid, id } of forms) {
-		const entry = testUuid(`migrated case key entry ${id}`);
-		const audience = {
-			app: appId,
-			project,
-			actor,
-			worker: actor,
-			session: "test-session",
-			persona: null,
-			device,
-			module: doc.moduleOrder[0],
-			form: formUuid,
-			entry,
-			run: testUuid("migrated case key run"),
-			revision: repaired.mutation_seq,
-			blueprintDigest: canonicalJsonDigest(repaired.blueprint),
-		};
-		const signed = await signFormOpening(secret, audience, {
-			cases: openingCaseData({ rows: [], indices: [] }),
-			lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-			choices: [],
-			primaryCaseIds: [],
-			datums: {},
-			resolvedEntries: {},
-			sessionData: {},
-			complete: true,
+it.each([false, true])(
+	"recovers shared keys across upgrade and restore with a locally deleted form: %s",
+	async (removeFirstForm) => {
+		const appId = await h.seedAppWithBlueprint(fixture(), {
+			owner: actor,
+			projectId: project,
 		});
-		const input = buildEngineInput(doc, formUuid, null);
-		if (!input) throw new Error("Missing the recovered form.");
-		const engine = new FormEngine(input);
-		engine.setValue("/data/key", "A17");
-		const mutation = engine.computeSubmissionMutation({ entryKey: entry });
-		const projection = validateCaptureSubmissionProjection(mutation);
-		const built = buildCaseOperationProgramFromDoc({
-			blueprint: doc,
-			device,
-			mutation,
-			projection,
-			identity,
-			opening: await verifyFormOpening(secret, audience, signed),
+		await repairAuthoringBaseline(appId);
+		const base = await loadApp(appId);
+		if (!base) throw new Error("The app fixture is missing.");
+		const deployment = await adopted(appId, base.mutation_seq);
+		let appMutationSeq = base.mutation_seq;
+		const caseDb = h.db() as unknown as Kysely<Database>;
+		const store = new PostgresCaseStore({
+			projectId: project,
+			actorUserId: actor,
+			ownerId: actor,
+			db: caseDb,
+			sampleGenerator: new HeuristicCaseGenerator(),
+			authorizeMutation: async () => ({ appMutationSeq }),
 		});
-		const result = await store.applySubmission(
-			submissionEnvelopeArgs(mutation, appId, {
-				...built,
-				submissionReceipt: {
-					...buildSubmissionReceiptIdentity({
-						appId,
-						identity,
-						mutation,
-						projection,
-					}),
-					expectedAppMutationSeq: repaired.mutation_seq,
-					blueprintDigest: audience.blueprintDigest,
-				},
-			}),
-		);
-		created.push(result.operations[0]?.caseId);
-	}
-	const saved = await caseDb
-		.selectFrom("cases")
-		.select(["case_id", "case_name"])
-		.where("app_id", "=", appId)
-		.where("case_type", "=", "sample")
-		.execute();
-	expect(saved).toEqual([{ case_id: created[0], case_name: "continue" }]);
-	expect(created[1]).toBe(created[0]);
-	for (const snapshot of [doc, reference.doc]) {
-		const identities = forms.map(({ formUuid, operationUuid }) => {
-			const placement = snapshot.forms[formUuid].caseOperations?.[0].placement;
-			if (placement?.kind !== "save-to-case")
-				throw new Error("The original case block is missing.");
-			expect(placement.keyedCaseOrigin?.prefix).toBe(prefix);
-			return deriveAuthoredCaseId(
-				caseIdScopeWithOrigin(
-					{
-						appId,
-						formUuid,
-						operationUuid,
-						caseType: "sample",
+		await store.applySchemaChange({
+			appId,
+			caseType: "sample",
+			caseTypeSchemas: buildCaseTypeMap(
+				hydratePersistedBlueprint(base.blueprint),
+			),
+		});
+		const device = webAppsDevice();
+		const secret = "synthetic migrated shared case key";
+		async function submit(
+			snapshot: NonNullable<Awaited<ReturnType<typeof loadApp>>>,
+			{ formUuid, id }: (typeof forms)[number],
+		) {
+			const doc = hydratePersistedBlueprint(snapshot.blueprint);
+			appMutationSeq = snapshot.mutation_seq;
+			const entry = testUuid(`migrated case key entry ${id}`);
+			const audience = {
+				app: appId,
+				project,
+				actor,
+				worker: actor,
+				session: "test-session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form: formUuid,
+				entry,
+				run: testUuid("migrated case key run"),
+				revision: snapshot.mutation_seq,
+				blueprintDigest: canonicalJsonDigest(snapshot.blueprint),
+			};
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData({ rows: [], indices: [] }),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Missing the recovered form.");
+			const engine = new FormEngine(input);
+			engine.setValue("/data/key", "A17");
+			const mutation = engine.computeSubmissionMutation({ entryKey: entry });
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				blueprint: doc,
+				device,
+				mutation,
+				projection,
+				identity,
+				opening: await verifyFormOpening(secret, audience, signed),
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, appId, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId,
+							identity,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: snapshot.mutation_seq,
+						blueprintDigest: audience.blueprintDigest,
 					},
-					placement.keyedCaseOrigin,
-				),
-				"A17",
+				}),
 			);
+			return result.operations[0]?.caseId;
+		}
+
+		const created = [];
+		if (removeFirstForm) {
+			created.push(await submit(base, forms[0]));
+			await commitGuardedBatch({
+				appId,
+				actorUserId: actor,
+				expectedProjectId: project,
+				kind: "autosave",
+				batchId: testUuid("remove the original registration form"),
+				mutations: admitMutationBatch([
+					{ kind: "removeForm", uuid: forms[0].formUuid },
+				]),
+			});
+		}
+		await softDeleteApp(appId, actor);
+		const {
+			entries: [stale],
+		} = verifyKeyedCaseOriginRepair(await scanKeyedCaseOriginRepair(appId));
+		if (!stale) throw new Error("The released app must still be in the scan.");
+		await h
+			.db()
+			.updateTable("app_deployment_baselines")
+			.set({ source_digest: "e".repeat(64) })
+			.where("deployment_id", "=", deployment)
+			.execute();
+		await expect(applyKeyedCaseOriginRepair(stale)).rejects.toThrow(
+			"evidence changed",
+		);
+		await h
+			.db()
+			.updateTable("app_deployment_baselines")
+			.set({
+				source_digest: createHash("sha256")
+					.update(JSON.stringify({ name: "Samples", modules: [] }))
+					.digest("hex"),
+			})
+			.where("deployment_id", "=", deployment)
+			.execute();
+		const {
+			entries: [reviewed],
+		} = verifyKeyedCaseOriginRepair(await scanKeyedCaseOriginRepair(appId));
+		if (!reviewed) throw new Error("The rescanned app is missing.");
+		expect(await applyKeyedCaseOriginRepair(reviewed)).toBe("repaired");
+		expect(await applyKeyedCaseOriginRepair(reviewed)).toBe("already-applied");
+		expect((await scanKeyedCaseOriginRepair(appId)).entries).toEqual([]);
+		await restoreApp(appId, actor);
+		const repaired = await loadApp(appId);
+		if (!repaired) throw new Error("The repaired app is missing.");
+		const doc = hydratePersistedBlueprint(repaired.blueprint);
+		const reference = await loadReferenceDocument({
+			appId,
+			novaRevision: base.mutation_seq,
+			head: { doc, seq: repaired.mutation_seq },
 		});
-		expect(identities[0]).toMatchObject({ ok: true });
-		expect(identities[1]).toEqual(identities[0]);
-	}
-});
+		expect(reference.kind).toBe("ok");
+		if (reference.kind !== "ok")
+			throw new Error("The HQ comparison became unavailable.");
+		expect(reference.doc.forms[forms[0].formUuid]).toBeDefined();
+		if (removeFirstForm) expect(doc.forms[forms[0].formUuid]).toBeUndefined();
+		const repairedForms = forms.slice(removeFirstForm ? 1 : 0);
+		for (const form of repairedForms)
+			created.push(await submit(repaired, form));
+		const saved = await caseDb
+			.selectFrom("cases")
+			.select(["case_id", "case_name"])
+			.where("app_id", "=", appId)
+			.where("case_type", "=", "sample")
+			.execute();
+		expect(saved).toEqual([{ case_id: created[0], case_name: "continue" }]);
+		expect(created[1]).toBe(created[0]);
+		for (const snapshot of [doc, reference.doc]) {
+			const identities = repairedForms.map(({ formUuid, operationUuid }) => {
+				const placement =
+					snapshot.forms[formUuid].caseOperations?.[0].placement;
+				if (placement?.kind !== "save-to-case")
+					throw new Error("The original case block is missing.");
+				expect(placement.keyedCaseOrigin?.prefix).toBe(prefix);
+				expect(placement.keyedCaseOrigin?.legacyScopes).toEqual(
+					expect.arrayContaining(
+						forms.map(({ formUuid, operationUuid }) => ({
+							formUuid,
+							operationUuid,
+							caseType: "sample",
+						})),
+					),
+				);
+				return deriveAuthoredCaseId(
+					caseIdScopeWithOrigin(
+						{
+							appId,
+							formUuid,
+							operationUuid,
+							caseType: "sample",
+						},
+						placement.keyedCaseOrigin,
+					),
+					"A17",
+				);
+			});
+			expect(identities[0]).toMatchObject({ ok: true });
+			if (identities.length > 1) expect(identities[1]).toEqual(identities[0]);
+		}
+	},
+);
