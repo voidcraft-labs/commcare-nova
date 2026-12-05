@@ -37,6 +37,7 @@ import {
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import { validateCaseType } from "../../identifierValidation";
 import type { LookupWireNaming } from "../../lookup/naming";
+import type { StackQueryData } from "../../session";
 import { emitNormalizedExcludedOwnerIdsExpression } from "../case-list/nodesetFilter";
 import { SEARCH_SELECTED_CASES_ID } from "./claim";
 import { emitSearchRequestValue, searchRequestKey } from "./nativeFilters";
@@ -115,6 +116,8 @@ export interface SearchSessionEmission {
  */
 export interface SearchQueryEmission {
 	readonly element: Element;
+	/** The authored data HQ copies into the case-fixture query of a stack. */
+	readonly caseFixtureData: readonly StackQueryData[];
 	readonly strings: Record<string, string>;
 	readonly translationUnits: Record<string, WireStringSource>;
 	readonly instances: readonly InstanceDecl[];
@@ -258,22 +261,25 @@ export function buildSearchQuery(args: SearchQueryArgs): SearchQueryEmission {
 	// diagnostic `.ccz` reads cleanly against
 	// `~/code/commcare-hq/.../tests/data/suite/search_command_detail.xml`.
 	const dataElements: Element[] = [];
+	const caseFixtureData: StackQueryData[] = [];
+	const addQueryData = (key: string, ref: WireExpr) => {
+		if (
+			key === "case_type" ||
+			key === "case_id" ||
+			key === "x_commcare_data_registry"
+		)
+			caseFixtureData.push({ key, ref });
+		dataElements.push(
+			xel("data", { attributes: { key }, xpath: { ref } }, context),
+		);
+	};
 
 	// `case_type` — always present, always first. The XPath single-
 	// quoted literal flows raw into the `ref` attribute; the
 	// serializer escapes the surrounding `'` characters once at render
 	// time (`&apos;`).
 	for (const type of menuRecordTypes(caseType, caseListConfig)) {
-		dataElements.push(
-			xel(
-				"data",
-				{
-					attributes: { key: "case_type" },
-					xpath: { ref: w.str(validateCaseType(type)) },
-				},
-				context,
-			),
-		);
+		addQueryData("case_type", w.str(validateCaseType(type)));
 	}
 
 	// `_xpath_query` — one `<data>` element per composed clause: the
@@ -312,22 +318,14 @@ export function buildSearchQuery(args: SearchQueryArgs): SearchQueryEmission {
 		// The dedicated owner exclusion goes out after the default filters,
 		// where HQ writes `blacklisted_owner_ids_expression`.
 		if (isDedicatedOwnerFilter(filter)) continue;
-		dataElements.push(
-			xel(
-				"data",
-				{
-					attributes: { key: searchRequestKey(filter) },
-					xpath: {
-						ref: emitSearchRequestValue(
-							filter,
-							args.expressions,
-							searchInputInstanceId(wire),
-							args.lookupNaming,
-							args.datumId,
-						),
-					},
-				},
-				context,
+		addQueryData(
+			searchRequestKey(filter),
+			emitSearchRequestValue(
+				filter,
+				args.expressions,
+				searchInputInstanceId(wire),
+				args.lookupNaming,
+				args.datumId,
 			),
 		);
 	}
@@ -345,16 +343,7 @@ export function buildSearchQuery(args: SearchQueryArgs): SearchQueryEmission {
 				(value) => ({ name: XPATH_QUERY_KEY, value }),
 			);
 	for (const { name, value } of parameters) {
-		dataElements.push(
-			xel(
-				"data",
-				{
-					attributes: { key: name },
-					xpath: { ref: value },
-				},
-				context,
-			),
-		);
+		addQueryData(name, value);
 	}
 
 	// Authoring → wire vocabulary translation. Schema slot reads
@@ -580,6 +569,7 @@ export function buildSearchQuery(args: SearchQueryArgs): SearchQueryEmission {
 
 	return {
 		element: queryEl,
+		caseFixtureData,
 		strings,
 		translationUnits,
 		instances: instances.declarations(),

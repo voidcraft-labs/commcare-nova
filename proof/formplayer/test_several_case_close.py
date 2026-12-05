@@ -456,17 +456,21 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
 
 
 
-@pytest.mark.parametrize(("multiple_parent", "multiple_child", "module_link"), [
-    pytest.param(True, True, False, id="related-several-case-parent"),
-    pytest.param(False, True, False, id="scalar-parent-several-case-form-link"),
-    pytest.param(False, True, True, id="scalar-parent-several-case-menu-link"),
-    pytest.param(False, False, False, id="related-scalar-case-form-link"),
+@pytest.mark.parametrize(("multiple_parent", "multiple_child", "module_link", "parent_search"), [
+    pytest.param(True, True, False, None, id="related-several-case-parent"),
+    pytest.param(False, True, False, None, id="scalar-parent-several-case-form-link"),
+    pytest.param(False, True, True, None, id="scalar-parent-several-case-menu-link"),
+    pytest.param(False, False, False, None, id="related-scalar-case-form-link"),
+    pytest.param(False, False, False, "case-id-default", id="related-scalar-parent-search-keeps-case-id"),
+    pytest.param(False, False, False, "filtered-child", id="related-scalar-child-excluded-by-list-filter"),
+    pytest.param(False, False, False, "auto-filtered-child", id="related-scalar-child-excluded-with-module-auto-select-setting"),
 ])
 def test_direct_arguments_supply_each_related_case(
     hq, core_runner, formplayer_runner, formplayer_documents, evidence,
-    multiple_parent, multiple_child, module_link,
+    multiple_parent, multiple_child, module_link, parent_search,
 ):
     """Keep HQ's actual build limits and a working two-argument control."""
+    import json
     from dataclasses import replace
 
     from proof.hq import operations
@@ -483,14 +487,38 @@ def test_direct_arguments_supply_each_related_case(
     child = replace(seed, case_id="arg-child", name="Child",
                     indices=(("parent", "parent_sample", parent.case_id, "child"),))
     control = replace(seed, case_id="arg-child-control", name="Child control")
+    filtered_child = parent_search in ("filtered-child", "auto-filtered-child")
+    if filtered_child:
+        control = replace(control, indices=child.indices)
     database = replace(database, cases=(parent, child, control))
-    with apps.published(document, core_runner, "maximum") as published:
+    def configure(config):
+        return replace(config, case_search_enabled=True,
+                       flags=config.flags | {"SESSION_ENDPOINTS", "SYNC_SEARCH_CASE_CLAIM", "CASE_SEARCH_ADVANCED"})
+
+    with apps.published(document, core_runner, "maximum",
+                        configure=configure if parent_search == "case-id-default" else None) as published:
         unit, app_id = published.unit, published.app_id
         author = Authoring(unit, {}, document.id, operation=unit.operation)
         ops.set_json(author, app_id, "/modules/0/case_type", "parent_sample")
         ops.set_json(author, app_id, "/modules/0/case_details/short/multi_select", multiple_parent)
         ops.set_json(author, app_id, "/modules/1/case_details/short/multi_select", multiple_child)
         app = operations.held_app(unit, app_id)
+        if parent_search == "case-id-default":
+            parent_config = {
+                "properties": [{"name": "name", "label": "Name", "appearance": ""}],
+                "default_properties": [{"property": "case_id", "defaultValue": f"'{parent.case_id}'"}],
+                "custom_sort_properties": [],
+                "auto_launch": True, "inline_search": True, "instance_name": "parent_results",
+            }
+            body, content_type = ops.form_body([
+                ("type", json.dumps("case")), ("search_properties", json.dumps(parent_config)),
+            ])
+            ops.post(author, "edit_module_detail_screens", [app_id, app.modules[0].unique_id], body,
+                     content_type, "give the parent menu its own inline search and fixed initial case")
+        if filtered_child:
+            ops.set_json(author, app_id, "/modules/1/case_details/short/filter", "case_name = 'Child control'")
+            ops.set_json(author, app_id, "/modules/1/auto_select_case",
+                         parent_search == "auto-filtered-child")
         ops.set_json(author, app_id, "/modules/1/parent_select", {
             "active": True, "relationship": "parent", "module_id": app.modules[0].unique_id,
             "doc_type": "ParentSelect",
@@ -509,10 +537,18 @@ def test_direct_arguments_supply_each_related_case(
             return
         with apps.served(published, formplayer_runner, database=database, label="direct-related-scalars") as served:
             with served.run("direct-related-scalars"):
+                served.hq.capture_search_fixtures = True
                 web = apps.web(formplayer_runner, served)
                 opened = web.navigate([], route="get_endpoint", endpoint_id="argument_child",
                                       endpoint_args={"parent_id": parent.case_id, "case_id": child.case_id})
                 evidence("direct-related-case-form", opened)
+                if filtered_child:
+                    # The basic build reads its short detail's auto_select, not
+                    # the step's saved module-level setting (ModuleBase.is_auto_select).
+                    assert screen_kind(opened) == "entities" and not opened.get("notification"), opened
+                    assert [entity["id"] for entity in opened["entities"]] == [control.case_id]
+                    assert not served.hq.submissions
+                    return
                 assert screen_kind(opened) == "form" and opened["title"] == "Close sample", opened
                 result = web.submit(opened["session_id"], {})
                 assert result["status"] == "success", result
@@ -524,6 +560,11 @@ def test_direct_arguments_supply_each_related_case(
                 assert effects[child.case_id]["closed"]
                 assert not effects[control.case_id]["closed"] and not effects[parent.case_id]["closed"]
                 evidence("direct-related-case-effects", effects)
+                if parent_search == "case-id-default":
+                    assert any(
+                        parent.case_id in dict(request.params).get("case_id", ())
+                        for request in served.hq.case_fixtures
+                    ), [(request.params, request.status) for request in served.hq.case_fixtures]
 
 
 @pytest.mark.parametrize("matched", [True, False], ids=["revealed-by-claim", "still-hidden-after-claim"])
@@ -630,7 +671,10 @@ def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_i
 
 
 @pytest.mark.parametrize("search_case", [
-    "all-supplied", "filtered-all-match", "filtered-supplied", "hidden-search-button",
+    "all-supplied", "filtered-all-match", "filtered-supplied", "filtered-result",
+    "hidden-search-button", "hidden-button-filtered", "scalar-result-filter",
+    "scalar-result-filter-with-default-search", "scalar-request-filter",
+    "scalar-case-id-prompt", "scalar-case-id-default",
 ])
 def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_results(
     hq, formplayer_runner, formplayer_documents, evidence, search_case,
@@ -638,6 +682,8 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
     """An endpoint query requests the selected IDs and keeps their related case data."""
     import json
     from dataclasses import replace
+
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.hq import operations
     from proof.matrix import ops
@@ -655,7 +701,16 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                       properties=(*seed.properties, ("region", "north")))
     control = replace(seed, case_id="arg-search-control", name="Not supplied",
                       properties=(*seed.properties, ("region", "north")))
-    held_region = "south" if search_case == "filtered-supplied" else "north"
+    scalar = search_case.startswith("scalar-")
+    scalar_result_filter = search_case.startswith("scalar-result-filter")
+    default_search = search_case == "scalar-result-filter-with-default-search"
+    case_id_prompt = search_case == "scalar-case-id-prompt"
+    case_id_default = search_case == "scalar-case-id-default"
+    request_filters = search_case in {"filtered-all-match", "filtered-supplied", "hidden-button-filtered", "scalar-request-filter"}
+    hidden_button = search_case in {"hidden-search-button", "hidden-button-filtered"}
+    is_excluded = search_case in {"filtered-supplied", "filtered-result", "hidden-button-filtered", "scalar-request-filter"}
+    is_excluded = is_excluded or scalar_result_filter
+    held_region = "south" if is_excluded else "north"
     held = replace(seed, case_id="arg-search-held", name="In the worker restore",
                    properties=(*seed.properties, ("region", held_region)))
     database = replace(database, cases=(household, outside, control, held))
@@ -667,12 +722,19 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
     with authored_project(document, "A", configure=configure) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         search = {
-            "properties": [{"name": "name", "label": "Name", "appearance": ""}],
-            "default_properties": [{"property": "region", "defaultValue": "'north'"}]
-            if search_case.startswith("filtered-") else [],
-            "search_button_display_condition": "false()" if search_case == "hidden-search-button" else "",
+            "properties": [
+                {"name": "name", "label": "Name", "appearance": ""},
+                *([{"name": "case_id", "label": "Starting case", "appearance": "",
+                    "default_value": f"'{outside.case_id}'"}] if case_id_prompt else []),
+            ],
+            "default_properties": [
+                *([{"property": "region", "defaultValue": "'north'"}] if request_filters else []),
+                *([{"property": "case_id", "defaultValue": f"'{outside.case_id}'"}] if case_id_default else []),
+            ],
+            "search_button_display_condition": "false()" if hidden_button else "",
             "custom_sort_properties": [],
             "auto_launch": True,
+            "default_search": default_search,
             "inline_search": True,
         }
         module = operations.held_app(project.unit, project.app_id).get_module(0)
@@ -683,6 +745,19 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                  body, content_type, "turn on inline Search in the app editor")
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/auto_select", False)
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/max_select_value", 2)
+        if scalar:
+            ops.set_json(author, project.app_id, "/modules/0/case_details/short/multi_select", False)
+            def scalar_source(name):
+                form = XFormBuilder(name)
+                form.new_question("full_name", "Visit note", "string")
+                return form.tostring(xml_declaration=True).decode("utf-8")
+
+            ops.upload_form_source(author, project.app_id, 0, 0, scalar_source, "a scalar record form")
+            _pages.save_case_actions(
+                author, project.app_id, 0, 0, updates={"visit_note": "/data/full_name"},
+            )
+        if search_case == "filtered-result" or scalar_result_filter:
+            ops.set_json(author, project.app_id, "/modules/0/case_details/short/filter", "region = 'north'")
         _pages.save_form_attributes(author, project.app_id, 0, 0, [("session_endpoint_id", "inline_batch")],
                                     "give a batch form an inline Search endpoint")
 
@@ -704,20 +779,55 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
             with served.run("inline-argument-hydration"):
                 served.hq.capture_search_fixtures = True
                 web = apps.web(formplayer_runner, served)
-                ordered = [outside.case_id, held.case_id, outside.case_id]
+                ordered = [held.case_id] if scalar else [outside.case_id, held.case_id, outside.case_id]
+                arguments = {"case_id": held.case_id} if scalar else {"selected_cases": ",".join(ordered)}
                 opened = web.navigate([], route="get_endpoint", endpoint_id="inline_batch",
-                                      endpoint_args={"selected_cases": ",".join(ordered)})
+                                      endpoint_args=arguments)
                 evidence("inline-argument-opening", opened)
-                if search_case == "filtered-supplied":
-                    expected_missing = held.case_id
-                    assert screen_kind(opened) == "entities" and opened["selections"] == ["0"], opened
-                    assert f"Could not select case {expected_missing}" in opened["notification"]["message"]
-                    assert not opened["entities"] and not served.hq.submissions
+                if case_id_default:
+                    assert screen_kind(opened) == "query", opened
+                    assert not (opened.get("notification") or {}).get("error"), opened
+                    assert any(
+                        dict(at.params).get("case_id") == [outside.case_id]
+                        or tuple(dict(at.params).get("case_id", ())) == (outside.case_id,)
+                        for at in served.hq.case_fixtures
+                    ), [(at.params, at.status) for at in served.hq.case_fixtures]
+                    assert not served.hq.submissions
+                    return
+                if case_id_prompt:
+                    assert screen_kind(opened) == "form", opened
+                    result = web.submit(opened["session_id"], {"0": "Visit completed"})
+                    assert result["status"] == "success", result
+                    [receipt] = served.hq.submissions
+                    payload = etree.fromstring(receipt.instance)
+                    assert sorted(payload.findtext("{*}fixture_members").split()) == sorted([held.case_id, outside.case_id])
+                    [block] = list(payload.iter(CASE))
+                    assert block.get("case_id") == held.case_id
+                    assert block.findtext("{*}update/{*}visit_note") == "Visit completed"
+                    evidence("case-id-search-prompt-and-link", {
+                        "fixture": payload.findtext("{*}fixture_members"),
+                        "request": [at.params for at in served.hq.searches],
+                        "submission": receipt.instance.decode(),
+                    })
+                    return
+                if is_excluded:
                     replayed = [
                         {"params": record.params, "body": record.fixture.decode() if record.fixture else None}
                         for record in served.hq.searches
                     ]
-                    assert any(dict(row["params"]).get("region") for row in replayed), replayed
+                    expected_missing = held.case_id
+                    if scalar_result_filter:
+                        expected_screen = "entities" if default_search else "query"
+                        assert screen_kind(opened) == expected_screen and opened["selections"] == ["0"], opened
+                        assert not (opened.get("notification") or {}).get("error"), opened
+                        assert bool(replayed) == default_search, replayed
+                        assert not served.hq.submissions
+                        return
+                    assert screen_kind(opened) == "entities" and opened["selections"] == ["0"], opened
+                    assert f"Could not select case {expected_missing}" in opened["notification"]["message"]
+                    assert not opened["entities"] and not served.hq.submissions
+                    if request_filters:
+                        assert any(dict(row["params"]).get("region") for row in replayed), replayed
                     effects = _held(served.domain, ordered)
                     assert all(not record["closed"] for record in effects.values())
                     evidence("filtered-inline-endpoint-stops-before-form", {"searched": replayed, "hq": effects})

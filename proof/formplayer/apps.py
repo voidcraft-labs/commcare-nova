@@ -81,7 +81,7 @@ class Published:
 
 
 @contextmanager
-def published(document, core_runner, configuration="minimum"):
+def published(document, core_runner, configuration="minimum", *, configure=None):
     """``document`` as Nova's first publish leaves it in HQ under ``configuration``, built."""
     from proof.hq import operations
     from proof.hq.check import hq_check
@@ -96,7 +96,10 @@ def published(document, core_runner, configuration="minimum"):
             " published."
         )
     export = document.exports[configuration]
-    with hq_check(export.configuration.hq()) as (unit, _):
+    hq_configuration = export.configuration.hq()
+    if configure is not None:
+        hq_configuration = configure(hq_configuration)
+    with hq_check(hq_configuration) as (unit, _):
         # One operation, its digest the document's: what HQ draws while it applies the publish (the app's id,
         # each media file's) is then this document's own and the same on every run.
         with unit.operation("formplayer:publish", document.id.encode()):

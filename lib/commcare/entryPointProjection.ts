@@ -254,15 +254,16 @@ export function projectEntryPoint(
 	for (const child of frame) {
 		if (child.type !== "datum" || !child.datum.query) continue;
 		const query = child.datum.query;
-		// Current HQ to_stack_datum(is_endpoint=True) binds every scalar query to
-		// $case_id, while collections use their next datum's instance identity.
-		if (!query.nextDatumIsCollection && query.nextDatumId !== "case_id")
+		// HQ only injects $case_id for a scalar query with no authored case IDs.
+		if (
+			!query.hasCaseIdFilter &&
+			!query.nextDatumIsCollection &&
+			query.nextDatumId !== "case_id"
+		)
 			throw new Error(
 				"This nested search cannot bind the required parent case reliably. Choose a destination without an ancestor search.",
 			);
-		const argumentId = query.nextDatumIsCollection
-			? query.nextDatumId
-			: "case_id";
+		const argumentId = query.nextDatumId;
 		if (!requiredSelections.some((s) => s.argumentId === argumentId))
 			throw new Error(
 				"This search destination needs an unbound case selection. Choose a form that selects a case.",

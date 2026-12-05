@@ -193,6 +193,8 @@ export interface FrameDatum {
 		readonly caseFixtureUrl: string;
 		/** Whether that datum is a multiple selection (`instance-datum`). */
 		readonly nextDatumIsCollection: boolean;
+		readonly caseFixtureData: readonly StackQueryData[];
+		readonly hasCaseIdFilter: boolean;
 		/** The menu whose search the query runs: the menu that supplies the
 		 *  datum it feeds. Preview's bridge to that menu's search; never
 		 *  suite wire. */
@@ -579,6 +581,11 @@ function toFrameDatum(
 				nextDatumId: next?.id ?? datum.id,
 				caseFixtureUrl: runtimeUrls(ctx.runtimeTarget).caseFixture,
 				nextDatumIsCollection: next?.maxSelectValue !== undefined,
+				caseFixtureData:
+					"element" in datum.query
+						? datum.query.caseFixtureData
+						: [{ key: "case_type", ref: w.str(datum.query.caseType) }],
+				hasCaseIdFilter: datum.query.hasCaseIdFilter,
 				...(searchModuleUuid !== undefined && { searchModuleUuid }),
 			},
 		};
@@ -2113,8 +2120,8 @@ function queryChild(datum: FrameDatum, sourceId: string): PendingChild {
 		type: "query",
 		id: datum.id,
 		value: query.caseFixtureUrl,
-		data: [
-			{ key: "case_type", ref: w.str(datum.caseType ?? "") },
+		data: caseFixtureQueryData(
+			query,
 			query.nextDatumIsCollection
 				? {
 						key: "case_id",
@@ -2125,8 +2132,19 @@ function queryChild(datum: FrameDatum, sourceId: string): PendingChild {
 						]),
 					}
 				: { key: "case_id", ref: sessionDataRef(sourceId) },
-		],
+		),
 	};
+}
+
+/** HQ keeps the query's own case IDs and supplies a selection only when
+ * the query never gave that key. */
+export function caseFixtureQueryData(
+	query: NonNullable<FrameDatum["query"]>,
+	selection: StackQueryData,
+): readonly StackQueryData[] {
+	return query.hasCaseIdFilter
+		? query.caseFixtureData
+		: [...query.caseFixtureData, selection];
 }
 
 /** CCHQ's `case_fixture` endpoint, the search URL with `/phone/search/`
