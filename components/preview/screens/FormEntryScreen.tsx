@@ -37,6 +37,7 @@ import {
 	useEditMode,
 	usePreviewCaseTarget,
 	usePreviewDevice,
+	usePreviewEntryPointLaunch,
 	usePreviewHasLocalCases,
 	usePreviewMenuCaseSelections,
 	usePreviewPersonaUuid,
@@ -176,6 +177,7 @@ function ConfiguredFormEntry({
 	const persona = usePreviewPersonaUuid();
 	const device = usePreviewDevice();
 	const current = usePreviewCaseTarget();
+	const entryPoint = usePreviewEntryPointLaunch();
 	const setTarget = useSetPreviewCaseTarget();
 	const setSelectedCase = useSetPreviewSelectedCase();
 	/* The submissions this run's device holds, read when the opening is
@@ -259,7 +261,18 @@ function ConfiguredFormEntry({
 		!autoSelect ||
 		(autoCases.state.kind !== "loading" && autoCases.state.kind !== "idle");
 	const bound = held ?? autoBound;
-	const linkedChoices = target?.openedByLink ? target.entryChoices : undefined;
+	const endpointOpenedForm =
+		entryPoint?.location.kind === "form" &&
+		entryPoint.location.formUuid === screen.formUuid &&
+		entryPoint.location.moduleUuid === screen.moduleUuid;
+	const linkedChoices =
+		target?.openedByLink || endpointOpenedForm
+			? target?.entryChoices
+			: undefined;
+	const androidEntryPoint =
+		endpointOpenedForm && linkedChoices?.length
+			? entryPoint.androidOpening
+			: undefined;
 	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
 	const recordSelection =
 		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
@@ -311,6 +324,7 @@ function ConfiguredFormEntry({
 			firstMenuSupplier,
 			recordSelection,
 			linkedChoices,
+			androidEntryPoint,
 			androidLookup,
 		}),
 		[
@@ -326,6 +340,7 @@ function ConfiguredFormEntry({
 			firstMenuSupplier,
 			recordSelection,
 			linkedChoices,
+			androidEntryPoint,
 			androidLookup,
 		],
 	);
@@ -377,6 +392,7 @@ function ConfiguredFormEntry({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
 										})),
+										androidEntryPoint,
 										receiptRange: receiptRange(),
 									}),
 						},

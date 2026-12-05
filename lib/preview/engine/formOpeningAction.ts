@@ -75,6 +75,7 @@ import {
 import { appReadsPlaces, appReadsWorkerGroups } from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
+	androidEntryPointOpeningSchema,
 	type FormOpeningAudience,
 	type FormOpeningProjection,
 	openingCaseData,
@@ -97,6 +98,7 @@ import {
 	openingCarryScope,
 	signFormOpening,
 	signReceiptRunTransition,
+	verifiesAndroidEntryPointOpening,
 	verifyFormOpening,
 } from "./signedFormOpening";
 import {
@@ -141,6 +143,7 @@ const requestSchema = z.strictObject({
 	resumeInto: z.uuid().optional(),
 	choice: manualChoiceSchema.optional(),
 	carried: z.array(manualChoiceSchema).optional(),
+	androidEntryPoint: androidEntryPointOpeningSchema.optional(),
 	/** The form entries the device submitted since it last synced, oldest
 	 * first: it holds each one's committed patch. */
 	afterSubmission: z.array(z.string().min(1)).max(32).optional(),
@@ -257,6 +260,19 @@ async function readOpening(
 		const previous =
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
+		if (
+			args.androidEntryPoint &&
+			(previous ||
+				args.choice ||
+				!args.carried?.length ||
+				!verifiesAndroidEntryPointOpening(
+					secret,
+					audience,
+					args.androidEntryPoint,
+					args.carried,
+				))
+		)
+			return reopen;
 		if (args.receiptRange && args.afterSubmission?.length) return reopen;
 		const receiptRange = previous?.submittedReceiptRange ?? args.receiptRange;
 		const entryKeys = previous?.submittedEntryKeys ?? args.afterSubmission;
@@ -749,6 +765,19 @@ async function readOpening(
 				for (const row of patch.rows)
 					if (!unchanged.has(row.case_id)) submittedCaseIds.add(row.case_id);
 			}
+			const blankEndpointIds = new Set(args.androidEntryPoint?.blankCaseIds);
+			if (blankEndpointIds.size > 0) {
+				restored = {
+					...restored,
+					rows: restored.rows.filter(
+						(row) => !blankEndpointIds.has(row.case_id),
+					),
+					indices: restored.indices.filter(
+						(edge) => !blankEndpointIds.has(edge.case_id),
+					),
+				};
+				for (const caseId of blankEndpointIds) submittedCaseIds.delete(caseId);
+			}
 			const cases = appReadsPlaces(doc)
 				? {
 						...restored,
@@ -1105,6 +1134,8 @@ async function readOpening(
 				return reopen;
 		}
 		let manual = args.choice;
+		const androidEndpointBlankCases =
+			prior.androidEndpointBlankCases ?? args.androidEntryPoint?.blankCaseIds;
 		while (
 			manual ||
 			(reached.nextSelection &&
@@ -1119,7 +1150,11 @@ async function readOpening(
 				caseIds: [next.under.caseId],
 				index: next.under.identifier,
 			};
+			const opensBlank =
+				manual === undefined &&
+				androidEndpointBlankCases?.includes(choice.caseId);
 			if (
+				!opensBlank &&
 				!(await available(
 					next.moduleUuid,
 					[choice.caseId],
@@ -1203,6 +1238,7 @@ async function readOpening(
 			}),
 			choices,
 			carried: [...carried.values()],
+			...(androidEndpointBlankCases && { androidEndpointBlankCases }),
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
 			...(activity && { webActivity: activity }),
