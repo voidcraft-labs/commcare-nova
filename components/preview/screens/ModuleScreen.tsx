@@ -185,8 +185,16 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		[menuSource.doc, mode, moduleUuid],
 	);
 	const menuCaseContext = useMemo(
-		() => previewMenuCaseContext(menuSource, moduleUuid, menuCaseSelections),
-		[menuSource, moduleUuid, menuCaseSelections],
+		() =>
+			previewMenuCaseContext(
+				menuSource,
+				moduleUuid,
+				menuCaseSelections,
+				previewParentCaseRequest?.selectingModuleUuid === moduleUuid
+					? previewParentCaseRequest.returnModuleUuids.at(-1)
+					: undefined,
+			),
+		[menuSource, moduleUuid, menuCaseSelections, previewParentCaseRequest],
 	);
 	const selectedMenuCase = menuCaseContext.selectedCase;
 	/* Core asks for the menu's parent case before it lists the screen only
