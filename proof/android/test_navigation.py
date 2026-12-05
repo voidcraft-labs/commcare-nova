@@ -224,6 +224,67 @@ def test_an_entry_point_to_a_case_the_phone_lacks_opens_blank_and_its_completion
     assert FORM_RECORD_QUARANTINED in record["landed"]["notifications"], record["landed"]
 
 
+@pytest.mark.parametrize("choice_pair", ["different", "same", "first-unheld", "second-unheld"])
+def test_android_entry_point_keeps_independent_choices_from_one_list(
+    android_documents, hq, core_runner, android_walk_evidence, choice_pair,
+):
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.formplayer import apps, hq as formplayer_hq
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+    from proof.observe.record import Blobs
+
+    document_id = "targeted-independent-form-choices"
+    document = android_documents[document_id]
+    database = document_case_database(document)
+    people = [row for row in database.cases if row.case_type == "person"]
+    first, second = people[:2]
+    case_ids, preloads = {
+        "different": ([first.case_id, second.case_id], [first.name, second.name]),
+        "same": ([first.case_id, first.case_id], [first.name, first.name]),
+        "first-unheld": ([UNHELD_CASE, second.case_id], None),
+        "second-unheld": ([first.case_id, UNHELD_CASE], None),
+    }[choice_pair]
+    with apps.published(document, core_runner, "maximum") as published:
+        author = Authoring(published.unit, {}, document_id, operation=published.unit.operation)
+        _pages.save_form_attributes(
+            author, published.app_id, 0, 0, [("session_endpoint_id", "two_people")],
+            "give the two separately chosen people a form link",
+        )
+        with formplayer_hq.serve(published.unit, None, published.app_id, database=database) as served:
+            blobs, sent = Blobs(), []
+            observed = nav(
+                served, blobs, label=f"android-deep-link-pair-{choice_pair}",
+                archive=observe.release_archive(served), sent=sent, endpoints=[
+                    {"id": "two_people", "arguments": case_ids, "complete": True},
+                ],
+            )
+            answer = blobs.get_json(observed["answer"])
+            android_walk_evidence({"answer": answer, "sent": [item.decode("utf-8") for item in sent]})
+            assert answer["install"] == "Installed", answer
+            record = answer["navs"]["endpoint:two_people"]
+            assert "raised" not in record, record
+            [opened, *_] = record["landed"]["steps"]
+            assert opened["screen"] == FORM_ENTRY and opened["form"]["loaded"], opened
+            if preloads is None:
+                assert not sent
+                assert FORM_RECORD_QUARANTINED in record["landed"]["notifications"], record
+                return
+            [submission] = sent
+            payload = etree.fromstring(submission)
+            assert [payload.findtext("{*}" + name) for name in ("first_record", "starting_record")] == preloads
+            for property_name, case_id in zip(("first_note", "second_note"), case_ids, strict=True):
+                [block] = payload.xpath(
+                    "//*[local-name()='case'][./*[local-name()='update']/*[local-name()=$key]]",
+                    key=property_name,
+                )
+                assert block.get("case_id") == case_id
+
+
 @pytest.mark.parametrize("reading", ["no-read", "guarded-read", "active-read"])
 def test_android_opens_an_inline_search_link_without_loading_its_remote_instance(
     android_documents, hq, android_walk_evidence, reading,

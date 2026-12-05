@@ -262,6 +262,10 @@ export async function launchEntryPointAction(input: {
 	const args = parsed.data;
 	const required = args.listIcon ? "edit" : "view";
 	let claimCaseIds: readonly string[] | undefined;
+	const argumentsChanged = () => ({
+		...entryCaseArgumentsChanged,
+		...(claimCaseIds && { claimCaseIds }),
+	});
 	try {
 		const context = await resolveAuthorizedPreviewContext({
 			appId: args.appId,
@@ -326,16 +330,13 @@ export async function launchEntryPointAction(input: {
 		const supplied =
 			requiredSelections &&
 			matchSuppliedEntrySelections(requiredSelections, args.selections);
-		if (requiredSelections && !supplied) return entryCaseArgumentsChanged;
+		if (requiredSelections && !supplied) return argumentsChanged();
 		const selections: EntryPointSelection[] = [];
 		const pending: {
 			audience: EndpointArgumentAudience;
 			key: string;
 			draft: PreviewSelectionDraft;
 		}[] = [];
-		let postedArguments: NonNullable<
-			import("@/lib/case-store/store").ClaimCasesArgs["endpointArguments"]
-		> = [];
 		for (const [index, argument] of (supplied ?? args.selections).entries()) {
 			const requirement = requiredSelections?.[index];
 			const selection = {
@@ -356,7 +357,7 @@ export async function launchEntryPointAction(input: {
 						moduleUuid: selection.moduleUuid,
 						run: argumentRun,
 					});
-					if (!audience) return entryCaseArgumentsChanged;
+					if (!audience) return argumentsChanged();
 					const db = await getCaseStoreDatabase();
 					const draft = await beginEndpointCaseArguments(
 						db,
@@ -364,7 +365,7 @@ export async function launchEntryPointAction(input: {
 						selection.caseIds.length,
 					);
 					const menu = menuWithInheritedCaseSettings(doc, selection.moduleUuid);
-					if (!draft || !menu?.caseType) return entryCaseArgumentsChanged;
+					if (!draft || !menu?.caseType) return argumentsChanged();
 					const selected = await modifyEndpointCaseArguments(
 						db,
 						audience,
@@ -372,19 +373,19 @@ export async function launchEntryPointAction(input: {
 						{ kind: "append", caseIds: selection.caseIds },
 						menuRecordTypes(menu.caseType, menu.caseListConfig),
 					);
-					if (!selected) return entryCaseArgumentsChanged;
+					if (!selected) return argumentsChanged();
 					pending.push({ audience, key, draft: selected });
 				}
 				continue;
 			}
 			if (!args.argumentRun || icon || !rules.severalCaseSelection)
-				return entryCaseArgumentsChanged;
+				return argumentsChanged();
 			const audience = caseArgumentAudience(context, doc, {
 				...args,
 				moduleUuid: selection.moduleUuid,
 				run: args.argumentRun,
 			});
-			if (!audience) return entryCaseArgumentsChanged;
+			if (!audience) return argumentsChanged();
 			const db = await getCaseStoreDatabase();
 			const rows = await db.transaction().execute((tx) =>
 				readEndpointCaseArguments(
@@ -397,7 +398,7 @@ export async function launchEntryPointAction(input: {
 					"draft",
 				),
 			);
-			if (!rows) return entryCaseArgumentsChanged;
+			if (!rows) return argumentsChanged();
 			selections.push({
 				moduleUuid: selection.moduleUuid,
 				selectionUuid: selection.selectionUuid,
@@ -454,12 +455,16 @@ export async function launchEntryPointAction(input: {
 				: { kind: "idle" as const },
 			rules,
 		};
+		const fixturesBySelection = new Map(
+			fixtures.map((fixture) => [entrySelectionKey(fixture), fixture]),
+		);
 		const verifyBrowseDatums =
 			context.device.platform === "web-apps" &&
 			requirements?.available === true &&
-			fixtures.length === 0 &&
 			requirements.requiredSelections.some(
-				({ cardinality }) => cardinality === "one",
+				(row) =>
+					row.cardinality === "one" &&
+					!fixturesBySelection.has(entrySelectionKey(row)),
 			);
 		const waitForClaim =
 			rules.entryPointClaims === "posted" &&
@@ -491,6 +496,85 @@ export async function launchEntryPointAction(input: {
 				message:
 					"The app changed while the entry point was loading. Try again.",
 			};
+		/* The claim stack precedes the navigation stack. A case remains claimed
+		 * even when a later list, Search or display condition stops the link. */
+		let rebuildDatabase = database;
+		const postClaims = async (
+			caseIds: readonly string[],
+			saved?: ReadonlyMap<string, SealedPreviewSelection>,
+		) => {
+			if (
+				rules.entryPointClaims !== "posted" ||
+				!caseIds.length ||
+				claimCaseIds
+			)
+				return;
+			const endpointArguments = pending.flatMap(({ audience, key }) => {
+				const ref = saved?.get(key);
+				return ref ? [{ audience, id: ref.id, revision: ref.revision }] : [];
+			});
+			const staged = new Set(
+				selections
+					.filter((selection) => saved?.has(entrySelectionKey(selection)))
+					.flatMap((selection) => selection.caseIds),
+			);
+			await context.store.claimCases({
+				appId: args.appId,
+				caseIds: caseIds.filter((caseId) => !staged.has(caseId)),
+				endpointArguments,
+				entryPointRestoreScope: context.restoreScope,
+				expectedAppMutationSeq: args.expectedSeq,
+			});
+			claimCaseIds = caseIds;
+			rebuildDatabase = await readCaseDatabaseSnapshot(context.store, {
+				appId: args.appId,
+				restoreScope: context.restoreScope,
+			});
+		};
+		const checkBrowseDatums = async (
+			ready: Extract<EntryPointLaunchResult, { kind: "ready" }>,
+			only?: (typeof selections)[number],
+		): Promise<EntryPointLaunchResult | undefined> => {
+			if (!verifyBrowseDatums || !requirements?.available) return;
+			const unavailable = await firstUnavailableBrowseDatum({
+				context,
+				appId: args.appId,
+				doc,
+				requirements,
+				launch: ready.launch,
+				database: rebuildDatabase,
+				lookupBundle,
+				timeZone: args.viewerTimeZone ?? "UTC",
+				consider: (row) =>
+					!fixturesBySelection.has(entrySelectionKey(row)) &&
+					(!only || entrySelectionKey(row) === entrySelectionKey(only)),
+			});
+			if (!unavailable) return;
+			if (icon)
+				return {
+					kind: "list-icon-stopped",
+					caseId: unavailable.caseId,
+					...(claimCaseIds && { claimCaseIds }),
+				};
+			const { requirement, before } = unavailable;
+			return {
+				...ready,
+				launch: {
+					...ready.launch,
+					location: { kind: "cases", moduleUuid: requirement.moduleUuid },
+					formTarget: undefined,
+					menuSelections: before,
+					firstMenuSelections:
+						ready.launch.firstMenuSelections &&
+						entrySelectionsBefore(
+							ready.launch.firstMenuSelections,
+							requirements.requiredSelections,
+							requirement,
+						),
+					ignoreDisplayConditions: false,
+				},
+			};
+		};
 		if (
 			result.kind === "ready" &&
 			pending.length &&
@@ -512,17 +596,20 @@ export async function launchEntryPointAction(input: {
 				}
 				return refs;
 			});
+			await postClaims(result.claimCaseIds, saved);
 			const completed: CompletedFormSearch[] = [];
-			for (const fixture of fixtures) {
-				const selection = selections.find(
-					(row) => entrySelectionKey(row) === entrySelectionKey(fixture),
-				);
-				if (!selection) return entryCaseArgumentsChanged;
+			for (const selection of selections) {
+				const fixture = fixturesBySelection.get(entrySelectionKey(selection));
+				if (!fixture) {
+					const stopped = await checkBrowseDatums(result, selection);
+					if (stopped) return stopped;
+					continue;
+				}
 				const supplier = menuWithInheritedCaseSettings(
 					doc,
 					fixture.searchModuleUuid,
 				);
-				if (!supplier) return entryCaseArgumentsChanged;
+				if (!supplier) return argumentsChanged();
 				const before = entrySelectionsBefore(
 					prepared.menuSelections,
 					requirements.requiredSelections,
@@ -533,7 +620,7 @@ export async function launchEntryPointAction(input: {
 				const session = previewSessionValues(context.identity, context.device);
 				const step = caseListStepSession(doc, fixture.searchModuleUuid, {
 					menuSelections: before,
-					caseDatabase: database,
+					caseDatabase: rebuildDatabase,
 					session,
 				});
 				const list = supplier.caseListConfig;
@@ -545,17 +632,21 @@ export async function launchEntryPointAction(input: {
 						caseListConfig: list,
 						session,
 						sessionData: step.data,
-						caseDatabase: database,
+						caseDatabase: rebuildDatabase,
 						lookup,
 					}));
 				if (list && !query)
-					return { kind: "refused", message: SEARCH_CSQL_UNEVALUATED_MESSAGE };
+					return {
+						kind: "refused",
+						message: SEARCH_CSQL_UNEVALUATED_MESSAGE,
+						claimCaseIds,
+					};
 				const caseTypes = menuRecordTypes(fixture.caseType, list);
 				const resumeAtSearch = (
 					searchRecovery?: EntryPointPreviewLaunch["searchRecovery"],
 				): EntryPointLaunchResult => ({
 					kind: "ready",
-					claimCaseIds: [],
+					claimCaseIds: claimCaseIds ?? [],
 					blankCaseIds: [],
 					launch: {
 						...prepared,
@@ -613,13 +704,17 @@ export async function launchEntryPointAction(input: {
 					!initialFixture.selectableIds?.includes(selection.caseIds[0])
 				)
 					return icon
-						? { kind: "list-icon-stopped", caseId: selection.caseIds[0] }
+						? {
+								kind: "list-icon-stopped",
+								caseId: selection.caseIds[0],
+								...(claimCaseIds && { claimCaseIds }),
+							}
 						: resumeAtSearch();
 				const locale = effectiveAppLocalization(doc.localization);
 				const language = locale.languageOrder.find(
 					(tag) => locale.wireCodes[tag] === context.device.appLanguage,
 				);
-				if (!language) return entryCaseArgumentsChanged;
+				if (!language) return argumentsChanged();
 				const worker = await serverRecordsRead(
 					{
 						appId: args.appId,
@@ -627,7 +722,7 @@ export async function launchEntryPointAction(input: {
 						doc: caseScope,
 						identity: context.identity,
 						device: context.device,
-						deviceCases: database,
+						deviceCases: rebuildDatabase,
 						lookup: lookupBundle ?? {
 							projectRevision: "0",
 							definitions: [],
@@ -661,6 +756,7 @@ export async function launchEntryPointAction(input: {
 							worker.refusal ??
 							Object.values(worker.search.errors)[0] ??
 							"The Search from this link could not run.",
+						claimCaseIds,
 					};
 				const selectable = new Set(snapshot.selectableIds);
 				const unavailableCaseId = selection.caseIds.find(
@@ -668,7 +764,11 @@ export async function launchEntryPointAction(input: {
 				);
 				if (unavailableCaseId !== undefined) {
 					if (icon)
-						return { kind: "list-icon-stopped", caseId: unavailableCaseId };
+						return {
+							kind: "list-icon-stopped",
+							caseId: unavailableCaseId,
+							...(claimCaseIds && { claimCaseIds }),
+						};
 					return resumeAtSearch({
 						moduleUuid: fixture.searchModuleUuid,
 						state: {
@@ -705,10 +805,6 @@ export async function launchEntryPointAction(input: {
 					);
 					saved.set(key, { ...ref, fixtureDigest });
 				}
-			postedArguments = pending.flatMap(({ audience, key }) => {
-				const ref = saved.get(key);
-				return ref ? [{ audience, id: ref.id, revision: ref.revision }] : [];
-			});
 			const withSavedArguments = (choices: typeof prepared.menuSelections) =>
 				Object.fromEntries(
 					Object.entries(choices).map(([id, selection]) => {
@@ -748,80 +844,10 @@ export async function launchEntryPointAction(input: {
 						withSavedArguments(prepared.firstMenuSelections),
 				},
 			};
-		}
-		/* Web Apps posts claims and restores before checking visibility
-		 * (`endpoints.py::EndpointsHelper._add_claim_frame`). A hidden form
-		 * does not undo the claim. Android never reaches this frame. */
-		let rebuildDatabase = database;
-		if (
-			result.kind === "ready" &&
-			rules.entryPointClaims === "posted" &&
-			result.claimCaseIds.length > 0
-		) {
-			const stagedSelections = new Set(pending.map(({ key }) => key));
-			const staged = new Set(
-				selections
-					.filter((selection) =>
-						stagedSelections.has(entrySelectionKey(selection)),
-					)
-					.flatMap(({ caseIds }) => caseIds),
-			);
-			await context.store.claimCases({
-				appId: args.appId,
-				caseIds: result.claimCaseIds.filter((caseId) => !staged.has(caseId)),
-				endpointArguments: postedArguments,
-				entryPointRestoreScope: context.restoreScope,
-				expectedAppMutationSeq: args.expectedSeq,
-			});
-			claimCaseIds = result.claimCaseIds;
-			if (waitForClaim || verifyBrowseDatums)
-				rebuildDatabase = await readCaseDatabaseSnapshot(context.store, {
-					appId: args.appId,
-					restoreScope: context.restoreScope,
-				});
-		}
-		if (
-			result.kind === "ready" &&
-			verifyBrowseDatums &&
-			requirements?.available
-		) {
-			const unavailable = await firstUnavailableBrowseDatum({
-				context,
-				appId: args.appId,
-				doc,
-				requirements,
-				launch: result.launch,
-				database: rebuildDatabase,
-				lookupBundle,
-				timeZone: args.viewerTimeZone ?? "UTC",
-			});
-			if (unavailable) {
-				if (icon)
-					return {
-						kind: "list-icon-stopped",
-						caseId: unavailable.caseId,
-						claimCaseIds,
-					};
-				const { requirement, before } = unavailable;
-				const { moduleUuid } = requirement;
-				return {
-					...result,
-					launch: {
-						...result.launch,
-						location: { kind: "cases", moduleUuid },
-						formTarget: undefined,
-						menuSelections: before,
-						firstMenuSelections:
-							result.launch.firstMenuSelections &&
-							entrySelectionsBefore(
-								result.launch.firstMenuSelections,
-								requirements.requiredSelections,
-								requirement,
-							),
-						ignoreDisplayConditions: false,
-					},
-				};
-			}
+		} else if (result.kind === "ready") {
+			await postClaims(result.claimCaseIds);
+			const stopped = await checkBrowseDatums(result);
+			if (stopped) return stopped;
 		}
 		if (result.kind === "ready" && (waitForClaim || verifyBrowseDatums)) {
 			const visible = prepareEntryPointLaunch({
@@ -864,7 +890,7 @@ export async function launchEntryPointAction(input: {
 		return result;
 	} catch (error) {
 		if (error instanceof EndpointCaseArgumentsChanged)
-			return entryCaseArgumentsChanged;
+			return argumentsChanged();
 		if (error instanceof AppAccessError)
 			return {
 				kind: "refused",
@@ -872,12 +898,14 @@ export async function launchEntryPointAction(input: {
 					error.reason === "insufficient_role"
 						? "In Web Apps this entry point claims the chosen cases for the worker, which writes to the app's case data, and a viewer of this Project can't write there. A Project admin can give you edit access, or you can try it running as Android."
 						: "App not found.",
+				claimCaseIds,
 			};
 		if (error instanceof CaseNotFoundError)
 			return {
 				kind: "refused",
 				message:
 					"One of the chosen cases was removed from the app's case data, so it can't be opened. Choose the cases again.",
+				claimCaseIds,
 			};
 		if (
 			error instanceof CaseSearchUnavailableError ||

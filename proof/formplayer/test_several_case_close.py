@@ -465,6 +465,8 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
     pytest.param(False, False, False, "filtered-child", id="related-scalar-child-excluded-by-list-filter"),
     pytest.param(False, False, False, "auto-filtered-child", id="related-scalar-child-excluded-with-module-auto-select-setting"),
     pytest.param(False, False, False, "filtered-child-claim", id="related-scalar-child-claimed-before-list-filter"),
+    pytest.param(False, False, False, "case-id-default-filtered-child-claim",
+                 id="related-inline-parent-scalar-child-claimed-before-list-filter"),
     pytest.param(False, False, False, "filtered-child-bypass", id="related-scalar-child-filter-still-applies-with-relevancy-bypass"),
     pytest.param(False, False, False, "unrelated-child", id="related-scalar-child-under-another-parent"),
     pytest.param(False, False, False, "closed-child", id="related-scalar-child-is-closed"),
@@ -493,14 +495,17 @@ def test_direct_arguments_supply_each_related_case(
     control = replace(seed, case_id="arg-child-control", name="Child control")
     filtered_child = parent_search in (
         "filtered-child", "auto-filtered-child", "filtered-child-claim", "filtered-child-bypass",
+        "case-id-default-filtered-child-claim",
     )
+    inline_parent = parent_search in ("case-id-default", "case-id-default-filtered-child-claim")
+    outside_child = parent_search in ("filtered-child-claim", "case-id-default-filtered-child-claim")
     unavailable_child = filtered_child or parent_search in ("unrelated-child", "closed-child")
     if unavailable_child:
         control = replace(control, indices=child.indices)
     other_parent = replace(parent, case_id="arg-other-parent", name="Other parent")
     if parent_search == "unrelated-child":
         child = replace(child, indices=(("parent", "parent_sample", other_parent.case_id, "child"),))
-    if parent_search == "filtered-child-claim":
+    if outside_child:
         child = replace(child, owner_id="outside-worker")
     database = replace(database, cases=(parent, other_parent, child, control))
     def configure(config):
@@ -508,14 +513,14 @@ def test_direct_arguments_supply_each_related_case(
                        flags=config.flags | {"SESSION_ENDPOINTS", "SYNC_SEARCH_CASE_CLAIM", "CASE_SEARCH_ADVANCED"})
 
     with apps.published(document, core_runner, "maximum",
-                        configure=configure if parent_search == "case-id-default" else None) as published:
+                        configure=configure if inline_parent else None) as published:
         unit, app_id = published.unit, published.app_id
         author = Authoring(unit, {}, document.id, operation=unit.operation)
         ops.set_json(author, app_id, "/modules/0/case_type", "parent_sample")
         ops.set_json(author, app_id, "/modules/0/case_details/short/multi_select", multiple_parent)
         ops.set_json(author, app_id, "/modules/1/case_details/short/multi_select", multiple_child)
         app = operations.held_app(unit, app_id)
-        if parent_search == "case-id-default":
+        if inline_parent:
             parent_config = {
                 "properties": [{"name": "name", "label": "Name", "appearance": ""}],
                 "default_properties": [{"property": "case_id", "defaultValue": f"'{parent.case_id}'"}],
@@ -564,8 +569,13 @@ def test_direct_arguments_supply_each_related_case(
                 opened = web.navigate([], route="get_endpoint", endpoint_id="argument_child",
                                       endpoint_args={"parent_id": parent.case_id, "case_id": child.case_id})
                 evidence("direct-related-case-form", opened)
+                if inline_parent:
+                    assert any(
+                        parent.case_id in dict(request.params).get("case_id", ())
+                        for request in served.hq.case_fixtures
+                    ), [(request.params, request.status) for request in served.hq.case_fixtures]
                 if unavailable_child:
-                    if parent_search == "filtered-child-claim":
+                    if outside_child:
                         claims = [request.values("case_id") for request in served.hq.claims]
                         assert (child.case_id,) in claims
                         evidence("claim-before-filter-fallback", claims)
@@ -586,11 +596,6 @@ def test_direct_arguments_supply_each_related_case(
                 assert effects[child.case_id]["closed"]
                 assert not effects[control.case_id]["closed"] and not effects[parent.case_id]["closed"]
                 evidence("direct-related-case-effects", effects)
-                if parent_search == "case-id-default":
-                    assert any(
-                        parent.case_id in dict(request.params).get("case_id", ())
-                        for request in served.hq.case_fixtures
-                    ), [(request.params, request.status) for request in served.hq.case_fixtures]
 
 
 @pytest.mark.parametrize("matched", [True, False], ids=["revealed-by-claim", "still-hidden-after-claim"])

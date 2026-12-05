@@ -140,12 +140,16 @@ def test_form_link_opens_both_assigned_records_without_another_choice(
 
 @pytest.mark.parametrize("same", [False, True], ids=["different-cases", "same-case"])
 def test_endpoint_keeps_each_selection_from_the_same_case_list(
-    hq, core_runner, formplayer_runner, formplayer_documents, evidence, same,
+    hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence, same,
 ):
+    from types import SimpleNamespace
+
     from corehq.form_processor.models import CommCareCase
 
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
+    from proof.matrix.registry import Declaration
 
     doc = formplayer_documents[DOCUMENT]
     database = document_case_database(doc)
@@ -155,10 +159,16 @@ def test_endpoint_keeps_each_selection_from_the_same_case_list(
     control = people[2]
     with apps.published(doc, core_runner, "maximum") as published:
         unit, app_id = published.unit, published.app_id
-        authoring = Authoring(unit, {}, DOCUMENT, operation=unit.operation)
+        authoring = Authoring(unit, {}, DOCUMENT, editor_driver, unit.operation)
         _pages.save_form_attributes(
             authoring, app_id, 0, 0, [("session_endpoint_id", "two_people")],
             "give the two separate choices a form link",
+        )
+        review = republish_linked_form(
+            authoring, SimpleNamespace(id="linked-choices-hq", declaration=Declaration("web-apps"),
+                                       owner_rule_choices={}),
+            app_id, 0, 0, "/data/note", "two-independent-link-arguments",
+            capture_source=lambda value: evidence("independent-link-reader-source", value),
         )
         with apps.served(published, formplayer_runner, database=database) as served, served.run("open-linked-pair"):
             web = apps.web(formplayer_runner, served)
@@ -186,6 +196,7 @@ def test_endpoint_keeps_each_selection_from_the_same_case_list(
             after = {row.case_id: notes(row) for row in people}
             assert after == expected and after[control.case_id] == before[control.case_id]
             evidence("endpoint-independent-choices", {"before": before, "after": after, "preloads": values})
+        review()
 
 
 def test_reordered_shared_entries_submit_the_parents_namespace_and_write_the_selected_patient(
