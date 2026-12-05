@@ -19,6 +19,8 @@ export const keyedCaseOriginFactsSchema = z.strictObject({
 			ownership: z.enum(["adopted", "nova-created"]).optional(),
 			baselineDigest: z.string().nullable().optional(),
 			baselineRevision: z.string().regex(/^\d+$/).nullable().optional(),
+			baselineRemoteAppId: z.string().nullable().optional(),
+			referenceFoldSeq: z.string().regex(/^\d+$/).nullable().optional(),
 			operationUuid: uuidSchema,
 			caseType: z.string().min(1),
 			prefix: z.string().refine(isAuthoredCaseIdPrefix),
@@ -28,11 +30,31 @@ export const keyedCaseOriginFactsSchema = z.strictObject({
 
 type Snapshot = Pick<BlueprintDoc, "appId" | "forms">;
 
+function heldKeyedScopes(snapshot: Snapshot): KeyedCaseScope[] {
+	return Object.values(snapshot.forms).flatMap((form) =>
+		(form.caseOperations ?? []).flatMap((operation) =>
+			operation.action === "create" &&
+			operation.target.kind === "new" &&
+			operation.target.idFrom !== undefined &&
+			operation.placement?.kind === "save-to-case"
+				? [
+						{
+							formUuid: form.uuid,
+							operationUuid: operation.uuid,
+							caseType: operation.caseType,
+						},
+					]
+				: [],
+		),
+	);
+}
+
 /** Recover logical membership from the deployed IDs without moving case rows. */
 export function convertKeyedCaseOrigins<T extends Snapshot>(
 	snapshot: T,
 	facts: z.infer<typeof keyedCaseOriginFactsSchema>,
 	context: { appId: string; projectId: string; purpose?: string },
+	published: ReadonlyMap<string, Snapshot> = new Map(),
 ): T {
 	if (context.purpose === "private-genesis") return snapshot;
 	let rows = facts.rows.filter((row) => row.appId === context.appId);
@@ -50,30 +72,23 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 			"More than one adopted target supplies keyed case origins for this app.",
 		);
 
-	const keyedScopes = Object.values(snapshot.forms).flatMap((form) =>
-		(form.caseOperations ?? []).flatMap((operation) => {
-			if (
-				operation.action !== "create" ||
-				operation.target.kind !== "new" ||
-				operation.target.idFrom === undefined ||
-				operation.placement?.kind !== "save-to-case"
-			)
-				return [];
-			return [
-				{
-					formUuid: form.uuid,
-					operationUuid: operation.uuid,
-					caseType: operation.caseType,
-				},
-			];
-		}),
-	);
-	const derived = new Map(
-		keyedScopes.map((member) => [
-			member.operationUuid,
-			authoredCaseIdPrefix({ appId: context.appId, ...member }),
-		]),
-	);
+	const currentScopes = heldKeyedScopes(snapshot);
+	const scopeKey = ({ formUuid, operationUuid, caseType }: KeyedCaseScope) =>
+		JSON.stringify([formUuid, operationUuid, caseType]);
+	const current = new Set(currentScopes.map(scopeKey));
+	const scopesFor = (deployment: string) => {
+		const reference = published.get(deployment);
+		return reference
+			? [
+					...currentScopes,
+					...heldKeyedScopes(reference).filter(
+						(scope) => !current.has(scopeKey(scope)),
+					),
+				]
+			: currentScopes;
+	};
+	const derived = (scope: KeyedCaseScope) =>
+		authoredCaseIdPrefix({ appId: context.appId, ...scope });
 	const byTarget = new Map<string, typeof rows>();
 	for (const row of adopted.length > 0 ? adopted : rows) {
 		if (row.ownership === "nova-created" && !row.baselineDigest) continue;
@@ -86,10 +101,10 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 			adopted.length > 0 ||
 			target.some(
 				(row) =>
-					keyedScopes.some(
+					scopesFor(row.deploymentId).some(
 						(scope) =>
 							scope.operationUuid !== row.operationUuid &&
-							derived.get(scope.operationUuid) === row.prefix,
+							derived(scope) === row.prefix,
 					) ||
 					target.some(
 						(other) =>
@@ -114,9 +129,9 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	const scopes = new Map<string, KeyedCaseScope[]>();
 	const prefixes = new Map<string, string>();
 	const observedPrefixes = new Set(rows.map(({ prefix }) => prefix));
-	for (const member of keyedScopes) {
+	for (const member of scopesFor(rows[0].deploymentId)) {
 		const override = byOperation.get(member.operationUuid);
-		const fallback = derived.get(member.operationUuid);
+		const fallback = derived(member);
 		const prefix =
 			override?.caseType === member.caseType
 				? override.prefix
@@ -124,7 +139,8 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 					? fallback
 					: undefined;
 		if (prefix === undefined) continue;
-		prefixes.set(member.operationUuid, prefix);
+		if (current.has(scopeKey(member)))
+			prefixes.set(member.operationUuid, prefix);
 		const members = scopes.get(prefix);
 		if (members === undefined) scopes.set(prefix, [member]);
 		else members.push(member);

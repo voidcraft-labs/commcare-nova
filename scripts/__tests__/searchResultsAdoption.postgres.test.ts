@@ -130,7 +130,7 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 			.execute();
 		const active = await db.transaction().execute(searchResultModeAdoptions);
 		expect(active.targets[0].resultMode).toBe(
-			indexResults ? "indexed" : "unindexed",
+			indexResults ? "requested" : "unindexed",
 		);
 		expect((await scanSearchResultModeRepair(appId)).entries).toHaveLength(
 			indexResults ? 0 : 1,
@@ -170,6 +170,13 @@ it("carries an inactive adopted search by retained menu identity and stops a sta
 	await expect(
 		db.transaction().execute(searchResultsSourceFacts),
 	).rejects.toThrow("verified source");
+	expect(
+		(
+			await db
+				.transaction()
+				.execute((tx) => searchResultModeAdoptions(tx, { appId }))
+		).targets,
+	).toHaveLength(1);
 	await db
 		.updateTable("app_deployment_baselines")
 		.set({ observed_by: actor })

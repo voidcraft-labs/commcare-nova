@@ -78,9 +78,7 @@ export async function searchResultModeAdoptions(
 		.leftJoin("app_deployment_baselines as b", "b.deployment_id", "d.id")
 		.where("r.ownership", "=", "adopted")
 		.where("r.kind", "=", "app")
-		.where("r.superseded_at", "is", null)
 		.where("r.remote_missing_at", "is", null)
-		.where("d.state", "!=", "ended")
 		.select([
 			"d.id",
 			"r.id as mapping_id",
@@ -98,19 +96,34 @@ export async function searchResultModeAdoptions(
 			"b.source_digest",
 			"b.nova_revision",
 			"b.observed_by",
+			"r.ended_reason",
 		])
 		.orderBy("d.id");
 	if (forward === undefined) {
 		query = query
+			.where("d.state", "!=", "ended")
+			.where("r.superseded_at", "is", null)
 			.where("r.released_at", "is", null)
 			.where("a.deleted_at", "is", null);
 	} else {
 		query = query.where((eb) =>
 			eb.or([
-				eb("r.released_at", "is", null),
 				eb.and([
-					eb("a.deleted_at", "is not", null),
-					eb("a.recoverable_until", "is not", null),
+					eb("d.state", "!=", "ended"),
+					eb("r.superseded_at", "is", null),
+					eb.or([
+						eb("r.released_at", "is", null),
+						eb.and([
+							eb("a.deleted_at", "is not", null),
+							eb("a.recoverable_until", "is not", null),
+						]),
+					]),
+				]),
+				// Stopping publication keeps the original source and removes menu identities.
+				eb.and([
+					eb("r.ended_reason", "=", "stopped"),
+					eb("r.superseded_at", "is not", null),
+					eb("b.remote_app_id", "=", eb.ref("r.remote_id")),
 				]),
 			]),
 		);
@@ -126,7 +139,9 @@ export async function searchResultModeAdoptions(
 			target.observed_by === null ||
 			target.origin === null ||
 			!["read", "changes", "push"].includes(target.origin) ||
-			(target.origin === "read" && target.observed_by !== target.adopted_by) ||
+			(forward === undefined &&
+				target.origin === "read" &&
+				target.observed_by !== target.adopted_by) ||
 			target.nova_revision === null ||
 			(target.origin === "push" &&
 				target.pushed_revision !== target.nova_revision)
@@ -154,15 +169,21 @@ export async function searchResultModeAdoptions(
 				"An adopted source failed its retained byte or digest check.",
 			);
 		const source = sourceFromBaseline(parseHqJsonText(bytes.toString("utf8")));
-		const identities = await tx
-			.selectFrom("app_deployment_identities")
-			.select(["unique_id", "nova_entity_uuid"])
-			.where("deployment_id", "=", target.id)
-			.where("entity_kind", "=", "module")
-			.execute();
+		const menus =
+			forward === undefined
+				? retainedSearchResultsNames(
+						source.raw,
+						await tx
+							.selectFrom("app_deployment_identities")
+							.select(["unique_id", "nova_entity_uuid"])
+							.where("deployment_id", "=", target.id)
+							.where("entity_kind", "=", "module")
+							.execute(),
+					)
+				: [];
 		evidence.push({
 			...target,
-			menus: retainedSearchResultsNames(source.raw, identities),
+			menus,
 			resultMode:
 				Array.isArray(source.raw.modules) &&
 				source.raw.modules.some(
@@ -171,7 +192,7 @@ export async function searchResultModeAdoptions(
 					? source.profile.custom_properties?.[
 							"cc-index-case-search-results"
 						] === "yes"
-						? ("indexed" as const)
+						? ("requested" as const)
 						: ("unindexed" as const)
 					: null,
 		});
@@ -183,7 +204,9 @@ export async function searchResultModeAdoptions(
 export async function searchResultsSourceFacts(tx: Transaction<AppDatabase>) {
 	const { targets } = await searchResultModeAdoptions(tx);
 	return {
-		targets: targets.map(({ resultMode: _resultMode, ...target }) => target),
+		targets: targets.map(
+			({ resultMode: _resultMode, ended_reason: _ended, ...target }) => target,
+		),
 	};
 }
 
