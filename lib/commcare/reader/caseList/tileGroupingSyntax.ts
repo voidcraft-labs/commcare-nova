@@ -10,7 +10,9 @@ import {
 	type CaseTileTextOperand,
 	caseTileTextOperations,
 	isTilePositionTest,
+	readTilePosition,
 	tileConnectionPosition,
+	tilePositionOperators,
 } from "@/lib/domain/caseTileConnectionTest";
 import {
 	FUNCTION_REGISTRY,
@@ -44,12 +46,19 @@ function positionOperand(
 ): CaseTilePositionOperand | undefined {
 	if (node.kind === "group") return positionOperand(node.value);
 	if (node.kind === "number" && Number.isFinite(node.value)) return node.value;
-	if (
-		node.kind === "negative" &&
-		node.value.kind === "number" &&
-		Number.isFinite(node.value.value)
-	)
-		return -node.value.value || 0;
+	if (node.kind === "negative") {
+		const value = positionOperand(node.value);
+		if (value !== undefined)
+			return typeof value === "number" && value !== 0 ? -value : { operation: "negate", value };
+	}
+	if (node.kind === "binary") {
+		const operation = tilePositionOperators.find((op) => op === node.op);
+		if (operation) {
+			const left = positionOperand(node.left);
+			const right = positionOperand(node.right);
+			if (left !== undefined && right !== undefined) return { operation, left, right };
+		}
+	}
 	if (
 		node.kind === "call" &&
 		node.args.length === 0 &&
@@ -85,11 +94,13 @@ function booleanTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 	const value = textOperand(node);
 	if (value) return { kind: "text-present", value };
 	const position = positionOperand(node);
-	if (position !== undefined)
+	if (position !== undefined) {
+		if (typeof position === "object") return { kind: "position-truth", value: position };
 		return {
 			kind: "constant",
 			matches: position === "position" || Math.abs(position) > 1e-12,
 		};
+	}
 }
 
 function fixedTruth(
@@ -201,7 +212,8 @@ function combineTests(
 function predicate(node: FormSyntax): CaseTileConnectionPredicate | undefined {
 	const selected = positionOperand(node);
 	if (selected === "position") return { kind: "each-position" };
-	if (selected !== undefined) return { kind: "position", position: selected };
+	if (typeof selected === "number") return { kind: "position", position: selected };
+	if (selected !== undefined) return { kind: "calculate-position", value: selected };
 	return connectionTest(node);
 }
 
@@ -293,14 +305,10 @@ function readKeyTests(
 			if (room.some(selectsNoConnections)) continue;
 			return false;
 		}
-		room.push(
-			test.kind === "position"
-				? {
-						kind: "constant",
-						matches: tileConnectionPosition(test.position) === 1,
-					}
-				: test,
-		);
+		if (test.kind === "position" || test.kind === "calculate-position") {
+			const number = test.kind === "position" ? test.position : readTilePosition(test.value, 1);
+			room.push({ kind: "constant", matches: tileConnectionPosition(number) === 1 });
+		} else room.push(test);
 	}
 	return true;
 }
@@ -413,6 +421,7 @@ function readTileGroupIdentifier(
 		(step): step is CaseTileConnectionTest =>
 			step.kind !== "position" &&
 			step.kind !== "each-position" &&
+			step.kind !== "calculate-position" &&
 			!isTilePositionTest(step),
 	);
 	return {

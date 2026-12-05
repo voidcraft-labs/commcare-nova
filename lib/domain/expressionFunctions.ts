@@ -376,6 +376,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"if",
 		"cond",
 		"uuid",
+		"substr",
 		"sum",
 		"min",
 		"max",

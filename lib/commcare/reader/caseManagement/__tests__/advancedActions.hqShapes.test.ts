@@ -63,6 +63,7 @@ import {
 	type StoredLoad,
 	settleAdvancedMenu,
 } from "../advancedActions";
+import { knownCaseTypesOf } from "../knownCaseTypes";
 import {
 	type AppJson,
 	findingCodes,
@@ -988,8 +989,6 @@ describe("an advanced form's loads and open actions", () => {
 		const ILLEGAL = `${F}/update-key-failing-hq-s-grammar-or-in-case-reserved-words-json`;
 		const NON_CORE = `${F}/update-key-holding-a-character-validate-property-accepts-that-is`;
 		const NON_ASCII = `${F}/update-key-holding-a-non-ascii-core-name-character`;
-		// HQ's user-case sync keeps `hq_user_id` in step with the worker.
-		const WORKER_KEY = `${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`;
 		const CASES: readonly (readonly [string, string])[] = [
 			["dob+1", ILLEGAL],
 			["status", ILLEGAL],
@@ -1042,8 +1041,6 @@ describe("an advanced form's loads and open actions", () => {
 			for (const [key, entry] of [
 				["status", ILLEGAL],
 				["mood\n", NON_CORE],
-				// The worker's record keeps `hq_user_id` in step with the worker.
-				["hq_user_id", WORKER_KEY],
 			] as const) {
 				// The key replaces the load's one write, which would leave it writing nothing.
 				const reading = await readMenusOf(doc, (app) => {
@@ -1056,6 +1053,22 @@ describe("an advanced form's loads and open actions", () => {
 				expect(reading.outcome.defects, key).toEqual([]);
 				expect(codesOf(reading), key).toEqual([entry]);
 			}
+			const readWorkerKey = await readMenusOf(doc, (app) => {
+				const load = workerLoad(app);
+				const [value] = Object.values(
+					load.case_properties as Record<string, unknown>,
+				);
+				load.case_properties = { hq_user_id: value };
+			});
+			expect(codesOf(readWorkerKey)).toEqual([]);
+			const workerWrite =
+				readWorkerKey.doc &&
+				formNamed(readWorkerKey.doc, "Under test").caseOperations?.find(
+					(operation) =>
+						operation.action === "update" &&
+						operation.target.kind === "worker-record",
+				);
+			expect(workerWrite?.writes).toMatchObject([{ property: "hq_user_id" }]);
 		});
 
 		const lastLoad = (app: MenuAppJson) => {
@@ -1743,6 +1756,93 @@ describe("an advanced form's loads and open actions", () => {
 			{ kind: "choose", under: { identifier: "external.enrollment" } },
 			{ kind: "choose", under: { identifier: "external.referral" } },
 		]);
+	});
+
+	it("does not prepend the parent of the form's first chosen list", async () => {
+		const { doc } = advancedFixture({
+			formType: "followup",
+			menu: "visits",
+			configure: (built) => {
+				built.modules[MEMBERS].heldKind = "advanced";
+				built.modules[VISITS].parentCaseModuleUuid = MEMBERS;
+				built.formOrder[VISITS] = [built.formOrder[VISITS].at(-1) as Uuid];
+			},
+			operations: () => [
+				{
+					uuid: OP("own"),
+					id: "visit",
+					action: "own",
+					writes: [{ property: "remark", value: read("name") }],
+				},
+			],
+		});
+		const reading = await readCases(doc, {
+			edit: (app) => {
+				const loads = actionsOf(app).load_update_cases;
+				loads.shift();
+				const [member, visit] = loads;
+				member.case_tag = "load_member0";
+				member.case_index = {
+					doc_type: "CaseIndex",
+					tag: null,
+					reference_id: null,
+				};
+				visit.case_tag = "load_visit1";
+				Object.assign(visit.case_index as object, { tag: member.case_tag });
+			},
+		});
+		if (reading.whole?.kind !== "read")
+			throw new Error(JSON.stringify(findingCodes(reading)));
+		const adopted = reading.whole.draft.doc;
+		const form = formNamed(adopted, "Under test");
+		expect(
+			formCaseSelections(adopted, form.uuid).map(({ caseType }) => caseType),
+		).toEqual(["member", "visit"]);
+	});
+
+	it("keeps a separately declared relationship kind that the menu does not test", async () => {
+		const { doc, formUuid } = memberFollowup();
+		doc.modules[MEMBERS].parentCaseLink = {
+			parentUuid: HOUSEHOLDS,
+			identifier: "parent",
+		};
+		const known = knownCaseTypesOf(doc);
+		expect(known.targetOf("member", "parent")).toEqual({
+			caseType: "household",
+			relationship: "child",
+		});
+		const outcome = await readCases(doc, {
+			input: (input) => ({ ...input, knownCaseTypes: known }),
+		});
+		if (outcome.whole?.kind !== "read")
+			throw new Error(JSON.stringify(findingCodes(outcome)));
+		expect(
+			outcome.whole.draft.doc.caseTypes?.find(({ name }) => name === "member"),
+		).toMatchObject({
+			parent_type: "household",
+			relationship: "child",
+		});
+		const withWriter = produce(doc, (draft) => {
+			draft.forms[formUuid].caseOperations?.push({
+				uuid: OP("write-parent"),
+				id: "create_member",
+				action: "create",
+				caseType: "member",
+				target: { kind: "new" },
+				name: read("name"),
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "household",
+						target: { kind: "expression", expr: chosen(HOUSEHOLDS) },
+					},
+				],
+			});
+		});
+		expect(
+			knownCaseTypesOf(withWriter).targetOf("member", "parent"),
+		).toBeUndefined();
 	});
 
 	it("raises one finding at an advanced menu Nova would write basic", async () => {

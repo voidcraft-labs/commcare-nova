@@ -43,7 +43,7 @@ def _open_followup(web, title):
 
 
 def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", note_relevance=False,
-            case_name=None, close_when=None):
+            case_name=None, close_when=None, managed_close_when=None):
     from corehq.form_processor.models import CommCareCase
 
     observations = {}
@@ -89,9 +89,12 @@ def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", n
                 observed = CommCareCase.objects.get_case(CASE_ID, served.domain)
                 assert observed.get_case_property("note") == final
                 if close_when is not None:
-                    assert observed.closed is (visited in close_when), observed
+                    expected = ([0] if visited in close_when else []) + (
+                        [1] if managed_close_when and visited in managed_close_when else []
+                    )
+                    assert observed.closed is bool(expected), observed
                     close_blocks = [i for i, block in enumerate(selected_blocks) if block.find(f"{CASE_NS}close") is not None]
-                    assert close_blocks == ([0] if visited in close_when else []), etree.tostring(root)
+                    assert close_blocks == expected, etree.tostring(root)
                 if case_name is not None:
                     assert observed.name == case_name
                     assert [
@@ -282,13 +285,19 @@ def test_an_authored_rename_and_property_update_precede_case_management(
     evidence("own-case-overlap-with-rename", native)
 
 
-@pytest.mark.parametrize("combine", [False, True], ids=["close-only", "write-and-close"])
+@pytest.mark.parametrize(("combine", "managed_close"), [
+    pytest.param(False, None, id="close-only"),
+    pytest.param(True, None, id="write-and-close"),
+    pytest.param(False, "yes", id="both-close-or-neither"),
+    pytest.param(True, "no", id="one-close-per-branch"),
+])
 def test_hq_applies_managed_updates_after_an_authored_conditional_close(
-    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, combine,
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, combine, managed_close,
 ):
     from proof.editors import vellum
     from proof.hq import operations
     from proof.matrix.registry import base
+    from proof.matrix.bases import _pages
     from proof.matrix.variants.questions import MENU_CASE, _block, _edit, _with_blocks
 
     document = formplayer_documents[BASE]
@@ -312,6 +321,15 @@ def test_hq_applies_managed_updates_after_an_authored_conditional_close(
               ), form=2)
         saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
+        if managed_close is not None:
+            def add_managed_close(actions):
+                actions["close_case"]["condition"] = {
+                    "type": "if", "question": "/data/visited", "answer": managed_close, "operator": "=",
+                }
+
+            _pages.save_case_management(
+                authoring, app_id, 0, 2, change=add_managed_close, what="an independent managed close",
+            )
         written_first = ["Author note"] if combine else []
         control = [
             ("yes", [*written_first, MANAGED], MANAGED, 2),
@@ -319,19 +337,24 @@ def test_hq_applies_managed_updates_after_an_authored_conditional_close(
         ]
         observed = _worker(
             unit, app_id, document, formplayer_runner, "hq-close-before-managed", control, close_when={"yes"},
+            managed_close_when={managed_close} if managed_close is not None else None,
         )
         evidence("manage-after-close", observed)
         title = _republish_overlap(unit, app_id, "authored-close", editor_driver, evidence)
         republished = _worker(
             unit, app_id, document, formplayer_runner, "nova-close-before-managed", control,
-            title=title, close_when={"yes"},
+            title=title, close_when={"yes"}, managed_close_when={managed_close} if managed_close is not None else None,
         )
         assert republished == observed
 
 
-@pytest.mark.parametrize("advanced", [False, True], ids=["basic", "advanced"])
+@pytest.mark.parametrize(("advanced", "direct"), [
+    pytest.param(False, False, id="basic"),
+    pytest.param(True, False, id="advanced"),
+    pytest.param(True, True, id="advanced-selected-close"),
+])
 def test_positioned_expression_target_runs_before_managed_case_update(
-    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, advanced,
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, advanced, direct,
 ):
     from corehq.form_processor.models import CommCareCase
 
@@ -399,13 +422,18 @@ def test_positioned_expression_target_runs_before_managed_case_update(
             app.save()
         author = Authoring(unit, {}, document.id, editor_driver, unit.operation)
         ops.set_json(author, app_id, f"/modules/{menu}/forms/{form_index}/name/en", form_title)
-        expression = (
+        selected_id = f"instance('commcaresession')/session/data/{datum}"
+        expression = selected_id if direct else (
             f"if({choice_path} = 'other', '{other}', if({choice_path} = 'different', '{different}',"
-            f" instance('commcaresession')/session/data/{datum}))"
+            f" {selected_id}))"
         )
+        update = f"<update><{property_name}/></update>"
+        binds = [(f"update/{property_name}", f'calculate="concat(\'Authored: \', {choice_path})"')]
+        if direct:
+            update += "<close/>"
+            binds.append(("close", f'relevant="{choice_path} = \'same\'"'))
         data, binds = _block(
-            "earlier", case_type, f"<update><{property_name}/></update>", expression,
-            [(f"update/{property_name}", f'calculate="concat(\'Authored: \', {choice_path})"')],
+            "earlier", case_type, update, expression, binds,
             group="/data/when_needed",
         )
         marker = "<notes />" if advanced else "<new_member />"
@@ -445,7 +473,7 @@ def test_positioned_expression_target_runs_before_managed_case_update(
                         for value in block.findall(f"{CASE_NS}update/{CASE_NS}{property_name}")
                         if block.get("case_id") in {selected, other, different}
                     ]
-                    target = {"other": other, "different": different}.get(choice, selected)
+                    target = selected if direct else {"other": other, "different": different}.get(choice, selected)
                     expected = [] if choice == "skip" else [(target, f"Authored: {choice}")]
                     assert updates == [*expected, (selected, managed)], submission.instance
                     stored = {
@@ -454,9 +482,10 @@ def test_positioned_expression_target_runs_before_managed_case_update(
                     }
                     assert stored == {
                         selected: managed,
-                        other: "Authored: other" if choice == "other" else "Before",
-                        different: "Authored: different" if choice == "different" else "Before",
+                        other: "Authored: other" if not direct and choice == "other" else "Before",
+                        different: "Authored: different" if not direct and choice == "different" else "Before",
                     }, (updates, stored)
+                    assert CommCareCase.objects.get_case(selected, served.domain).closed is (direct and choice == "same")
                     evidence(f"positioned-expression-{stage}-{choice}", {"updates": updates, "cases": stored})
 
         observe("source", form_title)

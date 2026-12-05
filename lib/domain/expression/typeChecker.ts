@@ -1745,7 +1745,9 @@ function admission(
 			return undefined;
 		const supportedSubmissionCall =
 			expression.kind === "call" &&
-			(expression.fn === "uuid" || expression.fn === "string-length") &&
+			(expression.fn === "uuid" ||
+				expression.fn === "string-length" ||
+				expression.fn === "substr") &&
 			ctx.slot.entity === "form" &&
 			"member" in ctx.slot &&
 			"operationUuid" in ctx.slot.member;

@@ -92,6 +92,9 @@ export function carrierCaseRelations(
 				edge: {
 					identifier: module.parentCaseLink?.identifier ?? "parent",
 					targetType: parent,
+					...(module.heldKind !== "advanced" && {
+						relationship: "child" as const,
+					}),
 				},
 				written: true,
 			});
@@ -182,9 +185,7 @@ export function caseRelationsForReadBack(
 					(one) =>
 						one.targetType === edge.targetType &&
 						(edge.relationship === undefined ||
-							one.relationship === edge.relationship ||
-							(one.relationship === undefined &&
-								edge.relationship === "child")),
+							one.relationship === edge.relationship),
 				)
 			)
 				result.note(type.name, edge);
