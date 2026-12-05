@@ -70,6 +70,7 @@ import {
 	valueSchema,
 	XML_ELEMENT_NAME_PATTERN,
 } from "./expression/types";
+import { queriedOptionsSourceSchema } from "./fields/selectOptionsSource";
 import {
 	persistableJsonIntegerSchema,
 	persistableJsonNonnegativeIntegerSchema,
@@ -2362,9 +2363,17 @@ const restoredCaseNameSearchOptionsSchema = z.strictObject({
 export type RestoredCaseNameSearchOptions = z.infer<
 	typeof restoredCaseNameSearchOptionsSchema
 >;
+/** HQ's selected table is editor state. The worker's path can read
+ * another instance or select nodes inside a table's rows. */
+export const queriedSearchInputOptionsSchema = queriedOptionsSourceSchema
+	.extend({ tableId: lookupTableIdSchema })
+	.strict();
+export type QueriedSearchInputOptions = z.infer<typeof queriedSearchInputOptionsSchema>;
+
 const ordinarySearchInputOptionsSchema = z.discriminatedUnion("kind", [
 	searchInputLookupOptionsSchema,
 	restoredCaseNameSearchOptionsSchema,
+	queriedSearchInputOptionsSchema,
 ]);
 export type OrdinarySearchInputOptions = z.infer<
 	typeof ordinarySearchInputOptionsSchema

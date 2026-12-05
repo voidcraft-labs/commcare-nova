@@ -3,6 +3,7 @@ import type {
 	Expression,
 	FieldExpressionSlotRef,
 } from "@/lib/domain/expression/types";
+import type { QueriedSearchInputOptions } from "@/lib/domain/modules";
 import { w } from "./xpath/wire/builders";
 import type { WireExpr, WirePath, WireStep } from "./xpath/wire/tree";
 
@@ -24,6 +25,22 @@ export function queriedChoicePaths<T>(
 		label: lower(source.rowLabel, ref("choice_row_label")),
 		value: lower(source.rowValue, ref("choice_row_value")),
 		sort: source.rowSort && lower(source.rowSort, ref("choice_row_sort")),
+	};
+}
+
+/** Search projects the same queried rows without a primary form instance. */
+export function searchChoicePaths<T>(
+	source: QueriedSearchInputOptions,
+	lower: (
+		expression: Expression,
+		slot: "search_choice_rows" | "search_choice_label" | "search_choice_value" | "search_choice_sort",
+	) => T,
+) {
+	return {
+		rows: lower(source.rows, "search_choice_rows"),
+		label: lower(source.rowLabel, "search_choice_label"),
+		value: lower(source.rowValue, "search_choice_value"),
+		sort: lower(source.rowSort ?? source.rowLabel, "search_choice_sort"),
 	};
 }
 

@@ -64,6 +64,7 @@ import {
 import type { PredicateEditContext } from "@/components/builder/shared/editorSchemas";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { InlineError } from "@/components/builder/shared/primitives/CardShell";
+import { XPathField } from "@/components/builder/XPathField";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -101,18 +102,27 @@ import {
 } from "@/lib/doc/hooks/usePlatformNotes";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import {
+	useExpressionEditorContext,
+	useExpressionProjection,
+	useParseFormExpression,
+} from "@/lib/doc/hooks/useXPathSlots";
+import {
 	advancedSearchInputDef,
 	applicableSearchModes,
 	type CaseProperty,
 	type CasePropertyDataType,
 	type CaseType,
 	COMMCARE_SEARCH_INVALID_MESSAGE,
+	type CommitOutcome,
 	canSubscribeToSearchAddress,
 	DEFAULT_SEARCH_MODE_KIND,
 	effectiveDataType,
+	isSelectSearchInput,
 	isSelectSearchInputType,
 	type LookupOptionsSource,
 	multiSelectSearchInputRefusal,
+	type OrdinarySearchInputOptions,
+	type QueriedSearchInputOptions,
 	SEARCH_ADDRESS_PARTS,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
 	SEARCH_INPUT_TYPE_PROPERTY_TYPES,
@@ -121,6 +131,7 @@ import {
 	type SearchAddressReceiver,
 	type SearchInputDef,
 	type SearchInputGroup,
+	type SearchInputLookupOptions,
 	type SearchInputMode,
 	type SearchInputRequired,
 	type SearchInputType,
@@ -131,6 +142,7 @@ import {
 	searchAddressReceiveExpression,
 	searchAddressReceiverSources,
 	searchInputDefault,
+	searchInputLookupSortColumnId,
 	searchInputNameRefusal,
 	searchInputOptions,
 	searchInputRequestKey,
@@ -146,6 +158,8 @@ import {
 	type ExpressionSlotRef,
 	type RelationPath,
 	relationStep,
+	tableColumn,
+	term,
 } from "@/lib/domain/expression";
 import { languageDisplayLabel } from "@/lib/domain/languageRegistry";
 import {
@@ -169,6 +183,7 @@ import {
 	propertyTypeLabel,
 } from "@/lib/domain/propertyDisplay";
 import { isDeviceOnlyCaseProperty } from "@/lib/domain/standardCaseProperties";
+import { useCanEdit } from "@/lib/session/hooks";
 import { DISCLOSURE_ROW_CLS } from "@/lib/styles";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
 import {
@@ -230,7 +245,7 @@ export interface SearchInputEditorProps {
 	readonly caseTypes: readonly CaseType[];
 	readonly currentCaseType: string;
 	readonly userProperties?: readonly UserProperty[];
-	readonly onChange: (next: SearchInputDef) => void;
+	readonly onChange: (next: SearchInputDef) => CommitOutcome | undefined;
 	/** Opens one of this field's conditions in the center-canvas workbench:
 	 *  the custom match, the required condition, or the check rule. */
 	readonly onEditCondition: (slot: SearchConditionSlot) => void;
@@ -1061,7 +1076,8 @@ function VisibleSearchInputEditor({
 		// the source editor to complete it.
 		if (
 			isSelectSearchInputType(type) &&
-			searchInputOptions(value) === undefined
+			(!isSelectSearchInput(value) ||
+				(value.options.kind === "restored-case-names" && type !== "select"))
 		) {
 			setPendingChoiceType(type);
 			return;
@@ -1241,7 +1257,7 @@ function VisibleSearchInputEditor({
 
 	const applyCustomConversion = (source: SimpleSearchInputDef) => {
 		if (!searchInputsMatch(source, value)) return;
-		const options = searchInputOptions(source);
+		const options = isSelectSearchInput(source) ? source.options : undefined;
 		onChange(
 			advancedSearchInputDef(
 				source.uuid,
@@ -1294,7 +1310,9 @@ function VisibleSearchInputEditor({
 				: undefined) ?? pickSeedProperty(ct, used);
 		if (propertyDef === undefined) return null;
 		const dataType = effectiveDataType(propertyDef);
-		const currentOptions = searchInputOptions(value);
+		const currentOptions = isSelectSearchInput(value)
+			? value.options
+			: undefined;
 		// A choice list survives the conversion while the recovered property can
 		// still hold a chosen token; otherwise the widget follows the property.
 		const keepChoices =
@@ -1541,16 +1559,38 @@ function VisibleSearchInputEditor({
 								{value.options.status === "closed" ? "Closed" : "Open"}{" "}
 								{value.options.caseType} records on the worker’s device
 							</p>
-						) : (
-							<SearchChoiceSourceEditor
-								slot={inputSlot("search_input_options")}
-								candidateForSource={(options) => rebuildRow(value, { options })}
-								value={searchInputOptions(value)}
-								caseTypes={caseTypes}
-								userProperties={userProperties}
-								rowIndex={index}
-								onCommit={setOptions}
+						) : isSelectSearchInput(value) && value.options.kind === "query" ? (
+							<SearchChoiceQueryEditor
+								moduleUuid={moduleUuid}
+								value={value}
+								source={value.options}
+								onChange={(options) => onChange(rebuildRow(value, { options }))}
 							/>
+						) : (
+							<>
+								<SearchChoiceSourceEditor
+									slot={inputSlot("search_input_options")}
+									candidateForSource={(options) =>
+										rebuildRow(value, { options })
+									}
+									value={searchInputOptions(value)}
+									caseTypes={caseTypes}
+									userProperties={userProperties}
+									rowIndex={index}
+									onCommit={setOptions}
+								/>
+								{value.kind !== "parameter" &&
+								isSelectSearchInput(value) &&
+								value.options.kind === "lookup" &&
+								moduleUuid !== undefined ? (
+									<UseCalculatedSearchChoices
+										source={value.options}
+										onChange={(options) =>
+											onChange(rebuildRow(value, { options }))
+										}
+									/>
+								) : null}
+							</>
 						)}
 					</FieldRow>
 				) : null}
@@ -2591,7 +2631,7 @@ interface RowPatch {
 	readonly hint?: string | undefined;
 	readonly required?: SearchInputRequired | undefined;
 	readonly validation?: SearchInputValidation | undefined;
-	readonly options?: LookupOptionsSource;
+	readonly options?: OrdinarySearchInputOptions;
 	readonly allowBlank?: true | undefined;
 	readonly hidden?: true | undefined;
 }
@@ -2646,33 +2686,13 @@ function rebuildRow(
 		...(hidden === true && { hidden }),
 	};
 	const dflt = "default" in patch ? patch.default : searchInputDefault(value);
-	if (
-		value.type === "select" &&
-		"options" in value &&
-		value.options.kind === "restored-case-names" &&
-		type === "select" &&
-		patch.options === undefined
-	) {
-		const retained = { ...value, name, label, ...visible, default: dflt };
-		for (const slot of [
-			"hint",
-			"required",
-			"validation",
-			"allowBlank",
-			"hidden",
-			"addressReceiver",
-		] as const)
-			if (!(slot in visible)) delete retained[slot];
-		return value.kind === "simple" && retained.kind === "simple"
-			? { ...retained, property: patch.property ?? value.property }
-			: retained;
-	}
 
 	// A choice widget's list rides along whenever the target is still a choice
 	// widget; every other widget drops it. The type picker stages a choice
 	// widget until a list exists, so a select without options never reaches here.
 	const options = isSelectSearchInputType(type)
-		? (patch.options ?? searchInputOptions(value))
+		? (patch.options ??
+			(isSelectSearchInput(value) ? value.options : undefined))
 		: undefined;
 	if (isSelectSearchInputType(type) && options === undefined) {
 		throw new Error(
@@ -2690,7 +2710,10 @@ function rebuildRow(
 		};
 		if (type === "date-range") return { ...common, type };
 		if (isSelectSearchInputType(type)) {
-			if (!options) throw new Error("A choice field needs a table of choices.");
+			if (options?.kind !== "lookup")
+				throw new Error(
+					"A project search choice field needs a table of choices.",
+				);
 			return { ...common, type, options, ...(dflt && { default: dflt }) };
 		}
 		return { ...common, type, ...(dflt && { default: dflt }) };
@@ -2773,6 +2796,121 @@ function rebuildRow(
 			default: dflt,
 			...(options === undefined ? {} : { options }),
 		},
+	);
+}
+
+const SEARCH_CHOICE_QUERY_PARTS = {
+	rows: ["search_choice_rows", "Choice rows"],
+	rowLabel: ["search_choice_label", "Choice label"],
+	rowValue: ["search_choice_value", "Saved value"],
+	rowSort: ["search_choice_sort", "Sort value (optional)"],
+} as const;
+
+type SearchChoiceQueryEditorProps = {
+	moduleUuid: Uuid | undefined;
+	value: VisibleSearchInputDef;
+	source: QueriedSearchInputOptions;
+	onChange: (source: QueriedSearchInputOptions) => CommitOutcome | undefined;
+};
+
+function UseCalculatedSearchChoices({
+	source,
+	onChange,
+}: {
+	source: SearchInputLookupOptions;
+	onChange: (source: QueriedSearchInputOptions) => CommitOutcome | undefined;
+}) {
+	const canEdit = useCanEdit();
+	const [failure, setFailure] = useState<string>();
+	if (!canEdit) return null;
+	return (
+		<>
+			<Button
+				type="button"
+				variant="ghost"
+				onClick={() => {
+					const { tableId, filter, labelColumnId, valueColumnId } = source;
+					const outcome = onChange({
+						kind: "query",
+						tableId,
+						rows: {
+							kind: "table-rows",
+							tableId,
+							where: filter === undefined ? [] : [filter],
+						},
+						rowLabel: term(tableColumn(tableId, labelColumnId)),
+						rowValue: term(tableColumn(tableId, valueColumnId)),
+						rowSort: term(
+							tableColumn(tableId, searchInputLookupSortColumnId(source)),
+						),
+					});
+					setFailure(outcome?.ok === false ? outcome.messages[0] : undefined);
+				}}
+			>
+				Calculate choices
+			</Button>
+			{failure && <p role="alert">{failure}</p>}
+		</>
+	);
+}
+
+function SearchChoiceQueryEditor(props: SearchChoiceQueryEditorProps) {
+	return (
+		<div className="space-y-3">
+			{(
+				Object.keys(
+					SEARCH_CHOICE_QUERY_PARTS,
+				) as (keyof typeof SEARCH_CHOICE_QUERY_PARTS)[]
+			).map((part) => (
+				<SearchChoiceQueryExpression key={part} {...props} part={part} />
+			))}
+		</div>
+	);
+}
+
+function SearchChoiceQueryExpression({
+	moduleUuid,
+	value,
+	source,
+	onChange,
+	part,
+}: SearchChoiceQueryEditorProps & {
+	part: keyof typeof SEARCH_CHOICE_QUERY_PARTS;
+}) {
+	const canEdit = useCanEdit();
+	const [name, label] = SEARCH_CHOICE_QUERY_PARTS[part];
+	const slot =
+		moduleUuid === undefined
+			? undefined
+			: ({
+					entity: "module",
+					uuid: moduleUuid,
+					slot: name,
+					member: { searchInputUuid: value.uuid },
+				} as const);
+	const candidate = { entity: "search-input", value } as const;
+	const projection = useExpressionProjection(source[part], slot, candidate);
+	const parse = useParseFormExpression(slot, candidate);
+	const context = useExpressionEditorContext(slot, candidate);
+	return (
+		<div>
+			<span>{label}</span>
+			<XPathField
+				value={projection.text}
+				getEditorContext={context}
+				onSave={
+					canEdit && slot !== undefined
+						? (text) => {
+								if (part === "rowSort" && !text.trim()) {
+									const { rowSort: _sort, ...rest } = source;
+									return onChange(rest);
+								}
+								return onChange({ ...source, [part]: parse(text) });
+							}
+						: undefined
+				}
+			/>
+		</div>
 	);
 }
 

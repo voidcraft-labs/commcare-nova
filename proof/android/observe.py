@@ -209,7 +209,7 @@ def app(
     callouts=None,
     case_lookup_returns=None,
     case_lookup_returns_by_detail=None,
-    case_lookup_legacy_mode=False,
+    case_lookup_legacy_mode=None,
     questions=None,
     repeat_additions=None,
     save_incomplete: str | None = None,
@@ -247,7 +247,7 @@ def app(
     what each finds held under the list's ``searches`` with fuzzy search as installed, on and off.
     ``case_lookup_returns`` exercises the installed Android lookup action and records the list after each
     controlled companion reply. ``case_lookup_returns_by_detail`` sends replies once to each named short
-    detail in a native walk. ``case_lookup_legacy_mode`` sets the reporting-domain preference only during
+    detail in a native walk. ``case_lookup_legacy_mode`` overrides the reporting-domain preference only during
     the lookup list’s creation, while the test worker keeps its own HQ credentials.
     ``search_answers`` supplies text by query datum and prompt name. The device records the result and answer
     instances its session actually holds after each of those successful searches."""
@@ -290,8 +290,8 @@ def app(
         options["caseLookupReturns"] = case_lookup_returns
     if case_lookup_returns_by_detail is not None:
         options["caseLookupReturnsByDetail"] = case_lookup_returns_by_detail
-    if case_lookup_legacy_mode:
-        options["caseLookupLegacyMode"] = True
+    if case_lookup_legacy_mode is not None:
+        options["caseLookupLegacyMode"] = case_lookup_legacy_mode
     if keys:
         options["keys"] = True
     if save_incomplete is not None:
