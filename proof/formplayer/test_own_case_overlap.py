@@ -348,6 +348,76 @@ def test_hq_applies_managed_updates_after_an_authored_conditional_close(
         assert republished == observed
 
 
+@pytest.mark.parametrize("combine", [False, True], ids=["close-only", "write-and-close"])
+def test_editor_keeps_date_and_worker_attribution_on_an_authored_close(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, combine,
+):
+    from datetime import datetime, timezone
+
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix.variants.questions import MENU_CASE, _block, _edit, _with_blocks
+
+    document = formplayer_documents[BASE]
+    minimum = document.exports["minimum"].configuration.hq()
+    configuration = replace(minimum, privileges=minimum.privileges | {"VELLUM_SAVE_TO_CASE"})
+    attributed_at = "2026-04-05T12:34:56.000Z"
+    attributed_user = "synthetic-attributed-worker"
+    with hq_check(configuration) as (unit, _):
+        with unit.operation("authored-case-close-attribution", BASE.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, BASE, operation=unit.operation)
+        source_form = operations.held_app(unit, app_id).modules[0].forms[2]
+        update = "<update><note/></update>" if combine else ""
+        writes = [("update/note", "calculate=\"'Author note'\"")] if combine else []
+        data, bindings = _block("complete", "household", f"{update}<close/>", MENU_CASE, writes)
+        bindings = bindings.replace("/data/meta/timeEnd", f"'{attributed_at}'")
+        bindings = bindings.replace("/data/meta/userID", f"'{attributed_user}'")
+        _edit(
+            authoring, app_id, "set a close date and worker in Form Builder",
+            lambda source: _with_blocks(source, [(data, bindings)], data_before="<visited />",
+                                        binds_before="<itext>", group_after="<h:body>"),
+            form=2,
+        )
+        saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, source_form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner,
+                              database=_database(document), label="authored-close-metadata") as served:
+            with served.run("close-with-attribution"):
+                web = apps.web(formplayer_runner, served)
+                form = _open_followup(web, "Followup")
+                fields = {node.get("binding"): node for node in questions(form["tree"])}
+                selected = fields["/data/visited"]
+                yes = next(str(i + 1) for i, choice in enumerate(selected["choices"]) if choice.lower() == "yes")
+                reply = web.submit(form["session_id"], {
+                    selected["ix"]: yes,
+                    fields["/data/new_member"]["ix"]: AUTHORED,
+                    fields["/data/member_left"]["ix"]: "2",
+                    fields["/data/visit_note"]["ix"]: MANAGED,
+                })
+                assert reply["status"] == "success", reply
+                [submitted] = served.hq.submissions
+                root = etree.fromstring(submitted.instance)
+                selected_blocks = [case for case in root.iter(f"{CASE_NS}case") if case.get("case_id") == CASE_ID]
+                [closed] = [case for case in selected_blocks if case.find(f"{CASE_NS}close") is not None]
+                assert closed.get("user_id") == attributed_user
+                assert datetime.fromisoformat(closed.get("date_modified")) == datetime.fromisoformat(attributed_at)
+                row = CommCareCase.objects.get_case(CASE_ID, served.domain)
+                observation = {
+                    "instance": submitted.instance.decode(), "closed": row.closed,
+                    "modifiedAt": row.modified_on.isoformat(), "modifiedBy": row.modified_by,
+                    "closedAt": row.closed_on.isoformat(), "closedBy": row.closed_by,
+                    "note": row.get_case_property("note"),
+                }
+                evidence("native-close-attribution", observation)
+                assert row.closed and row.closed_by == attributed_user, observation
+                assert row.closed_on.replace(tzinfo=timezone.utc) == datetime.fromisoformat(attributed_at), observation
+                assert row.get_case_property("note") == MANAGED, observation
+
+
 @pytest.mark.parametrize(("advanced", "direct"), [
     pytest.param(False, False, id="basic"),
     pytest.param(True, False, id="advanced"),

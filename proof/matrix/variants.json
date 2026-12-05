@@ -46980,11 +46980,6 @@
 			{
 				"entry": "no-platform-runs-everything",
 				"standing": "fix-in-hq",
-				"place": { "kind": "menu", "menu": 2, "name": "Visits" }
-			},
-			{
-				"entry": "no-platform-runs-everything",
-				"standing": "fix-in-hq",
 				"place": { "kind": "search", "menu": 3, "name": "Referrals" }
 			}
 		]

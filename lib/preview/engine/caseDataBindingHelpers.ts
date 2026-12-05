@@ -3088,6 +3088,8 @@ function operationFormFieldRefs(
 			operation.name,
 			operation.owner,
 			operation.ownerAfterCreate?.value,
+			operation.modifiedAt,
+			operation.modifiedBy,
 			operation.rename,
 			operation.retypeExpression,
 			operation.action === "create" ? operation.typeExpression : undefined,

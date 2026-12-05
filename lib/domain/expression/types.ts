@@ -1507,7 +1507,9 @@ export type FormExpressionSlotRef =
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
 				| "case_operation_rename"
-				| "case_operation_rename_condition";
+				| "case_operation_rename_condition"
+				| "case_operation_modified_at"
+				| "case_operation_modified_by";
 			readonly member: { readonly operationUuid: Uuid };
 	  }
 	| {

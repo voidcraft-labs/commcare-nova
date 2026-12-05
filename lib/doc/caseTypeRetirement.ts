@@ -659,6 +659,8 @@ function collectFormSlotReferences(
 				case "case_operation_name":
 				case "case_operation_owner":
 				case "case_operation_later_owner":
+				case "case_operation_modified_at":
+				case "case_operation_modified_by":
 				case "case_operation_rename":
 					out.push(
 						sameRef(
