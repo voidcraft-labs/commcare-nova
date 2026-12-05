@@ -46,15 +46,9 @@ import {
 	type XPathQueryClause,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import type { SearchInputInstanceId } from "@/lib/commcare/xpath/wire/fromExpression";
-import {
-	STANDALONE_SEARCH_INPUT_INSTANCE_ID,
-	UNAVAILABLE_RESTORED_ORDER_INSTANCE,
-} from "@/lib/commcare/xpath/wire/instances";
+import { STANDALONE_SEARCH_INPUT_INSTANCE_ID } from "@/lib/commcare/xpath/wire/instances";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
-import type {
-	RestoredPositionRead,
-	WireExpr,
-} from "@/lib/commcare/xpath/wire/tree";
+import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
 	type CaseListConfig,
@@ -359,52 +353,12 @@ export async function evaluateSearchCsqlRuntime(
 	};
 	const instances = searchCsqlInstances(world);
 	const context = evalContext(instances, world.session);
-	const unknownRestoredOrder = new Error(
-		"Preview cannot determine the restored case order.",
-	);
-	const getInstance = context.resolveXPathInstance;
-	const runtimeContext = {
-		...context,
-		resolveXPathInstance: (id: string) => {
-			if (id === UNAVAILABLE_RESTORED_ORDER_INSTANCE)
-				throw unknownRestoredOrder;
-			return getInstance?.(id);
-		},
-	};
-	const restoredPositionUnavailable = (read: RestoredPositionRead): boolean => {
-		if (world.caseDatabase === null) return true;
-		const rows = (
-			instances.get("casedb")?.root().children("casedb")[0]?.children("case") ??
-			[]
-		).filter(
-			(row) => row.attributes("case_type")[0]?.value() === read.caseType,
-		);
-		// The same projection determines the text of structural and custom
-		// properties. An absent position or equal text gives every order
-		// the same result.
-		return (
-			rows.length >= read.position &&
-			new Set(
-				rows.map((row) => {
-					const nodes =
-						read.property.axis === "attribute"
-							? row.attributes(read.property.name)
-							: row.children(read.property.name);
-					return xpathToString(nodes[0]?.value() ?? "");
-				}),
-			).size > 1
-		);
-	};
 	let dataRefusal: { readonly instanceId: string } | undefined;
 	const piece = async (wire: WireExpr): Promise<XPathValue | undefined> => {
-		const source = serializeWire(wire, {
-			target: "preview",
-			restoredPositionUnavailable,
-		}).text;
+		const source = serializeWire(wire, { target: "preview" }).text;
 		try {
-			return evaluate(source, runtimeContext);
+			return evaluate(source, context);
 		} catch (error) {
-			if (error === unknownRestoredOrder) return undefined;
 			/* Data the device lacks is Core's refusal of the request, never a
 			 * piece the worker could work out instead. */
 			const refused = previewDataRefusalOf(error);

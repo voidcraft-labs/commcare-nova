@@ -6298,12 +6298,19 @@ def case_search_later_restored_position(use, manifest):
     match tree(raw):
         case ("call", "concat", (("str", prefix), ("path", "SLASH", instance, (
             ("step", "child", "casedb", ()),
-            ("step", "child", "case", (("EQ", type_attr, ("str", case_type)), ("num", position))),
+            ("step", "child", "case", (*filters, ("num", position))),
             ("step", "child", prop, ()),
         )), ("str", delimiter))):
+            match filters:
+                case []:
+                    pass
+                case [("EQ", type_attr, ("str", case_type))] if type_attr == tree("@case_type") and case_type:
+                    pass
+                case _:
+                    return False
             return (
-                instance == tree("instance('casedb')") and type_attr == tree("@case_type")
-                and bool(case_type) and position.is_integer() and 2 <= position <= 2_147_483_647
+                instance == tree("instance('casedb')")
+                and position.is_integer() and 2 <= position <= 2_147_483_647
                 and delimiter in ('"', "'") and prefix == f"{prop} = {delimiter}"
             )
     return False
@@ -6348,7 +6355,7 @@ def case_search_closed_case_names(use, manifest):
 
 
 def required_condition_counts_restored_cases(use, manifest):
-    """A Search requirement counts case rows from one type in the restored instance."""
+    """A Search requirement counts all restored cases or narrows the count by type."""
     from proof.checks.xpath_tree import tree
 
     at, config = _search(use)
@@ -6369,6 +6376,10 @@ def required_condition_counts_restored_cases(use, manifest):
         if not isinstance(node, tuple):
             return False
         match node:
+            case ("call", "count", (("path", "SLASH", instance, (
+                ("step", "child", "casedb", ()), ("step", "child", "case", ()),
+            )),)):
+                return instance == case_instance
             case ("call", "count", (("path", "SLASH", instance, (
                 ("step", "child", "casedb", ()),
                 ("step", "child", "case", (("EQ", field, ("str", found_type)), *filters)),

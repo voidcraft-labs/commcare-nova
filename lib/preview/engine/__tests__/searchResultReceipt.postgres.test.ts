@@ -102,8 +102,8 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-it.each(["literal", "property"] as const)(
-	"checks a Search requirement comparing a %s against the authorized worker restore",
+it.each(["literal", "property", "all types"] as const)(
+	"checks a Search requirement (%s) against the authorized worker restore",
 	async (match) => {
 		await h.seedProjectMember(ACTOR, PROJECT, "owner");
 		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
@@ -114,24 +114,28 @@ it.each(["literal", "property"] as const)(
 			count({
 				kind: "cases",
 				source: "casedb",
-				where: [
-					eq(
-						{ kind: "case-row-type" },
-						{ kind: "case-type", caseType: "patient" },
-					),
-					eq(
-						prop("patient", "standing"),
-						match === "literal"
-							? literal("active")
-							: prop("patient", "village"),
-					),
-				],
+				where:
+					match === "all types"
+						? []
+						: [
+								eq(
+									{ kind: "case-row-type" },
+									{ kind: "case-type", caseType: "patient" },
+								),
+								eq(
+									prop("patient", "standing"),
+									match === "literal"
+										? literal("active")
+										: prop("patient", "village"),
+								),
+							],
 			}),
 			literal(0),
 		);
 		const doc = buildDoc({
 			appId: APP,
 			caseTypes: [
+				{ name: "visitor", properties: [] },
 				{
 					name: "patient",
 					properties: [
@@ -209,26 +213,37 @@ it.each(["literal", "property"] as const)(
 			caseStore: typeof store,
 			id: string,
 			standing = "active",
+			caseType = "patient",
 		) =>
 			caseStore.insert({
 				appId: APP,
 				row: {
 					case_id: id,
-					case_type: "patient",
+					case_type: caseType,
 					case_name: id,
-					properties: { standing, village: "active" },
+					properties:
+						caseType === "patient" ? { standing, village: "active" } : {},
 				},
 			});
 		const other = await withProjectContext(PROJECT, ACTOR, "other-case-owner");
-		await insert(other, "outside-the-restore");
-		await insert(store, "inactive", "inactive");
+		const allTypes = match === "all types";
+		await insert(
+			other,
+			"outside-the-restore",
+			"active",
+			allTypes ? "visitor" : "patient",
+		);
+		if (!allTypes) await insert(store, "inactive", "inactive");
 		expect(await search()).toMatchObject({ kind: "rows" });
-		await insert(store, "Amina");
+		if (allTypes)
+			await insert(store, "a-restored-visitor", "active", "visitor");
+		if (!allTypes) await insert(store, "Amina");
 		expect(await search()).toMatchObject({
 			kind: "invalid-search",
 			repair: "inputs",
 			message: "Give a patient name.",
 		});
+		if (allTypes) await insert(store, "Amina");
 		expect(
 			await search(webAppsDevice(), { patient_name: "Amina" }),
 		).toMatchObject({
