@@ -426,3 +426,108 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                     assert not served.hq.submissions
                     observations[batch] = {"message": message}
     evidence("bounded-case-list", observations)
+
+
+@pytest.mark.parametrize("own_columns", [True, False], ids=["own-list", "no-columns"])
+def test_a_menu_listing_shared_forms_offers_the_sources_mixed_case_selection(
+    hq, editor_driver, formplayer_runner, evidence, own_columns,
+):
+    from copy import deepcopy
+    import json
+
+    from corehq.apps.app_manager.models import ConditionalCaseUpdate, ShadowModule
+    from corehq.form_processor.models import CommCareCase
+    from proof.editors import pages, vellum
+    from proof.formplayer.hq import serve
+    from proof.formplayer.walk import questions
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.hq.configuration import Configuration
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.matrix.registry import HQ_APPS
+    from proof.observe import casedata
+
+    title = "Shared visits"
+    note = "One note for both visits"
+    stamp = "2025-12-01T08:00:00.000Z"
+    config = Configuration(flags={"APP_BUILDER_SHADOW_MODULES", "CASE_SEARCH_ADVANCED"}, privileges={"CLOUDCARE"})
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
+        casedata.CaseRecord(case_id, case_type, case_id, casedata.USER_ID, stamp, stamp, None, ())
+        for case_id, case_type in (
+            ("a-patient", "patient"),
+            ("b-visit", "visit"),
+            ("c-patient", "patient"),
+            ("d-other", "other"),
+        )
+    ))
+    source = json.loads((HQ_APPS / "hq-case-lists" / "app.json").read_bytes())
+    source["cloudcare_enabled"] = True
+    with hq_check(config) as (unit, _):
+        with unit.operation("make a mixed-case shared menu", b"shared-mixed-case-list"):
+            app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Shared multi-case form")])
+            app = operations.held_app(unit, app_id)
+            owner = app.modules[0]
+            registration, followup = owner.forms[:2]
+            owner.search_config.additional_case_types = ["visit"]
+            owner.case_details.short.multi_select = True
+            owner.case_details.short.max_select_value = 2
+            followup.actions.update_case.update["notes"] = ConditionalCaseUpdate(
+                question_path="/data/visit_note", update_mode="always",
+            )
+            listing = app.add_module(ShadowModule.new_module(title, "en"))
+            listing.source_module_id = owner.unique_id
+            listing.shadow_module_version = 2
+            listing.excluded_form_ids = [registration.unique_id]
+            if own_columns:
+                listing.case_details = deepcopy(owner.case_details)
+                listing.case_details.short.columns = listing.case_details.short.columns[:1]
+                listing.case_details.short.columns[0].header["en"] = "Shared record"
+            else:
+                listing.case_details.short.columns = []
+            app.save()
+            app.ensure_module_unique_ids(should_save=True)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.MODULE_SETTINGS, app_id, listing.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        form = vellum.fresh_open_and_save(editor_driver, unit, app_id, followup.unique_id)
+        assert form.loaded and form.saved and not form.page_errors, form
+        held = operations.held_app(unit, app_id).get_module_by_unique_id(listing.unique_id)
+        assert held.source_module_id == owner.unique_id
+        assert held.additional_case_types == ["visit"] and held.is_multi_select() and held.max_select_value == 2
+        assert [listed.unique_id for listed in held.get_suite_forms()] == [followup.unique_id]
+        with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
+            with served.run("shared-mixed-cases"):
+                web = apps.web(formplayer_runner, served)
+                root = web.navigate([])
+                assert screen_kind(root) == "commands", root
+                route, = [index for index, command in enumerate(root["commands"]) if command["displayText"] == title]
+                response = web.navigate([str(route)])
+                if screen_kind(response) == "commands":
+                    command, = [index for index, cmd in enumerate(response["commands"])
+                                if cmd["displayText"] == followup.name["en"]]
+                    response = web.navigate([*response["selections"], str(command)])
+                evidence("shared-mixed-case-route", response)
+                assert screen_kind(response) == "entities", response
+                assert response["multiSelect"] and response["maxSelectValue"] == 2, response
+                assert {item["id"] for item in response["entities"]} == {"a-patient", "b-visit", "c-patient"}, response
+                screen = web.navigate(
+                    [*response["selections"], USE_SELECTED_VALUES],
+                    selected_values=["a-patient", "b-visit"],
+                )
+                assert screen_kind(screen) == "form" and screen["title"] == followup.name["en"], screen
+                prompt, = [item for item in questions(screen["tree"]) if item.get("caption") == "How did the visit go?"]
+                answer = {prompt["ix"]: note}
+                receipt = web.submit(screen["session_id"], answer)
+                assert receipt["status"] == "success", receipt
+                submission, = served.hq.submissions
+                case_ns = f"{{{etree.QName(CASE).namespace}}}"
+                blocks = [
+                    (block.get("case_id"), block.findtext(f"{case_ns}update/{case_ns}notes"))
+                    for block in etree.fromstring(submission.instance).iter(CASE)
+                ]
+                assert sorted(blocks) == [("a-patient", note), ("b-visit", note)], submission.instance
+                persisted = {
+                    case_id: CommCareCase.objects.get_case(case_id, unit.domain).case_json.get("notes")
+                    for case_id in ("a-patient", "b-visit", "c-patient", "d-other")
+                }
+                assert persisted == {"a-patient": note, "b-visit": note, "c-patient": None, "d-other": None}
+                evidence("mixed-shared-case-writes", {"blocks": blocks, "stored": persisted})
