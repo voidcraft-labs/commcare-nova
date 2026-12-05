@@ -1,12 +1,13 @@
 package nova.proof.formplayer;
 
 import org.commcare.suite.model.Text;
-import org.javarosa.core.model.utils.DateUtils;
 import org.javarosa.xpath.expr.XPathNowFunc;
 import org.javarosa.xpath.expr.XPathTodayFunc;
 
 import java.net.URISyntaxException;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.Date;
 import java.util.List;
 
@@ -33,7 +34,7 @@ public final class ProofClock {
     /** Core's classes whose clock read the runner replaces, as the client recompiles them. */
     static final List<Class<?>> READERS = List.of(XPathNowFunc.class, XPathTodayFunc.class, Text.class);
 
-    private static volatile long frozen = DateUtils.parseDateTime("2026-01-15T10:30:00.000Z").getTime();
+    private static volatile long frozen = Instant.parse("2026-01-15T10:30:00.000Z").toEpochMilli();
 
     private ProofClock() {
     }
@@ -43,17 +44,12 @@ public final class ProofClock {
     }
 
     static void set(String instant) {
-        Date parsed;
         try {
-            parsed = DateUtils.parseDateTime(instant);
-        } catch (RuntimeException e) {
-            parsed = null;
-        }
-        if (parsed == null || instant.indexOf('T') < 0) {
+            frozen = Instant.parse(instant).toEpochMilli();
+        } catch (DateTimeParseException e) {
             throw new RequestException("The clock must be an ISO 8601 date-time such as"
                     + " 2026-01-15T10:30:00.000Z; it was \"" + instant + "\".");
         }
-        frozen = parsed.getTime();
     }
 
     /**
