@@ -2383,10 +2383,16 @@ it.each([
 	["default-empty", "", "Present"],
 	["standalone-result-count", "", "1"],
 	["standalone-result-record", "", "Default Search client"],
+	[
+		"standalone-result-order",
+		"",
+		"Another client → Input occurrence witness → 0 / Another client → Input occurrence witness / 2.5–7 / Input occurrence witness",
+	],
 ] as const)(
 	"keeps a pinned Search calculation in signed Details (%s)",
 	async (scenario, value, observed) => {
 		const readsRoster = scenario.startsWith("standalone-");
+		const orderedRoster = scenario === "standalone-result-order";
 		const input = JSON.parse(
 			readFileSync(
 				`proof/hq-reads/worker-choice-journeys/${scenario}-search-result-calculation.json`,
@@ -2457,9 +2463,13 @@ it.each([
 			row: {
 				case_id: "default-search-client",
 				case_type: "client",
-				case_name: "Default Search client",
+				case_name: orderedRoster
+					? "Input occurrence witness"
+					: "Default Search client",
 				properties: {
-					village: "the default must not filter this out",
+					village: orderedRoster
+						? "2.5"
+						: "the default must not filter this out",
 					last_visit: "2025-01-01",
 				},
 			},
@@ -2470,8 +2480,10 @@ it.each([
 				row: {
 					case_id: "not-offered",
 					case_type: "client",
-					case_name: "Another case",
-					properties: { village: "A different village" },
+					case_name: orderedRoster ? "Another client" : "Another case",
+					properties: orderedRoster
+						? { village: "7", last_visit: "2025-03-01" }
+						: { village: "A different village" },
 				},
 			});
 		}
@@ -2513,8 +2525,9 @@ it.each([
 			openSearchRunState(moduleUuid, inputs, session, environment),
 		);
 		const values = new Map([...opened.defaults, ...opened.resolveHidden(true)]);
-		if (readsRoster) values.set("client_name", "Default Search client");
-		else expect(values.get("village")).toBe(value);
+		if (readsRoster && !orderedRoster)
+			values.set("client_name", "Default Search client");
+		else if (!readsRoster) expect(values.get("village")).toBe(value);
 		const previewRun = crypto.randomUUID();
 		const submission = crypto.randomUUID();
 		const blueprint = toRscSerializableDoc(doc);
@@ -2536,15 +2549,17 @@ it.each([
 			throw new Error(
 				`The default Search did not offer a result Detail: ${JSON.stringify(list)}`,
 			);
-		expect(list.rows.map(({ case_id }) => case_id)).toEqual([
-			"default-search-client",
-		]);
+		const returned = orderedRoster
+			? ["default-search-client", "not-offered"]
+			: ["default-search-client"];
+		expect(list.rows.map(({ case_id }) => case_id).sort()).toEqual(returned);
 		if (readsRoster)
-			await store.update({
-				appId,
-				caseId: "default-search-client",
-				patch: { case_name: "Renamed after Search" },
-			});
+			for (const caseId of returned)
+				await store.update({
+					appId,
+					caseId,
+					patch: { case_name: `Renamed ${caseId} after Search` },
+				});
 		const detail = await loadCaseDataAction(
 			appId,
 			"client",

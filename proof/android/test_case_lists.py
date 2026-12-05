@@ -1242,6 +1242,128 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
         "submitted": submitted,
     }], observation
 
+@pytest.mark.parametrize("inline", [False, True], ids=["standalone", "inline"])
+def test_android_result_columns_read_the_returned_cases_without_search_answers(
+    android_documents, hq, editor_driver, android_walk_evidence, inline,
+):
+    from corehq import privileges
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix.authoring import Authoring
+    from proof.matrix import ops, registry, retain
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    seed = casedata.document_case_database(document)
+    template = next(case for case in seed.cases if case.case_type == "client")
+    database = replace(seed, cases=(
+        replace(template, case_id="roster-alpha", name="Alpha clinic"),
+        replace(template, case_id="roster-beta", name="Beta clinic"),
+    ))
+    storage = "results:inline" if inline else "results"
+    roster = f"instance('{storage}')/results/case"
+    count = f"concat('Roster ', count({roster}[true()]), ' for ', count({roster}))"
+    own_result = f"concat('Picked ', {roster}[@case_id = current()/@case_id]/case_name)"
+    own = f"if(count(current()/../../results) > 0, {own_result}, concat('Local ', case_name))" if inline else own_result
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        app.cloudcare_enabled = False
+        menu.search_config.inline_search = inline
+        if inline:
+            menu.case_details.short.instance_name = "casedb"
+            menu.case_details.long.instance_name = "casedb"
+            menu.search_config.default_properties = [
+                prop for prop in menu.search_config.default_properties
+                if "search-input:" not in (prop.defaultValue or "")
+            ]
+        app.save()
+        for side, title, formula in [("short", "Returned matches", count), ("long", "Result record name", own)]:
+            detail = getattr(menu.case_details, side)
+            rows = [column.to_json() for column in detail.columns]
+            rows[0].update(field=formula, useXpathExpression=True, header={"en": title})
+            ops.set_json(author, project.app_id, f"/modules/0/case_details/{side}/columns", rows)
+        sections = [(pages.CASE_DETAIL, project.module_id(0))]
+        observations = {}
+
+        def run_worker(release, stage):
+            from io import BytesIO
+            from zipfile import ZipFile
+            from lxml import etree
+            archive = observe.release_archive(release)
+            with ZipFile(BytesIO(archive)) as files:
+                suite = etree.fromstring(files.read("suite.xml"))
+            commands = suite.xpath(
+                "//entry[session/query/@storage-instance=$storage]/command/@id", storage=storage,
+            )
+            if inline:
+                command = next(command for command in commands if command.startswith("m0-f"))
+            else:
+                command = "search_command.m0"
+            blobs = Blobs()
+            record = observe.app(
+                release, blobs, label=f"android-search-roster-{storage}-{stage}", archive=archive,
+                commands=[command], search_answers={storage: {}}, views=True,
+            )
+            answer = blobs.get_json(record["answer"])
+            walk = answer.get("walks", {}).get(command)
+            observations[stage] = {
+                "walk": walk, "completed": answer.get("completedSearches"),
+                "requests": blobs.get_json(record["hq"]),
+            }
+            android_walk_evidence(observations)
+            assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+            assert walk and not walk.get("raised"), walk
+            lists = [step["list"] for step in walk["steps"] if "list" in step]
+            assert any("Roster 2 for 1" in _texts(row) for listing in lists for row in listing["rows"]), lists
+            assert any("Picked Alpha clinic" in str(listing.get("detail")) for listing in lists), lists
+            heading = "Result record name" if stage == "source" else "Result record checked"
+            assert any(heading in str(listing.get("detail")) for listing in lists), lists
+
+        with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
+            run_worker(release, "source")
+        unit = project.unit
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("android-search-results-reader"):
+                credential = operations.seed_api_user(unit, "android-search-results@example.invalid", mobile_access=True)
+            answers = retain.app_reads(author, project.app_id, credential)
+            data, media = retain.project_data_reads(author, project.app_id, credential)
+        source = retain.reading_input(answers, data, media, registry.base(document.id), claims="full")
+        source["declaration"] = {"runsOnlyOn": "android", "splitDatetime": False}
+        request = {"id": "android-search-roster", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [reading] = retain.run_bundle([request])
+        assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
+        doc = reading["held"][0]["found"]
+        module_uuid = doc["moduleOrder"][0]
+        [column] = [item for item in doc["modules"][module_uuid]["caseListConfig"]["columns"]
+                    if item["header"] == "Result record name"]
+        [edited] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": project.app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateColumn", "moduleUuid": module_uuid, "uuid": column["uuid"],
+                "column": {**{key: column[key] for key in ("kind", "expression", "searchResultCalculation") if key in column},
+                           "header": "Result record checked"},
+            }],
+        }}])
+        application = edited["application"]
+        before = operations.held_app(unit, project.app_id)
+        identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in before.modules]
+        with author.step("publish-android-search-roster"):
+            uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=project.app_id))
+        assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        after = operations.held_app(unit, project.app_id)
+        assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in after.modules] == identities
+        with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
+            run_worker(release, "nova-reopened")
+
 
 def test_android_shows_a_linked_search_receiver_as_an_ordinary_field(android_documents, hq, android_walk_evidence):
     from proof.android import observe

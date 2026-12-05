@@ -616,6 +616,8 @@ function moveOfChange(
 			if (blocker === undefined) return;
 			return moduleKindMove(after, target.moduleUuid, "basic", blocker.kind);
 		}
+		case "root-case-changes":
+			return undefined;
 		case "basic-opening":
 			// The starting values stay the form's own; only the case settings
 			// slot that carried them goes, and the form's next publish writes
