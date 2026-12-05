@@ -36,6 +36,11 @@ export function suiteFormScope(module: number, form: number): string {
 	return `entry:m${module}-f${form}`;
 }
 
+/** The entry or remote request carrying one module’s Search prompts. */
+export function suiteSearchScope(module: number): string {
+	return `search:m${module}`;
+}
+
 /** Intersect the scopes where the expression really runs. Never give a query
  * an instance declared only by another entry or by another build profile. */
 export function sharedSources(
@@ -215,6 +220,35 @@ function sourcesIn(
 					)
 				: [],
 		);
+	const promptSearchScopes = (datums: readonly Node[]) => {
+		const scopes = new Set<string>();
+		for (const datum of datums) {
+			if (datum.element.name !== "query") continue;
+			const prompts = children(datum).flatMap((node) =>
+				node.element.name === "prompts" ? children(node) : [node],
+			);
+			for (const prompt of prompts) {
+				if (prompt.element.name !== "prompt") continue;
+				const display = children(prompt).find(
+					({ element }) => element.name === "display",
+				);
+				const text =
+					display &&
+					children(display).find(({ element }) => element.name === "text");
+				const locale =
+					text &&
+					children(text).find(({ element }) => element.name === "locale");
+				const module = /^search_property\.m(\d+)\./.exec(
+					locale?.element.attribs.id ?? "",
+				)?.[1];
+				if (module !== undefined) scopes.add(suiteSearchScope(Number(module)));
+			}
+		}
+		return scopes;
+	};
+	const observesSearch = [...reads.keys()].some((scope) =>
+		scope.startsWith("search:"),
+	);
 	const optionsByCommand = new Map<
 		string,
 		{
@@ -271,6 +305,9 @@ function sourcesIn(
 			const [command] = commandIds(owned);
 			if (command && !optionsByCommand.has(command))
 				optionsByCommand.set(command, { datums, sources });
+			if (observesSearch)
+				for (const scope of promptSearchScopes(datums))
+					if (reads.has(scope)) used.add(scope);
 		}
 		for (const datum of datums) {
 			const attributes = datum.element.attribs;

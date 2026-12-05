@@ -1063,7 +1063,11 @@ export function* readExpressionsSteps(
 		// display, saved value and sort key resolve in their actual row.
 		const supplies = (index: number) => {
 			const slot = pending[index].ref.slot;
-			return slot === "case_detail_tab_rows" || slot === "choice_rows";
+			return (
+				slot === "case_detail_tab_rows" ||
+				slot === "choice_rows" ||
+				slot === "search_choice_rows"
+			);
 		};
 		let bound = 0;
 		for (const index of bindable.filter(supplies)) {

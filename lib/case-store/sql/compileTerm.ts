@@ -398,6 +398,7 @@ export function compileTerm(
 			return eb.val(term.caseType);
 		case "restored-links":
 		case "choice-row-node":
+		case "search-field-nodes":
 		case "restored-property":
 			throw new Error(
 				"A property read across restored record types needs a device row.",

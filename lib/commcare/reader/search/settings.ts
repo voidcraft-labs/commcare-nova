@@ -1640,6 +1640,23 @@ function searchSlotTree(
 	);
 	if (input === undefined) return undefined;
 	switch (ref.slot) {
+		case "search_choice_rows":
+		case "search_choice_label":
+		case "search_choice_value":
+		case "search_choice_sort": {
+			if (!("options" in input) || input.options?.kind !== "query")
+				return undefined;
+			switch (ref.slot) {
+				case "search_choice_rows":
+					return input.options.rows;
+				case "search_choice_label":
+					return input.options.rowLabel;
+				case "search_choice_value":
+					return input.options.rowValue;
+				case "search_choice_sort":
+					return input.options.rowSort;
+			}
+		}
 		case "search_input_hidden_value":
 			return input.kind === "hidden" ? input.value : undefined;
 		case "search_input_default":

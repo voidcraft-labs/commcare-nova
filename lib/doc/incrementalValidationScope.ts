@@ -42,9 +42,8 @@
  * every frame built through the first menu, read it. A batch that turns it
  * takes the absolute gate, whatever edit did it.
  *
- * A Search button condition's verdict reads every entry that shows its list
- * (`suite/case-search/buttonCondition.ts`), so a menu that holds one joins
- * every footprint.
+ * Search button conditions and calculated choices can depend on the fixture
+ * declarations of a shared entry, so their menus join every footprint.
  */
 
 import { formHoldsPlacement } from "@/lib/doc/heldIdentity";
@@ -250,7 +249,7 @@ export function incrementalValidationScope(
 	)
 		return undefined;
 	addScreenContributors(doc, nextDoc, scope);
-	addSearchButtonConditions(nextDoc, scope);
+	addSearchInstanceConsumers(nextDoc, scope);
 	if (
 		doc.modules !== nextDoc.modules ||
 		doc.moduleOrder !== nextDoc.moduleOrder ||
@@ -288,9 +287,10 @@ export function incrementalValidationScope(
  *  reads (`suite/case-search/buttonCondition.ts::searchButtonUndeclaredInstances`),
  *  and that reads the whole app: each form's after-submit and display
  *  condition, each menu's selection and the filters of the menus it selects
- *  through, the list's columns. So every menu that holds such a condition
- *  re-runs its rules on every batch; menus rarely hold one. */
-function addSearchButtonConditions(
+ *  through, the list's columns. A calculated choice projection can depend on
+ *  a fixture that another part of the same generated entry loads. Both
+ *  consumers re-run their module rules when any entry can change. */
+function addSearchInstanceConsumers(
 	nextDoc: BlueprintDoc,
 	scope: MutableScope,
 ): void {
@@ -298,8 +298,11 @@ function addSearchButtonConditions(
 		const module = nextDoc.modules[moduleUuid];
 		if (
 			module !== undefined &&
-			effectiveCaseSearchConfig(module)?.searchButtonDisplayCondition !==
-				undefined
+			(effectiveCaseSearchConfig(module)?.searchButtonDisplayCondition !==
+				undefined ||
+				module.caseListConfig?.searchInputs.some(
+					(input) => "options" in input && input.options.kind === "query",
+				))
 		)
 			scope.moduleUuids.add(moduleUuid);
 	}

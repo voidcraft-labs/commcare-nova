@@ -426,12 +426,19 @@ function printWith(
 				);
 				if (name !== undefined)
 					emit(
-						isSearchHashtagAddress(name, term.supplier !== undefined)
-							? `#search/${name}`
-							: `search(${quoteXPathLiteral(term.searchInputUuid)})`,
+						term.legacySearchInstance
+							? `instance('search-input')/input/field[@name = ${quoteXPathLiteral(name)}]`
+							: isSearchHashtagAddress(name, term.supplier !== undefined)
+								? `#search/${name}`
+								: `search(${quoteXPathLiteral(term.searchInputUuid)})`,
 					);
 				break;
 			}
+			case "search-field-nodes":
+				emit(
+					`instance('${term.legacySearchInstance ? "search-input" : "search-input:results"}')/input/${term.anyChild ? "*" : "field"}`,
+				);
+				break;
 			case "session-user":
 				emit(
 					term.source === "worker-record"
@@ -473,7 +480,12 @@ function printWith(
 						: ctx.tableReadPath?.(term.tableId, term.columnId),
 					path,
 				);
-				if (name !== undefined) emit(name);
+				if (name !== undefined)
+					emit(
+						term.relativeToValue
+							? name.slice(name.lastIndexOf("/@") + 1)
+							: name,
+					);
 				break;
 			}
 			case "choice": {
@@ -491,6 +503,10 @@ function printWith(
 				);
 				break;
 			case "choice-row-node":
+				if (term.detail === "children" || term.detail === "search-field-name") {
+					emit(term.detail === "children" ? "*" : "@name");
+					break;
+				}
 				emit(
 					term.detail === "record-type"
 						? "@case_type"
@@ -590,12 +606,13 @@ function printWith(
 		table: LookupTableId,
 		path: CheckPath,
 		ctx: FormPrintContext,
+		anyChildRow = false,
 	): boolean {
 		const tag = named(ctx.tableTag?.(table), path);
 		if (tag === undefined) return false;
 		emit("instance(");
 		literal(ctx.lookupInstanceId?.(tag) ?? tag, path);
-		emit(`)/${tag}_list/${tag}`);
+		emit(`)/${tag}_list/${anyChildRow ? "*" : tag}`);
 		return true;
 	}
 	function write(
@@ -810,7 +827,8 @@ function printWith(
 				break;
 			}
 			case "table-rows":
-				if (tableRoot(node.tableId, path, ctx)) predicates(node, path, ctx);
+				if (tableRoot(node.tableId, path, ctx, node.anyChildRow))
+					predicates(node, path, ctx);
 				break;
 			case "worker-groups":
 				emit("instance('groups')/groups/group");
