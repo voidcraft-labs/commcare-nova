@@ -3,8 +3,11 @@ import type { AppDatabase } from "@/lib/db/pg";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
 /** The live target baseline fences the keyed prefixes used by the cutover. */
-export async function keyedCaseOriginFacts(tx: Transaction<AppDatabase>) {
-	const rows = await tx
+export async function keyedCaseOriginFacts(
+	tx: Transaction<AppDatabase>,
+	forward?: { readonly appId?: string },
+) {
+	let query = tx
 		.selectFrom("app_deployment_keyed_case_ids as k")
 		.innerJoin("app_deployments as d", "d.id", "k.deployment_id")
 		.innerJoin("apps as a", (join) =>
@@ -27,10 +30,8 @@ export async function keyedCaseOriginFacts(tx: Transaction<AppDatabase>) {
 		.where("r.kind", "=", "app")
 		.where("r.ownership", "in", ["adopted", "nova-created"])
 		.where("r.superseded_at", "is", null)
-		.where("r.released_at", "is", null)
 		.where("r.remote_missing_at", "is", null)
 		.where("d.state", "!=", "ended")
-		.where("a.deleted_at", "is", null)
 		.select([
 			"d.app_id as appId",
 			"d.project_id as projectId",
@@ -45,8 +46,25 @@ export async function keyedCaseOriginFacts(tx: Transaction<AppDatabase>) {
 			"k.case_id_prefix as prefix",
 		])
 		.orderBy("d.id")
-		.orderBy("k.nova_operation_uuid")
-		.execute();
+		.orderBy("k.nova_operation_uuid");
+	if (forward === undefined) {
+		query = query
+			.where("r.released_at", "is", null)
+			.where("a.deleted_at", "is", null);
+	} else {
+		query = query.where((eb) =>
+			eb.or([
+				eb("r.released_at", "is", null),
+				eb.and([
+					eb("a.deleted_at", "is not", null),
+					eb("a.recoverable_until", "is not", null),
+				]),
+			]),
+		);
+		if (forward.appId !== undefined)
+			query = query.where("a.id", "=", forward.appId);
+	}
+	const rows = await query.execute();
 	const evidence = rows.map(({ baselineRevision, ...row }) => ({
 		...row,
 		baselineRevision:

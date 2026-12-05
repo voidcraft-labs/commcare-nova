@@ -21,6 +21,7 @@ import { anchorForIndex } from "@/lib/doc/mutations/sequence";
 import {
 	asUuid,
 	type BlueprintDoc,
+	CASE_CLAIM_CASE_TYPE,
 	CASE_SCALAR_PROPERTY_NAMES,
 	type CaseListConfig,
 	type CaseOperation,
@@ -258,7 +259,8 @@ export function catalogMutationsForOperations(
 		const operationType =
 			operation.action === "own" ? ownCaseType : operation.caseType;
 		if (operationType === undefined) continue;
-		if (operationType !== "") ensureType(operationType);
+		if (operationType !== "" && operationType !== CASE_CLAIM_CASE_TYPE)
+			ensureType(operationType);
 		if (operation.retype !== undefined) ensureType(operation.retype);
 		for (const link of operation.links ?? []) ensureType(link.targetType);
 
@@ -276,7 +278,11 @@ export function catalogMutationsForOperations(
 				writtenType,
 				caseTypes,
 			);
-			if (!destination.ok || destination.caseType === USERCASE_CASE_TYPE)
+			if (
+				!destination.ok ||
+				destination.caseType === USERCASE_CASE_TYPE ||
+				destination.caseType === CASE_CLAIM_CASE_TYPE
+			)
 				continue;
 			const destinations =
 				write.via === undefined && allocatedWriteTypes !== undefined

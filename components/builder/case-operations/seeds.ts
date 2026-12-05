@@ -20,6 +20,8 @@
 
 import { newUuid } from "@/components/builder/case-list-config/uuid";
 import {
+	CASE_CLAIM_CASE_TYPE,
+	CASE_CLAIM_HOST_INDEX,
 	type CaseOperation,
 	type CaseOperationLink,
 	type CaseOperationWrite,
@@ -43,6 +45,11 @@ import {
 /** What an author is choosing when they add a change. */
 export type CaseOperationSeedKind =
 	| { readonly kind: "create"; readonly caseType: string }
+	| {
+			readonly kind: "claim";
+			readonly caseType: string;
+			readonly target: Extract<CaseTarget, { kind: "session" | "op" }>;
+	  }
 	| { readonly kind: "update-session"; readonly caseType: string }
 	| { readonly kind: "close-session"; readonly caseType: string }
 	| {
@@ -109,6 +116,23 @@ export function seedCaseOperation(
 				caseType: seed.caseType,
 				target: { kind: "new" },
 				name: seededCaseName(seed.caseType),
+			};
+		case "claim":
+			return {
+				uuid,
+				id: nextOperationId("claim_case", takenIds),
+				action: "create",
+				caseType: CASE_CLAIM_CASE_TYPE,
+				target: { kind: "new" },
+				name: term(literal("Case claim")),
+				links: [
+					{
+						identifier: CASE_CLAIM_HOST_INDEX,
+						targetType: seed.caseType,
+						target: seed.target,
+						relationship: "extension",
+					},
+				],
 			};
 		case "update-session":
 			return {

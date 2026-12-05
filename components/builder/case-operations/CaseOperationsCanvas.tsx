@@ -67,6 +67,8 @@ import { useFormFieldEntries } from "@/lib/doc/hooks/useFormFieldEntries";
 import { asUuid, type Uuid } from "@/lib/doc/types";
 import {
 	type CaseOperation,
+	type CaseTarget,
+	humanizeId,
 	RESERVED_CASE_OPERATION_TYPES,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
@@ -498,7 +500,7 @@ function AddChangeControl({
 	readonly onAdd: (operation: CaseOperation) => void;
 }) {
 	const [mode, setMode] = useState<
-		"intent" | "create-type" | "worker-property"
+		"intent" | "create-type" | "claim-target" | "worker-property"
 	>("intent");
 	const moduleCaseType = useModuleCaseType(moduleUuid);
 	const sessionAvailable = useFormHasSessionCase(moduleUuid, formUuid);
@@ -548,6 +550,67 @@ function AddChangeControl({
 			close: choice("close-session"),
 		};
 	}, [addVerdict, operations, sessionCaseType, sessionReason]);
+	const claimChoices = useMemo(() => {
+		const takenIds = takenOperationIds(operations);
+		const choices: {
+			label: string;
+			key: string;
+			operation: CaseOperation;
+			disabledReason?: string;
+		}[] = [];
+		const add = (
+			key: string,
+			label: string,
+			target: Extract<CaseTarget, { kind: "session" | "op" }>,
+			caseType: string | undefined,
+		) => {
+			if (!caseType || RESERVED_CASE_OPERATION_TYPES.has(caseType)) return;
+			const operation = seedCaseOperation(
+				{ kind: "claim", caseType, target },
+				takenIds,
+			);
+			const verdict = addVerdict(operation);
+			choices.push({
+				key,
+				label,
+				operation,
+				disabledReason: verdict.ok ? undefined : verdict.reason,
+			});
+		};
+		add(
+			"session",
+			"The case this form opened",
+			{ kind: "session" },
+			sessionCaseType,
+		);
+		for (const operation of operations) {
+			if (
+				operation.action !== "create" &&
+				(operation.action !== "own" || sessionAvailable)
+			)
+				continue;
+			const target = { kind: "op", opUuid: operation.uuid } as const;
+			add(
+				operation.uuid,
+				operation.action === "own"
+					? "This form’s new case"
+					: humanizeId(operation.id),
+				target,
+				caseOperationTargetTypeAfter(operations, target, moduleCaseType),
+			);
+		}
+		return choices;
+	}, [
+		addVerdict,
+		moduleCaseType,
+		operations,
+		sessionAvailable,
+		sessionCaseType,
+	]);
+	const claimReason = claimChoices.some((choice) => !choice.disabledReason)
+		? undefined
+		: (claimChoices.find((choice) => choice.disabledReason)?.disabledReason ??
+			"This form needs to open or create a case before it can claim it.");
 	const fieldEntries = useFormFieldEntries(formUuid);
 	/* Stable so `CaseTypePickerContent` can memoize the whole verdict map: it
 	 * asks once per offered case type, each ask is a whole-document validation,
@@ -622,6 +685,30 @@ function AddChangeControl({
 							Back
 						</Button>
 					</>
+				) : mode === "claim-target" ? (
+					<div className="space-y-1">
+						{claimChoices.map(({ key, label, operation, disabledReason }) => (
+							<IntentRow
+								key={key}
+								icon={tablerUser}
+								title={label}
+								detail={
+									disabledReason ?? "Make this case available to the worker"
+								}
+								disabledReason={disabledReason}
+								onClick={() => onAdd(operation)}
+							/>
+						))}
+						<Button
+							type="button"
+							variant="ghost"
+							onClick={() => setMode("intent")}
+							className="w-full justify-start text-[13px]"
+						>
+							<Icon icon={tablerArrowLeft} width="14" height="14" />
+							Back
+						</Button>
+					</div>
 				) : mode === "create-type" ? (
 					<div className="space-y-2">
 						<p className="px-1 pt-1 text-[13px] leading-relaxed text-nova-text-secondary">
@@ -684,6 +771,17 @@ function AddChangeControl({
 									onAdd(sessionChoices.close.operation);
 								}
 							}}
+						/>
+						<IntentRow
+							icon={tablerUser}
+							title="Claim a case for the worker"
+							detail={
+								claimReason ??
+								"Make an opened or newly created case available to the worker"
+							}
+							disabledReason={claimReason}
+							dataAttribute="claim"
+							onClick={() => setMode("claim-target")}
 						/>
 						<IntentRow
 							icon={tablerUser}

@@ -10,6 +10,7 @@ import {
 } from "@/lib/doc/identifierVerdicts";
 import {
 	type BlueprintDoc,
+	CASE_CLAIM_CASE_TYPE,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_IDENTIFIER_REGEX,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
@@ -65,27 +66,24 @@ const CASE_TYPE_FORMAT_MESSAGE =
 const RESERVED_CASE_TYPE_MESSAGE =
 	"That case type is platform-owned and cannot be changed by an authored operation.";
 
-const caseTypeInputSchema = z
+const caseTypeNameInputSchema = z
 	.string()
 	.regex(CASE_TYPE_PATTERN, CASE_TYPE_FORMAT_MESSAGE)
-	.max(MAX_CASE_TYPE_LENGTH)
-	.refine(
-		(value) => !RESERVED_CASE_OPERATION_TYPES.has(value),
-		RESERVED_CASE_TYPE_MESSAGE,
-	);
+	.max(MAX_CASE_TYPE_LENGTH);
+
+const caseTypeInputSchema = caseTypeNameInputSchema.refine(
+	(value) => !RESERVED_CASE_OPERATION_TYPES.has(value),
+	RESERVED_CASE_TYPE_MESSAGE,
+);
 
 /** An update's case type: any authored type, or `commcare-user`, the
  *  worker's own record, which only an update targeting `worker-record`
  *  saves to (the gate holds that pairing). */
-const updateCaseTypeInputSchema = z
-	.string()
-	.regex(CASE_TYPE_PATTERN, CASE_TYPE_FORMAT_MESSAGE)
-	.max(MAX_CASE_TYPE_LENGTH)
-	.refine(
-		(value) =>
-			value === USERCASE_CASE_TYPE || !RESERVED_CASE_OPERATION_TYPES.has(value),
-		RESERVED_CASE_TYPE_MESSAGE,
-	);
+const updateCaseTypeInputSchema = caseTypeNameInputSchema.refine(
+	(value) =>
+		value === USERCASE_CASE_TYPE || !RESERVED_CASE_OPERATION_TYPES.has(value),
+	RESERVED_CASE_TYPE_MESSAGE,
+);
 
 const operationIdInputSchema = z
 	.string()
@@ -399,7 +397,20 @@ const createOperationInputSchema = z
 			.literal(true)
 			.optional()
 			.describe("Close the same case in this change."),
-		caseType: z.union([caseTypeInputSchema, z.literal("")]).optional(),
+		caseType: z
+			.union([
+				caseTypeNameInputSchema.refine(
+					(value) =>
+						value === CASE_CLAIM_CASE_TYPE ||
+						!RESERVED_CASE_OPERATION_TYPES.has(value),
+					RESERVED_CASE_TYPE_MESSAGE,
+				),
+				z.literal(""),
+			])
+			.optional()
+			.describe(
+				'Use "commcare-case-claim" to claim a case for the worker. Give the claim a host link with relationship "extension" to the case to claim.',
+			),
 		typeExpression: valueSchema
 			.optional()
 			.describe(
