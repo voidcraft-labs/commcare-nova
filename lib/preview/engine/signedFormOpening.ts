@@ -68,6 +68,9 @@ export function openingCarryScope(
 		...(journalGeneration !== undefined && { journalGeneration }),
 		platform: device.platform,
 		androidDeviceId: previewAndroidInstallId(device),
+		...(device.searchConfiguration?.withoutWorkerProfileRecords && {
+			withoutWorkerProfileRecords: true,
+		}),
 	});
 }
 

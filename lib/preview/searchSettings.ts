@@ -93,6 +93,7 @@ export const previewSearchValuesSchema = z.strictObject({
 		.nullable(),
 	timeZone: searchTimeZoneSchema.nullable(),
 	caseListMap: z.boolean().nullable().optional(),
+	workerRecords: z.boolean().nullable().optional(),
 	propertyMatchers: propertyMatchingSchema.nullable(),
 });
 export type PreviewSearchValues = z.infer<typeof previewSearchValuesSchema>;
@@ -103,6 +104,8 @@ export interface PreviewSearchFacts {
 	readonly timeZone: string | null;
 	/** Team confirmation of the Web Apps record map at this destination. */
 	readonly caseListMap: boolean | null;
+	/** Whether worker profile records are part of this restore. */
+	readonly workerRecords?: boolean;
 	readonly propertyMatchers: PreviewSearchValues["propertyMatchers"];
 	/** Present only when destinations disagree on their complete matcher lists.
 	 * A criterion can still have the same rules on all of them. */
@@ -153,6 +156,7 @@ export function resolvePreviewSearchFacts(
 	const zoneIdentity =
 		values.timeZone && searchTimeZoneIdentity(values.timeZone);
 	const caseListMap = values.caseListMap ?? null;
+	const workerRecords = values.workerRecords ?? null;
 	const matcherLists = profiles.map((p) => p.values.propertyMatchers);
 	const sameMatchers = matcherLists.every(
 		(list) => JSON.stringify(list) === JSON.stringify(values.propertyMatchers),
@@ -163,6 +167,12 @@ export function resolvePreviewSearchFacts(
 		)
 			? caseListMap
 			: null,
+		...(workerRecords !== null &&
+			profiles.every(
+				(profile) => profile.values.workerRecords === workerRecords,
+			) && {
+				workerRecords,
+			}),
 		maximum: profiles.every((p) => p.values.maximum === values.maximum)
 			? values.maximum
 			: null,

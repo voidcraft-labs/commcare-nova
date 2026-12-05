@@ -36,6 +36,9 @@ export const previewSearchChangesSchema = z
 		caseListMap: previewSearchValuesSchema.shape.caseListMap.describe(
 			"Whether this destination has the Web Apps record map. Omit to keep the team’s setting, or use null when unconfirmed.",
 		),
+		workerRecords: previewSearchValuesSchema.shape.workerRecords.describe(
+			"Whether the worker’s profile record is part of this Preview restore. Omit to keep the team’s setting, or use null when unconfirmed.",
+		),
 		propertyMatchers: z
 			.strictObject({
 				fuzzyProperties: splices(fuzzySearchPropertySchema).optional(),
@@ -154,6 +157,8 @@ export function describePreviewSearchChanges(
 	if (base.timeZone !== next.timeZone) changes.timeZone = next.timeZone;
 	if ((base.caseListMap ?? null) !== (next.caseListMap ?? null))
 		changes.caseListMap = next.caseListMap ?? null;
+	if ((base.workerRecords ?? null) !== (next.workerRecords ?? null))
+		changes.workerRecords = next.workerRecords ?? null;
 	if (next.propertyMatchers === null) {
 		if (base.propertyMatchers !== null) changes.propertyMatchers = null;
 	} else {
@@ -211,10 +216,16 @@ export function rebasePreviewSearchValues(
 		mine.caseListMap ?? null,
 		latest.caseListMap ?? null,
 	);
+	const workerRecords = pick(
+		base.workerRecords ?? null,
+		mine.workerRecords ?? null,
+		latest.workerRecords ?? null,
+	);
 	return {
 		maximum: pick(base.maximum, mine.maximum, latest.maximum),
 		timeZone: pick(base.timeZone, mine.timeZone, latest.timeZone),
 		...(caseListMap === null ? {} : { caseListMap }),
+		...(workerRecords === null ? {} : { workerRecords }),
 		propertyMatchers,
 	};
 }

@@ -267,8 +267,9 @@ def test_search_requires_an_answer_when_restored_text_matches_its_case_index(
         evidence("search-required-case-index", {"stored": requirement.to_json(), "screens": traces})
 
 
+@pytest.mark.parametrize("worker_records", [False, True], ids=["without-worker-records", "with-worker-records"])
 def test_search_requirement_counts_the_restore_across_case_types(
-    hq, editor_driver, formplayer_runner, evidence,
+    hq, editor_driver, formplayer_runner, evidence, worker_records,
 ):
     row, = [variant for variant in load_variants()
             if variant.id == "hq-search/required-counting-an-untyped-case-list"]
@@ -278,7 +279,7 @@ def test_search_requirement_counts_the_restore_across_case_types(
     config = Configuration(
         flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
                "SYNC_SEARCH_CASE_CLAIM"},
-        privileges={"CLOUDCARE", "LOOKUP_TABLES"},
+        privileges={"CLOUDCARE", "LOOKUP_TABLES"} | ({"USERCASE"} if worker_records else set()),
         case_search_enabled=True,
     )
     stamp = "2025-12-01T08:00:00.000Z"
@@ -310,8 +311,11 @@ def test_search_requirement_counts_the_restore_across_case_types(
                         screen = web.navigate([*screen["selections"], f"action {action}"])
                     assert screen_kind(screen) == "query", screen
                     village, = [display for display in screen["displays"] if display["id"] == "village"]
+                    restore, *_ = served.hq.restores
+                    restored_types = [case.case_type for case in casedata.database_of_restore(restore).cases]
+                    assert ("commcare-user" in restored_types) is worker_records, restored_types
                     seen[label] = village
         evidence("search-required-untyped-count", {"stored": requirement.to_json(), "screens": seen})
         assert {name: bool(prompt["required"]) for name, prompt in seen.items()} == {
-            "none": False, "visitor": True, "mixed": True,
+            "none": worker_records, "visitor": True, "mixed": True,
         }

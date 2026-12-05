@@ -1724,6 +1724,9 @@ function flatCloseSelectionOf(
 		caseIds,
 		caseType: ordinary.caseType,
 		ownerIds: opening.currentOwnerIds,
+		...(opening.withoutWorkerProfileRecords && {
+			withoutWorkerProfileRecords: true as const,
+		}),
 		...(deviceRows.length > 0 && {
 			deviceCasePatch: { rows: deviceRows, indices: [] },
 		}),
@@ -1835,6 +1838,9 @@ export async function executeSubmissionEnvelope(
 			appId: args.appId,
 			projectId: host.projectId,
 			ownerIds: opening.currentOwnerIds,
+			...(opening.withoutWorkerProfileRecords && {
+				withoutWorkerProfileRecords: true as const,
+			}),
 		});
 	const sessionAnchors = await loadSelectedCaseAnchors(
 		trx,
@@ -2593,6 +2599,9 @@ async function resolveOperationProgram(
 						appId,
 						projectId: host.projectId,
 						ownerIds: opening.currentOwnerIds,
+						...(opening.withoutWorkerProfileRecords && {
+							withoutWorkerProfileRecords: true as const,
+						}),
 					})
 				: undefined;
 		const scoped = (currentAccess?.creator ?? trx)
@@ -3042,6 +3051,9 @@ async function resolveOperationProgram(
 			appId,
 			projectId: host.projectId,
 			ownerIds: opening.currentOwnerIds,
+			...(opening.withoutWorkerProfileRecords && {
+				withoutWorkerProfileRecords: true as const,
+			}),
 		});
 	const knownRows = await loadTargetRows(
 		trx,

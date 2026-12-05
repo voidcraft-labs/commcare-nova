@@ -106,6 +106,8 @@ export interface ResolvedPreviewIdentity {
 	readonly ownerId: string;
 	readonly session: PreviewSearchSessionValues;
 	readonly usercase: Readonly<Record<string, string>>;
+	/** The selected Preview restore has no profile-managed worker record. */
+	readonly withoutWorkerProfileRecords?: true;
 	readonly personaUuid?: string;
 }
 
@@ -379,6 +381,12 @@ export const UNAVAILABLE_BUILT_IN_USER_PROPERTIES =
 			property.availability !== "constant",
 	).map((property) => property.slug);
 
+export function withoutWorkerProfileRecords(
+	identity: ResolvedPreviewIdentity,
+): ResolvedPreviewIdentity {
+	return { ...identity, usercase: {}, withoutWorkerProfileRecords: true };
+}
+
 /**
  * Material equality over the resolved identity — used to distinguish a
  * re-derived-but-identical identity (a session refetch minting new object
@@ -394,6 +402,7 @@ export function samePreviewIdentity(
 		a.actorUserId === b.actorUserId &&
 		a.ownerId === b.ownerId &&
 		a.personaUuid === b.personaUuid &&
+		a.withoutWorkerProfileRecords === b.withoutWorkerProfileRecords &&
 		sameStringRecord(a.session.context, b.session.context) &&
 		sameStringRecord(a.session.user, b.session.user) &&
 		sameStringRecord(

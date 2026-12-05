@@ -203,10 +203,23 @@ export function usePreviewDevice(): PreviewDevice {
 			androidDeviceId,
 			appLanguage,
 			...(revision !== undefined && {
-				searchConfiguration: { target, revision },
+				searchConfiguration: {
+					target,
+					revision,
+					...(facts.workerRecords === false && {
+						withoutWorkerProfileRecords: true as const,
+					}),
+				},
 			}),
 		}),
-		[platform, androidDeviceId, appLanguage, target, revision],
+		[
+			platform,
+			androidDeviceId,
+			appLanguage,
+			target,
+			revision,
+			facts.workerRecords,
+		],
 	);
 }
 
