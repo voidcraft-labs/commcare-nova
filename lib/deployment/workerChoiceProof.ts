@@ -7,7 +7,10 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ApiError } from "@/lib/apiError";
 import { fixtureFilterRefused } from "@/lib/commcare/lookup/choiceFixtureSelection";
-import { compileChoiceProjection } from "@/lib/commcare/lookup/choiceProjection";
+import {
+	type ChoiceProjectionFixtures,
+	compileChoiceProjection,
+} from "@/lib/commcare/lookup/choiceProjection";
 import {
 	type ChoiceFormEntry,
 	type ChoiceMembership,
@@ -401,7 +404,7 @@ export async function verifyWorkerChoices(
 	options: {
 		workerBinding: string;
 		hqDelivery?: boolean;
-		definitions?: readonly LookupTableDefinition[];
+		projectionFixtures?: ChoiceProjectionFixtures;
 		rowCount?: number;
 		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
 	},
@@ -469,7 +472,7 @@ export async function verifyWorkerChoices(
 
 type WorkerFixtureProofOptions = {
 	workerBinding: string;
-	definitions?: readonly LookupTableDefinition[];
+	projectionFixtures?: ChoiceProjectionFixtures;
 	rowCount?: number;
 	reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
 };
@@ -725,7 +728,7 @@ async function checkWorkerChoicePass(
 						role,
 						expression,
 						entry,
-						options.definitions,
+						options.projectionFixtures,
 					);
 				const projectionNode =
 					expression && streamedFixtureNode(table, [expression]);

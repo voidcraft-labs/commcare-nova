@@ -180,7 +180,7 @@ export async function readingLookupDeclarations(
 	if (snapshot.definitions.length) {
 		for (const [choice, doc] of candidateDocuments(draft)) {
 			for (const fixture of data.sourceWorkerFixtures?.values() ?? [])
-				await fixture.verify(doc, snapshot.definitions);
+				await fixture.verify(doc, snapshot);
 			const issues = readingChoiceFindings(data, doc, snapshot);
 			byChoice.set(candidateKey(choice), issues);
 			if (choice.runsOnlyOn && issues.length) {

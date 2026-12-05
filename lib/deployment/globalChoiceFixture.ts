@@ -9,6 +9,7 @@ import {
 } from "@/lib/commcare/hq/lookupRestore";
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
+import type { ChoiceProjectionFixtures } from "@/lib/commcare/lookup/choiceProjection";
 import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import {
@@ -122,7 +123,7 @@ export async function observeGlobalChoiceFixture(
 			},
 			async verify(
 				doc: BlueprintDoc,
-				definitions?: readonly LookupTableDefinition[],
+				projectionFixtures?: ChoiceProjectionFixtures,
 			) {
 				const id = docKey(doc);
 				if (proofs.has(id)) return;
@@ -137,7 +138,12 @@ export async function observeGlobalChoiceFixture(
 						for (let position = 1; position <= count; position++)
 							yield await reopenRow(position);
 					},
-					{ workerBinding: digest, rowCount: count, reopenRow, definitions },
+					{
+						workerBinding: digest,
+						rowCount: count,
+						reopenRow,
+						projectionFixtures,
+					},
 				);
 				proofs.set(id, workerChoiceFindings(doc, indexed, checked));
 			},
