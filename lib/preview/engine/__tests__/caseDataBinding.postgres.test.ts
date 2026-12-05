@@ -2698,6 +2698,7 @@ describe("readCaseData", () => {
 		let calls = 0;
 		const flaky: CaseStore = {
 			query: (a) => store.query(a),
+			readDetailCaseRows: (a) => store.readDetailCaseRows(a),
 			holdsDeviceCases: (a) => store.holdsDeviceCases(a),
 			readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 			readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
@@ -3999,6 +4000,114 @@ describe("readFilterPreview", () => {
 });
 
 describe("a Details tab that lists records", () => {
+	it("pages and calculates the selected case's open children through its exact parent index", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const otherWorker = makeStore(PROJECT_A, OWNER_A, OWNER_B);
+		const memberType: CaseType = {
+			name: "member",
+			parent_type: "patient",
+			properties: [
+				{ name: "rank", label: proseText("Rank") },
+				{ name: "show", label: proseText("Show") },
+			],
+		};
+		const doc = buildBlueprint([PATIENT_CASE_TYPE, memberType]);
+		await seedSchema(store, doc, "patient");
+		await seedSchema(store, doc, "member");
+		for (const [id, owner] of [
+			["selected-household", store],
+			["other-household", otherWorker],
+		] as const) {
+			await owner.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "patient",
+					case_name: id,
+					status: "open",
+					properties: {},
+				},
+			});
+		}
+		for (const child of [
+			{ id: "later", parent: "selected-household", rank: "zulu" },
+			{ id: "earlier", parent: "selected-household", rank: "alpha" },
+			{ id: "filtered", parent: "selected-household", rank: "a", show: "no" },
+			{
+				id: "closed",
+				parent: "selected-household",
+				rank: "b",
+				status: "closed",
+			},
+			{
+				id: "other-link",
+				parent: "selected-household",
+				rank: "c",
+				index: "visited_at",
+			},
+			{
+				id: "other-parent",
+				parent: "other-household",
+				rank: "d",
+				owner: otherWorker,
+			},
+		]) {
+			await (child.owner ?? store).insert({
+				appId: APP_ID,
+				parentIdentifier: child.index,
+				row: {
+					case_id: child.id,
+					case_type: "member",
+					case_name: child.id,
+					status: child.status ?? "open",
+					parent_case_id: child.parent,
+					properties: { rank: child.rank, show: child.show ?? "yes" },
+				},
+			});
+		}
+		const calculation = testUuid("detail-case-row-rank");
+		const read = (caseId: string, offset = 0) =>
+			store.readDetailCaseRows({
+				selected: {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					restoreScope: { ownerIds: [OWNER_A] },
+				},
+				caseId,
+				caseType: "member",
+				source: {
+					kind: "children",
+					caseType: "member",
+					condition: eq(prop("member", "show"), literal("yes")),
+				},
+				calculated: [
+					{ uuid: calculation, expression: term(prop("member", "rank")) },
+				],
+				related: [],
+				sort: [
+					{
+						kind: "expression",
+						expression: term(prop("member", "rank")),
+						comparator: "text",
+						direction: "asc",
+						blanks: "last",
+					},
+				],
+				offset,
+				limit: 1,
+			});
+		expect(await read("selected-household")).toMatchObject([
+			{ case_id: "earlier", calculated: { [calculation]: "alpha" } },
+		]);
+		expect(await read("selected-household", 1)).toMatchObject([
+			{ case_id: "later", calculated: { [calculation]: "zulu" } },
+		]);
+		expect(await read("selected-household", 2)).toEqual([]);
+		expect(await read("other-household")).toEqual([]);
+	});
+
 	// A field made for a table tab reads a table row, which no case-store
 	// query has in scope; Preview reads no tab's records, so the list and
 	// the case's Details read without it instead of failing.

@@ -412,11 +412,24 @@ export type LoadFilterPreviewResult =
  * (`lib/commcare/caseTypeDepths.ts::caseTypeHopMap`). Empty for a
  * root case.
  */
+export interface DetailRecordPageRequest {
+	readonly tabId: string;
+	readonly offset: number;
+}
+
+export interface DetailRecordPage {
+	readonly caseType: string;
+	readonly offset: number;
+	readonly rows: readonly CaseRowWithCalculated[];
+	readonly hasMore: boolean;
+}
+
 export type LoadCaseDataResult =
 	| {
 			kind: "row";
 			row: CaseRowWithCalculated;
 			ancestors: ReadonlyArray<CaseRow>;
+			recordPage?: DetailRecordPage;
 	  }
 	| { kind: "missing" }
 	| PreviewUnavailableResult
