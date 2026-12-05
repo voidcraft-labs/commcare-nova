@@ -654,6 +654,7 @@ export function deriveCaseSelectionDatum(args: {
 						args.expressions,
 						args.lookupNaming,
 						datumId,
+						args.additionalCaseTypes,
 					);
 	/* The nodeset depends on nothing but the ids its chosen cases resolve to,
 	 * so a render whose every resolved id is unchanged (each
