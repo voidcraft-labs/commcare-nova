@@ -158,6 +158,20 @@ export interface CasesTable {
 		Date | string | null
 	>;
 
+	/** Worker attributed to the opening case block, if available. */
+	opened_by: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
+
+	/** Worker attributed to the latest submitted close, if available. */
+	closed_by: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
+
 	/** Closing timestamp, separate from the operational status column that
 	 * drives restore. Imported historical rows may lack this timestamp. */
 	closed_on: ColumnType<

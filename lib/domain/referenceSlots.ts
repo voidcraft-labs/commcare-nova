@@ -719,6 +719,20 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_modified_at",
+		path: "caseOperations[].modifiedAt",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_modified_by",
+		path: "caseOperations[].modifiedBy",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_name",
 		path: "caseOperations[].name",
 		kind: "expression",
@@ -1744,6 +1758,8 @@ function expressionRefForEntry(
 		case "case_operation_owner_condition":
 		case "case_operation_later_owner":
 		case "case_operation_later_owner_condition":
+		case "case_operation_modified_at":
+		case "case_operation_modified_by":
 		case "case_operation_rename_condition":
 		case "case_operation_rename": {
 			const operation = form.caseOperations?.[indices[0] ?? -1];

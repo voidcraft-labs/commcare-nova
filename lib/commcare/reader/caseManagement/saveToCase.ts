@@ -958,6 +958,10 @@ export interface ProposedBlock {
 		readonly keepNameText?: true;
 	};
 	readonly owner?: ProposedOwner;
+	readonly modifiedAt?: { readonly text: string; readonly site: ClaimSite };
+	readonly modifiedBy?: { readonly text: string; readonly site: ClaimSite };
+	readonly blankModifier?: true;
+	readonly noCreateOwner?: true;
 	readonly rename?: {
 		readonly text: string;
 		readonly site: ClaimSite;
@@ -2032,6 +2036,18 @@ function readBlock(
 		const element = bindAt(key) as Element;
 		return { element, attribute };
 	};
+	const submittedAt = calc("case/@date_modified");
+	const submittedBy = calc("case/@user_id");
+	const modifiedAt =
+		submittedAt !== undefined &&
+		!sameXPathText(submittedAt, `/${root}/meta/timeEnd`, { ruleSet: "form" })
+			? { text: submittedAt, site: site("case/@date_modified", "calculate") }
+			: undefined;
+	const modifiedBy =
+		submittedBy !== undefined &&
+		!sameXPathText(submittedBy, `/${root}/meta/userID`, { ruleSet: "form" })
+			? { text: submittedBy, site: site("case/@user_id", "calculate") }
+			: undefined;
 	const casePath = [...block.path, "case"];
 	const idPath = [...casePath, "@case_id"];
 	const segments: SaveToCaseBlockSegment[] = [];
@@ -2319,12 +2335,21 @@ function readBlock(
 			};
 		}
 		const ownerText = ownerBind?.attribs.calculate;
-		if (ownerText === undefined) return { ok: false };
-		owner = readOwner(
-			untrimmed(ownerText).text,
-			root,
-			site("case/create/owner_id", "calculate"),
-		);
+		if (ownerText !== undefined) {
+			owner = readOwner(
+				untrimmed(ownerText).text,
+				root,
+				site("case/create/owner_id", "calculate"),
+			);
+		} else {
+			const createNode = parts.get("create");
+			if (
+				ownerBind !== undefined ||
+				(createNode !== undefined &&
+					children(createNode).some((child) => localName(child) === "owner_id"))
+			)
+				return { ok: false };
+		}
 	}
 
 	// The update rows.
@@ -2899,6 +2924,10 @@ function readBlock(
 			target,
 			...(name !== undefined && { name }),
 			...(owner !== undefined && { owner }),
+			...(modifiedAt !== undefined && { modifiedAt }),
+			...(modifiedBy !== undefined && { modifiedBy }),
+			...(submittedBy === undefined && { blankModifier: true as const }),
+			...(creates && owner === undefined && { noCreateOwner: true as const }),
 			...(rename !== undefined && { rename }),
 			...(renameIndex !== undefined && { renameIndex }),
 			...(updateOwner !== undefined && { updateOwner }),
@@ -4135,13 +4164,20 @@ export function readSaveToCaseBlocks(
 		const rawName = !nameFromTrimmedAnswer && raw("case/create/case_name");
 		const rawOwner = raw("case/create/owner_id");
 		const noTextGuard = !guardKinds.includes("text");
-		if (nameFromTrimmedAnswer || rawName || rawOwner || noTextGuard)
+		if (
+			nameFromTrimmedAnswer ||
+			rawName ||
+			rawOwner ||
+			noTextGuard ||
+			read.noCreateOwner
+		)
 			candidate.read = {
 				...read,
 				createScalars: {
 					...(nameFromTrimmedAnswer && { nameFromTrimmedAnswer: true }),
 					...(rawName && { rawName: true }),
 					...(rawOwner && { rawOwner: true }),
+					...(read.noCreateOwner && { omitOwner: true }),
 					...(noTextGuard && { noTextGuard: true }),
 				},
 			};
@@ -4455,6 +4491,9 @@ export function readSaveToCaseBlocks(
 				one.target.kind === "session" &&
 				one.block.repeat === null &&
 				one.writes.length === 0 &&
+				one.modifiedAt === undefined &&
+				one.modifiedBy === undefined &&
+				!one.blankModifier &&
 				!holdsUpdateRow(one.block) &&
 				shapes.has(one.segments.join("/")) &&
 				!reading.proposals.some(
@@ -4699,6 +4738,8 @@ function claimAccepted(
 		note(one.renameCondition?.site);
 		note(one.condition?.site);
 		note(one.closeCondition?.site);
+		note(one.modifiedAt?.site);
+		note(one.modifiedBy?.site);
 		note(one.ownerCondition?.site);
 		note(one.typeChoice?.site);
 		note(one.typeExpression?.site);
@@ -5120,6 +5161,8 @@ function caseSlot(
 	slot:
 		| "case_operation_name"
 		| "case_operation_owner"
+		| "case_operation_modified_at"
+		| "case_operation_modified_by"
 		| "case_operation_type_condition"
 		| "case_operation_type_expression"
 		| "case_operation_retype_expression"
@@ -5312,6 +5355,20 @@ function registerTexts(
 					? "xform:setvalue@value"
 					: CALC,
 			);
+		}
+		for (const [slot, value] of [
+			["case_operation_modified_at", one.modifiedAt],
+			["case_operation_modified_by", one.modifiedBy],
+		] as const) {
+			if (value !== undefined)
+				register(
+					`${op} ${slot}`,
+					caseSlot(form.uuid, slot, op),
+					value.text,
+					value.site,
+					one.place,
+					CALC,
+				);
 		}
 		if (one.closeCondition !== undefined)
 			register(
@@ -5516,6 +5573,7 @@ function operationOf(
 		...(one.noImplicitUpdate !== undefined && {
 			noImplicitUpdate: true as const,
 		}),
+		...(one.blankModifier && { blankModifier: true as const }),
 		...(one.rawRename && { rawRename: true as const }),
 		...(one.action !== "own" &&
 			one.noRenameGuard && { noRenameGuard: true as const }),
@@ -5625,6 +5683,8 @@ function operationOf(
 		id: one.id,
 		...(writes.length > 0 && { writes }),
 		...(!isBuiltFromBasicChild(form, one) && { placement }),
+		...(one.modifiedAt !== undefined && { modifiedAt: placeholder("value") }),
+		...(one.modifiedBy !== undefined && { modifiedBy: placeholder("value") }),
 		...(one.action !== "own" &&
 			one.closeCondition !== undefined && {
 				closeCondition: placeholder("condition"),
@@ -7112,6 +7172,8 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 					action: "own",
 					...(one.rename !== undefined && { name: one.rename }),
 					...(one.owner !== undefined && { owner: one.owner }),
+					...(one.modifiedAt !== undefined && { modifiedAt: one.modifiedAt }),
+					...(one.modifiedBy !== undefined && { modifiedBy: one.modifiedBy }),
 					...(one.writes !== undefined && { writes: one.writes }),
 					...(one.links !== undefined && { links: one.links }),
 				} as CaseOperation;
@@ -7131,6 +7193,12 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 				action: "own",
 				...(update.rename !== undefined && { name: update.rename }),
 				...(update.owner !== undefined && { owner: update.owner }),
+				...(update.modifiedAt !== undefined && {
+					modifiedAt: update.modifiedAt,
+				}),
+				...(update.modifiedBy !== undefined && {
+					modifiedBy: update.modifiedBy,
+				}),
 				...(update.writes !== undefined && { writes: update.writes }),
 				...(update.links !== undefined && { links: update.links }),
 				...(update.placement !== undefined && { placement: update.placement }),

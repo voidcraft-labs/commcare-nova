@@ -148,6 +148,8 @@ export function caseOperationDependencyUuids(
 		operation.renameCondition,
 		operation.closeCondition,
 		operation.ownerCondition,
+		operation.modifiedAt,
+		operation.modifiedBy,
 		operation.ownerAfterCreate?.value,
 		operation.ownerAfterCreate?.condition,
 	]) {

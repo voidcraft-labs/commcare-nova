@@ -609,6 +609,7 @@ interface RepeatInitializationSnapshot {
 
 /** Server-owned checkpoint for continuing one pinned form entry. */
 export interface FormEngineEntryCheckpoint {
+	readonly startedAt?: string;
 	readonly instance: DataInstanceSnapshot;
 	readonly state: EngineStoreState;
 	readonly repeatKeys: readonly (readonly [string, readonly string[]])[];
@@ -833,6 +834,7 @@ export class FormEngine {
 	private repeatInstanceKeys = new Map<string, string[]>();
 	private readonly asyncRuntime: boolean;
 	private restoredEntry: FormEngineRuntimeOptions["restoredEntry"];
+	private startedAt = new Date().toISOString();
 	private pendingSectionRepeats = new Map<
 		string,
 		RepeatInitializationSnapshot
@@ -1227,6 +1229,7 @@ export class FormEngine {
 	 * rerun defaults and query-repeat initialization at the wrong time. */
 	entryCheckpoint(): FormEngineEntryCheckpoint {
 		return structuredClone({
+			startedAt: this.startedAt,
 			instance: this.instance.checkpoint(),
 			state: this.store.getState(),
 			repeatKeys: [...this.repeatInstanceKeys],
@@ -1244,6 +1247,7 @@ export class FormEngine {
 	 * pinned blueprint and identity. Controller-owned context rebuilds explicitly
 	 * heal untouched defaults afterward; this is never a client submission input. */
 	restoreEntryCheckpoint(checkpoint: FormEngineEntryCheckpoint): void {
+		this.startedAt = checkpoint.startedAt ?? this.startedAt;
 		this.instance.restoreCheckpoint(checkpoint.instance);
 		this.openingCreateIds.clear();
 		this.openingOperationIdBindings.clear();

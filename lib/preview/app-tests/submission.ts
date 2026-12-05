@@ -32,6 +32,7 @@ import {
 import { evaluateForm, evaluatePostSubmission } from "../engine/evaluateForm";
 import type { FormEvaluationContext } from "../engine/formEvaluationTypes";
 import { submittedEntryPath } from "../engine/formLinkEvaluation";
+import { formReadsStartingTime } from "../engine/formOpeningSnapshot";
 import {
 	firstMenuSelections,
 	linkedFirstMenuCases,
@@ -117,6 +118,7 @@ export async function submitAppTest(
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
 		boundedFlatClose ||
+		formReadsStartingTime(context.doc, screen.formUuid) ||
 		receivedRows.length > 0 ||
 		form?.caseOperations?.some(
 			(operation) =>
@@ -146,6 +148,7 @@ export async function submitAppTest(
 		testWorkerGroups: context.workerGroups,
 		...(retainsOpening && {
 			testOpening: {
+				startedAt: screen.entry.checkpoint.startedAt,
 				firstMenuSupplier,
 				datums: evaluated.entryDatums,
 				createIds: screen.entry.checkpoint.caseCreateIds,

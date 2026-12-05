@@ -97,6 +97,8 @@ export const saveToCasePlacementSchema = z.strictObject({
 	keepTargetId: z.literal(true).optional(),
 	/** A saved link or close block that has no update action. */
 	noImplicitUpdate: z.literal(true).optional(),
+	/** Form Builder can leave the case block's optional User ID blank. */
+	blankModifier: z.literal(true).optional(),
 	/** The existing rename sends its untrimmed value to HQ. */
 	rawRename: z.literal(true).optional(),
 	/** The existing rename does not emit Nova’s text guard. */
@@ -143,6 +145,8 @@ export const saveToCasePlacementSchema = z.strictObject({
 			nameFromTrimmedAnswer: z.literal(true).optional(),
 			rawName: z.literal(true).optional(),
 			rawOwner: z.literal(true).optional(),
+			/** Without an owner leaf, Core falls back to the case block's user. */
+			omitOwner: z.literal(true).optional(),
 			noTextGuard: z.literal(true).optional(),
 		})
 		.optional(),
@@ -222,7 +226,9 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				a.createScalars?.nameFromTrimmedAnswer ===
 					b.createScalars?.nameFromTrimmedAnswer &&
 				a.createScalars?.rawName === b.createScalars?.rawName &&
+				a.blankModifier === b.blankModifier &&
 				a.createScalars?.rawOwner === b.createScalars?.rawOwner &&
+				a.createScalars?.omitOwner === b.createScalars?.omitOwner &&
 				a.createScalars?.noTextGuard === b.createScalars?.noTextGuard &&
 				a.path.length === b.path.length &&
 				a.path.every((segment, i) => segment === b.path[i])
@@ -239,6 +245,7 @@ export const ownClosePlacementSchema = saveToCasePlacementSchema.omit({
 	runsPerSelectedCase: true,
 	keepTargetId: true,
 	noImplicitUpdate: true,
+	blankModifier: true,
 	rawRename: true,
 	noRenameGuard: true,
 	renameRequiresPresentAnswer: true,

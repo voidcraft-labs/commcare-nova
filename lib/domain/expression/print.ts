@@ -695,6 +695,8 @@ function printWith(
 				emit(node.clock === "project-space" ? "project-today()" : "today()");
 				break;
 			case "now":
+				emit(node.clock === undefined ? "now()" : `${node.clock}-time()`);
+				break;
 			case "here":
 				emit(`${node.kind}()`);
 				break;

@@ -2945,6 +2945,18 @@ function inferNode(
 				);
 			return scalar("date");
 		case "now":
+			if (
+				expression.clock !== undefined &&
+				(!("profile" in ctx) ||
+					(ctx.slot.slot !== "case_operation_modified_at" &&
+						ctx.slot.slot !== "case_operation_modified_by"))
+			)
+				errors.push(
+					refusal(
+						"arm-unavailable",
+						"The form’s start and completion times are available in a case change’s attribution.",
+					),
+				);
 			return scalar("datetime");
 		case "id-of": {
 			const ids =
@@ -2970,11 +2982,20 @@ function inferNode(
 		}
 		case "acting-user":
 		case "unowned":
-			if (!("profile" in ctx) || !ctx.profile.ownerValues) {
+			if (
+				!("profile" in ctx) ||
+				!(
+					ctx.profile.ownerValues ||
+					(expression.kind === "acting-user" &&
+						ctx.slot.slot === "case_operation_modified_by")
+				)
+			) {
 				errors.push(
 					refusal(
 						"operation-context-value",
-						`The '${expression.kind}' value is available only in a case-owner expression.`,
+						expression.kind === "acting-user"
+							? "The submitting worker is available in a case-owner or recorded-worker expression."
+							: "The unowned value is available in a case-owner expression.",
 					),
 				);
 				return undefined;

@@ -60,6 +60,8 @@ const OPERATION_PATCH_KEYS = [
 	"condition",
 	"closeCondition",
 	"closeAfter",
+	"modifiedAt",
+	"modifiedBy",
 	"forEach",
 	"name",
 	"nameOnlyIfChanged",
@@ -115,6 +117,14 @@ function scalarOperationUpdate(
 	before: CaseOperation,
 	after: StoredCaseOperation,
 ): OperationUpdate {
+	const attribution = {
+		...(!deepEqual(before.modifiedAt, after.modifiedAt)
+			? { modifiedAt: clearable(after.modifiedAt) }
+			: {}),
+		...(!deepEqual(before.modifiedBy, after.modifiedBy)
+			? { modifiedBy: clearable(after.modifiedBy) }
+			: {}),
+	};
 	switch (after.action) {
 		case "own": {
 			// The own arm's case type, target, condition and repeat are the
@@ -122,6 +132,7 @@ function scalarOperationUpdate(
 			// and owner, and whether each is saved only when changed, are its
 			// own slots.
 			const patch = {
+				...attribution,
 				...(!deepEqual(before.name, after.name)
 					? { name: clearable(after.name) }
 					: {}),
@@ -140,6 +151,7 @@ function scalarOperationUpdate(
 		}
 		case "create": {
 			const patch = {
+				...attribution,
 				...(!deepEqual(before.id, after.id) ? { id: after.id } : {}),
 				...(!deepEqual(before.caseType, after.caseType)
 					? { caseType: after.caseType }
@@ -221,6 +233,7 @@ function scalarOperationUpdate(
 		}
 		case "update": {
 			const patch = {
+				...attribution,
 				...(!deepEqual(before.id, after.id) ? { id: after.id } : {}),
 				...(!deepEqual(before.caseType, after.caseType)
 					? { caseType: after.caseType }
@@ -277,6 +290,7 @@ function scalarOperationUpdate(
 		}
 		case "close": {
 			const patch = {
+				...attribution,
 				...(!deepEqual(before.id, after.id) ? { id: after.id } : {}),
 				...(!deepEqual(before.caseType, after.caseType)
 					? { caseType: after.caseType }

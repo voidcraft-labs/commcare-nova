@@ -942,6 +942,7 @@ function operationPlaceReads(
 			currentRootedKeys.set(doc, keys);
 		}
 		reads = {
+			targetPath: bindings.caseOperationTargetPath,
 			operationIds: currentRootedReads(bindings.operationIds, keys),
 			fields: currentRootedReads(bindings.formFields, keys),
 			selectedCaseRowId:

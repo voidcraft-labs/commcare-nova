@@ -810,6 +810,43 @@ describe("shared case-operation tools", () => {
 		expect(saved.ownerAfterCreate).toBeUndefined();
 	});
 
+	it("adds, edits and clears separate case attribution through the case-change tools", async () => {
+		const { doc, moduleUuid, formUuid } = fixture();
+		const h = makeToolWorkspaceHarness(doc);
+		const placement = { moduleUuid, formUuid };
+		const modifiedAt = { kind: "now", clock: "form-start" } as const;
+		const modifiedBy = term(literal("attributed-worker"));
+		const added = await h.runTool(addCaseOperationsTool, {
+			...placement,
+			operations: [
+				item({ ...createVisit, modifiedAt, modifiedBy }, CREATE_UUID),
+			],
+		});
+		expect(added.result).toMatchObject({ ok: true });
+
+		const afterAdd = h
+			.currentDoc()
+			.forms[formUuid].caseOperations?.find(
+				(operation) => operation.uuid === CREATE_UUID,
+			);
+		expect(afterAdd).toMatchObject({ modifiedAt, modifiedBy });
+
+		const submittingWorker = { kind: "acting-user" } as const;
+		const edited = await h.runTool(updateCaseOperationTool, {
+			...placement,
+			operationUuid: CREATE_UUID,
+			operation: { ...createVisit, modifiedBy: submittingWorker },
+		});
+		expect(edited.result).toMatchObject({ ok: true });
+		const saved = h
+			.currentDoc()
+			.forms[formUuid].caseOperations?.find(
+				(operation) => operation.uuid === CREATE_UUID,
+			);
+		expect(saved).toMatchObject({ modifiedBy: submittingWorker });
+		expect(saved?.modifiedAt).toBeUndefined();
+	});
+
 	it("updates through granular patches with no whole-operation fallback", async () => {
 		const { doc, moduleUuid, formUuid } = fixture();
 		const h = makeToolWorkspaceHarness(doc);

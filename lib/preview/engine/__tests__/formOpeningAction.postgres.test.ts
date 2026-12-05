@@ -5798,6 +5798,7 @@ it.each([
 			if (opened.kind !== "opening")
 				throw new Error(`Expected a bounded opening, got ${opened.kind}.`);
 			expect(opened.projection.boundedFlatClose).toBeDefined();
+			expect(opened.projection.startedAt).toEqual(expect.any(String));
 			expect(opened.projection.primaryCaseIds).toEqual(selected);
 			expect(
 				opened.projection.cases.rows.map((row) => row.case_id).toSorted(),
@@ -5831,13 +5832,14 @@ it.each([
 				).toMatchObject({ kind: "record-unavailable" });
 			}
 			expect(
-				(
-					await readFormOpeningAction(
-						{ ...request, previous: opened.evidence, restore: true },
-						device,
-					)
-				).kind,
-			).toBe("opening");
+				await readFormOpeningAction(
+					{ ...request, previous: opened.evidence, restore: true },
+					device,
+				),
+			).toMatchObject({
+				kind: "opening",
+				projection: { startedAt: opened.projection.startedAt },
+			});
 			const submit = (caseIds: string[], evidence?: typeof opened.evidence) =>
 				submitFormAction(
 					{

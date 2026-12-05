@@ -238,6 +238,8 @@ function caseOperationPatchSchemaFor(
 	// of its own.
 	const ownOperationPatchSchema = clearablePartialPatch(arms.own)
 		.pick({
+			modifiedAt: true,
+			modifiedBy: true,
 			name: true,
 			nameOnlyIfChanged: true,
 			owner: true,

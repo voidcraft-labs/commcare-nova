@@ -378,6 +378,8 @@ function describeUserPropertyReference(
 			case_operation_retype_expression: "new case type calculation",
 			case_operation_retype_condition: "condition for changing the case type",
 			case_operation_rename_condition: "condition for renaming the case",
+			case_operation_modified_at: "case change date and time",
+			case_operation_modified_by: "worker recorded for the case change",
 			case_operation_write_value: "case property calculation",
 			case_operation_write_condition: "case property condition",
 			case_operation_link_target_expression: "linked-case target calculation",
