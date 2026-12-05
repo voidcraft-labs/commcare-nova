@@ -7637,16 +7637,19 @@ def _data_binds_and_itext():
             accepted("form", nodes, node, f"{data}other[1]/{data}attachment[1]"),
         ),
         "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes": (
-            refused("form", worker_block, node, f"{worker_row}external_id[1]"),
+            accepted("form", worker_block, node, f"{worker_row}external_id[1]"),
             refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the sync writes the case's type
             refused("form", worker_block, node, f"{worker_row}status[1]"),
             accepted("form", worker_block, node, f"{worker_row}team[1]"),  # a worker property's name
             accepted("form", worker_block, node, patient_row),  # another case's block
-            refused("app", worker_update("first_name"), "schema:UpdateCaseAction.update", usercase_map),
-            refused("app", worker_update("Status"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_update("first_name"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_update("hq_user_id"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_update("external_id"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_load("first_name"), "schema:LoadUpdateAction.case_properties", load_map),
+            accepted("app", worker_update("Status"), "schema:UpdateCaseAction.update", usercase_map),
             accepted("app", worker_update("team"), "schema:UpdateCaseAction.update", usercase_map),
             accepted("app", worker_update("status"), "schema:UpdateCaseAction.update", usercase_map),  # the bar's
-            refused("app", worker_load("user_type"), "schema:LoadUpdateAction.case_properties", load_map),
+            accepted("app", worker_load("user_type"), "schema:LoadUpdateAction.case_properties", load_map),
             accepted("app", worker_load("team"), "schema:LoadUpdateAction.case_properties", load_map),
         ),
         "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": (
@@ -8446,6 +8449,10 @@ def _held_new():
     no_case_type = own_update("aЖ", mode="edit")
     no_case_type["modules"][0]["case_type"] = ""
 
+    def basic_worker_update(key):
+        action = {"doc_type": "UpdateCaseAction", "condition": ALWAYS, "update": {key: _update("/data/q")}}
+        return _with_forms(_app([_module([_form_json("case", usercase_update=action)])]), f=QUESTIONS)
+
     def child_update(key):
         subcase = _subcase(case_properties={key: _update("/data/q")})
         return _with_forms(_app([_module([_form_json("none", subcases=[subcase])])]), f=QUESTIONS)
@@ -8631,6 +8638,11 @@ def _held_new():
             refused("app", registry_update("aЖ"), update_map, updates),
             accepted("app", own_update("estado_é"), update_map, updates, standing=manifest_usage.HELD),
             accepted("app", secondary_cyrillic, update_map, updates, standing=manifest_usage.HELD),
+        ),
+        "forms-and-case-writes/basic-worker-android-case-property-name": (
+            refused("app", basic_worker_update("notaЖ"), update_map, updates.replace("update_case", "usercase_update")),
+            accepted("app", basic_worker_update("note"), update_map, updates.replace("update_case", "usercase_update")),
+            accepted("app", basic_worker_update("aⅣ"), update_map, updates.replace("update_case", "usercase_update")),
         ),
         "forms-and-case-writes/basic-child-android-case-property-name": (
             refused("app", child_update("größe"), child_map, children),

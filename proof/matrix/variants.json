@@ -22323,8 +22323,7 @@
 	{
 		"id": "hq-case-management/worker-record-first-name",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes",
-		"standing": "never",
+		"entry": "forms-and-case-writes/usercase-update-with-condition-always-or-if-read-as-always-xform",
 		"place": {
 			"kind": "form",
 			"menu": 0,
@@ -22340,7 +22339,19 @@
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/target/kind",
+				"value": "worker-record"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "first_name"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/worker-record-key-with-slash",

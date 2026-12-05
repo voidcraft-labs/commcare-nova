@@ -50,9 +50,9 @@ import {
 	type BlueprintDoc,
 	type CaseProperty,
 	type CaseType,
+	effectiveWorkerCaseType,
 	materializableCaseTypes,
 	USERCASE_CASE_TYPE,
-	usercaseCaseType,
 } from "@/lib/domain";
 
 /**
@@ -129,7 +129,7 @@ export function classifyCaseTypeChanges(
 	}
 
 	// The worker's own case is compared SEPARATELY because it is derived from
-	// the worker-property catalog rather than declared, so it is absent from
+	// profile fields and the form writes rather than declared, so it is absent from
 	// `materializableCaseTypes` by design (it is storable, not authorable) and
 	// the loops above can never see it. Without this an author adding a worker
 	// property gets no schema sync, and the next usercase write is refused by a
@@ -140,8 +140,8 @@ export function classifyCaseTypeChanges(
 	// never removed.
 	if (
 		caseTypePropertySurfaceDiffers(
-			usercaseCaseType(args.prior),
-			usercaseCaseType(args.prospective),
+			effectiveWorkerCaseType(args.prior),
+			effectiveWorkerCaseType(args.prospective),
 		)
 	) {
 		entries.push({ kind: "sync", caseType: USERCASE_CASE_TYPE });

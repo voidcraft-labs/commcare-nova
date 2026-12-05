@@ -7102,11 +7102,10 @@ describe("the form's own case", () => {
 		expect((await writeById(WORKER_RECORD_ID)).operations).toEqual([
 			expect.objectContaining({ caseId: WORKER_RECORD_ID, executed: true }),
 		]);
-		for (const property of [
-			"hq_user_id",
-			"username",
-			"undeclared_profile_value",
-		]) {
+		expect((await writeById(WORKER_RECORD_ID, "username")).operations).toEqual([
+			expect.objectContaining({ caseId: WORKER_RECORD_ID, executed: true }),
+		]);
+		for (const property of ["case_type", "undeclared_profile_value"]) {
 			expect(
 				(await rejection(writeById(WORKER_RECORD_ID, property))).rejection,
 			).toMatchObject({
@@ -7122,6 +7121,7 @@ describe("the form's own case", () => {
 		});
 		expect(unchangedProfile?.properties).toEqual({
 			hq_user_id: ACTOR,
+			username: "3",
 			visits: "3",
 		});
 		for (const [owner, profile, status] of [

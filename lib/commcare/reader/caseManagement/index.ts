@@ -22,7 +22,6 @@ import { and } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
-import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
 import { planFormCaseWire } from "../../casePlacementPlan";
 import {
 	entryFactsDifference,
@@ -75,7 +74,6 @@ import { appPlace } from "../place";
 import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
-import { heldWorkerSlugs, holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
 import { absolutePath } from "../xform/generated";
 import {
@@ -93,7 +91,6 @@ import {
 	writeAdvancedOperations,
 } from "./advancedActions";
 import {
-	BASIC_CLAIMS,
 	basicCaseReading,
 	ownerQuestionPath,
 	readBasicActions,
@@ -115,8 +112,8 @@ import {
 import { retainOpeningDestinations } from "./openingAssignments";
 import {
 	inWireScopeOrder,
-	orderBasicWorkerWrites,
 	ORDER_CLAIMS,
+	orderBasicWorkerWrites,
 } from "./operationOrder";
 import {
 	readPreloads,
@@ -174,85 +171,7 @@ export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
 		}
 	writeAdvancedChains(ctx);
 	readSharedEntries(ctx);
-	refuseWritesOfFoldedWorkerNames(ctx);
 	readCaseCatalog(ctx, app);
-}
-
-/** The pre-bind draft still has a placeholder for the session term.
- * The Save to Case reader sets directSelectionId and the actual worker
- * type only after recognizing the exact selected datum. */
-function draftTargetsWorkerRecord(
-	form: Pick<Form, "caseSelections">,
-	operation: CaseOperation,
-	menuCaseType: string | undefined,
-): boolean {
-	return (
-		addressesWorkerRecord(form, operation, menuCaseType) ||
-		(operation.action === "update" &&
-			operation.caseType === "commcare-user" &&
-			operation.placement?.kind === "save-to-case" &&
-			operation.placement.directSelectionId === true)
-	);
-}
-
-/**
- * One finding at the form for each write of the worker's record to a name another write of it
- * spells in other letters only (`region` beside `Region`): CommCare keeps the two apart, but a
- * reading declares one worker property of the two (`worldEntities.ts::heldWorkerSlugs`, the
- * first in code-unit order), since CommCare HQ's user-data schema and the gate hold slugs unique
- * whatever their capitalization (`custom_data_fields/edit_model.py::
- * CustomDataFieldsForm.verify_no_duplicates`, `USER_PROPERTY_SLUG_DUPLICATE`), and the gate holds
- * every write of the worker's record to a declared one (`validateWorkerRecordProperty`). So the
- * other is a key no worker property takes, refused under that entry by the claim of the place
- * it was read from, with the key in `detail.name`.
- */
-function refuseWritesOfFoldedWorkerNames(ctx: ReadContext): void {
-	const held = new Set(heldWorkerSlugs([], workerRecordWriteSlugs(ctx)));
-	for (const module of ctx.draft.modules)
-		for (const form of module.forms)
-			for (const operation of form.form.caseOperations ?? [])
-				if (
-					draftTargetsWorkerRecord(form.form, operation, module.module.caseType)
-				)
-					for (const write of operation.writes ?? [])
-						if (
-							holdsWorkerRecordWrite(write.property) &&
-							!held.has(write.property)
-						)
-							ctx.accounting.finding(
-								operation.placement?.kind === "save-to-case"
-									? SAVE_TO_CASE_CLAIMS.workerKey
-									: operation.placement?.kind === "advanced"
-										? ADVANCED_CLAIMS.loadWorkerKey
-										: BASIC_CLAIMS.workerKey,
-								form.place,
-								{ name: write.property },
-							);
-}
-
-/**
- * The worker properties the reading's writes of the worker's record name: a
- * write of `commcare-user` saves to a worker property the app declares
- * (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`), and no
- * export carries the declaration, so the reading declares one for each slug a
- * write names, beside those its logic reads (`provisional.ts::bindExpressions`).
- * Every write a reader stage holds names one (`worldEntities.ts::
- * holdsWorkerRecordWrite`, asked where each stage reads the key), so each slug
- * here is declared, but one of two that differ only in capitalization, whose
- * writes are refused (`refuseWritesOfFoldedWorkerNames`).
- */
-export function workerRecordWriteSlugs(ctx: ReadContext): string[] {
-	const slugs: string[] = [];
-	for (const module of ctx.draft.modules)
-		for (const form of module.forms)
-			for (const operation of form.form.caseOperations ?? [])
-				if (
-					draftTargetsWorkerRecord(form.form, operation, module.module.caseType)
-				)
-					for (const write of operation.writes ?? [])
-						if (holdsWorkerRecordWrite(write.property))
-							slugs.push(write.property);
-	return slugs;
 }
 
 /** `form`'s operations in the order the gate admits (`operationOrder.ts::

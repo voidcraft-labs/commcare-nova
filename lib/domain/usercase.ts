@@ -26,34 +26,33 @@
 //   node (`commcare-core .../CaseChildElement.java`), so emitting `name` here
 //   would make `#user/name` read the worker's name in Preview and blank in
 //   the field.
-// - **`external_id` is a READ contract only.** HQ finds a usercase by external
-//   id (`CommCareCase.objects.get_case_by_external_id`, reached from
-//   `CouchUser.get_usercase`), but `_get_user_case_fields` never writes it and
-//   `create_usercase` never passes it. Writing it would make an
-//   `external_id = ''` comparison answer differently here than in the field.
+// - HQ's SQL case receiver copies an update's `hq_user_id` into the case's
+//   external ID. HQ uses external ID for profile sync. The device identifies
+//   the worker's own case by the dynamic `hq_user_id` on its restore.
 //
 // Nova owns this case type; nothing may author a create or close of it
 // (`RESERVED_CASE_OPERATION_TYPES` in `./forms`).
 
-import type { CaseType } from "./blueprint";
+import type { CaseType, PersistableDoc } from "./blueprint";
+import { authoredCasePropertyNameSchema } from "./casePropertyName";
 import {
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	prepareCaseScalarTextValue,
 } from "./caseScalarText";
 import { proseText } from "./prose";
 import { mergeOwnRecords, recordFromEntries } from "./records";
-import { isStandardCaseListProperty } from "./standardCaseProperties";
+import {
+	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
+	isStandardCaseListProperty,
+} from "./standardCaseProperties";
 import type { UserCollections } from "./users";
 import { userPropertiesOf } from "./users";
+import {
+	addressesWorkerRecord,
+	USERCASE_CASE_TYPE,
+} from "./workerRecordTarget";
 
-/**
- * The case type of a worker's own record.
- *
- * `change_feed/topics.py::COMMCARE_USER`. Beware HQ's three same-named
- * `COMMCARE_USER` constants with three different values — see
- * `./users::COMMCARE_MOBILE_WORKER_USER_TYPE` for which is which.
- */
-export const USERCASE_CASE_TYPE = "commcare-user";
+export { USERCASE_CASE_TYPE } from "./workerRecordTarget";
 
 /** The worker facts every usercase built-in derives from. */
 export interface UsercaseWorker {
@@ -233,18 +232,57 @@ export function usercaseValuesBySlug(
 	return recordFromEntries(entries);
 }
 
+/** A custom update to a worker case follows the case property grammar. */
+export function workerRecordWriteNameAllowed(name: string): boolean {
+	return (
+		authoredCasePropertyNameSchema.safeParse(name).success &&
+		!FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES.has(name)
+	);
+}
+
+type WorkerRecordSchemaSource = UserCollections &
+	Partial<
+		Pick<PersistableDoc, "forms" | "formOrder" | "moduleOrder" | "modules">
+	>;
+
+/** Form updates add exact keys to the worker case independently of user data. */
+export function formWrittenWorkerRecordKeys(
+	doc: WorkerRecordSchemaSource,
+): string[] {
+	return (doc.moduleOrder ?? []).flatMap((moduleUuid) =>
+		(doc.formOrder?.[moduleUuid] ?? []).flatMap((formUuid) => {
+			const form = doc.forms?.[formUuid];
+			if (!form) return [];
+			return (form.caseOperations ?? []).flatMap((operation) =>
+				addressesWorkerRecord(
+					form,
+					operation,
+					doc.modules?.[moduleUuid]?.caseType,
+				)
+					? (operation.writes ?? []).flatMap(({ property }) =>
+							authoredCasePropertyNameSchema.safeParse(property).success &&
+							!isStandardCaseListProperty(property)
+								? [property]
+								: [],
+						)
+					: [],
+			);
+		}),
+	);
+}
+
 /**
  * The `commcare-user` case type, derived rather than declared.
  *
- * The worker-property catalog is what an author edits; this is the case type
- * that catalog implies, and it is the schema the case store materializes so a
- * usercase row can be stored and read like any other. Deriving it is what
- * keeps the two from drifting: there is no second place to add a property.
+ * The profile contributes the user data HQ syncs. Forms can also write
+ * independent keys. The case store materializes both, while profile sync
+ * only initializes and refreshes the keys it owns.
  *
  * Storage always materializes this system schema. A module that lists worker
  * records also uses it in its list, expressions and form entry. The editable
  * business case catalog omits it: HQ creates its worker records, and a new
- * case, close, or change of worker identity cannot be authored.
+ * case or close is managed by the worker profile. Case Management can update
+ * the case’s saved keys, including the two identities used by HQ and the device.
  *
  * `case_name` is absent for the same reason it is absent from HQ's
  * `get_usercase_properties`: the worker's name is the case's own name column,
@@ -252,13 +290,25 @@ export function usercaseValuesBySlug(
  * all user data as strings (`users/user_data.py`) and worker properties carry
  * no authored data type.
  */
-export function usercaseCaseType(doc: UserCollections): CaseType {
+export function usercaseCaseType(
+	doc: WorkerRecordSchemaSource,
+	resolvedWrites: readonly string[] = [],
+): CaseType {
 	const builtIns = USERCASE_BUILT_IN_KEYS.filter(
 		(name) => !isStandardCaseListProperty(name),
 	);
 	const declared = Object.values(userPropertiesOf(doc));
 	const labelBySlug = new Map(declared.map((p) => [p.slug, p.label]));
-	const names = [...builtIns, ...declared.map((property) => property.slug)];
+	const names = [
+		...builtIns,
+		...declared.map((property) => property.slug),
+		...formWrittenWorkerRecordKeys(doc),
+		...resolvedWrites.filter(
+			(name) =>
+				authoredCasePropertyNameSchema.safeParse(name).success &&
+				!isStandardCaseListProperty(name),
+		),
+	];
 	return {
 		name: USERCASE_CASE_TYPE,
 		properties: [...new Set(names)].map((name) => ({

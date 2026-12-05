@@ -84,9 +84,9 @@ import {
 	skippedRetypeGuardType,
 	type TargetedCaseOperation,
 	targetsCaseIdWithoutTypeAssertion,
-	USERCASE_BUILT_IN_KEYS,
 	USERCASE_CASE_TYPE,
 	type Uuid,
+	workerRecordWriteNameAllowed,
 	workerUpdateUsesOpeningCase,
 } from "@/lib/domain";
 import {
@@ -4129,10 +4129,14 @@ async function resolveOperationProgram(
 			if (skipped) continue;
 			if (
 				actualType === USERCASE_CASE_TYPE &&
-				(USERCASE_BUILT_IN_KEYS.includes(write.property) ||
-					!program.caseTypeSchemas
-						.get(USERCASE_CASE_TYPE)
-						?.properties?.some((property) => property.name === write.property))
+				!isFacetWriteThroughIndex(write) &&
+				(!workerRecordWriteNameAllowed(write.property) ||
+					(!isScalarColumnWrite(write.property) &&
+						!program.caseTypeSchemas
+							.get(USERCASE_CASE_TYPE)
+							?.properties.some(
+								(property) => property.name === write.property,
+							)))
 			) {
 				throw new SubmissionRejectedError({
 					kind: "target",

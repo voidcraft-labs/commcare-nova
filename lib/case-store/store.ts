@@ -32,12 +32,12 @@ import {
 	type CaseType,
 	type Column,
 	caseClaimCaseType,
+	effectiveWorkerCaseType,
 	isStandardCaseListProperty,
 	materializableCaseTypes,
 	type PersistableDoc,
 	USERCASE_CASE_TYPE,
 	type Uuid,
-	usercaseCaseType,
 } from "@/lib/domain";
 import type {
 	CaseTileConnectionPredicate,
@@ -1746,7 +1746,7 @@ export function buildCaseTypeMap(
 	// the set of callers that must resolve a `commcare-user` property's type to
 	// read or write a row. `lib/domain/usercase.ts` is why it looks the way it
 	// does.
-	map.set(USERCASE_CASE_TYPE, usercaseCaseType(blueprint));
+	map.set(USERCASE_CASE_TYPE, effectiveWorkerCaseType(blueprint));
 	// A search's claim joins at the same boundary for the same reason: Preview
 	// writes claim rows (`CaseStore.claimCases`), and no author declares the
 	// type (`lib/domain/caseClaim.ts`).

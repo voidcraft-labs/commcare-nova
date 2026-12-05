@@ -197,6 +197,8 @@ export interface ExpressionInference {
 	 * `P`, the standard properties, and properties only writers name. Only
 	 * declared case types appear. */
 	readonly caseTypes: readonly CaseType[];
+	/** The worker case as affected by each entry's actual operation destinations. */
+	readonly workerCaseType: CaseType;
 	/** `H`: a Hidden Value's data type. One that writes a property takes the
 	 * property's type where its expression's type is unknown or
 	 * storage-assignable to it; otherwise its expression's type, yes/no
@@ -1185,6 +1187,12 @@ class Inference {
 		}
 		return {
 			caseTypes,
+			workerCaseType: usercaseCaseType(
+				this.doc,
+				[...this.written.values()].flatMap(({ caseType, property }) =>
+					caseType === USERCASE_CASE_TYPE ? [property] : [],
+				),
+			),
 			hiddenTypes,
 			hiddenHeld: held,
 			clockLost,
