@@ -51,7 +51,12 @@ import { addCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	CaseOperation,
+	Expression,
+	Uuid,
+} from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
@@ -5493,6 +5498,93 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.external_id).toBe("seed-external");
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
+
+	it.each([
+		[term(literal("A😀B")), 1, 3, /^household-😀$/u],
+		[term(literal("A😀B")), -1, undefined, /^household-B$/],
+		[term(literal("A😀B")), 1, 5, /^household-$/],
+		[
+			concat(
+				{
+					kind: "call",
+					fn: "substr",
+					args: [term(literal("😀")), term(literal(0)), term(literal(1))],
+				},
+				{
+					kind: "call",
+					fn: "substr",
+					args: [term(literal("😀")), term(literal(1)), term(literal(2))],
+				},
+			),
+			0,
+			2,
+			/^household-😀$/u,
+		],
+		[
+			{ kind: "call", fn: "uuid", args: [term(literal(300))] },
+			295,
+			300,
+			/^household-[0-9A-Z]{5}$/,
+		],
+		[
+			{ kind: "call", fn: "uuid", args: [term(literal(300))] },
+			-5,
+			undefined,
+			/^household-[0-9A-Z]{5}$/,
+		],
+	] as const satisfies readonly (readonly [
+		Expression,
+		number,
+		number | undefined,
+		RegExp,
+	])[])(
+		"uses CommCare substring offsets when a repeat creates a case (%j, %j, %j)",
+		async (value, from, to, expected) => {
+			const { doc, formUuid } = acceptanceDoc(({ visits, visitNote }) => [
+				{
+					uuid: OP_REPEAT,
+					id: "from_substring",
+					action: "create",
+					caseType: "patient",
+					target: {
+						kind: "new",
+						expr: concat(term(literal("household-")), {
+							kind: "call",
+							fn: "substr",
+							args: [
+								value,
+								term(literal(from)),
+								...(to === undefined ? [] : [term(literal(to))]),
+							],
+						}),
+					},
+					forEach: { repeat: visits },
+					name: term(formField(visitNote)),
+				},
+			]);
+			const gate = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+			expect(gate.ok ? [] : gate.findings).toEqual([]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.addRepeat("/data/visits");
+			engine.setValue(
+				"/data/visits[0]/visit_note",
+				"Visit from a calculated key",
+			);
+			await submit(doc, engine, store);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			const created = rows.filter(
+				(row) => row.case_name === "Visit from a calculated key",
+			);
+			expect(created).toHaveLength(1);
+			expect(created[0].case_id).toMatch(expected);
+		},
+	);
 
 	it.each([
 		["Completed", false],

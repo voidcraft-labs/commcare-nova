@@ -22,7 +22,9 @@ one departure row is **Yes**. With no departure row, that answer is blank.
 An older HQ registration can set aside a case ID when it opens and use that
 ID in a separate case change. Nova keeps that setup when you edit and
 republish the form. If two changes open cases of the same type, each keeps
-the ID the original form assigned it.
+the ID the original form assigned it. A calculated ID can keep part of a
+longer string. For example, if an HQ form uses `substr` to keep the final five
+characters of a generated value, Nova keeps that calculation when you republish.
 
 For an approval time that must survive later edits, save it in a dedicated
 property that holds a date and time. A date property holds only the calendar

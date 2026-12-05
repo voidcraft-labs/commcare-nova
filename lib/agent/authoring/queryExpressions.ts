@@ -634,7 +634,9 @@ function compiler(bindings: QueryBindings) {
 				),
 			};
 		}
-		if (["position", "uuid", "sum", "min", "max", "join"].includes(name)) {
+		if (
+			["position", "uuid", "substr", "sum", "min", "max", "join"].includes(name)
+		) {
 			arity(name, args);
 			return { kind: "call", fn: name, args: args.map(value) };
 		}
