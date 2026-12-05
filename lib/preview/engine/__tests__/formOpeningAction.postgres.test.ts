@@ -5,8 +5,14 @@ import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	listIconVisits,
+	visitActionForm,
+	visitActionModule,
+} from "@/lib/__tests__/listIconVisits";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
+import { mediaIds } from "@/lib/commcare/__tests__/mediaWireFixtures";
 import {
 	formFrameChildren,
 	formLinkProjectionContext,
@@ -48,10 +54,10 @@ import {
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import { uuidSchema } from "@/lib/domain/uuid";
+import { log } from "@/lib/logger";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
-import { log } from "@/lib/logger";
 import { workerListDocument } from "@/lib/preview/workerModule";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
@@ -8224,11 +8230,13 @@ it.each([
 	{ caseIds: ["outside"] },
 	{ caseIds: ["outside", "held", "outside"] },
 	{ caseIds: [...Array<string>(100).fill("outside"), "held"] },
+	{ caseIds: ["outside", "held", "outside"], filter: "request" },
+	{ caseIds: ["outside", "held", "outside"], filter: "results" },
 ])(
 	"signs the rebuilt Search before opening a form from its link (%#)",
-	async ({ caseIds }) => {
+	async ({ caseIds, filter }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic inline endpoint");
-		const app = `signed-case-fixture-${caseIds.length}`;
+		const app = `signed-case-fixture-${filter ?? caseIds.length}`;
 		const several = caseIds.length > 1;
 		const endpoint = testUuid("inline-case-fixture-entry-point");
 		const doc = buildDoc(
@@ -8247,6 +8255,21 @@ it.each([
 						caseListConfig: {
 							...caseListConfig([{ field: "case_name", header: "Name" }]),
 							...(several && { selection: { kind: "multiple", maximum: 2 } }),
+							...(filter === "request" && {
+								searchFilters: [
+									{
+										uuid: testUuid("inline-case-fixture-region"),
+										target: { kind: "property", property: "case_name" },
+										value: term(literal("Snapshot name")),
+									},
+								],
+							}),
+							...(filter === "results" && {
+								filter: eq(
+									prop("person", "case_name"),
+									literal("Snapshot name"),
+								),
+							}),
 							searchInputs: [
 								simpleSearchInputDef(
 									testUuid("inline-case-fixture-name"),
@@ -8325,6 +8348,38 @@ it.each([
 			device,
 			selections: [{ moduleUuid, caseIds }],
 		});
+		if (filter !== undefined) {
+			expect(launched).toMatchObject({
+				kind: "ready",
+				claimCaseIds: [],
+				launch: {
+					location: { kind: "cases", moduleUuid },
+					formTarget: undefined,
+					searchRecovery: {
+						moduleUuid,
+						state: {
+							kind: "completed",
+							listsNoRow: true,
+							unavailableEndpointCaseId: "held",
+						},
+					},
+				},
+			});
+			expect(
+				(
+					await pool.query(
+						`SELECT case_id, status FROM cases WHERE app_id=$1 ORDER BY case_id`,
+						[app],
+					)
+				).rows,
+			).toEqual(
+				["control", "held", "home", "outside"].map((case_id) => ({
+					case_id,
+					status: "open",
+				})),
+			);
+			return;
+		}
 		if (
 			launched.kind !== "ready" ||
 			!launched.launch.run ||
@@ -8480,3 +8535,140 @@ it.each([
 		}
 	},
 );
+
+it("carries a list icon's inline Search into its signed automatic form and back to the list", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic list icon opening");
+	const app = "signed-inline-search-list-icon";
+	const doc = listIconVisits(app, mediaIds.icon);
+	doc.forms[visitActionForm] = {
+		...doc.forms[visitActionForm],
+		postSubmit: "firstMenu",
+	};
+	const module = visitActionModule;
+	const form = visitActionForm;
+	const target = doc.modules[module];
+	const list = target.caseListConfig;
+	const action = list?.columns.find(({ kind }) => kind === "image-map");
+	const endpoint = doc.forms[form].entryPoint;
+	if (!list || !action || !endpoint)
+		throw new Error("Missing list icon fixture");
+	doc.modules[module] = {
+		...target,
+		caseSearchConfig: { formsReadSearch: true },
+		caseListConfig: {
+			...list,
+			searchInputs: [
+				simpleSearchInputDef(
+					testUuid("icon-name"),
+					"name",
+					"Name",
+					"text",
+					"case_name",
+				),
+			],
+		},
+	};
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	await h.seedProjectMember(member.id, project, "editor");
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		VALUES ($1,$2,'first','visit','Held','open',$3,now(),'{"visit_state":"ready"}'),
+			($1,$2,'second','visit','Click this one','open',$3,now(),'{"visit_state":"ready"}')`,
+		[app, project, member.id],
+	);
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "view",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || context.baseSeq === undefined)
+		throw new Error("No authenticated Preview context");
+	const listRun = testUuid("signed-inline-icon-list-run");
+	const launched = await launchEntryPointAction({
+		appId: app,
+		entryPointUuid: endpoint.uuid,
+		listIcon: { moduleUuid: module, columnUuid: action.uuid },
+		listIconRun: listRun,
+		expectedSeq: context.baseSeq,
+		selections: [{ moduleUuid: module, caseIds: ["second"] }],
+		device,
+	});
+	if (launched.kind !== "ready")
+		throw new Error(JSON.stringify(launched), {
+			cause: vi.mocked(log.error).mock.lastCall?.[1],
+		});
+	const { receiptRunTransition, run, formTarget } = launched.launch;
+	if (!run || !receiptRunTransition || !formTarget?.recordSelection)
+		throw new Error(
+			"List icon did not retain the opening in its temporary run",
+		);
+	expect(receiptRunTransition.from).toBe(run);
+	expect(receiptRunTransition.to).toBe(listRun);
+	const request = {
+		app,
+		module,
+		form,
+		run,
+		entry: testUuid("signed-inline-icon-form"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+		recordSelection: formTarget.recordSelection,
+	};
+	const opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	expect(
+		opened.projection.endpointSearches?.[0]?.results?.rows.map(
+			({ case_id }) => case_id,
+		),
+	).toEqual(["second"]);
+	const result = await submitFormAction(
+		{
+			kind: "followup",
+			selectionFromOpening: true,
+			formUuid: form,
+			entryKey: request.entry,
+			attachmentRefs: [],
+			operationAnswers: {
+				root: [{ fieldUuid: doc.fieldOrder[form][0], value: "visited" }],
+				repeats: [],
+			},
+			formOpening: { module, run, evidence: opened.evidence },
+		},
+		app,
+		request.blueprintDigest,
+		undefined,
+		undefined,
+		undefined,
+		device,
+		undefined,
+		run,
+		receiptRunTransition,
+	);
+	if (result.kind !== "followup")
+		throw new Error(JSON.stringify(result), {
+			cause: vi.mocked(log.error).mock.lastCall?.[1],
+		});
+	expect(result.caseIds).toEqual(["second"]);
+	expect(
+		(
+			await pool.query(
+				`SELECT case_id, properties->>'visit_state' AS state FROM cases WHERE app_id=$1 ORDER BY case_id`,
+				[app],
+			)
+		).rows,
+	).toEqual([
+		{ case_id: "first", state: "ready" },
+		{ case_id: "second", state: "visited" },
+	]);
+});

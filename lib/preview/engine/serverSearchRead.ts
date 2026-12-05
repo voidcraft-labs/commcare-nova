@@ -163,6 +163,7 @@ export async function serverRecordsRead(
 			entry: request.entry,
 			answers: request.answers,
 			completeForForm: request.completeForForm,
+			...(request.endpointCaseIds !== undefined && { replayEntryQuery: true }),
 		},
 		{
 			identity: world.identity,

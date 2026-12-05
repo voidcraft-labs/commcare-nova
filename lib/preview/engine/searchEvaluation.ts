@@ -66,6 +66,8 @@ import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
 export interface SearchEvaluationInput {
 	/** Complete the preceding Search when a form reads its Results. */
 	completeForForm?: boolean;
+	/** A link replays the entry query independently of the Search action on the list. */
+	readonly replayEntryQuery?: true;
 	readonly listPurpose?: WorkerListPurpose;
 	/** A registration return runs a remote query keyed to the new case. */
 	readonly registeredResult?: boolean;
@@ -150,7 +152,8 @@ async function searchSnapshot(
 	const relevant =
 		search !== undefined &&
 		!moduleShowsFormsInMenuAbove(mod) &&
-		(actionCondition === undefined ||
+		(input.replayEntryQuery ||
+			actionCondition === undefined ||
 			readingSurfaceNow("list", () =>
 				evaluatePreviewSearchPredicate(
 					actionCondition,

@@ -68,7 +68,7 @@ export async function readSearchResultsSnapshot(
 }
 
 export function searchResultsSnapshotFromInstance(
-	{ rows, indices, primaryIds }: SearchResultInstance,
+	{ rows, indices, primaryIds, selectableIds }: SearchResultInstance,
 	readsHitScore = false,
 	indexed?: true,
 ): SearchResultsSnapshot {
@@ -106,6 +106,7 @@ export function searchResultsSnapshotFromInstance(
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
 		totalMatches: primaryIds.length,
+		...(selectableIds && { selectableIds }),
 		...(indexed && { indexed }),
 	};
 }

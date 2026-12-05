@@ -377,3 +377,35 @@ for (const [profile, title] of [
 		await expect(page).toHaveURL(new RegExp(`/build/${appId}$`));
 	});
 }
+
+test("a Web Apps link returns to empty Results when Search excludes a supplied case", {
+	tag: "@seed:batch-filtered-deep-link",
+}, async ({ scenario, page }) => {
+	const { route } = seedFor(scenario, "batch-filtered-deep-link");
+	const seed = BATCH_DEEP_LINK_SEED;
+	await openBuilder(page, route);
+	const cases = page.getByRole("combobox", {
+		name: `${seed.moduleName} cases`,
+	});
+	for (const name of ["Bravo", "Alpha"]) {
+		await cases.click();
+		await page.getByRole("option", { name, exact: true }).click();
+	}
+	await page
+		.getByRole("button", { name: "Test in Preview", exact: true })
+		.click();
+	const preview = page.locator("main");
+	await expect(
+		preview
+			.getByRole("alert")
+			.filter({ hasText: "Search couldn't select case" }),
+	).toBeVisible();
+	await expect(
+		preview.getByRole("textbox", { name: seed.fieldLabel }),
+	).toHaveCount(0);
+	await expect(preview.getByText("Bravo", { exact: true })).toHaveCount(0);
+	await preview.getByRole("button", { name: "Search again" }).click();
+	await expect(
+		preview.getByRole("textbox", { name: "Name", exact: true }),
+	).toBeVisible();
+});
