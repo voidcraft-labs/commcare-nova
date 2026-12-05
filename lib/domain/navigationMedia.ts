@@ -655,6 +655,14 @@ function ordinaryNavigationAsset(
 	const kind = role === "icon" ? "image" : "audio";
 	for (const field of Object.values(doc.fields)) {
 		if (
+			Object.values(field.retainedMedia ?? {}).some(
+				(media) =>
+					storedFormMedia(media, language, app.defaultLanguage)?.[kind] ===
+					asset,
+			)
+		)
+			return true;
+		if (
 			"label_media" in field &&
 			storedFormMedia(field.label_media, language, app.defaultLanguage)?.[
 				kind

@@ -10839,6 +10839,33 @@
 		"gates": []
 	},
 	{
+		"id": "questions/form-media-carrier-used-by-a-generated-control",
+		"area": "questions",
+		"section": "Question labels and messages",
+		"item": "an image, audio, or video saved in an itext form whose path a generated navigation or case display reads",
+		"surfaceKeys": [
+			"itext-form:core/image",
+			"itext-form:core/audio",
+			"itext-form:core/video"
+		],
+		"valueClass": "packaging-file-used-by-another-control",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: an ordinary form reference keeps the exact file available to the generated control and retains the original language placement",
+		"slotChanges": [],
+		"origin": "export-use",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the saved form attachment, by its language",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/hint-text-on-a-label",
 		"area": "questions",
 		"section": "Itext, markdown and label text",

@@ -702,7 +702,9 @@ function sourceCaseImageOverrideKeys(ctx: ReadContext): Set<string> {
 	return keys;
 }
 
-function pathsNamedByMediaOverrides(ctx: ReadContext): ReadonlySet<string> {
+export function pathsNamedByMediaOverrides(
+	ctx: ReadContext,
+): ReadonlySet<string> {
 	const known = generatedMediaOverridePaths.get(ctx);
 	if (known !== undefined) return known;
 	const paths = new Set<string>();

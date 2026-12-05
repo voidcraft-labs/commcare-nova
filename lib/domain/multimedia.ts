@@ -995,6 +995,23 @@ export const mediaSchema = mediaValuesSchema
 	});
 export type Media = z.infer<typeof mediaSchema>;
 
+/** Attachments saved at text positions that package a file for another
+ * control. The worker's visible control owns the playback settings. */
+export const retainedFormMediaRoleSchema = z.enum([
+	"label",
+	"hint",
+	"help",
+	"constraintMsg",
+	"add-empty-caption",
+	"add-caption",
+]);
+export type RetainedFormMediaRole = z.infer<typeof retainedFormMediaRoleSchema>;
+export const retainedFormMediaSchema = z.partialRecord(
+	retainedFormMediaRoleSchema,
+	mediaSchema,
+);
+export type RetainedFormMedia = z.infer<typeof retainedFormMediaSchema>;
+
 /** Whether a bundle holds a role only a question's label carries, in any
  *  language. */
 export function holdsLabelOnlyMedia(

@@ -1294,10 +1294,10 @@ function buildFieldParts(
 	// `addItext` uses to register the entry, not just on raw media-slot
 	// presence — otherwise media-OFF (no manifest) with a media-only help set
 	// would emit a body ref against a non-registered entry.
-	const labelMedia = isContainer(field)
-		? undefined
-		: readFieldMedia(field, "label_media");
-	const helpMedia = readFieldMedia(field, "help_media");
+	const labelMedia =
+		field.retainedMedia?.label ?? readFieldMedia(field, "label_media");
+	const helpMedia =
+		field.retainedMedia?.help ?? readFieldMedia(field, "help_media");
 	const canValidate = fieldKindCarriesValidation(field.kind);
 	// A case name or an external id is checked at the question a worker
 	// answers, on the kinds `caseScalarTextGuardIsChecked` names; Preview's
@@ -1352,7 +1352,7 @@ function buildFieldParts(
 		itext(
 			textId("hint"),
 			hint,
-			undefined,
+			field.retainedMedia?.hint,
 			false,
 			false,
 			false,
@@ -1378,7 +1378,7 @@ function buildFieldParts(
 		? itext(
 				textId("constraintMsg"),
 				validateMsg,
-				undefined,
+				field.retainedMedia?.constraintMsg,
 				false,
 				true,
 				false,
@@ -2266,7 +2266,14 @@ function buildContainer(
 		] as const) {
 			const id = textId(suffix);
 			if (
-				addItext(id, field[slot], undefined, false, false, false).registered
+				addItext(
+					id,
+					field[slot],
+					field.retainedMedia?.[suffix],
+					false,
+					false,
+					false,
+				).registered
 			) {
 				captions.push(
 					xel(

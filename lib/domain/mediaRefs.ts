@@ -46,6 +46,8 @@ import {
 	type Media,
 	type MediaAssetId,
 	type MediaRole,
+	type RetainedFormMediaRole,
+	retainedFormMediaRoleSchema,
 } from "./multimedia";
 import type { NavigationMedia } from "./navigationMedia";
 import type { Uuid } from "./uuid";
@@ -75,7 +77,10 @@ const MEDIA_BUNDLE_KEYS: ReadonlyArray<MediaRole> = MEDIA_ROLES;
  * group's or repeat's label carry no media (`fields/base.ts`), and
  * `required_msg_media` is deliberately absent.
  */
-export type FieldMediaBundleKey = "label_media" | "help_media";
+export type FieldMediaBundleKey =
+	| "label_media"
+	| "help_media"
+	| RetainedFormMediaRole;
 
 /**
  * Where a media reference lives in the blueprint. The discriminator
@@ -431,6 +436,15 @@ function* walkFieldMediaSlots(
 			ctx,
 		);
 	}
+	for (const role of retainedFormMediaRoleSchema.options) {
+		yield* yieldBundleSlots(
+			field.retainedMedia?.[role],
+			role,
+			fieldUuid,
+			fieldId,
+			ctx,
+		);
+	}
 }
 
 /**
@@ -725,6 +739,8 @@ function remapFieldMedia(
 ): void {
 	if ("label_media" in field) remapMediaBundle(field.label_media, remap);
 	if ("help_media" in field) remapMediaBundle(field.help_media, remap);
+	for (const bundle of Object.values(field.retainedMedia ?? {}))
+		remapMediaBundle(bundle, remap);
 	if (
 		(field.kind === "single_select" || field.kind === "multi_select") &&
 		field.optionsSource.kind === "inline"
@@ -831,6 +847,14 @@ function bundleSlotLabel(bundleKey: FieldMediaBundleKey): string {
 			return "label";
 		case "help_media":
 			return "help";
+		case "constraintMsg":
+			return "validation message";
+		case "add-empty-caption":
+			return "first repeat button";
+		case "add-caption":
+			return "repeat button";
+		default:
+			return bundleKey;
 	}
 }
 

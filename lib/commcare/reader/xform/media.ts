@@ -13,7 +13,10 @@ import { isCaptureFieldKind } from "@/lib/domain/fields";
 
 import { type Element, isTag } from "domhandler";
 import type { LanguageTag, MediaKind, MediaRole } from "@/lib/domain";
-import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
+import {
+	mediaAssetIdSchema,
+	type RetainedFormMediaRole,
+} from "@/lib/domain/multimedia";
 import {
 	NO_ENTRIES,
 	recordFromEntries,
@@ -25,11 +28,12 @@ import { el, text as textNode } from "../../elementBuilders";
 import type { NamespaceScope } from "../../xmlNamespaces";
 import type { ClaimSite } from "../accounting";
 import { applicationReading } from "../appShell";
-import type { Claim } from "../claims";
+import { type Claim, defineClaims, take } from "../claims";
 import type { ReadContext } from "../context";
 import { shownText } from "../hqText";
 import { pointerToken } from "../jsonCursor";
 import { recordMediaPlacementCandidate } from "../mediaPlacementCandidates";
+import { pathsNamedByMediaOverrides } from "../menus/navMedia";
 import { builtScopes, sameElementWhole } from "../sameElement";
 import type { ItextRecipient, ReadFacts } from "../types";
 import { ownText, type XmlCursor } from "../xmlCursor";
@@ -45,6 +49,7 @@ function keepItextMediaSite(
 	value: Element,
 	assetId: string,
 	path: string,
+	retainedRole?: RetainedFormMediaRole,
 ): void {
 	const translation = value.parent?.parent;
 	const language =
@@ -80,11 +85,26 @@ function keepItextMediaSite(
 				owner: field.uuid,
 				role,
 				language,
-				slot: slot.media === "help_media" ? "help" : "label",
+				slot: retainedRole ?? (slot.media === "help_media" ? "help" : "label"),
 			},
 		};
 	});
 }
+
+const retainedPackagingMedia = defineClaims("xform.retainedPackagingMedia", {
+	image: take(
+		"questions/form-media-carrier-used-by-a-generated-control",
+		"itext-form:core/image",
+	),
+	audio: take(
+		"questions/form-media-carrier-used-by-a-generated-control",
+		"itext-form:core/audio",
+	),
+	video: take(
+		"questions/form-media-carrier-used-by-a-generated-control",
+		"itext-form:core/video",
+	),
+});
 
 const MEDIA_KINDS: readonly MediaKind[] = ["image", "audio", "video"];
 
@@ -176,6 +196,7 @@ function setMedia(
 	shared: string,
 	byLanguage: ReadonlyMap<LanguageTag, string | null>,
 	defaultLanguage?: LanguageTag,
+	retainedRole?: RetainedFormMediaRole,
 ): void {
 	const field = slot.owner.field.field;
 	const option =
@@ -186,14 +207,21 @@ function setMedia(
 						| undefined
 				)?.options?.[slot.owner.option ?? -1]
 			: undefined;
-	const carrier = slot.media === "option_media" ? option : field;
+	if (retainedRole !== undefined) field.retainedMedia ??= {};
+	const carrier =
+		retainedRole !== undefined
+			? (field.retainedMedia as Record<string, unknown>)
+			: slot.media === "option_media"
+				? option
+				: field;
 	if (!carrier) return;
 	const key =
-		slot.media === "option_media"
+		retainedRole ??
+		(slot.media === "option_media"
 			? "media"
 			: slot.media === "help_media"
 				? "help_media"
-				: "label_media";
+				: "label_media");
 	const previous = (carrier[key] ?? NO_ENTRIES) as Record<string, unknown>;
 	const localized = recordFromEntries(
 		Object.entries(
@@ -236,6 +264,23 @@ function unshownRole(
 		default:
 			return [recipient.slot];
 	}
+}
+
+/** HQ packages the original file for a different control that names its
+ * address in a generated locale. Keep the whole saved language bundle. */
+function packagingRole(
+	ctx: ReadContext,
+	slot: SlotText,
+	values: ReadonlyMap<LanguageTag, Element>,
+): RetainedFormMediaRole | undefined {
+	const names = pathsNamedByMediaOverrides(ctx);
+	if (names.size === 0) return undefined;
+	for (const [language, value] of values) {
+		if (!names.has(ownText(value).trim())) continue;
+		const [role] = unshownRole(itextRecipient(slot.owner, language));
+		if (role !== "item") return role;
+	}
+	return undefined;
 }
 
 /**
@@ -293,7 +338,14 @@ function readSlotMedia(
 				ctx.accounting.finding(X.videoInlineOnlyHelp, place);
 			continue;
 		}
-		if (slot.media === "unheld" || unshownInline) {
+		const retainedRole =
+			slot.media === "unheld" && !inline
+				? packagingRole(ctx, slot, values)
+				: undefined;
+		if (
+			(slot.media === "unheld" && retainedRole === undefined) ||
+			unshownInline
+		) {
 			for (const [language, value] of values) {
 				if (unshownInline && !emitterMediaValue(value, form, scope)) continue;
 				const recipient = itextRecipient(slot.owner, language);
@@ -398,7 +450,15 @@ function readSlotMedia(
 			if (resolution.kind === "asset") {
 				assets.set(language, resolution.assetId);
 				paths.set(path, resolution.assetId);
-				keepItextMediaSite(ctx, slot, role, value, resolution.assetId, path);
+				keepItextMediaSite(
+					ctx,
+					slot,
+					role,
+					value,
+					resolution.assetId,
+					path,
+					retainedRole,
+				);
 			} else {
 				if (first) cursor.handOffSubtree(value, "media-reference", path, key);
 				if (!missing.has(path))
@@ -416,11 +476,14 @@ function readSlotMedia(
 		}
 		const distinct = new Set(assets.values()).size > 1;
 		if (first) {
-			const claim = distinct
-				? inline
-					? X.videoInline.differing
-					: X.mediaDiffering[kind]
-				: heldClaim(slot, role);
+			const claim =
+				retainedRole !== undefined
+					? retainedPackagingMedia[kind]
+					: distinct
+						? inline
+							? X.videoInline.differing
+							: X.mediaDiffering[kind]
+						: heldClaim(slot, role);
 			for (const [language, value] of values)
 				if (assets.has(language)) cursor.takeSubtree(value, claim).value;
 		}
@@ -460,6 +523,7 @@ function readSlotMedia(
 			translated.size && defaultLanguage !== languages[0]
 				? defaultLanguage
 				: undefined,
+			retainedRole,
 		);
 	}
 }

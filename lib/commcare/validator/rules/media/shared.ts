@@ -42,6 +42,12 @@ import type { ValidationError, ValidationLocation } from "../../errors";
 const FIELD_BUNDLE_LABELS: Record<FieldMediaBundleKey, string> = {
 	label_media: "label",
 	help_media: "help-text",
+	label: "label",
+	hint: "hint",
+	help: "help-text",
+	constraintMsg: "validation message",
+	"add-empty-caption": "first repeat button",
+	"add-caption": "repeat button",
 };
 
 /**

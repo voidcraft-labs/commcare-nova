@@ -156,3 +156,86 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
                     assert "" in actual, actual
                     assert not any(src.endswith("/animal_name.mp3") for src in actual if src), actual
     evidence("generated-menu-audio-address", observed)
+
+
+def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
+    hq, editor_driver, webapps_documents, evidence,
+):
+    """A form hint can supply the exact path a different control reads."""
+    from corehq import privileges
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.authoring import Authoring
+    from proof.webapps import hq as webapps_hq
+
+    with webapps_hq.authored_project(webapps_documents["hq-media"], "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        [hint] = [path for path in app.multimedia_map if path.endswith("/note_count_hint.png")]
+        [unused] = [path for path in app.multimedia_map if path.endswith("/unused_picture.png")]
+        author = Authoring(project.unit, {}, "hq-media", editor_driver, project.unit.operation)
+        translations = {lang: dict(entries) for lang, entries in app.translations.items()}
+        translations.setdefault("en", {}).update({"modules.m0.icon": hint, "modules.m1.icon": unused})
+        ops.set_json(author, project.app_id, "/translations", translations)
+        app = operations.held_app(project.unit, project.app_id)
+        strings = parse_app_strings(app.create_app_strings("en"))
+        assert strings["modules.m0.icon"] == hint
+        assert strings["modules.m1.icon"] == unused
+        assert hint in app.get_module(1).get_form(0).all_media_paths(lang="en")
+        assert hint not in app.get_module(0).all_media_paths(lang="en")
+        suite = etree.fromstring(app.create_media_suite())
+        locations = list(suite.xpath("./media/resource/location/text()"))
+        evidence("hint-carries-menu-picture", {"paths": locations, "menuPicture": hint})
+        assert any(path.endswith("/data/note_count_hint.png") for path in locations), locations
+        assert not any(path.endswith("/data/unused_picture.png") for path in locations), locations
+        unit = project.unit
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("hint-carrier-reader"):
+                credential = operations.seed_api_user(unit, "hint-carrier-reader@example.invalid", mobile_access=True)
+            answers = retain.app_reads(author, project.app_id, credential)
+            project_data, media = retain.project_data_reads(author, project.app_id, credential)
+        source = retain.reading_input(answers, project_data, media, registry.base("hq-media"), claims="full")
+        evidence("hint-carrier-hq-source", source)
+
+        from base64 import b64decode
+
+        from proof.hq.conftest import nova_shaped_media_upload, nova_shaped_upload
+
+        request = {"id": "hint-carrier", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [reading] = retain.run_bundle([request])
+        assert reading["kind"] == "read", reading.get("findings")
+        doc = reading["held"][0]["found"]
+        [note] = [field for field in doc["fields"].values() if field["id"] == "note_count"]
+        assert note["retainedMedia"]["hint"]["image"]
+        label = "Count the notes from this visit"
+        [published] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": project.app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": note["uuid"], "targetKind": note["kind"],
+                "patch": {"label": {"parts": [{"kind": "text", "text": label}]}},
+            }],
+        }}])
+        application = published["application"]
+        identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                      for menu in app.modules]
+        with author.step("publish-hint-carrier"):
+            uploaded = operations.apply_upload(
+                unit, nova_shaped_upload(application, application["name"], app_id=project.app_id),
+            )
+        assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        for archive in published.get("mediaUploadZips", ()):
+            applied = operations.apply_media_upload(unit, project.app_id, nova_shaped_media_upload(b64decode(archive)))
+            assert applied.status == 200 and applied.processing, applied
+        saved = ops.builder_save(author, project.app_id, 1, 0)
+        assert saved.saved and not saved.page_errors and label in saved.stored_source, saved
+        reopened = operations.held_app(unit, project.app_id)
+        assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                for menu in reopened.modules] == identities
+        assert parse_app_strings(reopened.create_app_strings("en"))["modules.m0.icon"] == hint
+        assert hint in reopened.get_module(1).get_form(0).all_media_paths(lang="en")
+        rebuilt = etree.fromstring(reopened.create_media_suite())
+        reopened_paths = rebuilt.xpath("./media/resource/location/text()")
+        evidence("hint-carries-menu-picture-reopened", {"paths": reopened_paths, "menuPicture": hint})
+        assert any(path.endswith("/data/note_count_hint.png") for path in reopened_paths), reopened_paths
+        assert not any(path.endswith("/data/unused_picture.png") for path in reopened_paths), reopened_paths

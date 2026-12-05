@@ -313,7 +313,11 @@ function referenceOwnerKey(
 				"question",
 				location.fieldUuid,
 				role,
-				location.bundleKey === "label_media" ? "label" : "help",
+				location.bundleKey === "label_media"
+					? "label"
+					: location.bundleKey === "help_media"
+						? "help"
+						: location.bundleKey,
 			];
 		case "option_media":
 			return ["choice", location.optionUuid, role];

@@ -7,7 +7,12 @@ import {
 	languageWireCodeSchema,
 } from "./localization";
 import { caseListColumnTextShows } from "./modules";
-import { MEDIA_ROLES, mediaAssetIdSchema, storedFormMedia } from "./multimedia";
+import {
+	MEDIA_ROLES,
+	mediaAssetIdSchema,
+	retainedFormMediaRoleSchema,
+	storedFormMedia,
+} from "./multimedia";
 import {
 	type NavigationMedia,
 	navigationMediaOverride,
@@ -32,7 +37,7 @@ const questionMediaSiteSchema = z.strictObject({
 	kind: z.literal("question"),
 	owner: uuidSchema,
 	role: z.enum(MEDIA_ROLES),
-	slot: z.enum(["label", "help"]),
+	slot: retainedFormMediaRoleSchema,
 	language: languageWireCodeSchema,
 });
 
@@ -178,13 +183,12 @@ export function activeRetainedMediaPlacements(
 				const question = doc.fields[site.owner];
 				if (!question || !tag) return undefined;
 				const bundle =
-					site.slot === "label"
-						? "label_media" in question
-							? question.label_media
-							: undefined
-						: "help_media" in question
+					question.retainedMedia?.[site.slot] ??
+					(site.slot === "label" && "label_media" in question
+						? question.label_media
+						: site.slot === "help" && "help_media" in question
 							? question.help_media
-							: undefined;
+							: undefined);
 				return storedFormMedia(bundle, tag, app.defaultLanguage)?.[site.role];
 			}
 			case "case-image": {
@@ -344,6 +348,11 @@ export function formMediaSiteOwners(doc: PersistableDoc) {
 	const owners = new Map<import("./multimedia").Media, Owner>();
 	if (!doc.appSettings.retainedMediaPlacements?.length) return owners;
 	for (const field of Object.values(doc.fields)) {
+		for (const slot of retainedFormMediaRoleSchema.options) {
+			const media = field.retainedMedia?.[slot];
+			if (media)
+				owners.set(media, { kind: "question", owner: field.uuid, slot });
+		}
 		if ("label_media" in field && field.label_media)
 			owners.set(field.label_media, {
 				kind: "question",

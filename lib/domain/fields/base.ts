@@ -52,6 +52,8 @@ import {
 	helpOrChoiceMediaSchema,
 	type Media,
 	mediaSchema,
+	type RetainedFormMedia,
+	retainedFormMediaSchema,
 } from "../multimedia";
 import {
 	type ProseTemplate,
@@ -82,6 +84,7 @@ export type StructuralFieldBase = {
 	id: string;
 	submissionPlacement?: { parent: Uuid };
 	lockedInHq?: boolean;
+	retainedMedia?: RetainedFormMedia;
 };
 
 export const structuralFieldBase = z.strictObject({
@@ -89,6 +92,7 @@ export const structuralFieldBase = z.strictObject({
 	id: z.string(),
 	submissionPlacement: z.strictObject({ parent: uuidSchema }).optional(),
 	lockedInHq: z.boolean().optional(),
+	retainedMedia: retainedFormMediaSchema.optional(),
 });
 
 /**
