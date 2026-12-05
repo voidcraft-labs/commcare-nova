@@ -1111,6 +1111,14 @@ the same distinction and submits the two effects in their published order.
 Vellum’s Save to Case plan feature must be enabled for its editor to retain
 the block’s case ID calculation when it saves the form.
 
+A Save to Case update can name an existing case with the value of a Text,
+Whole number, Decimal or Date answer. The case ID comes from the submitted
+value. An editor label can differ from the type of the case the worker
+actually reaches. Nova keeps the label for HQ to reopen, and Preview
+resolves the ID in the signed opening restore and rechecks access before
+writing. A case that arrived on the server after the worker opened the form
+does not join that restore.
+
 HQ's basic case builder ignores `OpenSubCaseAction.relationship`, so a basic
 child case is always `child`. An extension case is a case operation: a Save to
 Case block whose case id is `uuid()` (or the id an answer keys it by), or an
