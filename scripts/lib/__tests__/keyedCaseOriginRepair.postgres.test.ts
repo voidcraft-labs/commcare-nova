@@ -342,7 +342,10 @@ it.each([
 				.executeTakeFirstOrThrow();
 			const localSource = fixture([local]);
 			const added = localSource.forms[local.formUuid].caseOperations?.[0];
-			if (added?.placement?.kind !== "save-to-case")
+			if (
+				added?.action !== "create" ||
+				added.placement?.kind !== "save-to-case"
+			)
 				throw new Error("The local change needs a physical block.");
 			const { placement: _placement, ...newOperation } = added;
 			const draft = produce(original, (doc) => {
