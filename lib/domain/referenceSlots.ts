@@ -844,6 +844,20 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_placement_parent",
+		path: "caseOperations[].placement.parent",
+		kind: "entity-uuid",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "own_close_placement_parent",
+		path: "ownClosePlacement.parent",
+		kind: "entity-uuid",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_placement_external_id_day_field",
 		path: "caseOperations[].placement.externalIdCalendarDayField",
 		// The published Basic slot keeps the identity of the same direct
@@ -2520,6 +2534,8 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseChangeGroups[].defaultPosition": "config",
 	"caseChangeGroups[].beforeDataField": "config",
 	"caseChangeGroups[].beforeControlField": "config",
+	"caseChangeGroups[].selectedRowGroups[].group": "wire-token",
+	"caseChangeGroups[].selectedRowGroups[].children[]": "wire-token",
 	"submitLabel.text": "display-text",
 	"submissionConfirmation.text": "display-text",
 	"submissionConfirmation.otherAccountLanguages": "display-text",

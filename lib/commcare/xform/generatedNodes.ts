@@ -75,6 +75,7 @@ import { caseOperationConditionalGuardUuids } from "@/lib/doc/caseOperationOrder
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	caseOperationRunsPerSelectedCase,
 	caseScalarTextGuards,
 	caseScalarTextSiblings,
 	expressionSlotValue,
@@ -89,7 +90,7 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
-import { isKeyedRootCreate } from "@/lib/domain/basicCaseSlots";
+import { caseSlotFacts, isKeyedRootCreate } from "@/lib/domain/basicCaseSlots";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	expressionFacts,
@@ -358,8 +359,8 @@ const OWN_CLOSE = "own-close";
 
 interface HeldPath {
 	readonly owner: HeldOwner;
-	/** The held `repeat`; absent at the form root. */
-	readonly repeat: Uuid | undefined;
+	/** Immediate authored container, absent at the root. */
+	readonly parent: Uuid | undefined;
 	readonly segments: readonly [string, ...string[]];
 }
 
@@ -374,7 +375,7 @@ interface HeldPath {
  */
 function heldSaveToCasePaths(form: BlueprintDoc["forms"][Uuid]): {
 	readonly paths: readonly HeldPath[];
-	firstSegments(repeat: Uuid | undefined): readonly string[];
+	firstSegments(parent: Uuid | undefined): readonly string[];
 } {
 	const paths: HeldPath[] = [];
 	for (const operation of orderedCaseOperations(form)) {
@@ -382,21 +383,21 @@ function heldSaveToCasePaths(form: BlueprintDoc["forms"][Uuid]): {
 		if (placement?.kind === "save-to-case")
 			paths.push({
 				owner: operation.uuid,
-				repeat: placement.repeat,
+				parent: placement.parent ?? placement.repeat,
 				segments: placement.path,
 			});
 	}
 	if (form.ownClosePlacement !== undefined)
 		paths.push({
 			owner: OWN_CLOSE,
-			repeat: undefined,
+			parent: form.ownClosePlacement.parent,
 			segments: form.ownClosePlacement.path,
 		});
 	return {
 		paths,
-		firstSegments: (repeat) =>
+		firstSegments: (parent) =>
 			paths
-				.filter((path) => path.repeat === repeat)
+				.filter((path) => path.parent === parent)
 				.map((path) => path.segments[0]),
 	};
 }
@@ -520,7 +521,7 @@ function allocateGeneratedNodes(
 	const fieldScopes = new Map<string, Namespace>();
 	const positioned = new Map<Uuid, { scope: Namespace; fieldId: string }>();
 	const heldContainerScopes = new Map<string, Uuid | undefined>();
-	const repeatScopes = new Map<Uuid, FormPath>();
+	const containerScopes = new Map<Uuid, FormPath>();
 	const walk = (parentUuid: Uuid, parentPath: FormPath, root: boolean) => {
 		const children = (structure.fieldOrder.get(parentUuid) ?? []).flatMap(
 			(uuid) => {
@@ -619,7 +620,7 @@ function allocateGeneratedNodes(
 				parentPath.child(field.id),
 			);
 			walk(field.uuid, childPath, false);
-			if (field.kind === "repeat") repeatScopes.set(field.uuid, childPath);
+			containerScopes.set(field.uuid, childPath);
 		}
 	};
 	walk(formUuid, FormPath.root(form.dataRootName), true);
@@ -631,7 +632,7 @@ function allocateGeneratedNodes(
 	>();
 	for (const scopePath of [
 		FormPath.root(form.dataRootName),
-		...repeatScopes.values(),
+		...containerScopes.values(),
 	]) {
 		const scope = fieldScopes.get(scopePath.toXPath()) ?? new Namespace([]);
 		// A held path that passes through a container names that container:
@@ -650,12 +651,15 @@ function allocateGeneratedNodes(
 
 	// Operations namespaces: one per authored scope.
 	const operations = orderedCaseOperations(form);
+	const { severalCases } = caseSlotFacts(doc, formUuid);
 	const scopeOf = (operation: CaseOperation): string => {
-		const repeat = operation.forEach?.repeat;
+		const parent =
+			operation.placement?.kind === "save-to-case"
+				? (operation.placement.parent ?? operation.forEach?.repeat)
+				: operation.forEach?.repeat;
 		return (
-			repeat === undefined
-				? FormPath.root(form.dataRootName)
-				: (repeatScopes.get(repeat) ?? FormPath.root(form.dataRootName))
+			(parent === undefined ? undefined : containerScopes.get(parent)) ??
+			FormPath.root(form.dataRootName)
 		).toXPath();
 	};
 	// Every held segment after the first is taken in its scope's operations
@@ -663,9 +667,9 @@ function allocateGeneratedNodes(
 	const heldRest = new Map<string, Map<string, Set<HeldOwner>>>();
 	for (const path of held.paths) {
 		const scopePath =
-			path.repeat === undefined
+			path.parent === undefined
 				? FormPath.root(form.dataRootName)
-				: repeatScopes.get(path.repeat);
+				: containerScopes.get(path.parent);
 		if (scopePath === undefined) continue;
 		const key = scopePath.toXPath();
 		let names = heldRest.get(key);
@@ -716,9 +720,9 @@ function allocateGeneratedNodes(
 	for (const path of held.paths) {
 		if (path.segments.length < 2) continue;
 		const scope =
-			path.repeat === undefined
+			path.parent === undefined
 				? FormPath.root(form.dataRootName)
-				: repeatScopes.get(path.repeat);
+				: containerScopes.get(path.parent);
 		if (scope === undefined) continue;
 		const group = path.segments[0];
 		const key = scope.toXPath();
@@ -779,7 +783,10 @@ function allocateGeneratedNodes(
 						)
 					? base
 					: local.namespace.allocate(base);
-		const keyedRoot = isKeyedRootCreate(operation);
+		const keyedRoot = isKeyedRootCreate(
+			operation,
+			severalCases && caseOperationRunsPerSelectedCase(operation),
+		);
 		const heldPath =
 			operation.placement?.kind === "save-to-case"
 				? operation.placement.path
