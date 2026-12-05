@@ -130,6 +130,7 @@ import {
 	expressionContextFor,
 	type PredicateCompileContext,
 	type RestoreScopeQuery,
+	searchRelatedLiveScope,
 } from "../sql";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { coreSortNumber } from "../sql/coreSortNumber";
@@ -1390,27 +1391,30 @@ export class PostgresCaseStore implements CaseStore {
 			},
 			tx,
 		);
-		return searchPopulationIds(
-			tx,
-			server.qb.clearSelect().selectAll("c"),
-			server.ctx,
-			{
-				...request,
-				maximum:
-					selected === undefined
-						? request.maximum
-						: (configuration?.maximum ?? null),
-				criteria: [
-					...(indexed ? [indexed] : []),
-					...(request.criteria ?? []),
-					...resolveNativeSearchCriteria(
-						request.parameters ?? [],
-						(key) => configuration?.matcherFor(key) ?? null,
-						configuration?.projectSpace,
-					),
-				],
-			},
-		);
+		let candidates = server.qb.clearSelect().selectAll("c");
+		if (request.endpointCaseIds !== undefined) {
+			// A remote Search takes case IDs as a set. The signed form's
+			// selected-entities instance separately retains each occurrence.
+			candidates = candidates.where(
+				sql<boolean>`c.case_id = ANY(${[...new Set(request.endpointCaseIds)]}::text[])`,
+			);
+		}
+		return searchPopulationIds(tx, candidates, server.ctx, {
+			...request,
+			maximum:
+				selected === undefined
+					? request.maximum
+					: (configuration?.maximum ?? null),
+			criteria: [
+				...(indexed ? [indexed] : []),
+				...(request.criteria ?? []),
+				...resolveNativeSearchCriteria(
+					request.parameters ?? [],
+					(key) => configuration?.matcherFor(key) ?? null,
+					configuration?.projectSpace,
+				),
+			],
+		});
 	}
 
 	/** The primary count powers the empty-search transition. The inline
@@ -1531,6 +1535,45 @@ export class PostgresCaseStore implements CaseStore {
 				request,
 			);
 			return this.readSearchInstanceByIds(tx, args.appId, ids, supporting);
+		}, true);
+	}
+
+	async readEndpointCaseFixture(
+		args: Parameters<CaseStore["readEndpointCaseFixture"]>[0],
+	): Promise<SearchResultInstance> {
+		const projectId = this.requireProjectId();
+		const ids = new Set(args.caseIds);
+		return this.dataTransaction(async (tx) => {
+			const roots = await tx
+				.selectFrom("cases")
+				.select("case_id")
+				.where("app_id", "=", args.appId)
+				.where("project_id", "=", projectId)
+				.where(sql<boolean>`case_type = ANY(${args.caseTypes}::text[])`)
+				.where(sql<boolean>`case_id = ANY(${[...ids]}::text[])`)
+				.orderBy("case_id")
+				.execute();
+			const primary = roots.map(({ case_id }) => case_id);
+			const matched = new Set(primary);
+			const absent = [...ids].find((id) => !matched.has(id));
+			if (absent !== undefined) throw new CaseNotFoundError(absent);
+			const closure = searchRelatedLiveScope(
+				tx,
+				{ appId: args.appId, projectId },
+				primary,
+			);
+			const related = await closure.liveRows
+				.select("live.case_id")
+				.orderBy("live.case_id")
+				.execute();
+			return this.readSearchInstanceByIds(
+				tx,
+				args.appId,
+				primary,
+				related
+					.map(({ case_id }) => case_id)
+					.filter((caseId) => !matched.has(caseId)),
+			);
 		}, true);
 	}
 
