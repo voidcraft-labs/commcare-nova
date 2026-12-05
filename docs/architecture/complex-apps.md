@@ -4529,3 +4529,14 @@ and verifies its exact current edge before it types and writes the answer. A
 single form can therefore save to cases of different types on different entries.
 The pinned editor, Core and HQ case-processing witness is
 `proof/editors/test_first_advanced_parent_write.py`.
+
+## Search choice paths
+
+A Search choice field can store four typed expressions for the selected
+nodes, per-node label, value, and sort. Keep the selected HQ editor table by
+its Project identity separately from the data the device reads. The reader,
+suite, HQ JSON, and Preview resolve the same node paths. Core builds these
+bindings before it evaluates their predicates. A parent path in a binding
+fails when the screen opens. A parent read inside a predicate is evaluated
+at runtime. Search does not run the form itemset's descendant check on its
+label, value, or sort.

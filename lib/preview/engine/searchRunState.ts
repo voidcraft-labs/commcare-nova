@@ -6,6 +6,7 @@ import {
 	type SearchInputDef,
 	searchAddressReceiveExpression,
 	searchAddressReceiverSources,
+	searchChoiceExpressions,
 	searchInputDefault,
 	searchInputLookupSortColumnId,
 	splitMultiSelectSearchAnswer,
@@ -767,6 +768,14 @@ export function searchScreenOpeningCovered(
 				input.options,
 				lookup,
 				searchInputLookupSortColumnId(input.options),
+			)
+		)
+			return false;
+		if (
+			"options" in input &&
+			input.options.kind === "query" &&
+			searchChoiceExpressions(input.options).some(
+				(expression) => !expressionLookupsCovered(expression, lookup),
 			)
 		)
 			return false;

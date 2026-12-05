@@ -47,6 +47,7 @@ import {
 	isExpression,
 	isQueriedChoiceSlot,
 	isRelationPath,
+	isSearchChoiceSlot,
 	type PropertyRef,
 	type RelationPath,
 	restoredCasePosition,
@@ -753,13 +754,21 @@ function term(input: Term, ctx: Context): WireExpr {
 				bindings.searchAnswerInstances?.get(input.searchInputUuid) ??
 				bindings.searchInputInstanceId ??
 				"search-input:results";
-			return w.expansion(
-				"search",
-				w.instance(searchInputInstance(id), [
+			const instance = searchInputInstance(id);
+			const path = w.instance(
+				input.legacySearchInstance
+					? { ...instance, id: "search-input" }
+					: instance,
+				[
 					w.step("input"),
 					w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
-				]),
+				],
 			);
+			// A QueryPrompt parses the whole binding as a node path. Preserve
+			// the instance reference, including the legacy Search answer alias.
+			return isSearchChoiceSlot(ctx.types.slot.slot)
+				? path
+				: w.expansion("search", path);
 		}
 		case "session-user":
 			if (input.source === "worker-record")

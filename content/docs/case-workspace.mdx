@@ -568,6 +568,18 @@ form or integration expects, including names such as `region/name` and
 field also matches case data, its case property or path identifies what to
 search.
 
+### Calculate Search choices
+
+A choice field can look up choices in a table. Choose **Calculate choices**
+when the field needs a path to a different set of nodes available on the
+worker’s device, or needs to read a label, saved value, or sort value from
+each selected node. The table selected in CommCare HQ stays attached to
+the field when the app goes back to HQ.
+
+For example, the choice path can select just the district codes in a
+region. The saved value can be the code itself. Use the label and sort
+calculations to control what a worker sees and how the choices are ordered.
+
 ### Group Search fields
 
 Choose **Add Search heading** on the Search tab, then give the heading a

@@ -411,9 +411,27 @@ export function collectLookupOptionsSourceCarriers(
 	}
 	for (const module of sortedModules(doc)) {
 		for (const input of module.caseListConfig?.searchInputs ?? []) {
-			const options = searchInputOptions(input);
+			const query =
+				"options" in input && input.options.kind === "query"
+					? input.options
+					: undefined;
+			const options = query
+				? choiceTableColumns(query)
+				: searchInputOptions(input);
 			if (options === undefined) continue;
+			const projections = query && {
+				...(query.rowLabel.kind === "filtered-nodes" && {
+					label: query.rowLabel,
+				}),
+				...(query.rowValue.kind === "filtered-nodes" && {
+					value: query.rowValue,
+				}),
+				...(query.rowSort?.kind === "filtered-nodes" && {
+					sort: query.rowSort,
+				}),
+			};
 			carriers.push({
+				...(projections && Object.keys(projections).length && { projections }),
 				owner: {
 					kind: "search-input",
 					moduleUuid: module.uuid,
@@ -425,7 +443,12 @@ export function collectLookupOptionsSourceCarriers(
 				...(doc.appSettings.runsOnlyOn !== "web-apps" &&
 					input.kind !== "hidden" &&
 					input.type === "select" && { androidSpinner: true as const }),
-				predicates: options.filter ? [options.filter] : [],
+				predicates:
+					query?.rows.kind === "table-rows"
+						? query.rows.where
+						: options.filter
+							? [options.filter]
+							: [],
 				location: searchInputOptionsLocation(module, input),
 			});
 		}
@@ -456,7 +479,11 @@ function extractSearchInputOptions(
 	for (const module of sortedModules(doc)) {
 		for (const input of module.caseListConfig?.searchInputs ?? []) {
 			const location = searchInputOptionsLocation(module, input);
-			if ("options" in input && input.options.kind === "restored-case-names") {
+			if (
+				"options" in input &&
+				(input.options.kind === "restored-case-names" ||
+					input.options.kind === "query")
+			) {
 				references.push({
 					carrierUuid: input.uuid,
 					subpath: ["tableId"],
