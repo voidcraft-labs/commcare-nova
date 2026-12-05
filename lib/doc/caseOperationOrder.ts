@@ -496,10 +496,10 @@ export function caseOperationWireOrderViolationDetails(
 }
 
 /** The root selects an existing case from the opening snapshot. A plain
- * namespaced create of the same type can update its name and owner, and
- * preserves its closed status unless it also closes the case. Both
- * closes use the same submission metadata. Disjoint leaf writes can also
- * run in either order. */
+ * namespaced create can replace the type, name and owner without reopening
+ * the case. A close has the same effect before or after that replacement.
+ * For a close with disjoint property writes, require the same type so both
+ * orders keep the same property schema. */
 export function rootCloseCommutesWithKeyedRepeat(
 	close: CaseOperation,
 	create: CaseOperation,
@@ -516,7 +516,7 @@ export function rootCloseCommutesWithKeyedRepeat(
 		create.target.idFrom !== undefined &&
 		create.target.expr === undefined &&
 		create.placement?.kind === "save-to-case" &&
-		create.caseType === close.caseType &&
+		(create.caseType === close.caseType || !close.writes?.length) &&
 		create.typeChoice === undefined &&
 		create.typeCalculation === undefined &&
 		create.typeExpression === undefined &&

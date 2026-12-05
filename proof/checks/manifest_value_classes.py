@@ -13933,7 +13933,7 @@ def live_create_id(use, manifest):
 
 
 def keyed_repeat_beside_root_close(use):
-    """A plain same-type create merges on a repeat key beside a pure root close."""
+    """A keyed repeat create and an earlier close can reach the same existing case."""
     form, block = _form_element(use)
     if (form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
             or not form.in_repeat(form.paths[block])):
@@ -13971,8 +13971,9 @@ def keyed_repeat_beside_root_close(use):
         if root_group is create_branch:
             break
         for close in _children(root_group):
+            closed_type = close.get(f"{{{VELLUM}}}case_type")
             if (close.get(f"{{{VELLUM}}}role") != "SaveToCase"
-                    or close.get(f"{{{VELLUM}}}case_type") != case_type
+                    or not closed_type or not MENU_PAGE_CASE_TYPE.fullmatch(closed_type)
                     or form.in_repeat(form.paths[close])):
                 continue
             closed_case = close.find(f"{{{CASE}}}case")
@@ -13988,7 +13989,7 @@ def keyed_repeat_beside_root_close(use):
                     continue
                 expected = (
                     f"instance('casedb')/casedb/case[@case_id = {form.paths[answer]} "
-                    f"and @case_type = '{case_type}']/@case_id"
+                    f"and @case_type = '{closed_type}']/@case_id"
                 )
                 if target == expression_tree(expected):
                     return True

@@ -3669,11 +3669,11 @@
 		"id": "questions/a-repeat-keyed-create-after-a-root-close",
 		"area": "questions",
 		"section": "Question types",
-		"item": "A plain keyed create inside a repeat follows a root close of an existing case of the same type",
+		"item": "A keyed create inside a repeat follows a root close of an existing case",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "keyed-repeat-beside-pure-root-close",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the close selects an existing case when the form opens. A repeated create can update the name and owner of that same case without opening it again.",
+		"dispositionCell": "**HELD**: the close selects an existing case when the form opens. A repeated create can replace the type, name and owner of that same case without reopening it. The worker and HQ keep the case closed.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
