@@ -3127,6 +3127,31 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/null-entry-in-case-columns",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "a null entry in the columns of a case list or detail",
+		"surfaceKeys": ["schema:Detail.columns"],
+		"valueClass": "null-case-column-member",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: the Case List editor cannot read the entry's format, and HQ's build raises TypeError because the entry has no column definition.",
+		"subject": "case-list-columns",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "The Case List editor reads a null column's format"
+			},
+			{
+				"kind": "not-hq-buildable",
+				"named": "TypeError: argument of type 'NoneType' is not iterable"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/short-columns-empty-on-a-module-that-needs-case-details",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

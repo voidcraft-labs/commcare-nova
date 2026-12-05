@@ -636,7 +636,8 @@ def test_retained_two_step_lookup_extra_depends_on_worker_mode(hq, editor_driver
                 assert (reply["searchText"], reply["after"]) == ("Juniper", ["Juniper"])
 
 
-def test_hq_legacy_project_can_republish_a_literal_lookup_argument(hq, editor_driver):
+@pytest.mark.parametrize("argument", ["properties/scan", "1+ 2"], ids=["relative-text", "partly-spaced-sum"])
+def test_hq_legacy_project_can_republish_a_literal_lookup_argument(hq, editor_driver, argument):
     from corehq import privileges
 
     from proof.editors import pages
@@ -651,7 +652,7 @@ def test_hq_legacy_project_can_republish_a_literal_lookup_argument(hq, editor_dr
         user_id=casedata.USER_ID, username=casedata.USERNAME, user_data=(),
         cases=(_case("lookup-cedar", "Cedar"), _case("lookup-juniper", "Juniper")),
     )
-    extras = [{"key": "mode", "value": "properties/scan"}]
+    extras = [{"key": "mode", "value": argument}]
     with hq_check(replace(CONFIGURATION, domain="icds-cas")) as (state, _):
         app_id, menu = _lookup_case_list(state, editor_driver, extras=extras)
         base = registry.base("hq-case-lists")
@@ -671,19 +672,25 @@ def test_hq_legacy_project_can_republish_a_literal_lookup_argument(hq, editor_dr
                 with ZipFile(BytesIO(archive)) as built:
                     profile = etree.fromstring(built.read("profile.ccpr"))
                     assert profile.xpath(".//property[@key='cc_user_domain']/@value") == ["icds-cas.commcarehq.org"]
-                blobs = Blobs()
-                evidence = observe.app(
-                    served, blobs, label=stage, archive=archive,
-                    case_lookup_returns=[{"primary": "Juniper"}],
-                )
-                installed = blobs.get_json(evidence["answer"])
-            write_evidence(stage, installed)
-            assert installed["install"] == "Installed"
-            assert installed["signIn"].startswith("Success("), installed
-            assert not any("raised" in walk for walk in installed["walks"].values()), installed
-            [reply] = [reply for walk in installed["walks"].values() for step in walk.get("steps", [])
-                       for reply in (step.get("list") or {}).get("lookupReturns", [])]
-            assert reply["sent"] == {"mode": "properties/scan"} and reply["after"] == ["Juniper"]
+                modes = [(None, argument)]
+                if argument == "1+ 2":
+                    modes.append((False, "3"))
+                for legacy, expected in modes:
+                    label = f"{stage}-{legacy}"
+                    blobs = Blobs()
+                    options = {} if legacy is None else {"case_lookup_legacy_mode": legacy}
+                    evidence = observe.app(
+                        served, blobs, label=label, archive=archive,
+                        case_lookup_returns=[{"primary": "Juniper"}], **options,
+                    )
+                    installed = blobs.get_json(evidence["answer"])
+                    write_evidence(label, installed)
+                    assert installed["install"] == "Installed", installed
+                    assert installed["signIn"].startswith("Success("), installed
+                    assert not any("raised" in walk for walk in installed["walks"].values()), installed
+                    [reply] = [reply for walk in installed["walks"].values() for step in walk.get("steps", [])
+                               for reply in (step.get("list") or {}).get("lookupReturns", [])]
+                    assert reply["sent"] == {"mode": expected} and reply["after"] == ["Juniper"]
 
         original = identities()
         observe_saved("legacy-lookup-hq-source", "Find a visit")
@@ -703,7 +710,7 @@ def test_hq_legacy_project_can_republish_a_literal_lookup_argument(hq, editor_dr
             doc = before["held"][0]["found"]
             uuid = doc["moduleOrder"][0]
             lookup = doc["modules"][uuid]["caseListConfig"]["deviceLookup"]
-            assert lookup["extras"] == [{"name": "mode", "legacyText": "properties/scan", "legacyLiteral": True}]
+            assert lookup["extras"] == [{"name": "mode", "legacyText": argument, "legacyLiteral": True}]
             new_label = "Scan a patient card"
             [after] = retain.run_bundle([{
                 "id": "legacy-lookup-edit", **options,

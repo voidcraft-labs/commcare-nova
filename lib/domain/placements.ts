@@ -89,6 +89,8 @@ export const saveToCasePlacementSchema = z.strictObject({
 		.optional(),
 	/** The block reads the ID of an explicit Advanced case selection directly. */
 	directSelectionId: z.literal(true).optional(),
+	/** The native block calculates its case ID without checking the saved type label. */
+	keepTargetId: z.literal(true).optional(),
 	/** A saved link or close block that has no update action. */
 	noImplicitUpdate: z.literal(true).optional(),
 	/** The existing rename sends its untrimmed value to HQ. */
@@ -176,6 +178,7 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				a.repeat === b.repeat &&
 				a.editorCaseType === b.editorCaseType &&
 				a.directSelectionId === b.directSelectionId &&
+				a.keepTargetId === b.keepTargetId &&
 				a.noImplicitUpdate === b.noImplicitUpdate &&
 				a.rawRename === b.rawRename &&
 				a.noRenameGuard === b.noRenameGuard &&
@@ -227,6 +230,7 @@ export const ownClosePlacementSchema = saveToCasePlacementSchema.omit({
 	repeat: true,
 	editorCaseType: true,
 	directSelectionId: true,
+	keepTargetId: true,
 	noImplicitUpdate: true,
 	rawRename: true,
 	noRenameGuard: true,

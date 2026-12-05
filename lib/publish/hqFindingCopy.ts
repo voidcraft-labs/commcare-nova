@@ -585,6 +585,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"forms-and-case-writes/subcases-reference-id-not-xml-name":
 		"CommCare HQ cannot build the child case connection with this name. Use a name such as parent_record.",
 
+	"menus-and-case-lists/null-entry-in-case-columns":
+		"One of this menu’s column entries is missing its definition. CommCare HQ can’t open the Case List editor or build the app with that entry. You can restore a revision with valid columns in CommCare HQ and try again.",
 	"menus-and-case-lists/case-tile-group-uses-last-position":
 		"CommCare cannot use last() to open the grouped case list. In CommCare HQ’s Case List settings, you can choose a named connection or select it by a specific position.",
 	"menus-and-case-lists/case-tile-group-by-missing-connection-attribute":
