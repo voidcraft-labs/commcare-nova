@@ -301,15 +301,19 @@ describe("secondary-instance reads in form logic", () => {
 		expect(names).toContain("risk_band");
 		expect(names).not.toContain("district");
 	});
-	it("refuses search results without the related-case exclusion, and the remote search's instance", () => {
-		expect(
-			refusal("count(instance('results:inline')/results/case)", CHECK_IN),
-		).toEqual([
-			[
-				"search-results-unexcluded",
-				"Search results also hold cases CommCare adds to show related details. You can read the cases the search found with instance('results:inline')/results/case[not(commcare_is_related_case = true())].",
-			],
-		]);
+	it("round-trips all inline Search cases, including related cases", () => {
+		const source = "count(instance('results:inline')/results/case)";
+		expect(roundTrip(source, CHECK_IN, source)).toMatchObject({
+			kind: "count",
+			via: {
+				kind: "cases",
+				source: "search-results",
+				includeRelatedSearchRows: true,
+			},
+		});
+	});
+
+	it("refuses results from a separate Search screen after the worker has left it", () => {
 		expect(
 			refusal("count(instance('results')/results/case)", CHECK_IN),
 		).toEqual([

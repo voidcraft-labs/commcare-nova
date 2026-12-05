@@ -3009,7 +3009,6 @@ export function parseIssueEntry(
 		case "row-leaves-record":
 		case "relative-no-context":
 		case "instance-argument":
-		case "search-results-unexcluded":
 		case "unknown-search-input":
 			return answer("slot-default");
 		default: {

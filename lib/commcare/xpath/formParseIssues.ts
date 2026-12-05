@@ -24,7 +24,6 @@ export type FormParseIssueCode =
 	| "unknown-hashtag"
 	| "unknown-search-input"
 	| "search-answer-unloaded"
-	| "search-results-unexcluded"
 	| "search-results-remote"
 	| "unknown-table"
 	| "table-path-mismatch"
