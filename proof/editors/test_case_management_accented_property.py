@@ -245,7 +245,6 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
     pytest.param("worker", ("first_name", "username", "email"), True, id="worker-profile-keys"),
     pytest.param("worker", ("external_id",), True, id="worker-external-id"),
     pytest.param("worker", ("hq_user_id",), True, id="worker-hq-user-id"),
-    pytest.param("worker", ("w" + "e" * 255, "w" + "e" * 1023), False, id="worker-long-case-keys"),
 ])
 def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(
     hq, editor_driver, monkeypatch, target, keys, round_trip,
@@ -391,6 +390,37 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(
         assert all(stored_mapping(state, app_id)[name].question_path == question for name in keys)
         observe_submission("nova-reopened")
         later_review()
+
+
+@pytest.mark.parametrize("length", [256, 1024])
+def test_hq_case_dictionary_refuses_worker_keys_longer_than_255(hq, evidence, length):
+    from django.db import DataError
+
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.ops import MatrixChangeRefused
+    from proof.matrix.registry import base
+
+    source = base("hq-case-management")
+    key = "w" + "e" * (length - 1)
+
+    def change(actions):
+        actions["usercase_update"]["update"][key] = {
+            "question_path": "/data/visit_note", "update_mode": "always",
+            "doc_type": "ConditionalCaseUpdate",
+        }
+
+    with hq_check(source.configuration) as (state, _):
+        author = Authoring(state, {}, source.id, operation=state.operation)
+        app_id = source.build(author)
+        with pytest.raises(MatrixChangeRefused, match=r"character varying\(255\)") as refused, state.fork():
+            _pages.save_case_management(author, app_id, 0, 1, change=change, what="save a long worker case key")
+        assert isinstance(refused.value.__cause__, DataError), refused.value
+        form = operations.held_app(state, app_id).get_module(0).get_form(1)
+        assert key not in form.actions.usercase_update.update
+        evidence("worker-case-key-editor-refusal", {
+            "length": length, "status": str(refused.value.__cause__),
+        })
 
 
 def _kept_basic_mapping(state, app_id, form_id):
