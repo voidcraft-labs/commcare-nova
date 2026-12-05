@@ -245,7 +245,7 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
     from proof.formplayer import hq as forms_hq
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.matrix.bases.hq_case_management import BASE
+    from proof.matrix.registry import base
     from proof.observe import casedata
     from proof.observe.record import Blobs
 
@@ -253,6 +253,7 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
     position = 0 if target == "child" else 1
     question = "/data/first_member" if target == "child" else "/data/visit_note"
     target_type = "member" if target == "child" else "commcare-user"
+    source = base("hq-case-management")
 
     def change(actions):
         mapping = {"question_path": question, "update_mode": "always", "doc_type": "ConditionalCaseUpdate"}
@@ -265,9 +266,9 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
         actions = operations.held_app(state, app_id).get_module(0).get_form(position).actions
         return actions.subcases[0].case_properties if target == "child" else actions.usercase_update.update
 
-    with hq_check(BASE.configuration) as (state, _):
-        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
-        app_id = BASE.build(author)
+    with hq_check(source.configuration) as (state, _):
+        author = Authoring(state, {}, source.id, editor_driver, state.operation)
+        app_id = source.build(author)
         _pages.save_case_management(
             author, app_id, 0, position, change=change, what=f"map an answer to the {target} case",
         )
