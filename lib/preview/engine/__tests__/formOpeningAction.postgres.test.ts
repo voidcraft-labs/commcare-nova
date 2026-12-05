@@ -6618,22 +6618,45 @@ it("keeps the HQ grouped list's key and selected case through a signed visit", a
 	}
 });
 
-it.each(["no", "yes"] as const)(
-	"keeps later case writes after optional HQ group retype (%s)",
-	async (decision) => {
+it.each([
+	["case", "no", "with-secondary-menu"],
+	["case", "yes", "with-secondary-menu"],
+	["household", "no", "with-secondary-menu"],
+	["household", "yes", "with-secondary-menu"],
+	["case", "no", "without-secondary-menu"],
+	["case", "yes", "without-secondary-menu"],
+	["household", "no", "without-secondary-menu"],
+	["household", "yes", "without-secondary-menu"],
+	["facility", "no", "mixed-settings-hidden"],
+	["facility", "yes", "mixed-settings-hidden"],
+	["household", "no", "mixed-settings-hidden"],
+	["household", "yes", "mixed-settings-hidden"],
+] as const)(
+	"keeps later case writes after optional HQ group retype of %s (%s, %s)",
+	async (selectedType, decision, sourceType) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic scoped case changes");
 		const fixture = JSON.parse(
 			readFileSync(
-				"proof/hq-reads/worker-choice-journeys/scoped-group-retype-source.json",
+				`proof/hq-reads/worker-choice-journeys/scoped-group-retype-${sourceType}.json`,
 				"utf8",
 			),
 		) as LaneReadInput;
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = "signed-scoped-case-changes";
+		const [module] = imported.doc.moduleOrder;
+		const [, form] = imported.doc.formOrder[module];
 		const source = { ...imported.doc, appId: app };
-		const [module] = source.moduleOrder;
-		const [, form] = source.formOrder[module];
+		expect(source.modules[module].caseListConfig?.additionalCaseTypes).toEqual(
+			sourceType === "mixed-settings-hidden"
+				? ["facility", "household"]
+				: ["household"],
+		);
+		expect(
+			Object.values(source.modules).some(
+				(menu) => menu.caseType === "household",
+			),
+		).toBe(sourceType === "with-secondary-menu");
 		const group = source.fieldOrder[form].find(
 			(uuid) => source.fields[uuid]?.id === "departure",
 		);
@@ -6671,8 +6694,8 @@ it.each(["no", "yes"] as const)(
 		const caseId = "scoped-notes";
 		await pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES ($1,$2,$3,'case','Earlier name','open',$4,'{"prior_note":"Keep this"}')`,
-			[app, project, caseId, member.id],
+		VALUES ($1,$2,$3,$5,'Earlier name','open',$4,'{"prior_note":"Keep this"}')`,
+			[app, project, caseId, member.id, selectedType],
 		);
 		const device = androidDevice();
 		const context = await resolveAuthorizedPreviewContext({
@@ -6771,7 +6794,7 @@ it.each(["no", "yes"] as const)(
 			expect(rows.filter((caseRow) => caseRow.case_id === caseId)).toEqual([
 				{
 					case_id: caseId,
-					case_type: decision === "yes" ? "visit" : "case",
+					case_type: decision === "yes" ? "visit" : selectedType,
 					case_name: "Earlier name",
 					properties: {
 						prior_note: "Keep this",

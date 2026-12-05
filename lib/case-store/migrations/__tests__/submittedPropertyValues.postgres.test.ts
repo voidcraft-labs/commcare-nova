@@ -1,18 +1,36 @@
-import { sql } from "kysely";
+import { type Kysely, sql } from "kysely";
+import { beforeEach, expect, test } from "vitest";
 import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { castAnswerText } from "@/lib/preview/engine/answerCast";
 import { restoredLegacyWallClock } from "../../restoredCaseValue";
-import { expect, makeCaseRow, test } from "../../sql/__tests__/setup";
+import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
+import { makeCaseRow } from "../../sql/__tests__/setup";
+import type { Database } from "../../sql/database";
 import {
-	down,
+	down as migrateDown,
 	submittedPropertyInventory,
-	up,
+	up as migrateUp,
 } from "../20261210020000_submitted_property_values";
+
+// These migrations acquire exclusive locks on tables other suites use.
+const isolated = setupPerTestDatabase({
+ databaseNamePrefix: "pg_submitted_properties_",
+ schema: "migrated",
+});
+const database = () => isolated.db as Kysely<Database>;
+const up = (db: Kysely<Database>) => db.transaction().execute(migrateUp);
+const down = (db: Kysely<Database>) => db.transaction().execute(migrateDown);
+
+beforeEach(async () => {
+ await sql`insert into public.apps (id, owner, project_id, app_name, app_name_lower)
+  values ('app-test', 'project-test', 'project-test', 'app-test', 'app-test')`.execute(database());
+});
 
 // This journey performs several successive Postgres DDL cutovers and scans.
 test("converts active and retired declarations and retains every stored spelling through recovery", {
 	timeout: 25_000,
-}, async ({ db }) => {
+}, async () => {
+	const db = database();
 	const app = "app-test",
 		project = "project-test";
 	const previous = {
@@ -218,7 +236,8 @@ test("converts active and retired declarations and retains every stored spelling
 
 test("can reverse the cutover with preexisting explicitly zoned Time values", {
 	timeout: 20_000,
-}, async ({ db }) => {
+}, async () => {
+	const db = database();
 	const time = "09:15:00.000+05:30";
 	const schema = {
 		type: "object",
@@ -270,9 +289,8 @@ test("can reverse the cutover with preexisting explicitly zoned Time values", {
 	expect(after.properties.time).toBe(time);
 });
 
-test("converts existing App Test copies and includes their new values in the recovery check", async ({
-	db,
-}) => {
+test("converts existing App Test copies and includes their new values in the recovery check", async () => {
+	const db = database();
 	const testId = "412fe879-b45b-4af9-9d6f-c7c7f83a920e";
 	const namespace = "nova_app_test_412fe879b45b4af99d6fc7c7f83a920e";
 	const apps = sql.table(`${namespace}.apps`);
@@ -338,9 +356,8 @@ test("converts existing App Test copies and includes their new values in the rec
 	await expect(down(db)).rejects.toThrow("forward recovery");
 }, 20_000);
 
-test("requires the new reader for retained worker clocks after the live case is gone", async ({
-	db,
-}) => {
+test("requires the new reader for retained worker clocks after the live case is gone", async () => {
+	const db = database();
 	const app = "forms-with-retained-device-clock";
 	const project = "clock-project";
 	const testId = "ce9af6b9-de4d-4a22-9ce4-a0208bb1d257";
@@ -407,9 +424,8 @@ test("requires the new reader for retained worker clocks after the live case is 
 	});
 });
 
-test("fences rollback when a native retype leaves values the preceding writer cannot edit", async ({
-	db,
-}) => {
+test("fences rollback when a native retype leaves values the preceding writer cannot edit", async () => {
+	const db = database();
 	const app = "app-test";
 	const declaration = {
 		type: "object",
