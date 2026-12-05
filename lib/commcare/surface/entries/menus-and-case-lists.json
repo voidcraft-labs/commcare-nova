@@ -187,11 +187,11 @@
 		"id": "menus-and-case-lists/advanced-manual-load-with-an-exact-parent-link",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
-		"item": "An Advanced menu's manual case loads all follow one exact link among several names",
+		"item": "An Advanced menu's manual case loads agree on the exact connection from the preceding choice",
 		"surfaceKeys": ["schema:AdvancedModule.case_type"],
 		"valueClass": "advanced-manual-load-with-a-pinned-parent-link",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the two-step root Advanced entry keeps the exact link every form uses between its two manual choices. Another form can create the same record type under a different link name.",
+		"dispositionCell": "**HELD**: the entry keeps the last manual load's exact connection to the preceding choice. Other apps can write cases with this connection, and forms in this app can write other connections between the same record types.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -200,7 +200,7 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "The second Advanced load keeps its exact reference_id.",
+			"cell": "The Advanced load keeps its exact reference_id.",
 			"markers": []
 		},
 		"gates": []

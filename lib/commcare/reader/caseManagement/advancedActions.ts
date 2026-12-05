@@ -24,6 +24,7 @@ import {
 	type FormSelectionSource,
 	type FormType,
 	formFieldCanSetCaseRelationship,
+	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	ownCaseOperationId,
@@ -3775,28 +3776,23 @@ export function writeAdvancedChains(ctx: ReadContext): void {
 		ctx.writeDraft(() => {
 			module.module.parentCaseModuleUuid = parent;
 		});
-		if (
-			chain.length !== 2 ||
-			disagreeing.length > 0 ||
-			module.json.peek("root_module_id")
-		)
-			continue;
+		if (disagreeing.length > 0 || module.json.peek("root_module_id")) continue;
 		const chosen = forms
 			.map((form) => READINGS.get(form))
 			.filter(
 				(reading): reading is AdvancedReading =>
 					reading !== undefined && reading.chosen.length > 0,
 			);
-		const identifier = chosen[0]?.chosen[1]?.index?.identifier;
+		const identifier = chosen[0]?.chosen.at(-1)?.index?.identifier;
 		if (
 			identifier !== undefined &&
-			isCaseOperationLinkIdentifier(identifier) &&
+			isAdvancedCaseIndexIdentifier(identifier) &&
 			chosen.every(
 				(reading) =>
 					reading.refused !== true &&
-					reading.chosen.length === 2 &&
-					reading.chosen[1].index?.tag === reading.chosen[0].tag &&
-					reading.chosen[1].index?.identifier === identifier,
+					reading.chosen.length === chain.length &&
+					reading.chosen.at(-1)?.index?.tag === reading.chosen.at(-2)?.tag &&
+					reading.chosen.at(-1)?.index?.identifier === identifier,
 			)
 		)
 			sourceLinks.set(module, { parentUuid: parent, identifier });
@@ -3806,15 +3802,15 @@ export function writeAdvancedChains(ctx: ReadContext): void {
 		const childType = doc.modules[module.uuid]?.caseType;
 		const parentType = doc.modules[link.parentUuid]?.caseType;
 		if (childType === undefined || parentType === undefined) continue;
-		const available = advancedChainIndex(doc, childType, parentType);
-		if (
-			available.kind !== "several" ||
-			!available.identifiers.includes(link.identifier)
-		)
-			continue;
+		// HQ's worker follows the form's named connection on restored data. The
+		// links written by the current app need not include that name, and later
+		// edits to those writers must not change this selector.
 		ctx.writeDraft(() => {
 			module.module.parentCaseLink = link;
 		});
+		const available = advancedChainIndex(doc, childType, parentType);
+		if (available.kind === "one" && available.identifier === link.identifier)
+			continue;
 		ctx.accounting.claimEntryClass(
 			{ json: module.json, key: "case_type" },
 			ADVANCED_CLAIMS.heldParentCaseLink.entry,

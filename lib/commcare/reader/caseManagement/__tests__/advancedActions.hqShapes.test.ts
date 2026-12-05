@@ -1678,6 +1678,34 @@ describe("an advanced form's loads and open actions", () => {
 		);
 	});
 
+	it.each(["parent", "outside.enrollment", "métrique"])(
+		"keeps the named parent choice %s independent of the app's writers",
+		async (identifier) => {
+			const { doc } = memberFollowup();
+			const reading = await readCases(doc, {
+				edit: (app) => {
+					const parent = actionsOf(app).load_update_cases.at(-1)?.case_index;
+					Object.assign(parent as object, { reference_id: identifier });
+				},
+			});
+			if (reading.whole?.kind !== "read")
+				throw new Error(JSON.stringify(findingCodes(reading)));
+			const adopted = reading.whole.draft.doc;
+			const menu = Object.values(adopted.modules).find(
+				(module) => module.name === doc.modules[MEMBERS]?.name,
+			);
+			expect(menu?.parentCaseLink).toEqual({
+				parentUuid: menu?.parentCaseModuleUuid,
+				identifier,
+			});
+			expect(
+				actionsOf(
+					expandDoc(adopted) as unknown as AppJson,
+				).load_update_cases.at(-1)?.case_index,
+			).toMatchObject({ reference_id: identifier });
+		},
+	);
+
 	it("raises one finding at an advanced menu Nova would write basic", async () => {
 		// Two index names between members and households: no one chain index.
 		const { doc } = memberFollowup([

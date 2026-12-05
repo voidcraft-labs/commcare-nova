@@ -5704,8 +5704,8 @@ export const moduleSchema = z.strictObject({
 	parentModuleUuid: uuidSchema.optional(),
 	/** Select a parent record from this module before selecting this module's records. */
 	parentCaseModuleUuid: uuidSchema.optional(),
-	/** The exact child link chosen by an imported Advanced entry's manual load.
-	 * Its source parent binds it to this selection when writers use several links. */
+	/** The exact connection followed by an imported Advanced entry's manual load.
+	 * This belongs to the selection from its parent, even if no form writes it. */
 	parentCaseLink: z
 		.strictObject({
 			parentUuid: uuidSchema,

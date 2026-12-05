@@ -135,8 +135,8 @@ export function advancedChainIndex(
 	return { kind: "several", identifiers: [...identifiers] };
 }
 
-/** An imported Advanced entry can select one exact index even when other
- * writes use another index between the same record types. */
+/** An imported Advanced entry follows the index its manual load names on
+ * restored cases. The app's current writes do not determine that name. */
 export function advancedMenuChainIndex(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
