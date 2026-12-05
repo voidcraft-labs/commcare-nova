@@ -1011,10 +1011,11 @@ export function applyExpressionReading(
 	};
 	for (const claim of reading.claims) {
 		if (claim.source < 0) continue;
-		// A tree a registrar's own read claims (`PendingExpression.readerClaimed`) takes no claim
-		// of the stage at its node; where the stage held no tree, its claims are why, and stand.
+		// A registrar can own the source field without owning the XPath uses
+		// inside it. Retain those uses and any reason why the tree failed to bind.
 		if (
 			pending[claim.source]?.readerClaimed === true &&
+			claim.key === pending[claim.source].key &&
 			reading.bound[claim.source] !== undefined
 		)
 			continue;

@@ -98,6 +98,34 @@ async function read(body: JsonObject) {
 }
 
 describe("a list column that reads a search's results", () => {
+	it("records both the inline Search answer and the column that holds it", async () => {
+		const body = withColumn(
+			app(true),
+			"instance('search-input:results:inline')/input/field[@name = 'village']",
+		);
+		body.cloudcare_enabled = true;
+		const outcome = readHqApp(
+			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			{ claims: "full" },
+		);
+		expect(outcome.kind).toBe("read");
+		expect([...outcome.claims.records()]).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					key: "instance-scheme:search-input",
+					entry:
+						"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search",
+					standing: "held",
+				}),
+				expect.objectContaining({
+					key: "schema:DetailColumn.field",
+					entry: "menus-and-case-lists/standalone-search-result-calculation",
+					standing: "held",
+				}),
+			]),
+		);
+	});
+
 	it("keeps an inline primary result row matched by its own ID as a typed text property", async () => {
 		const outcome = readHqApp(
 			await inputFor(withColumn(app(true), INLINE_OWN_PROPERTY)),
