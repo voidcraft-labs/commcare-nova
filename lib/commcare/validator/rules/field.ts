@@ -755,7 +755,9 @@ const ROLE_NOUNS: Readonly<Record<MediaRole, string>> = {
 };
 
 function localizedMedia(field: Field, ctx: FieldContext): ValidationError[] {
-	const bundles: (Media | undefined)[] = [];
+	const bundles: (Media | undefined)[] = Object.values(
+		field.retainedMedia ?? {},
+	);
 	if ("label_media" in field) bundles.push(field.label_media);
 	if ("help_media" in field) bundles.push(field.help_media);
 	if ("optionsSource" in field && field.optionsSource.kind === "inline")

@@ -1242,7 +1242,7 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
         "submitted": submitted,
     }], observation
 
-@pytest.mark.parametrize("inline", [False], ids=["standalone"])
+@pytest.mark.parametrize("inline", [False, True], ids=["standalone", "inline"])
 def test_android_result_columns_read_the_returned_cases_without_search_answers(
     android_documents, hq, editor_driver, android_walk_evidence, inline,
 ):

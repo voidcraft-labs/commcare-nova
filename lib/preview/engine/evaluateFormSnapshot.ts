@@ -185,6 +185,7 @@ export async function evaluateAuthorizedFormOpeningSnapshot(
 ): Promise<{
 	readonly activity?: ActivityText;
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
+	readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 }> {
 	const result = await runFormSnapshot(doc, input, context, authorized);
 	if (!("opening" in result) || result.opening === undefined)
@@ -442,9 +443,14 @@ async function runFormSnapshot(
 			const key = authorized.includeActivity
 				? await engine.readBehaviorText("activityKeyText", evaluate)
 				: null;
+			const caseCreateIds = engine.initialCreateIds();
 			return {
 				opening: {
-					caseCreateIds: engine.initialCreateIds(),
+					caseCreateIds,
+					...(caseCreateIds !== undefined &&
+						Object.keys(caseCreateIds).length > 0 && {
+							openingCheckpoint: engine.entryCheckpoint(),
+						}),
 					activity:
 						key === null
 							? undefined
