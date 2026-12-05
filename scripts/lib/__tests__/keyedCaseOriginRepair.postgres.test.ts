@@ -1,0 +1,219 @@
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { planPlacements } from "@/lib/commcare/placement";
+import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
+import { loadReferenceDocument } from "@/lib/deployment/hqChanges/reference";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import {
+	caseIdScopeWithOrigin,
+	deriveAuthoredCaseId,
+} from "@/lib/domain/caseOperationIdentity";
+import { formField, term } from "@/lib/domain/expression";
+import {
+	applyKeyedCaseOriginRepair,
+	scanKeyedCaseOriginRepair,
+	verifyKeyedCaseOriginRepair,
+} from "../keyedCaseOriginRepair";
+import { repairAuthoringBaseline } from "../repairAuthoringBaselines";
+
+const h = setupAppStateTestDb("hq_keyed_origins_");
+const actor = "keyed-case-builder";
+const project = "keyed-case-project";
+const prefix = `nova-case-v1:${testUuid("kept HQ key")}:`;
+const forms = ["start", "continue"].map((id) => ({
+	id,
+	formUuid: testUuid(`key form ${id}`),
+	fieldUuid: testUuid(`key answer ${id}`),
+	operationUuid: testUuid(`key operation ${id}`),
+}));
+
+function fixture() {
+	const doc = buildDoc(
+		{
+			caseTypes: [{ name: "sample", properties: [] }],
+			modules: [
+				{
+					name: "Samples",
+					forms: forms.map(({ id, formUuid, fieldUuid }) => ({
+						name: id,
+						uuid: formUuid,
+						type: "survey",
+						fields: [
+							f({
+								uuid: fieldUuid,
+								id: "key",
+								kind: "text",
+								label: "Sample code",
+							}),
+						],
+					})),
+				},
+			],
+		},
+		(doc) => {
+			for (const { formUuid, fieldUuid, operationUuid } of forms) {
+				doc.forms[formUuid].caseOperations = [
+					{
+						uuid: operationUuid,
+						id: "save_sample",
+						action: "create",
+						caseType: "sample",
+						target: { kind: "new", idFrom: fieldUuid },
+						name: term(formField(fieldUuid)),
+					},
+				];
+			}
+		},
+	);
+	for (const { formUuid, operationUuid } of forms) {
+		const hold = planPlacements(doc, formUuid).placements.get(
+			operationUuid,
+		)?.placement;
+		const operation = doc.forms[formUuid].caseOperations?.[0];
+		if (!operation || hold?.kind !== "save-to-case")
+			throw new Error(
+				"The case-key repair fixture needs a Save to Case placement.",
+			);
+		operation.placement = hold;
+	}
+	return doc;
+}
+
+async function adopted(appId: string, novaRevision: number) {
+	const db = h.db();
+	const remoteAppId = "b".repeat(32);
+	const deployment = await db
+		.insertInto("app_deployments")
+		.values({
+			app_id: appId,
+			project_id: project,
+			server: "production",
+			domain: "synthetic-samples",
+			state: "uploaded",
+			phases: "{}",
+			created_by: actor,
+		})
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	await db
+		.insertInto("app_deployment_resources")
+		.values({
+			deployment_id: deployment.id,
+			kind: "app",
+			nova_resource_id: appId,
+			remote_id: remoteAppId,
+			ownership: "adopted",
+			adopted_by: actor,
+			adopted_at: new Date(),
+		})
+		.execute();
+	const source = JSON.stringify({ name: "Samples", modules: [] });
+	await db
+		.insertInto("app_deployment_baselines")
+		.values({
+			deployment_id: deployment.id,
+			remote_app_id: remoteAppId,
+			origin: "read",
+			nova_revision: novaRevision,
+			source_gzip: gzipSync(source),
+			source_bytes: Buffer.byteLength(source),
+			source_digest: createHash("sha256").update(source).digest("hex"),
+			ownership: null,
+			observed_by: actor,
+			observed_at: new Date(),
+			discarded_digest: null,
+		})
+		.execute();
+	await db
+		.insertInto("app_deployment_keyed_case_ids")
+		.values(
+			forms.map(({ operationUuid }) => ({
+				deployment_id: deployment.id,
+				nova_operation_uuid: operationUuid,
+				case_type: "sample",
+				case_id_prefix: prefix,
+			})),
+		)
+		.execute();
+	return deployment.id;
+}
+
+it("repairs an app from the already-migrated schema, fences newer HQ evidence and keeps the adopted comparison through restore", async () => {
+	const appId = await h.seedAppWithBlueprint(fixture(), {
+		owner: actor,
+		projectId: project,
+	});
+	await repairAuthoringBaseline(appId);
+	const base = await loadApp(appId);
+	if (!base) throw new Error("The app fixture is missing.");
+	const deployment = await adopted(appId, base.mutation_seq);
+	await softDeleteApp(appId, actor);
+	const {
+		entries: [stale],
+	} = verifyKeyedCaseOriginRepair(await scanKeyedCaseOriginRepair(appId));
+	if (!stale) throw new Error("The released app must still be in the scan.");
+	await h
+		.db()
+		.updateTable("app_deployment_baselines")
+		.set({ source_digest: "e".repeat(64) })
+		.where("deployment_id", "=", deployment)
+		.execute();
+	await expect(applyKeyedCaseOriginRepair(stale)).rejects.toThrow(
+		"evidence changed",
+	);
+	await h
+		.db()
+		.updateTable("app_deployment_baselines")
+		.set({
+			source_digest: createHash("sha256")
+				.update(JSON.stringify({ name: "Samples", modules: [] }))
+				.digest("hex"),
+		})
+		.where("deployment_id", "=", deployment)
+		.execute();
+	const {
+		entries: [reviewed],
+	} = verifyKeyedCaseOriginRepair(await scanKeyedCaseOriginRepair(appId));
+	if (!reviewed) throw new Error("The rescanned app is missing.");
+	expect(await applyKeyedCaseOriginRepair(reviewed)).toBe("repaired");
+	expect(await applyKeyedCaseOriginRepair(reviewed)).toBe("already-applied");
+	expect((await scanKeyedCaseOriginRepair(appId)).entries).toEqual([]);
+	await restoreApp(appId, actor);
+	const repaired = await loadApp(appId);
+	if (!repaired) throw new Error("The repaired app is missing.");
+	const doc = hydratePersistedBlueprint(repaired.blueprint);
+	const reference = await loadReferenceDocument({
+		appId,
+		novaRevision: base.mutation_seq,
+		head: { doc, seq: repaired.mutation_seq },
+	});
+	expect(reference.kind).toBe("ok");
+	if (reference.kind !== "ok")
+		throw new Error("The HQ comparison became unavailable.");
+	for (const snapshot of [doc, reference.doc]) {
+		const identities = forms.map(({ formUuid, operationUuid }) => {
+			const placement = snapshot.forms[formUuid].caseOperations?.[0].placement;
+			if (placement?.kind !== "save-to-case")
+				throw new Error("The original case block is missing.");
+			expect(placement.keyedCaseOrigin?.prefix).toBe(prefix);
+			return deriveAuthoredCaseId(
+				caseIdScopeWithOrigin(
+					{
+						appId,
+						formUuid,
+						operationUuid,
+						caseType: "sample",
+					},
+					placement.keyedCaseOrigin,
+				),
+				"A17",
+			);
+		});
+		expect(identities[0]).toMatchObject({ ok: true });
+		expect(identities[1]).toEqual(identities[0]);
+	}
+});
