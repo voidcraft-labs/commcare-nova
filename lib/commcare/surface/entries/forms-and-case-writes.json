@@ -3621,6 +3621,31 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/basic-android-secondary-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic Case Management update maps an Android-readable Unicode property after the first, ASCII mapping for the same question",
+		"surfaceKeys": ["schema:UpdateCaseAction.update"],
+		"valueClass": "basic-android-secondary-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps both case properties. Vellum checks the first mapping's name and displays the remaining assignments in Case Management.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

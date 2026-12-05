@@ -141,7 +141,7 @@ reads its properties as blank, on a phone, in Web Apps and in Preview alike.
 
 ## Arrange information in the canvas
 
-Under **Other record types**, choose any other kind of record with a menu in this app. A worker can open those records from the same list, whether they browse their device or search. A follow-up form saves changes to the record they chose and keeps its type.
+Under **Other record types**, choose any other kind of record with a menu in this app. A worker can open those records from the same list, whether they browse their device or search. A follow-up form saves changes to the record they chose and keeps its type. An app brought in from CommCare HQ can still offer a record type after someone changes or removes its separate menu. Nova keeps these choices when HQ keeps them on the list's Settings save. If the save would drop a type, Nova names the affected list and record type.
 
 Under **Search filters**, you can include another record type in the search request alone. A form that reads the search can use those matches. They count toward the project space’s result limit and only appear as choices if the menu also offers their type.
 
@@ -1153,7 +1153,7 @@ To keep particular owners' records out of the online results, add a search filte
 
 ### Choose which records appear and which supply information
 
-Choose additional record types for the menu when workers should be able to open them from its list. Each type needs a menu in your app. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
+Choose additional record types for the menu when workers should be able to open them from its list. For an imported list, Nova can also keep a type whose original menu is gone. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
 
 In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, single-choice, or multiple-choice prompt. When the worker selects several choices, it shows their saved values in the order the question displays them, separated by `#,#`. A hidden Text or choice field can show its submitted starting value here. When a prompt matches a property on a related case, Details shows the value the worker sent for that prompt. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
 
