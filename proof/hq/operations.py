@@ -993,6 +993,11 @@ def _working_suite_expressions(source):
             icons = owner.get("custom_icons") or []
             if icons and isinstance(icons[0], dict):
                 yield icons[0].get("xpath")
+        for prompt in (module.get("search_config") or {}).get("properties") or []:
+            itemset = prompt.get("itemset") if isinstance(prompt, dict) else None
+            if isinstance(itemset, dict):
+                for part in ("label", "value", "sort"):
+                    yield itemset.get(part)
         short = (module.get("case_details") or {}).get("short") or {}
         if short.get("lookup_enabled"):
             yield short.get("lookup_field_template")

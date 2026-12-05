@@ -49,6 +49,7 @@ import {
 import type { RewriteControl } from "@/lib/commcare/emissionRewrites";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
+import { searchChoicePaths } from "@/lib/commcare/queriedChoices";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import {
@@ -76,6 +77,7 @@ import type { Expression } from "@/lib/domain/expression";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import type { ModuleExpressionSlotRef } from "@/lib/domain/expression/types";
 import {
+	type QueriedSearchInputOptions,
 	type RestoredCaseNameSearchOptions,
 	SEARCH_LABEL_KEY_PATTERN,
 	searchInputRequestKey,
@@ -295,12 +297,15 @@ export function searchPromptWire(
 				}
 			: undefined;
 	const options = searchInputOptions(input);
+	const choice = "options" in input ? input.options : undefined;
 	const itemset =
-		"options" in input && input.options.kind === "restored-case-names"
-			? restoredCaseNameItemset(input.options, emission)
-			: options === undefined
-				? undefined
-				: buildItemset(options, emission);
+		choice?.kind === "restored-case-names"
+			? restoredCaseNameItemset(choice, emission)
+			: choice?.kind === "query"
+				? queriedSearchItemset(choice, emission)
+				: options === undefined
+					? undefined
+					: buildItemset(options, emission);
 	const required = buildRequired(input, emission);
 	const validation = buildValidation(input, runtimeValidation, emission);
 	const seed =
@@ -701,6 +706,26 @@ function restoredCaseNameItemset(
 	};
 }
 
+function queriedSearchItemset(
+	options: QueriedSearchInputOptions,
+	emission: PromptEmissionContext,
+): SearchPromptItemset {
+	const naming = emission.lookupNaming;
+	if (!naming)
+		throw new Error("The Search prompt’s editor table has no wire name.");
+	const { rows, label, value, sort } = searchChoicePaths(
+		options,
+		(expression, slot) => compileDefaultExpression(expression, slot, emission),
+	);
+	return {
+		instanceId: naming.tableFor(options.tableId).fixtureId,
+		nodeset: rows,
+		label: options.labelAsTranslationId ? w.call("jr:itext", [label]) : label,
+		value,
+		sort,
+	};
+}
+
 /**
  * Lower a lookup-backed choice list to its `<itemset>`. The nodeset
  * iterates the suite fixture's rows (`instance('item-list:<tag>')`, the
@@ -958,7 +983,7 @@ function composePromptAttributes(
  */
 function compileDefaultExpression(
 	expression: Expression,
-	slot: "search_input_default" | "search_input_hidden_value",
+	slot: SearchPromptSlot,
 	emission: PromptEmissionContext,
 ): WireExpr {
 	const { lookupNaming } = emission;

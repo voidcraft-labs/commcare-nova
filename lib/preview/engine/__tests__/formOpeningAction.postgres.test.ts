@@ -535,6 +535,180 @@ it.each([
 	},
 );
 
+it.each([
+	["int", "317", "319"],
+	["double", "3.25", "3.75"],
+	["date", "2025-12-02", "2025-12-03"],
+	["string", "existing-worker-labeled-case", "newly-synced-case"],
+] as const)(
+	"updates the restored case named by the HQ %s answer in signed Preview",
+	async (kind, target, lateTarget) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic typed case ID opening");
+		const imported = await readForLane(
+			JSON.parse(
+				readFileSync(
+					`proof/hq-reads/worker-choice-journeys/basic-case-id-${kind}-source.json`,
+					"utf8",
+				),
+			) as LaneReadInput,
+		);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = `signed-hq-case-id-${kind}`;
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [, , form] = source.formOrder[module];
+		const edited = mutationCommitVerdict(
+			source,
+			[{ kind: "renameForm", uuid: form, newId: "Review this visit" }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "editor");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		const selected = "household-order";
+		const put = (id: string, type: string) =>
+			pool.query(
+				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+			 VALUES ($1,$2,$3,$4,$3,'open',$5,now(),'{"note":"Original"}')`,
+				[app, project, id, type, member.id],
+			);
+		await put(selected, "household");
+		await put(target, "retired_type");
+		const device = webAppsDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		expect(doc.forms[form].name).toBe("Review this visit");
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		for (const id of [target, lateTarget]) {
+			const late = id === lateTarget;
+			const request = {
+				app,
+				module,
+				form,
+				bound: [selected],
+				run: testUuid(`typed-case-id-${kind}-${late}-run`),
+				entry: testUuid(`typed-case-id-${kind}-${late}-entry`),
+				blueprintDigest: await blueprintRevisionDigest(doc),
+			};
+			const opened = await readFormOpeningAction(request, device);
+			if (opened.kind !== "opening" || !opened.projection.complete)
+				throw new Error(JSON.stringify(opened));
+			const cases = restoreOpeningCases(opened.projection.cases, doc.caseTypes);
+			const row = cases.rows.find(({ case_id }) => case_id === selected);
+			if (!row)
+				throw new Error("The device did not restore its selected household.");
+			expect(cases.rows.some(({ case_id }) => case_id === id)).toBe(!late);
+			if (late) await put(id, "retired_type");
+			const engine = new EngineController();
+			try {
+				engine.setDocStore(store);
+				engine.setPreviewDevice(device);
+				engine.setPreviewIdentity(context.identity);
+				await engine.activateFormAsync(form, undefined, cases, undefined, {
+					appId: app,
+					boundCases: [previewCaseChoiceOf(row)],
+					menuSelections: {},
+					openedEntryKey: request.entry,
+					heldEntryValues: opened.projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(opened.projection.lookup),
+				});
+				for (const [path, value] of [
+					["target_id", id],
+					["visited", "no"],
+					["new_member", "Related member"],
+					["member_left", "no"],
+				])
+					expect(await engine.setValueAtAsync(`/data/${path}`, value)).toBe(
+						true,
+					);
+				const ready = await engine.computeSubmissionMutationAsync(
+					{ caseIds: [selected] },
+					request.entry,
+				);
+				if (!ready)
+					throw new Error("Preview could not prepare the case update.");
+				const result = await submitFormAction(
+					{
+						...ready.mutation,
+						formOpening: {
+							module,
+							run: request.run,
+							evidence: opened.evidence,
+						},
+					},
+					app,
+					request.blueprintDigest,
+					undefined,
+					undefined,
+					undefined,
+					device,
+					undefined,
+					request.run,
+				);
+				if (late)
+					expect(result, JSON.stringify(result)).toMatchObject({
+						kind: "submission-rejected",
+						rejection: { kind: "target", reason: "not-found-or-out-of-scope" },
+					});
+				else
+					expect(result, JSON.stringify(result)).toMatchObject({
+						kind: "followup",
+						caseDatabasePatch: {
+							rows: expect.arrayContaining([
+								expect.objectContaining({
+									case_id: id,
+									case_type: "retired_type",
+									properties: { note: "Updated by the identifier" },
+								}),
+							]),
+						},
+					});
+			} finally {
+				engine.dispose();
+				await engine.awaitSettled();
+			}
+		}
+		const { rows } = await pool.query(
+			`SELECT case_id, properties->>'note' AS note FROM cases
+			 WHERE app_id=$1 AND case_id IN ($2,$3,$4)`,
+			[app, target, lateTarget, selected],
+		);
+		expect(
+			Object.fromEntries(rows.map(({ case_id, note }) => [case_id, note])),
+		).toEqual({
+			[target]: "Updated by the identifier",
+			[lateTarget]: "Original",
+			[selected]: "",
+		});
+		expect(
+			(
+				await pool.query(
+					`SELECT case_name, parent_case_id FROM cases WHERE app_id=$1 AND case_type='member'`,
+					[app],
+				)
+			).rows,
+		).toEqual([{ case_name: "Related member", parent_case_id: selected }]);
+	},
+);
+
 it("keeps HQ's case block order and the device's physical order over a repeated key", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case block order opening");
 	const fixture = JSON.parse(

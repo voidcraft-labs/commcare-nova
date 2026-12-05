@@ -26,6 +26,7 @@ import {
 	type FormNodeRef,
 	type FormStepFilter,
 	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
 	isTerm,
 	restoredCaseAttribute,
 	SESSION_CONTEXT_FIELDS,
@@ -150,6 +151,12 @@ function plain(step: Step | undefined, expected: string): boolean {
 	if (step === undefined || step.where.length > 0) return false;
 	const named = name(step.node);
 	return named?.name === expected && !named.attribute;
+}
+function anyChild(node: FormSyntax): boolean {
+	return (
+		(node.kind === "name" && node.wildcard) ||
+		(node.kind === "axis" && node.axis === "child" && anyChild(node.value))
+	);
 }
 function expressionTerm(
 	value: Expression | Term | undefined,
@@ -295,6 +302,13 @@ function rowValue(
 			whole,
 			"Inside a row query, .. leaves the row. You can write current()/.. to start from this question, or #form/ to name an answer.",
 		);
+	if (
+		steps.length === 1 &&
+		first.where.length === 0 &&
+		anyChild(first.node) &&
+		isQueriedChoiceSlot(context.slot.slot)
+	)
+		return { kind: "choice-row-node", detail: "children" };
 	const named = name(first.node);
 	if (named === undefined)
 		refuse(
@@ -767,7 +781,12 @@ function instancePath(
 			} instead.`,
 		);
 	}
-	if (id === "search-input:results" || id.startsWith("search-input:results:")) {
+	const searchChoice = isSearchChoiceSlot(context.slot.slot);
+	if (
+		id === "search-input:results" ||
+		id.startsWith("search-input:results:") ||
+		(searchChoice && id === "search-input")
+	) {
 		// Core builds this instance as <input><field name="…">answer</field>
 		// …</input> (`VirtualInstances.java::buildSearchInputInstance`), so an
 		// answer is read as /input/field[@name = '<name>'] with the name quoted.
@@ -805,7 +824,9 @@ function instancePath(
 			);
 		const fields =
 			form?.searchInputs ??
-			(binder.scope.reading === undefined && companionSearch === undefined
+			(binder.scope.reading === undefined &&
+			companionSearch === undefined &&
+			!searchChoice
 				? undefined
 				: context.profile.searchInputs);
 		const supplier = form?.searchSuppliers?.find(
@@ -843,6 +864,7 @@ function instancePath(
 			{
 				kind: "input",
 				searchInputUuid: input.uuid,
+				...(id === "search-input" && { legacySearchInstance: true as const }),
 				...(external !== undefined && { supplier: external }),
 			},
 			whole,
@@ -1044,17 +1066,26 @@ function instancePath(
 				`This form can't read ${id}. A form can read records (casedb), the session (commcaresession), the Project's data tables by their tag, and places (locations).`,
 			);
 		const table = tables[0];
+		const anyChildRow =
+			rowsStep !== undefined &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			anyChild(rowsStep.node);
 		if (
 			!plain(steps[0], `${tag}_list`) ||
 			rowsStep === undefined ||
-			name(rowsStep.node)?.name !== tag
+			(!anyChildRow && name(rowsStep.node)?.name !== tag)
 		)
 			refuse(
 				"table-path-mismatch",
 				whole,
 				`The rows of ${tag} are at instance('${localId}')/${tag}_list/${tag}.`,
 			);
-		base = { kind: "table-rows", tableId: table.id, where: [] };
+		base = {
+			kind: "table-rows",
+			tableId: table.id,
+			where: [],
+			...(anyChildRow && { anyChildRow: true as const }),
+		};
 		row = { kind: "table", root: "table", tableId: table.id };
 		predicates = rowsStep.where;
 	}
@@ -1377,6 +1408,7 @@ function bindFormNodePath(
 		path.root === undefined &&
 		(context.projectedNode ||
 			(context.slot.slot !== "choice_rows" &&
+				context.slot.slot !== "search_choice_rows" &&
 				isQueriedChoiceSlot(context.slot.slot)))
 	) {
 		// Form emission writes the predicate's "." as "./." so HQ keeps
@@ -1389,6 +1421,44 @@ function bindFormNodePath(
 			)
 		)
 			return binder.term({ kind: "choice-row-node" }, whole);
+		if (
+			path.steps.length === 1 &&
+			first &&
+			!first.where.length &&
+			context.projectedNode === "search-field"
+		) {
+			const detail = name(first.node);
+			if (detail?.attribute && detail.name === "name")
+				return binder.term(
+					{ kind: "choice-row-node", detail: "search-field-name" },
+					whole,
+				);
+		}
+		if (
+			path.steps.length === 1 &&
+			first &&
+			!first.where.length &&
+			context.projectedLookupColumn
+		) {
+			const detail = name(first.node);
+			const { tableId, columnId } = context.projectedLookupColumn;
+			if (detail?.attribute && binder.scope.lookup !== "unavailable") {
+				const table = binder.scope.lookup.get(tableId);
+				const member = table?.columns
+					.find((c) => c.id === columnId)
+					?.properties?.find((property) => property.wireName === detail.name);
+				if (member)
+					return binder.term(
+						{
+							kind: "table-column",
+							tableId,
+							columnId: { columnId, propertyId: member.id },
+							relativeToValue: true,
+						},
+						whole,
+					);
+			}
+		}
 		if (
 			!row &&
 			path.steps.length === 1 &&
