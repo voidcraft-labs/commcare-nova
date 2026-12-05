@@ -118,17 +118,24 @@ def test_basic_case_management_saves_the_accented_key_without_changing_its_spell
 
 
 @pytest.mark.reader("android")
-def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypatch):
+@pytest.mark.parametrize(("key", "submits"), [
+    (ACCENTED, True), ("aЖ", True), ("aΩ", True), ("aⅣ", False),
+], ids=["accented", "cyrillic", "greek", "roman-numeral"])
+def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypatch, key, submits):
+    from io import BytesIO
+    from zipfile import ZipFile
+
     from corehq.form_processor.models import CommCareCase
 
     from proof.android import observe
     from proof.android.hq import DevicePeer
+    from proof.editors.conftest import write_evidence
     from proof.formplayer import hq as forms_hq
     from proof.observe import casedata
     from proof.observe.record import Blobs
 
     with hq_check(CONFIGURATION) as (state, _):
-        app_id, _ = _author_basic_mapping(state)
+        app_id, _ = _author_basic_mapping(state, key=key)
         restore = person_cases(TEMPLATE_RESTORE.read_bytes(), [SELECTED])
         database = casedata.database_of_restore(restore)
         with forms_hq.serve(state, None, app_id, database=database) as release:
@@ -144,27 +151,43 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
                 return rows
 
             monkeypatch.setattr(DevicePeer, "_stored", receipts)
+            archive = observe.release_archive(release)
+            with ZipFile(BytesIO(archive)) as files:
+                path, = (name for name in files.namelist() if name.endswith("modules-0/forms-0.xml"))
+                generated = files.read(path).decode()
+            assert f"/case/update/{key}" in generated
             blobs, sent, stored = Blobs(), [], []
             result = observe.app(
-                release, blobs, label="basic-accented-property", archive=observe.release_archive(release),
+                release, blobs, label="basic-accented-property", archive=archive,
                 commands=["m0-f0"], questions={"/data/note": [ANSWER]},
                 installation_languages=("en",), views=True, sent=sent, stored=stored,
             )
             walk = blobs.get_json(result["answer"])["walks"]["m0-f0"]
+            write_evidence("android-basic-property-name", {
+                "key": key, "form": generated, "walk": walk, "hq": received_properties,
+            })
+            if not submits:
+                assert sent == [] and received_properties == [], walk
+                assert walk["raised"]["class"] == "org.xml.sax.SAXParseException", walk
+                assert f'Element type "n0:{key[:-1]}" must be followed' in walk["raised"]["message"], walk
+                return
             assert len(sent) == 1, walk
-            _assert_wire(sent[0])
+            _assert_wire(sent[0], key)
             receipt, = stored
             assert "raised" not in receipt, receipt
             assert receipt["form"]["normal"] is True
             assert set(receipt["cases"]) == {SELECTED}, receipt
-            assert received_properties == [{ACCENTED: ANSWER}]
+            assert received_properties == [{key: ANSWER}]
 
 
 @pytest.mark.reader("webapps")
-@pytest.mark.parametrize(("key", "opens"), [(ACCENTED, False), ("aЖ", False), (ASCII_NEIGHBOR, True)], ids=["accented", "cyrillic", "ascii"])
+@pytest.mark.parametrize(("key", "opens"), [
+    (ACCENTED, False), ("aЖ", False), ("aΩ", False), ("aⅣ", False), (ASCII_NEIGHBOR, True),
+], ids=["accented", "cyrillic", "greek", "roman-numeral", "ascii"])
 def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplayer_runner, editor_driver, key, opens):
     from corehq.form_processor.models import CommCareCase
 
+    from proof.editors.conftest import write_evidence
     from proof.formplayer import hq as forms_hq
     from proof.observe import casedata
     from proof.webapps import steps
@@ -192,6 +215,9 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
                 assert run.page_errors == [] and run.dialogs == []
                 screen, = run.screens
                 case = CommCareCase.objects.get_case(SELECTED, state.domain)
+                write_evidence("web-apps-basic-property-name", {
+                    "key": key, "screen": screen, "hq": dict(case.case_json),
+                })
                 if opens:
                     assert screen["form"]["title"] == FORM_NAME
                     note, = screen["form"]["questions"]
