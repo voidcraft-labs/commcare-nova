@@ -67,6 +67,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationWrite,
+	caseHasSubmittedAttribution,
 	caseOperationRunsPerSelectedCase,
 	type Form,
 	formLinkEntries,
@@ -615,6 +616,7 @@ export function loadClause(
 	operation: CaseOperation,
 	load: AdvancedLoadRef,
 ): AdvancedIneligibility | undefined {
+	if (caseHasSubmittedAttribution(operation)) return "scope";
 	if (operation.action !== "own" && operation.forEach !== undefined)
 		return "scope";
 	// A conditioned direct worker update must keep its conditional source
@@ -712,6 +714,7 @@ export function openActionClause(
 	operation: CaseOperation,
 	view: OpenActionView,
 ): AdvancedIneligibility | undefined {
+	if (caseHasSubmittedAttribution(operation)) return "scope";
 	if (!opensCase(f, operation)) return "scope";
 	if (
 		operation.retype !== undefined ||

@@ -5587,24 +5587,45 @@ describe("engine → builder → executor acceptance", () => {
 	);
 
 	it.each([
-		["Completed", false],
-		["", false],
-		["Completed", true],
-		["", true],
+		["basic", "Completed", false, false, false],
+		["basic", "", false, false, false],
+		["basic", "Completed", true, false, false],
+		["basic", "", true, false, false],
+		["basic", "", true, true, false],
+		["basic", "Completed", true, true, false],
+		["advanced", "", true, false, false],
+		["advanced", "Completed", true, false, false],
+		["basic", "Completed", true, false, "literal"],
+		["basic", "Completed", true, false, "start"],
+		["advanced", "Completed", true, false, "unzoned"],
 	] as const)(
-		"stores the later managed answer %j with a separate conditional close (%j)",
-		async (answer, canClose) => {
+		"stores the later %s managed answer %j with an authored close (%j), managed close (%j) and custom attribution (%j)",
+		async (carrier, answer, canClose, managedClose, customAttribution) => {
 			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			const [module] = doc.moduleOrder;
+			if (carrier === "advanced") doc.modules[module].heldKind = "advanced";
 			const form = doc.forms[formUuid];
+			if (managedClose) {
+				form.type = "close";
+				form.closeCondition = eq(
+					term(formField(uuids.extra)),
+					term(literal("Yes")),
+				);
+			}
 			const managed = form.caseOperations?.find(
 				(operation) => operation.action === "own",
 			);
 			if (managed === undefined)
 				throw Error("Missing the Case Management update");
+			const originalTime = "2026-04-05T12:34:56.000Z";
+			const attributedWorker = "worker-on-the-case-block";
 			form.caseOperations = [
 				{
 					...managed,
-					placement: { kind: "basic", slot: "own" },
+					placement:
+						carrier === "basic"
+							? { kind: "basic", slot: "own" }
+							: { kind: "advanced", tag: "load_patient0" },
 					writes: [
 						{ property: "op_status", value: term(formField(uuids.note)) },
 					],
@@ -5621,12 +5642,24 @@ describe("engine → builder → executor acceptance", () => {
 							term(literal("Completed")),
 						),
 					}),
+					...(customAttribution && {
+						modifiedAt:
+							customAttribution === "start"
+								? { kind: "now", clock: "form-start" }
+								: term(
+										literal(
+											customAttribution === "unzoned"
+												? originalTime.slice(0, -1)
+												: originalTime,
+										),
+									),
+						modifiedBy: term(literal(attributedWorker)),
+					}),
 					writes: [{ property: "op_status", value: term(literal("fixed")) }],
 				},
 			];
-			expect(
-				mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE).ok,
-			).toBe(true);
+			const gate = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+			expect(gate.ok ? [] : gate.findings).toEqual([]);
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
 			const audience = {
@@ -5650,6 +5683,7 @@ describe("engine → builder → executor acceptance", () => {
 				restoreScope: { ownerIds: [ACTOR] },
 			});
 			const signed = await signFormOpening(secret, audience, {
+				startedAt: originalTime,
 				cases: openingCaseData(snapshot),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
@@ -5661,6 +5695,7 @@ describe("engine → builder → executor acceptance", () => {
 			});
 			const engine = engineFor(doc, formUuid);
 			if (answer !== "") engine.setValue("/data/note", answer);
+			if (managedClose) engine.setValue("/data/extra", "Yes");
 
 			const opening = await verifyFormOpening(secret, audience, signed);
 			const result = await submit(
@@ -5668,15 +5703,31 @@ describe("engine → builder → executor acceptance", () => {
 				engine,
 				store,
 				undefined,
-				undefined,
+				"America/Los_Angeles",
 				opening,
 			);
 			expect(result.operations).toContainEqual(
 				expect.objectContaining({ operationUuid: OP_ROOT, executed: true }),
 			);
 			const row = await loadCase(store, SESSION_CASE);
-			expect(row?.status).toBe(canClose && answer ? "closed" : "open");
+			expect(row?.status).toBe(
+				managedClose || (canClose && answer) ? "closed" : "open",
+			);
 			expect(row?.properties.op_status).toBe(answer);
+			if (customAttribution) {
+				const db = dbHandle.db as unknown as Kysely<Database>;
+				const stored = await db
+					.selectFrom("cases")
+					.select(["closed_on", "closed_by", "modified_by"])
+					.where("app_id", "=", APP_ID)
+					.where("case_id", "=", SESSION_CASE)
+					.executeTakeFirstOrThrow();
+				expect(stored).toEqual({
+					closed_on: new Date(originalTime),
+					closed_by: attributedWorker,
+					modified_by: ACTOR,
+				});
+			}
 		},
 	);
 

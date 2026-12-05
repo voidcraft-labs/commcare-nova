@@ -247,6 +247,7 @@ def test_an_authored_update_precedes_case_management_for_the_same_case(
 def test_an_authored_rename_and_property_update_precede_case_management(
     hq, formplayer_runner, formplayer_documents, editor_driver, evidence,
 ):
+    from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
     from proof.matrix.variants.questions import MENU_CASE, _block, _edit, _with_blocks
 
     document = formplayer_documents[BASE]
@@ -298,6 +299,7 @@ def test_hq_applies_managed_updates_after_an_authored_conditional_close(
     from proof.hq import operations
     from proof.matrix.registry import base
     from proof.matrix.bases import _pages
+    from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
     from proof.matrix.variants.questions import MENU_CASE, _block, _edit, _with_blocks
 
     document = formplayer_documents[BASE]
@@ -348,6 +350,108 @@ def test_hq_applies_managed_updates_after_an_authored_conditional_close(
         assert republished == observed
 
 
+@pytest.mark.parametrize(("combine", "date_source", "worker_source"), [
+    pytest.param(False, "offset", "literal", id="close-only"),
+    pytest.param(True, "offset", "literal", id="write-and-close"),
+    pytest.param(False, "unzoned", "literal", id="text-without-a-zone"),
+    pytest.param(False, "start", "literal", id="time-of-opening"),
+    pytest.param(False, "offset", "cleared", id="no-attributed-worker"),
+    pytest.param(False, "offset", "session", id="worker-from-session"),
+])
+def test_editor_keeps_date_and_worker_attribution_on_an_authored_close(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, combine, date_source, worker_source,
+):
+    from datetime import datetime, timezone
+
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
+    from proof.matrix.variants.questions import MENU_CASE, _block, _edit, _with_blocks
+
+    document = formplayer_documents[BASE]
+    minimum = document.exports["minimum"].configuration.hq()
+    configuration = replace(minimum, privileges=minimum.privileges | {"VELLUM_SAVE_TO_CASE"})
+    attributed_at = "2026-04-05T12:34:56.000"
+    date_calculation = {
+        "offset": f"'{attributed_at}Z'",
+        "unzoned": f"'{attributed_at}'",
+        "start": "/data/meta/timeStart",
+    }[date_source]
+    attributed_user = "synthetic-attributed-worker"
+    with hq_check(configuration) as (unit, _):
+        with unit.operation("authored-case-close-attribution", BASE.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, BASE, operation=unit.operation)
+        source_form = operations.held_app(unit, app_id).modules[0].forms[2]
+        update = "<update><note/></update>" if combine else ""
+        writes = [("update/note", "calculate=\"'Author note'\"")] if combine else []
+        data, bindings = _block("complete", "household", f"{update}<close/>", MENU_CASE, writes)
+        bindings = bindings.replace("/data/meta/timeEnd", date_calculation)
+        if worker_source == "cleared":
+            bindings = bindings.replace(' calculate="/data/meta/userID"', "")
+        else:
+            worker_calculation = ("instance('commcaresession')/session/context/userid"
+                                  if worker_source == "session" else f"'{attributed_user}'")
+            bindings = bindings.replace("/data/meta/userID", worker_calculation)
+        _edit(
+            authoring, app_id, "set a close date and worker in Form Builder",
+            lambda source: _with_blocks(source, [(data, bindings)], data_before="<visited />",
+                                        binds_before="<itext>", group_after="<h:body>"),
+            form=2,
+        )
+        saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, source_form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        def worker(stage, title):
+            with formplayer.serve(unit, document, app_id, runner=formplayer_runner,
+                                  database=_database(document), label=stage) as served:
+                with served.run("close-with-attribution"):
+                    web = apps.web(formplayer_runner, served)
+                    form = _open_followup(web, title)
+                    fields = {node.get("binding"): node for node in questions(form["tree"])}
+                    selected = fields["/data/visited"]
+                    yes = next(str(i + 1) for i, choice in enumerate(selected["choices"]) if choice.lower() == "yes")
+                    reply = web.submit(form["session_id"], {
+                        selected["ix"]: yes,
+                        fields["/data/new_member"]["ix"]: AUTHORED,
+                        fields["/data/member_left"]["ix"]: "2",
+                        fields["/data/visit_note"]["ix"]: MANAGED,
+                    })
+                    assert reply["status"] == "success", reply
+                    [submitted] = served.hq.submissions
+                    root = etree.fromstring(submitted.instance)
+                    selected_blocks = [case for case in root.iter(f"{CASE_NS}case") if case.get("case_id") == CASE_ID]
+                    [closed] = [case for case in selected_blocks if case.find(f"{CASE_NS}close") is not None]
+                    expected_worker = attributed_user if worker_source == "literal" else _database(document).user_id
+                    assert (closed.get("user_id") or "") == ("" if worker_source == "cleared" else expected_worker)
+                    def instant(text):
+                        parsed = datetime.fromisoformat(text)
+                        return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+                    expected = (root.xpath("*[local-name()='meta']/*[local-name()='timeStart']/text()")[0]
+                                if date_source == "start" else attributed_at)
+                    assert instant(closed.get("date_modified")) == instant(expected)
+                    row = CommCareCase.objects.get_case(CASE_ID, served.domain)
+                    observation = {
+                        "instance": submitted.instance.decode(), "closed": row.closed,
+                        "modifiedAt": row.modified_on.isoformat(), "modifiedBy": row.modified_by,
+                        "closedAt": row.closed_on.isoformat(), "closedBy": row.closed_by,
+                        "note": row.get_case_property("note"),
+                    }
+                    evidence(stage, observation)
+                    assert row.closed and row.closed_by == expected_worker, observation
+                    assert instant(row.closed_on.isoformat()) == instant(expected), observation
+                    assert row.get_case_property("note") == MANAGED, observation
+
+                    assert row.modified_by == (_database(document).user_id if combine else expected_worker), observation
+
+        worker("hq-authored-close-attribution", "Followup")
+        title = _republish_overlap(unit, app_id, "close-attribution", editor_driver, evidence)
+        worker("nova-republished-close-attribution", title)
+
+
 @pytest.mark.parametrize(("advanced", "direct"), [
     pytest.param(False, False, id="basic"),
     pytest.param(True, False, id="advanced"),
@@ -361,6 +465,7 @@ def test_positioned_expression_target_runs_before_managed_case_update(
     from proof.hq import operations
     from proof.matrix import ops
     from proof.matrix.registry import base
+    from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
     from proof.matrix.variants.questions import SESSION_INSTANCE, _block, _change
 
     document = formplayer_documents[base("hq-advanced" if advanced else BASE).id]
@@ -512,6 +617,7 @@ def test_editor_keeps_a_case_id_from_a_typed_answer(
     from proof.hq import operations
     from proof.matrix import ops
     from proof.matrix.registry import base
+    from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
     from proof.matrix.variants.questions import _block, _change
 
     document = formplayer_documents[base(BASE).id]

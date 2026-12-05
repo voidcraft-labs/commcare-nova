@@ -214,6 +214,7 @@ import {
 } from "./searchPopulation";
 import {
 	applyLinkEffect,
+	type DeviceCaseTimes,
 	type DeviceCaseWrites,
 	type DeviceOwner,
 	executeSubmissionEnvelope,
@@ -222,6 +223,7 @@ import {
 	prepareSubmissionEnvelope,
 	type ReceivedCaseDevicePatch,
 	type SubmissionEnvelopeHost,
+	type SubmittedCaseAttribution,
 	submittedCaseStamp,
 } from "./submissionEnvelope";
 import {
@@ -3649,6 +3651,7 @@ export class PostgresCaseStore implements CaseStore {
 			allowEmptyName?: true;
 			keepNameText?: true;
 			submittedScalars?: true;
+			attribution?: SubmittedCaseAttribution;
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			caseIdTaken?: () => never;
@@ -3723,8 +3726,15 @@ export class PostgresCaseStore implements CaseStore {
 			...(args.workerProfileOriginId && {
 				worker_profile_origin_id: args.workerProfileOriginId,
 			}),
-			modified_by: this.requireOwnerId(),
+			modified_by: args.attribution?.worker ?? this.requireOwnerId(),
+			...(args.submittedScalars && {
+				opened_by: args.attribution?.worker ?? this.requireOwnerId(),
+			}),
 			...creationStamps(args.row),
+			...(args.attribution?.at !== undefined && {
+				opened_on: args.row.opened_on ?? args.attribution.at,
+				modified_on: args.attribution.at,
+			}),
 			parent_case_id: parentColumn(
 				args.row.parent_case_id,
 				args.parentIdentifier,
@@ -3881,7 +3891,7 @@ export class PostgresCaseStore implements CaseStore {
 				devicePropertySpellings,
 				deviceOwners,
 				deviceCaseIdLeaves,
-				deviceModifiedIds,
+				deviceTimes,
 				deviceWrites,
 				deviceUnchangedTimes,
 				receivedDevicePatch,
@@ -3900,11 +3910,11 @@ export class PostgresCaseStore implements CaseStore {
 			for (const effect of effects.operations)
 				if (effect.childlessBlock || effect.executed)
 					unchanged.add(effect.caseId);
-			for (const id of deviceModifiedIds) unchanged.delete(id);
+			for (const id of deviceTimes.keys()) unchanged.delete(id);
 			// Core assigns the submitted block's time on-device. The persisted
 			// row can keep a later time that HQ already knew.
 			const submittedOn =
-				deviceModifiedIds.size === 0
+				deviceTimes.size === 0
 					? undefined
 					: (
 							await trx
@@ -3919,14 +3929,19 @@ export class PostgresCaseStore implements CaseStore {
 				const id = row.case_id;
 				if (unchanged.has(id)) fromOpening.push(row);
 				else if (deviceWrites.has(id)) openedWrittenRows.set(id, row);
-				else if (deviceModifiedIds.has(id))
+				else if (deviceTimes.has(id)) {
+					const modifiedOn = deviceTime(
+						deviceTimes.get(id)?.modifiedAt,
+						submittedOn,
+					);
 					fromOpening.push({
 						...row,
-						modified_on: submittedOn ?? row.modified_on,
-						...(submittedOn !== undefined && {
+						modified_on: modifiedOn ?? row.modified_on,
+						...(modifiedOn !== undefined && {
 							deviceLocalModifiedOn: true as const,
 						}),
 					});
+				}
 			}
 			const keptIds = new Set(fromOpening.map((row) => row.case_id));
 			const unchangedIds = fromOpening.flatMap(({ case_id }) =>
@@ -3935,7 +3950,7 @@ export class PostgresCaseStore implements CaseStore {
 			const affectedCaseIds = [
 				...effects.primaryCaseIds,
 				...effects.createdChildren.map((child) => child.caseId),
-				...deviceModifiedIds,
+				...deviceTimes.keys(),
 				...deviceUnchangedTimes.keys(),
 			].filter((id) => !keptIds.has(id) && !blankEndpointIds.has(id));
 			const locallyOpenedIds = new Set(
@@ -3961,7 +3976,7 @@ export class PostgresCaseStore implements CaseStore {
 				openedWrittenRows,
 				deviceWrites,
 				deviceCaseIdLeaves,
-				deviceModifiedIds,
+				deviceTimes,
 				locallyOpenedIds,
 				submittedOn,
 				deviceUnchangedTimes,
@@ -4283,6 +4298,7 @@ export class PostgresCaseStore implements CaseStore {
 						...(a.allowEmptyName && { allowEmptyName: true as const }),
 						...(a.keepNameText && { keepNameText: true as const }),
 						submittedScalars: true,
+						attribution: a.attribution,
 						...(a.neutralTextProperties !== undefined && {
 							neutralTextProperties: a.neutralTextProperties,
 						}),
@@ -4675,6 +4691,7 @@ export class PostgresCaseStore implements CaseStore {
 			appId: string;
 			caseId: string;
 			patch: CaseUpdate;
+			attribution?: SubmittedCaseAttribution;
 			submittedCaseType?: string;
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
@@ -4846,7 +4863,8 @@ export class PostgresCaseStore implements CaseStore {
 		await trx
 			.updateTable("cases as c")
 			.set({
-				...(submitted && submittedCaseStamp(this.requireOwnerId())),
+				...(submitted &&
+					submittedCaseStamp(this.requireOwnerId(), args.attribution)),
 				...normalizedPatch,
 				...(args.workerProfileSync && { owner_id: workerId }),
 				...(existing.case_type === USERCASE_CASE_TYPE &&
@@ -4855,7 +4873,8 @@ export class PostgresCaseStore implements CaseStore {
 					existing.properties.hq_user_id !== "" && {
 						worker_profile_origin_id: existing.properties.hq_user_id,
 					}),
-				modified_by: workerId,
+				modified_by: args.attribution?.worker ?? workerId,
+				...(args.patch.closed_on === null && { closed_by: null }),
 				...(!submitted && { modified_on: sql<Date>`now()` }),
 				...(mergedProperties !== undefined
 					? {
@@ -4924,7 +4943,11 @@ export class PostgresCaseStore implements CaseStore {
 	 */
 	private async closeCaseInTransaction(
 		trx: Transaction<Database>,
-		args: { appId: string; caseId: string },
+		args: {
+			appId: string;
+			caseId: string;
+			attribution?: SubmittedCaseAttribution;
+		},
 		lockedFlatCloseCaseType?: string,
 		submitted = false,
 	): Promise<void> {
@@ -4947,9 +4970,10 @@ export class PostgresCaseStore implements CaseStore {
 			.set(
 				submitted
 					? {
-							...submittedCaseStamp(this.requireOwnerId()),
+							...submittedCaseStamp(this.requireOwnerId(), args.attribution),
 							status: "closed",
-							closed_on: sql<Date>`now()`,
+							closed_on: args.attribution?.at ?? sql<Date>`now()`,
+							closed_by: args.attribution?.worker ?? this.requireOwnerId(),
 						}
 					: {
 							owner_id: sql<
@@ -7834,6 +7858,10 @@ function projectDeviceWrites(
 	};
 }
 
+function deviceTime(at: string | undefined, submittedOn: Date | undefined) {
+	return at === undefined ? submittedOn : new Date(at);
+}
+
 function devicePatch(
 	patch: DeviceCaseDatabase,
 	deviceExternalIds: ReadonlyMap<string, string | null>,
@@ -7845,7 +7873,7 @@ function devicePatch(
 	opening: ReadonlyMap<string, CaseRow>,
 	changes: ReadonlyMap<string, DeviceCaseWrites>,
 	deviceCaseIdLeaves: ReadonlySet<string>,
-	deviceModifiedIds: ReadonlySet<string>,
+	deviceTimes: ReadonlyMap<string, DeviceCaseTimes>,
 	locallyOpenedIds: ReadonlySet<string>,
 	submittedOn: Date | undefined,
 	deviceUnchangedTimes: ReadonlyMap<string, Date | null>,
@@ -7855,7 +7883,7 @@ function devicePatch(
 		!deviceExternalIds.size &&
 		!devicePropertySpellings.size &&
 		!deviceCaseIdLeaves.size &&
-		!deviceModifiedIds.size &&
+		!deviceTimes.size &&
 		!deviceUnchangedTimes.size
 	)
 		return patch;
@@ -7877,9 +7905,11 @@ function devicePatch(
 			const needsCaseId =
 				deviceCaseIdLeaves.has(row.case_id) &&
 				!Object.hasOwn(row.properties, "case-id");
-			const modifiedOn = deviceModifiedIds.has(row.case_id)
-				? submittedOn
-				: deviceUnchangedTimes.get(row.case_id);
+			const times = deviceTimes.get(row.case_id);
+			const modifiedOn =
+				times === undefined
+					? deviceUnchangedTimes.get(row.case_id)
+					: deviceTime(times.modifiedAt, submittedOn);
 			const locallyOpened = locallyOpenedIds.has(row.case_id);
 			if (
 				owner === undefined &&
@@ -7903,14 +7933,19 @@ function devicePatch(
 			return {
 				...row,
 				...(locallyOpened && {
-					opened_on: submittedOn ?? row.opened_on,
+					opened_on:
+						deviceTime(times?.openedByCreate?.at, submittedOn) ?? row.opened_on,
 					deviceLocalOpenedOn: true as const,
 				}),
 				...(modifiedOn !== undefined && { modified_on: modifiedOn }),
-				...(deviceModifiedIds.has(row.case_id) &&
-					submittedOn !== undefined && {
+				...(times !== undefined &&
+					modifiedOn !== undefined && {
 						deviceLocalModifiedOn: true as const,
 					}),
+				...(times?.closedByBlock !== undefined && {
+					closed_on:
+						deviceTime(times.closedByBlock.at, submittedOn) ?? row.closed_on,
+				}),
 				...(external !== undefined && { external_id: external }),
 				...(typeof submittedName === "string" && { case_name: submittedName }),
 				...(typeof submittedType === "string" && { case_type: submittedType }),

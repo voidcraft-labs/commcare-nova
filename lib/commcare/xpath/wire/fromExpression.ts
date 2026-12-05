@@ -121,6 +121,8 @@ export type WireTarget =
 	| "preview";
 
 export interface WireTermBindings {
+	/** The form node at which a case operation’s expression is written. */
+	readonly caseOperationTargetPath?: readonly string[];
 	/** Concrete Preview answers and generated case-operation nodes outside the authored graph. */
 	readonly formFields?: ReadonlyMap<Uuid, WireExpr>;
 	readonly formRepeatPositions?: ReadonlyMap<
@@ -1476,7 +1478,12 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				);
 			return w.call("today");
 		case "now":
-			return w.call(expr.kind);
+			return expr.clock === undefined
+				? w.call(expr.kind)
+				: w.form([
+						"meta",
+						expr.clock === "form-start" ? "timeStart" : "timeEnd",
+					]);
 		case "acting-user":
 			return w.form(["meta", "userID"]);
 		case "unowned":

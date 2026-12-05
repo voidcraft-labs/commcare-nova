@@ -207,6 +207,7 @@ import {
 	type AndroidLookupOpening,
 	androidLookupOpeningSchema,
 	formNeedsOpeningEvidence,
+	formReadsStartingTime,
 } from "./formOpeningSnapshot";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
@@ -3531,6 +3532,13 @@ export async function submitFormAction(
 				},
 				binding.evidence,
 			));
+		if (
+			formReadsStartingTime(committed, projection.formUuid) &&
+			opening?.startedAt === undefined
+		)
+			throw new CaptureSubmissionRejectedError(
+				"Reopen this form to record when it starts, then submit again.",
+			);
 		const recordSelection = opening?.recordSelection;
 		const usesSavedSelection = "selectionFromOpening" in wireMutation;
 		if (!!recordSelection !== usesSavedSelection)

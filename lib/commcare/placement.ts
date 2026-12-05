@@ -34,6 +34,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CasePlacement,
+	caseHasSubmittedAttribution,
 	type FormCaseSelection,
 	isCaseOperationIdentifier,
 	isStandardCaseListProperty,
@@ -560,6 +561,7 @@ function authoredCasePlacement(
 			...(held.keyedCaseOrigin !== undefined && {
 				keyedCaseOrigin: held.keyedCaseOrigin,
 			}),
+			...(held.blankModifier && { blankModifier: true as const }),
 			...(held.createScalars !== undefined && {
 				createScalars: held.createScalars,
 			}),
@@ -1592,6 +1594,7 @@ function sharedCloseReasons(
 	close: CaseOperation,
 	placement: Extract<CasePlacement, { kind: "basic" }>,
 ): PlacementIneligibility[] {
+	if (caseHasSubmittedAttribution(close)) return [SUBJECT_CANNOT_HOLD];
 	const planned = corePlan(doc, formUuid, {
 		moduleKind: "basic",
 	}).placements.get(close.uuid);

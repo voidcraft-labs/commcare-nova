@@ -111,6 +111,7 @@ import {
 	type Expression,
 	fixedLocation,
 	formField,
+	now,
 	ownerLocationAtLevel,
 	storageAssignmentConstraint,
 	term,
@@ -1159,6 +1160,68 @@ export function CaseOperationDetailCanvas({
 							/>
 						)}
 					</div>
+				</Section>
+
+				<Section
+					title="Change attribution"
+					description="Set the date, time or worker recorded for this case change."
+				>
+					{(
+						[
+							{
+								property: "modifiedAt",
+								slot: "case_operation_modified_at",
+								title: "Change date and time",
+								defaultLabel: "Use the form’s completion time",
+								seed: now,
+							},
+							{
+								property: "modifiedBy",
+								slot: "case_operation_modified_by",
+								title: "Recorded worker",
+								defaultLabel: "Use the submitting worker",
+								seed: actingUser,
+							},
+						] as const
+					).map(({ property, slot, title, defaultLabel, seed }) => {
+						const value = operation[property];
+						const next = { ...operation, [property]: seed() };
+						return value === undefined ? (
+							<AddSlotButton
+								key={property}
+								label={`Set ${title.toLowerCase()}`}
+								disabled={!operationCanEdit || !view.editVerdict(next).ok}
+								onClick={() => commit(next)}
+							/>
+						) : (
+							<div key={property} className="space-y-2">
+								<h3 className="text-sm">{title}</h3>
+								<ExpressionSlotEditor
+									slot={{
+										entity: "form",
+										uuid: formUuid,
+										slot,
+										member: { operationUuid },
+									}}
+									value={value}
+									onChange={(expression) =>
+										commit({ ...operation, [property]: expression })
+									}
+									{...editorScope}
+								/>
+								<Button
+									type="button"
+									variant="ghost"
+									disabled={!operationCanEdit}
+									onClick={() =>
+										commit({ ...operation, [property]: undefined })
+									}
+								>
+									{defaultLabel}
+								</Button>
+							</div>
+						);
+					})}
 				</Section>
 
 				{operation.action !== "close" && (

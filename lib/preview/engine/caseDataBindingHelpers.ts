@@ -2816,6 +2816,7 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly startedAt?: string;
 	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
 	readonly reads: OpeningReadSet;
@@ -3088,6 +3089,8 @@ function operationFormFieldRefs(
 			operation.name,
 			operation.owner,
 			operation.ownerAfterCreate?.value,
+			operation.modifiedAt,
+			operation.modifiedBy,
 			operation.rename,
 			operation.retypeExpression,
 			operation.action === "create" ? operation.typeExpression : undefined,
@@ -3826,6 +3829,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 				bindProgramChoices(calc.calculate, expressionFacts(doc).options),
 			);
 	}
+	const startedAt = args.opening?.startedAt ?? args.testOpening?.startedAt;
 	const openingDatums = args.opening?.datums ?? args.testOpening?.datums;
 	const openingCreateIds =
 		args.opening?.caseCreateIds ?? args.testOpening?.createIds;
@@ -3833,6 +3837,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 		...ordinaryStructure,
 		program: {
 			formUuid,
+			...(startedAt !== undefined && { formStartedAt: startedAt }),
 			operations: envelopeOperations,
 			...(ownCase === undefined ? {} : { ownCase }),
 			...(entryCaseKeys.size > 0 && { entryCaseKeys }),

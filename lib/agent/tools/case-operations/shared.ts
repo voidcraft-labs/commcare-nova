@@ -388,8 +388,22 @@ function validateRetypeInput(
 		});
 }
 
+const attributionInputShape = {
+	modifiedAt: valueSchema
+		.optional()
+		.describe(
+			"Date and time recorded by this case change. Omit to use the form’s completion time.",
+		),
+	modifiedBy: valueSchema
+		.optional()
+		.describe(
+			"Worker ID recorded by this case change. Omit to use the submitting worker.",
+		),
+};
+
 const createOperationInputSchema = z
 	.strictObject({
+		...attributionInputShape,
 		...retypeInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("create"),
@@ -469,6 +483,7 @@ const createOperationInputSchema = z
 
 const updateOperationInputSchema = z
 	.strictObject({
+		...attributionInputShape,
 		...retypeInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("update"),
@@ -522,6 +537,7 @@ const updateOperationInputSchema = z
 
 const closeOperationInputSchema = z
 	.strictObject({
+		...attributionInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("close"),
 		caseType: caseTypeInputSchema,
@@ -549,6 +565,7 @@ const closeOperationInputSchema = z
  */
 export const ownOperationInputSchema = z
 	.strictObject({
+		...attributionInputShape,
 		action: z.literal("own"),
 		name: valueSchema.optional(),
 		nameOnlyIfChanged: renameOnlyIfChangedInputSchema.describe(
@@ -608,6 +625,8 @@ export function resolveOwnCaseOperationInput(
 		uuid: existing.uuid,
 		id: existing.id,
 		action: "own",
+		...(input.modifiedAt !== undefined && { modifiedAt: input.modifiedAt }),
+		...(input.modifiedBy !== undefined && { modifiedBy: input.modifiedBy }),
 		...(input.name !== undefined && { name: input.name }),
 		...(input.nameOnlyIfChanged !== undefined && {
 			nameOnlyIfChanged: input.nameOnlyIfChanged,
@@ -639,6 +658,8 @@ export function resolveCaseOperationInput(
 		uuid,
 		id: input.id,
 		caseType: input.caseType ?? "",
+		...(input.modifiedAt !== undefined && { modifiedAt: input.modifiedAt }),
+		...(input.modifiedBy !== undefined && { modifiedBy: input.modifiedBy }),
 		...(input.condition !== undefined && { condition: input.condition }),
 		...(input.action !== "close" && {
 			...(input.retype !== undefined && { retype: input.retype }),

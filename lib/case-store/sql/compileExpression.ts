@@ -217,7 +217,9 @@ export function compileExpression(
 			}
 			return compileToday(ctx);
 		case "now":
-			return compileNow();
+			return expr.clock === "form-start"
+				? eb.cast(eb.val(ctx.bindings.formStartedAt ?? null), "timestamptz")
+				: compileNow();
 		case "id-of":
 			return compileBoundRef(
 				expr.opUuid,

@@ -7,6 +7,7 @@ import type { CaseRow } from "@/lib/case-store/store";
 import {
 	type BlueprintDoc,
 	type CaseType,
+	formContentUuid,
 	operationSavesOnlyChanged,
 	type Uuid,
 	uuidSchema,
@@ -146,6 +147,8 @@ export type SealedPreviewSelection = z.infer<
 >;
 
 export interface FormOpeningProjection {
+	/** The moment the worker reached the form, carried by its signed entry. */
+	readonly startedAt?: string;
 	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 	readonly recordSelection?: SealedPreviewSelection;
 	readonly endpointSearches?: readonly import("./xpathInstances").CompletedFormSearch[];
@@ -228,6 +231,24 @@ export interface FormOpeningState {
 
 /** These inputs first exist when this form entry opens. A missing binding
  * would otherwise let submission reinterpret the worker's choices. */
+export function formReadsStartingTime(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): boolean {
+	const content = formContentUuid(doc, formUuid);
+	return expressionSlotValues(doc, { entity: "form", uuid: content }).some(
+		({ expression }) => {
+			let observed = false;
+			walkExpression(expression, {
+				visitExpression(node) {
+					observed ||= node.kind === "now" && node.clock === "form-start";
+				},
+			});
+			return observed;
+		},
+	);
+}
+
 export function formNeedsOpeningEvidence(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -239,7 +260,8 @@ export function formNeedsOpeningEvidence(
 		form.activityKeyText !== undefined ||
 		form.caseSelections !== undefined ||
 		form.computedDatums?.length ||
-		form.openingAssignments?.length
+		form.openingAssignments?.length ||
+		formReadsStartingTime(doc, formUuid)
 	)
 		return true;
 	const operations = form.caseOperations ?? [];
