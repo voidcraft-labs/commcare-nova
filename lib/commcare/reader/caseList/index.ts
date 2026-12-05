@@ -69,7 +69,6 @@ import { keptMediaPaths, readProjectionInputs } from "../projectionInputs";
 import { applyExpressionClaim, provisionalDocument } from "../provisional";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sameXPathText } from "../syntaxCompare";
-import { parseTileGroupSourceIdentifier } from "./tileGroupingSyntax";
 import { ATTRIBUTE_PROPERTIES } from "./attributeColumns";
 import { nativeCalculationText } from "./calculationText";
 import {
@@ -103,7 +102,11 @@ import {
 	retainSortComparisons,
 } from "./order";
 import { withReadTexts } from "./readTexts";
-import { readResultDetailText } from "./resultDetailText";
+import {
+	readResultDetailText,
+	sameGuardedSearchResultFormula,
+} from "./resultDetailText";
+import { parseTileGroupSourceIdentifier } from "./tileGroupingSyntax";
 
 export { joinDetailColumns } from "./details";
 
@@ -337,7 +340,7 @@ function columnDifference(
 	screen: "short" | "long",
 	fieldHandedOff: boolean,
 	optimizationsOn: boolean,
-	normalizedResultText?: string,
+	resultCalculation?: { readonly fixedText?: string; readonly roster?: string },
 ): string | undefined {
 	// A load behavior as HQ keeps it (`columns.ts::storedLoadBehavior`).
 	const behavior = (column: JsonObject) =>
@@ -374,19 +377,29 @@ function columnDifference(
 				(_key, index) => `translated_row_${index}`,
 			);
 		};
-		if (
-			format === "translatable-enum"
-				? !sameXPathText(translated(stored, a), translated(ours, b))
-				: !sameField(a, b) &&
-					!(
-						normalizedResultText !== undefined &&
-						b.text !== undefined &&
-						sameJson(readResultDetailText(b.text), {
-							text: normalizedResultText,
-							localText: readResultDetailText(a.text ?? "")?.localText,
-						})
-					)
-		)
+		const translatedCalculation = format === "translatable-enum";
+		const originalText = translatedCalculation ? translated(stored, a) : a.text;
+		const printedText = translatedCalculation ? translated(ours, b) : b.text;
+		const same = translatedCalculation
+			? sameXPathText(originalText ?? "", printedText ?? "")
+			: sameField(a, b);
+		const sameResultGuard =
+			resultCalculation?.roster !== undefined &&
+			originalText !== undefined &&
+			printedText !== undefined &&
+			sameGuardedSearchResultFormula(
+				originalText,
+				printedText,
+				resultCalculation.roster,
+			);
+		const sameLiteralResult =
+			resultCalculation?.fixedText !== undefined &&
+			b.text !== undefined &&
+			sameJson(readResultDetailText(b.text), {
+				text: resultCalculation.fixedText,
+				localText: readResultDetailText(a.text ?? "")?.localText,
+			});
+		if (!same && !sameResultGuard && !sameLiteralResult)
 			return "schema:DetailColumn.field";
 	}
 	// HQ's build reads no header of a Search Only column (`detail_screen.py::Invisible`).
@@ -941,7 +954,13 @@ function listDifference(
 			"long",
 			handed.long.has(index),
 			mod.caseListConfig?.optimizations === true,
-			fixedText,
+			{
+				fixedText,
+				roster:
+					held?.kind === "calculated" && held.searchResultCalculation
+						? "results"
+						: undefined,
+			},
 		);
 		if (key !== undefined) return key;
 	}
@@ -956,6 +975,12 @@ function listDifference(
 	)
 		return "schema:Detail.columns";
 	for (const [position, { column, index }] of shortStored.entries()) {
+		const joined = reading.joined.columns.findIndex(
+			(one) => one.short === index,
+		);
+		const held = mod.caseListConfig?.columns.find(
+			(one) => one.uuid === reading.uuids[joined],
+		);
 		const key = columnDifference(
 			codes,
 			sourceCode(ctx),
@@ -965,6 +990,9 @@ function listDifference(
 			"short",
 			handed.short.has(index),
 			mod.caseListConfig?.optimizations === true,
+			held?.kind === "calculated" && held.searchResultCalculation
+				? { roster: "results" }
+				: undefined,
 		);
 		if (key !== undefined) return key;
 	}

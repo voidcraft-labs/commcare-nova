@@ -108,6 +108,44 @@ function rosterBranch(
 	}
 }
 
+function splitRosterFormula(
+	node: FormSyntax,
+	rosterName: string,
+): { readonly result: FormSyntax; readonly local: FormSyntax } | undefined {
+	const roster = readFormSyntax(
+		serializeWire(w.call("count", [resultRosterNode(rosterName)]), {
+			target: "hq-json",
+			interpolation: "none",
+		}).text,
+	);
+	if (!roster.ok || !roster.node) return;
+	const outer = call(node, "if", 3) ?? call(node, "cond", 3);
+	if (outer === undefined) return;
+	const branch = rosterBranch(outer[0], roster.node);
+	if (branch === "then") return { result: outer[1], local: outer[2] };
+	if (branch === "else") return { result: outer[2], local: outer[1] };
+}
+
+/** Compare both arms after recognizing two equivalent tests for a result row. */
+export function sameGuardedSearchResultFormula(
+	original: string,
+	printed: string,
+	rosterName: string,
+): boolean {
+	const source = readFormSyntax(original);
+	const emission = readFormSyntax(printed);
+	if (!source.ok || !source.node || !emission.ok || !emission.node)
+		return false;
+	const a = splitRosterFormula(source.node, rosterName);
+	const b = splitRosterFormula(emission.node, rosterName);
+	return (
+		a !== undefined &&
+		b !== undefined &&
+		sameSyntax(a.result, b.result) &&
+		sameSyntax(a.local, b.local)
+	);
+}
+
 /** Split an authored lazy roster choice into separately typed slots. A
  * Search-only screen can also keep an unguarded value when it has no local
  * evaluation. The reader checks supply and reachability before allowing it. */
@@ -121,13 +159,6 @@ export function readSearchResultFormula(
 ): { readonly result: string; readonly local?: string } | undefined {
 	const parsed = readFormSyntax(source);
 	if (!parsed.ok || !parsed.node) return;
-	const roster = readFormSyntax(
-		serializeWire(w.call("count", [resultRosterNode(options.roster)]), {
-			target: "hq-json",
-			interpolation: "none",
-		}).text,
-	);
-	const outer = call(parsed.node, "if", 3) ?? call(parsed.node, "cond", 3);
 	const readsAnswer = (root: FormSyntax): boolean => {
 		let found = false;
 		visitSyntax(root, (node) => {
@@ -137,17 +168,14 @@ export function readSearchResultFormula(
 		});
 		return found;
 	};
-	if (outer !== undefined && roster.ok && roster.node) {
-		const branch = rosterBranch(outer[0], roster.node);
-		if (branch !== undefined) {
-			const [result, local] =
-				branch === "then" ? [outer[1], outer[2]] : [outer[2], outer[1]];
-			if (readsAnswer(local)) return;
-			return {
-				result: source.slice(result.from, result.to),
-				local: source.slice(local.from, local.to),
-			};
-		}
+	const branches = splitRosterFormula(parsed.node, options.roster);
+	if (branches !== undefined) {
+		const { result, local } = branches;
+		if (readsAnswer(local)) return;
+		return {
+			result: source.slice(result.from, result.to),
+			local: source.slice(local.from, local.to),
+		};
 	}
 	if (options.searchOnly && readsAnswer(parsed.node)) return { result: source };
 }

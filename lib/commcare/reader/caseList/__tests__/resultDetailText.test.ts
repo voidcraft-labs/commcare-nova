@@ -84,81 +84,88 @@ describe("Search result formula scope", () => {
 			}),
 		).toBeUndefined();
 	});
-	it("binds the case and two submitted prompts separately from the local projection", async () => {
-		const column = calculatedColumn(
-			testUuid("compound-search-details"),
-			"Search answers",
-			term(literal("Local")),
-			{ notOnList: true, visibleInList: false },
-		);
-		const doc = buildDoc({
-			modules: [
-				{
-					name: "Visits",
-					caseType: "patient",
-					caseListMenuItem: {},
-					caseSearchConfig: {},
-					caseListConfig: {
-						columns: [column],
-						listColumnOrder: [column.uuid],
-						detailColumnOrder: [column.uuid],
-						searchInputs: [
-							simpleSearchInputDef(
-								testUuid("compound-search-marker"),
-								"detail_marker",
-								"Marker",
-								"text",
-								"case_name",
-							),
-							simpleSearchInputDef(
-								testUuid("compound-search-district"),
-								"district",
-								"District",
-								"text",
-								"case_id",
-							),
+	it.each([false, true])(
+		"binds the case and two submitted prompts separately from the local projection (opposite guard: %s)",
+		async (inverted) => {
+			const column = calculatedColumn(
+				testUuid("compound-search-details"),
+				"Search answers",
+				term(literal("Local")),
+				{ notOnList: true, visibleInList: false },
+			);
+			const doc = buildDoc({
+				modules: [
+					{
+						name: "Visits",
+						caseType: "patient",
+						caseListMenuItem: {},
+						caseSearchConfig: {},
+						caseListConfig: {
+							columns: [column],
+							listColumnOrder: [column.uuid],
+							detailColumnOrder: [column.uuid],
+							searchInputs: [
+								simpleSearchInputDef(
+									testUuid("compound-search-marker"),
+									"detail_marker",
+									"Marker",
+									"text",
+									"case_name",
+								),
+								simpleSearchInputDef(
+									testUuid("compound-search-district"),
+									"district",
+									"District",
+									"text",
+									"case_id",
+								),
+							],
+						},
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [{ id: "note", kind: "text" }],
+							},
 						],
 					},
-					forms: [
-						{
-							name: "Visit",
-							type: "followup",
-							fields: [{ id: "note", kind: "text" }],
-						},
-					],
+				],
+			});
+			const outcome = await readLists(doc, {
+				edit: (app) => {
+					app.cloudcare_enabled = true;
+					const stored = app.modules[0].case_details.long.columns.find(
+						(one) => one.useXpathExpression === true,
+					);
+					if (!stored) throw new Error("No stored Details calculation.");
+					stored.field = inverted
+						? `if(0 >= count(current()/../../results), ${local}, ${result})`
+						: `if(${roster}, ${result}, ${local})`;
 				},
-			],
-		});
-		const outcome = await readLists(doc, {
-			edit: (app) => {
-				app.cloudcare_enabled = true;
-				const stored = app.modules[0].case_details.long.columns.find(
-					(one) => one.useXpathExpression === true,
-				);
-				if (!stored) throw new Error("No stored Details calculation.");
-				stored.field = `if(${roster}, ${result}, ${local})`;
-			},
-		});
-		expect(
-			closedCodes(outcome),
-			JSON.stringify(outcome.ctx.accounting.findings()),
-		).toEqual([]);
-		const list = listOf(outcome);
-		const stored = list.columns.find((one) => one.kind === "calculated");
-		expect(stored).toMatchObject({
-			kind: "calculated",
-			searchResultCalculation: { expression: { kind: "concat" } },
-		});
-		if (!stored?.searchResultCalculation)
-			throw new Error("No held Search calculation.");
-		expect(JSON.stringify(stored.searchResultCalculation.expression)).toContain(
-			list.searchInputs[1].uuid,
-		);
-		expect(JSON.stringify(stored.searchResultCalculation.expression)).toContain(
-			list.searchInputs[0].uuid,
-		);
-		expect(JSON.stringify(stored.expression)).not.toContain("searchInputUuid");
-	});
+			});
+			expect(
+				closedCodes(outcome),
+				JSON.stringify(outcome.ctx.accounting.findings()),
+			).toEqual([]);
+			const list = listOf(outcome);
+			const stored = list.columns.find((one) => one.kind === "calculated");
+			expect(stored).toMatchObject({
+				kind: "calculated",
+				searchResultCalculation: { expression: { kind: "concat" } },
+			});
+			if (!stored?.searchResultCalculation)
+				throw new Error("No held Search calculation.");
+			expect(
+				JSON.stringify(stored.searchResultCalculation.expression),
+			).toContain(list.searchInputs[1].uuid);
+			expect(
+				JSON.stringify(stored.searchResultCalculation.expression),
+			).toContain(list.searchInputs[0].uuid);
+			expect(JSON.stringify(stored.expression)).not.toContain(
+				"searchInputUuid",
+			);
+		},
+	);
 });
 
 describe("standalone Search result-detail text", () => {
