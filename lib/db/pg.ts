@@ -1047,6 +1047,7 @@ export interface AppHqCaseKeyAliasesTable {
 	remote_app_id: string;
 	wire_prefix: string;
 	local_prefix: string;
+	original_scope: ColumnType<unknown, string | null, never>;
 }
 
 export interface AppRecoveredCaseKeysTable {

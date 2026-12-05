@@ -4,11 +4,13 @@ import { sql, type Transaction } from "kysely";
 import type { AppDatabase } from "@/lib/db/pg";
 import {
 	type KeyedCaseScope,
+	keyedCaseScopeSchema,
 	saveToCasePlacementSchema,
 } from "@/lib/domain/placements";
 import { type Uuid, uuidSchema } from "@/lib/domain/uuid";
 
 export interface RetainedKeyNamespaces {
+	readonly aliases: ReadonlyMap<string, string>;
 	readonly scopes: ReadonlyMap<string, readonly KeyedCaseScope[]>;
 	readonly anchors: ReadonlyMap<string, KeyedCaseScope>;
 	readonly memberships: ReadonlyMap<
@@ -27,6 +29,7 @@ export async function readRetainedKeyNamespaces(
 	db: Transaction<AppDatabase>,
 	appId: string,
 	through: number,
+	target?: { deploymentId: string; remoteAppId: string },
 ): Promise<RetainedKeyNamespaces> {
 	const { rows } = await sql<{
 		form: string;
@@ -91,6 +94,29 @@ export async function readRetainedKeyNamespaces(
 			anchors.set(prefix, scope);
 		}
 
+	const aliases = new Map<string, string>();
+	if (target) {
+		const observations = await db
+			.selectFrom("app_hq_case_key_aliases")
+			.select(["wire_prefix", "local_prefix", "original_scope"])
+			.where("deployment_id", "=", target.deploymentId)
+			.where("remote_app_id", "=", target.remoteAppId)
+			.execute();
+		for (const { wire_prefix, local_prefix, original_scope } of observations) {
+			aliases.set(wire_prefix, local_prefix);
+			if (original_scope === null) continue;
+			const scope = keyedCaseScopeSchema.parse(original_scope);
+			const members = scopes.get(local_prefix) ?? new Map();
+			members.set(memberKey(scope), scope);
+			scopes.set(local_prefix, members);
+			anchors.set(local_prefix, scope);
+			memberships.set(scope.operationUuid, {
+				prefix: local_prefix,
+				caseType: scope.caseType,
+			});
+		}
+	}
+
 	for (const row of rows) {
 		const origin = originSchema.parse(row.origin);
 		const scope = {
@@ -116,6 +142,7 @@ export async function readRetainedKeyNamespaces(
 			members.set(memberKey(legacy), legacy);
 	}
 	return {
+		aliases,
 		scopes: new Map(
 			[...scopes].map(([key, members]) => [key, [...members.values()]]),
 		),

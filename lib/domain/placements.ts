@@ -50,7 +50,7 @@ export const basicPlacementSchema = z.discriminatedUnion("slot", [
 ]);
 export type BasicPlacement = z.infer<typeof basicPlacementSchema>;
 
-const keyedCaseScopeSchema = z.strictObject({
+export const keyedCaseScopeSchema = z.strictObject({
 	formUuid: uuidSchema,
 	operationUuid: uuidSchema,
 	caseType: caseTypeNameSchema.max(255),

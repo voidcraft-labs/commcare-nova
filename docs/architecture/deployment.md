@@ -441,7 +441,10 @@ the case IDs that belonged to it. The review uses those IDs when the
 restored key returns, including after a form has moved or been removed.
 The reader uses the target's recorded mapping to resolve a wire prefix.
 A candidate prefix that matches a locally derived Preview ID can also be
-literal HQ input and follows the observed deployment identity.
+literal HQ input and follows the observed deployment identity. The mapping
+retains the original scope when an app created in Nova first publishes its
+derived prefix. Adding a second block to an established new key uses that
+same namespace even if the original block previously used another one.
 The one-time repair writes verified legacy membership to the app's
 case-key history even if the original case change no longer appears in
 the current document. Install the case-key history schema before the
