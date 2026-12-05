@@ -1937,6 +1937,10 @@ function isBasicCyrillicEditorKey(name: string): boolean {
 		name.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 		/[Ѐ-ӿ]/u.test(name) &&
 		/^[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*$/u.exec(name)?.[0] === name &&
+		isPortableName(name, ["android"])
+	);
+}
+
 /** The first key Vellum assigns to each mapped question. Use HQ's
  * get_case_mappings order, including the open name and saved conflicts. */
 function firstBasicEditorMappings(
@@ -1968,10 +1972,6 @@ function firstBasicEditorMappings(
 	for (const [key, paths] of ordered)
 		for (const path of paths) if (!first.has(path)) first.set(path, key);
 	return first;
-}
-
-		isPortableName(name, ["android"])
-	);
 }
 
 /** The measured editor refusal is a write of a root text answer
@@ -2188,11 +2188,11 @@ function readUpdateMap(
 		: undefined;
 	if (bare !== undefined) {
 		parent.refuse("update", BASIC_CLAIMS.bareString, { name: bare[0] });
-	let firstEditorMappings: ReadonlyMap<string, string> | undefined;
 		return out;
 	}
 	const values = parent.map("update", "ConditionalCaseUpdate", mapClaim);
 	let isCyrillicEditorInput: ReturnType<typeof cyrillicEditorInput> | undefined;
+	let firstEditorMappings: ReadonlyMap<string, string> | undefined;
 	const loads = r.type === "followup" || r.type === "close";
 	const parentUserPath = (indices: readonly string[]) =>
 		indices.length === 2 && indices[0] === "parent" && indices[1] === "user";
@@ -2358,12 +2358,12 @@ function readUpdateMap(
 						cursor,
 						editorClaim === BASIC_CLAIMS.cyrillicEditorKey,
 					)
-		}
-		if (!facet && !viaFacet && !categoryOrState && !androidKey) {
 				) {
 					androidClaim = editorClaim;
 				}
 			}
+		}
+		if (!facet && !viaFacet && !categoryOrState && !androidKey) {
 			const named = propertyNameFinding(property, false);
 			if (named === "unrecognized") {
 				unrecognizedEntry(r, cursor, "schema:UpdateCaseAction.update");
