@@ -629,8 +629,9 @@ def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_i
 
 
 
+@pytest.mark.parametrize("search_filters", [False, True], ids=["all-supplied", "filtered-supplied"])
 def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_results(
-    hq, formplayer_runner, formplayer_documents, evidence,
+    hq, formplayer_runner, formplayer_documents, evidence, search_filters,
 ):
     """An endpoint query requests the selected IDs and keeps their related case data."""
     import json
@@ -648,9 +649,12 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
     seed = next(case for case in database.cases if case.case_type == "sample")
     household = replace(seed, case_id="arg-search-household", case_type="household", name="Related household")
     outside = replace(seed, case_id="arg-search-outside", owner_id="another-worker", name="On another restore",
-                      indices=(("parent", "household", household.case_id, "child"),))
-    control = replace(seed, case_id="arg-search-control", name="Not supplied")
-    held = replace(seed, case_id="arg-search-held", name="In the worker restore")
+                      indices=(("parent", "household", household.case_id, "child"),),
+                      properties=(*seed.properties, ("region", "north")))
+    control = replace(seed, case_id="arg-search-control", name="Not supplied",
+                      properties=(*seed.properties, ("region", "north")))
+    held = replace(seed, case_id="arg-search-held", name="In the worker restore",
+                   properties=(*seed.properties, ("region", "south")))
     database = replace(database, cases=(household, outside, control, held))
 
     def configure(config):
@@ -661,7 +665,7 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         search = {
             "properties": [{"name": "name", "label": "Name", "appearance": ""}],
-            "default_properties": [],
+            "default_properties": [{"property": "region", "defaultValue": "'north'"}] if search_filters else [],
             "custom_sort_properties": [],
             "auto_launch": True,
             "inline_search": True,
@@ -730,7 +734,8 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                     set(dict(request["params"]).get("case_id", ())) == {outside.case_id, held.case_id}
                     for request in replayed_search
                 ), replayed_search
-                assert sorted(fixture_text.split()) == sorted([outside.case_id, held.case_id])
+                expected = [outside.case_id] if search_filters else [outside.case_id, held.case_id]
+                assert sorted(fixture_text.split()) == sorted(expected)
                 assert observed["selected"] == ordered
                 assert observed["blocks"] == [(case_id, True) for case_id in ordered]
                 effects = _held(served.domain, [outside.case_id, held.case_id, household.case_id, control.case_id])
