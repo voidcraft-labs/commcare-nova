@@ -593,7 +593,11 @@ export function validateCaseOperations(
 		operations,
 	)) {
 		const wireOrderViolation = wireOrderViolations.get(operation.uuid);
-		if (wireOrderViolation !== undefined) {
+		if (
+			wireOrderViolation !== undefined &&
+			(wireOrderViolation.kind === "multiplicity-scope" ||
+				operation.placement?.kind !== "save-to-case")
+		) {
 			let message: string;
 			switch (wireOrderViolation.kind) {
 				case "multiplicity-scope":

@@ -1546,19 +1546,13 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         write_evidence(f"guarded-retype-{guard_shape}-reader-source", reading)
         [held] = retain.run_bundle([{"id": "guarded-retype-fallback", "mode": "first-read", "input": reading,
                                    "holds": [{"key": "app", "pointer": "", "value": None}]}])
-        if order_diverges:
-            assert held["kind"] == "account", held
-            assert "questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes" in {
-                finding["code"] for finding in held["findings"]
-            }, held["findings"]
-            return
         assert held["kind"] == "read", held.get("findings")
         doc = held["held"][0]["found"]
         [guarded] = [effect for form in doc["forms"].values() for effect in form.get("caseOperations", ())
                      if effect["id"] == "try_again"]
         if same_form_key:
             assert guarded["target"]["kind"] == "op"
-            assert ("noRetypeKeyGuard" in guarded["placement"]) is fixed_consumer_type
+            assert ("noRetypeKeyGuard" in guarded["placement"]) is (fixed_consumer_type or order_diverges)
             if disjoint_external_id:
                 assert [row["property"] for row in guarded["writes"]] == ["external_id"]
         else:

@@ -1277,6 +1277,14 @@ as stale/skewed — empty bindings would blank-write, and an ordinary-only
 fallback would silently skip committed semantics. `lib/preview/CLAUDE.md` and
 `lib/case-store/CLAUDE.md` own the envelope protocol and executor detail.
 
+The envelope resolves all blocks against one signed opening and its submitted
+answers. Core applies the physical block sequence. HQ groups blocks by
+received case ID, applies creates before separate update, index and close
+blocks, and keeps physical order within each rank. The database saves the HQ
+result. A signed receipt keeps the device’s values until the next restore,
+including when the physical case ID stays the same and its type changes.
+Save to Case guards and writes through a link keep their own block ranks.
+
 Wire facts the envelope rests on:
 
 - A `case_type` update rewrites only the type field: no property pruning, no value
