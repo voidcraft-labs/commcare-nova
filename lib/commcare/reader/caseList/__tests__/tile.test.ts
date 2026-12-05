@@ -49,6 +49,107 @@ describe("tiles", () => {
 		},
 	);
 
+	it("keeps numeric connection predicates distinct from conditions", () => {
+		expect(
+			parseTileGroupSourceIdentifier(
+				"*[@relationship = 'child'][position() mod 2 = 0][(position() * 2) - 2]/@relationship",
+			),
+		).toEqual({
+			identifier: "*",
+			key: "relationship",
+			predicates: [
+				{ kind: "is", field: "relationship", value: "child" },
+				{
+					kind: "compare-position",
+					operation: "=",
+					left: { operation: "mod", left: "position", right: 2 },
+					right: 0,
+				},
+				{
+					kind: "calculate-position",
+					value: {
+						operation: "-",
+						left: { operation: "*", left: "position", right: 2 },
+						right: 2,
+					},
+				},
+			],
+		});
+		expect(
+			parseTileGroupSourceIdentifier("*[boolean(position() div -0)]"),
+		).toEqual({
+			identifier: "*",
+			predicates: [
+				{
+					kind: "position-truth",
+					value: {
+						operation: "div",
+						left: "position",
+						right: { operation: "negate", value: 0 },
+					},
+				},
+			],
+		});
+	});
+
+	it("uses each predicate context for numeric and mixed condition branches", () => {
+		const child = { kind: "is", field: "relationship", value: "child" };
+		expect(
+			parseTileGroupSourceIdentifier(
+				"*[if(@relationship = 'child', position(), 0)]/@relationship",
+			),
+		).toEqual({
+			identifier: "*",
+			key: "relationship",
+			predicates: [
+				{
+					kind: "calculate-position",
+					value: {
+						operation: "choose",
+						when: child,
+						yes: "position",
+						no: 0,
+					},
+				},
+			],
+		});
+		const selected = {
+			kind: "compare-position",
+			operation: "=",
+			left: 1,
+			right: "position",
+		};
+		expect(
+			parseTileGroupSourceIdentifier(
+				"*[if(@relationship = 'child', 1.9, true())]",
+			),
+		).toEqual({
+			identifier: "*",
+			predicates: [
+				{
+					kind: "choose",
+					when: child,
+					yes: selected,
+					no: { kind: "constant", matches: true },
+				},
+			],
+		});
+		expect(
+			parseTileGroupSourceIdentifier(
+				"*/@relationship[if(. = 'child', 1.9, false())]",
+			),
+		).toEqual({
+			identifier: "*",
+			key: "relationship",
+			test: {
+				kind: "choose",
+				when: child,
+				yes: { kind: "constant", matches: true },
+				no: { kind: "constant", matches: false },
+			},
+		});
+	});
+
 	it("reads an explicit self step with no filter as the same connection", () => {
 		expect(
 			parseTileGroupSourceIdentifier("self::node()/child::parent"),
