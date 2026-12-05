@@ -20,6 +20,7 @@
  * take keeps or misses what it removes.
  */
 
+import { readFileSync } from "node:fs";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -88,6 +89,7 @@ import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
 } from "@/lib/domain/translationUnits";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { normalizeHqAppSource } from "../../hqSourceBaseline";
 import {
 	acceptanceInput,
@@ -2905,4 +2907,37 @@ describe("touchedBy", () => {
 				new Set(touched),
 			);
 		});
+});
+
+it("reviews and replays an HQ edit to a calculated case column’s language value", async () => {
+	const fixture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/calculated-detail-language.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const base = await readForLane({ ...fixture, claims: "counts" });
+	if (base.kind !== "read") throw new Error(JSON.stringify(base));
+	const replacement = fixture.source.body?.replace(
+		"worker-zone-2",
+		"worker-zone-review",
+	);
+	if (!replacement || replacement === fixture.source.body)
+		throw new Error("The source has no French language value.");
+	const incoming = await readForLane({
+		...fixture,
+		claims: "counts",
+		source: { ...fixture.source, body: replacement },
+	});
+	if (incoming.kind !== "read") throw new Error(JSON.stringify(incoming));
+	const plan = planFromDocuments({
+		ref: base.doc,
+		now: base.doc,
+		base: base.doc,
+		theirs: incoming.doc,
+		renamesSince: [],
+	});
+	expect(plan.kind, JSON.stringify(plan)).toBe("changes");
+	if (plan.kind !== "changes") throw new Error("Missing review");
+	expect(plan.target.localization).toEqual(incoming.doc.localization);
 });

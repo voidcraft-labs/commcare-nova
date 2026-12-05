@@ -156,3 +156,29 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
                     assert "" in actual, actual
                     assert not any(src.endswith("/animal_name.mp3") for src in actual if src), actual
     evidence("generated-menu-audio-address", observed)
+
+
+def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(hq, webapps_documents, evidence):
+    """A form hint can supply the exact path a different control reads."""
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.webapps import hq as webapps_hq
+
+    with webapps_hq.authored_project(webapps_documents["hq-media"], "A") as project:
+        from proof.matrix.bases.hq_media import HINT_IMAGE, UNUSED_IMAGE
+
+        author = Authoring(project.unit, {}, "hq-media", operation=project.unit.operation)
+        ops.set_json(author, project.app_id, "/translations/en/modules.m0.icon", HINT_IMAGE)
+        ops.set_json(author, project.app_id, "/translations/en/modules.m1.icon", UNUSED_IMAGE)
+        app = operations.held_app(project.unit, project.app_id)
+        strings = parse_app_strings(app.create_app_strings("en"))
+        assert strings["modules.m0.icon"] == HINT_IMAGE
+        assert strings["modules.m1.icon"] == UNUSED_IMAGE
+        assert HINT_IMAGE in app.get_module(1).get_form(0).all_media_paths(lang="en")
+        assert HINT_IMAGE not in app.get_module(0).all_media_paths(lang="en")
+        suite = etree.fromstring(app.create_media_suite())
+        locations = list(suite.xpath("./media/resource/location/text()"))
+        evidence("hint-carries-menu-picture", {"paths": locations, "menuPicture": HINT_IMAGE})
+        assert any(path.endswith("/data/note_count_hint.png") for path in locations), locations
+        assert not any(path.endswith("/data/unused_picture.png") for path in locations), locations

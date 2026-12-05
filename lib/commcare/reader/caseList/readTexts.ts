@@ -118,7 +118,11 @@ function writeReadTexts(
 			const entry = read && {
 				...read,
 				...authoredTranslationValueMode(current, read.value),
-				sourceFingerprint: current.sourceFingerprint,
+				// This value’s fallback is the code of its own language.
+				sourceFingerprint:
+					current.generated?.role === "detailLanguage"
+						? read.sourceFingerprint
+						: current.sourceFingerprint,
 			};
 			const held = languageEntries(localization, language);
 			const unchanged =
