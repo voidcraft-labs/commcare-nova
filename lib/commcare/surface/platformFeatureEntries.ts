@@ -187,6 +187,8 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"forms-and-case-writes/advanced-case-property-unicode-name",
 		"forms-and-case-writes/basic-android-case-property-name",
 		"forms-and-case-writes/basic-android-secondary-case-property-name",
+		"forms-and-case-writes/basic-child-android-case-property-name",
+		"forms-and-case-writes/basic-worker-android-case-property-name",
 		"forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
 		"forms-and-case-writes/basic-update-key-with-a-cyrillic-letter",
 	],
@@ -352,6 +354,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"link-column": [
 		"menus-and-case-lists/10-markdown-any-property-or-expression",
+	],
+	"search-choice-translation-label": [
+		"case-search/search-choice-translation-key-label",
 	],
 	"search-address-picker": [
 		"case-search/address-picker-on-a-search-screen",
