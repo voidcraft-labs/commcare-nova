@@ -96,6 +96,7 @@ import {
 	type FormNodeRef,
 	formReadNode,
 	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
 	type SlotContextRef,
 } from "./types";
 
@@ -1310,13 +1311,17 @@ export function slotContext(
 					: slot.slot === "case_operation_type_expression" ||
 							slot.slot === "case_operation_retype_expression"
 						? { kind: "value", type: "text" }
-						: {
-								kind: "assignment",
-								destinations: [...destinations],
-								...(facetText && {
-									identifierText: true as const,
-								}),
-							},
+						: slot.slot === "case_operation_target_expression" &&
+								operation.placement?.kind === "save-to-case" &&
+								operation.placement.keepTargetId
+							? { kind: "value" }
+							: {
+									kind: "assignment",
+									destinations: [...destinations],
+									...(facetText && {
+										identifierText: true as const,
+									}),
+								},
 				{
 					...(CASE_LOADING_FORM_TYPES.has(saved.type) &&
 						caseSelectionCardinality(module) === "multiple" &&
@@ -1635,6 +1640,45 @@ export function slotContext(
 				kind: "search",
 				module: moduleUuid,
 			});
+		if (isSearchChoiceSlot(slot.slot)) {
+			if (
+				input === undefined ||
+				!("options" in input) ||
+				input.options?.kind !== "query"
+			)
+				return undefined;
+			profile = slotProfile(
+				"form",
+				"global",
+				["SU", "HQ", "PV"],
+				slot.slot === "search_choice_rows"
+					? { kind: "value", many: true }
+					: { kind: "value" },
+				{ formAnswers: false, caseData: true, searchInputs },
+			);
+			if (
+				slot.slot !== "search_choice_rows" &&
+				"member" in slot &&
+				"searchInputUuid" in slot.member
+			) {
+				const source = input.options.rows;
+				const base = slotContext(
+					doc,
+					{ ...slot, slot: "search_choice_rows", member: slot.member },
+					lookupTables,
+					options,
+				);
+				if (!base) return undefined;
+				projectedNode = projectedNodeKind(source);
+				let selected = source;
+				while (selected.kind === "filtered-nodes") selected = selected.of;
+				const row =
+					selected.kind === "project"
+						? undefined
+						: expressionRowScope(selected, base);
+				rows = row ? [row] : [];
+			}
+		}
 		if (slot.slot === "search_input_options") {
 			if (
 				input === undefined ||

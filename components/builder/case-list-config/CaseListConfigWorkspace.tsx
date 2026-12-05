@@ -112,6 +112,7 @@ import {
 	type CaseSelection,
 	type CaseTileGrouping,
 	type Column,
+	type CommitOutcome,
 	caseListOrdersByMapping,
 	caseSearchConfigAfterFinalInputRemoval,
 	columnSupportsLoadBehavior,
@@ -128,14 +129,14 @@ import {
 	type OrdinaryCaseSearchConfig,
 	resultsTileFieldCount,
 	type SearchInputDef,
+	searchAddressDispatchType,
+	searchAddressSubscriptionTopics,
 	searchOpensOnList,
 	searchScreenTitleText,
 	searchWorkflow,
 	type TileCell,
 	tileRowLimit,
 	visibleSearchInputs,
-	searchAddressDispatchType,
-	searchAddressSubscriptionTopics,
 } from "@/lib/domain";
 import { formContextPatch } from "@/lib/domain/caseFormContext";
 import type { Expression } from "@/lib/domain/expression";
@@ -1407,7 +1408,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 			current,
 			next,
 		);
-		commitMany(
+		return commitMany(
 			withWorkflowAfterInputChange(docApi.getState(), [
 				searchInputUpdateMutation(
 					requireRetainedModuleUuid(moduleUuid),
@@ -2971,7 +2972,10 @@ interface ResolveInspectorArgs {
 	readonly caseType: string;
 	readonly onSearchConfigChange: (next: CaseSearchConfig) => void;
 	readonly replaceColumn: (uuid: string, next: Column) => void;
-	readonly replaceInput: (uuid: string, next: SearchInputDef) => void;
+	readonly replaceInput: (
+		uuid: string,
+		next: SearchInputDef,
+	) => CommitOutcome | undefined;
 	readonly onEditInputCondition: (
 		uuid: SearchInputDef["uuid"],
 		slot: SearchConditionSlot,
@@ -3421,7 +3425,7 @@ function SearchInputInspectorBody({
 	readonly caseTypes: ReturnType<typeof useEffectiveCaseTypes>;
 	readonly userProperties: ReturnType<typeof useUserProperties>;
 	readonly currentCaseType: string;
-	readonly onChange: (next: SearchInputDef) => void;
+	readonly onChange: (next: SearchInputDef) => CommitOutcome | undefined;
 	readonly onEditCondition: (slot: SearchConditionSlot) => void;
 	readonly searchScreenSettingsRemoved: readonly string[];
 	readonly searchActionSettingsPreserved: readonly string[];

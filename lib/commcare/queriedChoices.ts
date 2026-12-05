@@ -3,6 +3,7 @@ import type {
 	Expression,
 	FieldExpressionSlotRef,
 } from "@/lib/domain/expression/types";
+import type { QueriedSearchInputOptions } from "@/lib/domain/modules";
 import { w } from "./xpath/wire/builders";
 import type { WireExpr, WirePath, WireStep } from "./xpath/wire/tree";
 
@@ -24,6 +25,26 @@ export function queriedChoicePaths<T>(
 		label: lower(source.rowLabel, ref("choice_row_label")),
 		value: lower(source.rowValue, ref("choice_row_value")),
 		sort: source.rowSort && lower(source.rowSort, ref("choice_row_sort")),
+	};
+}
+
+/** Search projects the same queried rows without a primary form instance. */
+export function searchChoicePaths<T>(
+	source: QueriedSearchInputOptions,
+	lower: (
+		expression: Expression,
+		slot:
+			| "search_choice_rows"
+			| "search_choice_label"
+			| "search_choice_value"
+			| "search_choice_sort",
+	) => T,
+) {
+	return {
+		rows: lower(source.rows, "search_choice_rows"),
+		label: lower(source.rowLabel, "search_choice_label"),
+		value: lower(source.rowValue, "search_choice_value"),
+		sort: lower(source.rowSort ?? source.rowLabel, "search_choice_sort"),
 	};
 }
 
@@ -90,6 +111,21 @@ export function namedMainChoicePath(
 	if (!steps?.every((step) => step.axis === "child" && step.name !== undefined))
 		return undefined;
 	return `/${steps.map((step) => step.name).join("/")}`;
+}
+
+/** Core parses Search itemsets from a root context. Unlike a form itemset,
+ * Search does not require the label or value to descend from the selected row. */
+export function searchChoiceBindingProblem(
+	paths: ReturnType<typeof searchChoicePaths<WireExpr>>,
+): string | undefined {
+	const rows = absoluteReference(paths.rows, []);
+	if (!rows)
+		return "The Search choices need a path to the nodes available on the device.";
+	for (const part of ["label", "value", "sort"] as const) {
+		if (!absoluteReference(paths[part], rows))
+			return `The Search choice ${part} needs a path CommCare can resolve from each selected node.`;
+	}
+	return undefined;
 }
 
 export function choiceBindingProblem(

@@ -130,7 +130,8 @@ final class Screens {
         Lists.searches = request.optJSONArray("searches");
         Lists.lookupReturns = request.optJSONArray("caseLookupReturns");
         Lists.lookupReturnsByDetail = request.optJSONObject("caseLookupReturnsByDetail");
-        Lists.legacyLookupMode = request.optBoolean("caseLookupLegacyMode");
+        Lists.legacyLookupMode = request.has("caseLookupLegacyMode")
+                ? request.getBoolean("caseLookupLegacyMode") : null;
         Queries.answer = request.has("queryAnswer") ? request.getString("queryAnswer") : null;
         Queries.findsNothing = request.optBoolean("queryFindsNothing");
         Queries.namedAnswers = request.optJSONObject("searchAnswers");
