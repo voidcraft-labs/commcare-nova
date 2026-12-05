@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { Command } from "commander";
 import { closeCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import { readKeyedCaseIdentityArchive } from "./lib/keyedCaseIdentityArchive";
+import { caseKeyCheckpointConnection } from "./lib/keyedCaseOriginCheckpoint";
 import { keyedCaseOriginRepair } from "./lib/keyedCaseOriginRepair";
 import { runMain } from "./lib/main";
 
@@ -22,9 +23,11 @@ const options = new Command()
 		identityArchive?: string;
 	}>();
 runMain(async () => {
+	const checkpoint = caseKeyCheckpointConnection();
 	try {
 		const repair = keyedCaseOriginRepair(
 			await readKeyedCaseIdentityArchive(options.identityArchive),
+			checkpoint,
 		);
 		const plan = repair.verify(
 			JSON.parse(await readFile(options.plan, "utf8")),
@@ -37,6 +40,6 @@ runMain(async () => {
 			console.log(JSON.stringify({ appId: entry.appId, result }));
 		}
 	} finally {
-		await closeCaseStoreDatabase();
+		await Promise.all([closeCaseStoreDatabase(), checkpoint?.destroy()]);
 	}
 });
