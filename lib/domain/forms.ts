@@ -456,6 +456,20 @@ export const RESERVED_CASE_OPERATION_TYPES: ReadonlySet<string> = new Set([
 	"user-owner-mapping-case",
 ]);
 
+/** Whether the create can label a new ordinary record with a system type
+ * without granting it a worker identity or connecting it as a claim. */
+export function caseCreateHasNoManagedIdentity(
+	operation: CaseOperation,
+): boolean {
+	return (
+		operation.action === "create" &&
+		!operation.links?.length &&
+		!operation.writes?.some(
+			({ property }) => property === "external_id" || property === "hq_user_id",
+		)
+	);
+}
+
 /** Whether an update carries the worker guard that keeps a calculated
  * create's deterministic ID tied to its original type. */
 export function caseOperationProtectsAuthoredKey(

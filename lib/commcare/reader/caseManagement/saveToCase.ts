@@ -1913,15 +1913,6 @@ function readBlock(
 		primaryType.value !== alternateType.value
 	) {
 		const names = [primaryType.value, alternateType.value];
-		const reserved = names.find((type) =>
-			RESERVED_CASE_OPERATION_TYPES.has(type),
-		);
-		if (reserved !== undefined)
-			return fail(
-				SAVE_TO_CASE_CLAIMS.caseTypeXPath,
-				{ name: reserved, reason: "platform-owned-output" },
-				typeBind,
-			);
 		const choiceGuard = caseTypeChoiceGuard(xform, block, primaryType.value);
 		if (
 			names.every(

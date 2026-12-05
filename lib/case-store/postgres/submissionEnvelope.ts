@@ -62,6 +62,7 @@ import {
 	caseChoiceValueTokens,
 	caseIdScopeWithOrigin,
 	caseOperationProtectsAuthoredKey,
+	caseCreateHasNoManagedIdentity,
 	caseOperationRunsPerSelectedCase,
 	casePropertyDataTypes,
 	caseWriteValueField,
@@ -3207,8 +3208,15 @@ async function resolveOperationProgram(
 			(allocations.get(index)?.identity !== "fresh" ||
 				program.entryCaseKeys?.has(operation.uuid) === true)
 		)
+		const createsWithoutManagedIdentity =
+			allocations.get(index)?.identity === "fresh" &&
+			caseCreateHasNoManagedIdentity(operation);
+		let ordinarySystemLabel = false;
 			throw new SubmissionRejectedError({
 				kind: "target",
+			const choosesSystemLabel = RESERVED_CASE_OPERATION_TYPES.has(
+				operation.typeChoice.otherwise,
+			);
 				operationUuid: operation.uuid,
 				slot: "target",
 				reason: "not-found-or-out-of-scope",
@@ -3220,9 +3228,10 @@ async function resolveOperationProgram(
 				allocations.get(index)?.identity !== "fresh" ||
 				program.entryCaseKeys?.has(operation.uuid) === true ||
 				operation.caseType === operation.typeChoice.otherwise ||
-				RESERVED_CASE_OPERATION_TYPES.has(operation.typeChoice.otherwise) ||
+				(choosesSystemLabel && !createsWithoutManagedIdentity) ||
 				!program.caseTypeSchemas.has(operation.caseType) ||
-				(!operation.typeChoice.reapplyPrimaryAtEnd &&
+				(!choosesSystemLabel &&
+					!operation.typeChoice.reapplyPrimaryAtEnd &&
 					!program.caseTypeSchemas.has(operation.typeChoice.otherwise))
 			)
 				throw new SubmissionRejectedError({
@@ -3234,6 +3243,9 @@ async function resolveOperationProgram(
 					fieldUuids: [],
 				});
 			operation = {
+			ordinarySystemLabel =
+				choosesSystemLabel &&
+				RESERVED_CASE_OPERATION_TYPES.has(operation.caseType);
 				...operation,
 				caseType:
 					branch || operation.typeChoice.reapplyPrimaryAtEnd
@@ -3244,15 +3256,20 @@ async function resolveOperationProgram(
 		}
 		let neutralTextProperties: ReadonlySet<string> | undefined;
 		let deviceCaseType: string | undefined;
-		const readType = (value: unknown, expression: DomainExpression): string => {
+		const readType = (
+			value: unknown,
+			expression: DomainExpression,
+			createsWithoutManagedIdentity = false,
+		): string => {
 			const rawType = evaluatedText(value);
 			const deviceType = normalizeCaseScalarTextValue(rawType);
 			const caseType = receivedCaseDatetimeText(rawType);
 			if (
 				deviceType.length > MAX_CASE_TYPE_LENGTH ||
 				Array.from(caseType).length > MAX_CASE_TYPE_LENGTH ||
-				RESERVED_CASE_OPERATION_TYPES.has(deviceType) ||
-				RESERVED_CASE_OPERATION_TYPES.has(caseType)
+				(!createsWithoutManagedIdentity &&
+					(RESERVED_CASE_OPERATION_TYPES.has(deviceType) ||
+						RESERVED_CASE_OPERATION_TYPES.has(caseType)))
 			)
 				throw new SubmissionRejectedError({
 					kind: "expression",
@@ -3270,7 +3287,11 @@ async function resolveOperationProgram(
 		if (createsWithFormula && operation.typeExpression !== undefined)
 			operation = {
 				...operation,
-				caseType: readType(bag?.caseType, operation.typeExpression),
+				caseType: readType(
+					bag?.caseType,
+					operation.typeExpression,
+					createsWithoutManagedIdentity,
+				),
 			};
 		if (skippedRetypes.has(index))
 			operation = {
@@ -3298,9 +3319,17 @@ async function resolveOperationProgram(
 				(isSelectedEntryCaseTarget(operation.target) ||
 					(operation.target.kind === "session" &&
 						instance.envelope.advancedLoadBlock !== undefined)));
-		if (createsWithFormula || operation.retypeExpression !== undefined) {
+		if (
+			createsWithFormula ||
+			ordinarySystemLabel ||
+			operation.retypeExpression !== undefined
+		) {
 			const caseType = operation.retype ?? operation.caseType;
-			const schema = program.caseTypeSchemas.get(caseType);
+			const schema =
+				ordinarySystemLabel ||
+				(createsWithFormula && RESERVED_CASE_OPERATION_TYPES.has(caseType))
+					? undefined
+					: program.caseTypeSchemas.get(caseType);
 			const textProperties = new Set(
 				operation.writes
 					?.filter(

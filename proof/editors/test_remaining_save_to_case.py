@@ -329,33 +329,148 @@ def test_retyped_case_updates_keep_the_actual_type(hq, core_runner, editor_drive
                 assert case.findtext("kept") == expected
 
 
-def test_undeclared_type_choice_submits_the_selected_record_type(hq, core_runner, editor_driver, tmp_path):
-    with hq_check(BASE.configuration) as (state, record):
+@pytest.mark.parametrize(("variant", "alternate"), [
+    ("save_to_case_undeclared_type_without_primary_restore", "visit"),
+    ("save_to_case_choose_platform_owned_type", "commcare-user"),
+    ("save_to_case_choose_platform_owned_type", "commcare-case-claim"),
+    ("save_to_case_choose_platform_owned_type", "user-owner-mapping-case"),
+], ids=["ordinary-type", "worker-type", "claim-without-link", "mapping-without-link"])
+def test_undeclared_type_choice_submits_the_selected_record_type(
+    hq, core_runner, editor_driver, tmp_path, variant, alternate,
+):
+    from dataclasses import replace
+
+    from proof.editors import vellum
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(
-            state, editor_driver, "save_to_case_undeclared_type_without_primary_restore",
+            state, editor_driver, variant,
         )
-        source_app = operations.held_app(state, app_id)
-        assert "visit" not in {menu.case_type for menu in source_app.modules}
+        if alternate in {"commcare-case-claim", "user-owner-mapping-case"}:
+            author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+            def replace_alternate(root, _form):
+                [bind] = root.xpath(
+                    "//*[local-name()='bind' and contains(@nodeset, 'make_household/case/create/case_type')]",
+                )
+                original = bind.get("calculate")
+                assert "'commcare-user'" in original
+                bind.set("calculate", original.replace("'commcare-user'", f"'{alternate}'"))
+
+            ops.set_form_source(author, app_id, 0, 0, replace_alternate, what="choose a different computed type")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        for stage in ("hq-source", "nova-reopened"):
+            if stage == "nova-reopened":
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"computed-type-{alternate}")
+            source_app = operations.held_app(state, app_id)
+            assert alternate not in {menu.case_type for menu in source_app.modules}
+            form = source_app.get_module(0).get_form(0)
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            source = etree.fromstring(form.source.encode())
+            (guard,) = source.xpath("//*[local-name()='nova_guard_make_household_text']")
+            assert guard.get(f"{VELLUM}case_type") == "household"
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                for age, case_type in (("4", alternate), ("30", "household")):
+                    run = _survey_run(core_runner, application["app"], form, {
+                        "/data/age": age, "/data/full_name": "Named case",
+                    })
+                    assert run["end"] == "submitted", run["trace"][-1]
+                    submitted, _ = unmarked_submission(run)
+                    create, text_guard = etree.fromstring(submitted).iter(f"{CASE}case")
+                    assert create.get("case_id") == text_guard.get("case_id")
+                    assert create.findtext(f"{CASE}create/{CASE}case_type") == case_type
+                    assert text_guard.findtext(f"{CASE}update/{CASE}case_type") == case_type
+                    applied = operations.process_case_blocks(state, submitted)
+                    assert applied.refusal is None
+                    received = applied.touched[create.get("case_id")].case
+                    assert received.type == case_type
+                    write_evidence(f"received-{stage}-{case_type}", {
+                        "id": received.case_id, "type": received.type,
+                        "externalId": received.external_id, "form": submitted.decode(),
+                    })
+                    if case_type == alternate and variant == "save_to_case_choose_platform_owned_type":
+                        assert not received.external_id
+                        assert not received.indices
+                        assert received.case_json.get("hq_user_id") is None
+
+
+def test_hq_keeps_a_case_claim_authored_in_the_form_editor(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from proof.editors import vellum
+    from proof.matrix.variants.questions import _block
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_id_calculates_a_prefixed_uuid")
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def edit(root, _form):
+            from uuid import UUID
+
+            [model] = root.xpath("//*[local-name()='model']")
+            [group] = model.xpath("./*[local-name()='instance']/*/*[local-name()='nova_operations']")
+            space = etree.QName(group).namespace
+            xforms = etree.QName(model).namespace
+            host = "/data/nova_operations/make_household/case/@case_id"
+            owner = "/data/nova_operations/make_household/case/create/owner_id"
+            [host_owner] = model.xpath("./*[local-name()='bind' and @nodeset=$owner]", owner=owner)
+            host_owner.set("calculate", f"'{UUID(int=42).hex}'")
+            content, binds = _block(
+                "claim_host", "commcare-case-claim",
+                "<create><case_type/><case_name/><owner_id/></create>"
+                '<index><host case_type="household" relationship="extension"/></index>',
+                "uuid()",
+                [
+                    ("create/case_type", 'calculate="&apos;commcare-case-claim&apos;"'),
+                    ("create/case_name", 'calculate="&apos;commcare-case-claim&apos;"'),
+                    ("create/owner_id", 'calculate="/data/meta/userID"'),
+                    ("index/host", f'calculate="{host}"'),
+                ],
+            )
+            group.extend(etree.fromstring(
+                f'<nodes xmlns="{space}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>',
+            )[:])
+            rows = etree.fromstring(
+                f'<nodes xmlns="{xforms}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">{binds}</nodes>',
+            )[:]
+            case_id = rows.pop()
+            model.extend(rows)
+            model.append(etree.Element(f"{{{xforms}}}setvalue", ref=case_id.get("nodeset"),
+                                       value=case_id.get("calculate"), event="xforms-ready"))
+
+        ops.set_form_source(author, app_id, 0, 0, edit, what="let a worker keep the record the form assigns elsewhere")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        form = operations.held_app(state, app_id).get_form(form.unique_id)
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
-        source = etree.fromstring(form.source.encode())
-        (guard,) = source.xpath("//*[local-name()='nova_guard_make_household_text']")
-        assert guard.get(f"{VELLUM}case_type") == "household"
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
             assert application["admitted"], application["problems"]
-            for age, case_type in (("4", "visit"), ("30", "household")):
-                run = _survey_run(core_runner, application["app"], form, {
-                    "/data/age": age, "/data/full_name": "Named case",
-                })
-                assert run["end"] == "submitted", run.get("refusal")
-                submitted, _ = unmarked_submission(run)
-                create, text_guard = etree.fromstring(submitted).iter(f"{CASE}case")
-                assert create.get("case_id") == text_guard.get("case_id")
-                assert create.findtext(f"{CASE}create/{CASE}case_type") == case_type
-                assert text_guard.findtext(f"{CASE}update/{CASE}case_type") == case_type
-                applied = operations.process_case_blocks(state, submitted)
-                assert applied.refusal is None
-                assert applied.touched[create.get("case_id")].case.type == case_type
+            run = _survey_run(core_runner, application["app"], form, {"/data/full_name": "Referred household"})
+            assert run["end"] == "submitted", run["trace"][-1]
+            submitted, _ = unmarked_submission(run)
+            host, claim = [block for block in etree.fromstring(submitted).iter(f"{CASE}case")
+                           if block.find(f"{CASE}create") is not None]
+            applied = operations.process_case_blocks(state, submitted)
+            assert applied.refusal is None
+            host_record = applied.touched[host.get("case_id")].case
+            claim_record = applied.touched[claim.get("case_id")].case
+            [relationship] = claim_record.indices
+            assert (host_record.type, host_record.name) == ("household", "Referred household")
+            assert claim_record.type == "commcare-case-claim"
+            assert (relationship.identifier, relationship.relationship, relationship.referenced_id) == (
+                "host", "extension", host_record.case_id,
+            )
+            assert host_record.owner_id != claim_record.owner_id
+            assert claim_record.owner_id == claim.get("user_id")
+            write_evidence("authored-case-claim-hq-source", submitted.decode())
 
 
 @pytest.mark.parametrize("variant,conditional", [
@@ -619,121 +734,6 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     assert applied.touched[expected_id].case.type == "visit"
 
 
-@pytest.mark.parametrize(("write_note", "close_after", "root_writes_reason", "initial_type"), [
-    (False, False, False, "visit"),
-    (True, False, False, "visit"),
-    (False, True, False, "visit"),
-    (True, True, False, "visit"),
-    (True, True, True, "visit"),
-    (True, False, False, "household"),
-    (True, False, True, "household"),
-], ids=["name-only", "with-property", "both-close-name-only", "both-close-with-property",
-        "both-close-with-disjoint-properties", "close-before-type-replacement", "property-before-type-replacement"])
-def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
-    hq, core_runner, editor_driver, tmp_path, write_note, close_after, root_writes_reason, initial_type,
-):
-    from dataclasses import replace
-
-    from proof.editors import vellum
-    member_name = "New name"
-    keyed = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{member_name}"
-    stored = _case(keyed, _create(initial_type, "Earlier name"))
-    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-    restore.append(etree.fromstring(stored.encode()))
-    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
-    with hq_check(config) as (state, record):
-        variant = ("save_to_case_keyed_beside_root_close" if initial_type == "visit"
-                   else "save_to_case_keyed_beside_a_close_of_another_type")
-        app_id, form = _survey_with_case_change(state, editor_driver, variant)
-        if write_note or close_after or root_writes_reason:
-            author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
-
-            def edit(root, _form):
-                [case] = root.xpath("//*[local-name()='kid']/*[local-name()='case']")
-                if write_note:
-                    etree.SubElement(etree.SubElement(case, f"{CASE}update"), f"{CASE}note")
-                    [model] = root.xpath("//*[local-name()='model']")
-                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
-                        "nodeset": "/data/members/nova_operations/kid/case/update/note",
-                        "calculate": "'Unrelated note from the create'",
-                    })
-                if close_after:
-                    etree.SubElement(case, f"{CASE}close")
-                if root_writes_reason:
-                    [root_case] = root.xpath("//*[local-name()='shut']/*[local-name()='case']")
-                    root_case.insert(0, etree.Element(f"{CASE}update"))
-                    etree.SubElement(root_case[0], f"{CASE}closed_reason")
-                    [model] = root.xpath("//*[local-name()='model']")
-                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
-                        "nodeset": "/data/nova_operations/shut/case/update/closed_reason",
-                        "calculate": "'Last visit completed'",
-                    })
-
-            ops.set_form_source(author, app_id, 0, 0, edit, what="save and close the repeated case")
-        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved and not saved.page_errors, saved
-        assert "kid/case/@case_id" in saved.stored_source
-        form = operations.held_app(state, app_id).get_module(0).get_form(0)
-        for stage in ("hq-source", "nova-reopened"):
-            if stage == "nova-reopened":
-                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"repeat-root-close-{write_note}-{close_after}-{root_writes_reason}")
-            built = compare.build(state, app_id, record)
-            assert not built.errors, built.errors
-            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
-                assert application["admitted"], application["problems"]
-                run = _survey_run(core_runner, application["app"], form, {
-                    "/data/full_name": keyed, "/data/weight": "2.5",
-                    "/data/household_size": "1", "/data/members/member_name": member_name,
-                }, restore=etree.tostring(restore))
-                assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
-                submitted, _ = unmarked_submission(run)
-                blocks = [
-                    block for block in etree.fromstring(submitted).iter(f"{CASE}case")
-                    if block.get("case_id") == keyed
-                ]
-                assert [etree.QName(block.getparent()).localname for block in blocks] == [
-                    "shut", "kid", "nova_guard_kid_text",
-                ], submitted
-                root_close, repeated_create, text_guard = blocks
-                assert root_close.find(f"{CASE}close") is not None and root_close.find(f"{CASE}create") is None
-                assert (repeated_create.find(f"{CASE}close") is not None) == close_after
-                assert repeated_create.findtext(f"{CASE}create/{CASE}case_name") == member_name
-                assert repeated_create.findtext(f"{CASE}create/{CASE}case_type") == "visit"
-                assert [(etree.QName(leaf).localname, leaf.text) for leaf in text_guard.findall(f"{CASE}update/*")] == [
-                    ("case_type", "visit"),
-                ]
-                initial = operations.process_case_blocks(state, _submission(stored))
-                assert initial.refusal is None
-                applied = operations.process_case_blocks(
-                    state, submitted, cases=[initial.touched[keyed].case],
-                )
-                assert applied.refusal is None
-                result = applied.touched[keyed].case
-                assert (result.closed, result.name, result.type) == (True, member_name, "visit")
-                casedb = etree.fromstring(form_step(run)["caseDb"].encode())
-                (device_case,) = casedb.xpath("case[@case_id=$key]", key=keyed)
-                assert (device_case.get("status"), device_case.get("case_type")) == ("closed", "visit")
-                assert device_case.findtext("case_name") == member_name
-                if write_note:
-                    assert result.case_json["note"] == device_case.findtext("note") == "Unrelated note from the create"
-                if root_writes_reason:
-                    assert result.case_json["closed_reason"] == device_case.findtext("closed_reason") == "Last visit completed"
-
-
-@pytest.mark.parametrize("existing", [False, True], ids=["fresh-key", "existing-key"])
-@pytest.mark.parametrize("shared_write", [False, True], ids=["disjoint", "same-property"])
-def test_repeat_rows_can_each_close_the_case_created_under_their_shared_key(
-    hq, core_runner, editor_driver, tmp_path, existing, shared_write,
-):
-    from dataclasses import replace
-
-    from proof.editors import vellum
-    from proof.editors.conftest import write_evidence
-    from proof.matrix.variants.questions import _block
-
-    key = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:7"
-    earlier_case = _case(key, _create("household", "Earlier name"))
-    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
 @pytest.mark.parametrize(("length", "expected_pattern"), [
     (None, r"household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"),
     (8, r"household-[0-9A-Z]{8}"),
@@ -1031,6 +1031,121 @@ def test_case_change_groups_keep_their_order_around_a_nested_repeat(
                 assert all(item.case.type == "visit" for item in applied.touched.values())
 
 
+@pytest.mark.parametrize(("write_note", "close_after", "root_writes_reason", "initial_type"), [
+    (False, False, False, "visit"),
+    (True, False, False, "visit"),
+    (False, True, False, "visit"),
+    (True, True, False, "visit"),
+    (True, True, True, "visit"),
+    (True, False, False, "household"),
+    (True, False, True, "household"),
+], ids=["name-only", "with-property", "both-close-name-only", "both-close-with-property",
+        "both-close-with-disjoint-properties", "close-before-type-replacement", "property-before-type-replacement"])
+def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
+    hq, core_runner, editor_driver, tmp_path, write_note, close_after, root_writes_reason, initial_type,
+):
+    from dataclasses import replace
+
+    from proof.editors import vellum
+    member_name = "New name"
+    keyed = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{member_name}"
+    stored = _case(keyed, _create(initial_type, "Earlier name"))
+    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+    restore.append(etree.fromstring(stored.encode()))
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
+        variant = ("save_to_case_keyed_beside_root_close" if initial_type == "visit"
+                   else "save_to_case_keyed_beside_a_close_of_another_type")
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        if write_note or close_after or root_writes_reason:
+            author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+            def edit(root, _form):
+                [case] = root.xpath("//*[local-name()='kid']/*[local-name()='case']")
+                if write_note:
+                    etree.SubElement(etree.SubElement(case, f"{CASE}update"), f"{CASE}note")
+                    [model] = root.xpath("//*[local-name()='model']")
+                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                        "nodeset": "/data/members/nova_operations/kid/case/update/note",
+                        "calculate": "'Unrelated note from the create'",
+                    })
+                if close_after:
+                    etree.SubElement(case, f"{CASE}close")
+                if root_writes_reason:
+                    [root_case] = root.xpath("//*[local-name()='shut']/*[local-name()='case']")
+                    root_case.insert(0, etree.Element(f"{CASE}update"))
+                    etree.SubElement(root_case[0], f"{CASE}closed_reason")
+                    [model] = root.xpath("//*[local-name()='model']")
+                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                        "nodeset": "/data/nova_operations/shut/case/update/closed_reason",
+                        "calculate": "'Last visit completed'",
+                    })
+
+            ops.set_form_source(author, app_id, 0, 0, edit, what="save and close the repeated case")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        assert "kid/case/@case_id" in saved.stored_source
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        for stage in ("hq-source", "nova-reopened"):
+            if stage == "nova-reopened":
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"repeat-root-close-{write_note}-{close_after}-{root_writes_reason}")
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                run = _survey_run(core_runner, application["app"], form, {
+                    "/data/full_name": keyed, "/data/weight": "2.5",
+                    "/data/household_size": "1", "/data/members/member_name": member_name,
+                }, restore=etree.tostring(restore))
+                assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
+                submitted, _ = unmarked_submission(run)
+                blocks = [
+                    block for block in etree.fromstring(submitted).iter(f"{CASE}case")
+                    if block.get("case_id") == keyed
+                ]
+                assert [etree.QName(block.getparent()).localname for block in blocks] == [
+                    "shut", "kid", "nova_guard_kid_text",
+                ], submitted
+                root_close, repeated_create, text_guard = blocks
+                assert root_close.find(f"{CASE}close") is not None and root_close.find(f"{CASE}create") is None
+                assert (repeated_create.find(f"{CASE}close") is not None) == close_after
+                assert repeated_create.findtext(f"{CASE}create/{CASE}case_name") == member_name
+                assert repeated_create.findtext(f"{CASE}create/{CASE}case_type") == "visit"
+                assert [(etree.QName(leaf).localname, leaf.text) for leaf in text_guard.findall(f"{CASE}update/*")] == [
+                    ("case_type", "visit"),
+                ]
+                initial = operations.process_case_blocks(state, _submission(stored))
+                assert initial.refusal is None
+                applied = operations.process_case_blocks(
+                    state, submitted, cases=[initial.touched[keyed].case],
+                )
+                assert applied.refusal is None
+                result = applied.touched[keyed].case
+                assert (result.closed, result.name, result.type) == (True, member_name, "visit")
+                casedb = etree.fromstring(form_step(run)["caseDb"].encode())
+                (device_case,) = casedb.xpath("case[@case_id=$key]", key=keyed)
+                assert (device_case.get("status"), device_case.get("case_type")) == ("closed", "visit")
+                assert device_case.findtext("case_name") == member_name
+                if write_note:
+                    assert result.case_json["note"] == device_case.findtext("note") == "Unrelated note from the create"
+                if root_writes_reason:
+                    assert result.case_json["closed_reason"] == device_case.findtext("closed_reason") == "Last visit completed"
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["fresh-key", "existing-key"])
+@pytest.mark.parametrize("shared_write", [False, True], ids=["disjoint", "same-property"])
+def test_repeat_rows_can_each_close_the_case_created_under_their_shared_key(
+    hq, core_runner, editor_driver, tmp_path, existing, shared_write,
+):
+    from dataclasses import replace
+
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.matrix.variants.questions import _block
+
+    key = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:7"
+    earlier_case = _case(key, _create("household", "Earlier name"))
+    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
     if existing:
         restore.append(etree.fromstring(earlier_case.encode()))
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
