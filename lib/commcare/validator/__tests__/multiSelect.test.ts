@@ -631,6 +631,7 @@ describe("multi-select absolute validation", () => {
 		}
 		doc.modules[listing] = {
 			uuid: listing,
+			id: "visit_route",
 			name: "Visit route",
 			formsFromMenu: { menuUuid: TARGET_MODULE },
 			...(ownList && {
@@ -642,7 +643,8 @@ describe("multi-select absolute validation", () => {
 		const link = doc.forms[SOURCE_FORM].formLinks?.[0];
 		if (!link) throw new Error("Expected the collection link.");
 		link.target = { type: "form", moduleUuid: listing, formUuid: TARGET_FORM };
-		expectAdmittedDoc(doc);
+		if (ownList) expectAdmittedDoc(doc);
+		else expect(codes(doc)).toEqual(["MISSING_CASE_LIST_COLUMNS"]);
 		const datum = entrySessionDatums(doc, formLinkProjectionContext(doc), listing, TARGET_FORM)
 			.find((value) => value.nodeset);
 		if (!datum?.nodeset) throw new Error("Expected the listing's selection datum.");

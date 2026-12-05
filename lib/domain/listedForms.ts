@@ -1,7 +1,8 @@
 /** Which forms a worker can reach from one particular menu. Ownership remains in formOrder. */
 import type { BlueprintDoc } from "./blueprint";
+import { emptyCaseListConfig } from "./emptyCaseListConfig";
 import type { Form } from "./forms";
-import { emptyCaseListConfig, type Module } from "./modules";
+import type { Module } from "./modules";
 import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
