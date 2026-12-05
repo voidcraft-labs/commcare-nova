@@ -3242,6 +3242,8 @@ async function resolveOperationProgram(
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
 		const placement =
 			instance.envelope.physicalPlacement ?? operation.placement;
+		const usesCalculatedId =
+			placement?.kind === "save-to-case" && placement.keepTargetId === true;
 		const usesOpeningTarget =
 			instance.envelope.own ||
 			(placement?.kind === "save-to-case" &&
@@ -3409,7 +3411,9 @@ async function resolveOperationProgram(
 					const directSelection =
 						usesOpeningTarget && openingRows?.has(evaluated) === true;
 					const expectedSnapshotType =
-						(directSelection ? selected?.caseType : undefined) ??
+						(directSelection || usesCalculatedId
+							? selected?.caseType
+							: undefined) ??
 						instance.envelope.expressionSnapshotTypes.target ??
 						operation.caseType;
 					const verdict = validateCaseOperationTargetDescriptor(
@@ -3522,7 +3526,8 @@ async function resolveOperationProgram(
 		if (
 			restoredType !== undefined &&
 			restoredType !== operation.caseType &&
-			(instance.envelope.directTargetTypes?.has(restoredType) ||
+			(usesCalculatedId ||
+				instance.envelope.directTargetTypes?.has(restoredType) ||
 				(usesOpeningTarget && openingRows?.has(target.caseId)))
 		) {
 			const authoredCaseType = instance.authoredCaseType ?? operation.caseType;
@@ -3532,6 +3537,23 @@ async function resolveOperationProgram(
 				authoredCaseType,
 				envelope: { ...instance.envelope, operation },
 			};
+		}
+
+		if (usesCalculatedId && operation.retypeExpression === undefined) {
+			const schema = program.caseTypeSchemas.get(
+				operation.retype ?? operation.caseType,
+			);
+			const textProperties = new Set(
+				operation.writes
+					?.filter(
+						({ property, via }) =>
+							via === undefined &&
+							!schema?.properties?.some(({ name }) => name === property),
+					)
+					.map(({ property }) => property),
+			);
+			if (schema === undefined || textProperties.size > 0)
+				neutralTextProperties = textProperties;
 		}
 
 		const links: ResolvedLink[] = [];
@@ -5100,8 +5122,12 @@ async function applyOperationEffects(
 				caseId,
 				rank: "update",
 				apply: async () => {
-					const named = writes.findLast((write) => write.property === "case_name");
-					const owned = writes.findLast((write) => write.property === "owner_id");
+					const named = writes.findLast(
+						(write) => write.property === "case_name",
+					);
+					const owned = writes.findLast(
+						(write) => write.property === "owner_id",
+					);
 					const part = partitionWrites(
 						writes.filter(
 							(write) =>
@@ -5133,7 +5159,9 @@ async function applyOperationEffects(
 										case_name: storedText(named.value),
 									}),
 									...scalars,
-									...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+									...(Object.keys(patch).length > 0
+										? { properties: patch }
+										: {}),
 								},
 							},
 							part.copiedCaseLeaves,
