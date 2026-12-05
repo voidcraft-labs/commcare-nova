@@ -5406,15 +5406,15 @@ export function readSharedKeyedCaseScopes(
 ): ReadonlyMap<string, KeyedCaseScope[]> {
 	const groups = new Map<string, Map<string, KeyedCaseScope>>();
 	const joined = new Set<string>();
+	const previousGroups = ctx.input.knownSharedCaseKeys ?? new Map();
+	const memberKey = (scope: KeyedCaseScope) =>
+		JSON.stringify([scope.formUuid, scope.operationUuid, scope.caseType]);
 	const add = (prefix: string, scope: KeyedCaseScope) => {
 		const members = groups.get(prefix) ?? new Map<string, KeyedCaseScope>();
-		members.set(
-			JSON.stringify([scope.formUuid, scope.operationUuid, scope.caseType]),
-			scope,
-		);
+		members.set(memberKey(scope), scope);
 		groups.set(prefix, members);
 	};
-	for (const [prefix, scopes] of ctx.input.knownSharedCaseKeys ?? [])
+	for (const [prefix, scopes] of previousGroups)
 		for (const scope of scopes) add(prefix, scope);
 	for (const module of ctx.draft.modules)
 		for (const form of module.forms)
@@ -5425,6 +5425,17 @@ export function readSharedKeyedCaseScopes(
 					ctx.input.knownKeyedCaseOrigins?.get(one.target.idPrefix) ??
 					one.target.idPrefix;
 				if (ctx.input.knownNewCaseNamespaces?.has(prefix)) continue;
+				const scope = {
+					formUuid: form.uuid,
+					operationUuid: one.uuid,
+					caseType: one.caseType,
+				};
+				if (previousGroups.has(prefix)) {
+					// An active writer can join this namespace without making its
+					// old derived IDs members of the established group.
+					if (!groups.get(prefix)?.has(memberKey(scope))) joined.add(prefix);
+					continue;
+				}
 				const previous = ctx.input.knownKeyedCaseMembership?.get(one.uuid);
 				if (previous !== undefined && previous.prefix !== prefix) {
 					// This block follows its new key space. Its old Preview
@@ -5433,15 +5444,11 @@ export function readSharedKeyedCaseScopes(
 					if (!groups.has(prefix)) groups.set(prefix, new Map());
 					continue;
 				}
-				add(prefix, {
-					formUuid: form.uuid,
-					operationUuid: one.uuid,
-					caseType: one.caseType,
-				});
+				add(prefix, scope);
 			}
 	const shared = new Map<string, KeyedCaseScope[]>();
 	for (const [prefix, scopes] of groups)
-		if (joined.has(prefix) && !ctx.input.knownSharedCaseKeys?.has(prefix))
+		if (joined.has(prefix) && !previousGroups.has(prefix))
 			shared.set(prefix, []);
 		else if (scopes.size > 1 || joined.has(prefix))
 			shared.set(
