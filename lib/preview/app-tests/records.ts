@@ -7,15 +7,18 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import { readCases } from "../engine/caseDataBindingHelpers";
 import { previewNavigationMedia } from "../engine/navigationMedia";
+import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
 import {
 	retainSearchCalculation,
 	submittedSearchResultDetailAnswers,
 } from "../engine/searchResultDetailProjection";
+import { searchResultsSnapshotFromInstance } from "../engine/searchResultsSnapshot";
 import {
 	type ServerSearchWorld,
 	serverRecordsRead,
@@ -45,7 +48,43 @@ export function appTestSearchWorld(
 		timeZone: context.clock.timeZone,
 		restoreScope: context.restoreScope,
 		selections: state.selections,
+		earlierSearchAnswers: appTestRouteSearchAnswers(context, state),
 	};
+}
+
+/** The signed journey's navigation history owns the queries. A draft or
+ * a failed search cannot supply an earlier answer instance. */
+function appTestRouteSearchAnswers(
+	context: AppTestContext,
+	state: AppTestSessionState,
+) {
+	const answers = new Map<string, Readonly<Record<string, string>>>();
+	for (let index = state.history.length - 1; index >= 0; index--) {
+		const frame = state.history[index];
+		if (
+			frame.kind === "form" ||
+			frame.kind === "home" ||
+			frame.kind === "device-home"
+		)
+			break;
+		if (
+			frame.kind !== "records" ||
+			!frame.completedInlineSearch ||
+			answers.has(frame.moduleUuid) ||
+			!(state.selections[frame.moduleUuid]?.cases.length ?? 0)
+		)
+			continue;
+		const inputs =
+			context.doc.modules[frame.moduleUuid].caseListConfig?.searchInputs ?? [];
+		const values = new Map(
+			frame.searchAnswers?.map(({ name, value }) => [name, value]),
+		);
+		answers.set(
+			frame.moduleUuid,
+			Object.fromEntries(searchInputInstanceValues(inputs, values, "tool")),
+		);
+	}
+	return answers;
 }
 
 /**
@@ -105,6 +144,7 @@ export async function prepareAppTestRecords(
 		screen: {
 			...screen,
 			searchAnswers: search.submitted,
+			completedInlineSearch: undefined as true | undefined,
 			resultDetails: undefined as Extract<
 				AppTestSessionState["screen"],
 				{ kind: "records" }
@@ -160,6 +200,12 @@ export async function appTestRecords(
 			screen.moduleUuid,
 			context.doc.formOrder[screen.moduleUuid]?.[0],
 		);
+	screen.resultSnapshot = undefined;
+	const retainInstance =
+		searched &&
+		menu.caseListConfig?.detailTabs?.some(
+			({ rowSource }) => rowSource !== undefined,
+		);
 	const result =
 		refusal !== undefined
 			? ({
@@ -170,17 +216,34 @@ export async function appTestRecords(
 			: read === undefined
 				? undefined
 				: await readingSurface("list", () =>
-						readCases(context.store, {
-							...read,
-							...(resultSearchAnswers && { resultSearchAnswers }),
-							...(automaticMaximum === undefined
-								? { page: { offset: screen.offset ?? 0, limit: 50 } }
-								: {
-										datumOrder: true,
-										automaticMaximum,
-										...(boundedFlatClose && { boundedFlatClose: true }),
-									}),
-						}),
+						readCases(
+							context.store,
+							{
+								...read,
+								...(resultSearchAnswers && { resultSearchAnswers }),
+								...(automaticMaximum === undefined
+									? { page: { offset: screen.offset ?? 0, limit: 50 } }
+									: {
+											datumOrder: true,
+											automaticMaximum,
+											...(boundedFlatClose && { boundedFlatClose: true }),
+										}),
+							},
+							retainInstance && read.searchPopulation?.request
+								? {
+										keepInstance: async (instance) => {
+											screen.resultSnapshot = searchResultsSnapshotFromInstance(
+												instance,
+												false,
+												read.searchResultStorage === "indexed"
+													? true
+													: undefined,
+											);
+											return undefined;
+										},
+									}
+								: undefined,
+						),
 					);
 	const detailIds = resultColumns.flatMap((column) =>
 		"onDetail" in column && column.onDetail ? [column.columnUuid] : [],
@@ -205,6 +268,8 @@ export async function appTestRecords(
 	// Each action serializes a completed read, so its launch and search share
 	// this one attempt. No caller can provide a stale or privileged launch.
 	const outcome = result && searchOutcomeFromLoad(result);
+	if (searched && moduleFormsReadSearch(menu) && outcome?.kind === "completed")
+		screen.completedInlineSearch = true;
 	const emptySearch =
 		search.hasSubmitted &&
 		outcome?.kind === "completed" &&

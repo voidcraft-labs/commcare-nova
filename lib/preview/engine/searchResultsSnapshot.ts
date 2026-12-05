@@ -13,7 +13,10 @@
 import "server-only";
 import type { CaseStore } from "@/lib/case-store";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
-import type { SearchResultInstance } from "@/lib/case-store/store";
+import type {
+	RestoreScope,
+	SearchResultInstance,
+} from "@/lib/case-store/store";
 import { SEARCH_RESULTS_CAP } from "@/lib/commcare/session";
 import {
 	type readCases,
@@ -108,5 +111,50 @@ export function searchResultsSnapshotFromInstance(
 		totalMatches: primaryIds.length,
 		...(selectableIds && { selectableIds }),
 		...(indexed && { indexed }),
+	};
+}
+
+/** Bound the response's plain worker data to the authorized case-store tenant.
+ * The receipt has already proved that the selected case was offered. */
+export function detailSearchSnapshot(
+	snapshot: SearchResultsSnapshot,
+	appId: string,
+	projectId: string,
+	restoreScope: RestoreScope,
+): import("@/lib/case-store/store").DetailSearchSnapshot {
+	return {
+		restoreScope,
+		rows: snapshot.rows.map((row) => ({
+			app_id: appId,
+			project_id: projectId,
+			case_id: row.case_id,
+			case_type: row.case_type,
+			case_name: row.case_name ?? "",
+			status: row.status ?? "open",
+			owner_id: row.owner_id,
+			external_id: row.external_id,
+			opened_on: row.opened_on === null ? null : new Date(row.opened_on),
+			modified_on: row.modified_on === null ? null : new Date(row.modified_on),
+			closed_on: null,
+			parent_case_id:
+				row.indices.find(({ identifier }) => identifier === "parent")
+					?.ancestor_id ?? null,
+			properties: row.properties,
+		})),
+		indices: snapshot.rows.flatMap((row) =>
+			row.indices.map(
+				({ identifier, ancestor_id, target_case_type, relationship }) => ({
+					case_id: row.case_id,
+					identifier,
+					ancestor_id,
+					target_case_type,
+					relationship:
+						relationship === "extension"
+							? ("extension" as const)
+							: ("child" as const),
+					depth: 1,
+				}),
+			),
+		),
 	};
 }

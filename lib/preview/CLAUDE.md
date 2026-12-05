@@ -1699,14 +1699,22 @@ Results rows, the pinned tile and Web Apps Details. Each surface passes its own 
 a number.
 
 Web Apps draws an independent Details grid when configured. Android draws ordinary
-labeled Details fields. A conditional tab reads the selected record. Preview
-reads no tab's records yet: a tab with a `rowSource` shows a note in place of
-its fields, and every field that reads such a tab's row
-(`detailTabs.ts::columnReadsDetailTabRow`) stays out of the calculated and
-related reads sent to the case store, whose compiler has no row scope for it.
-A signed app test can open an available
-tab by identity and expand the case context above a form. The selecting menu
-and case identify the data even when a different menu supplies the display.
+labeled Details fields. A conditional tab reads the selected record. A tab with
+a row source reads its own page of records under that selected case, through
+`readDetailRecordsPage`. The enclosing case read leaves out fields that need a
+tab's row. The tab then binds each case, lookup row or place and uses its own
+field values and ordering. The worker's restore supplies local cases, lookup
+rows and places. A Search Details opening holds the Search response and exact
+offered case identity in the signed Details frame. The response supplies its
+case values, links and order even after another worker changes a case. Explicit
+case database collections still use the worker's restore, including its
+submitted case changes, when the selected case came from Search.
+
+A signed app test can open a tab by identity, read its projected record rows and
+change pages. The selecting menu and case identify the data even when a different
+menu supplies the display. Older Search receipts remain readable for ordinary
+Details. The worker can run Search again to open a record tab from a receipt
+created before the response was retained.
 
 **The pinned tile is one rule over the session's held cases**
 (`pinnedCaseTile.ts::previewPinnedCaseTile`, drawn by
