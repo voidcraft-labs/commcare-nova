@@ -290,6 +290,45 @@ def test_hq_saves_a_generated_icon_address_android_cannot_resolve(
     ), visit
 
 
+@pytest.mark.parametrize(("address", "packaged"), [
+    ("jr://media/site/menu.png", True),
+    ("jr://media/site/menu.png", False),
+    ("jr://asset/site/menu.png", False),
+    ("jr://archive/unused-root/site/menu.png", False),
+], ids=["media-with-file", "media-without-file", "apk", "archive"])
+def test_translated_menu_icon_reference_mount_in_installed_android(
+    hq, android_documents, android_walk_evidence, address, packaged,
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.formplayer import hq as formplayer_hq
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents[DOCUMENT]
+    with published(document, None) as app:
+        change = apps.translated_menu_icon_mount(app, address, package_media_file=packaged)
+        with formplayer_hq.serve(app.unit, document, app.app_id, change=change) as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as files:
+                assert parse_app_strings(files.read("en/app_strings.txt").decode())["modules.m0.icon"] == address
+                assert ("commcare/media/site/menu.png" in files.namelist()) is packaged
+            blobs = Blobs()
+            result = nav(served, blobs, label="translated-icon-reference-mount", archive=archive, paths=[[]])
+            answer = blobs.get_json(result["answer"])
+    android_walk_evidence(answer)
+    assert answer["install"] == "Installed", answer
+    walk = answer["navs"][FIRST_MENU]
+    assert "raised" not in walk, walk
+    [item] = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
+    held = "raised NullPointerException" if address.startswith("jr://asset/") else packaged
+    assert item["image"] == {"uri": address, "held": held}, item
+
+
 def test_other_language_carrier_only_packages_a_generated_icon_when_the_profile_includes_it(
     hq, android_documents, android_walk_evidence
 ):

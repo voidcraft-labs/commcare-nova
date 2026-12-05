@@ -5157,9 +5157,14 @@ it.each([false, true])(
 	},
 );
 
-it.each(["training-1", "training-2"])(
-	"submits two independently addressed cases from one list through a signed link (%s)",
-	async (secondId) => {
+it.each([
+	["same", "training-1", "training-1", false],
+	["different", "training-1", "training-2", false],
+	["first unheld", "protected-other-worker", "training-2", true],
+	["second unheld", "training-1", "protected-other-worker", true],
+] as const)(
+	"keeps two independently addressed cases from one list through a signed link (%s)",
+	async (_variant, firstId, secondId, android) => {
 		const endpoint = { uuid: testUuid("signed-linked-pair"), id: "two_people" };
 		const { app, pool, request, device, doc, module } = await openPracticeForm(
 			3,
@@ -5171,6 +5176,7 @@ it.each(["training-1", "training-2"])(
 				form.entryPoint = endpoint;
 			},
 			true,
+			android ? androidDevice() : webAppsDevice(),
 		);
 		const form = doc.forms[request.form];
 		const choices = form.caseSelections?.filter(
@@ -5197,7 +5203,7 @@ it.each(["training-1", "training-2"])(
 				{
 					moduleUuid: module,
 					selectionUuid: first.uuid,
-					caseIds: ["training-1"],
+					caseIds: [firstId],
 				},
 			],
 		});
@@ -5210,15 +5216,40 @@ it.each(["training-1", "training-2"])(
 			}),
 		);
 		expect(carried).toEqual([
-			{ selection: first.uuid, caseId: "training-1" },
+			{ selection: first.uuid, caseId: firstId },
 			{ selection: second.uuid, caseId: secondId },
 		]);
+		const opening = {
+			...request,
+			run: result.launch.run ?? request.run,
+			entry: testUuid("visit-from-two-arguments"),
+			carried,
+		};
+		if (android) {
+			expect(result.blankCaseIds).toEqual(["protected-other-worker"]);
+			expect(result.launch.androidOpening).toBeDefined();
+			expect(await readFormOpeningAction(opening, device)).toMatchObject({
+				kind: "reopen",
+			});
+			expect(
+				await readFormOpeningAction(
+					{
+						...opening,
+						androidEntryPoint: result.launch.androidOpening,
+						carried: carried.map(({ selection, caseId }) => ({
+							selection,
+							caseId:
+								caseId === "training-1" || caseId === "training-2"
+									? "training-3"
+									: caseId,
+						})),
+					},
+					device,
+				),
+			).toMatchObject({ kind: "reopen" });
+		}
 		const opened = await readFormOpeningAction(
-			{
-				...request,
-				entry: testUuid("visit-from-two-arguments"),
-				carried,
-			},
+			{ ...opening, androidEntryPoint: result.launch.androidOpening },
 			device,
 		);
 		if (opened.kind !== "opening" || !opened.projection.complete)
@@ -5239,7 +5270,7 @@ it.each(["training-1", "training-2"])(
 				entryKey: testUuid("visit-from-two-arguments"),
 				attachmentRefs: [],
 				operationAnswers: { root: [{ fieldUuid, value: answer }], repeats: [] },
-				formOpening: { module, run: request.run, evidence: opened.evidence },
+				formOpening: { module, run: opening.run, evidence: opened.evidence },
 			},
 			app,
 			request.blueprintDigest,
@@ -5248,8 +5279,22 @@ it.each(["training-1", "training-2"])(
 			undefined,
 			device,
 			undefined,
-			request.run,
+			opening.run,
 		);
+		if (android) {
+			expect(
+				opened.projection.cases.rows.map(({ case_id }) => case_id),
+			).not.toContain("protected-other-worker");
+			expect(sent.kind, JSON.stringify(sent)).not.toBe("followup");
+			const { rows } = await pool.query(
+				`SELECT case_id FROM cases WHERE app_id = $1
+					AND (properties->>'first_note' = $2 OR properties->>'second_note' = $2
+						OR (case_id = 'protected-other-worker' AND properties->>'first_note' <> 'outside this restore'))`,
+				[app, answer],
+			);
+			expect(rows).toEqual([]);
+			return;
+		}
 		expect(sent.kind, JSON.stringify(sent)).toBe("followup");
 		const { rows } = await pool.query(
 			`SELECT case_id, properties->>'first_note' = $2 AS first,

@@ -17,6 +17,8 @@ import {
 } from "@/lib/domain/mediaPlacement";
 import { type MediaAssetId, mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import {
+	androidNavigationMediaPath,
+	isMountedNavigationAddress,
 	isNavigationIconAddress,
 	isRetainedNavigationAudioAddress,
 	isUnmappedNavigationRecording,
@@ -350,6 +352,10 @@ const generatedLocalAddress = take(
 	"application-and-settings/translations-generated-navigation-local-address-without-file",
 	"schema:Application.translations",
 );
+const generatedInstalledMediaAlias = take(
+	"application-and-settings/translations-generated-navigation-installed-media-alias",
+	"schema:Application.translations",
+);
 const generatedMediaNoEffect = account(
 	"application-and-settings/translations-generated-key-with-no-effect",
 	"schema:Application.translations",
@@ -367,6 +373,7 @@ defineClaims("menus.navMedia", {
 	generatedMenuAudioOutsideInstallation,
 	generatedMediaNoEffect,
 	generatedLocalAddress,
+	generatedInstalledMediaAlias,
 });
 type ReadNavigationMediaOverride =
 	| { readonly asset: string; readonly iconPackagedByLogo?: true }
@@ -707,8 +714,11 @@ function pathsNamedByMediaOverrides(ctx: ReadContext): ReadonlySet<string> {
 			typeof held.value === "string" &&
 			held.value &&
 			(locale.test(held.key) || caseImages.has(held.key))
-		)
+		) {
 			paths.add(held.value);
+			const installed = androidNavigationMediaPath(held.value);
+			if (installed) paths.add(installed);
+		}
 	}
 	generatedMediaOverridePaths.set(ctx, paths);
 	return paths;
@@ -869,6 +879,9 @@ function retainedLocalNavigationAddress(
 	override: AcceptedOverride,
 ): Claim<"take"> {
 	const { carrierClass, role, path, local } = override;
+	const translated = androidNavigationMediaPath(path);
+	if (translated && sourceBuildCarriesPath(ctx, translated))
+		return generatedInstalledMediaAlias;
 	if (
 		carrierClass === "Module" &&
 		role === "icon" &&
@@ -953,6 +966,14 @@ export function withReadNavigationMediaFiles(
 	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
 		const override = acceptedOverrides.get(held);
 		const local = override?.local;
+		const translated = override && androidNavigationMediaPath(override.path);
+		if (translated && sourceBuildCarriesPath(ctx, translated)) {
+			const resolved = ctx.input.media.resolve(translated);
+			if (resolved.kind === "asset") {
+				const asset = mediaAssetIdSchema.safeParse(resolved.assetId);
+				if (asset.success) preservePaths.add(asset.data);
+			}
+		}
 		if (!override || !local || !sourceBuildCarriesPath(ctx, override.path))
 			continue;
 		const { resolution, occurrence } = local;
@@ -1194,7 +1215,10 @@ function readOverrides(
 			pointer: `${held.json.pointer}/${pointerToken(held.key)}`,
 			slot,
 		};
-		if (isUnmappedNavigationRecording(path)) {
+		if (
+			isUnmappedNavigationRecording(path) ||
+			(mediaKind === "image" && isMountedNavigationAddress(path))
+		) {
 			overrides.set(tag, { address: path });
 			acceptedOverrides.set(held, {
 				language: tag,
