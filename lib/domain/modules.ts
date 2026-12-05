@@ -3984,11 +3984,28 @@ export const calculatedSortSchema = z
 	});
 export type CalculatedSort = z.infer<typeof calculatedSortSchema>;
 
+/** An exact property key in HQ's case-search index. It is sent as a request
+ * key, so it need not satisfy Nova's case-property authoring grammar. */
+export const searchIndexPropertyNameSchema = z
+	.string()
+	.refine(
+		(key) => SEARCH_INPUT_NAME_PATTERN.test(key) && !key.includes("/"),
+		"Use one stored case-property key without a relationship path.",
+	);
+
+/** A literal request key that cannot also be represented as a Nova case property. */
+export function isLiteralSearchIndexPropertyName(name: string): boolean {
+	return (
+		!authoredCasePropertyNameSchema.safeParse(name).success &&
+		searchIndexPropertyNameSchema.safeParse(name).success
+	);
+}
+
 /** A request evaluated on the Search screen before any record is chosen. */
 export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("property"),
-		property: authoredCasePropertyNameSchema,
+		property: searchIndexPropertyNameSchema,
 		ancestors: z.tuple([relationStepSchema], relationStepSchema).optional(),
 	}),
 	z.strictObject({ kind: z.literal("record-id") }),
@@ -4521,7 +4538,7 @@ export function searchAddressReceiverProblem(
 			const ids = [event.source, ...(event.otherSources ?? [])];
 			if (
 				event.namespace &&
-				!searchAddressSubscriptionKeepsNamespace("event" + event.namespace)
+				!searchAddressSubscriptionKeepsNamespace(`event${event.namespace}`)
 			)
 				return "source-link";
 			const sources = inputs.filter(
