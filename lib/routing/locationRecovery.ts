@@ -24,7 +24,7 @@ export function advanceLocationRecovery(
 	const target =
 		formerParentRecovery(segments, previous, doc) ??
 		recoverLocation(location, doc);
-	const canonical = serializePath(target);
+	const canonical = serializePath(target, doc);
 	const matches =
 		segments.length === canonical.length &&
 		segments.every((segment, index) => segment === canonical[index]);

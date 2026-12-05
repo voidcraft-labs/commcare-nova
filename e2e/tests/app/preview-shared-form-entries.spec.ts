@@ -3,6 +3,60 @@ import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder } from "../../lib/pageLoads";
 import { createSmokeContext } from "../../lib/smokeNetwork";
 
+test("a listed HQ form uses its own parent screen and saves the chosen member", {
+	tag: "@seed:shared-basic-menu",
+}, async ({ scenario, page }) => {
+	const { appId, route, form, label, moduleUuid, formUuid } = seedFor(
+		scenario,
+		"shared-basic-menu",
+	);
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	const main = page.locator("main");
+	await main.getByRole("button", { name: route }).click();
+	const cedar = main.getByRole("button", { name: /^Continue with Cedar\b/ });
+	await expect(cedar).toBeVisible();
+	await expect(main.getByRole("button", { name: /Maple/ })).toHaveCount(0);
+	await cedar.click();
+	await main
+		.getByRole("button", { name: /^View details for Juniper\b/ })
+		.click();
+	await expect(main.getByRole("button", { name: /Willow/ })).toHaveCount(0);
+	await main.getByRole("button", { name: "Continue", exact: true }).click();
+	await main.getByRole("button", { name: form, exact: true }).click();
+	await expect(page).toHaveURL((url) =>
+		url.pathname.endsWith(`/${moduleUuid}/forms/${formUuid}`),
+	);
+	const visit = "Visit from the Nova-edited HQ app";
+	await main.getByRole("textbox", { name: label, exact: true }).fill(visit);
+	await main.getByRole("button", { name: "Submit", exact: true }).click();
+	const connectionString = process.env.NOVA_DB_LOCAL_URL;
+	if (!connectionString)
+		throw new Error("This journey needs the smoke database.");
+	const pool = new Pool({ connectionString });
+	try {
+		await expect
+			.poll(
+				async () =>
+					(
+						await pool.query(
+							`SELECT case_name, properties->>'status_note' AS note FROM cases
+			 WHERE app_id=$1 AND case_type IN ('household', 'member') ORDER BY case_name`,
+							[appId],
+						)
+					).rows,
+			)
+			.toEqual([
+				{ case_name: "Cedar", note: null },
+				{ case_name: "Juniper", note: visit },
+				{ case_name: "Maple", note: null },
+				{ case_name: "Willow", note: null },
+			]);
+	} finally {
+		await pool.end();
+	}
+});
+
 test("a referral opens the shared questions and submits to the first chosen person", {
 	tag: "@seed:shared-form-entries",
 }, async ({ scenario, page, browser, baseURL }) => {

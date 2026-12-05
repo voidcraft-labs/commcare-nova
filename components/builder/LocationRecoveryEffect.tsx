@@ -62,7 +62,7 @@ export function LocationRecoveryEffect() {
 
 		const parts = pathname.split("/").filter(Boolean);
 		const basePath = `/${parts.slice(0, 2).join("/")}`;
-		const url = buildUrl(basePath, recovery.replacement);
+		const url = buildUrl(basePath, recovery.replacement, { modules });
 		pushBuilderHistory(url, true);
 	}, [loc, modules, forms, fields, formOrder, pathname, segments]);
 

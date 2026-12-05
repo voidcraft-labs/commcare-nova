@@ -5,6 +5,7 @@ import { isValidLocation, recoverLocation } from "../location";
 import type { Location } from "../types";
 
 const mod = testUuid("module");
+const listed = testUuid("menu listing the same form");
 const form = testUuid("form");
 const field = testUuid("field");
 function fixture() {
@@ -65,6 +66,24 @@ describe("location recovery boundaries", () => {
 			delete doc.modules[mod];
 			expect(isValidLocation(location, doc)).toBe(false);
 			expect(recoverLocation(location, doc)).toEqual({ kind: "home" });
+		},
+	);
+	it.each(["cases", "search-config", "detail-config", "data-review"] as const)(
+		"preserves %s with a case type supplied by the original menu",
+		(kind) => {
+			const doc = fixture();
+			doc.modules[listed] = {
+				uuid: listed,
+				name: "Listed visits",
+				formsFromMenu: { menuUuid: mod },
+			};
+			const location: Location = { kind, moduleUuid: listed };
+			expect(recoverLocation(location, doc)).toBe(location);
+			delete doc.modules[mod].caseType;
+			expect(recoverLocation(location, doc)).toEqual({
+				kind: "module",
+				moduleUuid: listed,
+			});
 		},
 	);
 
