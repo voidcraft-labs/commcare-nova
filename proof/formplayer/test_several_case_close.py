@@ -456,17 +456,21 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
 
 
 
-@pytest.mark.parametrize(("multiple_parent", "multiple_child", "module_link"), [
-    pytest.param(True, True, False, id="related-several-case-parent"),
-    pytest.param(False, True, False, id="scalar-parent-several-case-form-link"),
-    pytest.param(False, True, True, id="scalar-parent-several-case-menu-link"),
-    pytest.param(False, False, False, id="related-scalar-case-form-link"),
+@pytest.mark.parametrize(("multiple_parent", "multiple_child", "module_link", "parent_search"), [
+    pytest.param(True, True, False, None, id="related-several-case-parent"),
+    pytest.param(False, True, False, None, id="scalar-parent-several-case-form-link"),
+    pytest.param(False, True, True, None, id="scalar-parent-several-case-menu-link"),
+    pytest.param(False, False, False, None, id="related-scalar-case-form-link"),
+    pytest.param(False, False, False, "case-id-default", id="related-scalar-parent-search-keeps-case-id"),
+    pytest.param(False, False, False, "filtered-child", id="related-scalar-child-excluded-by-list-filter"),
+    pytest.param(False, False, False, "auto-filtered-child", id="related-scalar-child-excluded-with-auto-select"),
 ])
 def test_direct_arguments_supply_each_related_case(
     hq, core_runner, formplayer_runner, formplayer_documents, evidence,
-    multiple_parent, multiple_child, module_link,
+    multiple_parent, multiple_child, module_link, parent_search,
 ):
     """Keep HQ's actual build limits and a working two-argument control."""
+    import json
     from dataclasses import replace
 
     from proof.hq import operations
@@ -483,6 +487,9 @@ def test_direct_arguments_supply_each_related_case(
     child = replace(seed, case_id="arg-child", name="Child",
                     indices=(("parent", "parent_sample", parent.case_id, "child"),))
     control = replace(seed, case_id="arg-child-control", name="Child control")
+    filtered_child = parent_search in ("filtered-child", "auto-filtered-child")
+    if filtered_child:
+        control = replace(control, indices=child.indices)
     database = replace(database, cases=(parent, child, control))
     with apps.published(document, core_runner, "maximum") as published:
         unit, app_id = published.unit, published.app_id
@@ -491,6 +498,21 @@ def test_direct_arguments_supply_each_related_case(
         ops.set_json(author, app_id, "/modules/0/case_details/short/multi_select", multiple_parent)
         ops.set_json(author, app_id, "/modules/1/case_details/short/multi_select", multiple_child)
         app = operations.held_app(unit, app_id)
+        if parent_search == "case-id-default":
+            parent_config = {
+                "properties": [{"name": "name", "label": "Name", "appearance": ""}],
+                "default_properties": [{"property": "case_id", "defaultValue": f"'{parent.case_id}'"}],
+                "auto_launch": True, "inline_search": True, "instance_name": "parent_results",
+            }
+            body, content_type = ops.form_body([
+                ("type", json.dumps("case")), ("search_properties", json.dumps(parent_config)),
+            ])
+            ops.post(author, "edit_module_detail_screens", [app_id, app.modules[0].unique_id], body,
+                     content_type, "give the parent menu its own inline search and fixed initial case")
+        if filtered_child:
+            ops.set_json(author, app_id, "/modules/1/case_details/short/filter", "case_name = 'Child control'")
+            ops.set_json(author, app_id, "/modules/1/case_details/short/auto_select",
+                         parent_search == "auto-filtered-child")
         ops.set_json(author, app_id, "/modules/1/parent_select", {
             "active": True, "relationship": "parent", "module_id": app.modules[0].unique_id,
             "doc_type": "ParentSelect",
@@ -509,21 +531,34 @@ def test_direct_arguments_supply_each_related_case(
             return
         with apps.served(published, formplayer_runner, database=database, label="direct-related-scalars") as served:
             with served.run("direct-related-scalars"):
+                served.hq.capture_search_fixtures = True
                 web = apps.web(formplayer_runner, served)
                 opened = web.navigate([], route="get_endpoint", endpoint_id="argument_child",
                                       endpoint_args={"parent_id": parent.case_id, "case_id": child.case_id})
                 evidence("direct-related-case-form", opened)
+                if parent_search == "filtered-child":
+                    assert screen_kind(opened) == "entities" and not opened.get("notification"), opened
+                    assert [entity["id"] for entity in opened["entities"]] == [control.case_id]
+                    assert not served.hq.submissions
+                    return
                 assert screen_kind(opened) == "form" and opened["title"] == "Close sample", opened
                 result = web.submit(opened["session_id"], {})
                 assert result["status"] == "success", result
                 [submission] = served.hq.submissions
                 payload = etree.fromstring(submission.instance)
                 blocks = [(block.get("case_id"), block.find(CLOSE) is not None) for block in payload.iter(CASE)]
-                assert blocks == [(child.case_id, True)]
+                closed = control if filtered_child else child
+                untouched = child if filtered_child else control
+                assert blocks == [(closed.case_id, True)]
                 effects = _held(served.domain, [child.case_id, control.case_id, parent.case_id])
-                assert effects[child.case_id]["closed"]
-                assert not effects[control.case_id]["closed"] and not effects[parent.case_id]["closed"]
+                assert effects[closed.case_id]["closed"]
+                assert not effects[untouched.case_id]["closed"] and not effects[parent.case_id]["closed"]
                 evidence("direct-related-case-effects", effects)
+                if parent_search == "case-id-default":
+                    assert any(
+                        parent.case_id in dict(request.params).get("case_id", ())
+                        for request in served.hq.case_fixtures
+                    ), [(request.params, request.status) for request in served.hq.case_fixtures]
 
 
 @pytest.mark.parametrize("matched", [True, False], ids=["revealed-by-claim", "still-hidden-after-claim"])
