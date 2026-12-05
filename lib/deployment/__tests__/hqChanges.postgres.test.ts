@@ -7291,12 +7291,71 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		"direct key changes",
 		"a removed and restored Save to Case block",
 		"a previously published wire alias",
+		"a Nova-authored key returning from HQ",
+		"a fresh HQ key gaining another writer",
 	] as const)(
 		"reuses the original signed Preview case after %s",
 		async (scenario) => {
 			const source = keyedCreateApp();
-			const appId = await broughtIn(source, servedKeyedApp(2));
+			const novaAuthored = scenario === "a Nova-authored key returning from HQ";
+			const gainsWriter = scenario === "a fresh HQ key gaining another writer";
+			const appId = novaAuthored
+				? await h.seedAppWithBlueprint(source, {
+						id: source.appId,
+						owner: MEMBER,
+						projectId: E2E_PROJECT,
+					})
+				: await broughtIn(source, servedKeyedApp(2));
 			const target = scope(appId);
+			if (novaAuthored) {
+				await h.seedProjectMember(MEMBER, E2E_PROJECT, "owner");
+				await seedFixtureConnection(MEMBER);
+				const at = new Date().toISOString();
+				await deploymentStore.foldDeploymentAttempt(
+					target,
+					KEY_TARGET,
+					"preflight",
+					{ status: "succeeded", at },
+					{ ensure: true, expectedEndings: 0 },
+				);
+				const original = servedKeyedApp(1).source;
+				const normalized = normalizeHqAppSource(retainedBodyJson(original));
+				if ("malformed" in normalized) throw Error(normalized.malformed);
+				await deploymentStore.recordCreatedRemoteApp(target, KEY_TARGET, {
+					expectedEndings: 0,
+					remoteId: FIXTURE_REMOTE_APP_ID,
+					baseline: {
+						origin: "create",
+						remoteAppId: FIXTURE_REMOTE_APP_ID,
+						...stored(normalized.normalized as object, at),
+						ownership: OWNERSHIP,
+						novaRevision: null,
+						discard: null,
+						mediaFiles: { kind: "keep" },
+						firstPublish: { kind: "keep" },
+					},
+				});
+				const pushed = await publishOver(
+					appId,
+					original,
+					true,
+					servedKeyedApp(2).source,
+					1,
+				);
+				expect(pushed.outcome, JSON.stringify(pushed.outcome)).toMatchObject({
+					landed: true,
+				});
+				const firstAlias = await h
+					.db()
+					.selectFrom("app_hq_case_key_aliases")
+					.selectAll()
+					.executeTakeFirstOrThrow();
+				expect(firstAlias).toMatchObject({
+					wire_prefix: EMITTED_KEYED_PREFIX,
+					local_prefix: EMITTED_KEYED_PREFIX,
+					original_scope: { caseType: "sample" },
+				});
+			}
 			const identity = {
 				actorUserId: target.actorUserId,
 				ownerId: target.actorUserId,
@@ -7458,29 +7517,62 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				).toBe("brought-in");
 			};
 			if (removeBlock) await removeKey();
-			const changed = servedKeyedApp(
-				version++,
-				publishedAlias ? keyedPrefixIn("a new literal HQ namespace") : derived,
-			);
+			const replacement =
+				publishedAlias || novaAuthored || gainsWriter
+					? keyedPrefixIn("a new literal HQ namespace")
+					: derived;
+			const changed = servedKeyedApp(version++, replacement);
 			expect(
 				(await reviewAndBringIn(appId, source, changed)).outcome.kind,
 			).toBe("brought-in");
 			const temporary = await submit("new namespace");
 			expect(temporary).not.toBe(original);
-			if (removeBlock) await removeKey();
-			expect(
-				(
-					await reviewAndBringIn(
-						appId,
-						source,
-						servedKeyedApp(
-							version,
-							publishedAlias ? derived : EMITTED_KEYED_PREFIX,
-						),
-					)
-				).outcome.kind,
-			).toBe("brought-in");
-			expect(await submit("restored native namespace")).toBe(original);
+			if (gainsWriter) {
+				const firstForm = Object.values(source.forms)[0];
+				const [initial] = firstForm.caseOperations ?? [];
+				if (initial?.action !== "create")
+					throw Error("The case creation is missing.");
+				const extra = {
+					...initial,
+					uuid: testUuid("an extra writer in the fresh key space"),
+					id: "also_sample",
+				};
+				const withExtra = produce(source, (draft) => {
+					draft.forms[firstForm.uuid].caseOperations?.push(extra);
+				});
+				const extraPrefix = authoredCaseIdPrefix({
+					appId: source.appId,
+					formUuid: firstForm.uuid,
+					operationUuid: extra.uuid,
+					caseType: extra.caseType,
+				});
+				const added = servedHqApp(withExtra, version++, (xml) =>
+					xml
+						.replaceAll(EMITTED_KEYED_PREFIX, replacement)
+						.replaceAll(extraPrefix, replacement),
+				);
+				expect(
+					(await reviewAndBringIn(appId, source, added)).outcome.kind,
+				).toBe("brought-in");
+				expect(await submit("both writers in the fresh key space")).toBe(
+					temporary,
+				);
+			} else {
+				if (removeBlock) await removeKey();
+				expect(
+					(
+						await reviewAndBringIn(
+							appId,
+							source,
+							servedKeyedApp(
+								version,
+								publishedAlias ? derived : EMITTED_KEYED_PREFIX,
+							),
+						)
+					).outcome.kind,
+				).toBe("brought-in");
+				expect(await submit("restored native namespace")).toBe(original);
+			}
 			const rows = await db
 				.selectFrom("cases")
 				.select("case_id")

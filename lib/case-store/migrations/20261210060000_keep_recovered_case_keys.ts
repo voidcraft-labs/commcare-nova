@@ -19,6 +19,7 @@ export async function up(db: Kysely<unknown>) {
 			remote_app_id text NOT NULL,
 			wire_prefix text NOT NULL,
 			local_prefix text NOT NULL,
+			original_scope jsonb,
 			PRIMARY KEY (deployment_id, remote_app_id, wire_prefix)
 		)
 	`.execute(db);
