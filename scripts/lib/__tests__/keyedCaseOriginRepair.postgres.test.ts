@@ -26,6 +26,10 @@ import {
 } from "@/lib/deployment/hqSourceBaseline";
 import { recordPublishPlacements } from "@/lib/deployment/placements";
 import { servedHqApp } from "@/lib/deployment/reading/__tests__/servedHqApp";
+import {
+	applyDeploymentObservation,
+	foldDeploymentAttempt,
+} from "@/lib/deployment/store";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
@@ -59,7 +63,7 @@ import {
 } from "../keyedCaseOriginRepair";
 import { repairAuthoringBaseline } from "../repairAuthoringBaselines";
 
-const h = setupAppStateTestDb("hq_keyed_origins_");
+const h = setupAppStateTestDb("hq_keyed_origins_", { authSchema: "migrated" });
 const actor = "keyed-case-builder";
 const project = "keyed-case-project";
 const identity: ResolvedPreviewIdentity = {
@@ -229,6 +233,10 @@ it.each([
 	"removed-non-anchor",
 	"stopped-origin",
 	"displaced-origin",
+	"stopped-preflight",
+	"stopped-after-republish",
+	"displaced-after-republish",
+	"remote-missing",
 ] as const)(
 	"recovers shared keys across upgrade and restore: %s",
 	async (history) => {
@@ -245,6 +253,7 @@ it.each([
 			owner: actor,
 			projectId: project,
 		});
+		await h.seedProjectMember(actor, project, "owner");
 		await repairAuthoringBaseline(appId);
 		if (history === "between-snapshots") {
 			const addedForm = withBoth.forms[forms[0].formUuid];
@@ -288,13 +297,19 @@ it.each([
 		const base = await loadApp(appId);
 		if (!base) throw new Error("The app fixture is missing.");
 		const endedReason =
-			history === "stopped-origin"
+			history === "stopped-origin" ||
+			history === "stopped-after-republish" ||
+			history === "stopped-preflight"
 				? "stopped"
-				: history === "displaced-origin"
+				: history === "displaced-origin" ||
+						history === "displaced-after-republish"
 					? "claimed-elsewhere"
 					: undefined;
 		const stopped = endedReason !== undefined;
-		const removeFirstForm = history !== "both-forms" && !stopped;
+		const removeFirstForm =
+			history !== "both-forms" &&
+			history !== "remote-missing" &&
+			(!stopped || history.endsWith("-after-republish"));
 		const publishedRemoval = removeFirstForm && history !== "removed-locally";
 		const removedMember =
 			history === "removed-non-anchor" ? forms[1] : forms[0];
@@ -310,7 +325,7 @@ it.each([
 			? authoredCaseIdPrefix({ appId, ...firstScope })
 			: prefix;
 		let publishedRevision = base.mutation_seq;
-		const source = stopped
+		let source = stopped
 			? publishedSource(hydratePersistedBlueprint(base.blueprint), heldPrefix)
 			: JSON.stringify({ name: "Samples", modules: [] });
 		const deployment = await adopted(
@@ -403,8 +418,50 @@ it.each([
 		}
 
 		const created = [];
+		if (stopped || removeFirstForm || history === "remote-missing")
+			created.push(await submit(base, removedMember));
+		if (removeFirstForm) {
+			await commitGuardedBatch({
+				appId,
+				actorUserId: actor,
+				expectedProjectId: project,
+				kind: "autosave",
+				batchId: testUuid("remove a published keyed form"),
+				mutations: admitMutationBatch([
+					{ kind: "removeForm", uuid: removedMember.formUuid },
+				]),
+			});
+		}
+		if (publishedRemoval) {
+			const newer = await loadApp(appId);
+			if (!newer)
+				throw new Error("The app with one remaining form is missing.");
+			publishedRevision = newer.mutation_seq;
+			if (stopped)
+				source = publishedSource(
+					hydratePersistedBlueprint(newer.blueprint),
+					heldPrefix,
+				);
+			await h
+				.db()
+				.updateTable("app_deployment_baselines")
+				.set({
+					nova_revision: publishedRevision,
+					source_gzip: gzipSync(source),
+					source_bytes: Buffer.byteLength(source),
+					source_digest: createHash("sha256").update(source).digest("hex"),
+				})
+				.where("deployment_id", "=", deployment)
+				.execute();
+			if (history !== "removed-non-anchor")
+				await h
+					.db()
+					.deleteFrom("app_deployment_keyed_case_ids")
+					.where("deployment_id", "=", deployment)
+					.where("nova_operation_uuid", "=", removedMember.operationUuid)
+					.execute();
+		}
 		if (stopped) {
-			created.push(await submit(base, forms[0]));
 			await h
 				.db()
 				.transaction()
@@ -441,37 +498,49 @@ it.each([
 					.execute(),
 			).toEqual([]);
 		}
-		if (removeFirstForm) {
-			created.push(await submit(base, removedMember));
-			await commitGuardedBatch({
-				appId,
-				actorUserId: actor,
-				expectedProjectId: project,
-				kind: "autosave",
-				batchId: testUuid("remove a published keyed form"),
-				mutations: admitMutationBatch([
-					{ kind: "removeForm", uuid: removedMember.formUuid },
-				]),
-			});
+		if (history === "stopped-preflight") {
+			await foldDeploymentAttempt(
+				{ appId, projectId: project, role: "owner", actorUserId: actor },
+				{ server: "production", domain: "synthetic-samples" },
+				"preflight",
+				{ status: "succeeded", at: new Date().toISOString() },
+				{ ensure: true, expectedEndings: 1 },
+			);
 		}
-		if (publishedRemoval) {
-			const newer = await loadApp(appId);
-			if (!newer)
-				throw new Error("The app with one remaining form is missing.");
-			publishedRevision = newer.mutation_seq;
-			await h
+		if (history === "remote-missing") {
+			const mapping = await h
 				.db()
-				.updateTable("app_deployment_baselines")
-				.set({ nova_revision: publishedRevision })
+				.selectFrom("app_deployment_resources")
+				.select(["remote_id", "push_token"])
 				.where("deployment_id", "=", deployment)
-				.execute();
-			if (history !== "removed-non-anchor")
-				await h
-					.db()
-					.deleteFrom("app_deployment_keyed_case_ids")
-					.where("deployment_id", "=", deployment)
-					.where("nova_operation_uuid", "=", removedMember.operationUuid)
-					.execute();
+				.where("kind", "=", "app")
+				.executeTakeFirstOrThrow();
+			const at = new Date().toISOString();
+			const observed = await applyDeploymentObservation(
+				{ appId, projectId: project, role: "owner", actorUserId: actor },
+				{ server: "production", domain: "synthetic-samples" },
+				{
+					observedRemoteId: mapping.remote_id,
+					observedPushToken: mapping.push_token,
+					remoteRevision: null,
+					outcomes: [
+						[
+							"upload",
+							{
+								status: "failed",
+								at,
+								failure: {
+									code: "remote_app_missing",
+									message: "The HQ app is missing.",
+									details: [],
+								},
+							},
+						],
+					],
+				},
+			);
+			expect(observed.applied).toBe(true);
+			expect(observed.view.active[0]?.remoteMissingAt).toBeTruthy();
 		}
 		await softDeleteApp(appId, actor);
 		const {

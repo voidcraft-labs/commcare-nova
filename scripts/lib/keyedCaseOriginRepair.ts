@@ -20,6 +20,7 @@ import {
 	keyedCaseOriginFactsSchema,
 } from "../migrations/step7-keyed-cases";
 import { hqAdoptionRepair } from "./hqAdoptionRepair";
+import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
 import {
 	endedCaseKeySources,
 	endedKeyedCaseOriginFacts,
@@ -106,15 +107,18 @@ async function findHistoricScopes(
 				seq: end,
 			});
 			let previousForms: BlueprintDoc["forms"] | undefined;
-			foldCanonicalAppChangeSuffixBounded(inputs, (doc, projectId) => {
-				if (projectId !== scope.projectId || complete()) return;
-				if (doc.appId !== scope.appId)
-					throw new Error(
-						"The historical case-key fold belongs to a different app.",
-					);
-				if (previousForms === doc.forms) return;
-				previousForms = doc.forms;
-				for (const keyScope of heldKeyedScopes(doc)) match(keyScope);
+			foldCanonicalAppChangeSuffixBounded(inputs, {
+				projectBaseline: projectKeyedCaseHistory(scope.appId),
+				observe(doc, projectId) {
+					if (projectId !== scope.projectId || complete()) return;
+					if (doc.appId !== scope.appId)
+						throw new Error(
+							"The historical case-key fold belongs to a different app.",
+						);
+					if (previousForms === doc.forms) return;
+					previousForms = doc.forms;
+					for (const keyScope of heldKeyedScopes(doc)) match(keyScope);
+				},
 			});
 		}
 		end = start - 1;
@@ -201,36 +205,40 @@ export const {
 		for (const row of originRows) {
 			if (
 				!row.baselineRevision ||
-				published.has(row.deploymentId) ||
+				olderScopes.has(row.deploymentId) ||
 				!unknownLegacyRoots.has(targetPrefix(row))
 			)
 				continue;
 			const novaRevision = safePersistedSequence(row.baselineRevision);
-			const binding =
-				row.referenceFoldSeq && row.baselineDigest && row.baselineRemoteAppId
-					? {
-							appId: row.appId,
-							projectId: row.projectId,
-							deploymentId: row.deploymentId,
-							mappingToken: row.mappingToken,
-							remoteAppId: row.baselineRemoteAppId,
-							sourceDigest: row.baselineDigest,
-							novaRevision,
-							foldSeq: safePersistedSequence(row.referenceFoldSeq),
-						}
-					: undefined;
-			const reference = await loadFoldOperatorReference(tx, {
-				appId: row.appId,
-				novaRevision,
-				headSeq: coordinate.headSeq,
-				binding,
-			});
-			if (reference.kind !== "ok" || reference.projectId !== row.projectId)
-				throw new Error(
-					"The original case-key publication cannot be compared.",
-				);
-			published.set(row.deploymentId, reference.doc);
-			const referenceScopes = heldKeyedScopes(reference.doc);
+			let referenceDoc = published.get(row.deploymentId);
+			if (referenceDoc === undefined) {
+				const binding =
+					row.referenceFoldSeq && row.baselineDigest && row.baselineRemoteAppId
+						? {
+								appId: row.appId,
+								projectId: row.projectId,
+								deploymentId: row.deploymentId,
+								mappingToken: row.mappingToken,
+								remoteAppId: row.baselineRemoteAppId,
+								sourceDigest: row.baselineDigest,
+								novaRevision,
+								foldSeq: safePersistedSequence(row.referenceFoldSeq),
+							}
+						: undefined;
+				const reference = await loadFoldOperatorReference(tx, {
+					appId: row.appId,
+					novaRevision,
+					headSeq: coordinate.headSeq,
+					binding,
+				});
+				if (reference.kind !== "ok" || reference.projectId !== row.projectId)
+					throw new Error(
+						"The original case-key publication cannot be compared.",
+					);
+				referenceDoc = reference.doc;
+				published.set(row.deploymentId, referenceDoc);
+			}
+			const referenceScopes = heldKeyedScopes(referenceDoc);
 			const visiblePrefixes = new Set(
 				referenceScopes.map((scope) =>
 					authoredCaseIdPrefix({ appId: row.appId, ...scope }),
