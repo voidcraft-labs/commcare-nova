@@ -50,6 +50,7 @@ import {
 	walkPropertyRefs,
 } from "@/lib/domain/expression/walk";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
+import { locationFixtureCoordinateText } from "@/lib/organization/locationFixtureCoordinate";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import type {
 	XPathInstance,
@@ -845,16 +846,6 @@ const LOCATION_FIXTURE_FIELDS = [
 	"supply_point_id",
 ] as const;
 
-/** `numeric(20,10)` text, as HQ's `DecimalField(decimal_places=10)` reads
- * back and `str()` prints it. */
-function hqCoordinateText(value: string | null): string {
-	if (value === null) return "";
-	const negative = value.startsWith("-");
-	const unsigned = negative ? value.slice(1) : value;
-	const [whole = "0", fraction = ""] = unsigned.split(".");
-	return `${negative ? "-" : ""}${whole}.${fraction.padEnd(10, "0").slice(0, 10)}`;
-}
-
 /**
  * Places by site code, in code-point order. HQ sorts them in SQL
  * (`FlatLocationSerializer._get_fixture_node`: `order_by('site_code')`), and
@@ -910,8 +901,8 @@ export function locationsXPathInstance(
 				name: row.name,
 				site_code: row.siteCode,
 				external_id: row.externalId ?? "",
-				latitude: hqCoordinateText(row.latitude),
-				longitude: hqCoordinateText(row.longitude),
+				latitude: locationFixtureCoordinateText(row.latitude),
+				longitude: locationFixtureCoordinateText(row.longitude),
 				location_type: level.name,
 				supply_point_id: "",
 			};

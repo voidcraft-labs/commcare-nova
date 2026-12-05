@@ -28,6 +28,7 @@ import type {
 	CaseRowWithCalculated,
 	ConversionImpact,
 	CreatedChildCaseReceipt,
+	DetailFixtureRow,
 	DeviceCaseDatabase,
 	JsonObject,
 	JsonValue,
@@ -412,11 +413,29 @@ export type LoadFilterPreviewResult =
  * (`lib/commcare/caseTypeDepths.ts::caseTypeHopMap`). Empty for a
  * root case.
  */
+export interface DetailRecordPageRequest {
+	readonly tabId: string;
+	readonly offset: number;
+}
+
+export type DetailRecordPage = {
+	readonly offset: number;
+	readonly hasMore: boolean;
+} & (
+	| {
+			readonly kind: "cases";
+			readonly caseType: string;
+			readonly rows: readonly CaseRowWithCalculated[];
+	  }
+	| { readonly kind: "fixture"; readonly rows: readonly DetailFixtureRow[] }
+);
+
 export type LoadCaseDataResult =
 	| {
 			kind: "row";
 			row: CaseRowWithCalculated;
 			ancestors: ReadonlyArray<CaseRow>;
+			recordPage?: DetailRecordPage;
 	  }
 	| { kind: "missing" }
 	| PreviewUnavailableResult

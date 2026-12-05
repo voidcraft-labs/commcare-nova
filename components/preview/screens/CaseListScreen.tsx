@@ -299,6 +299,7 @@ import { useClaimSearchedCases } from "@/lib/preview/hooks/useClaimSearchedCases
 import { useEntryPointLaunch } from "@/lib/preview/hooks/useEntryPointLaunch";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import {
+	useCompletedStandingSearchAnswers,
 	usePreviewStandingSearchState,
 	useSetPreviewStandingSearchState,
 } from "@/lib/preview/hooks/usePreviewStandingSearch";
@@ -797,6 +798,7 @@ export function CaseListScreen({
 				: ordinaryStep,
 		[entryStep, ordinaryStep],
 	);
+	const earlierSearchAnswers = useCompletedStandingSearchAnswers();
 	const searchEnvironment = useMemo<PreviewSearchEnvironment>(
 		() => ({
 			doc: menuSource.doc,
@@ -804,6 +806,7 @@ export function CaseListScreen({
 			...(lookupStatus.kind === "data" && { lookup: lookupStatus.data }),
 			sessionData: stepSession.data,
 			caseDatabase: navigationDeviceCases.snapshot,
+			earlierSearchAnswers,
 			installationProfileUuid: language.profileUuid,
 			...(mod &&
 				moduleFormsReadSearch(mod) && {
@@ -820,6 +823,7 @@ export function CaseListScreen({
 			lookupStatus,
 			stepSession.data,
 			navigationDeviceCases.snapshot,
+			earlierSearchAnswers,
 			language.profileUuid,
 			mod,
 			entryStep?.command,
@@ -4552,6 +4556,24 @@ export function CaseListScreen({
 				row={displayedOpenCase}
 				displayContext={detailDisplayContext}
 				search={claimsAtResult}
+				recordRead={
+					moduleUuid
+						? {
+								appId,
+								moduleUuid,
+								blueprint: readDoc,
+								caseType: caseType?.name,
+								language: language.language,
+								caseListConfig: readConfig,
+								ancestorDepth: 0,
+								parentCase: parentCaseConstraint,
+								deviceScoped: true,
+								scopeKey: restoreScopeKey,
+								search: readsSearchResults,
+								positionScreen: "detail",
+							}
+						: undefined
+				}
 			/>
 			{/* The running app's confirm step ends in Continue: on to the
 			 *  case-loading form (or the form menu, when the module has more

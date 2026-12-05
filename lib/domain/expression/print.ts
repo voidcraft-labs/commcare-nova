@@ -43,7 +43,7 @@ export interface FormPrintContext {
 	readonly namedEntrySupply?: (datum: DatumRef) => string | undefined;
 	readonly datumId?: (datum: DatumRef) => string | undefined;
 	readonly searchResultsId?: (supplier?: Uuid) => string | undefined;
-	readonly searchChoiceAnswerInstance?: string;
+	readonly searchChoiceAnswerInstance?: (supplier?: Uuid) => string | undefined;
 	readonly selectedCasesId?: (module: Uuid) => string | undefined;
 	readonly tableTag?: (table: LookupTableId) => string | undefined;
 	readonly tableColumnName?: (
@@ -435,11 +435,16 @@ function printWith(
 					);
 				break;
 			}
-			case "search-field-nodes":
+			case "search-field-nodes": {
+				const instance = term.legacySearchInstance
+					? "search-input"
+					: (ctx.searchChoiceAnswerInstance?.(term.supplier) ??
+						"search-input:results");
 				emit(
-					`instance('${term.legacySearchInstance ? "search-input" : (ctx.searchChoiceAnswerInstance ?? "search-input:results")}')/input/${term.anyChild ? "*" : "field"}`,
+					`instance(${quoteXPathLiteral(instance)})/input/${term.anyChild ? "*" : "field"}`,
 				);
 				break;
+			}
 			case "session-user":
 				emit(
 					term.source === "worker-record"

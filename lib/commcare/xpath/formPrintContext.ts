@@ -82,9 +82,16 @@ export function formPrintContext(
 		contextNode: context.contextNode,
 		...(context.slot.entity === "module" &&
 			isSearchChoiceSlot(context.slot.slot) && {
-				searchChoiceAnswerInstance: searchInputInstanceForModule(
-					scope.doc.modules[context.slot.uuid],
-				),
+				searchChoiceAnswerInstance: (supplier?: typeof context.slot.uuid) => {
+					if (supplier === undefined)
+						return searchInputInstanceForModule(
+							scope.doc.modules[context.slot.uuid],
+						);
+					const name = context.searchChoiceSuppliers?.get(supplier);
+					return name === undefined
+						? undefined
+						: `search-input:results:${name}`;
+				},
 			}),
 		fieldPathSegments: (uuid) =>
 			form === undefined
