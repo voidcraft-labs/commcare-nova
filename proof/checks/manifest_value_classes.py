@@ -15650,6 +15650,15 @@ def advanced_android_unicode_key(use, manifest):
     return None if written is None else any(_advanced_android_unicode_property(*entry) for entry in written)
 
 
+def basic_child_android_unicode_key(use, manifest):
+    """The Basic child-case map keeps an Android-readable key."""
+    at = _json(use)
+    written = _written_properties(at) if at is not None else None
+    return None if written is None else any(
+        slot == "child" and _android_unicode_property(name) for slot, _, name in written
+    )
+
+
 def non_ascii_core_name_key(use, manifest):
     """Non-ASCII XML names outside the witnessed basic runtime refusal."""
     at = _json(use)
@@ -15657,7 +15666,7 @@ def non_ascii_core_name_key(use, manifest):
     return None if written is None else any(
         _non_ascii_core_name(property_name)
         and not _advanced_android_unicode_property(slot, key, property_name)
-        and not (slot == "own" and _android_unicode_property(property_name))
+        and not (slot in ("own", "child") and _android_unicode_property(property_name))
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
         for slot, key, property_name in written
@@ -17597,6 +17606,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/advanced-case-property-unicode-name": advanced_android_unicode_key,
     "forms-and-case-writes/basic-android-secondary-case-property-name": basic_secondary_android_unicode_key,
     "forms-and-case-writes/basic-android-case-property-name": basic_android_unicode_key,
+    "forms-and-case-writes/basic-child-android-case-property-name": basic_child_android_unicode_key,
     "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_editor_mapping,
     "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_editor_mapping,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,

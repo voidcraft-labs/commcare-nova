@@ -702,11 +702,13 @@ export function sharingCloses(
 
 // ── Eligibility, slot by slot ───────────────────────────────────────────
 
-function writesCasePropertyBasicEditorCannotKeep(
+function writesCasePropertyBasicWorkerCannotRead(
 	operation: CaseOperation,
 ): boolean {
 	return (operation.writes ?? []).some(
-		(write) => !BASIC_CASE_PROPERTY_NAME_PATTERN.test(write.property),
+		({ property }) =>
+			!BASIC_CASE_PROPERTY_NAME_PATTERN.test(property) &&
+			!advancedCasePropertyNeedsAndroid(property),
 	);
 }
 
@@ -730,13 +732,7 @@ export function ownSlotReasons(
 		reasons.push({ reason: "write-condition" });
 	// Case Management can edit Android-readable update keys. Vellum can
 	// flag the primary mapping's spelling and still keep it on save.
-	if (
-		operation.writes?.some(
-			({ property }) =>
-				!BASIC_CASE_PROPERTY_NAME_PATTERN.test(property) &&
-				!advancedCasePropertyNeedsAndroid(property),
-		)
-	)
+	if (writesCasePropertyBasicWorkerCannotRead(operation))
 		reasons.push({ reason: "basic-property-name" });
 	if ((operation.links ?? []).length > 0) reasons.push({ reason: "links" });
 	if (f.registration) {
@@ -791,7 +787,7 @@ export function usercaseSlotReasons(
 		)
 	)
 		reasons.push({ reason: "write-condition" });
-	if (writesCasePropertyBasicEditorCannotKeep(operation))
+	if (writesCasePropertyBasicWorkerCannotRead(operation))
 		reasons.push({ reason: "basic-property-name" });
 	return reasons;
 }
@@ -858,7 +854,7 @@ export function subcaseReasons(
 		)
 	)
 		reasons.push({ reason: "write-condition" });
-	if (writesCasePropertyBasicEditorCannotKeep(operation))
+	if (writesCasePropertyBasicWorkerCannotRead(operation))
 		reasons.push({ reason: "basic-property-name" });
 	const heldInactive =
 		operation.condition?.kind === "match-none" &&
