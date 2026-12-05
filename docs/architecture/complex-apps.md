@@ -1133,6 +1133,13 @@ Authored case ids follow Vellum's repeat-context split: creates outside a repeat
 seed `@case_id` via `<setvalue event="xforms-ready">`, while creates under a
 repeat use a bind calculate over the per-instance path. Generated UUIDs take the
 setvalue path; authored deterministic keys stay live calculate binds.
+The order of the ready actions belongs to the adopted form. A case ID may use
+an answer or calculation established by an earlier ready action. Preview signs
+the opening IDs and the starting form values from the same evaluation, so the
+client and submission use the same value even when an expression generates it
+on opening. A block inside a selected-case row has that row's ID and allocates
+its own result. The submitted group order can place form-level changes on
+either side of a selected-case group.
 
 The wire carries owner IDs as text; it does not establish that an ID names a
 person or group. Nova owns typed owner addressing and normalizes scalar text

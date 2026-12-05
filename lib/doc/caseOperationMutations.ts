@@ -1,5 +1,6 @@
 import {
 	type BlueprintDoc,
+	caseChangeGroupsAfterOperationMove,
 	type CaseFacetOnlyIfChanged,
 	type CaseOperation,
 	type CaseOperationLink,
@@ -1290,7 +1291,11 @@ export function moveCaseOperationMutation(
 	// no sibling has to move to make room.
 	const landed = [...without];
 	landed.splice(targetIndex, 0, ordered[currentIndex]);
-	const prospective: Form = { ...form, caseOperations: landed };
+	const prospective: Form = {
+		...form,
+		caseOperations: landed,
+		caseChangeGroups: caseChangeGroupsAfterOperationMove(form, landed),
+	};
 	const broken = dependencyOrderViolations(prospective);
 	if (broken.length > 0) {
 		return {
@@ -1314,7 +1319,7 @@ export function moveCaseOperationMutation(
 			dependentUuids: typeDependents,
 		};
 	}
-	const wireOrderBroken = caseOperationWireOrderViolations(doc, formUuid, [
+	const wireOrderBroken = caseOperationWireOrderViolations({ ...doc, forms: { ...doc.forms, [formUuid]: prospective } }, formUuid, [
 		...orderedCaseOperations(prospective),
 	]);
 	if (wireOrderBroken.length > 0) {

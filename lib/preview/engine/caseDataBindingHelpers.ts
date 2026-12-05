@@ -144,6 +144,7 @@ import {
 	type CaseListSortKey,
 	type CaseOperation,
 	type CaseOperationWrite,
+	type CasePlacement,
 	type CaseProperty,
 	type CaseTileGrouping,
 	type CaseType,
@@ -2452,6 +2453,7 @@ function caseOperationAnswerScopes(
 	operations: readonly CaseOperation[],
 	ownConditions: readonly Expression[],
 	appendedRoot?: readonly Uuid[],
+	placements?: ReadonlyMap<Uuid, CasePlacement>,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
@@ -2500,7 +2502,7 @@ function caseOperationAnswerScopes(
 				"The submitted form could not match its nested repeat rows. Reload the form and submit again.",
 			);
 	}
-	const layout = caseEffectLayout(doc, formUuid, operations, appendedRoot);
+	const layout = caseEffectLayout(doc, formUuid, operations, appendedRoot, false, placements);
 
 	const children = new Map<Uuid | undefined, Uuid[]>();
 	const rows = new Map<Uuid, Map<number, number[]>>();
@@ -3757,6 +3759,9 @@ export function buildCaseOperationProgramFromDoc(args: {
 		envelopeOperations.map(({ operation }) => operation),
 		ownConditions,
 		appendedRoot,
+		new Map(envelopeOperations.flatMap(({ operation, physicalPlacement }) =>
+			physicalPlacement === undefined ? [] : [[operation.uuid, physicalPlacement] as const],
+		)),
 	);
 
 	/* The same staleness one level finer. A peer can add a FIELD an operation

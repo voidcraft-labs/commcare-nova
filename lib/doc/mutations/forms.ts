@@ -3,6 +3,7 @@ import { caseWriteIdOf, caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
+	caseChangeGroupsAfterOperationMove,
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	caseOperationSchema,
 	caseWriteValueField,
@@ -587,6 +588,8 @@ export function applyFormMutation(
 							semantic.uuid,
 							semantic.after,
 						);
+						const groups = caseChangeGroupsAfterOperationMove(form, form.caseOperations);
+						if (groups) form.caseChangeGroups = groups;
 						return;
 					}
 				}
