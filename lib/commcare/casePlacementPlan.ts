@@ -44,7 +44,10 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { chainLoadOfTarget } from "@/lib/domain/advancedEntryDatums";
-import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
+import {
+	caseNameCalendarDayRead,
+	caseWriteCalendarDayRead,
+} from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import type { Expression } from "@/lib/domain/expression/types";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
@@ -992,6 +995,9 @@ function advancedPlan(input: AdvancedPlanInput): AdvancedFormCaseWirePlan {
 			}),
 		);
 		const caseType = open.caseType;
+		const calendarNameRead = caseNameCalendarDayRead(doc, op.name);
+		const calendarNameField =
+			calendarNameRead === undefined ? undefined : bareRead(calendarNameRead);
 
 		appendedNames.push({
 			scope,
@@ -1007,7 +1013,10 @@ function advancedPlan(input: AdvancedPlanInput): AdvancedFormCaseWirePlan {
 			case_type: caseType,
 			case_tag: open.tag,
 			name_update: {
-				question_path: questionPath(op.name, "case_name") ?? "",
+				question_path:
+					calendarNameField === undefined
+						? (questionPath(op.name, "case_name") ?? "")
+						: fieldPath(calendarNameField).toXPath(),
 				update_mode: "always",
 			},
 			case_properties: caseProperties,

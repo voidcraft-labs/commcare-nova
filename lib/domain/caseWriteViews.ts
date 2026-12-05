@@ -22,6 +22,7 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import { columnPropertyScope } from "./columnRelation";
+import { isClockKeepingDate } from "./expression/datePattern";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression, RelationStep } from "./expression/types";
 import { formOfField } from "./fieldForm";
@@ -340,9 +341,20 @@ export function caseWriteCalendarDayRead(
 	const field = source && !source.link ? doc.fields[source.field] : undefined;
 	if (
 		field?.kind === "datetime" ||
-		(field?.kind === "hidden" && field.answerType === "datetime")
+		(field?.kind === "hidden" &&
+			(field.answerType === "datetime" ||
+				(field.calculate !== undefined && isClockKeepingDate(field.calculate))))
 	)
 		return value.value;
+}
+
+/** A Case Management name sourced from the calendar day of a Date and time answer. */
+export function caseNameCalendarDayRead(
+	doc: Pick<BlueprintDoc, "fields">,
+	value: Expression | undefined,
+): Extract<Expression, { kind: "term" }> | undefined {
+	if (value?.kind !== "format-date" || value.pattern !== "%Y-%m-%d") return;
+	return caseWriteCalendarDayRead(doc, value.date);
 }
 
 /** The questions and physical property types a worker saves through this

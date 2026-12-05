@@ -411,3 +411,86 @@ def test_advanced_worker_load_receives_the_calendar_day(hq, core_runner, editor_
         )
         observe("advanced-worker-nova-published")
         review()
+
+
+@pytest.mark.parametrize("layout", ["section", "repeat"])
+def test_advanced_create_preserves_a_datetime_question_as_the_case_name(
+    hq, core_runner, editor_driver, tmp_path, layout,
+):
+    from corehq.apps.app_manager.models import AdvancedOpenCaseAction, ConditionalCaseUpdate, FormActionCondition
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import _seed, republish_linked_form
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_advanced import BASE as ADVANCED
+
+    question = "/data/visits/seen_at"
+    repeating = layout == "repeat"
+
+    def source(name):
+        form = XFormBuilder(name)
+        form.new_question("notes", "Notes for this visit", "string")
+        layout_node = form.new_group("visits", "Visit dates", data_type="repeatGroup" if repeating else "group")
+        layout_node.new_question("seen_at", "When was the visit?", "dateTime")
+        return form.tostring(xml_declaration=True).decode()
+
+    with hq_check(ADVANCED.configuration) as (unit, record):
+        author = Authoring(unit, {}, ADVANCED.id, editor_driver, unit.operation)
+        app_id = ADVANCED.build(author)
+        ops.upload_form_source(author, app_id, 1, 0, source, "advanced-clock-as-name")
+        saved = ops.builder_save(author, app_id, 1, 0)
+        assert not saved.question_errors(), saved.question_errors()
+
+        def create_visit(app):
+            actions = app.get_module(1).get_form(0).actions
+            for load in actions.load_update_cases:
+                load.case_properties = {}
+                load.preload = {}
+            actions.open_cases = [AdvancedOpenCaseAction(
+                case_tag="open_visit", case_type="visit", name_update=ConditionalCaseUpdate(question_path=question),
+                repeat_context="/data/visits" if repeating else "", open_condition=FormActionCondition(type="always"),
+            )]
+
+        _pages.change_app_model(author, app_id, "name the new case with the visit time", create_visit)
+        visit = operations.held_app(unit, app_id).get_module(1).get_form(0)
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for row in _seed():
+            restore.append(etree.fromstring(row.encode()))
+
+        def observe(stage):
+            saved = pages.fresh_section_save(editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, visit.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            held_action, = operations.held_app(unit, app_id).get_module(1).get_form(0).actions.open_cases
+            assert held_action.name_update.question_path == question
+            assert held_action.repeat_context == ("/data/visits" if repeating else "")
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as opened:
+                assert opened["admitted"], opened["problems"]
+                answers = load_answer_table()
+                answers["repeats"]["add"] = 2
+                answers["novaKinds"]["create-visit-clock"] = [MOMENT]
+                trace = core_runner.session(opened["app"], restore=etree.tostring(restore), answer_table=answers,
+                                            clock=MOMENT, question_kinds={question: "create-visit-clock"})
+            [run] = [row for row in trace["runs"] if (step := form_step(row)) and step.get("xmlns") == visit.xmlns]
+            assert run["end"] == "submitted", run
+            submission, _ = unmarked_submission(run)
+            payload = etree.fromstring(submission)
+            assert [datetime.fromisoformat(value) for value in payload.xpath(
+                "//*[local-name()='seen_at']/text()"
+            )] == [datetime.fromisoformat(MOMENT)] * (2 if repeating else 1)
+            changes = [row for row in payload.iter(f"{{{CASE}}}case") if row.find(f"{{{CASE}}}create") is not None]
+            assert [row.findtext(f"{{{CASE}}}create/{{{CASE}}}case_name") for row in changes] == [DAY] * (2 if repeating else 1)
+            applied = operations.process_case_blocks(unit, submission)
+            assert applied.refusal is None
+            assert [(applied.touched[row.get("case_id")].case.type, applied.touched[row.get("case_id")].case.name)
+                    for row in changes] == [("visit", DAY)] * len(changes)
+
+        observe("advanced-clock-name-source")
+        review = republish_linked_form(
+            author, ADVANCED, app_id, 1, 0, "/data/notes", f"advanced-clock-name-{layout}",
+            capture_source=lambda body: write_evidence(f"advanced-clock-name-{layout}-source", body),
+        )
+        observe("advanced-clock-name-published")
+        review()

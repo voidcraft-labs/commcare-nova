@@ -1034,6 +1034,7 @@ export function questionValue(
 		readonly categoryOrState?: boolean;
 		readonly externalId?: boolean;
 		readonly name?: boolean;
+		readonly advancedOpenName?: boolean;
 		readonly owner?: boolean;
 	} = {},
 ): QuestionValue {
@@ -1091,10 +1092,12 @@ export function questionValue(
 	// hidden clock keeps its moment on the source node when a Basic follow-up
 	// or worker-record update takes its day.
 	if (boundDateTime(form, field)) {
+		const name = days.advancedOpenName && property === "name";
 		if (
-			!days.hiddenClock ||
-			!DAY_PROPERTY_CLASS.test(property) ||
-			STANDARD_KEYS.has(property)
+			!name &&
+			(!days.hiddenClock ||
+				!DAY_PROPERTY_CLASS.test(property) ||
+				STANDARD_KEYS.has(property))
 		)
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
 		const held = hiddenClockCalculation(form, field);
@@ -1102,6 +1105,8 @@ export function questionValue(
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
 		if (held === "invalid")
 			return { kind: "finding", claim: BASIC_CLAIMS.invalidClockConversion };
+		if (name && held !== "day")
+			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
 		// The source bind holds the instant, though the untyped case leaf
 		// saves its day. Keep the explicit field type beside the date catalog.
 		ctx.writeDraft(() => {
@@ -1112,7 +1117,11 @@ export function questionValue(
 			value: {
 				field,
 				link: false,
-				...(held === "day" ? { day: true } : { untypedAnswer: true }),
+				...(name
+					? { dayAsName: true }
+					: held === "day"
+						? { day: true }
+						: { untypedAnswer: true }),
 			},
 			datetimeSibling: false,
 		};
@@ -1121,9 +1130,10 @@ export function questionValue(
 		if (days.owner && field.parent === null && field.dataParent === null)
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeOwner };
 		if (
-			((days.externalId && property === "external_id") ||
-				(days.name && property === "name")) &&
-			repeatOfField(field) === undefined
+			(days.externalId &&
+				property === "external_id" &&
+				repeatOfField(field) === undefined) ||
+			((days.name || days.advancedOpenName) && property === "name")
 		)
 			return {
 				kind: "value",

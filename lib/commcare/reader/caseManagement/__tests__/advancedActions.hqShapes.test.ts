@@ -278,6 +278,62 @@ const registration = (extra: CaseOperation[] = []) =>
 		],
 	});
 
+it("keeps a Date and time registration name in Advanced Case Management", async () => {
+	const { doc } = registration();
+	const reading = await readCases(doc, {
+		edit: (app) => {
+			const [open] = actionsOf(app).open_cases;
+			open.name_update = {
+				...(open.name_update as Record<string, unknown>),
+				question_path: "/data/name",
+			};
+		},
+		editSource: (xml) =>
+			xml.replace(
+				/<bind(?=[\s>])[^>]*\bnodeset="\/data\/name"[^>]*>/g,
+				(bind) => bind.replace('type="xsd:string"', 'type="xsd:dateTime"'),
+			),
+	});
+	if (reading.whole?.kind !== "read")
+		throw new Error(JSON.stringify(findingCodes(reading)));
+	const adopted = reading.whole.draft.doc;
+	const form = formNamed(adopted, "Under test");
+	expect(form.caseOperations?.[0]).toMatchObject({
+		action: "own",
+		name: {
+			kind: "format-date",
+			pattern: "%Y-%m-%d",
+			date: {
+				kind: "date-coerce",
+				value: { kind: "term", term: { kind: "field" } },
+			},
+		},
+	});
+	const emitted = planFormCaseWire(adopted, form.uuid);
+	if (emitted.kind !== "advanced")
+		throw new Error("Expected Advanced placement");
+	expect(emitted.actions.open_cases[0]?.name_update.question_path).toBe(
+		"/data/name",
+	);
+	const declaration = reading.whole.draft.declaration;
+	if (declaration.kind !== "choices")
+		throw new Error("Expected platform choices");
+	const split = declaration.choices.find((choice) => choice.split);
+	if (!split) throw new Error("Expected the date and time split to be offered");
+	const splitVerdict = mutationCommitVerdict(
+		adopted,
+		split.mutations,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!splitVerdict.ok) throw new Error(JSON.stringify(splitVerdict.findings));
+	const reread = await readCases(splitVerdict.nextDoc);
+	if (reread.whole?.kind !== "read")
+		throw new Error(JSON.stringify(findingCodes(reread)));
+	expect(
+		formNamed(reread.whole.draft.doc, "Under test").caseOperations?.[0],
+	).toMatchObject({ name: { kind: "format-date", pattern: "%Y-%m-%d" } });
+});
+
 const kid: CaseOperation = {
 	uuid: OP("kid"),
 	id: "member",
