@@ -4267,7 +4267,8 @@ function inferTerm(
 				: nodes(type, "string");
 		}
 		case "case-type":
-			return ctx.facts.caseTypes.some((type) => type.name === term.caseType)
+			return readsRestoredTypeName(ctx) ||
+				ctx.facts.caseTypes.some((type) => type.name === term.caseType)
 				? scalar("text")
 				: fail("unknown-case-type", `Unknown case type '${term.caseType}'.`);
 		case "search-result-field": {
@@ -5009,9 +5010,14 @@ function caseTypeOrderingError(path: CheckPath): CheckError {
 			"Case types can be compared only as equal or not equal. You can check whether the case type is one you choose.",
 	};
 }
-/** A text literal opposite the record's case type names a case type, which
- * must be one of the app's (a literal a parser has not turned into a
- * `case-type` leaf, as `in` keeps its values). */
+/** A restore can contain case types maintained by another app or retired
+ * from this app's catalog. Its type predicate reads the stored case name. */
+function readsRestoredTypeName(ctx: TypingContext): boolean {
+	const row = activeRowScope(ctx);
+	return row?.kind === "case" && "root" in row && row.root === "casedb";
+}
+
+/** A text comparison uses a declared type outside the worker's restore. */
 function checkCaseTypeLiteral(
 	left: Expression,
 	right: Expression,
@@ -5038,6 +5044,7 @@ function caseTypeLiteralError(
 	if (
 		typeof literal.value !== "string" ||
 		literal.data_type !== undefined ||
+		readsRestoredTypeName(ctx) ||
 		ctx.facts.caseTypes.some((type) => type.name === literal.value)
 	)
 		return;

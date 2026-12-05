@@ -33,7 +33,9 @@ import {
 } from "@/lib/domain";
 import {
 	and,
+	arith,
 	concat,
+	count,
 	dateLiteral,
 	eq,
 	gt,
@@ -477,6 +479,63 @@ describe("a submission made while previewing as a persona", () => {
 });
 
 describe("readCases", () => {
+	it("counts an out-of-catalog case type within the worker's restore", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, blueprint, "patient");
+		const chosen = ["patient-a", "patient-b"];
+		for (const id of chosen)
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "patient",
+					case_name: id,
+					status: "open",
+					properties: {},
+				},
+			});
+		const addVisit = (id: string, worker: string) =>
+			sql`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+				VALUES (${APP_ID},${PROJECT_A},${id},'visit',${id},'open',${worker},now(),'{}')`.execute(
+				dbHandle.db,
+			);
+		const countOf = (caseType: string) =>
+			count({
+				kind: "cases",
+				source: "casedb",
+				where: [eq({ kind: "case-row-type" }, { kind: "case-type", caseType })],
+			});
+		const offered = async (threshold: number) => {
+			const result = await readCases(store, {
+				appId: APP_ID,
+				caseType: "patient",
+				tileGrouping: "grouped",
+				reading: CASEDB_READING,
+				restoreScope: { ownerIds: [OWNER_A] },
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					filter: gt(
+						countOf("patient"),
+						arith("div", term(literal(threshold)), countOf("visit")),
+					),
+				},
+			});
+			if (result.kind === "rows")
+				return result.rows.map((row) => row.case_id).sort();
+			expect(result.kind).toBe("empty");
+			return [];
+		};
+		await addVisit("outside-restore", OWNER_B);
+		expect(await offered(2)).toEqual([]);
+		expect(await offered(0)).toEqual([]);
+		expect(await offered(-2)).toEqual(chosen);
+		await addVisit("restored-one", OWNER_A);
+		expect(await offered(2)).toEqual([]);
+		await addVisit("restored-two", OWNER_A);
+		expect(await offered(2)).toEqual(chosen);
+	});
+
 	it("returns the empty arm when no rows exist", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
