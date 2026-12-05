@@ -427,9 +427,19 @@ prefix from that publication. When publishing stopped or another Nova app
 took over the HQ claim, the scan can recover the prefix from the ended
 publication's saved HQ source. The app, revision, form namespace and case
 change's position must all agree. Separate HQ targets can supply evidence
-for separate groups of forms. If the evidence disagrees, or if the source
-for an opaque original key has been replaced, use a verified checkpoint
-or the archived HQ source to establish the original group before repair.
+for separate groups of forms. A later publication can add members under
+the same key while retaining the original membership.
+
+If a later HQ edit removed the last ledger override, the scan can recover
+the old group from a successful import receipt. It accepts reconstructed
+identities only when their complete digest matches the same HQ app claim.
+When the scan requests an identity archive, run
+`scripts/scan-hq-keyed-case-origins.ts --export-receipt <receipt-id>
+--out <private-archive>` against a restored checkpoint that still holds
+those identities. It verifies the original receipt before exporting.
+Pass `--identity-archive <private-archive>` to both the scan and the
+repair. The same receipt must still verify during repair. Preserve the
+checkpoint and private archive through the rollout.
 
 After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
 <private-plan> --digest <reviewed-digest> --execute` with the candidate’s
