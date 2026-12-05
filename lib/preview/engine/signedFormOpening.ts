@@ -142,7 +142,10 @@ export function verifyReceiptRunTransition(
 	throw new CaptureSubmissionRejectedError(reopen);
 }
 
-type OpeningData = Pick<FormOpeningProjection, "cases" | "lookup">;
+type OpeningData = Pick<
+	FormOpeningProjection,
+	"cases" | "lookup" | "endpointSearches"
+>;
 type DataLocation<T> =
 	| { kind: "inline"; data: T }
 	| { kind: "compressed"; bytes: string }
@@ -209,10 +212,14 @@ export async function signFormOpening(
 	projection: FormOpeningProjection,
 	prior?: SignedFormOpening,
 ): Promise<SignedFormOpening> {
-	const { cases, lookup, ...entry } = projection;
+	const { cases, lookup, endpointSearches, ...entry } = projection;
 	const data = prior
 		? authenticatedManifest(secret, audience, prior).data
-		: await locate(audience, { cases, lookup });
+		: await locate(audience, {
+				cases,
+				lookup,
+				...(endpointSearches && { endpointSearches }),
+			});
 	// A computed scalar can itself contain a long table or record value.
 	// Bound both portions of every outgoing token independently.
 	const content = canonicalJsonText({

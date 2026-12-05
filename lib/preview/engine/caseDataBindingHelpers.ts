@@ -4099,6 +4099,8 @@ export function schemaHealingCaseStore(
 		readPhysicalCaseLinks: (a) => store.readPhysicalCaseLinks(a),
 		readSearchResultInstance: (a) =>
 			heal(() => store.readSearchResultInstance(a)),
+		readEndpointCaseFixture: (a) =>
+			heal(() => store.readEndpointCaseFixture(a)),
 		querySearchResults: (...args) =>
 			heal(() => store.querySearchResults(...args)),
 		readSubmittedCaseDatabaseJournal: (a) =>

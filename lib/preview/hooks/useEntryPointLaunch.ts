@@ -95,6 +95,7 @@ export function useEntryPointLaunch() {
 				personaUuid,
 				listIcon,
 				listIconRun: listIcon ? before.previewSessionId : undefined,
+				viewerTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 				...(argumentRun && { argumentRun }),
 				expectedSeq,
 				device: withNavigationWidth(device),
