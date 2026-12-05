@@ -231,6 +231,8 @@ export interface OpeningReadSet {
 	 * restore may not (a case one of them closed), so a write may still
 	 * reach them. */
 	readonly submittedCaseIds?: readonly string[];
+	/** Authorized link arguments that the Android opening reads as blank. */
+	readonly androidEndpointBlankCases?: readonly string[];
 	readonly cases: DeviceCaseDatabase;
 	readonly locations?: readonly Pick<
 		import("@/lib/organization/footprint").LocationFixtureRow,

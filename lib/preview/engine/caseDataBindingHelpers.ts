@@ -3060,6 +3060,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 				currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
 				aliasLinks: args.opening.aliasLinks,
 				submittedCaseIds: args.opening.submittedCaseIds,
+				androidEndpointBlankCases: args.opening.androidEndpointBlankCases,
 				cases: restoreOpeningCases(args.opening.cases, doc.caseTypes),
 				locations: args.opening.cases.locations,
 			}
