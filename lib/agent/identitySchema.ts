@@ -11,6 +11,7 @@ export type AuthorableIdentityFamily =
 	| "select-option"
 	| "case-list-column"
 	| "case-list-sort"
+	| "device-lookup-extra"
 	| "case-detail-tab"
 	| "case-mapping-row"
 	| "installation-profile"
@@ -154,7 +155,11 @@ export function classifyIdentity(
 		(tool === "edit_form_entry" && property === "parentFormUuid")
 	)
 		return "form";
-	if (pointer.endsWith("/source/under/relationship/question")) return "field";
+	if (
+		pointer.endsWith("/source/under/relationship/question") ||
+		pointer.endsWith("/links/*/relationshipQuestion")
+	)
+		return "field";
 	if (
 		pointer.endsWith("/addressReceiver/source") ||
 		pointer.endsWith("/addressReceiver/subscriptions/*/event/source") ||
@@ -340,6 +345,7 @@ export function classifyIdentity(
 	if (
 		property === "columnUuid" ||
 		property === "columnUuids" ||
+		property === "alternatePropertyColumns" ||
 		// A named tile position holds the field placed there.
 		property === "namedSlots" ||
 		property === "resultsColumnOrder" ||
@@ -350,7 +356,8 @@ export function classifyIdentity(
 	if (
 		property === "searchInputUuid" ||
 		property === "searchInputUuids" ||
-		property === "searchInputOrder"
+		property === "searchInputOrder" ||
+		pointer.endsWith("/searchGroups/*/sharedLabelWith")
 	) {
 		return "search-input";
 	}
@@ -361,6 +368,11 @@ export function classifyIdentity(
 	)
 		return "case-list-sort";
 	if (property === "tabUuid") return "case-detail-tab";
+	if (
+		tool === "configure_case_list" &&
+		pointer === "/deviceLookup/extras/*/uuid"
+	)
+		return "device-lookup-extra";
 	if (tool === "configure_case_list" && property === "groupUuid")
 		return "search-input-group";
 	if (property === "orderFields" && tool === "set_case_detail_tabs")
