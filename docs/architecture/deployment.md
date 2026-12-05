@@ -441,14 +441,19 @@ Pass `--identity-archive <private-archive>` to both the scan and the
 repair. The same receipt must still verify during repair. Preserve the
 checkpoint and private archive through the rollout.
 
-An app can lose its original grouping when it accepts a later HQ edit
-before ever publishing from Nova. A scan reports a removed case change
-that can still identify existing Preview cases when its membership needs
-verification. Connect the restored, independently verified pre-edit
+An app can lose a shared grouping when it takes an HQ edit that removes
+a form. This applies to apps brought in from HQ and to apps Nova created
+in HQ. A scan reports a removed case change that can still identify
+existing Preview cases when its membership needs verification. The scan
+also reads the app's own retained case keys while a restored claim waits
+for another app's pending HQ write. Connect the restored, independently verified pre-edit
 database as `NOVA_KEY_ORIGIN_CHECKPOINT_URL` for both the scan and repair.
 The checkpoint connection reads the archived source in a read-only
 transaction. Its binding to the same Project, app claim and immutable Nova
 revision is checked before the source supplies old case-key membership.
+The source can supply only the case changes this HQ target held. A Nova
+edit made after the target's last possible read does not supply evidence
+for the target.
 
 After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
 <private-plan> --digest <reviewed-digest> --execute` with the candidate’s

@@ -2,6 +2,7 @@ import {
 	Kysely,
 	PostgresDialect,
 	type PostgresPool,
+	sql,
 	type Transaction,
 } from "kysely";
 import { Pool } from "pg";
@@ -43,6 +44,11 @@ export function historicalCaseKeyClaims(
 				.onRef("r.server", "=", "d.server")
 				.onRef("r.domain", "=", "d.domain"),
 		)
+		.leftJoin("app_deployment_baselines as b", (join) =>
+			join
+				.onRef("b.deployment_id", "=", "d.id")
+				.onRef("b.remote_app_id", "=", "r.remote_id"),
+		)
 		.where("r.kind", "=", "app")
 		.where("r.ownership", "in", ["adopted", "nova-created"])
 		.where((eb) =>
@@ -70,6 +76,9 @@ export function historicalCaseKeyClaims(
 			"r.id as mappingId",
 			"r.push_token as mappingToken",
 			"r.ownership",
+			sql<Date | null>`uuid_extract_timestamp(r.id)`.as("startedAt"),
+			"b.origin as baselineOrigin",
+			"b.nova_revision as baselineRevision",
 			"r.superseded_at as endedAt",
 		])
 		.orderBy("r.id");
