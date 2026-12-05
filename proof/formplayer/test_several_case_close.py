@@ -463,7 +463,7 @@ def test_an_automatic_form_link_keeps_a_supplied_case_collection(
     pytest.param(False, False, False, None, id="related-scalar-case-form-link"),
     pytest.param(False, False, False, "case-id-default", id="related-scalar-parent-search-keeps-case-id"),
     pytest.param(False, False, False, "filtered-child", id="related-scalar-child-excluded-by-list-filter"),
-    pytest.param(False, False, False, "auto-filtered-child", id="related-scalar-child-excluded-with-auto-select"),
+    pytest.param(False, False, False, "auto-filtered-child", id="related-scalar-child-excluded-with-module-auto-select-setting"),
 ])
 def test_direct_arguments_supply_each_related_case(
     hq, core_runner, formplayer_runner, formplayer_documents, evidence,
@@ -491,7 +491,12 @@ def test_direct_arguments_supply_each_related_case(
     if filtered_child:
         control = replace(control, indices=child.indices)
     database = replace(database, cases=(parent, child, control))
-    with apps.published(document, core_runner, "maximum") as published:
+    def configure(config):
+        return replace(config, case_search_enabled=True,
+                       flags=config.flags | {"SESSION_ENDPOINTS", "SYNC_SEARCH_CASE_CLAIM", "CASE_SEARCH_ADVANCED"})
+
+    with apps.published(document, core_runner, "maximum",
+                        configure=configure if parent_search == "case-id-default" else None) as published:
         unit, app_id = published.unit, published.app_id
         author = Authoring(unit, {}, document.id, operation=unit.operation)
         ops.set_json(author, app_id, "/modules/0/case_type", "parent_sample")
@@ -537,7 +542,9 @@ def test_direct_arguments_supply_each_related_case(
                 opened = web.navigate([], route="get_endpoint", endpoint_id="argument_child",
                                       endpoint_args={"parent_id": parent.case_id, "case_id": child.case_id})
                 evidence("direct-related-case-form", opened)
-                if parent_search == "filtered-child":
+                if filtered_child:
+                    # The basic build reads its short detail's auto_select, not
+                    # the step's saved module-level setting (ModuleBase.is_auto_select).
                     assert screen_kind(opened) == "entities" and not opened.get("notification"), opened
                     assert [entity["id"] for entity in opened["entities"]] == [control.case_id]
                     assert not served.hq.submissions
@@ -548,12 +555,10 @@ def test_direct_arguments_supply_each_related_case(
                 [submission] = served.hq.submissions
                 payload = etree.fromstring(submission.instance)
                 blocks = [(block.get("case_id"), block.find(CLOSE) is not None) for block in payload.iter(CASE)]
-                closed = control if filtered_child else child
-                untouched = child if filtered_child else control
-                assert blocks == [(closed.case_id, True)]
+                assert blocks == [(child.case_id, True)]
                 effects = _held(served.domain, [child.case_id, control.case_id, parent.case_id])
-                assert effects[closed.case_id]["closed"]
-                assert not effects[untouched.case_id]["closed"] and not effects[parent.case_id]["closed"]
+                assert effects[child.case_id]["closed"]
+                assert not effects[control.case_id]["closed"] and not effects[parent.case_id]["closed"]
                 evidence("direct-related-case-effects", effects)
                 if parent_search == "case-id-default":
                     assert any(
