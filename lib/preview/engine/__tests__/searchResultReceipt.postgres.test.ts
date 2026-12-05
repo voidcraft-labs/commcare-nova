@@ -102,20 +102,36 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-it.each(["literal", "property", "all types"] as const)(
-	"checks a Search requirement (%s) against the authorized worker restore",
+it.each(["literal", "property", "all types", "linked validation"] as const)(
+	"checks a Search prompt (%s) against the authorized worker restore",
 	async (match) => {
 		await h.seedProjectMember(ACTOR, PROJECT, "owner");
 		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
 		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
 			h.db(),
 		);
-		const required = gt(
+		const validatesLink = match === "linked validation";
+		const allTypes = match === "all types" || validatesLink;
+		const condition = gt(
 			count({
 				kind: "cases",
 				source: "casedb",
-				where:
-					match === "all types"
+				where: validatesLink
+					? [
+							eq(
+								{ kind: "case-index", identifier: "visit.ref" },
+								literal("clinic-a"),
+							),
+							eq(
+								{
+									kind: "restored-property",
+									name: "external_id",
+									attribute: true,
+								},
+								literal("external-visit"),
+							),
+						]
+					: allTypes
 						? []
 						: [
 								eq(
@@ -132,10 +148,14 @@ it.each(["literal", "property", "all types"] as const)(
 			}),
 			literal(0),
 		);
+		const message = validatesLink
+			? "Give a name with a restored visiting record."
+			: "Give a patient name.";
 		const doc = buildDoc({
 			appId: APP,
 			caseTypes: [
 				{ name: "visitor", properties: [] },
+				{ name: "clinic", properties: [] },
 				{
 					name: "patient",
 					properties: [
@@ -159,9 +179,9 @@ it.each(["literal", "property", "all types"] as const)(
 								"Patient name",
 								"text",
 								"case_name",
-								{
-									required: { when: required, message: "Give a patient name." },
-								},
+								validatesLink
+									? { validation: { rule: condition, message } }
+									: { required: { when: condition, message } },
 							),
 						],
 					},
@@ -180,7 +200,7 @@ it.each(["literal", "property", "all types"] as const)(
 			caseType: "patient",
 			caseTypeSchemas: schemas,
 		});
-		if (match === "all types")
+		if (allTypes)
 			await store.applySchemaChange({
 				appId: APP,
 				caseType: "visitor",
@@ -203,7 +223,7 @@ it.each(["literal", "property", "all types"] as const)(
 			"0",
 			{
 				maximum: 500,
-				...(match === "all types" && { workerRecords: false }),
+				...(allTypes && { workerRecords: false }),
 				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
 			},
 		);
@@ -232,6 +252,7 @@ it.each(["literal", "property", "all types"] as const)(
 			id: string,
 			standing = "active",
 			caseType = "patient",
+			externalId?: string,
 		) =>
 			caseStore.insert({
 				appId: APP,
@@ -239,12 +260,59 @@ it.each(["literal", "property", "all types"] as const)(
 					case_id: id,
 					case_type: caseType,
 					case_name: id,
+					...(externalId !== undefined && { external_id: externalId }),
 					properties:
 						caseType === "patient" ? { standing, village: "active" } : {},
 				},
 			});
 		const other = await withProjectContext(PROJECT, ACTOR, "other-case-owner");
-		const allTypes = match === "all types";
+		if (validatesLink) {
+			await store.applySchemaChange({
+				appId: APP,
+				caseType: "clinic",
+				caseTypeSchemas: schemas,
+			});
+			await insert(store, "clinic-a", "active", "clinic");
+			await insert(store, "clinic-b", "active", "clinic");
+			await insert(store, "Amina");
+			const link = (visitor: string, clinic: string) =>
+				sql`INSERT INTO case_indices (case_id, ancestor_id, identifier, relationship, depth, target_case_type)
+					VALUES (${visitor}, ${clinic}, 'visit.ref', 'child', 1, 'clinic')`.execute(
+					h.db(),
+				);
+			for (const [owner, id, key, clinic] of [
+				[other, "visitor-outside-restore", "external-visit", "clinic-a"],
+				[store, "visitor-wrong-clinic", "external-visit", "clinic-b"],
+				[store, "visitor-wrong-id", "another-visit", "clinic-a"],
+			] as const) {
+				await insert(owner, id, "active", "visitor", key);
+				await link(id, clinic);
+			}
+			const values = { patient_name: "Amina" };
+			expect(await search()).toMatchObject({ kind: "rows" });
+			expect(await search(webAppsDevice(), values)).toMatchObject({
+				kind: "invalid-search",
+				repair: "inputs",
+				message,
+			});
+			expect(await search(androidDevice(), values)).toMatchObject({
+				kind: "rows",
+				rows: [{ case_id: "Amina" }],
+			});
+			await insert(
+				store,
+				"visitor-matching",
+				"active",
+				"visitor",
+				"external-visit",
+			);
+			await link("visitor-matching", "clinic-a");
+			expect(await search(webAppsDevice(), values)).toMatchObject({
+				kind: "rows",
+				rows: [{ case_id: "Amina" }],
+			});
+			return;
+		}
 		await insert(
 			other,
 			"outside-the-restore",
@@ -259,7 +327,7 @@ it.each(["literal", "property", "all types"] as const)(
 		expect(await search()).toMatchObject({
 			kind: "invalid-search",
 			repair: "inputs",
-			message: "Give a patient name.",
+			message,
 		});
 		if (allTypes) await insert(store, "Amina");
 		expect(

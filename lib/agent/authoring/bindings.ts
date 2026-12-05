@@ -41,8 +41,8 @@ import {
 import { formRecordScope } from "@/lib/domain/formRecordScope";
 import {
 	caseReferenceText,
-	isSearchHashtagAddress,
 	HASHTAG_SEGMENT_SOURCE,
+	isSearchHashtagAddress,
 	readCaseReference,
 } from "@/lib/domain/hashtagSegments";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
@@ -249,6 +249,7 @@ export interface AuthoringScopeOptions {
 	operations?: readonly { uuid: Uuid; name: string }[];
 	tableId?: string;
 	candidateCaseType?: string;
+	deviceRecordRow?: boolean;
 	selectedCaseType?: string;
 	patternMatching?: true;
 	ownerValues?: boolean;
@@ -276,6 +277,9 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 	readonly typeContext: RecordQueryContext;
 	get currentCaseType() {
 		return this.options.currentCaseType;
+	}
+	get deviceRecordRow() {
+		return this.options.deviceRecordRow;
 	}
 	private readonly formCaseTypes: ReadonlySet<string> | undefined;
 	readonly fields: readonly NamedAuthoringField[];
@@ -765,6 +769,9 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			...this.options,
 			currentCaseType: caseType,
 			tableId: undefined,
+			deviceRecordRow: true,
+			candidateCaseType: undefined,
+			selectedCaseType: undefined,
 		});
 	}
 	forRows(caseType: string): AuthoringScope {
@@ -780,6 +787,7 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 		return new AuthoringScope({
 			...this.options,
 			tableId: this.table(tableId).id,
+			deviceRecordRow: false,
 		});
 	}
 	private printReference(term: Term): string | undefined {

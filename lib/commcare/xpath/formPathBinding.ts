@@ -13,7 +13,10 @@ import {
 	withFormContextNode,
 	withProjectedNode,
 } from "@/lib/domain/expression/context";
-import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
+import {
+	isSearchPromptConstraint,
+	serverOnlySearchSlot,
+} from "@/lib/domain/expression/profiles";
 import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
@@ -312,9 +315,11 @@ function rowValue(
 			named.attribute &&
 			row.root === "casedb" &&
 			!tail.length &&
-			isQueriedChoiceSlot(context.slot.slot) &&
-			(restoredCaseAttribute(named.name) ||
-				(!CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) &&
+			((restoredCaseAttribute(named.name) &&
+				(isQueriedChoiceSlot(context.slot.slot) ||
+					isSearchPromptConstraint(context.slot.slot))) ||
+				(isQueriedChoiceSlot(context.slot.slot) &&
+					!CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) &&
 					choiceRowsAlwaysEmpty(context)))
 		)
 			return { kind: "restored-property", name: named.name, attribute: true };
@@ -378,6 +383,17 @@ function rowValue(
 		) {
 			return { kind: "restored-property", name: named.name };
 		}
+		if (
+			row.root === "casedb" &&
+			row.caseType === undefined &&
+			(isSearchPromptConstraint(context.slot.slot) ||
+				serverOnlySearchSlot(context.profile))
+		)
+			return {
+				kind: "restored-property",
+				name: named.name,
+				...(named.attribute && { attribute: true }),
+			};
 		const property =
 			!named.attribute &&
 			named.name === "name" &&
@@ -864,8 +880,7 @@ function instancePath(
 		const position =
 			id === "casedb" &&
 			context.ruleSet === "record" &&
-			((serverOnlySearchSlot(context.profile) &&
-				(predicates.length === 1 || predicates.length === 2)) ||
+			(serverOnlySearchSlot(context.profile) ||
 				(binder.scope.reading !== undefined && predicates.length === 2)) &&
 			last?.kind === "number" &&
 			Number.isInteger(last.value) &&
@@ -1093,7 +1108,8 @@ function instancePath(
 		context.ruleSet === "record" &&
 		serverOnlySearchSlot(context.profile) &&
 		restoredPosition !== undefined &&
-		restoredPosition.caseType === undefined &&
+		row.kind === "case" &&
+		row.caseType === undefined &&
 		projected.length === 1 &&
 		projected[0].where.length === 0
 	) {

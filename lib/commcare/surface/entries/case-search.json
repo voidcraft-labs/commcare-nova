@@ -3923,7 +3923,7 @@
 		],
 		"valueClass": "required-condition-counts-restored-cases",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the condition counts all of the worker’s restored cases or the cases of one declared type. The typed count can add an exact match between a text property and entered text, another text property or the ID stored at a named relationship on the same case. A child of a flat case property reads as empty text. Web Apps requires an answer when the condition holds.",
+		"dispositionCell": "**HELD**: the condition counts the worker’s restored cases across types or within a case type. Conditions on the case rows can read stored values, metadata, links and the Search answers. A child of a flat case property reads as empty text. HQ interpolates periods in required tests, including in a relationship name. Web Apps requires an answer when the condition holds.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3936,7 +3936,7 @@
 			}
 		},
 		"emission": {
-			"cell": "Typed case count in the requirement and the device case instance",
+			"cell": "Case count and its predicates in the requirement and the device case instance",
 			"markers": []
 		},
 		"gates": []
@@ -3957,7 +3957,7 @@
 		],
 		"valueClass": "first-validation-on-a-prompt-neither-hidden-nor-address",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `searchInputs[].validation` (same lifting)",
+		"dispositionCell": "**HELD**: `searchInputs[].validation` holds the test and wording. Web Apps can check a nonblank answer against a filtered count of the worker’s restored cases. Validation keeps periods in literal relationship names.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -5591,7 +5591,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "CSQL in `_xpath_query` values and ancestor-path criteria",
-		"item": "A runtime Search operand reads one Text property from the first restored case, across types or within one type",
+		"item": "A runtime Search operand reads a property or metadata from the first matching restored case",
 		"surfaceKeys": ["schema:DefaultCaseSearchProperty.defaultValue"],
 		"valueClass": "first-restored-case-property",
 		"disposition": "HELD",
@@ -5604,7 +5604,7 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "The declared case type, first-row position, and named property in a runtime Search value",
+			"cell": "The row predicates, first-row position and named value in a runtime Search operand",
 			"markers": []
 		},
 		"gates": []
@@ -5614,7 +5614,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "CSQL in `_xpath_query` values and ancestor-path criteria",
-		"item": "A runtime Search operand reads one Text property from the second or later restored case, across types or within one type",
+		"item": "A runtime Search operand reads a property or metadata from the second or later matching restored case",
 		"surfaceKeys": ["schema:DefaultCaseSearchProperty.defaultValue"],
 		"valueClass": "later-restored-case-property",
 		"disposition": "HELD",
@@ -5627,7 +5627,7 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "The declared case type, one-based position, and named property in a runtime Search value",
+			"cell": "The row predicates, one-based position and named value in a runtime Search operand",
 			"markers": []
 		},
 		"gates": []

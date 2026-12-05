@@ -32,6 +32,7 @@ import {
 } from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
+import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
 import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import {
@@ -3276,6 +3277,9 @@ const relationCount: Fold = {
 	id: "relation-count",
 	ruleSets: ["record"],
 	propose(node, context, api) {
+		// Search constraints have no selected case to anchor a child count.
+		// Bind the restored collection and its comparison in full.
+		if (isSearchPromptConstraint(context.slot.slot)) return undefined;
 		const ancestor = ancestorCount(node, context, api);
 		if (ancestor !== undefined) return api.remember(ancestor, node);
 		// A count over every relation of one identifier: the ancestor's
