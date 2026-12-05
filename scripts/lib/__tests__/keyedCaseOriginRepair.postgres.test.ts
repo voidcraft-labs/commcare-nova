@@ -1369,6 +1369,16 @@ it.each([
 			publishedRevision = saved.seq;
 			await h
 				.db()
+				.updateTable("app_deployment_resources")
+				.set({
+					review_generation: testUuid("HQ review joined keyed namespaces"),
+					reviewed_nova_revision: publishedRevision,
+				})
+				.where("deployment_id", "=", deployment)
+				.where("kind", "=", "app")
+				.execute();
+			await h
+				.db()
 				.updateTable("app_deployment_keyed_case_ids")
 				.set({ case_id_prefix: heldPrefix })
 				.where("deployment_id", "=", deployment)
@@ -1691,10 +1701,24 @@ it.each([
 			scan: scanKeyedCaseOriginRepair,
 			verify: verifyKeyedCaseOriginRepair,
 		} = keyedCaseOriginRepair(archived);
-		if (joinedDifferentKey)
+		if (joinedDifferentKey) {
 			await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
 				"whose HQ key may have changed",
 			);
+			const afterJoin = await h
+				.db()
+				.startTransaction()
+				.setAccessMode("read only")
+				.setIsolationLevel("repeatable read")
+				.execute();
+			try {
+				await expect(
+					keyedCaseOriginRepair({}, afterJoin).scan(appId),
+				).rejects.toThrow("whose HQ key may have changed");
+			} finally {
+				await afterJoin.rollback().execute();
+			}
+		}
 		await softDeleteApp(appId, actor);
 		const target = {
 			server: "production",

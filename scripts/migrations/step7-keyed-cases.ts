@@ -23,6 +23,7 @@ export const keyedCaseOriginFactsSchema = z.strictObject({
 			baselineRemoteAppId: z.string().nullable().optional(),
 			referenceFoldSeq: z.string().regex(/^\d+$/).nullable().optional(),
 			priorObservedAt: z.string().optional(),
+			priorFromInitialClaim: z.literal(true).optional(),
 			operationUuid: uuidSchema,
 			caseType: z.string().min(1),
 			prefix: z.string().refine(isAuthoredCaseIdPrefix),
@@ -40,12 +41,6 @@ export function caseKeyMember({
 	caseType,
 }: Pick<KeyedCaseScope, "operationUuid" | "caseType">): string {
 	return JSON.stringify([operationUuid, caseType]);
-}
-
-export function caseKeyMemberAtPrefix(
-	row: Parameters<typeof caseKeyMember>[0] & { readonly prefix: string },
-): string {
-	return JSON.stringify([caseKeyMember(row), row.prefix]);
 }
 
 export function heldKeyedScopes(snapshot: Snapshot): KeyedCaseScope[] {
@@ -217,8 +212,12 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 				const key = scopeKey(member);
 				if (!current.has(key)) continue;
 				const earlier = origins.get(key);
-				if (earlier?.legacyScopes !== undefined) {
-					if (shared && !sameMembers(earlier.legacyScopes, members))
+				if (earlier?.legacyScopes !== undefined || earlier?.newNamespace) {
+					if (
+						shared &&
+						(earlier.prefix !== prefix ||
+							!sameMembers(earlier.legacyScopes ?? [], members))
+					)
 						throw new Error(
 							"Publications disagree on which form changes use the same case key.",
 						);
@@ -228,7 +227,10 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 				origins.set(key, {
 					caseType: member.caseType,
 					prefix,
-					...(shared && { legacyScopes: members }),
+					...(shared &&
+						(members.length
+							? { legacyScopes: members }
+							: { newNamespace: true as const })),
 					...(shared &&
 						union?.anchor !== undefined && { legacyAnchor: union.anchor }),
 				});

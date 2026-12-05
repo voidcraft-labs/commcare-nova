@@ -213,9 +213,24 @@ export async function keyedCaseOriginsFromCheckpoint(
 							.where("remote_app_id", "=", claim.remoteAppId)
 							.executeTakeFirst()
 					: undefined;
+			const initial =
+				schema === "certificates"
+					? await archive
+							.selectFrom("app_deployment_resources")
+							.select("id")
+							.where("id", "=", claim.mappingId)
+							.where("reviewed_nova_revision", "is", null)
+							.where("review_generation", "is", null)
+							.where("claim_generation", "is", null)
+							.where("released_at", "is", null)
+							.executeTakeFirst()
+					: undefined;
 			return {
 				baseline,
 				certificate,
+				initialClaim:
+					initial !== undefined ||
+					(schema === "prior" && baseline?.origin === "read"),
 				version: comparison?.reviewed_remote_revision,
 			};
 		};
@@ -288,6 +303,7 @@ export async function keyedCaseOriginsFromCheckpoint(
 				baselineRevision: String(baseline.novaRevision),
 				baselineRemoteAppId: baseline.remoteAppId,
 				priorObservedAt: baseline.observedAt,
+				...(saved?.initialClaim && { priorFromInitialClaim: true as const }),
 				operationUuid,
 				caseType,
 				prefix,
