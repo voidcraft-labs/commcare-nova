@@ -319,7 +319,8 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(
                     submitted = CommCareCase.objects.get_case(release.usercase_id, release.domain)
                     before = {"caseId": submitted.case_id, "externalId": submitted.external_id,
                               "properties": dict(submitted.case_json)}
-                    sync_usercases(release.worker, release.domain, sync_call_center=False)
+                    with release.unit.committing(), release.operation("sync-worker-profile", b"case-write"):
+                        sync_usercases(release.worker, release.domain, sync_call_center=False)
                     after = CommCareCase.objects.get_case_by_external_id(
                         release.domain, release.worker.get_id, "commcare-user",
                     )
