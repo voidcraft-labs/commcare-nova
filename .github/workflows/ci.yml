@@ -38,7 +38,9 @@ jobs:
       - name: Verify signed opening, replay and following form
         run: node_modules/.bin/vitest run --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "submits two independently addressed|claims a child before|carries a list icon"
       - run: npx playwright install --with-deps --only-shell chromium
+        if: success() || failure()
       - name: Run signed Preview in Chromium
+        if: success() || failure()
         env:
           SMOKE_LANE: app
           SMOKE_WORKERS: 1

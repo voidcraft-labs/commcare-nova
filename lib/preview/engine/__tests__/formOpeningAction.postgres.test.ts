@@ -4841,6 +4841,7 @@ it.each([false, true])(
 		if (!parentList || !childList || !endpoint)
 			throw new Error("The route needs both case lists and a form link.");
 		doc.modules[parent].caseSearchConfig = { formsReadSearch: true };
+		doc.modules[parent].searchResultsName = "parent_results";
 		parentList.searchInputs = [
 			simpleSearchInputDef(
 				testUuid("mother-name"),
