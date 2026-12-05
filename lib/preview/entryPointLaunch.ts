@@ -28,8 +28,8 @@ import type { PreviewSearchSessionValues } from "./engine/identity";
 import type { PreviewLookupStatus } from "./engine/useLookupPreviewData";
 import type { CaseDatabaseSnapshot } from "./engine/xpathInstances";
 import type {
-	EntryPointLaunchResult,
 	EntryPointSelection,
+	PreparedEntryPointLaunch,
 } from "./entryPointLaunchTypes";
 import {
 	previewContributorGatingModules,
@@ -77,8 +77,8 @@ export function prepareEntryPointLaunch(args: {
 		| "poppedEntrySelections"
 		| "severalCaseSelection"
 	>;
-}): EntryPointLaunchResult {
-	const refuse = (message: string): EntryPointLaunchResult => ({
+}): PreparedEntryPointLaunch {
+	const refuse = (message: string): PreparedEntryPointLaunch => ({
 		kind: "refused",
 		message,
 	});

@@ -8432,7 +8432,7 @@ it.each([
 			const droppedBeforeReplay =
 				savedCaseId !== undefined || (!several && filter === "results");
 			if (launched.kind !== "ready")
-				throw new Error(launched.message, {
+				throw new Error(JSON.stringify(launched), {
 					cause: vi.mocked(log.error).mock.lastCall?.[1],
 				});
 			expect(launched).toMatchObject({
