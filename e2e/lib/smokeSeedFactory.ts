@@ -14,6 +14,7 @@ import { connectSectionForm } from "@/lib/__tests__/connectSectionForm";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	groupedListIconVisits,
+	listIconSearchRejection,
 	listIconVisits,
 	visitActionModule,
 } from "@/lib/__tests__/listIconVisits";
@@ -1527,8 +1528,35 @@ export async function createSmokeBuilders(
 						properties: { visit_state: "ready" },
 					},
 				});
+			const rejectedAppId = await seedRuntimeApp(
+				"Filtered icon actions",
+				(id) => listIconSearchRejection(id, assetId),
+			);
+			const settings = await setPreviewSearchSettings(
+				{ appId: rejectedAppId, projectId: seedProjectId },
+				SEED.userId,
+				{ kind: "local" },
+				"0",
+				{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+			);
+			if (settings.kind !== "saved")
+				throw new Error("Could not confirm the list icon Search matcher.");
+			for (const name of ["First visit", "Second visit"])
+				await caseStore.insert({
+					appId: rejectedAppId,
+					row: {
+						case_type: "visit",
+						case_name: name,
+						status: "open",
+						properties: { visit_state: "ready" },
+					},
+				});
 			return {
 				listIconAction: {
+					rejectedRoute: buildUrl(`/build/${rejectedAppId}`, {
+						kind: "cases",
+						moduleUuid: visitActionModule,
+					}),
 					appId,
 					assetId,
 					bytes: bytes.toString("base64"),

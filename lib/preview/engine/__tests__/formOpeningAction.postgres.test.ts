@@ -8625,140 +8625,193 @@ it.each([
 	},
 );
 
-it("carries a list icon's inline Search into its signed automatic form and back to the list", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic list icon opening");
-	const app = "signed-inline-search-list-icon";
-	const doc = listIconVisits(app, mediaIds.icon);
-	doc.forms[visitActionForm] = {
-		...doc.forms[visitActionForm],
-		postSubmit: "firstMenu",
-	};
-	const module = visitActionModule;
-	const form = visitActionForm;
-	const target = doc.modules[module];
-	const list = target.caseListConfig;
-	const action = list?.columns.find(({ kind }) => kind === "image-map");
-	const endpoint = doc.forms[form].entryPoint;
-	if (!list || !action || !endpoint)
-		throw new Error("Missing list icon fixture");
-	doc.modules[module] = {
-		...target,
-		caseSearchConfig: { formsReadSearch: true },
-		caseListConfig: {
-			...list,
-			searchInputs: [
-				simpleSearchInputDef(
-					testUuid("icon-name"),
-					"name",
-					"Name",
-					"text",
-					"case_name",
-				),
-			],
-		},
-	};
-	await h.seedAppWithBlueprint(doc, {
-		id: app,
-		owner: member.id,
-		projectId: project,
-	});
-	await h.seedProjectMember(member.id, project, "editor");
-	const pool = h.pool();
-	await pool.query(
-		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+it.each(["open", "initial", "replay"] as const)(
+	"carries a list icon's inline Search through signed Preview (%s)",
+	async (phase) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic list icon opening");
+		const app = `signed-inline-search-list-icon-${phase}`;
+		const doc = listIconVisits(app, mediaIds.icon);
+		doc.forms[visitActionForm] = {
+			...doc.forms[visitActionForm],
+			postSubmit: "firstMenu",
+		};
+		const module = visitActionModule;
+		const form = visitActionForm;
+		const target = doc.modules[module];
+		const list = target.caseListConfig;
+		const action = list?.columns.find(({ kind }) => kind === "image-map");
+		const endpoint = doc.forms[form].entryPoint;
+		if (!list || !action || !endpoint)
+			throw new Error("Missing list icon fixture");
+		doc.modules[module] = {
+			...target,
+			caseSearchConfig: { formsReadSearch: true },
+			caseListConfig: {
+				...list,
+				...(phase === "initial" && {
+					filter: eq(prop("visit", "case_name"), literal("Held")),
+				}),
+				...(phase === "replay" && {
+					searchFilters: [
+						{
+							uuid: testUuid("icon-open-held-only"),
+							target: { kind: "property", property: "case_name" },
+							value: term(literal("Held")),
+						},
+					],
+				}),
+				searchInputs: [
+					simpleSearchInputDef(
+						testUuid("icon-name"),
+						"name",
+						"Name",
+						"text",
+						"case_name",
+					),
+				],
+			},
+		};
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		await h.seedProjectMember(member.id, project, "editor");
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
-		[member.session, member.id],
-	);
-	await pool.query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
 		VALUES ($1,$2,'first','visit','Held','open',$3,now(),'{"visit_state":"ready"}'),
 			($1,$2,'second','visit','Click this one','open',$3,now(),'{"visit_state":"ready"}')`,
-		[app, project, member.id],
-	);
-	const device = webAppsDevice();
-	const context = await resolveAuthorizedPreviewContext({
-		appId: app,
-		required: "view",
-		loadBlueprint: true,
-		device,
-	});
-	if (context.kind !== "ready" || context.baseSeq === undefined)
-		throw new Error("No authenticated Preview context");
-	const listRun = testUuid("signed-inline-icon-list-run");
-	const launched = await launchEntryPointAction({
-		appId: app,
-		entryPointUuid: endpoint.uuid,
-		listIcon: { moduleUuid: module, columnUuid: action.uuid },
-		listIconRun: listRun,
-		expectedSeq: context.baseSeq,
-		selections: [{ moduleUuid: module, caseIds: ["second"] }],
-		device,
-	});
-	if (launched.kind !== "ready")
-		throw new Error(JSON.stringify(launched), {
-			cause: vi.mocked(log.error).mock.lastCall?.[1],
-		});
-	const { receiptRunTransition, run, formTarget } = launched.launch;
-	if (!run || !receiptRunTransition || !formTarget?.recordSelection)
-		throw new Error(
-			"List icon did not retain the opening in its temporary run",
+			[app, project, member.id],
 		);
-	expect(receiptRunTransition.from).toBe(run);
-	expect(receiptRunTransition.to).toBe(listRun);
-	const request = {
-		app,
-		module,
-		form,
-		run,
-		entry: testUuid("signed-inline-icon-form"),
-		blueprintDigest: await blueprintRevisionDigest(doc),
-		recordSelection: formTarget.recordSelection,
-	};
-	const opened = await readFormOpeningAction(request, device);
-	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
-	expect(
-		opened.projection.endpointSearches?.[0]?.results?.rows.map(
-			({ case_id }) => case_id,
-		),
-	).toEqual(["second"]);
-	const result = await submitFormAction(
-		{
-			kind: "followup",
-			selectionFromOpening: true,
-			formUuid: form,
-			entryKey: request.entry,
-			attachmentRefs: [],
-			operationAnswers: {
-				root: [{ fieldUuid: doc.fieldOrder[form][0], value: "visited" }],
-				repeats: [],
-			},
-			formOpening: { module, run, evidence: opened.evidence },
-		},
-		app,
-		request.blueprintDigest,
-		undefined,
-		undefined,
-		undefined,
-		device,
-		undefined,
-		run,
-		receiptRunTransition,
-	);
-	if (result.kind !== "followup")
-		throw new Error(JSON.stringify(result), {
-			cause: vi.mocked(log.error).mock.lastCall?.[1],
+		const local = { kind: "local" } as const;
+		const configuration =
+			phase === "replay"
+				? await setPreviewSearchSettings(
+						{ appId: app, projectId: project },
+						member.id,
+						local,
+						"0",
+						{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+					)
+				: undefined;
+		if (configuration && configuration.kind !== "saved")
+			throw new Error("The native Search matchers were not saved.");
+		const device = {
+			...webAppsDevice(),
+			...(configuration && {
+				searchConfiguration: {
+					target: local,
+					revision: resolvePreviewSearchFacts(configuration.catalog, local)
+						.revision,
+				},
+			}),
+		};
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "view",
+			loadBlueprint: true,
+			device,
 		});
-	expect(result.caseIds).toEqual(["second"]);
-	expect(
-		(
-			await pool.query(
-				`SELECT case_id, properties->>'visit_state' AS state FROM cases
+		if (context.kind !== "ready" || context.baseSeq === undefined)
+			throw new Error("No authenticated Preview context");
+		const listRun = testUuid("signed-inline-icon-list-run");
+		const launched = await launchEntryPointAction({
+			appId: app,
+			entryPointUuid: endpoint.uuid,
+			listIcon: { moduleUuid: module, columnUuid: action.uuid },
+			listIconRun: listRun,
+			expectedSeq: context.baseSeq,
+			selections: [{ moduleUuid: module, caseIds: ["second"] }],
+			device,
+		});
+		if (phase !== "open") {
+			expect(launched).toEqual({ kind: "list-icon-stopped", caseId: "second" });
+			expect(
+				(
+					await pool.query(
+						`SELECT case_id, properties->>'visit_state' AS state FROM cases
+			WHERE app_id=$1 AND case_type='visit' ORDER BY case_id`,
+						[app],
+					)
+				).rows,
+			).toEqual([
+				{ case_id: "first", state: "ready" },
+				{ case_id: "second", state: "ready" },
+			]);
+			return;
+		}
+		if (launched.kind !== "ready")
+			throw new Error(JSON.stringify(launched), {
+				cause: vi.mocked(log.error).mock.lastCall?.[1],
+			});
+		const { receiptRunTransition, run, formTarget } = launched.launch;
+		if (!run || !receiptRunTransition || !formTarget?.recordSelection)
+			throw new Error(
+				"List icon did not retain the opening in its temporary run",
+			);
+		expect(receiptRunTransition.from).toBe(run);
+		expect(receiptRunTransition.to).toBe(listRun);
+		const request = {
+			app,
+			module,
+			form,
+			run,
+			entry: testUuid("signed-inline-icon-form"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+			recordSelection: formTarget.recordSelection,
+		};
+		const opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		expect(
+			opened.projection.endpointSearches?.[0]?.results?.rows.map(
+				({ case_id }) => case_id,
+			),
+		).toEqual(["second"]);
+		const result = await submitFormAction(
+			{
+				kind: "followup",
+				selectionFromOpening: true,
+				formUuid: form,
+				entryKey: request.entry,
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [{ fieldUuid: doc.fieldOrder[form][0], value: "visited" }],
+					repeats: [],
+				},
+				formOpening: { module, run, evidence: opened.evidence },
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+			receiptRunTransition,
+		);
+		if (result.kind !== "followup")
+			throw new Error(JSON.stringify(result), {
+				cause: vi.mocked(log.error).mock.lastCall?.[1],
+			});
+		expect(result.caseIds).toEqual(["second"]);
+		expect(
+			(
+				await pool.query(
+					`SELECT case_id, properties->>'visit_state' AS state FROM cases
 				WHERE app_id=$1 AND case_type <> 'commcare-user' ORDER BY case_id`,
-				[app],
-			)
-		).rows,
-	).toEqual([
-		{ case_id: "first", state: "ready" },
-		{ case_id: "second", state: "visited" },
-	]);
-});
+					[app],
+				)
+			).rows,
+		).toEqual([
+			{ case_id: "first", state: "ready" },
+			{ case_id: "second", state: "visited" },
+		]);
+	},
+);

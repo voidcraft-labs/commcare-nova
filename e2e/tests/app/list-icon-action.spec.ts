@@ -73,3 +73,36 @@ test("a grouped Results body icon updates the group case through the header acti
 	).toBeVisible();
 	await expect(members.getByText("ready", { exact: true })).toHaveCount(2);
 });
+
+test("a stopped cross-menu Results icon refreshes the original list without a form submission", {
+	tag: "@seed:list-icon-action",
+}, async ({ page, scenario }) => {
+	const { listIconAction: fixture } = seedFor(scenario, "list-icon-action");
+	await page.route(`**/api/media/${fixture.assetId}`, (route) =>
+		route.fulfill({
+			contentType: "image/png",
+			body: Buffer.from(fixture.bytes, "base64"),
+		}),
+	);
+	await openBuilder(page, fixture.rejectedRoute);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	const row = (name: string) =>
+		page.locator("main [data-case-result-row]").filter({ hasText: name });
+	const first = row("First visit");
+	const second = row("Second visit");
+	const click = second.getByRole("button", {
+		name: "Record visit",
+		exact: true,
+	});
+	await expect(first.getByText("ready", { exact: true })).toBeVisible();
+	await expect(click).toBeEnabled();
+	const original = new URL(page.url()).pathname;
+	await click.click();
+	await expect(second).toHaveCount(0);
+	await expect(first.getByText("ready", { exact: true })).toBeVisible();
+	expect(new URL(page.url()).pathname).toBe(original);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await reloadBuilder(page);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await expect(second.getByText("ready", { exact: true })).toBeVisible();
+});

@@ -93,4 +93,5 @@ export type EntryPointLaunchResult =
 			 *  without their saved values (Android). */
 			readonly blankCaseIds: readonly string[];
 	  }
+	| { readonly kind: "list-icon-stopped"; readonly caseId: string }
 	| { readonly kind: "refused"; readonly message: string };

@@ -2032,77 +2032,7 @@ export function CaseListScreen({
 		() => ({ ...columnDisplayContext, ...columnDisplayContext.detailWording }),
 		[columnDisplayContext],
 	);
-	const launchListEntry = useEntryPointLaunch();
-	const iconLaunchPending = useRef(false);
-	const [launchingIcon, setLaunchingIcon] = useState(false);
-	const resultsDisplayContext = useMemo<ColumnDisplayContext>(
-		() => ({
-			...columnDisplayContext,
-			linkColumnInList: platformRules.linkColumnInList,
-			...(platformRules.caseListIconActions &&
-				entryStep === undefined && {
-					listIconAction: {
-						disabled: !canEdit || !current || launchingIcon,
-						run(column, id) {
-							if (
-								!canEdit ||
-								!current ||
-								iconLaunchPending.current ||
-								!column.entryPointUuid ||
-								!moduleUuid
-							)
-								return;
-							const target = listIconSelectionModule(
-								menuSource.doc,
-								moduleUuid,
-								column,
-							);
-							if (!target) {
-								showToast("error", "This icon's form is unavailable.");
-								return;
-							}
-							iconLaunchPending.current = true;
-							setLaunchingIcon(true);
-							void launchListEntry(
-								column.entryPointUuid,
-								[{ moduleUuid: target, caseIds: [id] }],
-								previewPersonaUuid,
-								undefined,
-								{ moduleUuid, columnUuid: column.uuid },
-							)
-								.then(
-									(result) => {
-										if (result.kind === "refused")
-											showToast("error", result.message);
-									},
-									() =>
-										showToast(
-											"error",
-											"The action couldn't open. You can try the icon again.",
-										),
-								)
-								.finally(() => {
-									iconLaunchPending.current = false;
-									setLaunchingIcon(false);
-								});
-						},
-					},
-				}),
-		}),
-		[
-			columnDisplayContext,
-			platformRules.linkColumnInList,
-			platformRules.caseListIconActions,
-			canEdit,
-			entryStep,
-			current,
-			launchingIcon,
-			launchListEntry,
-			menuSource.doc,
-			moduleUuid,
-			previewPersonaUuid,
-		],
-	);
+
 	/* A claim writes the worker's claim rows, then the device is read again
 	 * as a restore after a claim would be (Android syncs after every claim).
 	 * Until the device holds the claim's cases, a condition that reads them
@@ -2318,6 +2248,95 @@ export function CaseListScreen({
 		chosenCaseIds: stepSession.chosenCaseIds,
 		sortChoice,
 	});
+	const launchListEntry = useEntryPointLaunch();
+	const iconLaunchPending = useRef(false);
+	const [launchingIcon, setLaunchingIcon] = useState(false);
+	const [iconHiddenRows, setIconHiddenRows] = useState<{
+		readonly scope: string;
+		readonly ids: ReadonlySet<string>;
+	}>();
+	const resultsDisplayContext = useMemo<ColumnDisplayContext>(
+		() => ({
+			...columnDisplayContext,
+			linkColumnInList: platformRules.linkColumnInList,
+			...(platformRules.caseListIconActions &&
+				entryStep === undefined && {
+					listIconAction: {
+						disabled: !canEdit || !current || launchingIcon,
+						run(column, id) {
+							const endpoint = column.entryPointUuid;
+							if (
+								!canEdit ||
+								!current ||
+								iconLaunchPending.current ||
+								!endpoint ||
+								!moduleUuid
+							)
+								return;
+							const target = listIconSelectionModule(
+								menuSource.doc,
+								moduleUuid,
+								column,
+							);
+							if (!target) {
+								showToast("error", "This icon's form is unavailable.");
+								return;
+							}
+							iconLaunchPending.current = true;
+							setLaunchingIcon(true);
+							void (async () => {
+								try {
+									const result = await launchListEntry(
+										endpoint,
+										[{ moduleUuid: target, caseIds: [id] }],
+										previewPersonaUuid,
+										undefined,
+										{ moduleUuid, columnUuid: column.uuid },
+									);
+									if (result.kind === "refused")
+										showToast("error", result.message);
+									if (result.kind === "list-icon-stopped") {
+										setIconHiddenRows((previous) => ({
+											scope: selectionScopeKey,
+											ids: new Set([
+												...(previous?.scope === selectionScopeKey
+													? previous.ids
+													: []),
+												result.caseId,
+											]),
+										}));
+										await reloadCases();
+									}
+								} catch {
+									showToast(
+										"error",
+										"The action couldn't open. You can try the icon again.",
+									);
+								} finally {
+									iconLaunchPending.current = false;
+									setLaunchingIcon(false);
+								}
+							})();
+						},
+					},
+				}),
+		}),
+		[
+			columnDisplayContext,
+			platformRules.linkColumnInList,
+			platformRules.caseListIconActions,
+			canEdit,
+			entryStep,
+			current,
+			launchingIcon,
+			launchListEntry,
+			menuSource.doc,
+			moduleUuid,
+			previewPersonaUuid,
+			reloadCases,
+			selectionScopeKey,
+		],
+	);
 	/* A phone stays on the search screen after a search that found nothing,
 	 * with a toast (`QueryRequestActivity.java::processSuccess`). */
 	useEffect(() => {
@@ -2888,7 +2907,13 @@ export function CaseListScreen({
 		[groupedResult],
 	);
 	const matchedRows = useMemo(() => {
-		const rows = groupedRows?.rows ?? loadedRows;
+		const allRows = groupedRows?.rows ?? loadedRows;
+		// Web Apps refreshes the current list after a stopped icon action and
+		// suppresses the rejected row during that visit.
+		const rows =
+			iconHiddenRows?.scope === selectionScopeKey
+				? allRows.filter((row) => !iconHiddenRows.ids.has(row.case_id))
+				: allRows;
 		if (activeLookup) return rows;
 		return rowsMatchingFilterText(
 			visibleColumns,
@@ -2906,6 +2931,8 @@ export function CaseListScreen({
 		);
 	}, [
 		activeLookup,
+		iconHiddenRows,
+		selectionScopeKey,
 		fuzzyListSearch,
 		imageReference,
 		sortChoice,
