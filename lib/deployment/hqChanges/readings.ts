@@ -572,10 +572,7 @@ export function* makeHqChangeReadingsSteps(
 	const knownSharedCaseKeys = new Map<string, readonly KeyedCaseScope[]>(
 		shared.knownSharedCaseKeys,
 	);
-	const knownKeyedCaseMembership = new Map<
-		Uuid,
-		{ prefix: string; caseType: string }
-	>();
+	const knownKeyedCaseMembership = new Map(input.retiredKeys?.memberships);
 	const currentKeyedPlacements = new Map(
 		Object.values(reference.doc.forms).flatMap(({ caseOperations }) =>
 			(caseOperations ?? []).flatMap(({ uuid, placement }) =>
@@ -606,9 +603,6 @@ export function* makeHqChangeReadingsSteps(
 		if (scopes.length === 1 && !shared.knownNewCaseNamespaces.has(prefix))
 			knownKeyedCaseAnchors.set(prefix, scopes[0]);
 	}
-	const knownKeyedCaseOrigins = new Map(input.retiredKeys?.wireNames);
-	for (const [wire, logical] of shared.knownKeyedCaseOrigins)
-		knownKeyedCaseOrigins.set(wire, logical);
 	const knownNewCaseNamespaces = new Set(shared.knownNewCaseNamespaces);
 	for (const [prefix, scopes] of input.retiredKeys?.scopes ?? []) {
 		if (knownSharedCaseKeys.has(prefix) || knownNewCaseNamespaces.has(prefix))
@@ -622,7 +616,6 @@ export function* makeHqChangeReadingsSteps(
 	const nowInput: ReaderInput = {
 		...nextSourceInput,
 		knownSharedCaseKeys,
-		knownKeyedCaseOrigins,
 		knownNewCaseNamespaces,
 		knownKeyedCaseMembership,
 		knownKeyedCaseAnchors,

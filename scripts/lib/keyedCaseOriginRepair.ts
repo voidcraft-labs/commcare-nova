@@ -4,6 +4,7 @@ import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
 import {
 	heldKeyedCasePath,
 	retainedKeyedCaseChangeAbsent,
+	retainedKeyedCaseIds,
 } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
@@ -28,6 +29,7 @@ import {
 	convertKeyedCaseOrigins,
 	heldKeyedScopes,
 	keyedCaseOriginFactsSchema,
+	type RecoveredLegacyCaseKey,
 } from "../migrations/step7-keyed-cases";
 import { hqAdoptionRepair } from "./hqAdoptionRepair";
 import {
@@ -158,7 +160,7 @@ export function keyedCaseOriginRepair(
 	archivedIdentities: Readonly<Record<string, unknown>> = {},
 	checkpoint?: Kysely<AppDatabase>,
 ) {
-	return hqAdoptionRepair({
+	return hqAdoptionRepair<readonly RecoveredLegacyCaseKey[]>({
 		format: "hq-keyed-case-origin-1",
 		actorId: KEYED_CASE_ORIGIN_REPAIR_ACTOR,
 		batchPrefix: KEYED_CASE_ORIGIN_REPAIR_BATCH,
@@ -211,16 +213,91 @@ export function keyedCaseOriginRepair(
 					),
 				),
 			);
-			if (![...scopes.values()].some(({ needed }) => needed))
-				return { doc: before, basisDigest: canonicalJsonDigest([]) };
 			const projectAt = await caseKeyProjectTimeline(tx, coordinate);
 			const live = await keyedCaseOriginFacts(tx, coordinate);
 			const ended = await endedKeyedCaseOriginFacts(tx, coordinate, projectAt);
-			const current = [...live.rows, ...ended.rows];
 			const claims = await historicalCaseKeyClaims(
 				tx,
 				coordinate.appId,
 			).execute();
+			const current = [...live.rows, ...ended.rows];
+			// The old target ledger omitted a block when HQ used Nova's
+			// derived prefix. The confirmed source can still prove it is the
+			// currently published key, even when an older prefix was different.
+			const observedDerived = new Set<string>();
+			const needsPlacement = [...scopes.values()].some(({ needed }) => needed);
+			for (const claim of claims) {
+				if (
+					claim.endedAt !== null ||
+					claim.baselineOrigin !== "changes" ||
+					claim.baselineRevision === null ||
+					!isDeploymentServer(claim.server) ||
+					!needsPlacement
+				)
+					continue;
+				const revision = safePersistedSequence(claim.baselineRevision);
+				if (revision > coordinate.headSeq) continue;
+				const baseline = await readFoldOperatorBaseline(
+					tx,
+					coordinate,
+					{ server: claim.server, domain: claim.domain },
+					"certificates",
+				);
+				if (
+					baseline?.origin !== "changes" ||
+					baseline.novaRevision !== revision ||
+					baseline.remoteAppId !== claim.remoteAppId
+				)
+					continue;
+				const inputs = await readCanonicalFoldInputs(tx, {
+					appId: coordinate.appId,
+					seq: revision,
+				});
+				const reference = foldCanonicalAppChangeSuffixBounded(inputs, {
+					projectBaseline: projectKeyedCaseHistory(coordinate.appId),
+				});
+				if (
+					reference.snapshot.appId !== coordinate.appId ||
+					reference.projectId !== projectAt(revision)
+				)
+					throw new Error(
+						"The reviewed source belongs to a different app or Project.",
+					);
+				const observed = retainedKeyedCaseIds(
+					hydratePersistedBlueprint(reference.snapshot),
+					sourceFromBaseline(baseline.source),
+				);
+				for (const { operationUuid, caseType, prefix } of observed) {
+					const member = caseKeyMember({ operationUuid, caseType });
+					if (
+						scopes.get(member)?.prefix !== prefix ||
+						current.some(
+							(row) =>
+								row.mappingId === claim.mappingId &&
+								caseKeyMember(row) === member,
+						)
+					)
+						continue;
+					observedDerived.add(JSON.stringify([claim.mappingId, member]));
+					current.push({
+						appId: coordinate.appId,
+						projectId: coordinate.projectId,
+						deploymentId: claim.deploymentId,
+						mappingId: claim.mappingId,
+						mappingToken: claim.mappingToken,
+						ownership:
+							claim.ownership === "nova-created" ? "nova-created" : "adopted",
+						baselineDigest: baseline.sourceDigest,
+						baselineRevision: String(revision),
+						baselineRemoteAppId: baseline.remoteAppId,
+						referenceFoldSeq: null,
+						operationUuid,
+						caseType,
+						prefix,
+					});
+				}
+			}
+
 			const checkpointFacts =
 				checkpoint && claims.length
 					? await keyedCaseOriginsFromCheckpoint(
@@ -522,7 +599,8 @@ export function keyedCaseOriginRepair(
 						if (
 							!historical?.needed ||
 							override === undefined ||
-							override.prefix === historical.prefix ||
+							(override.prefix === historical.prefix &&
+								!observedDerived.has(JSON.stringify([mappingId, member]))) ||
 							additionalRows.some(
 								(row) =>
 									row.mappingId === mappingId &&
@@ -709,19 +787,76 @@ export function keyedCaseOriginRepair(
 						);
 				}
 			}
-			return {
-				doc: convertKeyedCaseOrigins(
-					before,
-					facts,
-					coordinate,
-					published,
-					olderScopes,
+			let recovered: readonly RecoveredLegacyCaseKey[] = [];
+			const doc = convertKeyedCaseOrigins(
+				before,
+				facts,
+				coordinate,
+				published,
+				olderScopes,
+				(keys) => {
+					recovered = keys;
+				},
+			);
+			const stored = recovered.length
+				? await tx
+						.selectFrom("app_recovered_case_keys")
+						.select([
+							"prefix",
+							"form_uuid as formUuid",
+							"operation_uuid as operationUuid",
+							"case_type as caseType",
+							"anchor",
+						])
+						.where("app_id", "=", coordinate.appId)
+						.execute()
+				: [];
+			const storedKeys = new Set(
+				stored.map((row) =>
+					JSON.stringify([
+						row.prefix,
+						row.formUuid,
+						row.operationUuid,
+						row.caseType,
+					]),
 				),
+			);
+			const pending = recovered.filter(
+				({ prefix, scope }) =>
+					!storedKeys.has(
+						JSON.stringify([
+							prefix,
+							scope.formUuid,
+							scope.operationUuid,
+							scope.caseType,
+						]),
+					),
+			);
+			return {
+				doc,
 				basisDigest: canonicalJsonDigest({
 					originFacts: facts.digest,
 					excluded,
+					recovered,
 				}),
+				...(pending.length && { pendingEvidence: pending }),
 			};
+		},
+		async recordEvidence(tx, appId, recovered) {
+			await tx
+				.insertInto("app_recovered_case_keys")
+				.values(
+					recovered.map(({ prefix, scope, anchor }) => ({
+						app_id: appId,
+						prefix,
+						anchor,
+						form_uuid: scope.formUuid,
+						operation_uuid: scope.operationUuid,
+						case_type: scope.caseType,
+					})),
+				)
+				.onConflict((conflict) => conflict.doNothing())
+				.execute();
 		},
 		checkMutations(mutations) {
 			if (
