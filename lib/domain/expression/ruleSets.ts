@@ -257,32 +257,38 @@ export function isRestoredCaseCountSource(
 	);
 }
 
-/** A Search value reads one property from one position among restored cases of a type. */
-export function positionedRestoredSearchProperty(expression: Expression):
-	| {
-			readonly caseType: string;
-			readonly property: string;
-			readonly position: number;
-	  }
-	| undefined {
+/** One case from a literal position in the full restore or in one case type. */
+export function positionedRestoredSearchCase(expression: Expression) {
 	if (
-		expression.kind !== "project" ||
-		expression.of.kind !== "cases" ||
-		expression.of.where.length !== 1 ||
-		expression.value.kind !== "prop" ||
-		expression.value.via !== undefined ||
-		expression.value.readReached === true
+		expression.kind !== "cases" ||
+		expression.source !== "casedb" ||
+		expression.supplier !== undefined
 	)
 		return;
-	const caseType = restoredCaseType(expression.of);
-	const position = restoredCasePosition(expression.of);
+	const position = restoredCasePosition(expression);
+	if (position === undefined) return;
+	if (expression.where.length === 0) return { position };
+	const caseType = restoredCaseType(expression);
+	if (expression.where.length === 1 && caseType !== undefined)
+		return { position, caseType };
+}
+
+/** A Search value reads one property from one position in the worker's restore. */
+export function positionedRestoredSearchProperty(expression: Expression) {
+	if (expression.kind !== "project") return;
+	const selection = positionedRestoredSearchCase(expression.of);
+	if (selection === undefined) return;
+	const value = expression.value;
+	if (value.kind === "restored-property" && selection.caseType === undefined)
+		return { ...selection, property: value.name };
 	if (
-		caseType === undefined ||
-		position === undefined ||
-		expression.value.caseType !== caseType
+		value.kind === "prop" &&
+		selection.caseType !== undefined &&
+		value.caseType === selection.caseType &&
+		value.via === undefined &&
+		value.readReached !== true
 	)
-		return;
-	return { caseType, property: expression.value.property, position };
+		return { ...selection, property: value.property };
 }
 
 type RestoredCaseMatchValue =
@@ -362,6 +368,7 @@ export function restoredCasePropertyMatch(
 
 export function isSearchRequiredCaseQuery(expression: Expression): boolean {
 	return (
+		(isRestoredCaseCountSource(expression) && expression.where.length === 0) ||
 		isRestoredCaseTypeQuery(expression) ||
 		restoredCasePropertyMatch(expression) !== undefined ||
 		restoredSearchIndexMatch(expression) !== undefined

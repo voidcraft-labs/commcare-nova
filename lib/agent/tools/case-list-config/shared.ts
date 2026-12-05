@@ -658,7 +658,7 @@ function refineSearchInputBoundary(
 			code: "custom",
 			path: ["required", "when"],
 			message:
-				"A Search requirement can count the worker’s restored cases of one type, optionally matching a text property to a fixed value. It can also compare Search answers (#search/name), fixed values, or worker information.",
+				"A Search requirement can count all of the worker’s restored cases or count one case type, optionally matching a text property to a fixed value. It can also compare Search answers (#search/name), fixed values, or worker information.",
 		});
 	}
 	if (

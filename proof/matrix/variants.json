@@ -10937,7 +10937,9 @@
 			{
 				"key": ["module", { "$menu": 0 }],
 				"pointer": "/caseListConfig/columns/5/mapping/1/imageOverrides/caseRows/en",
-				"value": { "$projectFile": "jr://file/commcare/image/status-override.png" }
+				"value": {
+					"$projectFile": "jr://file/commcare/image/status-override.png"
+				}
 			},
 			{
 				"key": ["module", { "$menu": 0 }],
@@ -48737,13 +48739,7 @@
 	{
 		"id": "hq-search/required-counting-an-untyped-case-list",
 		"base": "hq-search",
-		"entry": "case-search/required-or-validation-test-outside-what-nova-types",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/required-condition-counts-restored-cases",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/1",
@@ -48770,7 +48766,14 @@
 				"is_group": false,
 				"doc_type": "CaseSearchProperty"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/1/required/when/left/via/where",
+				"value": []
+			}
+		]
 	},
 	{
 		"id": "hq-search/required-counting-a-case-list-with-an-index-container-read",
@@ -51284,13 +51287,7 @@
 	{
 		"id": "hq-search/value-from-a-restored-case-of-no-one-type",
 		"base": "hq-search",
-		"entry": "case-search/a-search-value-that-queries-cases-a-table-or-places",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 1,
-			"name": "Active clients"
-		},
+		"entry": "case-search/search-value-from-later-restored-case",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config/default_properties/-",
@@ -51299,7 +51296,14 @@
 				"doc_type": "DefaultCaseSearchProperty",
 				"defaultValue": "concat(\"village = '\", instance('casedb')/casedb/case[2]/village, \"'\")"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/right/of/restoredPosition",
+				"value": 2
+			}
+		]
 	},
 	{
 		"id": "hq-search/value-from-the-second-case-in-the-device-database",
@@ -51558,7 +51562,10 @@
 		"entry": "case-search/address-subscription-prevents-web-search-from-opening",
 		"standing": "fix-in-hq",
 		"place": { "kind": "search", "menu": 0, "name": "Clients" },
-		"change": { "op": "named", "name": "address_picker_with_browser_control_subscription" }
+		"change": {
+			"op": "named",
+			"name": "address_picker_with_browser_control_subscription"
+		}
 	},
 	{
 		"id": "hq-search/value-received-with-invalid-topic",

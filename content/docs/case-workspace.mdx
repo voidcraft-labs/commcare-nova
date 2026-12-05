@@ -665,6 +665,12 @@ field searches the information of its own name with exact matching or project
 space matching. For a value the search never matches by its name, add a
 **Hidden value** instead.
 
+A Search rule brought in from HQ can read a property from the record at a
+given position among the worker's restored records. The rule can use all
+restored records or filter by record type first. Preview uses its own restore
+order. Two workers with different sync histories can get different values
+from the same position.
+
 Preview uses the selected destination's search settings. A search returns up to
 500 records, or 1,500 when the destination has the higher limit. When a form
 uses those results, a condition on the device can hide a record that the
@@ -718,9 +724,9 @@ Both the required condition and the check are
 decided on the Search screen itself, so they can look at this field, the other
 search fields (a field that has not been answered reads as blank), fixed
 values, and current-user information. A required condition can also count
-the cases of one type available to the worker on that device. The count can
-include every restored case of that type or only cases whose text property
-matches entered text or another text property on the same case. A **matches a
+all cases on the worker's device. It can count one record type and narrow
+that count by matching a text property against entered text or another
+text property on the same case. A **matches a
 pattern** condition tests the answer against a regular expression. Use `^`
 and `$` when the
 whole answer must fit, which is the natural shape for an ID number or a phone
