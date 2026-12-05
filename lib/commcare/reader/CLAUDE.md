@@ -235,6 +235,9 @@ Four rules hold everywhere here:
   validations in one remote request can supply one another’s instances. Its `itemset.instance_id` is checked
   by HQ’s validator. The scanner reads the request’s actual XPath texts. A different command’s expressions
   cannot establish that a Search field can load its table.
+  For a table read only in a calculated choice’s label, code or sort, check the declarations of the
+  working suite entries carrying that Search’s prompts. HQ’s suite scanner reads the choice nodeset
+  but skips those three projections. The check covers inline and standalone Search and every build profile.
   A single Search choice can read names from the worker’s open records of the menu’s type.
   Keep the separate lookup table identity when the Case List editor names it. The suite’s case
   database supplies the choices and their name ordering, while the editor keeps its selected table.

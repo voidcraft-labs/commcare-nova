@@ -1,5 +1,14 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
+import { uuidSchema } from "@/lib/domain/uuid";
+import { compileSuiteNavigation } from "../../compiler";
+import { el } from "../../elementBuilders";
+import { expandDoc } from "../../expander";
+import { moduleExpressionContexts } from "../../expressionContext";
+import {
+	readSuiteDetailSources,
+	suiteSearchScope,
+} from "../../hq/suiteDetailSources";
 import type { LookupWireNaming } from "../../lookup/naming";
 import { recognizedChoiceRef } from "../../lookup/readPath";
 import {
@@ -7,7 +16,10 @@ import {
 	conflictingChoiceRepeatPaths,
 	namedMainChoicePath,
 	queriedChoicePaths,
+	searchChoiceBindingProblem,
 } from "../../queriedChoices";
+import { serializeXml } from "../../serializeXml";
+import { searchPromptWire } from "../../suite/case-search/searchPrompts";
 import { rethrowWorkStop } from "../../workMeter";
 import { formEmission } from "../../xform/documentFormEmission";
 import type { FormExpressionEmission } from "../../xform/formExpressions";
@@ -120,4 +132,138 @@ export function validateQueriedChoiceSources(
 			);
 	}
 	return errors;
+}
+
+/** A Search choice must bind in Core before it can be edited or published. */
+export function validateQueriedSearchChoiceSources(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	naming: () => LookupWireNaming,
+): ValidationError[] {
+	const mod = doc.modules[moduleUuid];
+	const inputs = mod.caseListConfig?.searchInputs ?? [];
+	const errors: ValidationError[] = [];
+	const required = new Map<number, readonly string[]>();
+	const invalid = (index: number, problem: string) => {
+		const input = inputs[index];
+		return validationError(
+			"CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_SCOPE",
+			"module",
+			problem,
+			{
+				moduleUuid,
+				moduleName: mod.name,
+				field: `caseListConfig.searchInputs[${index}].options`,
+			},
+			{
+				inputUuid: input.uuid,
+				inputName: input.name,
+				index: String(index),
+				guidance: problem,
+			},
+		);
+	};
+	for (const [index, input] of inputs.entries()) {
+		if (!("options" in input) || input.options.kind !== "query") continue;
+		let problem: string | undefined;
+		try {
+			const lookup = naming();
+			const types = moduleExpressionContexts(doc, moduleUuid, lookup);
+			const itemset = searchPromptWire(input, undefined, types, lookup).itemset;
+			if (!itemset) throw new Error("The Search field has no choice paths.");
+			const label = itemset.label;
+			const paths = {
+				rows: itemset.nodeset,
+				label:
+					label.k === "call" && label.fn === "jr:itext" ? label.args[0] : label,
+				value: itemset.value,
+				sort: itemset.sort,
+			};
+			problem = searchChoiceBindingProblem(paths);
+			if (!problem) {
+				const rowRefs = new Set(
+					[...serializeWire(paths.rows, { target: "suite" }).instances].map(
+						({ id }) => id,
+					),
+				);
+				const other = [
+					...new Set(
+						[paths.label, paths.value, paths.sort]
+							.flatMap((path) => [
+								...serializeWire(path, { target: "suite" }).instances,
+							])
+							.map(({ id }) => id)
+							.filter((id) => id.startsWith("item-list:") && !rowRefs.has(id)),
+					),
+				];
+				if (other.length) required.set(index, other);
+			}
+		} catch (error) {
+			rethrowWorkStop(error);
+			if (!(error instanceof Error)) throw error;
+			problem = error.message;
+		}
+		if (problem) errors.push(invalid(index, problem));
+	}
+	if (required.size && !errors.length) {
+		const scope = suiteSearchScope(doc.moduleOrder.indexOf(moduleUuid));
+		const needed = new Set([...required.values()].flat());
+		try {
+			const missing = missingSearchChoiceFixtures(doc, naming(), scope, needed);
+			for (const [index, ids] of required) {
+				const id = ids.find((id) => missing.has(id));
+				if (id) {
+					const tag = id.slice("item-list:".length);
+					errors.push(
+						invalid(
+							index,
+							`Search’s choice label, code or order reads “${tag}”. CommCare needs another part of the same Search entry to load that table, such as a starting value or its choice rows.`,
+						),
+					);
+				}
+			}
+		} catch (error) {
+			rethrowWorkStop(error);
+			if (!(error instanceof Error)) throw error;
+			for (const index of required.keys())
+				errors.push(invalid(index, error.message));
+		}
+	}
+	return errors;
+}
+
+function missingSearchChoiceFixtures(
+	doc: BlueprintDoc,
+	lookupNaming: LookupWireNaming,
+	scope: string,
+	needed: ReadonlySet<string>,
+): ReadonlySet<string> {
+	const reads = new Map([[scope, needed]]);
+	const runtimeTarget = {
+		server: "production",
+		appId: doc.appId,
+		domain: "nova-search-validation",
+	} as const;
+	const profiles = Object.keys(doc.appSettings.installationProfiles ?? {}).map(
+		(id) => uuidSchema.parse(id),
+	);
+	const missing = new Set<string>();
+	for (const installationProfileUuid of [undefined, ...profiles]) {
+		const options = {
+			runtimeTarget,
+			lookupNaming,
+			installationProfileUuid,
+			entryMetadataOnly: true as const,
+		};
+		const app = expandDoc(doc, options);
+		const suite = compileSuiteNavigation(app, doc, options);
+		const declarations = readSuiteDetailSources(
+			serializeXml(el("suite", {}, [...suite])),
+			reads,
+		)?.get(scope);
+		if (declarations)
+			for (const [id, source] of declarations)
+				if (source !== `jr://fixture/${id}`) missing.add(id);
+	}
+	return missing;
 }
