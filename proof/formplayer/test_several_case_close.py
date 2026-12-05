@@ -629,9 +629,9 @@ def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_i
 
 
 
-@pytest.mark.parametrize("search_filters", [False, True], ids=["all-supplied", "filtered-supplied"])
+@pytest.mark.parametrize("search_case", ["all-supplied", "filtered-supplied", "hidden-search-button"])
 def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_results(
-    hq, formplayer_runner, formplayer_documents, evidence, search_filters,
+    hq, formplayer_runner, formplayer_documents, evidence, search_case,
 ):
     """An endpoint query requests the selected IDs and keeps their related case data."""
     import json
@@ -665,7 +665,9 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         search = {
             "properties": [{"name": "name", "label": "Name", "appearance": ""}],
-            "default_properties": [{"property": "region", "defaultValue": "'north'"}] if search_filters else [],
+            "default_properties": [{"property": "region", "defaultValue": "'north'"}]
+            if search_case == "filtered-supplied" else [],
+            "search_button_display_condition": "false()" if search_case == "hidden-search-button" else "",
             "custom_sort_properties": [],
             "auto_launch": True,
             "inline_search": True,
@@ -734,7 +736,7 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                     set(dict(request["params"]).get("case_id", ())) == {outside.case_id, held.case_id}
                     for request in replayed_search
                 ), replayed_search
-                expected = [outside.case_id] if search_filters else [outside.case_id, held.case_id]
+                expected = [outside.case_id] if search_case == "filtered-supplied" else [outside.case_id, held.case_id]
                 assert sorted(fixture_text.split()) == sorted(expected)
                 assert observed["selected"] == ordered
                 assert observed["blocks"] == [(case_id, True) for case_id in ordered]
