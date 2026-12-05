@@ -12,7 +12,7 @@
  * written back.
  */
 
-import type { BlueprintDoc, CaseOperation, Form, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import {
 	caseCreateNameFields,
 	caseScalarTextGuardIsChecked,
@@ -37,7 +37,7 @@ import {
 	menuMayLoadRegistryCase,
 } from "../../hq/publishedCaseBlocks";
 import {
-	basicOwnTextOverlap,
+	basicOwnPropertyOverlaps,
 	basicWorkerTextOverlap,
 	basicWorkerWriteOrder,
 	type PlacementSubject,
@@ -911,18 +911,15 @@ function settleCaseChanges(
 					formName: formDoc.name,
 				})),
 	];
-	const overlap = basicOwnTextOverlap(doc, form.uuid);
-	if (overlap !== undefined) {
-		const authored = saveToCaseReading(form)?.proposals.find(
-			(one) => one.uuid === overlap.authored,
-		);
-		if (authored !== undefined)
-			form.xform?.cursor.within(
-				{ element: authored.block.element },
-				SAVE_TO_CASE_CLAIMS.basicOwnTextOverlap,
-				["mug:SaveToCase"],
-			);
-	}
+	const overlap = basicOwnPropertyOverlaps(doc, form.uuid);
+	if (overlap !== undefined)
+		for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+			if (overlap.authored.has(proposal.uuid))
+				form.xform?.cursor.within(
+					{ element: proposal.block.element },
+					SAVE_TO_CASE_CLAIMS.basicOwnTextOverlap,
+					["mug:SaveToCase"],
+				);
 	const operationOf = (finding: { readonly details?: unknown }) => {
 		const uuid = detail(finding, "operationUuid");
 		return operations.find((one) => one.uuid === uuid);

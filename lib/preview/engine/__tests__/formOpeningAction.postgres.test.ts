@@ -335,6 +335,158 @@ it.each([
 	},
 );
 
+it("submits the managed answer after a computed update to the same signed case", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed Basic overlap opening");
+	const source = await readForLane(
+		JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/basic-computed-overlap-source.json",
+				"utf8",
+			),
+		) as LaneReadInput,
+	);
+	if (source.kind !== "read") throw new Error(JSON.stringify(source));
+	const app = "signed-computed-own-overlap";
+	const doc = { ...source.doc, appId: app };
+	const [module] = doc.moduleOrder;
+	const [, , form] = doc.formOrder[module];
+	const edited = mutationCommitVerdict(
+		doc,
+		[{ kind: "renameForm", uuid: form, newId: "Review this visit" }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+	await h.seedProjectMember(member.id, project, "editor");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		 VALUES ($1,$2,'selected-household','household','Selected household','open',$3,now(),'{"note":"Original"}'),
+		        ($1,$2,'untouched-household','household','Untouched household','open',$3,now(),'{"note":"Unrelated"}')`,
+		[app, project, member.id],
+	);
+	const device =
+		doc.appSettings?.runsOnlyOn === "android"
+			? androidDevice()
+			: webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw Error(JSON.stringify(context));
+	const committed = hydratePersistedBlueprint(context.blueprint);
+	const caseId = "selected-household";
+	for (const [visited, expected] of [
+		["yes", "Managed note"],
+		["no", ""],
+	] as const) {
+		const opening = {
+			app,
+			module,
+			form,
+			bound: [caseId],
+			run: testUuid(`computed-own-overlap-run-${visited}`),
+			entry: testUuid(`computed-own-overlap-entry-${visited}`),
+			blueprintDigest: await blueprintRevisionDigest(committed),
+		};
+		const opened = await readFormOpeningAction(opening, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw Error(JSON.stringify(opened));
+		const snapshot = restoreOpeningCases(
+			opened.projection.cases,
+			committed.caseTypes,
+		);
+		const row = snapshot.rows.find((candidate) => candidate.case_id === caseId);
+		if (!row)
+			throw Error("The signed restore must include the selected household.");
+		const docs = createBlueprintDocStore();
+		docs.getState().load(committed);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(docs);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, snapshot, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(row)],
+				openedEntryKey: opening.entry,
+				menuSelections: {},
+				heldEntryValues: opened.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+			});
+			for (const [field, value] of [
+				["visited", visited],
+				["new_member", `New member for ${visited}`],
+				["member_left", "no"],
+			])
+				expect(await engine.setValueAtAsync(`/data/${field}`, value)).toBe(
+					true,
+				);
+			if (expected)
+				expect(await engine.setValueAtAsync("/data/visit_note", expected)).toBe(
+					true,
+				);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [caseId] },
+				opening.entry,
+			);
+			if (!ready)
+				throw Error(
+					"Preview refused to prepare the authored and managed updates.",
+				);
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: opening.run, module, evidence: opened.evidence },
+				},
+				app,
+				opening.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				opening.run,
+			);
+			expect(submitted).toMatchObject({
+				kind: "followup",
+				caseDatabasePatch: {
+					rows: expect.arrayContaining([
+						expect.objectContaining({
+							case_id: caseId,
+							properties: { note: expected },
+						}),
+					]),
+				},
+			});
+			const saved = await pool.query(
+				`SELECT case_id, properties->>'note' AS note FROM cases
+				 WHERE app_id=$1 AND case_type='household' ORDER BY case_id`,
+				[app],
+			);
+			expect(saved.rows).toEqual([
+				{ case_id: caseId, note: expected },
+				{ case_id: "untouched-household", note: "Unrelated" },
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	}
+});
+
 it("keeps HQ's case block order and the device's physical order over a repeated key", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case block order opening");
 	const fixture = JSON.parse(
