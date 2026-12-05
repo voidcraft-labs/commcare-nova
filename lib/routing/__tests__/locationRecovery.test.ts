@@ -109,6 +109,7 @@ describe("location recovery", () => {
 				...doc.modules,
 				[listing]: {
 					uuid: listing,
+					id: "listed_visits",
 					name: "Listed visits",
 					parentModuleUuid: h.parent,
 					formsFromMenu: { menuUuid: h.child },

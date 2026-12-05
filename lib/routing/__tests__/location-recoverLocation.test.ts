@@ -74,6 +74,7 @@ describe("location recovery boundaries", () => {
 			const doc = fixture();
 			doc.modules[listed] = {
 				uuid: listed,
+				id: "listed_visits",
 				name: "Listed visits",
 				formsFromMenu: { menuUuid: mod },
 			};
