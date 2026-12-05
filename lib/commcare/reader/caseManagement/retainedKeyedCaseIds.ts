@@ -20,7 +20,8 @@ import { keyedKey } from "./saveToCase";
 
 /** The exact prefixes bound to already identified case creates in a retained HQ
  * publication. Only the form namespace and the saved operation's physical
- * path are used for identity; positional form IDs belong to the source alone. */
+ * path are used for identity; positional form IDs belong to the source alone.
+ * A comparison revision may also contain Nova edits never sent to this target. */
 export function retainedKeyedCaseIds(
 	doc: BlueprintDoc,
 	source: HqAppSource,
@@ -40,12 +41,12 @@ export function retainedKeyedCaseIds(
 		);
 		if (!operations.size) continue;
 		const matches = sourceForms.filter(
-			({ xmlns, attachment }) =>
+			({ xmlns }) =>
 				xmlns !== null &&
-				attachment !== null &&
 				(xmlns === derivedFormXmlns(form.uuid) ||
 					mintEntityUuid(doc.appId, externalKey.form(xmlns)) === form.uuid),
 		);
+		if (matches.length === 0) continue;
 		if (matches.length !== 1)
 			throw new Error(
 				"A keyed form cannot be matched to its own retained HQ source.",
@@ -94,6 +95,10 @@ export function retainedKeyedCaseIds(
 				throw new Error("The retained keyed form has a different data root.");
 			const blockPath = steps.map(({ name }) => name).join("/");
 			const block = tree.nodes.get(blockPath);
+			if (block === undefined) {
+				operations.delete(operation.uuid);
+				continue;
+			}
 			const target = tree.nodes.get(`${blockPath}/case`);
 			const create = tree.nodes.get(`${blockPath}/case/create`);
 			const keyPath = `${blockPath}/case/@case_id`;
@@ -105,7 +110,7 @@ export function retainedKeyedCaseIds(
 					? keyedKey(bindings[0].element.attribs.calculate)?.prefix
 					: undefined;
 			if (
-				block?.role !== "SaveToCase" ||
+				block.role !== "SaveToCase" ||
 				tree.refused.has(block) ||
 				target === undefined ||
 				create === undefined ||
