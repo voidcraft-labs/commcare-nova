@@ -131,6 +131,7 @@ import {
 	caseListSortChoiceSchema,
 } from "../caseListSortMenu";
 import { previewPlatformRules } from "../platform";
+import { INLINE_SEARCH_REFRESH_REQUIRED } from "../searchClaims";
 import { androidCalloutInstanceScope } from "./androidCalloutInstanceScope";
 import {
 	androidCompanionListFrame,
@@ -2069,6 +2070,17 @@ export async function claimSearchedCasesAction(args: {
 			...(parsed.selection ? [parsed.selection] : []),
 			...(parsed.selections ?? []),
 		];
+		if (
+			previewPlatformRules(context.device.platform).inlineSearchCaseNotHeld ===
+				"refresh-required" &&
+			[...parsed.sources, ...claimSelections.map(({ source }) => source)].some(
+				({ moduleUuid }) => {
+					const module = doc.modules[moduleUuid];
+					return module && moduleFormsReadSearch(module);
+				},
+			)
+		)
+			return { kind: "refused", message: INLINE_SEARCH_REFRESH_REQUIRED };
 		const priorSelections = parsed.priorSelections ?? [];
 		for (const { source } of claimSelections) menus.add(source.moduleUuid);
 		for (const { moduleUuid, sourceModule } of priorSelections) {

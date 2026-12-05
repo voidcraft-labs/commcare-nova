@@ -367,7 +367,13 @@ export function applyMutations(
 			const previous = heldGroupNeighbors.get(form.uuid);
 			const current = caseChangeGroupNeighbors(draft, form.uuid);
 			const next = held.flatMap((position) => {
-				const { group, parent, defaultPosition } = position;
+				const {
+					parent,
+					defaultPosition,
+					beforeDataField: previousDataAnchor,
+					beforeControlField: previousControlAnchor,
+					...group
+				} = position;
 				const scope = parent ?? form.uuid;
 				if (!current.submitted.has(scope)) return [];
 				const onlyGroup =
@@ -387,17 +393,18 @@ export function applyMutations(
 					return onlyGroup && moved === natural ? undefined : moved;
 				};
 				const beforeDataField = anchor(
-					position.beforeDataField,
+					previousDataAnchor,
 					previous?.submitted.get(scope) ?? [],
 					current.submitted.get(scope) ?? [],
 				);
 				const beforeControlField = anchor(
-					position.beforeControlField,
+					previousControlAnchor,
 					previous?.controls.get(scope) ?? [],
 					current.controls.get(scope) ?? [],
 				);
 				if (
 					onlyGroup &&
+					position.selectedRowGroups === undefined &&
 					beforeDataField === undefined &&
 					beforeControlField === undefined
 				)
@@ -409,7 +416,7 @@ export function applyMutations(
 					return [position];
 				return [
 					{
-						group,
+						...group,
 						...(parent !== undefined && { parent }),
 						defaultPosition,
 						...(beforeDataField !== undefined && { beforeDataField }),

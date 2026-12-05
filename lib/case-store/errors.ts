@@ -323,7 +323,6 @@ export type SubmissionRejection =
 				| "not-found-or-out-of-scope"
 				| "case-type-mismatch"
 				| "program-selection-mismatch"
-				| "authored-key-create-not-supported"
 				| "session-link-not-supported";
 			readonly caseId?: string;
 			readonly maximum?: number;
