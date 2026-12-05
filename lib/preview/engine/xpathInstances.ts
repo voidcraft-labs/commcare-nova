@@ -61,6 +61,7 @@ import type { PreviewDataRefusalReason } from "./dataRefusal";
 import { deviceCaseDate } from "./deviceCaseDate";
 import type { PreviewSearchSessionValues } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
+import { orderSearchAnswers } from "./searchAnswerOrder";
 import { PREVIEW_UNKNOWN_WORKER_KEYS } from "./workerSessionKeys";
 
 /** The complete set of case rows the selected worker's restore would place on
@@ -1381,17 +1382,13 @@ export function searchInputXPathInstance(
 ): XPathInstance {
 	return new StaticXPathInstance(instanceId, {
 		name: SEARCH_INPUT_ROWS.root,
-		children: [...answers].flatMap(([name, value]) =>
-			value === ""
-				? []
-				: [
-						{
-							name: SEARCH_INPUT_ROWS.row,
-							value,
-							attributes: { name },
-						},
-					],
-		),
+		children: orderSearchAnswers(
+			[...answers].filter(([, value]) => value !== ""),
+		).map(([name, value]) => ({
+			name: SEARCH_INPUT_ROWS.row,
+			value,
+			attributes: { name },
+		})),
 	});
 }
 
@@ -1414,16 +1411,17 @@ export function searchScreenXPathInstances(args: {
 }): ReadonlyMap<string, XPathInstance> {
 	const locations = args.caseDatabase?.locations;
 	const groups = args.caseDatabase?.workerGroups;
+	const searchAnswers = searchInputXPathInstance(
+		args.answers,
+		SEARCH_INPUT_INSTANCE_ID,
+	);
 	return new Map<string, XPathInstance>([
 		[
 			"commcaresession",
 			commcareSessionXPathInstance(args.session, args.sessionData),
 		],
-		[
-			SEARCH_INPUT_INSTANCE_ID,
-			searchInputXPathInstance(args.answers, SEARCH_INPUT_INSTANCE_ID),
-		],
-		["search-input", searchInputXPathInstance(args.answers, "search-input")],
+		[SEARCH_INPUT_INSTANCE_ID, searchAnswers],
+		["search-input", searchAnswers],
 		...(args.caseDatabase === undefined
 			? []
 			: [

@@ -47,10 +47,14 @@ import { toBoolean, xpathToString } from "@/lib/preview/xpath/coerce";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
 import { evaluate, evaluateRuntime } from "@/lib/preview/xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "@/lib/preview/xpath/generatedJavaRosaFunctions";
-import type { XPathInstance } from "@/lib/preview/xpath/runtimeValues";
+import {
+	type XPathInstance,
+	XPathNodesetCardinalityError,
+} from "@/lib/preview/xpath/runtimeValues";
 import { dayNumberEpochOf, type EvalContext } from "@/lib/preview/xpath/types";
-import { snapshotXPathWorkerInstance } from "@/lib/preview/xpath/workerProjection";
+import { snapshotXPathWorkerInstances } from "@/lib/preview/xpath/workerProjection";
 import type { XPathWorkerInstances } from "@/lib/preview/xpath/workerProtocol";
+import { PreviewDataRefusal } from "./dataRefusal";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import {
 	type PreviewSearchSessionValues,
@@ -132,7 +136,7 @@ export function searchScreenWorkerInstances(
 	xpath: SearchScreenXPath,
 ): XPathWorkerInstances {
 	return {
-		secondary: [...xpath.instances.values()].map(snapshotXPathWorkerInstance),
+		secondary: snapshotXPathWorkerInstances(xpath.instances),
 		contextPath: "",
 		position: 1,
 	};
@@ -627,12 +631,21 @@ export function resolveSearchInputChoices(
 				labelAsTranslationId: options.labelAsTranslationId,
 			},
 		);
-		let step = reads.next();
-		while (!step.done)
-			step = reads.next(
-				xpathToString(evaluateRuntime(step.value.source, step.value.context)),
-			);
-		return step.value;
+		try {
+			let step = reads.next();
+			while (!step.done)
+				step = reads.next(
+					xpathToString(evaluateRuntime(step.value.source, step.value.context)),
+				);
+			return step.value;
+		} catch (error) {
+			if (!(error instanceof XPathNodesetCardinalityError)) throw error;
+			throw new PreviewDataRefusal({
+				kind: "ambiguous-search-choice",
+				inputUuid: input.uuid,
+				input: input.label || input.name,
+			});
+		}
 	}
 	const lookupData = environment.lookup;
 	const sortColumnId = searchInputLookupSortColumnId(input.options);

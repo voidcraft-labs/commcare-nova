@@ -334,6 +334,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		"schema:Itemset.instance_id",
 	),
 	itemsetParentPath: refuse(`${S}choice-binding-climbs-to-a-parent`, null),
+	itemsetTranslationEndsEarly: refuse(
+		`${S}choice-translation-key-label-closes-early`,
+		"schema:Itemset.label",
+	),
 	itemsetWildcardRoot: refuse(
 		`${S}choice-binding-does-not-name-the-lookup-root`,
 		null,
@@ -2219,6 +2223,15 @@ function readPrompt(
 					const raised = refuseWith("instance_id", P.itemsetScheme, cursor);
 					cover(cursor, ITEMSET_KEYS, raised);
 					cover(prompt, ["input_"], raised);
+				} else if (translationLabel?.includes(")")) {
+					const raised = refuseWith(
+						"label",
+						P.itemsetTranslationEndsEarly,
+						cursor,
+						named,
+					);
+					cover(cursor, ITEMSET_KEYS, raised);
+					cover(prompt, ["input_"], raised);
 				} else if (parentBinding !== undefined) {
 					const raised = refuseWith(
 						parentBinding,
@@ -2275,6 +2288,13 @@ function readPrompt(
 							: input === "checkbox"
 								? "checkboxes"
 								: "multi-select";
+					if (translationLabel !== undefined && type !== "multi-select")
+						ctx.accounting.claimEntry(
+							{ json: cursor, key: "label" },
+							"case-search/search-choice-translation-key-label",
+							"schema:Itemset.label",
+							place,
+						);
 					options = {
 						kind: "query",
 						tableId,

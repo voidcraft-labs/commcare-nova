@@ -163,7 +163,8 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         }
         [adopted] = retain.run_bundle([request])
         assert adopted["kind"] == "read", adopted
-        previous = adopted["held"][0]["found"]
+        previous = {key: value for key, value in adopted["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
         updated_label = "District edited in HQ"
         ops.set_json(authoring, app_id, f"/modules/{menu_index}/search_config/properties/{position}/label/en",
                      updated_label)
@@ -593,6 +594,10 @@ def test_search_itemset_over_lookup_nodes(
     "current-answer-path", "legacy-answer-path", "lookup-root-wildcard",
     "lookup-row-wildcard", "lookup-value-wildcard", "search-input-collection",
     "search-input-filtered-rows", "search-input-wildcard-rows",
+    "no-editor-source-lookup-path", "no-editor-source-answer-path",
+    "search-input-named-inline", "search-input-wrong-instance",
+    "search-input-first-position", "search-input-tied-sort",
+    "nested-translation-label",
 ])
 def test_search_choice_paths_share_the_devices_instances(
     hq, editor_driver, formplayer_runner, evidence, scenario,
@@ -603,6 +608,10 @@ def test_search_choice_paths_share_the_devices_instances(
             if variant.id == "hq-search/choices-read-from-a-child-of-the-editor-itemset"]
     source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
     source["cloudcare_enabled"] = True
+    if scenario == "search-input-named-inline":
+        source["modules"][0]["search_config"].update(
+            inline_search=True, auto_launch=True, instance_name="client_results",
+        )
     properties = source["modules"][0]["search_config"]["properties"]
     prompt = dict(row.change["value"])
     nodes = "instance('item-list:districts')/districts_list/districts"
@@ -617,11 +626,28 @@ def test_search_choice_paths_share_the_devices_instances(
         itemset["nodeset"] = "instance('item-list:districts')/*/districts"
     if scenario == "lookup-row-wildcard":
         itemset["nodeset"] = "instance('item-list:districts')/districts_list/*"
+    if scenario.startswith("no-editor-source-"):
+        del itemset["instance_id"]
+        if scenario == "no-editor-source-lookup-path":
+            itemset["nodeset"] = "instance('item-list:districts')/districts_list/*"
+        else:
+            itemset.update(nodeset="instance('search-input:results')/input/field", label="@name",
+                           value=".", sort=".")
     if scenario == "lookup-value-wildcard":
         itemset.update(nodeset=nodes + "/*[. = 'd2']", label=".", value=".", sort=".")
     if scenario == "search-input-collection":
         itemset.update(nodeset="instance('search-input:results')/input/field[@name = 'seed']",
                        label="@name", value=".", sort=".")
+    if scenario in {"search-input-named-inline", "search-input-wrong-instance"}:
+        instance = "client_results" if scenario == "search-input-named-inline" else "different_query"
+        itemset.update(nodeset=f"instance('search-input:results:{instance}')/input/field[@name = 'seed']",
+                       label="@name", value=".", sort=".")
+    if scenario in {"search-input-first-position", "search-input-tied-sort"}:
+        field = "field[1]" if scenario == "search-input-first-position" else "field"
+        itemset.update(nodeset=f"instance('search-input:results')/input/{field}",
+                       label="@name", value=".", sort=".")
+    if scenario == "nested-translation-label":
+        itemset["label"] = "jr:itext(name[position() = 1])"
     if scenario in {"search-input-filtered-rows", "search-input-wildcard-rows"}:
         field = "*" if scenario == "search-input-wildcard-rows" else "field"
         itemset.update(nodeset=f"instance('search-input:results')/input/{field}[. = 'd2']",
@@ -633,7 +659,14 @@ def test_search_choice_paths_share_the_devices_instances(
         itemset["sort"] = f"instance('{alias}')/input/field[@name = 'seed']"
     prompt["itemset"] = itemset
     properties[5] = prompt
-    if scenario in {"sort-table-declared", "current-answer-path", "legacy-answer-path"} or scenario.startswith("search-input-"):
+    if scenario in {"search-input-first-position", "search-input-tied-sort"}:
+        first_only = scenario == "search-input-first-position"
+        for name, value in [("b", "d1" if first_only else "d2"), ("a", "d2")]:
+            properties.append({
+                "name": name, "label": {"en": name}, "exclude": True, "default_value": f"'{value}'",
+                "doc_type": "CaseSearchProperty",
+            })
+    elif scenario in {"sort-table-declared", "current-answer-path", "legacy-answer-path"} or scenario.startswith("search-input-"):
         properties.append({
             "name": "seed", "label": {"en": "Starting field"}, "exclude": True,
             "default_value": (
@@ -661,6 +694,15 @@ def test_search_choice_paths_share_the_devices_instances(
             assert operations.upload_lookup_workbook(unit, fixtures, replace=False).errors == []
             app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Shared choice instances")])
         module = operations.held_app(unit, app_id).modules[0]
+        if scenario.startswith("no-editor-source-"):
+            from proof.editors.hq import EditorRunFailed
+
+            with pytest.raises(EditorRunFailed, match=r"Cannot read properties of undefined \(reading 'includes'\)") as failure:
+                pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id, deadline=8)
+            evidence("choice-path-without-editor-source", {
+                "failure": str(failure.value), "stored": module.search_config.properties[5].itemset.to_json(),
+            })
+            return
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
 
@@ -687,6 +729,14 @@ def test_search_choice_paths_share_the_devices_instances(
                     assert search["status"] == "error" and "item-list:districts" in search["exception"], search
                     assert not served.hq.searches
                     return
+                if scenario == "search-input-wrong-instance":
+                    assert search["status"] == "error" and "different_query" in search["exception"], search
+                    assert not served.hq.searches
+                    return
+                if scenario == "nested-translation-label":
+                    assert search["status"] == "error" and "position" in search["exception"], search
+                    assert not served.hq.searches
+                    return
                 assert screen_kind(search) == "query", search
                 field, = (entry for entry in search["displays"] if entry["id"] == "district")
                 if scenario == "editor-table-is-different":
@@ -696,6 +746,11 @@ def test_search_choice_paths_share_the_devices_instances(
                 elif scenario == "lookup-value-wildcard":
                     assert field["itemsetChoices"] == ["d2"]
                     assert field["itemsetChoicesKey"] == ["d2"]
+                    selected = "d2"
+                elif scenario in {"search-input-first-position", "search-input-tied-sort"}:
+                    first_only = scenario == "search-input-first-position"
+                    assert field["itemsetChoices"] == (["a"] if first_only else ["a", "b"])
+                    assert field["itemsetChoicesKey"] == (["d2"] if first_only else ["d2", "d2"])
                     selected = "d2"
                 elif scenario.startswith("search-input-"):
                     assert field["itemsetChoices"] == ["seed"]
@@ -710,7 +765,9 @@ def test_search_choice_paths_share_the_devices_instances(
                     assert field["itemsetChoicesKey"] == ["d1", "d2"]
                     selected = "d2"
                 inputs = {"district": selected}
-                if scenario.startswith("search-input-"):
+                if scenario in {"search-input-first-position", "search-input-tied-sort"}:
+                    inputs.update(a="d2", b="d1" if scenario == "search-input-first-position" else "d2")
+                elif scenario.startswith("search-input-"):
                     inputs["seed"] = "d2"
                 web.navigate(path, query_data={search["queryKey"]: {"inputs": inputs, "execute": True}})
                 [request] = served.hq.searches
@@ -718,9 +775,14 @@ def test_search_choice_paths_share_the_devices_instances(
                 evidence(f"search-instances-request-{stage}", request.params)
 
         observe("source")
+        # Core exposes only the current query and the legacy alias. Capture
+        # the exact source failure before comparing the import finding.
+        if scenario == "search-input-wrong-instance":
+            return
         expected_finding = {
             "sort-table-unavailable": ("expressions-and-data/lookup-table-instance-undiscovered-in-suite", "wards"),
             "lookup-root-wildcard": ("case-search/choice-binding-does-not-name-the-lookup-root", "district"),
+            "nested-translation-label": ("case-search/choice-translation-key-label-closes-early", "district"),
         }.get(scenario)
         _republish_search(unit, editor_driver, app_id, module, 0, "Clients with device choices", evidence=evidence,
                           expected_finding=expected_finding,

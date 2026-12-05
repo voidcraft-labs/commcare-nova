@@ -12,7 +12,7 @@ import type { XPathFormText } from "./types";
  * not add request payloads to diagnostics.
  */
 
-export const XPATH_WORKER_PROTOCOL_VERSION = 10 as const;
+export const XPATH_WORKER_PROTOCOL_VERSION = 11 as const;
 
 /** Build identity shared by the host chunk and the independently bundled
  * public Worker. Production receives Cloud Build's immutable UUID; local and
@@ -64,6 +64,7 @@ export interface XPathWorkerNodeSnapshot {
 
 export interface XPathWorkerInstanceSnapshot {
 	readonly id: string | null;
+	readonly aliases?: readonly string[];
 	readonly root: XPathWorkerNodeSnapshot;
 }
 

@@ -4,6 +4,7 @@ import { previewSessionValues } from "../../engine/identity";
 import {
 	caseDatabaseXPathInstance,
 	commcareSessionXPathInstance,
+	searchInputXPathInstance,
 } from "../../engine/xpathInstances";
 import { createInProcessXPathWorkerFactory } from "../inProcessWorkerClient";
 import { XPathDate } from "../types";
@@ -12,6 +13,7 @@ import {
 	deserializeXPathWorkerValue,
 	serializeXPathWorkerValue,
 	snapshotXPathWorkerInstance,
+	snapshotXPathWorkerInstances,
 } from "../workerProjection";
 import {
 	type SerializedXPathValue,
@@ -95,7 +97,7 @@ describe("XPath worker runtime", () => {
 			operation: "evaluate",
 			requestId: 1,
 		} as unknown as XPathWorkerRequest);
-		expect(XPATH_WORKER_PROTOCOL_VERSION).toBe(10);
+		expect(XPATH_WORKER_PROTOCOL_VERSION).toBe(11);
 		expect(responses).toMatchObject([
 			{ ok: false, requestId: 1, error: { code: "protocol-mismatch" } },
 		]);
@@ -265,6 +267,36 @@ describe("XPath worker runtime", () => {
 			),
 		).resolves.toMatchObject({ ok: true, value: 0 });
 		runtime.dispose();
+	});
+
+	it("keeps Search answer aliases on one tree across the worker boundary", async () => {
+		const runtime = ownedRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
+		const canonical = "search-input:results";
+		const answers = searchInputXPathInstance(
+			new Map([
+				["b", "B"],
+				["a", "A"],
+			]),
+			canonical,
+		);
+		const secondary = snapshotXPathWorkerInstances(
+			new Map([
+				[canonical, answers],
+				["search-input", answers],
+			]),
+		);
+		await expect(
+			runtime.request(
+				request({
+					profile: "search",
+					source:
+						"count(instance('search-input')/input/field[count(instance('search-input:results')/input/field) = 1])",
+					instances: { secondary, contextPath: "" },
+				}),
+			),
+		).resolves.toMatchObject({ ok: true, value: 2 });
 	});
 
 	it("evaluates a case read over the casedb and session it was sent, with no hashtag values", async () => {

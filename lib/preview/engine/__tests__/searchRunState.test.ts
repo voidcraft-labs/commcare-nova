@@ -717,6 +717,27 @@ describe("the Search screen as it opens", () => {
 			expect(run.defaults.get("district")).toBe("south");
 			expect(run.widgetAnswers(run.draft).get("district")).toBe("south");
 		});
+
+		it("names the Search field whose calculated choice label reads several values", () => {
+			const table = definitions[0];
+			const choice = simpleSearchInputDef(INPUT, "district", "District", "select", "case_name", {
+				options: {
+					kind: "query",
+					tableId: table.id,
+					rows: { kind: "table-rows", tableId: table.id, where: [] },
+					rowLabel: term({ kind: "choice-row-node", detail: "children" }),
+					rowValue: term(tableColumn(table.id, table.columns[0].id)),
+				},
+			});
+			const environment = { ...runEnvironment([choice]), lookup: lookup(promptLookupRows) };
+			const result = readPreviewScreen(() =>
+				openSearchRunState(environment.moduleUuid, [choice], SESSION, environment),
+			);
+			expect(result).toMatchObject({
+				kind: "refused",
+				refusal: { reason: { kind: "ambiguous-search-choice", inputUuid: INPUT, input: "District" } },
+			});
+		});
 	});
 
 	/* Core's choice pass lets go of each chosen value of a starting value
