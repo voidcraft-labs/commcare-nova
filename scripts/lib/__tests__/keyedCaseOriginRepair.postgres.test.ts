@@ -17,7 +17,10 @@ import {
 	restoreApp,
 	softDeleteApp,
 } from "@/lib/db/apps";
-import { endDeploymentInTransaction } from "@/lib/db/hqAppClaims";
+import {
+	claimHqAppInTransaction,
+	endDeploymentInTransaction,
+} from "@/lib/db/hqAppClaims";
 import {
 	appMappingToken,
 	birthAdoptedApp,
@@ -341,29 +344,53 @@ it.each([
 			const added = localSource.forms[local.formUuid].caseOperations?.[0];
 			if (added?.placement?.kind !== "save-to-case")
 				throw new Error("The local change needs a physical block.");
-			const edited = produce(original, (doc) => {
+			const { placement: _placement, ...newOperation } = added;
+			const draft = produce(original, (doc) => {
 				if (newForm) {
-					doc.forms[local.formUuid] = localSource.forms[local.formUuid];
+					doc.forms[local.formUuid] = {
+						...localSource.forms[local.formUuid],
+						caseOperations: [newOperation],
+					};
 					doc.fields[local.fieldUuid] = localSource.fields[local.fieldUuid];
 					doc.formOrder[doc.moduleOrder[0]].push(local.formUuid);
 					doc.fieldOrder[local.formUuid] = [local.fieldUuid];
 				} else {
 					doc.forms[local.formUuid].caseOperations?.push({
-						...added,
+						...newOperation,
 						id: "save_independent",
-						target: { kind: "new", idFrom: forms[0].fieldUuid },
-						placement: { kind: "save-to-case", path: ["save_independent"] },
+						target: { kind: "new" as const, idFrom: forms[0].fieldUuid },
 					});
 				}
 			});
-			await commitGuardedBatch({
+			const saved = await commitGuardedBatch({
 				appId,
 				actorUserId: actor,
 				expectedProjectId: project,
 				kind: "autosave",
-				batchId: testUuid("author an independent case form"),
-				mutations: admitMutationBatch(diffDocsToMutations(original, edited)),
+				batchId: testUuid("author an independent case change"),
+				mutations: admitMutationBatch(diffDocsToMutations(original, draft)),
 			});
+			const placement = planPlacements(
+				saved.committedDoc,
+				local.formUuid,
+			).placements.get(local.operationUuid)?.placement;
+			if (placement?.kind !== "save-to-case")
+				throw new Error("The case change is missing its Save to Case block.");
+			const staged = await recordPublishPlacements({
+				scope: { appId, projectId: project, actorUserId: actor, role: "owner" },
+				expectedHeadSeq: saved.seq,
+				holds: [
+					{
+						target: "case-operation",
+						formUuid: local.formUuid,
+						operationUuid: local.operationUuid,
+						placement,
+					},
+				],
+			});
+			if (staged.kind !== "recorded")
+				throw new Error("Could not stage the change for another HQ target.");
+			const edited = staged.doc;
 			const old = deriveAuthoredCaseId(
 				{ appId, ...local, caseType: "sample" },
 				"C1",
@@ -593,9 +620,29 @@ it.each([
 				.execute();
 			if (baselineAfterRemoval.startsWith("push and restore")) {
 				await softDeleteApp(appId, actor);
+				await h
+					.db()
+					.transaction()
+					.execute((tx) =>
+						claimHqAppInTransaction(tx, {
+							server: "production",
+							domain: "synthetic-samples",
+							remoteAppId: "b".repeat(32),
+						}),
+					);
 				await expect(restoreApp(appId, actor)).resolves.toEqual({
 					stoppedPublishing: [],
 				});
+				const restored = await h
+					.db()
+					.selectFrom("app_deployment_resources")
+					.select(["claim_generation", "reviewed_nova_revision", "released_at"])
+					.where("deployment_id", "=", deployment)
+					.where("kind", "=", "app")
+					.executeTakeFirstOrThrow();
+				expect(restored.claim_generation).not.toBeNull();
+				expect(Number(restored.reviewed_nova_revision)).toBe(saved.seq);
+				expect(restored.released_at).toBeNull();
 				if (
 					baselineAfterRemoval === "push and restore with a lost coordinate"
 				) {
