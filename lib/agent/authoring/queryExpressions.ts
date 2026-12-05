@@ -48,6 +48,7 @@ import {
 export interface QueryBindings {
 	typeContext: RecordQueryContext;
 	readonly currentCaseType?: string;
+	readonly deviceRecordRow?: boolean;
 	choice(field: Uuid, value: Literal): Literal | Choice;
 	/** Resolvers reject missing or ambiguous names in their current scope. */
 	reference(namespace: string, path: readonly string[]): Term;
@@ -433,13 +434,15 @@ function compiler(bindings: QueryBindings) {
 				});
 			if (name === "record-type") return { kind: "case-row-type" };
 			if (name === "linked-record-id") {
-				if (!bindings.currentCaseType)
+				if (!bindings.currentCaseType && !bindings.deviceRecordRow)
 					throw new AuthoringInputError(
-						"A linked record ID needs a case of a known type.",
+						"A linked record ID needs a record row in scope.",
 					);
 				return caseIndexTermSchema.parse({
 					kind: "case-index",
-					caseType: bindings.currentCaseType,
+					...(bindings.currentCaseType && {
+						caseType: bindings.currentCaseType,
+					}),
 					identifier: string(args[0]),
 				});
 			}

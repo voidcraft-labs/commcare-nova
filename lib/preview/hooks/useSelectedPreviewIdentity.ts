@@ -37,6 +37,7 @@ import {
 	previewAsPersona,
 	type ResolvedPreviewIdentity,
 	type SelectedPreviewIdentityState,
+	withoutWorkerProfileRecords,
 } from "@/lib/preview/engine/identity";
 import { usePreviewPersonaUuid } from "@/lib/session/hooks";
 import { usePreviewSearchConfiguration } from "../searchConfigurationContext";
@@ -83,15 +84,20 @@ export function useSelectedPreviewIdentityState(
 		if (personaUuid !== undefined && persona === undefined) {
 			return { kind: "persona-unavailable", personaUuid };
 		}
+		const identity =
+			persona === undefined
+				? previewAsMe(sessionUser, collections, projectSpace)
+				: previewAsPersona(sessionUser, persona, collections, projectSpace);
 		return {
 			kind: "ready",
 			identity:
-				persona === undefined
-					? previewAsMe(sessionUser, collections, projectSpace)
-					: previewAsPersona(sessionUser, persona, collections, projectSpace),
+				identity && facts.workerRecords === false
+					? withoutWorkerProfileRecords(identity)
+					: identity,
 		};
 	}, [
 		collections,
+		facts.workerRecords,
 		hydrated,
 		options.useCachedSessionImmediately,
 		personaUuid,

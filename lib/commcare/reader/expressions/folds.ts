@@ -7,6 +7,7 @@
  * proposer never looks at a name to decide.
  */
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -3276,6 +3277,9 @@ const relationCount: Fold = {
 	id: "relation-count",
 	ruleSets: ["record"],
 	propose(node, context, api) {
+		// Search constraints have no selected case to anchor a child count.
+		// Bind the restored collection and its comparison in full.
+		if (isSearchPromptConstraint(context.slot.slot)) return undefined;
 		const ancestor = ancestorCount(node, context, api);
 		if (ancestor !== undefined) return api.remember(ancestor, node);
 		// A count over every relation of one identifier: the ancestor's

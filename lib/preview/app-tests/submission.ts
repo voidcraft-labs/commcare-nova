@@ -154,6 +154,9 @@ export async function submitAppTest(
 					aliasLinks: formContext.aliasLinks,
 					locations: formContext.cases.locations,
 					currentOwnerIds: context.restoreScope.ownerIds,
+					...(context.restoreScope.withoutWorkerProfileRecords && {
+						withoutWorkerProfileRecords: true,
+					}),
 					submittedCaseIds: receivedRows.flatMap((row) =>
 						row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn
 							? [row.case_id]

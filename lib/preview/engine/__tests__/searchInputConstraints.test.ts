@@ -169,6 +169,82 @@ it.each(["any type", "one type", "matching text"] as const)(
 	},
 );
 
+it("checks a nonblank answer against a filtered restore across types", () => {
+	const answer = simpleSearchInputDef(
+		NAME,
+		"name",
+		"Name",
+		"text",
+		"case_name",
+		{
+			validation: {
+				rule: gt(
+					count({
+						kind: "cases",
+						source: "casedb",
+						where: [
+							eq({ kind: "restored-property", name: "ward" }, literal("north")),
+							gt(
+								{
+									kind: "call",
+									fn: "number",
+									args: [term({ kind: "restored-property", name: "visits" })],
+								},
+								literal(1),
+							),
+						],
+					}),
+					literal(0),
+				),
+				message: "Give a name with a restored visiting record.",
+			},
+		},
+	);
+	const fields = [answer];
+	const environment = constraintEnvironment(fields);
+	const row = (
+		id: string,
+		caseType: string,
+		ward: string,
+		visits: string,
+	): CaseRow => ({
+		app_id: "worker-search",
+		case_id: id,
+		case_type: caseType,
+		case_name: id,
+		owner_id: "worker",
+		status: "open",
+		closed_on: null,
+		external_id: null,
+		modified_on: new Date(0),
+		opened_on: new Date(0),
+		parent_case_id: null,
+		properties: { ward, visits },
+	});
+	const controls = [
+		row("x", "visitor", "north", "1"),
+		row("y", "person", "south", "12"),
+		row("z", "visitor", "north", "pending"),
+	];
+	const check = (rows: CaseRow[], value = "Amina", platform = WEB_APPS_RULES) =>
+		searchInputConstraintErrors(
+			platform,
+			fields,
+			new Map([["name", value]]),
+			SESSION,
+			{
+				...environment,
+				caseDatabase: { rows, indices: [] },
+			},
+		).get("name");
+	expect(check(controls)).toBe("Give a name with a restored visiting record.");
+	expect(
+		check([...controls, row("match", "other", "north", "2")]),
+	).toBeUndefined();
+	expect(check(controls, "")).toBeUndefined();
+	expect(check(controls, "Amina", ANDROID_RULES)).toBeUndefined();
+});
+
 describe("searchInputConstraintErrors", () => {
 	it("checks the same current Search answer in plain and device predicates", async () => {
 		const current = { ...input(NAME), relativeToAnswer: true as const };

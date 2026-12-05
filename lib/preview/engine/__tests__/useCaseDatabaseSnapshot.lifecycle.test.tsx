@@ -46,6 +46,11 @@ vi.mock("@/lib/preview/hooks/useRestoreScopeKey", () => ({
 vi.mock("@/lib/session/hooks", () => ({
 	useAccessPhase: () => "authorized",
 	useAppId: () => "app-1",
+	usePreviewDevice: () => ({
+		platform: "web-apps",
+		androidDeviceId: "f0537a69-f078-45b9-8150-7ffcfa17ff3b",
+		appLanguage: "en",
+	}),
 	usePreviewPersonaUuid: () => undefined,
 	useProjectScopeEpoch: () => 0,
 }));
