@@ -397,7 +397,7 @@ describe("the worker's record as a target", () => {
 		expect(findings(doc, "CASE_OPERATION_TARGET_INVALID")).toEqual([]);
 	});
 
-	it("refuses changing the worker owner while allowing a root condition", () => {
+	it("accepts a guarded owner update on the submitting worker's record", () => {
 		const { doc } = fixture("followup", {
 			operations: () => [
 				own(),
@@ -407,18 +407,8 @@ describe("the worker's record as a target", () => {
 				}),
 			],
 		});
-		expect(
-			findings(doc, "CASE_OPERATION_TARGET_INVALID").map(
-				(finding) => finding.message,
-			),
-		).toEqual([
-			"The worker's record can only be updated, so “me” can't change its owner.",
-		]);
-		expect(
-			findings(doc, "CASE_OPERATION_TARGET_INVALID").map(userFacingError),
-		).toEqual([
-			"The worker's record can only be updated, so \"me\" can't change its owner.",
-		]);
+		expect(findings(doc, "CASE_OPERATION_TARGET_INVALID")).toEqual([]);
+		expect(findings(doc, "CASE_OPERATION_OWNER_CONDITION_INVALID")).toEqual([]);
 	});
 
 	it("accepts a worker case property separate from the profile declarations", () => {
