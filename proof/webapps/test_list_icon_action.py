@@ -218,6 +218,21 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
                     ops.set_form_source(authoring, project.app_id, 0, 0, add_note,
                                         what="add a note beside the automatic action")
 
+                    def saved_alignments():
+                        columns = held_app(unit, project.app_id).get_module(0).case_details.short.columns
+                        return [(column.horizontal_align, column.vertical_align, column.font_size)
+                                for column in columns]
+
+                    before_save = saved_alignments()
+                    saved_list = pages.fresh_section_save(
+                        editor_driver, unit, pages.CASE_LIST, project.app_id, project.module_id(0), unit=unit,
+                    )
+                    assert saved_list.save and saved_list.save.status == 200 and not saved_list.refused
+                    after_save = saved_alignments()
+                    assert any(horizontal is None for horizontal, _, _ in before_save)
+                    assert all(all(value is not None for value in cell) for cell in after_save)
+                    evidence("grouped-icon-editor-defaults", {"before": before_save, "after": after_save})
+
                     def change_saved_value(imported):
                         [heading] = [
                             field for field in imported["fields"].values()
