@@ -110,6 +110,8 @@ export interface SearchResultRow {
 export interface SearchResultsSnapshot {
 	readonly rows: readonly SearchResultRow[];
 	readonly totalMatches: number;
+	/** Rows the link can choose after Search's case list applies its own filter. */
+	readonly selectableIds?: readonly string[];
 	/** Formplayer loaded the XML into case storage; older receipts hold the raw XML shape. */
 	readonly indexed?: true;
 }

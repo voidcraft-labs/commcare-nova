@@ -630,7 +630,7 @@ def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_i
 
 
 @pytest.mark.parametrize("search_case", [
-    "all-supplied", "filtered-all-match", "filtered-supplied", "hidden-search-button",
+    "all-supplied", "filtered-all-match", "filtered-supplied", "filtered-result", "hidden-search-button",
 ])
 def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_results(
     hq, formplayer_runner, formplayer_documents, evidence, search_case,
@@ -655,7 +655,8 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                       properties=(*seed.properties, ("region", "north")))
     control = replace(seed, case_id="arg-search-control", name="Not supplied",
                       properties=(*seed.properties, ("region", "north")))
-    held_region = "south" if search_case == "filtered-supplied" else "north"
+    is_excluded = search_case in {"filtered-supplied", "filtered-result"}
+    held_region = "south" if is_excluded else "north"
     held = replace(seed, case_id="arg-search-held", name="In the worker restore",
                    properties=(*seed.properties, ("region", held_region)))
     database = replace(database, cases=(household, outside, control, held))
@@ -669,7 +670,7 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
         search = {
             "properties": [{"name": "name", "label": "Name", "appearance": ""}],
             "default_properties": [{"property": "region", "defaultValue": "'north'"}]
-            if search_case.startswith("filtered-") else [],
+            if search_case in {"filtered-all-match", "filtered-supplied"} else [],
             "search_button_display_condition": "false()" if search_case == "hidden-search-button" else "",
             "custom_sort_properties": [],
             "auto_launch": True,
@@ -683,6 +684,8 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                  body, content_type, "turn on inline Search in the app editor")
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/auto_select", False)
         ops.set_json(author, project.app_id, "/modules/0/case_details/short/max_select_value", 2)
+        if search_case == "filtered-result":
+            ops.set_json(author, project.app_id, "/modules/0/case_details/short/filter", "region = 'north'")
         _pages.save_form_attributes(author, project.app_id, 0, 0, [("session_endpoint_id", "inline_batch")],
                                     "give a batch form an inline Search endpoint")
 
@@ -708,7 +711,7 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                 opened = web.navigate([], route="get_endpoint", endpoint_id="inline_batch",
                                       endpoint_args={"selected_cases": ",".join(ordered)})
                 evidence("inline-argument-opening", opened)
-                if search_case == "filtered-supplied":
+                if is_excluded:
                     expected_missing = held.case_id
                     assert screen_kind(opened) == "entities" and opened["selections"] == ["0"], opened
                     assert f"Could not select case {expected_missing}" in opened["notification"]["message"]
@@ -717,7 +720,8 @@ def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_result
                         {"params": record.params, "body": record.fixture.decode() if record.fixture else None}
                         for record in served.hq.searches
                     ]
-                    assert any(dict(row["params"]).get("region") for row in replayed), replayed
+                    if search_case == "filtered-supplied":
+                        assert any(dict(row["params"]).get("region") for row in replayed), replayed
                     effects = _held(served.domain, ordered)
                     assert all(not record["closed"] for record in effects.values())
                     evidence("filtered-inline-endpoint-stops-before-form", {"searched": replayed, "hq": effects})

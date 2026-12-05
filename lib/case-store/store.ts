@@ -180,6 +180,7 @@ export type CaseIndexRow = Selectable<CaseIndicesTable>;
 
 export interface SearchResultInstance extends DeviceCaseDatabase {
 	readonly primaryIds: readonly string[];
+	readonly selectableIds?: readonly string[];
 }
 
 export interface DeviceCaseDatabase {
