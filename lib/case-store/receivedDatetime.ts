@@ -8,6 +8,28 @@ const HQ_RECEIVED_DATETIME =
 const HQ_ISO_DATETIME =
 	/^(\d{4})-?(\d{2})-?(\d{2})[ T](\d{2})(?::?(\d{2}))?(?::?(\d{1,2})(?:[.,](\d+))?)?(Z|[+-]\d{2}:?(?:\d{2})?)?$/;
 
+/** The receiver validates a case transaction's date attribute separately
+ * from a datetime answer. Its ISO parser accepts an unpadded month and day.
+ * Core still reads the original XML spelling in the device's time zone. */
+export function receivedCaseModifiedAt(value: string): string | undefined {
+	const calendar = /^(\d{4})-(\d{1,2})-(\d{1,2})(T.*)?$/.exec(value);
+	if (!calendar) return undefined;
+	const [, year, month, day, clock = ""] = calendar;
+	if (year === "0000") return undefined;
+	const normalizedClock = clock.replace(
+		/[.,](\d+)/,
+		(_, fraction: string) => `.${fraction.slice(0, 6)}`,
+	);
+	const offset = /([+-])(\d{2}):?(\d{2})?$/.exec(normalizedClock);
+	if (offset && Number(offset[2]) * 60 + Number(offset[3] ?? 0) >= 1440)
+		return undefined;
+	const padded = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}${normalizedClock}`;
+	const received = literalStoredInstantText(padded);
+	return received?.endsWith("Z") && !received.startsWith("0000-")
+		? received
+		: undefined;
+}
+
 /** HQ normalizes datetime text in the received XForm JSON before applying
  * case updates. The device applies the XML's lexical value. */
 export function receivedCaseDatetimeText(value: string): string {

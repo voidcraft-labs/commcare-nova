@@ -641,12 +641,15 @@ async function readOpening(
 				args.bound &&
 				!validSelectionIds(
 					args.bound,
-					caseSelectionMaximum(doc.modules[args.module]),
+					caseSelectionMaximum(
+						menuWithInheritedCaseSettings(doc, args.module) ??
+							doc.modules[args.module],
+					),
 				)
 			)
 				return unavailable;
 			for (const [menu, ids] of Object.entries(args.parentChoices ?? {})) {
-				const list = doc.modules[menu as Uuid];
+				const list = menuWithInheritedCaseSettings(doc, menu as Uuid);
 				if (!list || !validSelectionIds(ids, caseSelectionMaximum(list)))
 					return reopen;
 			}
@@ -1097,6 +1100,7 @@ async function readOpening(
 		const resolve = (choices: FormOpeningProjection["choices"]) =>
 			entrySessionData(doc, args.form, {
 				appId: args.app,
+				routeModuleUuid: args.module,
 				entryKey: args.entry,
 				caseDatabase: snapshot,
 				session,
