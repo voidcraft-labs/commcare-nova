@@ -148,6 +148,16 @@ export function fixtureFilterRefused(error: unknown) {
 	);
 }
 
+function isQueriedFormChoice(
+	field: BlueprintDoc["fields"][string] | undefined,
+) {
+	return (
+		field !== undefined &&
+		"optionsSource" in field &&
+		field.optionsSource.kind === "query"
+	);
+}
+
 export function fixtureChoiceFilter(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
@@ -156,12 +166,15 @@ export function fixtureChoiceFilter(
 	form?: FormNodeProjection,
 ) {
 	const { source, owner } = carrier;
-	const select =
-		owner.kind === "field" ? doc.fields[owner.fieldUuid] : undefined;
 	const queried =
-		select &&
-		"optionsSource" in select &&
-		select.optionsSource.kind === "query";
+		owner.kind === "field"
+			? isQueriedFormChoice(doc.fields[owner.fieldUuid])
+			: doc.modules[owner.moduleUuid]?.caseListConfig?.searchInputs.some(
+					(input) =>
+						input.uuid === owner.inputUuid &&
+						"options" in input &&
+						input.options.kind === "query",
+				);
 	const ref: SlotContextRef =
 		owner.kind === "field"
 			? {
@@ -172,7 +185,7 @@ export function fixtureChoiceFilter(
 			: {
 					entity: "module",
 					uuid: owner.moduleUuid,
-					slot: "search_input_options",
+					slot: queried ? "search_choice_rows" : "search_input_options",
 					member: { searchInputUuid: owner.inputUuid },
 				};
 	const types = slotContext(

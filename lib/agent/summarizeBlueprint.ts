@@ -541,9 +541,11 @@ function formatSearchInput(input: SearchInputDef): string {
 		markers.push(
 			input.options.kind === "restored-case-names"
 				? `${input.options.status ?? "open"} ${input.options.caseType} names from the worker’s records`
-				: input.options.sortColumnId === undefined
-					? "lookup choices"
-					: `lookup choices sorted by column ${input.options.sortColumnId}`,
+				: input.options.kind === "query"
+					? "choices from a device data query"
+					: input.options.sortColumnId === undefined
+						? "lookup choices"
+						: `lookup choices sorted by column ${input.options.sortColumnId}`,
 		);
 	}
 	if (input.allowBlank === true) markers.push("finds blank");

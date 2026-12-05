@@ -382,7 +382,17 @@ export type { CaseFilterReading, CaseQueryReading };
  * none of them is standing at a device, and they read it under the `search`
  * reading, the stored truth. Only the running preview passes one.
  */
+export interface ReadOnlyWorkerProfile {
+	readonly caseId: string;
+	readonly workerId: string;
+	readonly caseName: string;
+	readonly locationId?: string;
+	readonly properties: Readonly<Record<string, string>>;
+}
+
 export interface RestoreScope {
+	/** A worker with no saved profile yet, projected for a read-only Preview. */
+	readonly readOnlyWorkerProfile?: ReadOnlyWorkerProfile;
 	/** This restore omits cases materialized for worker profiles. */
 	readonly withoutWorkerProfileRecords?: true;
 	/** The ordered group fixture supplied by this worker’s authorized restore. */

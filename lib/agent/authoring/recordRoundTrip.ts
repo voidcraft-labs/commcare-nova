@@ -261,6 +261,14 @@ function moduleReadSite(
 			return site(list, [...at, "default"]);
 		case "search_input_predicate":
 			return site(list, [...at, "predicate"]);
+		case "search_choice_rows":
+			return site(list, [...at, "options", "rows"]);
+		case "search_choice_label":
+			return site(list, [...at, "options", "rowLabel"]);
+		case "search_choice_value":
+			return site(list, [...at, "options", "rowValue"]);
+		case "search_choice_sort":
+			return site(list, [...at, "options", "rowSort"]);
 		case "search_input_options":
 			return site(list, [...at, "options", "filter"]);
 		case "search_input_required_when":
