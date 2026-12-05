@@ -95,6 +95,8 @@ export type FormCasePropertyRef = z.infer<typeof formCasePropertyRefSchema>;
 export const searchInputRefSchema = z.strictObject({
 	kind: z.literal("input"),
 	searchInputUuid: uuidSchema,
+	/** A Search choice can read the worker's answer through Core's older instance alias. */
+	legacySearchInstance: z.literal(true).optional(),
 	/** The worker's current answer node in this field's Search validation. */
 	relativeToAnswer: z.literal(true).optional(),
 	/** The original context function saved in a Search validation. */
@@ -424,6 +426,7 @@ export const tableColumnTermSchema = z.strictObject({
 	kind: z.literal("table-column"),
 	tableId: lookupTableIdSchema,
 	columnId: lookupReadSchema,
+	relativeToValue: z.literal(true).optional(),
 });
 export type TableColumnTerm = z.infer<typeof tableColumnTermSchema>;
 /** The CommCare HQ address of the file a capture question (image, audio,
@@ -507,7 +510,21 @@ const restoredLinksSchema = z.strictObject({
 });
 const choiceRowNodeSchema = z.strictObject({
 	kind: z.literal("choice-row-node"),
-	detail: z.enum(["record-type", "relationship", "group-key"]).optional(),
+	detail: z
+		.enum([
+			"record-type",
+			"relationship",
+			"group-key",
+			"children",
+			"search-field-name",
+		])
+		.optional(),
+});
+/** The collection of answers supplied by the Search screen itself. */
+const searchFieldNodesSchema = z.strictObject({
+	kind: z.literal("search-field-nodes"),
+	legacySearchInstance: z.literal(true).optional(),
+	anyChild: z.literal(true).optional(),
 });
 export const caseRowTypeTermSchema = z.strictObject({
 	kind: z.literal("case-row-type"),
@@ -580,6 +597,7 @@ export type Term =
 	| Choice
 	| CaseTypeTerm
 	| z.infer<typeof choiceRowNodeSchema>
+	| z.infer<typeof searchFieldNodesSchema>
 	| z.infer<typeof restoredLinksSchema>
 	| z.infer<typeof restoredPropertySchema>
 	| SearchResultField
@@ -608,6 +626,7 @@ export const termSchema: z.ZodType<Term> = z.union([
 	choiceSchema,
 	caseTypeTermSchema,
 	choiceRowNodeSchema,
+	searchFieldNodesSchema,
 	restoredLinksSchema,
 	restoredPropertySchema,
 	searchResultFieldSchema,
@@ -853,7 +872,12 @@ export type InstanceArm =
 			restoredPosition?: number;
 			where: Expression[];
 	  }
-	| { kind: "table-rows"; tableId: LookupTableId; where: Expression[] }
+	| {
+			kind: "table-rows";
+			tableId: LookupTableId;
+			anyChildRow?: true;
+			where: Expression[];
+	  }
 	| { kind: "locations"; where: Expression[] }
 	| { kind: "worker-groups"; where: Expression[] }
 	| { kind: "selected-cases"; module: Uuid }
@@ -956,6 +980,7 @@ const TERM_KINDS = new Set<string>([
 	"choice",
 	"case-type",
 	"choice-row-node",
+	"search-field-nodes",
 	"selected-case-row-id",
 	"restored-links",
 	"restored-property",
@@ -1302,6 +1327,7 @@ const instanceSchemas = [
 	z.strictObject({
 		kind: z.literal("table-rows"),
 		tableId: lookupTableIdSchema,
+		anyChildRow: z.literal(true).optional(),
 		where: z.array(E),
 	}),
 	z.strictObject({ kind: z.literal("locations"), where: z.array(E) }),
@@ -1322,6 +1348,7 @@ const instanceSchemas = [
 					"table-column",
 					"location-field",
 					"worker-group-field",
+					"choice-row-node",
 				].includes(v.kind),
 			"Project one value from the selected row.",
 		),
@@ -1534,6 +1561,10 @@ export type ModuleExpressionSlotRef =
 				| "search_input_default"
 				| "search_input_predicate"
 				| "search_input_options"
+				| "search_choice_rows"
+				| "search_choice_label"
+				| "search_choice_value"
+				| "search_choice_sort"
 				| "search_input_required_when"
 				| "search_input_validation_rule"
 				| "search_input_hidden_value";
@@ -1574,7 +1605,23 @@ export function isQueriedChoiceSlot(slot: SlotContextRef["slot"]): boolean {
 		slot === "choice_rows" ||
 		slot === "choice_row_label" ||
 		slot === "choice_row_value" ||
-		slot === "choice_row_sort"
+		slot === "choice_row_sort" ||
+		isSearchChoiceSlot(slot)
+	);
+}
+
+export function isSearchChoiceSlot(
+	slot: SlotContextRef["slot"],
+): slot is
+	| "search_choice_rows"
+	| "search_choice_label"
+	| "search_choice_value"
+	| "search_choice_sort" {
+	return (
+		slot === "search_choice_rows" ||
+		slot === "search_choice_label" ||
+		slot === "search_choice_value" ||
+		slot === "search_choice_sort"
 	);
 }
 

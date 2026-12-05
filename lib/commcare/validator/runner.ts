@@ -1,6 +1,9 @@
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { type LookupWireNaming, lookupWireNaming } from "../lookup/naming";
-import { validateQueriedChoiceSources } from "./rules/queriedChoiceSource";
+import {
+	validateQueriedChoiceSources,
+	validateQueriedSearchChoiceSources,
+} from "./rules/queriedChoiceSource";
 /**
  * Validation runner — single entry point for structured blueprint validation.
  *
@@ -328,6 +331,9 @@ export function* structuralValidationSteps(
 		// The scope filter restricts WHICH entities are walked — the perf
 		// point is skipping the work, not post-filtering its output.
 		if (inModuleScope) {
+			errors.push(
+				...validateQueriedSearchChoiceSources(doc, moduleUuid, naming),
+			);
 			for (const rule of MODULE_RULES) {
 				errors.push(...rule(mod, moduleUuid, doc, lookupTables));
 			}

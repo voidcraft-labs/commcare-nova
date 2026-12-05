@@ -11,6 +11,7 @@ export interface ChoiceProjection {
 	readonly label: string;
 	readonly value: string;
 	readonly sort?: string;
+	readonly labelAsTranslationId?: true;
 	/** Return the selected fixture ordinals for validation against the signed snapshot. */
 	readonly lookupRows?: true;
 }
@@ -65,7 +66,7 @@ export function* projectChoices(
 				key: projection.lookupRows
 					? String(node.fixtureSourceIndex ?? node.multiplicity)
 					: node.path,
-				label,
+				label: projection.labelAsTranslationId ? "" : label,
 				value,
 			},
 			order,

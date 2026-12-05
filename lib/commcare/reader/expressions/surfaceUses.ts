@@ -12,7 +12,10 @@ import type {
 	FormExpressionFacts,
 } from "@/lib/domain/expression/context";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
-import type { Expression } from "@/lib/domain/expression/types";
+import {
+	type Expression,
+	isSearchChoiceSlot,
+} from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { recordFromEntries } from "@/lib/domain/records";
 import { type SourceTable, tableOf } from "../../sourceKeys";
@@ -368,6 +371,7 @@ function instanceClass(
 			if (
 				inModule &&
 				(slot.startsWith("search_input_") ||
+					isSearchChoiceSlot(slot) ||
 					slot === "excluded_owner_ids" ||
 					slot === "project_search_parameter")
 			)
