@@ -759,6 +759,10 @@ it.each([
 	["cases('patient')", {}],
 	["device-record-at('patient', 1)", { first: true }],
 	["device-record-at('patient', 2)", { restoredPosition: 2 }],
+	[
+		"device-record-at('patient', 2, (#case/district = 'north'))",
+		{ restoredPosition: 2 },
+	],
 ] as const)(
 	"round-trips a restored row property from %s",
 	(selection, position) => {
@@ -787,6 +791,36 @@ it.each([
 		expect(parseQueryValue(printed, scope)).toEqual(expression);
 	},
 );
+
+it("keeps an untyped restore position and named relationship through authoring text", () => {
+	const doc = buildDoc({ caseTypes: [], modules: [] });
+	const scope = new AuthoringScope({ doc });
+	const text =
+		"row-value(device-record-at(2, (linked-record-id('visit.ref') = 'clinic-a')), record-attribute('external_id'))";
+	const expression = parseQueryValue(text, scope);
+	expect(expression).toMatchObject({
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			restoredPosition: 2,
+			where: [
+				{
+					kind: "eq",
+					left: {
+						kind: "term",
+						term: { kind: "case-index", identifier: "visit.ref" },
+					},
+				},
+			],
+		},
+		value: { kind: "restored-property", name: "external_id", attribute: true },
+	});
+	expect(queryPrinter(scope).value(expression)).toBe(text);
+	expect(() => parseQueryValue("linked-record-id('visit.ref')", scope)).toThrow(
+		"A linked record ID needs a record row in scope.",
+	);
+});
 
 const householdType: CaseType = {
 	name: "Household",

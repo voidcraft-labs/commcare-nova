@@ -73,7 +73,10 @@ import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
-import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
+import {
+	formatNumeric,
+	serverNumberKeyword,
+} from "@/lib/domain/expression/numberLiteral";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import {
 	canonicalIntegerText,
@@ -926,7 +929,10 @@ function decidedListItem(
 	ctx: PredicateCompileContext,
 ): FormFieldBindingValue | undefined {
 	if (item.kind !== "term") return undefined;
-	if (item.term.kind === "literal") return item.term.value;
+	if (item.term.kind === "literal")
+		return item.term.serverNumber && typeof item.term.value === "string"
+			? serverNumberKeyword(item.term.value)
+			: item.term.value;
 	return boundComparandValue(item.term, ctx)?.value;
 }
 
@@ -987,6 +993,14 @@ function compileOrderedComparison(
 			});
 		if (mode) {
 			const raw = compileStoredText(left.term, ctx);
+			if (
+				mode === "exact-text" &&
+				right.kind === "term" &&
+				right.term.kind === "literal" &&
+				right.term.serverNumber &&
+				typeof right.term.value === "string"
+			)
+				return eb(raw, operator, eb.val(serverNumberKeyword(right.term.value)));
 			if (
 				mode === "exact-text" &&
 				(leftType === "date" || numberProperty) &&

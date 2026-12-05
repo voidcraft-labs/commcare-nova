@@ -64,13 +64,13 @@ import {
 	type SearchInputGroup,
 	type SearchInputLookupOptions,
 	type SearchInputType,
+	searchAddressReceiveExpression,
 	searchInputDefault,
 	searchInputLookupSortColumnId,
 	searchInputOptions,
 	searchInputRequiredMessage,
 	type TranslationUnitId,
 	type WireStringSource,
-	searchAddressReceiveExpression,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
@@ -889,9 +889,8 @@ const NO_UNITS: readonly TranslationUnitId[] = [];
 /**
  * Lower a search-screen predicate (`required.when` / `validation.rule`)
  * to the on-device XPath Core evaluates against the search-input
- * instance. No case is selected on that screen, so the case anchor is
- * unaddressable; the validator admits only globals and the module's
- * own `input(...)` reads, which print as absolute instance paths.
+ * instance. The case anchor is unaddressable before a selection, so a
+ * case count reads the worker's restore through its named instance.
  */
 function emitScreenPredicate(
 	predicate: Expression,

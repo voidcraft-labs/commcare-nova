@@ -32,7 +32,8 @@ import {
 	type ExpressionContext,
 	slotContext,
 } from "@/lib/domain/expression/context";
-import { readsSearchRequiredCaseQuery } from "@/lib/domain/expression/ruleSets";
+import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
+import { readsSearchConstraintCaseQuery } from "@/lib/domain/expression/ruleSets";
 import type {
 	Expression,
 	ModuleExpressionSlotRef,
@@ -149,14 +150,17 @@ export function searchChoicesReadRestoredCases(
 	);
 }
 
-export function searchRequirementsReadRestoredCases(
+export function searchConstraintsReadRestoredCases(
 	inputs: readonly SearchInputDef[],
 ): boolean {
-	return inputs.some((input) => {
-		const condition =
-			input.kind === "hidden" ? undefined : input.required?.when;
-		return condition !== undefined && readsSearchRequiredCaseQuery(condition);
-	});
+	return inputs.some(
+		(input) =>
+			input.kind !== "hidden" &&
+			[input.required?.when, input.validation?.rule].some(
+				(predicate) =>
+					predicate !== undefined && readsSearchConstraintCaseQuery(predicate),
+			),
+	);
 }
 
 function searchScreenTree(
@@ -282,10 +286,10 @@ export function emitPreviewSearchPredicate(
 	const lookupData = environment.lookup;
 	const listAction = types.slot.slot === "case_list_action_condition";
 	const beforeSearch = types.slot.slot === "search_button_display_condition";
-	const requiredCases =
-		types.slot.slot === "search_input_required_when" &&
+	const constraintCases =
+		isSearchPromptConstraint(types.slot.slot) &&
 		environment.caseDatabase != null &&
-		readsSearchRequiredCaseQuery(predicate)
+		readsSearchConstraintCaseQuery(predicate)
 			? environment.caseDatabase
 			: undefined;
 	return {
@@ -322,8 +326,8 @@ export function emitPreviewSearchPredicate(
 							),
 						),
 						...(lookupData === undefined ? {} : { lookupData }),
-						...(requiredCases !== undefined && {
-							caseDatabase: requiredCases,
+						...(constraintCases !== undefined && {
+							caseDatabase: constraintCases,
 							caseTypes: environment.doc.caseTypes ?? [],
 						}),
 						...(environment.sessionData === undefined

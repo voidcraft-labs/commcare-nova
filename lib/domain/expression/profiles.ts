@@ -100,6 +100,14 @@ export function slotProfile(
 	};
 }
 
+/** Both constraints evaluate over the Search screen and the worker's restore. */
+export function isSearchPromptConstraint(slot: string): boolean {
+	return (
+		slot === "search_input_required_when" ||
+		slot === "search_input_validation_rule"
+	);
+}
+
 /** A slot only CommCare's server search and Postgres read, which no device
  * evaluates: today an advanced search input's condition. */
 export function serverOnlySearchSlot(profile: SlotProfile): boolean {

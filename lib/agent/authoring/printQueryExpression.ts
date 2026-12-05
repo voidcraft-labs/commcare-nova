@@ -61,6 +61,8 @@ const call = (name: string, ...args: string[]) => `${name}(${args.join(", ")})`;
 
 const numeric = formatNumeric;
 function literal(value: Literal): string {
+	if (value.serverNumber && typeof value.value === "string")
+		return call("server-number", quote(value.value));
 	const content =
 		typeof value.value === "string"
 			? quote(value.value)
@@ -420,14 +422,22 @@ export function queryPrinter(context: QueryPrintContext) {
 				if (value.source !== "casedb")
 					throw new Error("This expression reads the device's own records.");
 				const caseType = rowCaseType(value);
+				const position = restoredCasePosition(value);
+				if (position !== undefined)
+					return call(
+						"device-record-at",
+						...(caseType === undefined ? [] : [quote(caseType)]),
+						String(position),
+						...(caseType === undefined
+							? value.where
+							: value.where.slice(1)
+						).map(printerForRows(value).predicate),
+					);
 				if (caseType === undefined)
 					return call(
 						"device-records",
 						...value.where.map(printerForRows(value).predicate),
 					);
-				const position = restoredCasePosition(value);
-				if (position !== undefined)
-					return call("device-record-at", quote(caseType), String(position));
 				const rows = queryPrinter(context.forRows(caseType));
 				return call(
 					"cases",
