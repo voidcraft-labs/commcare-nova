@@ -559,7 +559,8 @@ export function untypedExpressionFacts(
 					[
 						module.uuid,
 						menu.caseListConfig?.searchFilters?.some(
-							(filter) => "target" in filter && filter.target.kind === "requested-type",
+							(filter) =>
+								"target" in filter && filter.target.kind === "requested-type",
 						)
 							? []
 							: requestedRecordTypes(menu.caseType, menu.caseListConfig),
@@ -1378,20 +1379,22 @@ export function slotContext(
 				["XF", "PG"],
 				condition
 					? { kind: "condition" }
-					: slot.slot === "case_operation_type_expression" ||
-							slot.slot === "case_operation_retype_expression"
-						? { kind: "value", type: "text" }
-						: slot.slot === "case_operation_target_expression" &&
-								operation.placement?.kind === "save-to-case" &&
-								operation.placement.keepTargetId
-							? { kind: "value" }
-							: {
-									kind: "assignment",
-									destinations: [...destinations],
-									...(facetText && {
-										identifierText: true as const,
-									}),
-								},
+					: slot.slot === "case_operation_modified_at"
+						? { kind: "value" }
+						: slot.slot === "case_operation_type_expression" ||
+								slot.slot === "case_operation_retype_expression"
+							? { kind: "value", type: "text" }
+							: slot.slot === "case_operation_target_expression" &&
+									operation.placement?.kind === "save-to-case" &&
+									operation.placement.keepTargetId
+								? { kind: "value" }
+								: {
+										kind: "assignment",
+										destinations: [...destinations],
+										...(facetText && {
+											identifierText: true as const,
+										}),
+									},
 				{
 					...(CASE_LOADING_FORM_TYPES.has(saved.type) &&
 						caseSelectionCardinality(module) === "multiple" &&
