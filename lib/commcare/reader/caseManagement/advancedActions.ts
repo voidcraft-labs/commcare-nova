@@ -1640,9 +1640,14 @@ function sharesEarlierManualSequence(
 	manual: readonly SourceChoice[],
 	menus: ReadonlyMap<string, DraftModule>,
 ): boolean {
-	for (let end = 1; end < manual.length - 1; end++) {
+	for (let end = 0; end < manual.length - 1; end++) {
 		const menu = manual[end]?.menu;
-		if (menu?.docType !== "AdvancedModule") return false;
+		if (!menu) return false;
+		if (menu.docType !== "AdvancedModule") {
+			if (end !== 0 || object(menu.json.peek("parent_select")).active === true)
+				return false;
+			continue;
+		}
 		const expected = JSON.stringify(
 			manual
 				.slice(0, end + 1)
@@ -1653,7 +1658,16 @@ function sharesEarlierManualSequence(
 				]),
 		);
 		const sequences = manualSequencesOf(menu, menus);
+		if (end === 0 && sequences.size === 0) continue;
 		if (sequences.size !== 1 || !sequences.has(expected)) return false;
+		if (
+			end > 0 &&
+			!menu.forms.some((form) => {
+				const reading = READINGS.get(form);
+				return reading?.chain?.length === end + 1 && reading.refused !== true;
+			})
+		)
+			return false;
 	}
 	return true;
 }
@@ -3806,7 +3820,7 @@ export function writeAdvancedChains(ctx: ReadContext): void {
 			.map((form) => READINGS.get(form))
 			.filter(
 				(reading): reading is AdvancedReading =>
-					reading !== undefined && reading.chosen.length > 0,
+					reading?.chain !== undefined && reading.chosen.length > 0,
 			);
 		const identifier = chosen[0]?.chosen.at(-1)?.index?.identifier;
 		if (

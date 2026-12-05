@@ -28,13 +28,14 @@ def _open_command(web, screen, label):
 
 
 @pytest.mark.reader("formplayer")
-@pytest.mark.parametrize(("reference", "nested"), [
-    pytest.param("external.enrollment", False, id="external"),
-    pytest.param("métrique", False, id="unicode"),
-    pytest.param("external.enrollment", True, id="independent-intermediate"),
+@pytest.mark.parametrize(("reference", "route"), [
+    pytest.param("external.enrollment", "members", id="external"),
+    pytest.param("métrique", "members", id="unicode"),
+    pytest.param("external.enrollment", "visits-from-household", id="independent-intermediate"),
+    pytest.param("external.enrollment", "visits-from-member", id="independent-first-list"),
 ])
 def test_advanced_list_follows_a_restored_connection_this_app_does_not_write(
-    hq, formplayer_runner, editor_driver, evidence, reference, nested,
+    hq, formplayer_runner, editor_driver, evidence, reference, route,
 ):
     from corehq.apps.app_manager.models import CaseIndex, ConditionalCaseUpdate, LoadUpdateAction
     from corehq.form_processor.models import CommCareCase
@@ -43,8 +44,10 @@ def test_advanced_list_follows_a_restored_connection_this_app_does_not_write(
     from proof.formplayer.test_receiving_answers import _questions
     from proof.matrix import ops
     from proof.matrix.authoring import Authoring
-    from proof.matrix.bases.hq_advanced import BASE, HOUSEHOLD_LOAD, MEMBER_LOAD, MEMBER_VISIT, new_advanced_module
+    from proof.matrix.bases.hq_advanced import BASE, HOUSEHOLD_LOAD, MEMBER_VISIT, new_advanced_module
 
+    nested = route != "members"
+    starts_at_member = route == "visits-from-member"
     chosen, child = "selected-household", "selected-member"
     visit, visit_link = "selected-visit", "external.referral"
     records = [
@@ -84,9 +87,12 @@ def test_advanced_list_follows_a_restored_connection_this_app_does_not_write(
             second.preload = {}
             second.details_module = app.modules[1].unique_id
             second.case_index = CaseIndex(tag=HOUSEHOLD_LOAD, reference_id=reference, relationship="child")
-            own.forms[0].actions.load_update_cases = [first, second, LoadUpdateAction(
-                case_type="visit", case_tag="load_visit2", details_module=own.unique_id,
-                case_index=CaseIndex(tag=MEMBER_LOAD, reference_id=visit_link, relationship="child"),
+            if starts_at_member:
+                second.case_tag = "load_member0"
+                second.case_index = CaseIndex()
+            own.forms[0].actions.load_update_cases = [*([] if starts_at_member else [first]), second, LoadUpdateAction(
+                case_type="visit", case_tag="load_visit1" if starts_at_member else "load_visit2", details_module=own.unique_id,
+                case_index=CaseIndex(tag=second.case_tag, reference_id=visit_link, relationship="child"),
                 case_properties={"notes": ConditionalCaseUpdate(question_path="/data/notes")},
             )]
         form_id = app.modules[menu_index].forms[0].unique_id
@@ -99,17 +105,23 @@ def test_advanced_list_follows_a_restored_connection_this_app_does_not_write(
 
         def observe(phase, label):
             kept = operations.held_app(state, app_id).get_form(form_id)
-            assert kept.actions.load_update_cases[1].case_index.reference_id == reference
-            if nested:
-                assert kept.actions.load_update_cases[2].case_index.reference_id == visit_link
+            if starts_at_member:
+                assert len(kept.actions.load_update_cases) == 2
+                assert not kept.actions.load_update_cases[0].case_index.tag
+                assert kept.actions.load_update_cases[1].case_index.reference_id == visit_link
+            else:
+                assert kept.actions.load_update_cases[1].case_index.reference_id == reference
+                if nested:
+                    assert kept.actions.load_update_cases[2].case_index.reference_id == visit_link
             with serve(state, None, app_id, runner=formplayer_runner, database=database) as served:
                 with served.run(phase):
                     web = apps.web(formplayer_runner, served)
                     menu = _open_command(web, web.navigate(), menu_title)
                     assert screen_kind(menu) == "entities", menu
-                    members = web.navigate([*map(str, menu["selections"]), chosen])
+                    members = menu if starts_at_member else web.navigate([*map(str, menu["selections"]), chosen])
                     assert screen_kind(members) == "entities", members
-                    assert [row["id"] for row in members["entities"]] == [child], members
+                    expected_members = {child, "different-connection"} if starts_at_member else {child}
+                    assert {row["id"] for row in members["entities"]} == expected_members, members
                     current = web.navigate([*map(str, members["selections"]), child])
                     if nested:
                         assert screen_kind(current) == "entities", current

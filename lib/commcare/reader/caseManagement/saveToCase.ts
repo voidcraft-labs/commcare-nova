@@ -364,6 +364,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-basic-own-text-write-after-an-authored-update`,
 		MUG,
 	),
+	managedOwnPropertyOverlap: take(
+		`${Q}/a-managed-case-write-after-an-authored-update-or-close`,
+		MUG,
+	),
 	ownCaseBeside: refuse(
 		`${Q}/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`,
 		MUG,

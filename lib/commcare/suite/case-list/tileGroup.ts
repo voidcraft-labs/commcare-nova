@@ -71,13 +71,25 @@ function textWire(operand: CaseTileTextOperand): WireExpr {
 	]);
 }
 
+function positionWire(operand: CaseTilePositionOperand): WireExpr {
+	if (typeof operand === "number") return w.num(operand);
+	if (operand === "position") return w.call(operand);
+	if (operand.operation === "negate") return w.neg(positionWire(operand.value));
+	return w.arith(
+		operand.operation,
+		positionWire(operand.left),
+		positionWire(operand.right),
+	);
+}
+
 function conditionWire(test: CaseTileConnectionTest): WireExpr {
 	switch (test.kind) {
-		case "compare-position": {
-			const operand = (value: CaseTilePositionOperand) =>
-				typeof value === "number" ? w.num(value) : w.call(value);
-			return w.cmp(test.operation, operand(test.left), operand(test.right));
-		}
+		case "compare-position":
+			return w.cmp(
+				test.operation,
+				positionWire(test.left),
+				positionWire(test.right),
+			);
 		case "is":
 		case "is-not":
 			return w.cmp(
@@ -104,6 +116,8 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 			return w.not(conditionWire(test.test));
 		case "text-present":
 			return w.call("boolean", [textWire(test.value)]);
+		case "position-truth":
+			return w.call("boolean", [positionWire(test.value)]);
 		case "choose":
 			return w.call("if", [
 				conditionWire(test.when),
@@ -123,6 +137,8 @@ export function tileGroupIndexSteps(grouping: GroupingKey) {
 				return w.num(step.position);
 			case "each-position":
 				return w.call("position");
+			case "calculate-position":
+				return positionWire(step.value);
 			default:
 				return conditionWire(step);
 		}

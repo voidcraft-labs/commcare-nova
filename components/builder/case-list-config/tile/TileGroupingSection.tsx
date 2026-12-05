@@ -62,7 +62,7 @@ import type {
 } from "@/lib/domain/caseTileConnectionTest";
 import { useMissingConnectionCount } from "@/lib/preview/hooks/useCaseDataBinding";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
-import { TileConnectionTest } from "./TileConnectionTest";
+import { PositionOperand, TileConnectionTest } from "./TileConnectionTest";
 import { groupingReopenNotice } from "./tileModel";
 
 /** What a new grouping starts as: the connection nearly every case list
@@ -184,7 +184,8 @@ export function TileGroupingSection({
 							});
 						};
 						return predicate.kind === "position" ||
-							predicate.kind === "each-position" ? (
+							predicate.kind === "each-position" ||
+							predicate.kind === "calculate-position" ? (
 							<TileConnectionPosition
 								// biome-ignore lint/suspicious/noArrayIndexKey: Filters are edited at the same ordered position.
 								key={index}
@@ -266,7 +267,7 @@ function TileConnectionPosition({
 }: {
 	readonly selection: Extract<
 		CaseTileConnectionPredicate,
-		{ kind: "position" | "each-position" }
+		{ kind: "position" | "each-position" | "calculate-position" }
 	>;
 	readonly onChange: (
 		predicate: CaseTileConnectionPredicate | undefined,
@@ -281,6 +282,8 @@ function TileConnectionPosition({
 				onValueChange={(kind) => {
 					if (kind === "each-position") onChange({ kind });
 					else if (kind === "position") onChange({ kind, position: 1 });
+					else if (kind === "calculate-position")
+						onChange({ kind, value: "position" });
 				}}
 			>
 				<SelectTrigger id={id}>
@@ -289,6 +292,9 @@ function TileConnectionPosition({
 				<SelectContent>
 					<SelectItem value="position">Specific position</SelectItem>
 					<SelectItem value="each-position">Every connection</SelectItem>
+					<SelectItem value="calculate-position">
+						Calculated position
+					</SelectItem>
 				</SelectContent>
 			</Select>
 			{selection.kind === "position" && (
@@ -302,6 +308,13 @@ function TileConnectionPosition({
 							onChange({ kind: "position", position: value || 0 });
 						else event.currentTarget.value = String(selection.position);
 					}}
+				/>
+			)}
+			{selection.kind === "calculate-position" && (
+				<PositionOperand
+					label="Position calculation"
+					value={selection.value}
+					onChange={(value) => onChange({ ...selection, value })}
 				/>
 			)}
 			<FieldDescription>

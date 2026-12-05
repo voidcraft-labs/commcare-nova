@@ -767,15 +767,19 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     assert applied.touched[expected_id].case.type == "visit"
 
 
-@pytest.mark.parametrize(("length", "expected_pattern"), [
-    (None, r"household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"),
-    (8, r"household-[0-9A-Z]{8}"),
-    (0, r"household-"),
-    (-2, r"household-"),
-    (3.75, r"household-[0-9A-Z]{3}"),
-], ids=["standard-uuid", "short-uuid", "zero-length", "negative-length", "fractional-length"])
+@pytest.mark.parametrize(("length", "slice_args", "expected_pattern"), [
+    (None, None, r"household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"),
+    (8, None, r"household-[0-9A-Z]{8}"),
+    (0, None, r"household-"),
+    (-2, None, r"household-"),
+    (3.75, None, r"household-[0-9A-Z]{3}"),
+    (300, "295, 300", r"household-[0-9A-Z]{5}"),
+    (300, "-5", r"household-[0-9A-Z]{5}"),
+    (300, "295, 301", r"household-"),
+], ids=["standard-uuid", "short-uuid", "zero-length", "negative-length", "fractional-length",
+        "long-intermediate", "negative-start", "past-end"])
 def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, editor_driver, tmp_path,
-                                                          length, expected_pattern):
+                                                          length, slice_args, expected_pattern):
     import os
     import re
     from dataclasses import replace
@@ -787,7 +791,10 @@ def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, edit
     with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, variant)
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
-        source = f"concat('household-', uuid({'' if length is None else length}))"
+        suffix = f"uuid({'' if length is None else length})"
+        if slice_args is not None:
+            suffix = f"substr({suffix}, {slice_args})"
+        source = f"concat('household-', {suffix})"
         if length is not None:
             def edit(root, _form):
                 [assignment] = root.xpath("//*[local-name()='setvalue' and contains(@ref, 'make_household/case/@case_id')]")
@@ -818,7 +825,7 @@ def test_generated_case_id_keeps_the_authored_prefix_in_hq(hq, core_runner, edit
                     assert guard.get("case_id") == case_id
                     # The Core proof runner reseeds its randomness before each run.
                     # The same seed lets this proof compare the published effect exactly.
-                    if os.environ.get("PROOF_ENTROPY") == "real" and (length is None or length >= 1):
+                    if os.environ.get("PROOF_ENTROPY") == "real" and case_id != "household-":
                         assert case_id not in generated_ids
                         generated_ids.add(case_id)
                     else:

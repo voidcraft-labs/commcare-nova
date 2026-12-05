@@ -31,6 +31,7 @@
 import {
 	type AdvancedPlacement,
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CasePlacement,
 	type FormCaseSelection,
@@ -1195,20 +1196,29 @@ export function basicWorkerWriteOrder(doc: BlueprintDoc, formUuid: Uuid) {
 	return { managed: managed.uuid, authored };
 }
 
+export function isManagedSelectedCasePlacement(
+	placement: CasePlacement | undefined,
+) {
+	return (
+		placement?.kind === "advanced" ||
+		(placement?.kind === "basic" && placement.slot === "own")
+	);
+}
+
 /**
- * HQ adds the Basic Case Management block after the submitted form's source.
+ * HQ adds the selected case's managed block after the submitted form's source.
  * A direct authored update of the same selected case can therefore write an
  * ordinary property that the managed block writes later. Ordinary groups,
  * repeats and additional facets do not advance an authored block past the
  * appended block. The other validators still check those facets, links and
  * any change of the selected record's type.
  */
-export function basicOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
+export function managedOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 	const facts = caseSlotFacts(doc, formUuid);
 	const own = facts.own;
 	const caseType = facts.module?.caseType;
 	if (
-		facts.form.type !== "followup" ||
+		!CASE_LOADING_FORM_TYPES.has(facts.form.type) ||
 		facts.form.shadowOf !== undefined ||
 		facts.severalCases ||
 		own === undefined ||
@@ -1225,10 +1235,7 @@ export function basicOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 	);
 	if (properties.size === 0) return undefined;
 	const plan = planPlacements(doc, formUuid);
-	if (
-		plan.formKind !== "basic" ||
-		plan.placements.get(own.uuid)?.placement.kind !== "basic"
-	)
+	if (!isManagedSelectedCasePlacement(plan.placements.get(own.uuid)?.placement))
 		return undefined;
 
 	const authored = new Map<Uuid, ReadonlySet<string>>();
@@ -1249,7 +1256,9 @@ export function basicOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 		if (written.size === 0) continue;
 		authored.set(operation.uuid, written);
 	}
-	return authored.size > 0 ? { authored, own: own.uuid } : undefined;
+	return authored.size > 0
+		? { authored, own: own.uuid, formKind: plan.formKind }
+		: undefined;
 }
 
 /**

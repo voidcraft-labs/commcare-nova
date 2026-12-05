@@ -155,6 +155,7 @@ import * as previewCaseSelections from "./20261210030001_preview_case_selections
 import * as androidPreviewCallouts from "./20261210030002_android_preview_callouts";
 import * as deviceReceiptOrder from "./20261210040000_device_receipt_order";
 import * as workerProfileOrigin from "./20261210050000_worker_profile_origin";
+import * as deviceFloatMath from "./20261210060000_device_float_math";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -319,6 +320,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210030002_android_preview_callouts": androidPreviewCallouts,
 	"20261210040000_device_receipt_order": deviceReceiptOrder,
 	"20261210050000_worker_profile_origin": workerProfileOrigin,
+	"20261210060000_device_float_math": deviceFloatMath,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

@@ -422,17 +422,10 @@ export function compileExpression(
 			if (expr.kind === "call" && expr.fn === "uuid") {
 				const [length] = expr.args;
 				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
-				const size = numericCaseValue(length, ctx);
-				// Core's optional length gives independent uppercase base-36
-				// characters. Generate one string per evaluation of the call.
-				return sql<string>`(select coalesce(
-					string_agg(substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
-					from (select ${size} as n offset 0) as length
-					cross join lateral generate_series(1, case
-						when n is null or n = 'NaN'::numeric then 0
-						when n >= 2147483647 then 2147483647
-						when n <= 0 then 0 else trunc(n)::int end))`;
+				return randomBase36(sql`greatest(0, ${javaIntOperand(length, ctx)})`);
 			}
+			if (expr.kind === "call" && expr.fn === "substr")
+				return compileCaseSubstring(expr.args, ctx);
 			if (expr.kind === "call" && expr.fn === "string-length") {
 				const value = compileReadingText(expr.args[0], ctx);
 				// Java counts UTF-16 code units. Add one for each supplementary character.
@@ -606,6 +599,63 @@ export function numericCaseValue(
 ) {
 	return sql`(select nullif(${caseScalarNumber(sql.ref("case_value.v"), ctx)}, 'NaN'::float8)::numeric
 		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as case_value)`;
+}
+
+function javaIntOperand(expr: DomainExpression, ctx: ExpressionCompileContext) {
+	return sql`trunc(greatest(-2147483648, least(2147483647,
+		coalesce(${numericCaseValue(expr, ctx)}, 0))))::bigint`;
+}
+
+function randomBase36(length: Expression<unknown>) {
+	return sql<string>`(select coalesce(string_agg(
+		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
+		from generate_series(1::bigint, ${length}))`;
+}
+
+/** Core's offsets are zero-based UTF-16 boundaries. A GUID's unobserved
+ * characters can be skipped because every character is sampled independently. */
+function compileCaseSubstring(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const [source, from, to] = args;
+	const guidLength =
+		source.kind === "call" && source.fn === "uuid" ? source.args[0] : undefined;
+	const text =
+		guidLength === undefined
+			? sql`coalesce(${caseScalarText(source, ctx)}, '')`
+			: sql`null::text`;
+	const length =
+		guidLength === undefined
+			? sql`char_length(input_text) + char_length(regexp_replace(input_text collate "C", U&'[^\\0001-\\FFFF]', '', 'g'))`
+			: sql`greatest(0, ${javaIntOperand(guidLength, ctx)})`;
+	const end = to === undefined ? sql`units` : javaIntOperand(to, ctx);
+	// Java throws if the adjusted end remains negative. PostgreSQL also needs
+	// to reject a boundary that would return an isolated UTF-16 surrogate.
+	const invalidOffset = sql`('Invalid substring boundary: ' || upper_bound)::integer::text`;
+	const selected =
+		guidLength === undefined
+			? sql`case when units = octet_length(input_text) then
+			substring(input_text from (lower_bound + 1)::int for (upper_bound - lower_bound)::int)
+		else (select case when bool_or(first_unit < lower_bound or last_unit > upper_bound)
+			then ${invalidOffset} else coalesce(string_agg(ch, '' order by ordinal), '') end
+			from (select ch, ordinal, last_unit - width as first_unit, last_unit
+				from (select ch, ordinal, width, sum(width) over (order by ordinal) as last_unit
+					from (select ch, ordinal, case when octet_length(ch) = 4 then 2 else 1 end width
+						from regexp_split_to_table(input_text, '') with ordinality as characters(ch, ordinal)) widths) borders) codepoints
+			where last_unit > lower_bound and first_unit < upper_bound) end`
+			: randomBase36(sql`upper_bound - lower_bound`);
+	return sql<string>`(select case
+		when units = 0 or upper_bound > units then ''
+		when upper_bound < 0 then ${invalidOffset}
+		when upper_bound = lower_bound then ''
+		else ${selected} end
+		from (select ${text} as input_text offset 0) input
+		cross join lateral (select ${length} as units offset 0) size
+		cross join lateral (select ${javaIntOperand(from, ctx)} as start_pos, ${end} as end_pos offset 0) offsets
+		cross join lateral (select case when end_pos < 0 then units + end_pos else end_pos end as upper_bound) adjusted
+		cross join lateral (select least(upper_bound, greatest(0, case
+			when start_pos < 0 then units + start_pos else start_pos end)) as lower_bound) bounds)`;
 }
 
 function caseScalarText(expr: DomainExpression, ctx: ExpressionCompileContext) {

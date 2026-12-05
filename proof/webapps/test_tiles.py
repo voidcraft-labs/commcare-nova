@@ -1141,13 +1141,17 @@ def test_tile_index_selector_cardinality(hq, formplayer_runner, editor_driver, w
     ("*[last()]/@relationship", True, -1, False, False),
     ("*[position() = last()]/@relationship", True, -1, False, False),
     ("*[position() < 1.5]/@relationship", True, 1, False, False),
+    ("*[position() mod 2 = 0]/@relationship", True, 2, False, False),
+    ("*[(position() * 2) - 2]/@relationship", True, 2, False, False),
+    ("*[@relationship = 'child'][position() + 1 = 2]/@relationship", True, 1, True, False),
     ("*[position()][last()]/@relationship", True, -1, False, False),
     ("*[@relationship = 'child'][last()]/@relationship", True, -1, True, False),
     ("*[position() = last()][@relationship = 'child']/@relationship", True, -1, False, True),
     ("*[@relationship = 'child'][1]/@relationship", True, 1, True, False),
     ("*[1][@relationship = 'child']/@relationship", True, 1, False, True),
 ], ids=["first-child", "first-extension", "second", "fractional", "zero",
-        "last", "position-equals-last", "fractional-comparison", "each-then-last",
+        "last", "position-equals-last", "fractional-comparison", "even-positions", "numeric-predicate",
+        "filter-then-arithmetic", "each-then-last",
         "filter-then-last", "last-then-filter", "filter-then-position", "position-then-filter"])
 def test_tile_index_position_uses_device_connection_order(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, selector, reverse, position,
