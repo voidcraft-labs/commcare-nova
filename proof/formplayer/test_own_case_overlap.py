@@ -238,9 +238,10 @@ def test_positioned_expression_target_runs_before_managed_case_update(
 
     from proof.hq import operations
     from proof.matrix import ops
+    from proof.matrix.registry import base
     from proof.matrix.variants.questions import SESSION_INSTANCE, _block, _change
 
-    document = formplayer_documents["hq-advanced" if advanced else BASE]
+    document = formplayer_documents[base("hq-advanced" if advanced else BASE).id]
     configuration = document.exports["minimum"].configuration.hq()
     configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     menu, form_index = (1, 0) if advanced else (0, 2)
@@ -381,9 +382,10 @@ def test_editor_keeps_a_case_id_from_a_typed_answer(
 
     from proof.hq import operations
     from proof.matrix import ops
+    from proof.matrix.registry import base
     from proof.matrix.variants.questions import _block, _change
 
-    document = formplayer_documents[BASE]
+    document = formplayer_documents[base(BASE).id]
     configuration = document.exports["minimum"].configuration.hq()
     configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     database = _database(document)
