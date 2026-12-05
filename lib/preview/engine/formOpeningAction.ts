@@ -536,6 +536,7 @@ async function readOpening(
 					: [],
 			);
 			const projection: FormOpeningProjection = previous ?? {
+				startedAt: new Date().toISOString(),
 				cases: openingCaseData(cases),
 				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
 				...(receiptRange && { submittedReceiptRange: receiptRange }),
@@ -1232,6 +1233,9 @@ async function readOpening(
 		const activity = actions?.activity;
 		const projection: FormOpeningProjection = {
 			...prior,
+			...(!reached.nextSelection && {
+				startedAt: prior.startedAt ?? new Date().toISOString(),
+			}),
 			...(args.recordSelection && { recordSelection: args.recordSelection }),
 			...(args.firstMenuSupplier && {
 				firstMenuSupplier: args.firstMenuSupplier,

@@ -196,6 +196,8 @@ export interface TermBindings {
 	formFields?: ReadonlyMap<string, FormFieldBindingValue>;
 	/** The live row positions of this submission's enclosing repeats. */
 	formRepeatPositions?: ReadonlyMap<Uuid, number>;
+	/** Start of the worker’s signed form entry. */
+	formStartedAt?: string;
 
 	/** Case ids created earlier in the same submission, keyed by operation UUID. */
 	operationIds?: ReadonlyMap<string, TermBindingValue>;

@@ -3088,6 +3088,8 @@ function operationFormFieldRefs(
 			operation.name,
 			operation.owner,
 			operation.ownerAfterCreate?.value,
+			operation.modifiedAt,
+			operation.modifiedBy,
 			operation.rename,
 			operation.retypeExpression,
 			operation.action === "create" ? operation.typeExpression : undefined,
@@ -3833,6 +3835,9 @@ export function buildCaseOperationProgramFromDoc(args: {
 		...ordinaryStructure,
 		program: {
 			formUuid,
+			...(args.opening?.startedAt !== undefined && {
+				formStartedAt: args.opening.startedAt,
+			}),
 			operations: envelopeOperations,
 			...(ownCase === undefined ? {} : { ownCase }),
 			...(entryCaseKeys.size > 0 && { entryCaseKeys }),

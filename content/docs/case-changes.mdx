@@ -26,6 +26,13 @@ the ID the original form assigned it. A calculated ID can keep part of a
 longer string. For example, if an HQ form uses `substr` to keep the final five
 characters of a generated value, Nova keeps that calculation when you republish.
 
+A Save to Case block can set the date, time or worker recorded for that case
+change. Use **Change attribution** to edit the calculation.
+`form-start-time()` supplies the time the worker opened the form.
+A separate
+Case Management update can record the submitting worker while the close
+keeps its own recorded worker and date.
+
 For an approval time that must survive later edits, save it in a dedicated
 property that holds a date and time. A date property holds only the calendar
 day: a date and time question saved to one keeps the day it was answered on,

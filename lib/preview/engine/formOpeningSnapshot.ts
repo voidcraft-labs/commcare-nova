@@ -146,6 +146,8 @@ export type SealedPreviewSelection = z.infer<
 >;
 
 export interface FormOpeningProjection {
+	/** The moment the worker reached the form, carried by its signed entry. */
+	readonly startedAt?: string;
 	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 	readonly recordSelection?: SealedPreviewSelection;
 	readonly endpointSearches?: readonly import("./xpathInstances").CompletedFormSearch[];

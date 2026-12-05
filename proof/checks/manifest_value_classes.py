@@ -13669,6 +13669,36 @@ def save_to_case_retype_property_types(use, *, required_date=False, optional_dat
     return _retype_property_types(form, block, required_date=required_date, optional_date=optional_date)
 
 
+def save_to_case_conditionally_replaces_text_with_date(use):
+    """A relevant flag on a new Date writer can leave the earlier text intact."""
+    form, block = _form_element(use)
+    if _retype_property_types(form, block) != ("string", "date"):
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    prop, _ = _one_save_to_case_write(form, block, case)
+    writer = form.bind(f"{form.paths[block]}/case/update/{prop}")
+    return writer is not None and bool(writer.get("relevant"))
+
+
+def save_to_case_calculated_create_type(use):
+    """The editor saves a computed type in the create's bound case_type leaf."""
+    form, block = _form_element(use)
+    if form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
+        return False
+    if block.get(f"{{{VELLUM}}}case_type") != "":
+        return False
+    bind = form.bind(f"{form.paths[block]}/case/create/case_type")
+    if bind is None or not bind.get("calculate"):
+        return False
+    tree = expression_tree(bind.get("calculate"))
+    if not tree or tree[:2] != ["call", "concat"] or not all(
+        part[0] == "text" for part in tree[2]
+    ):
+        return False
+    result = "".join(part[1] for part in tree[2])
+    return bool(MENU_PAGE_CASE_TYPE.fullmatch(result)) and result not in RESERVED_CASE_TYPES
+
+
 def _retype_property_types(form, block, *, required_date=False, optional_date=False):
     if form is None or block.get(f"{{{VELLUM}}}role") != "SaveToCase" or block not in form.paths:
         return None

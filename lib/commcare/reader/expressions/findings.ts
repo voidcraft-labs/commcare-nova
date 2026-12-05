@@ -2014,6 +2014,8 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		refused: () => SAVE_TO_CASE_REFUSED,
 	},
 	case_operation_rename: fixed(SAVE_TO_CASE_ROWS, SAVE_TO_CASE_REFUSED),
+	case_operation_modified_at: fixed(SAVE_TO_CASE_ROWS, SAVE_TO_CASE_REFUSED),
+	case_operation_modified_by: fixed(SAVE_TO_CASE_ROWS, SAVE_TO_CASE_REFUSED),
 	case_operation_write_value: fixed(SAVE_TO_CASE_ROWS, SAVE_TO_CASE_REFUSED),
 	case_operation_write_condition: fixed(
 		SAVE_TO_CASE_ROWS,

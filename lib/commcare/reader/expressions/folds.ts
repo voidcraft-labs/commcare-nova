@@ -79,6 +79,7 @@ export type FoldId =
 	| "operation-id"
 	| "selected-case-row-id"
 	| "acting-user"
+	| "attribution-clock"
 	| "unowned"
 	| "owner-at-level"
 	| "absent-node-guard"
@@ -118,6 +119,7 @@ export interface OperationPlaceReads {
 	readonly fields: ReadonlyMap<string, Uuid>;
 	readonly selectedCaseRowId?: string;
 	readonly relativeSelectedCaseRowId?: string;
+	readonly targetPath?: readonly string[];
 }
 
 export interface FoldEnv {
@@ -1290,6 +1292,37 @@ const actingUser: Fold = {
 		)
 			return undefined;
 		return api.remember({ kind: "acting-user" }, node);
+	},
+};
+
+const attributionClock: Fold = {
+	id: "attribution-clock",
+	ruleSets: ["record"],
+	propose(node, context, api, env) {
+		const slot = slotName(context);
+		if (
+			slot !== "case_operation_modified_at" &&
+			slot !== "case_operation_modified_by"
+		)
+			return undefined;
+		if (context.form === undefined) return undefined;
+		const root = context.form.dataRootName ?? "data";
+		const relativeFrom = env.place?.targetPath;
+		const absolute = absolutePathText(node);
+		const path =
+			absolute ??
+			(relativeFrom === undefined
+				? undefined
+				: contextPathText(node, relativeFrom));
+		const clock =
+			path === `/${root}/meta/timeStart`
+				? "form-start"
+				: path === `/${root}/meta/timeEnd`
+					? "form-completion"
+					: undefined;
+		if (clock === undefined) return undefined;
+		if (absolute === undefined) env.ownReading();
+		return api.remember({ kind: "now", clock }, node);
 	},
 };
 
@@ -3379,6 +3412,7 @@ export const EXPRESSION_FOLDS: readonly Fold[] = [
 	operationId,
 	selectedCaseRowId,
 	actingUser,
+	attributionClock,
 	unowned,
 	ownerAtLevel,
 	absentNodeGuard,

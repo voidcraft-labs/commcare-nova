@@ -377,6 +377,21 @@ export function bindFormSyntax(
 		}
 		if (
 			!scope.reading &&
+			(node.name === "form-start-time" || node.name === "form-completion-time")
+		) {
+			if (node.args.length !== 0)
+				refuse("arity", node, "The form time takes no arguments.");
+			return remember(
+				{
+					kind: "now",
+					clock:
+						node.name === "form-start-time" ? "form-start" : "form-completion",
+				},
+				node,
+			);
+		}
+		if (
+			!scope.reading &&
 			(node.name === "case-list-lookup-counts" ||
 				node.name === "case-list-lookup-values")
 		) {

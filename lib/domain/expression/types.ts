@@ -831,7 +831,7 @@ export type ConditionArm =
 export type ValueArm =
 	| { kind: "term"; term: Term }
 	| { kind: "today"; clock?: "project-space" }
-	| { kind: "now" }
+	| { kind: "now"; clock?: "form-start" | "form-completion" }
 	| { kind: "id-of"; opUuid: Uuid }
 	| { kind: "acting-user" }
 	| { kind: "unowned" }
@@ -1231,7 +1231,10 @@ const valueSchemas = [
 		kind: z.literal("today"),
 		clock: z.literal("project-space").optional(),
 	}),
-	z.strictObject({ kind: z.literal("now") }),
+	z.strictObject({
+		kind: z.literal("now"),
+		clock: z.enum(["form-start", "form-completion"]).optional(),
+	}),
 	idOfSchema,
 	actingUserSchema,
 	unownedSchema,
@@ -1507,7 +1510,9 @@ export type FormExpressionSlotRef =
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
 				| "case_operation_rename"
-				| "case_operation_rename_condition";
+				| "case_operation_rename_condition"
+				| "case_operation_modified_at"
+				| "case_operation_modified_by";
 			readonly member: { readonly operationUuid: Uuid };
 	  }
 	| {

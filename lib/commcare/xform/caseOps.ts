@@ -290,6 +290,10 @@ function saveToCaseBlock(
 function caseMetaBinds(
 	casePath: FormPath,
 	context: WireElementContext,
+	overrides?: {
+		readonly modifiedAt?: WireExpr;
+		readonly modifiedBy?: WireExpr;
+	},
 ): Element[] {
 	return [
 		xel(
@@ -298,7 +302,7 @@ function caseMetaBinds(
 				attributes: { type: "xsd:dateTime" },
 				xpath: {
 					nodeset: casePath.attr("date_modified").toWire(),
-					calculate: META_TIME_END,
+					calculate: overrides?.modifiedAt ?? META_TIME_END,
 				},
 			},
 			context,
@@ -308,7 +312,7 @@ function caseMetaBinds(
 			{
 				xpath: {
 					nodeset: casePath.attr("user_id").toWire(),
-					calculate: META_USER_ID,
+					calculate: overrides?.modifiedBy ?? META_USER_ID,
 				},
 			},
 			context,
@@ -1037,6 +1041,11 @@ export function buildCaseOperations(
 		repeat: Uuid | undefined,
 		selectedCaseRef: WireExpr,
 	): WireTermBindings => ({
+		...(places !== undefined && {
+			caseOperationTargetPath: targetPath
+				.segments()
+				.map(({ kind, name }) => (kind === "attribute" ? `@${name}` : name)),
+		}),
 		formFields: bindFieldPaths(fields, repeat, targetPath),
 		formRepeatPositions: bindEnclosingRepeatPaths(doc, fields, targetPath),
 		operationIds: bindOperationPaths(priorCreates, basicCreateIds, targetPath),
@@ -1295,6 +1304,8 @@ export function buildCaseOperations(
 				| "case_operation_close_condition"
 				| "case_operation_name"
 				| "case_operation_owner"
+				| "case_operation_modified_at"
+				| "case_operation_modified_by"
 				| "case_operation_type_condition"
 				| "case_operation_type_expression"
 				| "case_operation_retype_expression"
@@ -2055,7 +2066,27 @@ export function buildCaseOperations(
 			}
 		}
 
-		blockBinds.push(...caseMetaBinds(casePath, context));
+		const attributed = (
+			value: Expression | undefined,
+			attribute: "date_modified" | "user_id",
+		) =>
+			value === undefined
+				? undefined
+				: emitExpression(
+						value,
+						casePath.attr(attribute),
+						ownSlot(
+							attribute === "date_modified"
+								? "case_operation_modified_at"
+								: "case_operation_modified_by",
+						),
+					);
+		blockBinds.push(
+			...caseMetaBinds(casePath, context, {
+				modifiedAt: attributed(operation.modifiedAt, "date_modified"),
+				modifiedBy: attributed(operation.modifiedBy, "user_id"),
+			}),
+		);
 		if (!create) {
 			blockBinds.push(
 				xel(

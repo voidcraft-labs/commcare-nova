@@ -97,6 +97,10 @@ function formReadSite(
 			return site([...at, "ownerAfterCreate", "condition"]);
 		case "case_operation_rename":
 			return site([...at, "rename"]);
+		case "case_operation_modified_at":
+			return site([...at, "modifiedAt"]);
+		case "case_operation_modified_by":
+			return site([...at, "modifiedBy"]);
 		case "case_operation_rename_condition":
 			return site([...at, "renameCondition"]);
 		case "case_operation_write_value":

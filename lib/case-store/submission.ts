@@ -259,6 +259,8 @@ export interface CaseOperationProgram {
 	/** The signed opening's rows, which every read of this submission
 	 *  evaluates against; absent for a form that reads no opening. */
 	readonly openingReads?: OpeningReadSet;
+	/** The signed instant the worker opened the form, before entering answers. */
+	readonly formStartedAt?: string;
 	/** The authored-key identity scope half the operations share. */
 	readonly formUuid: Uuid;
 	/**
