@@ -2263,8 +2263,19 @@ function readUpdateMap(
 			}
 			const steps = ancestorSteps(r.ctx, r.caseType, indices);
 			const mixedUserRoute = indices.includes("user") && !typedUserPath;
+			if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
+			// The older typed parent/user plan covers a standalone follow-up.
+			// A mixed form still follows the same saved case IDs at runtime.
+			const typedParentUser =
+				parentUserIndex &&
+				supportsParentUserRoute &&
+				steps !== undefined &&
+				new Set(steps.types).size === steps.types.length &&
+				!steps.types.some((type) => RESERVED_CASE_OPERATION_TYPES.has(type));
 			fromLinkedRecord =
-				(steps === undefined || mixedUserRoute) &&
+				(steps === undefined ||
+					mixedUserRoute ||
+					(parentUserIndex && !typedParentUser)) &&
 				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
 				(r.type === "followup" || r.type === "close") &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
@@ -2273,7 +2284,6 @@ function readUpdateMap(
 				refuseEntry(cursor, BASIC_CLAIMS.viaUser, key);
 				continue;
 			} else {
-				if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
 				if (
 					steps === undefined ||
 					(typedUserPath &&
@@ -2281,9 +2291,8 @@ function readUpdateMap(
 							RESERVED_CASE_OPERATION_TYPES.has(type),
 						)) ||
 					(parentUserIndex &&
-						(!supportsParentUserRoute ||
-							namesAttachment(r.form, cursor.peek("question_path")) ||
-							new Set(steps.types).size !== steps.types.length))
+						(!typedParentUser ||
+							namesAttachment(r.form, cursor.peek("question_path"))))
 				) {
 					refuseEntry(
 						cursor,
@@ -2435,19 +2444,8 @@ function readUpdateMap(
 														property === "hq_user_id"
 													? BASIC_CLAIMS.locationOrWorkerKey
 													: BASIC_CLAIMS.asciiKey);
-		const reachedType = via?.[0]?.throughCaseType;
 		const linkedDay =
-			via?.length === 1 &&
-			via[0].identifier === "parent" &&
-			r.type === "followup" &&
-			cursor.peek("update_mode") === "always" &&
-			!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
-			reachedType !== undefined &&
-			!RESERVED_CASE_OPERATION_TYPES.has(reachedType) &&
-			!isMultiSelectMenu({
-				case_details: r.module.json.peek("case_details"),
-				search_config: r.module.json.peek("search_config"),
-			});
+			via !== undefined && !RESERVED_CASE_OPERATION_TYPES.has(r.caseType);
 		const ordinaryOwnFollowup =
 			slot === "own" &&
 			r.type === "followup" &&
@@ -2461,29 +2459,14 @@ function readUpdateMap(
 		const read = readUpdate(r, cursor, property, edit, pathClaim, keyClaim, {
 			hiddenClock:
 				slot === "usercase" || !RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
-			parent: linkedDay,
+			parent: linkedDay && via?.length === 1 && via[0].identifier === "parent",
 			categoryOrState: ordinaryOwnFollowup && categoryOrState,
 			externalId: ordinaryOwnFollowup && property === "external_id",
 			name: ordinaryOwnFollowup && property === "name",
 			owner: ordinaryOwnFollowup && property === "owner_id",
 		});
 		if (!read.ok || read.value === undefined) continue;
-		// The catalog types a supported parent write at its reached case.
-		if (
-			read.value.day === true &&
-			via !== undefined &&
-			!linkedDay &&
-			!boundDateTime(r.form, read.value.field)
-		) {
-			finding(
-				r.ctx,
-				BASIC_CLAIMS.datetimeStraight,
-				r.form.place,
-				`${cursor.pointer}/question_path`,
-				{ name: key },
-			);
-			continue;
-		}
+
 		// The own case and the worker's record are written once, from questions in no repeat.
 		if (!valueInScope(read.value, undefined)) {
 			finding(
@@ -2526,7 +2509,7 @@ function readUpdateMap(
 			property: viaFacet && property === "name" ? "case_name" : property,
 			value: read.value,
 			...(read.value.day &&
-				(slot === "usercase" || explicitHiddenDay) && {
+				(slot === "usercase" || linkedDay || explicitHiddenDay) && {
 					dayProjection: true,
 				}),
 			...(via !== undefined && { via }),

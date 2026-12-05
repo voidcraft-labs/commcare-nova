@@ -103,7 +103,6 @@ import type { DataNode } from "../xform/model";
 import { registrationOpenIndex } from "./advancedRegistration";
 import {
 	ancestorSteps,
-	BASIC_CLAIMS,
 	dropCreateNameRequired,
 	linkedAnswerPath,
 	namesAttachment,
@@ -1181,8 +1180,13 @@ function readProperties(
 			}
 			const mixedUserRoute = indices.includes("user") && !firstUserIndex;
 			const steps = ancestorSteps(r.ctx, slashes.caseType, indices);
+			const sameTypeUserLink =
+				firstUserIndex &&
+				steps !== undefined &&
+				steps.types[0] === steps.types[1];
 			fromLinkedRecord =
 				(slashes.kind === "automatic" ||
+					sameTypeUserLink ||
 					steps === undefined ||
 					mixedUserRoute ||
 					indices.some(
@@ -1201,10 +1205,7 @@ function readProperties(
 				if (
 					firstUserIndex &&
 					(steps === undefined ||
-						steps.types.some((type) =>
-							RESERVED_CASE_OPERATION_TYPES.has(type),
-						) ||
-						steps.types[0] === steps.types[1])
+						steps.types.some((type) => RESERVED_CASE_OPERATION_TYPES.has(type)))
 				) {
 					refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
 					continue;
@@ -1374,20 +1375,7 @@ function readProperties(
 			out.refused = true;
 			continue;
 		}
-		// A linked update names the answer directly, so the untyped case leaf
-		// keeps its calendar day regardless of the linked record's type.
-		if (
-			claims.worker !== undefined &&
-			read.value.day === true &&
-			read.value.field.kind !== "hidden"
-		) {
-			r.ctx.accounting.finding(BASIC_CLAIMS.datetimeStraight, r.form.place, {
-				name: key,
-			});
-			r.ok = false;
-			out.refused = true;
-			continue;
-		}
+
 		if (viaFacet)
 			cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFacet, "destination-facet");
 		if (via !== undefined)
@@ -3571,7 +3559,9 @@ export function writeAdvancedOperations(
 					property: write.property,
 					value:
 						write.value.day &&
-						(write.via || write.value.field.kind === "hidden")
+						(write.via ||
+							write.value.field.kind === "hidden" ||
+							proposal.target?.kind === "worker-record")
 							? dateCoerce(value)
 							: value,
 					...(write.value.untypedAnswer && { untypedAnswer: true }),

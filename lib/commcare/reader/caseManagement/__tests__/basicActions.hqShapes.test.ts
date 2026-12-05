@@ -963,6 +963,101 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			}
 		});
 
+		it("follows a typed parent and user path beside a separate worker write", async () => {
+			const doc = produce(app([workerVisit], [household]), (draft) => {
+				draft.caseTypes ??= [];
+				draft.caseTypes.push({
+					name: "patient",
+					properties: [],
+					relations: [
+						{
+							identifier: "parent",
+							targetType: "household",
+							relationship: "child",
+						},
+					],
+				});
+				draft.caseTypes?.push({
+					name: "household",
+					properties: [],
+					relations: [
+						{
+							identifier: "user",
+							targetType: "district",
+							relationship: "child",
+						},
+					],
+				});
+				draft.caseTypes?.push({ name: "district", properties: [] });
+			});
+			const reading = await readCases(doc, {
+				edit: (json) => {
+					const updates = actionsOf(json).update_case.update as Record<
+						string,
+						unknown
+					>;
+					updates["parent/user/remarks"] = { question_path: "/data/notes" };
+				},
+			});
+			expect(codes(reading)).toEqual([]);
+			expect(ownWrites(reading)).toContainEqual(
+				expect.objectContaining({
+					property: "remarks",
+					fromLinkedRecord: true,
+					via: [{ identifier: "parent" }, { identifier: "user" }],
+				}),
+			);
+			expect(reading.whole?.kind).toBe("read");
+		});
+
+		it.each(["parent", "host"])(
+			"keeps the calendar day and edited mode through %s",
+			async (identifier) => {
+				const doc = app([
+					{
+						...visit,
+						fields: [...visit.fields, f({ id: "seen", kind: "datetime" })],
+					},
+				]);
+				const reading = await readCases(doc, {
+					saveOnlyEditedApplied: true,
+					edit: (json) => {
+						const updates = actionsOf(json).update_case.update as Record<
+							string,
+							unknown
+						>;
+						updates[`${identifier}/visit_day`] = {
+							question_path: "/data/seen",
+							update_mode: "edit",
+						};
+					},
+				});
+				expect(codes(reading)).toEqual([]);
+				expect(ownWrites(reading)).toContainEqual(
+					expect.objectContaining({
+						property: "visit_day",
+						fromLinkedRecord: true,
+						onlyIfChanged: true,
+						via: [{ identifier }],
+						value: expect.objectContaining({ kind: "date-coerce" }),
+					}),
+				);
+				if (reading.whole?.kind !== "read")
+					throw new Error(JSON.stringify(reading.whole));
+				const kept = reading.whole.draft.doc;
+				const formUuid = kept.formOrder[kept.moduleOrder[0]][0];
+				const wire = planFormCaseWire(kept, formUuid);
+				if (wire.kind !== "basic")
+					throw new Error("Expected basic Case Management.");
+				expect(
+					wire.actions.update_case.update[`${identifier}/visit_day`],
+				).toMatchObject({
+					question_path: "/data/seen",
+					update_mode: "edit",
+				});
+			},
+		);
+
 		it("reads a host write without imposing a destination type", async () => {
 			const reading = await readCases(app([visit]), {
 				edit: (json) => {

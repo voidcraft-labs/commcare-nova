@@ -6063,7 +6063,11 @@ def additional_record_type_without_menu(use, manifest):
         row["case_type"] for row in app.get("modules") or []
         if isinstance(row, dict) and isinstance(row.get("case_type"), str) and row["case_type"]
     }
-    return any(name in available for name in requested) and any(name not in available for name in requested)
+    # Core never treats the menu's own type as an additional selection.
+    # Nova's first publish omits that redundant checkbox. The following HQ
+    # save sees only the genuinely additional types.
+    additional = [name for name in requested if name != menu.get("case_type")]
+    return any(name in available for name in additional) and any(name not in available for name in additional)
 
 
 def search_group_layout_unreadable(use, manifest):

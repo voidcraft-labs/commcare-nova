@@ -4589,7 +4589,10 @@ def _search_and_menus():
         "case-search/additional-record-type-without-menu": (
             refused(
                 "app",
-                search(_search_module(additional_case_types=["patient", "household"])),
+                search(
+                    _search_module(additional_case_types=["facility", "household"]),
+                    _module(case_type="facility"),
+                ),
                 "schema:CaseSearch.additional_case_types",
                 f"{config}/additional_case_types",
             ),
@@ -4599,6 +4602,12 @@ def _search_and_menus():
                     _search_module(additional_case_types=["patient", "household"]),
                     _module(case_type="household"),
                 ),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
+            accepted(
+                "app",
+                search(_search_module(additional_case_types=["patient", "household"])),
                 "schema:CaseSearch.additional_case_types",
                 f"{config}/additional_case_types",
             ),
