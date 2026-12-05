@@ -137,6 +137,9 @@ import {
 	searchRelatedLiveScope,
 } from "../sql";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
+import { compileDetailCaseCollection } from "../sql/compileDetailCaseCollection";
+import { compileDetailPlaceCollection } from "../sql/compileDetailPlaceCollection";
+import { compileLookupCollection } from "../sql/compileLookup";
 import { coreSortNumber } from "../sql/coreSortNumber";
 import type {
 	CaseIndicesTable,
@@ -167,6 +170,9 @@ import type {
 	ClaimCasesArgs,
 	ConversionImpact,
 	CountArgs,
+	DetailCaseRowsQuery,
+	DetailFixtureRow,
+	DetailFixtureRowsQuery,
 	DeviceCaseDatabase,
 	GenerateSampleDataArgs,
 	GroupedQueryArgs,
@@ -1730,6 +1736,150 @@ export class PostgresCaseStore implements CaseStore {
 
 	async query(args: QueryArgs): Promise<CaseRowWithCalculated[]> {
 		return this.withCaseSelect(args, (built) => this.readCasePage(args, built));
+	}
+
+	async readDetailCaseRows(
+		args: DetailCaseRowsQuery,
+	): Promise<readonly CaseRowWithCalculated[]> {
+		const { selected, caseId, source, caseType } = args;
+		if (!selected.restoreScope && !selected.searchPopulation?.request)
+			throw new Error("A Details tab needs the worker’s case population.");
+		return this.withCaseSelect(
+			{ ...selected, caseIds: [caseId] },
+			async ({ qb, exprCtx }, _, response) => {
+				const resultIds = response && [
+					...response.primary,
+					...response.supporting,
+				];
+				const { query, rowAlias, rowContext } = compileDetailCaseCollection(
+					source,
+					exprCtx,
+					resultIds,
+				);
+				const aliasFor = (uuid: string) => `__nova_calc__${uuid}`;
+				const regular = args.calculated ?? [];
+				const related = args.related ?? [];
+				let rows = query.selectAll(rowAlias);
+				for (const column of regular) {
+					const value =
+						"deviceText" in column
+							? compileDeviceTextExpression(column.expression, rowContext)
+							: compileExpression(column.expression, rowContext);
+					rows = rows.select(value.as(aliasFor(column.uuid)));
+				}
+				for (const column of related) {
+					const value = compileDeviceTextExpression(
+						column.expression,
+						column.showOwner
+							? { ...rowContext, showColumnOwnerName: true }
+							: rowContext,
+					);
+					const shown =
+						column.display === "distance"
+							? compileCaseDistance(
+									value,
+									rowContext.bindings.viewerLocation,
+									"display",
+								)
+							: value;
+					rows = rows.select(shown.as(aliasFor(column.uuid)));
+				}
+				for (const key of args.sort) {
+					for (const part of compileSortKey(key, rowContext, caseType))
+						rows = rows.orderBy(part.expression, part.direction);
+				}
+				const id = sql.ref(`${rowAlias}.case_id`);
+				rows =
+					rowContext.reading === "results" && resultIds
+						? rows.orderBy(
+								sql`array_position(${resultIds}::text[], ${id})`,
+								"asc",
+							)
+						: rows
+								.orderBy(sql.ref(`${rowAlias}.opened_on`), "asc")
+								.orderBy(id, "asc");
+				const page = rows
+					.offset(args.offset)
+					.limit(args.limit)
+					.as("detail_items");
+				const values = (await qb
+					.clearSelect()
+					.innerJoinLateral(page, (join) => join.onTrue())
+					.selectAll("detail_items")
+					.execute()) as (CaseRow & Record<string, unknown>)[];
+				const calculated = [...regular, ...related].map(({ uuid }) => ({
+					uuid,
+					alias: aliasFor(uuid),
+				}));
+				return this.restoreDecimalMetadata(
+					exprCtx.db,
+					selected.appId,
+					values.map((row) =>
+						this.shapeCaseRow(
+							row,
+							calculated,
+							[],
+							false,
+							selected.caseTypeSchemas,
+						),
+					),
+					rowContext.reading === "results" ? "results" : "casedb",
+				);
+			},
+		);
+	}
+
+	async readDetailFixtureRows(
+		args: DetailFixtureRowsQuery,
+	): Promise<readonly DetailFixtureRow[]> {
+		const { selected, caseId, source, calculated } = args;
+		if (!selected.restoreScope && !selected.searchPopulation?.request)
+			throw new Error("A Details tab needs the worker’s case population.");
+		return this.withCaseSelect(
+			{ ...selected, caseIds: [caseId] },
+			async ({ qb, exprCtx }) => {
+				const { query, rowAlias, rowContext } =
+					source.kind === "places"
+						? compileDetailPlaceCollection(source, exprCtx)
+						: compileLookupCollection(source, exprCtx);
+				const id = sql.ref(`${rowAlias}.id`);
+				const order = sql.ref(`${rowAlias}.order_key`);
+				let rows = query.select(
+					sql<string>`concat(${order}, ':', ${id})`.as("record_id"),
+				);
+				for (const column of calculated) {
+					const expression =
+						"deviceText" in column
+							? compileDeviceTextExpression(column.expression, rowContext)
+							: compileExpression(column.expression, rowContext);
+					rows = rows.select(expression.as(`__nova_calc__${column.uuid}`));
+				}
+				for (const key of args.sort) {
+					for (const part of compileSortKey(key, rowContext, selected.caseType))
+						rows = rows.orderBy(part.expression, part.direction);
+				}
+				const page = rows
+					.orderBy(order, "asc")
+					.orderBy(id, "asc")
+					.offset(args.offset)
+					.limit(args.limit)
+					.as("detail_items");
+				const values = await qb
+					.clearSelect()
+					.innerJoinLateral(page, (join) => join.onTrue())
+					.selectAll("detail_items")
+					.execute();
+				return values.map((row) => ({
+					id: String(row.record_id),
+					calculated: Object.fromEntries(
+						calculated.map(({ uuid }) => [
+							uuid,
+							(row[`__nova_calc__${uuid}`] ?? null) as CalculatedValue,
+						]),
+					),
+				}));
+			},
+		);
 	}
 
 	/** Core matches the returned keys after loading the eligible list and

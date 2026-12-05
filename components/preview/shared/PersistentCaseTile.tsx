@@ -191,6 +191,21 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 													).filter((col) => col.visibleInDetail !== false)}
 													row={state.row}
 													displayContext={displayContext}
+													recordRead={{
+														appId,
+														moduleUuid,
+														blueprint,
+														caseType,
+														caseTypes,
+														language: language.language,
+														caseListConfig: inlineConfig,
+														ancestorDepth: 0,
+														selectionMenuUuid,
+														deviceScoped: true,
+														scopeKey: restoreScopeKey,
+														search: !!searchReading,
+														positionScreen: "detail",
+													}}
 												/>
 											) : (
 												<InlineCaseDetails
@@ -285,6 +300,20 @@ function InlineCaseDetails({
 			)}
 			row={state.row}
 			displayContext={display}
+			recordRead={{
+				appId,
+				moduleUuid,
+				blueprint,
+				caseType,
+				caseTypes,
+				caseListConfig: config,
+				ancestorDepth: 0,
+				selectionMenuUuid,
+				deviceScoped: true,
+				scopeKey: restoreScopeKey,
+				search: !!searchReading,
+				positionScreen: "detail",
+			}}
 		/>
 	);
 }

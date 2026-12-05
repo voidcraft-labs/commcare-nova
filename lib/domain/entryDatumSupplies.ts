@@ -814,7 +814,31 @@ function caseListStepSupplies(
 			if (elsewhere === undefined) refs.push({ ref, scalar: row.scalar });
 			else differs.push({ ref, module: elsewhere.module });
 		}
-	return differs.length === 0 ? { refs } : { refs, differs };
+	// A completed inline query leaves a named answer instance behind at
+	// the next query. Standalone requests return through a fresh entry.
+	const queryModules = ({ rows }: typeof primary) => {
+		const modules = rows
+			.map(({ module }) => module)
+			.filter((module) => moduleFormsReadSearch(doc.modules[module]));
+		const counts = new Map<string, number>();
+		for (const module of modules) {
+			const name = doc.modules[module].searchResultsName ?? "inline";
+			counts.set(name, (counts.get(name) ?? 0) + 1);
+		}
+		return modules.filter(
+			(module) =>
+				counts.get(doc.modules[module].searchResultsName ?? "inline") === 1,
+		);
+	};
+	const otherQueries = others.map(queryModules);
+	const searchResultModules = queryModules(primary).filter((module) =>
+		otherQueries.every((queries) => queries.includes(module)),
+	);
+	return {
+		refs,
+		...(differs.length && { differs }),
+		...(searchResultModules.length && { searchResultModules }),
+	};
 }
 
 /** A form slot is shared by its routes. Publish writes it once, so a source

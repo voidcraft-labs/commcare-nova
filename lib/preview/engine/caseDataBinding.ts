@@ -160,6 +160,7 @@ import {
 	readCaseData,
 	readCaseDatabaseSnapshot,
 	readCases,
+	readDetailRecordsPage,
 	readFilterPreview,
 	resetSampleCases,
 	runningCaseSelectionQuery,
@@ -172,6 +173,7 @@ import type {
 	ClaimSearchedCasesResult,
 	ConversionImpactResult,
 	CountClaimedCasesResult,
+	DetailRecordPageRequest,
 	LegacySingleCaseSubmissionMutation,
 	LoadCaseCountResult,
 	LoadCaseDataResult,
@@ -2364,6 +2366,7 @@ export async function loadCaseDataAction(
 	selectionMenuUuid?: string,
 	resultDetail?: import("./caseDataBindingTypes").SearchResultDetailOpening,
 	deviceJournal?: RunningCaseReadArgs["deviceJournal"],
+	detailPage?: DetailRecordPageRequest,
 ): Promise<LoadCaseDataResult> {
 	try {
 		const context = await resolveAuthorizedPreviewContext({
@@ -2499,7 +2502,7 @@ export async function loadCaseDataAction(
 			deviceScoped === true && !searchRecord
 				? await submittedDeviceCaseRead(appId, context, deviceJournal)
 				: undefined;
-		const result = await readCaseData(store, {
+		const readOptions: Parameters<typeof readCaseData>[1] = {
 			...(deviceCasePatch && { deviceCasePatch }),
 			...(environment !== undefined && {
 				locale: previewCaseListOrderLocale(
@@ -2536,16 +2539,53 @@ export async function loadCaseDataAction(
 			...(deviceScoped !== true
 				? { reading: environmentReading(environment) }
 				: runningRead(searchRecord, context.restoreScope)),
-		});
-		return result.kind === "row" && resultProjection !== undefined
-			? {
-					...result,
-					row: {
+		};
+		const result = await readCaseData(store, readOptions);
+		if (result.kind !== "row") return result;
+		const row =
+			resultProjection === undefined
+				? result.row
+				: {
 						...result.row,
 						calculated: { ...result.row.calculated, ...resultProjection },
-					},
-				}
-			: result;
+					};
+		if (detailPage === undefined) return { ...result, row };
+		const tabId = uuidSchema.safeParse(detailPage.tabId).data;
+		const { offset } = detailPage;
+		const menu = environment?.doc.modules[environment.moduleUuid];
+		if (
+			!tabId ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			!environment ||
+			!menu ||
+			deviceScoped !== true ||
+			!readOptions.restoreScope
+		) {
+			return {
+				kind: "error",
+				message: "Open the case again to see these records.",
+			};
+		}
+		const recordPage = await readDetailRecordsPage(store, {
+			doc: environment.doc,
+			module: menu,
+			language:
+				language ??
+				effectiveAppLocalization(environment.doc.localization).sourceLanguage,
+			selected: readOptions,
+			row,
+			tabId,
+			loadPlaces: () =>
+				workerLocationFixture(
+					appId,
+					environment.doc,
+					context.identity.personaUuid,
+				),
+			offset,
+			limit: 40,
+		});
+		return { ...result, row, ...(recordPage && { recordPage }) };
 	} catch (err) {
 		// A Project-membership denial (`resolveAppScope` → `AppAccessError`)
 		// is expected, not a fault: collapse it to the IDOR-safe not-found
