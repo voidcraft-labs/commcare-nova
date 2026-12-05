@@ -4,8 +4,8 @@ import { produce } from "immer";
 import { type Kysely, sql } from "kysely";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { writeHorizonInTransaction } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { writeHorizonInTransaction } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import type { Database } from "@/lib/case-store/sql/database";
@@ -605,12 +605,17 @@ it("leaves a removed local case out of a target that started with an empty shell
 
 function publishedSource(
 	doc: ReturnType<typeof fixture>,
-	caseIdPrefix: string,
+	caseIdPrefix: string | ReadonlyMap<string, string>,
 ) {
 	const { source } = servedHqApp(doc, 1, (xml) =>
 		Object.values(doc.forms).reduce((text, form) => {
 			const change = form.caseOperations?.[0];
 			if (!change?.caseType) return text;
+			const prefix =
+				typeof caseIdPrefix === "string"
+					? caseIdPrefix
+					: caseIdPrefix.get(change.uuid);
+			if (prefix === undefined) return text;
 			return text.replaceAll(
 				authoredCaseIdPrefix({
 					appId: doc.appId,
@@ -618,7 +623,7 @@ function publishedSource(
 					operationUuid: change.uuid,
 					caseType: change.caseType,
 				}),
-				caseIdPrefix,
+				prefix,
 			);
 		}, xml),
 	);
@@ -1051,6 +1056,7 @@ it.each([
 	"removed-last-row-with-archive",
 	"removed-last-row-with-archive-and-move",
 	"joined-a-different-key-while-both-forms-survived",
+	"changed-one-key-without-joining",
 	"stopped-origin",
 	"displaced-origin",
 	"stopped-preflight",
@@ -1132,9 +1138,11 @@ it.each([
 		const pendingRestore = history === "restored-with-a-pending-write";
 		const joinedDifferentKey =
 			history === "joined-a-different-key-while-both-forms-survived";
+		const singleKeyChange = history === "changed-one-key-without-joining";
 		const removeFirstForm =
 			history !== "both-forms" &&
 			!joinedDifferentKey &&
+			!singleKeyChange &&
 			!pendingRestore &&
 			history !== "remote-missing" &&
 			(!stopped || history.endsWith("-after-republish") || replacing);
@@ -1341,15 +1349,26 @@ it.each([
 		} else if (
 			stopped ||
 			joinedDifferentKey ||
+			singleKeyChange ||
 			removeFirstForm ||
 			pendingRestore ||
 			history === "remote-missing"
 		)
 			created.push(await submit(base, removedMember));
-		if (joinedDifferentKey) {
+		if (joinedDifferentKey || singleKeyChange) {
+			const changedKey = `nova-case-v1:${testUuid("a new key for just one form")}:`;
 			const newSource = publishedSource(
 				hydratePersistedBlueprint(base.blueprint),
-				heldPrefix,
+				singleKeyChange
+					? new Map(
+							forms.map(({ operationUuid }) => [
+								operationUuid,
+								operationUuid === removedMember.operationUuid
+									? changedKey
+									: heldPrefix,
+							]),
+						)
+					: heldPrefix,
 			);
 			source = newSource;
 			const saved = await commitGuardedBatch({
@@ -1369,9 +1388,22 @@ it.each([
 			publishedRevision = saved.seq;
 			await h
 				.db()
-				.updateTable("app_deployment_keyed_case_ids")
-				.set({ case_id_prefix: heldPrefix })
+				.updateTable("app_deployment_resources")
+				.set({
+					review_generation: testUuid("HQ review joined keyed namespaces"),
+					reviewed_nova_revision: publishedRevision,
+				})
 				.where("deployment_id", "=", deployment)
+				.where("kind", "=", "app")
+				.execute();
+			await h
+				.db()
+				.updateTable("app_deployment_keyed_case_ids")
+				.set({ case_id_prefix: singleKeyChange ? changedKey : heldPrefix })
+				.where("deployment_id", "=", deployment)
+				.$if(singleKeyChange, (query) =>
+					query.where("nova_operation_uuid", "=", removedMember.operationUuid),
+				)
 				.execute();
 			await h
 				.db()
@@ -1691,10 +1723,25 @@ it.each([
 			scan: scanKeyedCaseOriginRepair,
 			verify: verifyKeyedCaseOriginRepair,
 		} = keyedCaseOriginRepair(archived);
-		if (joinedDifferentKey)
+		if (joinedDifferentKey || singleKeyChange) {
 			await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
 				"whose HQ key may have changed",
 			);
+			const afterJoin = await h
+				.db()
+				.startTransaction()
+				.setAccessMode("read only")
+				.setIsolationLevel("repeatable read")
+				.execute();
+			try {
+				await expect(
+					keyedCaseOriginRepair({}, afterJoin).scan(appId),
+				).rejects.toThrow("whose HQ key may have changed");
+			} finally {
+				await afterJoin.rollback().execute();
+			}
+		}
+		if (singleKeyChange) return;
 		await softDeleteApp(appId, actor);
 		const target = {
 			server: "production",
