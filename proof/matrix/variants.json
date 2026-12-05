@@ -44367,13 +44367,7 @@
 	{
 		"id": "hq-search/date-tested-for-equality-with-a-large-decimal",
 		"base": "hq-search",
-		"entry": "case-search/xpath-query-condition-nova-s-checker-refuses",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 1,
-			"name": "Active clients"
-		},
+		"entry": "case-search/xpath-query-condition-outside-what-nova-types",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config/default_properties/-",
@@ -44382,7 +44376,29 @@
 				"doc_type": "DefaultCaseSearchProperty",
 				"defaultValue": "\"dob = 2147483648.0\""
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/right/term/value",
+				"value": "2147483648.0"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/right/term/serverNumber",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-search/date-tested-for-equality-with-an-integer-outside-the-native-authoring-bound",

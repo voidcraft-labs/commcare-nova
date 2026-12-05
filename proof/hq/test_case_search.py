@@ -610,6 +610,15 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
         "large-padded": "02147483648",
         "large-decimal": "2147483648.0",
         "large-exponent": "2.147483648E9",
+        "negative-decimal": "-3.0",
+        "plain-zero": "0",
+        "float-zero": "0.0",
+        "negative-float-zero": "-0.0",
+        "float-notation-boundary": "1.0E7",
+        "safe-integer-boundary-float": "9.007199254740992E15",
+        "unsafe-integer": "9007199254740993",
+        "wider-than-long-integer": "100000000000000000000",
+        "wider-than-long-float": "1.0E20",
         "present-blank": "",
         "clock": "10:00:00.000",
         "clock-short": "10:00",
@@ -646,20 +655,38 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
             """dob = unwrap-list('[""]')""", """dob = unwrap-list('["10:00:00.000"]')""",
             """dob = unwrap-list('["10:00", "10:00:00.000Z"]')""",
             "dob = '10:00:00.000'", "dob = '10:00'", "dob = '10:00:00.000Z'",
-
         )]
+        large_spellings = {
+            "dob = 3.0": "decimal",
+            "dob = -3.0": "negative-decimal",
+            "dob = 0": "plain-zero",
+            "dob = 0.0": "float-zero",
+            "dob = -0.0": "negative-float-zero",
+            "dob = 10000000.0": "float-notation-boundary",
+            "dob = 9007199254740991.6": "safe-integer-boundary-float",
+            "dob = 9007199254740993": "unsafe-integer",
+            "dob = 100000000000000000000": "wider-than-long-integer",
+            "dob = 100000000000000000000.0": "wider-than-long-float",
+        }
+        large_seen = [match(expression) for expression in large_spellings]
         if out := os.environ.get("PROOF_OUT"):
             directory = Path(out, "hq")
             directory.mkdir(parents=True, exist_ok=True)
-            write_evidence(directory, "numeric-custom-date-equality", {"results": cases_seen})
+            write_evidence(directory, "numeric-custom-date-equality", {"results": cases_seen + large_seen})
+        added_above_threshold = {
+            "float-notation-boundary", "safe-integer-boundary-float", "unsafe-integer",
+            "wider-than-long-integer", "wider-than-long-float",
+        }
+        below_four = {"at-fraction", "exact-fraction", "over-fraction"}
+        at_least_four = {
+            "four", "large-decimal", "large-exact", "large-exponent", "large-padded",
+        } | added_above_threshold
         assert [case["matches"] for case in cases_seen] == [
             ["untyped"], ["untyped"], ["padded"], ["decimal"], ["epoch-day"],
             sorted(set(cases) - {"untyped"}),
-            ["at-fraction", "exact-fraction", "four", "large-decimal", "large-exact", "large-exponent", "large-padded",
-             "over-fraction"],
-            ["four", "large-decimal", "large-exact", "large-exponent", "large-padded", "over-fraction"],
-            ["at-fraction", "exact-fraction", "four", "large-decimal", "large-exact", "large-exponent", "large-padded",
-             "over-fraction"],
+            sorted(at_least_four | below_four),
+            sorted(at_least_four | {"over-fraction"}),
+            sorted(at_least_four | below_four),
             ["exact-fraction"], ["exact-fraction"], ["at-fraction"],
             sorted(set(cases) - {"exact-fraction"}),
             ["large-exact"], sorted(set(cases) - {"large-exact"}), ["large-exponent"],
@@ -667,6 +694,7 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
             ["present-blank"], ["clock"], ["clock-short", "clock-zone"],
             ["clock"], ["clock-short"], ["clock-zone"],
         ]
+        assert [case["matches"] for case in large_seen] == [[key] for key in large_spellings.values()]
 
 
 def test_ordered_server_keys_choose_matches_after_excluding_named_owners(hq):
