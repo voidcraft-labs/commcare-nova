@@ -76,6 +76,7 @@ export interface PreviewSearchSessionValues {
 	 * identity's own session never carries it. */
 	readonly dayNumberEpoch?: DayNumberEpoch;
 	readonly hiddenSearchField?: PreviewPlatformRules["hiddenSearchField"];
+	readonly keepsSearchAnswersAfterQuery?: boolean;
 	readonly searchAddressPicker?: boolean;
 	readonly fixtureIteration?: PreviewPlatformRules["fixtureIteration"];
 	/** The worker's record as the identity holds it
@@ -352,6 +353,7 @@ export function previewSessionValues(
 		dayNumberEpoch: rules.dayNumberEpoch,
 		fixtureIteration: rules.fixtureIteration,
 		hiddenSearchField: rules.hiddenSearchField,
+		keepsSearchAnswersAfterQuery: rules.keepsSearchAnswersAfterQuery,
 		searchAddressPicker: rules.searchAddressPicker,
 		...(identity === null ? {} : { usercase: identity.usercase }),
 	};

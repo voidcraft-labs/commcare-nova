@@ -970,6 +970,20 @@ async function postAppTestClaims(
 			: [];
 	const posted = claimableCaseIds([...atResult, ...atForm]);
 	if (posted.length === 0) return { context, state: next };
+	if (
+		context.rules.inlineSearchCaseNotHeld === "refresh-required" &&
+		claimableCaseIds(atForm).length > 0
+	)
+		return {
+			context,
+			state: {
+				...next,
+				screen: appTestEntryScreen(next.platform),
+				history: [],
+				selections: {},
+				afterSubmitStack: EMPTY_AFTER_SUBMIT_STACK,
+			},
+		};
 	const visited = [...before.history, ...next.history].reverse();
 	const sourceFrame = (moduleUuid: Uuid) =>
 		resultSource?.moduleUuid === moduleUuid

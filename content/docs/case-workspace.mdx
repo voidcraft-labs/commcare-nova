@@ -158,9 +158,11 @@ In **Cases available**, a search field's rule or a form's display condition,
 choose **The case chosen in** that menu, then the case itself or one of its
 properties, for example to search only the households of the village chosen
 first. Nova keeps the menu itself, so renaming it keeps the rule. In a menu
-whose forms read the search, a case the worker found but didn't already have joins
-their cases when they choose a form, so until then a form's display condition
-reads its properties as blank, on a phone, in Web Apps and in Preview alike.
+whose forms read the search, Web Apps can add a result to the worker's cases
+when they choose a form. On Android the form can open for a case the phone
+already holds. Choosing a result the phone does not hold returns the worker
+to the home screen with **Session Refresh Required**. Preview follows the
+platform you choose.
 
 ## Arrange information in the canvas
 
@@ -865,8 +867,8 @@ list, offered only in an app that runs on Android only, because CommCare HQ no
 longer offers it for a menu that searches in Web Apps. Android opens a menu that
 searches on its case list whichever you choose. Under **Search first** or
 **Results first**, **Forms read the search** can supply Search answers and
-results to a Basic form that selects a case in Web Apps. A Basic form on that
-route needs Web Apps. Nova retains an existing **When Search is available**
+results to a Basic form that selects a case in Web Apps. On Android, Search
+can supply results to the form route for a case already on the phone. Nova retains an existing **When Search is available**
 condition for the case-list Search action. While forms read Search, opening
 the form and choosing **Search again** follow the inline Search workflow.
 With **Case list first**, an existing inline setting stays
@@ -903,9 +905,8 @@ Each choice says what workers see:
   app, **Request default search results** keeps that preference when you publish.
   On Android workers still open the search fields and press **Search All Cases**.
 - **Forms read the search**: a Basic form that opens a case from Search can
-  use the worker’s answers and the cases Search found. This route runs in Web
-  Apps. An Advanced form can still choose cases from the worker’s device on
-  Android. Nova explains why a choice is unavailable beside the switch.
+  use the worker’s answers and the cases Search found in Web Apps. Android
+  can open a result the phone already holds and use the returned case records.
 
 In Preview, **Search again** returns to the search fields. Choosing a field
 keeps your typing there, even while the screen finishes opening.
@@ -1030,8 +1031,8 @@ Search while the form is offered; make it a menu form again or clear the field
 first. Removing such a search field lists the form field that reads it and
 opens it from the review. In Preview, opening the form by its address without a
 completed empty search shows why it is not available and offers **Go to
-Search**. **Forms read the search** runs only in Web Apps, so this form belongs
-to an app that runs only in Web Apps. Publishing to CommCare HQ needs the
+Search**. The registration action after an empty Search runs in Web Apps.
+Publishing to CommCare HQ needs the
 project space to allow registration after an empty search (listed in the setup
 artifact).
 

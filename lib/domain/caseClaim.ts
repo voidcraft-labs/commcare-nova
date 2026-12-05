@@ -8,16 +8,16 @@
 
 import type { CaseType } from "./blueprint";
 
-/** HQ's claim case type (`case_search/models.py::CLAIM_CASE_TYPE`), already
- *  reserved for authors (`forms.ts::RESERVED_CASE_OPERATION_TYPES`). */
+/** HQ's claim case type (`case_search/models.py::CLAIM_CASE_TYPE`). A
+ * claim can be posted by Search or created by a form. */
 export const CASE_CLAIM_CASE_TYPE = "commcare-case-claim";
 
 /** The claim's one index (`casexml/apps/case/const.py`, the extension default:
  *  `DEFAULT_CASE_INDEX_IDENTIFIERS[CASE_INDEX_EXTENSION]`). */
 export const CASE_CLAIM_HOST_INDEX = "host";
 
-/** Storable, not authorable, as the worker's own case is: no properties. It
- *  stays out of `effectiveCaseTypes` and `materializableCaseTypes`. */
+/** The system record has no catalog properties. Forms can create claims
+ * without declaring a new case type. */
 export function caseClaimCaseType(): CaseType {
 	return { name: CASE_CLAIM_CASE_TYPE, properties: [] };
 }

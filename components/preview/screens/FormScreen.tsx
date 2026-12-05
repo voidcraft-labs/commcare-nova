@@ -955,7 +955,8 @@ function ReadyFormScreen({
 	 * the screen's state and shown in place of the form, never an error
 	 * leaving the render. */
 	const searchAnswersRead = useMemo(() => {
-		if (mode !== "preview") return undefined;
+		if (mode !== "preview" || !platformRules.keepsSearchAnswersAfterQuery)
+			return undefined;
 		if (endpointSearch)
 			return { kind: "read", value: new Map(endpointSearch.answers) } as const;
 		return readFormSearchAnswers({
@@ -982,6 +983,7 @@ function ReadyFormScreen({
 		});
 	}, [
 		mode,
+		platformRules.keepsSearchAnswersAfterQuery,
 		endpointSearch,
 		noMatchesAdmission,
 		hostSearchInputs,
@@ -1382,7 +1384,7 @@ function ReadyFormScreen({
 			(caseBindingReady &&
 				searchResultsReady &&
 				!searchResultsRefused &&
-				searchDefaultsReady &&
+				(searchDefaultsReady || !platformRules.keepsSearchAnswersAfterQuery) &&
 				searchDefaultsRefusal === undefined),
 		entrySession,
 	);
