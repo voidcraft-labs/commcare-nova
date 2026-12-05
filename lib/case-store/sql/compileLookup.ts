@@ -181,29 +181,37 @@ export function compileLookupRowCount(
 	expr: Extract<DomainExpression, { kind: "table-rows" }>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	return compileLookupCollection(expr, ctx).query.select(
+		eb.fn.countAll<number>().as("n"),
+	) as unknown as AliasableExpression<unknown>;
+}
+
+/** A table collection keeps the selected case as the outer anchor and
+ * binds its fixture row independently for filters, cells and ordering. */
+export function compileLookupCollection(
+	expr: Extract<DomainExpression, { kind: "table-rows" }>,
+	ctx: ExpressionCompileContext,
+) {
 	const rowAlias = `lkr_${ctx.relationPathDepth ?? 0}`;
 	let query = projectLookupRows(ctx, expr.tableId, rowAlias);
+	const rowContext = {
+		...ctx,
+		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
+		lookupRowScope: { tableId: expr.tableId, rowAlias },
+	};
 	const compilePredicate = ctx.compilePredicate;
 	if (expr.where.length > 0 && compilePredicate === undefined)
 		throw new Error(
 			missingPredicateThunkMessage({
 				where: "compileLookup",
 				arm: "table-rows",
-				slot: "A fixture count can filter the worker’s rows.",
+				slot: "A fixture row collection can filter the worker’s rows.",
 			}),
 		);
 	if (compilePredicate !== undefined)
 		for (const where of expr.where)
-			query = query.where(
-				compilePredicate(where, {
-					...ctx,
-					relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
-					lookupRowScope: { tableId: expr.tableId, rowAlias },
-				}),
-			);
-	return query.select(
-		eb.fn.countAll<number>().as("n"),
-	) as unknown as AliasableExpression<unknown>;
+			query = query.where(compilePredicate(where, rowContext));
+	return { query, rowAlias, rowContext };
 }
 
 function projectLookupRows(

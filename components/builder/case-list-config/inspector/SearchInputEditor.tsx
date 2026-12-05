@@ -2723,12 +2723,9 @@ function rebuildRow(
 			sendAnswer: value.sendAnswer,
 			...visible,
 		};
-		if (type === "date-range") return { ...common, type };
 		if (isSelectSearchInputType(type)) {
-			if (options === undefined || options.kind === "restored-case-names")
-				throw new Error(
-					"A project search choice field needs a table of choices.",
-				);
+			if (options === undefined)
+				throw new Error("A Search choice field needs a source.");
 			return { ...common, type, options, ...(dflt && { default: dflt }) };
 		}
 		return { ...common, type, ...(dflt && { default: dflt }) };
