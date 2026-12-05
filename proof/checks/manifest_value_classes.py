@@ -15397,6 +15397,8 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     """A stock Basic follow-up, whose selected case receives this exact root text answer on each submit."""
     if slot != "own" or key != name or not 1 <= len(name) <= 255 or name.isascii():
         return False
+    if _basic_secondary_android_property(at, slot, key, name):
+        return False
     permitted = r"[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*" if roman_numeral else r"[A-Za-z][A-Za-z0-9_À-ÖØ-öø-ÿ-]*"
     if cyrillic:
         permitted = r"[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*"
@@ -15543,7 +15545,7 @@ def _sole_cyrillic_editor_mapping(actions, mappings, key, question):
     return not isinstance(conflicts, dict) or not any(map(has_mapping, conflicts.values()))
 
 
-def basic_accented_update_editor_refusal(use, manifest):
+def basic_accented_editor_mapping(use, manifest):
     """The traced Basic mapping is admitted by Android but marked as an error by Vellum."""
     at = _json(use)
     written = _written_properties(at) if at is not None else None
@@ -15559,7 +15561,7 @@ def basic_roman_numeral_update_editor_refusal(use, manifest):
     )
 
 
-def basic_cyrillic_update_editor_refusal(use, manifest):
+def basic_cyrillic_editor_mapping(use, manifest):
     """A Cyrillic letter leaves the pinned Vellum Case Property editor's alphabet."""
     at = _json(use)
     written = _written_properties(at) if at is not None else None
@@ -15568,10 +15570,69 @@ def basic_cyrillic_update_editor_refusal(use, manifest):
     )
 
 
-def _advanced_android_unicode_property(slot, key, property_name):
-    if slot not in ("load", "open") or not _non_ascii_core_name(property_name):
+def _basic_secondary_android_property(at, slot, key, property_name):
+    if slot != "own" or not _android_unicode_property(property_name):
         return False
-    if len(property_name) > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH:
+    form = at.nearest("Form")
+    if form is None:
+        return False
+    actions = _actions(form)
+    action = actions.get("update_case") or {}
+    mappings = action.get("update") or {}
+    conflicts = action.get("conflicts") or {}
+    question = _held(mappings.get(key), "question_path")
+    if not isinstance(question, str) or not question:
+        return False
+
+    def paths(rows):
+        return [path for row in rows if isinstance(path := _held(row, "question_path"), str) and path]
+
+    opening = actions.get("open_case") or {}
+    assigned = {"name": paths([opening.get("name_update"), *(opening.get("conflicts") or [])])}
+    if not assigned["name"]:
+        del assigned["name"]
+    for name, mapping in mappings.items():
+        found = paths([mapping, *(conflicts.get(name) or [])])
+        if found:
+            assigned[name] = found
+    for name in conflicts.keys() - mappings.keys():
+        found = paths(conflicts[name])
+        if found:
+            assigned[name] = found
+    primary = next((name for name, questions in assigned.items() if question in questions), None)
+    return (
+        primary is not None and primary != key
+        and (primary in mappings or (primary == "name" and _requires(form) == "none" and _active(opening)))
+        and all(AUTHORED_CASE_PROPERTY_NAME.fullmatch(part) is not None for part in primary.split("/"))
+    )
+
+
+def basic_secondary_android_unicode_key(use, manifest):
+    """Vellum checks the first Basic mapping to the question. Android reads a later Unicode name."""
+    at = _json(use)
+    written = _written_properties(at) if at is not None else None
+    return None if written is None else any(_basic_secondary_android_property(at, *entry) for entry in written)
+
+def basic_android_unicode_key(use, manifest):
+    """An Android-readable update kept by Case Management, including a primary mapping."""
+    at = _json(use)
+    written = _written_properties(at) if at is not None else None
+    return None if written is None else any(
+        slot == "own"
+        and _android_unicode_property(name)
+        and not _basic_secondary_android_property(at, slot, key, name)
+        and not _basic_accented_update(at, slot, key, name)
+        and not _basic_accented_update(at, slot, key, name, cyrillic=True)
+        for slot, key, name in written
+    )
+
+
+def _advanced_android_unicode_property(slot, key, property_name):
+    return slot in ("load", "open") and _android_unicode_property(property_name)
+
+
+def _android_unicode_property(property_name):
+    if not _non_ascii_core_name(property_name) or len(property_name) > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH:
         return False
     _, android = _worker_name_ranges()
     return all(
@@ -15596,10 +15657,9 @@ def non_ascii_core_name_key(use, manifest):
     return None if written is None else any(
         _non_ascii_core_name(property_name)
         and not _advanced_android_unicode_property(slot, key, property_name)
+        and not (slot == "own" and _android_unicode_property(property_name))
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
-        and not _basic_accented_update(at, slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
-        and not _basic_accented_update(at, slot, key, property_name, cyrillic=True)
         for slot, key, property_name in written
     )
 
@@ -17461,10 +17521,8 @@ VALUE_CLASSES = {
     "expressions-and-data/video-av1-mov-avi-ogg-theora-h-263-3gp": av1_mov_avi_theora_h263,
     "forms-and-case-writes/form-filter-using-fixture-value": fixture_value,
     # HELD-NEW classes beside an allowing class of their key, each decided by the use's own value
-    "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_update_editor_refusal,
-    "forms-and-case-writes/basic-update-key-with-a-roman-numeral": basic_roman_numeral_update_editor_refusal,
-    "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_update_editor_refusal,
     "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": basic_update_key_with_unaddressable_letter,
+    "forms-and-case-writes/basic-update-key-with-a-roman-numeral": basic_roman_numeral_update_editor_refusal,
     "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": non_ascii_core_name_key,
     "forms-and-case-writes/root-open-index-unavailable-on-either-worker": root_open_index_writer_unavailable,
     "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker": repeat_open_index_writer_unavailable,
@@ -17537,6 +17595,10 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": address_in_web_apps_grouped_tile_body,
     "case-search/field-key-without-a-search-heading": nonempty_unmatched_search_heading,
     "forms-and-case-writes/advanced-case-property-unicode-name": advanced_android_unicode_key,
+    "forms-and-case-writes/basic-android-secondary-case-property-name": basic_secondary_android_unicode_key,
+    "forms-and-case-writes/basic-android-case-property-name": basic_android_unicode_key,
+    "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_editor_mapping,
+    "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_editor_mapping,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,

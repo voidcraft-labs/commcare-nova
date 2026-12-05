@@ -3621,23 +3621,78 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/basic-android-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic Case Management update writes an Android-readable Unicode property",
+		"surfaceKeys": ["schema:UpdateCaseAction.update"],
+		"valueClass": "basic-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the update's property spelling and question path. Case Management can author the key. Vellum can mark a primary mapping's name and still keep it when saving.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/basic-android-secondary-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic Case Management update maps an Android-readable Unicode property after the first, ASCII mapping for the same question",
+		"surfaceKeys": ["schema:UpdateCaseAction.update"],
+		"valueClass": "basic-android-secondary-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps both case properties. Vellum checks the first mapping's name and displays the remaining assignments in Case Management.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"item": "A Basic follow-up writes a root text answer every time to an accented Latin-1 property of the one case it opens",
 		"surfaceKeys": ["schema:UpdateCaseAction.update"],
 		"valueClass": "basic-update-with-accented-latin-name",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ saves this Basic property mapping and Android submits it, but the form builder marks the mapped question's property name as an error, including after an unrelated edit and reopening the form.",
-		"subject": "case-property-names",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "CommCare HQ's form builder requires unaccented letters in the Case Property name. A saved mapping such as estado_é leaves the question marked as an error."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ Case Management authors the mapping. Vellum can show its property-name error while saving it exactly. Android runs the form and HQ keeps the written property.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -3667,17 +3722,22 @@
 		"item": "A Basic follow-up maps a root text answer to a property with a Cyrillic letter after an ASCII initial",
 		"surfaceKeys": ["schema:UpdateCaseAction.update"],
 		"valueClass": "basic-update-with-a-cyrillic-letter",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ's form builder marks the saved Case Property name as an error.",
-		"subject": "case-property-names",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "The form builder's Case Property validator accepts ASCII word characters and hyphens. A mapping such as aЖ fails that check."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ Case Management authors the mapping. Vellum can show its property-name error while saving it exactly. Android runs the form and HQ keeps the written property.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
 		"gates": []
 	},
 	{

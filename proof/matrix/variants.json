@@ -20338,15 +20338,7 @@
 	{
 		"id": "hq-case-management/non-ascii-update-key",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Members",
-			"name": "Followup Form"
-		},
+		"entry": "forms-and-case-writes/basic-android-secondary-case-property-name",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/update_case/update/estado_é",
@@ -20355,20 +20347,19 @@
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "estado_é"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/non-ascii-update-key-edited-only",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Members",
-			"name": "Followup Form"
-		},
+		"entry": "forms-and-case-writes/basic-android-secondary-case-property-name",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/update_case/update/estado_é",
@@ -20377,20 +20368,24 @@
 				"update_mode": "edit",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "estado_é"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/onlyIfChanged",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/other-non-ascii-update-key-edited-only",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Members",
-			"name": "Followup Form"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/update_case/update",
@@ -20401,20 +20396,24 @@
 					"doc_type": "ConditionalCaseUpdate"
 				}
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/0/property",
+				"value": "aЖ"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/0/onlyIfChanged",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/greek-update-key-edited-only",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Members",
-			"name": "Followup Form"
-		},
+		"entry": "forms-and-case-writes/basic-android-secondary-case-property-name",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/update_case/update/aΩ",
@@ -20423,7 +20422,19 @@
 				"update_mode": "edit",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/property",
+				"value": "aΩ"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/onlyIfChanged",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/roman-numeral-update-key-edited-only",
