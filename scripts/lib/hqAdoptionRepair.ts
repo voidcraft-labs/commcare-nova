@@ -31,7 +31,7 @@ const entrySchema = z.strictObject({
 	mutationDigest: hash,
 });
 type RepairEntry = z.infer<typeof entrySchema>;
-interface RepairPolicy {
+interface RepairPolicy<Evidence> {
 	format: string;
 	actorId: `system:${string}`;
 	batchPrefix: string;
@@ -44,20 +44,33 @@ interface RepairPolicy {
 		tx: Transaction<AppDatabase>,
 		coordinate: { appId: string; projectId: string; headSeq: number },
 		before: BlueprintDoc,
-	): Promise<{ doc: BlueprintDoc; basisDigest: string }>;
+	): Promise<{
+		doc: BlueprintDoc;
+		basisDigest: string;
+		pendingEvidence?: Evidence;
+	}>;
+	recordEvidence?(
+		tx: Transaction<AppDatabase>,
+		appId: string,
+		evidence: Evidence,
+	): Promise<void>;
 	checkMutations(mutations: readonly Mutation[]): void;
 	lockEvidence(tx: Transaction<AppDatabase>): Promise<void>;
 }
 
-async function inspect(
+async function inspect<Evidence>(
 	tx: Transaction<AppDatabase>,
 	appId: string,
-	policy: RepairPolicy,
+	policy: RepairPolicy<Evidence>,
 ) {
 	const app = await loadAuthoringMigrationApp(tx, appId);
 	if (!app) throw new Error("The scanned app is unavailable.");
 	const before = hydratePersistedBlueprint(app.blueprint);
-	const { doc: after, basisDigest } = await policy.recover(
+	const {
+		doc: after,
+		basisDigest,
+		pendingEvidence,
+	} = await policy.recover(
 		tx,
 		{ appId, projectId: app.project_id, headSeq: app.mutation_seq },
 		before,
@@ -73,17 +86,19 @@ async function inspect(
 		targetDigest: canonicalJsonDigest(target),
 		mutationDigest: canonicalJsonDigest(mutations),
 	};
-	if (mutations.length === 0) return { entry, target, changed: false };
-	policy.checkMutations(mutations);
+	const writesDoc = mutations.length > 0;
+	if (!writesDoc && pendingEvidence === undefined)
+		return { entry, target, writesDoc, pendingEvidence, changed: false };
+	if (writesDoc) policy.checkMutations(mutations);
 	await loadCanonicalBlueprintAtSequence(tx, {
 		appId,
 		seq: entry.baseSeq,
 		expectedDigest: entry.baseDigest,
 	});
-	return { entry, target, changed: true };
+	return { entry, target, writesDoc, pendingEvidence, changed: true };
 }
 
-export function hqAdoptionRepair(policy: RepairPolicy) {
+export function hqAdoptionRepair<Evidence>(policy: RepairPolicy<Evidence>) {
 	const planBody = z.strictObject({
 		format: z.literal(policy.format),
 		entries: z.array(entrySchema),
@@ -182,11 +197,15 @@ export function hqAdoptionRepair(policy: RepairPolicy) {
 			// stable even if a remote publish callback is already in flight.
 			await policy.lockEvidence(tx);
 			const checked = await inspect(tx, entry.appId, policy);
-			if (
-				!checked.changed ||
-				canonicalJsonDigest(checked.entry) !== canonicalJsonDigest(entry)
-			)
+			if (canonicalJsonDigest(checked.entry) !== canonicalJsonDigest(entry))
 				throw new Error("The app or its HQ evidence changed after the scan.");
+			if (!checked.changed) return "already-applied" as const;
+			if (checked.pendingEvidence !== undefined) {
+				if (policy.recordEvidence === undefined)
+					throw new Error("The HQ repair cannot record its verified evidence.");
+				await policy.recordEvidence(tx, entry.appId, checked.pendingEvidence);
+			}
+			if (!checked.writesDoc) return "repaired" as const;
 			const written = await appendSyntheticBatchInTransaction(tx, {
 				appId: entry.appId,
 				expectedBaseSeq: entry.baseSeq,

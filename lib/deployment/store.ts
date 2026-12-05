@@ -5078,6 +5078,10 @@ export interface HqChangesTaken extends DeploymentFence {
 		readonly read: TargetIdentity;
 		readonly next: TargetIdentity;
 	};
+	readonly caseKeyAliases?: readonly {
+		wirePrefix: string;
+		localPrefix: string;
+	}[];
 	readonly firstPublish: HqChangesFirstPublish;
 }
 
@@ -5360,6 +5364,20 @@ async function recordHqChangesInTransaction(
 	);
 
 	// 3. Where CommCare HQ keeps the app's menus, forms, keyed creates and files.
+	if (input.caseKeyAliases?.length) {
+		await tx
+			.insertInto("app_hq_case_key_aliases")
+			.values(
+				input.caseKeyAliases.map(({ wirePrefix, localPrefix }) => ({
+					deployment_id: deploymentId,
+					remote_app_id: input.remoteAppId,
+					wire_prefix: wirePrefix,
+					local_prefix: localPrefix,
+				})),
+			)
+			.onConflict((conflict) => conflict.doNothing())
+			.execute();
+	}
 	await writeTakenTargetIdentity(tx, deploymentId, input);
 	if (input.installationReview)
 		await recordInstallationConsent(

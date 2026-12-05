@@ -28,6 +28,7 @@ import {
 	birthAdoptedApp,
 	OWNERSHIP,
 } from "@/lib/deployment/__tests__/adoptedBirth";
+import { readRetainedKeyNamespaces } from "@/lib/deployment/hqChanges/keyedCaseHistory";
 import { loadReferenceDocument } from "@/lib/deployment/hqChanges/reference";
 import {
 	hqSourceBaselineText,
@@ -1057,6 +1058,7 @@ it.each([
 	"removed-last-row-with-archive-and-move",
 	"joined-a-different-key-while-both-forms-survived",
 	"changed-one-key-without-joining",
+	"changed-one-key-to-its-derived-prefix",
 	"stopped-origin",
 	"displaced-origin",
 	"stopped-preflight",
@@ -1138,7 +1140,10 @@ it.each([
 		const pendingRestore = history === "restored-with-a-pending-write";
 		const joinedDifferentKey =
 			history === "joined-a-different-key-while-both-forms-survived";
-		const singleKeyChange = history === "changed-one-key-without-joining";
+		const changedToDerived =
+			history === "changed-one-key-to-its-derived-prefix";
+		const singleKeyChange =
+			changedToDerived || history === "changed-one-key-without-joining";
 		const removeFirstForm =
 			history !== "both-forms" &&
 			!joinedDifferentKey &&
@@ -1182,12 +1187,13 @@ it.each([
 		);
 		let archived: Awaited<ReturnType<typeof exportKeyedCaseIdentityArchive>> =
 			{};
+		const originalSecondKey = `nova-case-v1:${testUuid("the original second namespace")}:`;
 		if (joinedDifferentKey)
 			await h
 				.db()
 				.updateTable("app_deployment_keyed_case_ids")
 				.set({
-					case_id_prefix: `nova-case-v1:${testUuid("the original second namespace")}:`,
+					case_id_prefix: originalSecondKey,
 				})
 				.where("deployment_id", "=", deployment)
 				.where("nova_operation_uuid", "=", removedMember.operationUuid)
@@ -1356,7 +1362,9 @@ it.each([
 		)
 			created.push(await submit(base, removedMember));
 		if (joinedDifferentKey || singleKeyChange) {
-			const changedKey = `nova-case-v1:${testUuid("a new key for just one form")}:`;
+			const changedKey = changedToDerived
+				? authoredCaseIdPrefix({ appId, ...removedMember, caseType: "sample" })
+				: `nova-case-v1:${testUuid("a new key for just one form")}:`;
 			const newSource = publishedSource(
 				hydratePersistedBlueprint(base.blueprint),
 				singleKeyChange
@@ -1396,15 +1404,27 @@ it.each([
 				.where("deployment_id", "=", deployment)
 				.where("kind", "=", "app")
 				.execute();
-			await h
-				.db()
-				.updateTable("app_deployment_keyed_case_ids")
-				.set({ case_id_prefix: singleKeyChange ? changedKey : heldPrefix })
-				.where("deployment_id", "=", deployment)
-				.$if(singleKeyChange, (query) =>
-					query.where("nova_operation_uuid", "=", removedMember.operationUuid),
-				)
-				.execute();
+			if (changedToDerived)
+				await h
+					.db()
+					.deleteFrom("app_deployment_keyed_case_ids")
+					.where("deployment_id", "=", deployment)
+					.where("nova_operation_uuid", "=", removedMember.operationUuid)
+					.execute();
+			else
+				await h
+					.db()
+					.updateTable("app_deployment_keyed_case_ids")
+					.set({ case_id_prefix: singleKeyChange ? changedKey : heldPrefix })
+					.where("deployment_id", "=", deployment)
+					.$if(singleKeyChange, (query) =>
+						query.where(
+							"nova_operation_uuid",
+							"=",
+							removedMember.operationUuid,
+						),
+					)
+					.execute();
 			await h
 				.db()
 				.updateTable("app_deployment_baselines")
@@ -1844,6 +1864,25 @@ it.each([
 		if (removeFirstForm)
 			expect(doc.forms[removedMember.formUuid]).toBeUndefined();
 		if (joinedDifferentKey) {
+			const retired = await h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					readRetainedKeyNamespaces(tx, appId, repaired.mutation_seq),
+				);
+			const restoredScope = {
+				formUuid: removedMember.formUuid,
+				operationUuid: removedMember.operationUuid,
+				caseType: "sample",
+			};
+			expect(retired.scopes.get(originalSecondKey)).toEqual([restoredScope]);
+			expect(retired.anchors.get(originalSecondKey)).toEqual(restoredScope);
+			expect(
+				deriveAuthoredCaseId({ appId, ...restoredScope }, "A17"),
+			).toMatchObject({
+				ok: true,
+				caseId: created[0],
+			});
 			for (const { formUuid } of survivingForms)
 				expect(
 					doc.forms[formUuid].caseOperations?.[0]?.placement,

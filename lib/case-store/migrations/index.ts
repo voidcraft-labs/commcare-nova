@@ -60,6 +60,7 @@ import * as allowClearedCaseName from "./20261208200000_allow_cleared_case_name"
 import * as preserveEmptyCaseDates from "./20261208500000_preserve_empty_case_dates";
 import * as hqRoundTripComplete from "./20261209000000_hq_round_trip_complete";
 import * as retainHqReviewCoordinates from "./20261210050000_retain_hq_review_coordinates";
+import * as keepRecoveredCaseKeys from "./20261210060000_keep_recovered_case_keys";
 // Case-store migration set + provider.
 //
 // Static (import-based) `MigrationProvider` rather than Kysely's
@@ -314,6 +315,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210030000_restored_case_type_index": restoredCaseTypeIndex,
 	"20261210040000_device_receipt_order": deviceReceiptOrder,
 	"20261210050000_retain_hq_review_coordinates": retainHqReviewCoordinates,
+	"20261210060000_keep_recovered_case_keys": keepRecoveredCaseKeys,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

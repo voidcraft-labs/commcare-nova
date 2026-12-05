@@ -1042,6 +1042,22 @@ export interface HqRemoteWritesTable {
 	>;
 }
 
+export interface AppHqCaseKeyAliasesTable {
+	deployment_id: string;
+	remote_app_id: string;
+	wire_prefix: string;
+	local_prefix: string;
+}
+
+export interface AppRecoveredCaseKeysTable {
+	app_id: string;
+	prefix: string;
+	form_uuid: string;
+	operation_uuid: string;
+	case_type: string;
+	anchor: boolean;
+}
+
 /**
  * What a person confirmed about one project space, for one app. Inserted on
  * confirm, withdrawn by update, never deleted and never row-locked.
@@ -2124,6 +2140,8 @@ export interface AppDatabase {
 	app_deployment_identities: AppDeploymentIdentitiesTable;
 	app_deployment_media_paths: AppDeploymentMediaPathsTable;
 	app_deployment_keyed_case_ids: AppDeploymentKeyedCaseIdsTable;
+	app_recovered_case_keys: AppRecoveredCaseKeysTable;
+	app_hq_case_key_aliases: AppHqCaseKeyAliasesTable;
 	app_deployment_column_field_words: AppDeploymentColumnFieldWordsTable;
 	app_deployment_search_bindings: {
 		deployment_id: string;

@@ -137,6 +137,11 @@ export interface HqChangeReadings {
 	/** The reader's input of each reading, for acceptance of the reading now and for the
 	 *  first-publish register over each. */
 	readonly inputs: { readonly base: ReaderInput; readonly now: ReaderInput };
+	/** Aliases authenticated against the confirmed source and target ledger. */
+	readonly caseKeyAliases: readonly {
+		wirePrefix: string;
+		localPrefix: string;
+	}[];
 	/** Media references with no file the base reading leaves out where the app runs: the
 	 *  base's side of the register's `mediaClaims`. */
 	readonly baseMediaClaims: readonly HqMediaClaim[];
@@ -180,6 +185,7 @@ export interface HqChangeReadingsInput {
 	/** The entities of the deployment's target-identity record (`store.ts::readTargetIdentity`). */
 	readonly targetIdentity: TargetIdentity;
 	readonly retiredKeys?: RetainedKeyNamespaces;
+	readonly retiredCaseKeyAliases?: ReadonlyMap<string, string>;
 	readonly media: {
 		/** Every file the reference publishes to the deployment, settled against the source now
 		 *  (`hqMediaStandings`, then `settleHqMedia`): no path `moved` or `unrecorded`. */
@@ -572,10 +578,21 @@ export function* makeHqChangeReadingsSteps(
 	const knownSharedCaseKeys = new Map<string, readonly KeyedCaseScope[]>(
 		shared.knownSharedCaseKeys,
 	);
-	const knownKeyedCaseMembership = new Map<
-		Uuid,
-		{ prefix: string; caseType: string }
-	>();
+	const caseKeyAliases = [];
+	const knownKeyedCaseOrigins = new Map(input.retiredCaseKeyAliases);
+	for (const { prefix } of base.draft.identities.keyedCreates) {
+		const localPrefix = shared.knownKeyedCaseOrigins.get(prefix);
+		if (localPrefix === undefined) {
+			// The authenticated baseline uses this prefix literally.
+			knownKeyedCaseOrigins.set(prefix, prefix);
+		} else {
+			knownKeyedCaseOrigins.set(prefix, localPrefix);
+			if (localPrefix !== prefix)
+				caseKeyAliases.push({ wirePrefix: prefix, localPrefix });
+		}
+	}
+
+	const knownKeyedCaseMembership = new Map(input.retiredKeys?.memberships);
 	const currentKeyedPlacements = new Map(
 		Object.values(reference.doc.forms).flatMap(({ caseOperations }) =>
 			(caseOperations ?? []).flatMap(({ uuid, placement }) =>
@@ -606,9 +623,6 @@ export function* makeHqChangeReadingsSteps(
 		if (scopes.length === 1 && !shared.knownNewCaseNamespaces.has(prefix))
 			knownKeyedCaseAnchors.set(prefix, scopes[0]);
 	}
-	const knownKeyedCaseOrigins = new Map(input.retiredKeys?.wireNames);
-	for (const [wire, logical] of shared.knownKeyedCaseOrigins)
-		knownKeyedCaseOrigins.set(wire, logical);
 	const knownNewCaseNamespaces = new Set(shared.knownNewCaseNamespaces);
 	for (const [prefix, scopes] of input.retiredKeys?.scopes ?? []) {
 		if (knownSharedCaseKeys.has(prefix) || knownNewCaseNamespaces.has(prefix))
@@ -622,8 +636,8 @@ export function* makeHqChangeReadingsSteps(
 	const nowInput: ReaderInput = {
 		...nextSourceInput,
 		knownSharedCaseKeys,
-		knownKeyedCaseOrigins,
 		knownNewCaseNamespaces,
+		knownKeyedCaseOrigins,
 		knownKeyedCaseMembership,
 		knownKeyedCaseAnchors,
 	};
@@ -661,6 +675,7 @@ export function* makeHqChangeReadingsSteps(
 			now,
 			inputs: { base: baseInput, now: nowInput },
 			baseMediaClaims,
+			caseKeyAliases,
 		},
 	};
 }

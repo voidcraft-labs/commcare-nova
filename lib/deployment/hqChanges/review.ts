@@ -444,6 +444,7 @@ export interface HqChangesBasis {
 /** Everything the synchronous check reads. */
 export interface FetchedHqChanges extends HqChangesBasis {
 	readonly retiredKeys?: RetainedKeyNamespaces;
+	readonly retiredCaseKeyAliases?: ReadonlyMap<string, string>;
 	/** The authorized Project library that supplies this reading's actual and prospective assets. */
 	readonly projectMedia: {
 		byIds(ids: readonly MediaAssetId[]): Promise<readonly MediaAssetRecord[]>;
@@ -1500,14 +1501,35 @@ async function computeWith(
 		return answer(unavailable("comparison-too-intricate", since));
 	if (projectData.kind === "failed")
 		return answer(failedRead(projectData.failure));
-	const retiredKeys = normalized.text.includes(`${AUTHORED_CASE_ID_VERSION}:`)
-		? await withDeploymentReadSnapshot(scope, "edit", ({ db }) =>
-				readRetainedKeyNamespaces(db, scope.appId, head.seq),
-			)
+	const caseKeyHistory = normalized.text.includes(
+		`${AUTHORED_CASE_ID_VERSION}:`,
+	)
+		? await withDeploymentReadSnapshot(scope, "edit", async ({ db }) => {
+				const retiredKeys = await readRetainedKeyNamespaces(
+					db,
+					scope.appId,
+					head.seq,
+				);
+				const aliases = await db
+					.selectFrom("app_hq_case_key_aliases")
+					.select(["wire_prefix", "local_prefix"])
+					.where("deployment_id", "=", basis.deployment.id)
+					.where("remote_app_id", "=", live.remoteId)
+					.execute();
+				return {
+					retiredKeys,
+					retiredCaseKeyAliases: new Map(
+						aliases.map(({ wire_prefix, local_prefix }) => [
+							wire_prefix,
+							local_prefix,
+						]),
+					),
+				};
+			})
 		: undefined;
 	let fetched: FetchedHqChanges = {
 		...basis,
-		...(retiredKeys !== undefined && { retiredKeys }),
+		...caseKeyHistory,
 		projectMedia: {
 			byIds: (ids) => loadAssetsByIds(ids, scope.projectId),
 			byContent: (hashes) =>
@@ -1722,6 +1744,7 @@ function readingsWith(
 		targetIdentity: fetched.targetIdentity,
 		...(fetched.retiredKeys !== undefined && {
 			retiredKeys: fetched.retiredKeys,
+			retiredCaseKeyAliases: fetched.retiredCaseKeyAliases,
 		}),
 		media: { published: fetched.published, base, now },
 		heldExpansions: pieces.expansions,
