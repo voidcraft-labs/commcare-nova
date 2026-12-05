@@ -339,6 +339,15 @@ export function bindFormSyntax(
 		node: Extract<FormSyntax, { kind: "call" }>,
 		ctx: ExpressionContext,
 	): Expression {
+		if (!scope.reading && node.name === "detail-language") {
+			const arity = functionArityIssue(node.name, node.args.length, {
+				minArgs: 0,
+				maxArgs: 0,
+				returnType: "string",
+			});
+			if (arity !== undefined) refuse("arity", node, arity);
+			return remember({ kind: "detail-language" }, node);
+		}
 		if (!scope.reading && node.name === "search") {
 			const identity = node.args[0];
 			const input =
@@ -759,6 +768,8 @@ export function bindFormSyntax(
 				);
 				if (piece)
 					return remember({ kind: "case-text", textUuid: piece.uuid }, node);
+				if (scope.reading && node.name === "lang" && ctx.profile.detailLanguage)
+					return remember({ kind: "detail-language" }, node);
 				return refuse(
 					"variable",
 					node,

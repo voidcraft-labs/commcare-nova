@@ -17,9 +17,11 @@ import { readSearchAnswerKey, searchDraftKey } from "./searchDraftKeys";
 // Cloud SQL graph through the client bundle.
 
 import {
+	type BlueprintDoc,
 	type CasePropertyDataType,
 	type CaseType,
 	DEFAULT_SEARCH_MODE_KIND,
+	detailLanguageValue,
 	MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
 	type SearchInputDef,
 	type SearchInputMode,
@@ -684,6 +686,7 @@ export function previewCaseStoreBindings(
 	inputValues: SearchInputValues = new Map(),
 	viewerTimeZone?: string,
 	viewerLocation: ViewerLocation | null = null,
+	doc?: BlueprintDoc,
 ): TermBindings {
 	const boundInputs = new Map<Uuid, string>();
 	for (const input of searchInputs) {
@@ -698,6 +701,10 @@ export function previewCaseStoreBindings(
 	return {
 		searchInputs: boundInputs,
 		sessionContext,
+		detailLanguage:
+			doc === undefined
+				? session.context.applanguage
+				: detailLanguageValue(doc, session.context.applanguage),
 		sessionUser: new Map(Object.entries(session.user)),
 		userPropertySlugs: new Map(Object.entries(session.userPropertySlugs)),
 		sessionUserAbsent: { readsBlank: PREVIEW_UNKNOWN_WORKER_KEYS },

@@ -2063,7 +2063,10 @@ function compileArchive(
 				: (ownEntry(facts?.uiText, language) ?? {}),
 		))
 			table.set(key, value);
-		table.set("lang.current", language);
+		table.set(
+			"lang.current",
+			generatedText(language, "lang.current", dir === "default") ?? language,
+		);
 		const installed =
 			dir === "default" ? table : new Map([...tables.default, ...table]);
 		const localizedSuiteErrors = validateSuiteStrings(

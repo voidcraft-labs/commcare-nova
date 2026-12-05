@@ -220,6 +220,7 @@ export function serializeWire(
 	if (mode.target === "vellum" && shadowEligibility(expr) !== "eligible")
 		return undefined;
 	const instances = new InstanceSink();
+	let usesDetailLanguage = false;
 	const ordinary = new WeakMap<WireExpr, string>();
 	const predicate = new WeakMap<WireExpr, string>();
 
@@ -393,6 +394,10 @@ export function serializeWire(
 			case "calculated-property-var":
 				result = suiteVariable("calculated_property");
 				break;
+			case "detail-language-var":
+				usesDetailLanguage = true;
+				result = mode.target === "hq-json" ? "$lang" : suiteVariable("lang");
+				break;
 			case "case-text-variable": {
 				const key = caseTextWireKey(node.textUuid, node.variant);
 				if (mode.target === "hq-json") result = `$${key}`;
@@ -442,5 +447,9 @@ export function serializeWire(
 	// The work meter's `print` door (`workMeter.ts`): one unit a character written, in a
 	// metered reading only.
 	chargeWork("print", text.length + 1);
-	return { text, instances: new Set(instances.declarations()) };
+	return {
+		text,
+		instances: new Set(instances.declarations()),
+		...(usesDetailLanguage && { usesDetailLanguage: true as const }),
+	};
 }

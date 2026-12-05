@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import { NEW_APP_SETTINGS } from "@/lib/domain";
+import { detailLanguageValue, NEW_APP_SETTINGS } from "@/lib/domain";
 import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import {
@@ -22,6 +22,7 @@ import {
 } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
+import { compileCczParts } from "../../../compileParts";
 import { expandDoc } from "../../../expander";
 import { jrFileRef } from "../../../multimedia/assetWirePath";
 import { serializeXml } from "../../../serializeXml";
@@ -126,6 +127,49 @@ describe("CommCare HQ's column formats", () => {
 			expect(columnFieldText(column)).toBe(output);
 		},
 	);
+
+	it("keeps HQ’s calculated detail language separate from the session language", async () => {
+		const reading = await readDetails((short, long, app) => {
+			for (const detail of [short, long])
+				Object.assign(detail.columns[1], {
+					field: "concat(notes, ':', $lang)",
+					useXpathExpression: true,
+				});
+			app.translations = { en: { "lang.current": "zone-1" } };
+		}, false);
+		expect(
+			closedCodes(reading),
+			JSON.stringify(reading.ctx.close().findings),
+		).toEqual([]);
+		const column = listOf(reading).columns[1];
+		if (column.kind !== "calculated")
+			throw new Error("Missing language calculation");
+		expect(column.expression).toMatchObject({
+			kind: "concat",
+			parts: [
+				expect.anything(),
+				expect.anything(),
+				{ kind: "detail-language" },
+			],
+		});
+		const doc = reading.ctx.doc;
+		if (!doc) throw new Error("Missing admitted app");
+		expect(detailLanguageValue(doc, "en")).toBe("zone-1");
+		const runtimeTarget = {
+			server: "production",
+			domain: "detail-locale-proof",
+			appId: doc.appId,
+		} as const;
+		const application = expandDoc(doc, { runtimeTarget });
+		expect(application.translations?.en["lang.current"]).toBe("zone-1");
+		const release = compileCczParts(application, doc.appName, doc, {
+			runtimeTarget,
+		});
+		expect(release.tables.en.get("lang.current")).toBe("zone-1");
+		expect(release.files["suite.xml"]).toContain(
+			'<variable name="lang"><locale id="lang.current"/></variable>',
+		);
+	});
 
 	it("binds translated calculation pieces while preserving HQ's changes to quoted text", async () => {
 		const read = await readDetails((short, long) => {

@@ -1453,8 +1453,9 @@ def test_web_apps_keeps_the_tile_setting_but_uses_it_only_for_a_single_case_datu
     evidence("persistent-tile-on-scalar-and-collection-entries", observed)
 
 
+@pytest.mark.parametrize("view", ("table", "tile"))
 def test_hq_detail_tab_lists_and_orders_the_selected_households_open_members(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, view,
 ):
     from xml.etree import ElementTree
 
@@ -1500,6 +1501,10 @@ def test_hq_detail_tab_lists_and_orders_the_selected_households_open_members(
                     ("name", "plain", "Household"), ("name", "plain", "Member"), ("notes", "invisible", "Rank"),
                 )
             ]
+            if view == "tile":
+                detail.case_tile_template = "custom"
+                for index, column in enumerate(detail.columns[:2]):
+                    column.grid_x, column.grid_y, column.width, column.height = 2, index, 6, 1
             detail.tabs = [
                 DetailTab.wrap({"starting_index": 0, "isTab": True, "header": {"en": "Household"}}),
                 DetailTab.wrap({"starting_index": 1, "isTab": True, "header": {"en": "Members"},
@@ -1522,21 +1527,33 @@ def test_hq_detail_tab_lists_and_orders_the_selected_households_open_members(
                     ("household-opened", ["Zulu member", "Alpha member"]),
                     ("household-neighbor", ["List is empty."]),
                 ):
-                    run = Session(release, editor_driver).run([
+                    if view == "tile" and household_id == "household-opened":
+                        wanted = ["Alpha member", "Zulu member"]
+                    actions = [
                         *steps.open_app("Member visits"), *steps.choose(menu_name), *steps.choose(followup),
                         *steps.click(f"#menu-region [id='row-{household_id}']"),
                         *steps.click("#case-detail-modal .js-detail-tabs [role='tab']", tab_name), steps.SCREEN,
-                    ], deadline=45)
+                    ]
+                    if view == "tile":
+                        actions.append({"call": "webapps/case_layout", "arg": {"surface": "detail"}})
+                    run = Session(release, editor_driver).run(actions, deadline=45)
                     detail_screen = run.screens[0]["detail"]
                     evidence(f"{label}-{household_id}", detail_screen)
                     assert not run.page_errors and not run.dialogs, run.screens
                     assert detail_screen["tabs"] == [
                         {"title": "Household", "active": False}, {"title": tab_name, "active": True},
                     ]
-                    assert [row["value"] for row in detail_screen["rows"] if row["value"]] == wanted, detail_screen
-                    assert all(row["header"] in ("Member", "", None) for row in detail_screen["rows"]), detail_screen
-                    assert any(row["header"] == "Member" for row in detail_screen["rows"]), detail_screen
-
+                    if view == "tile":
+                        layout = run.value(-1)
+                        evidence(f"{label}-{household_id}-layout", layout)
+                        assert layout["cells"] == [
+                            {"value": name, "position": "2 / 3 / 3 / 9"} for name in
+                            (wanted if household_id == "household-opened" else [])
+                        ], layout
+                    else:
+                        assert [row["value"] for row in detail_screen["rows"] if row["value"]] == wanted, detail_screen
+                        assert all(row["header"] in ("Member", "", None) for row in detail_screen["rows"]), detail_screen
+                        assert any(row["header"] == "Member" for row in detail_screen["rows"]), detail_screen
 
         exercise("hq-authored-members", "Households", "Members")
         from proof.formplayer.test_restored_case_name_search import _republish_search
@@ -1545,3 +1562,64 @@ def test_hq_detail_tab_lists_and_orders_the_selected_households_open_members(
         _republish_search(project.unit, editor_driver, project.app_id, menu, 0, renamed_menu,
                           evidence=evidence, detail_tab="Members")
         exercise("nova-published-members", renamed_menu, "Members edited in HQ")
+
+
+def test_hq_case_columns_can_read_a_translated_detail_locale(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """HQ binds the calculated column's lang variable through the locale table."""
+    from corehq.apps.app_manager.models import DetailColumn
+
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+
+    def enable_web_apps(config):
+        return replace(config, privileges=config.privileges | {"CLOUDCARE"})
+
+    row = casedata.CaseRecord(
+        "locale-household", "household", "Amina", casedata.USER_ID,
+        "2025-12-01T08:00:00.000Z", "2025-12-01T08:00:00.000Z", None, (), (),
+    )
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (row,))
+    with webapps_hq.authored_project(webapps_documents["hq-advanced"], "A", configure=enable_web_apps) as project:
+        with project.unit.committing():
+            app = operations.held_app(project.unit, project.app_id)
+            app.cloudcare_enabled = True
+            app.langs = ["en", "fr"]
+            app.translations = {
+                "en": {"lang.current": "worker-zone-1"},
+                "fr": {"lang.current": "worker-zone-2"},
+            }
+            menu = app.get_module(0)
+            followup = menu.get_form(1).name["en"]
+            for screen, label in (("short", "List"), ("long", "Details")):
+                detail = getattr(menu.case_details, screen)
+                detail.columns.append(DetailColumn.wrap({
+                    "model": "case", "field": f"concat('{label}: ', $lang)",
+                    "format": "plain", "header": {"en": label}, "useXpathExpression": True,
+                }))
+            app.save()
+
+        for section in (pages.CASE_LIST, pages.CASE_DETAIL):
+            saved = pages.fresh_section_save(editor_driver, project.unit, section, project.app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        app = operations.held_app(project.unit, project.app_id)
+        for language, value in (("en", "worker-zone-1"), ("fr", "worker-zone-2")):
+            assert parse_app_strings(app.create_app_strings(language))["lang.current"] == value
+
+        with project.released(formplayer_runner, database=database, label="translated-details-locale") as release:
+            seen = {}
+            for language, value in (("en", "worker-zone-1"), ("fr", "worker-zone-2")):
+                session = Session(release, editor_driver)
+                run = session.run([
+                    *steps.open_app("Member visits"), *steps.choose("Households"), *steps.choose(followup),
+                    {"eval": "() => document.querySelector('#menu-region').innerText"},
+                    *steps.click("#menu-region [id='row-locale-household']"), steps.SCREEN,
+                ], worker_language=language, name=f"calculated-detail-locale-{language}")
+                assert not run.page_errors and not run.dialogs, run.screens
+                listing = run.value(-4)
+                detail = run.screens[0]["detail"]
+                seen[language] = {"listing": listing, "detail": detail}
+                assert f"List: {value}" in listing, listing
+                assert any(cell["value"] == f"Details: {value}" for cell in detail["rows"]), detail
+            evidence("translated-calculated-detail-language", seen)

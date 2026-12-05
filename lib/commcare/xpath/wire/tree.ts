@@ -55,6 +55,7 @@ export type WireExpr =
 			readonly textUuid: Uuid;
 			readonly variant?: number;
 	  }
+	| { readonly k: "detail-language-var" }
 	| { readonly k: "image-mapping-variable"; readonly key: string }
 	| { readonly k: "endpoint-argument-var"; readonly name: string };
 
@@ -113,4 +114,5 @@ export type NonShadowWireMode = Exclude<
 export interface SerializedWire {
 	readonly text: string;
 	readonly instances: ReadonlySet<InstanceDecl>;
+	readonly usesDetailLanguage?: true;
 }

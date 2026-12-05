@@ -9,7 +9,12 @@ import {
 	caseMappingTextUnit,
 } from "./caseMappingRows";
 import { columnPropertyCaseType } from "./columnRelation";
-import { makeTranslationUnitId, type TranslationUnitId } from "./localization";
+import { walkExpressionNodes } from "./expression/walk";
+import {
+	effectiveAppLocalization,
+	makeTranslationUnitId,
+	type TranslationUnitId,
+} from "./localization";
 import {
 	CASE_LIST_EMPTY_TEXT_DEFAULT,
 	CASE_LIST_SELECT_TEXT_DEFAULT,
@@ -41,6 +46,7 @@ export const generatedWordingRoles = {
 	searchDetails: "Search result detail wording",
 	searchDetailTabTitle: "Search result detail tab title",
 	registrationMenuTitle: "Registration menu title",
+	detailLanguage: "Language value for calculated case columns",
 	caseTitle: "Case details title",
 	appDisplayName: "App name workers see",
 	homescreenTitle: "Home screen title",
@@ -132,6 +138,17 @@ export function columnWordingRole(
 
 type WordingUnit = Omit<TranslationUnit, "sourceFingerprint" | "contentPolicy">;
 
+function containsDetailLanguage(
+	expression: import("./expression/types").Expression | undefined,
+) {
+	let found = false;
+	if (expression)
+		walkExpressionNodes(expression, (node) => {
+			if (node.kind === "detail-language") found = true;
+		});
+	return found;
+}
+
 /** Inventory the independently configurable outputs at their owning controls.
  * A missing override follows its ordinary slot in the selected language. */
 export function generatedWordingUnits(
@@ -190,6 +207,28 @@ export function generatedWordingUnits(
 	const app = { kind: "app" } as const;
 	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
 
+	const localization = effectiveAppLocalization(doc.localization);
+	const readsDetailLanguage = Object.values(doc.modules).some(
+		({ caseListConfig }) =>
+			caseListConfig?.columns.some(
+				(column) =>
+					column.kind === "calculated" &&
+					[column.expression, column.searchResultCalculation?.expression].some(
+						(expression) => containsDetailLanguage(expression),
+					),
+			) ||
+			caseListConfig?.calculatedSorts?.some(({ expression }) =>
+				containsDetailLanguage(expression),
+			),
+	);
+	add(
+		!readsDetailLanguage,
+		app,
+		"app",
+		"detailLanguage",
+		[doc.appName],
+		localization.wireCodes[localization.sourceLanguage],
+	);
 	add(false, app, "app", "caseTitle", [doc.appName], "Case");
 	// The two strings CommCare HQ's build writes from the app's name: the name a phone and Web Apps
 	// show, and the home screen title, which no runtime shows. Each words the name of its own.

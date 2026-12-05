@@ -332,6 +332,8 @@ export async function serverRecordsRead(
 							mod.caseListConfig?.searchInputs,
 							search.expressionValues,
 							world.timeZone,
+							null,
+							world.doc,
 						),
 						chosenCaseIds:
 							request.formEntry?.chosenCaseIds ?? step.chosenCaseIds,
