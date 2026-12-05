@@ -164,7 +164,7 @@ import {
 } from "./menus/afterSubmit";
 import {
 	accountNavigationMediaOverride,
-	shownBlockMedia,
+	sourceNavigationMediaReading,
 	withReadNavigationMediaFiles,
 } from "./menus/navMedia";
 import {
@@ -1791,44 +1791,15 @@ function mediaKeyReading(
 	langs: readonly string[],
 	one: HeldGeneratedKey,
 ): MediaKeyReading | undefined {
+	const navigation = sourceNavigationMediaReading(modules, langs, one);
+	if (navigation !== undefined) return navigation;
 	const owner = generatedKeyOwner(one.key);
-	if (owner.kind === "app") return undefined;
+	if (owner.kind !== "menu") return undefined;
 	const menu = Array.isArray(modules) ? modules[owner.menu] : undefined;
 	const block = (value: unknown) =>
 		isJsonObject(value)
 			? (value as Readonly<Record<string, unknown>>)
 			: NO_ENTRIES;
-	const shows = (
-		holder: Readonly<Record<string, unknown>>,
-		key: "media_image" | "media_audio",
-	): MediaKeyReading => {
-		const shown = shownBlockMedia((name) => holder[name], key, langs);
-		// A map holding a value that is no path is the media reader's to refuse; the override
-		// waits with it.
-		if (shown === undefined) return { kind: "read" };
-		if (Object.values(shown).every((path) => path === ""))
-			return { kind: "unread" };
-		return { kind: "shows", value: shown[one.language] ?? "" };
-	};
-	const mediaOf = (holder: unknown, prefix: string) => {
-		if (one.key === `${prefix}.icon`)
-			return shows(block(holder), "media_image");
-		if (one.key === `${prefix}.audio`)
-			return shows(block(holder), "media_audio");
-		return undefined;
-	};
-	if (owner.kind === "form") {
-		const forms = block(menu).forms;
-		return mediaOf(
-			Array.isArray(forms) ? forms[owner.form] : undefined,
-			`forms.m${owner.menu}f${owner.form}`,
-		);
-	}
-	const own =
-		mediaOf(menu, `modules.m${owner.menu}`) ??
-		mediaOf(block(menu).case_list, `case_lists.m${owner.menu}`) ??
-		mediaOf(block(menu).case_list_form, `case_list_form.m${owner.menu}`);
-	if (own !== undefined) return own;
 	const segments = one.key.split(".");
 	if (segments[0] !== `m${owner.menu}` || segments.at(-2) !== "alt_text")
 		return undefined;

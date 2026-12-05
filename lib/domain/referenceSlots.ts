@@ -2435,6 +2435,7 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	"optionsSource.options[].plainLabel": "config",
 	label_media: "media",
 	help_media: "media",
+	retainedMedia: "media",
 	"optionsSource.kind": "discriminator",
 	"optionsSource.status": "config",
 	// Across a worker's whole restore these names may belong to several
@@ -2514,6 +2515,10 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"openingAssignments[].property": "opening-assignment",
 	heldBasicOpening: "config",
 	heldOpeningOrder: "config",
+	"rootCaseChanges[].group": "wire-token",
+	"rootCaseChanges[].defaultPosition": "config",
+	"rootCaseChanges[].beforeDataField": "config",
+	"rootCaseChanges[].beforeControlField": "config",
 	"submitLabel.text": "display-text",
 	"submissionConfirmation.text": "display-text",
 	"submissionConfirmation.otherAccountLanguages": "display-text",

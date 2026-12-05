@@ -87,8 +87,9 @@ import { modelIterationVerdict } from "./repeats";
 /** Every field of a form in the order Nova's document holds them. */
 function documentOrder(doc: BlueprintDoc, formUuid: Uuid): Map<Uuid, number> {
 	const order = new Map<Uuid, number>();
+	const structure = formStructure(doc, formUuid);
 	const walk = (parent: Uuid) => {
-		for (const uuid of doc.fieldOrder[parent] ?? []) {
+		for (const uuid of structure?.fieldOrder.get(parent) ?? []) {
 			order.set(uuid, order.size);
 			walk(uuid);
 		}
@@ -231,11 +232,35 @@ function checkLoadOrder(
 	const order = effectiveLoadOrder(xform, ctx.pending);
 	const positions = documentOrder(doc, formUuid);
 	const operations = doc.forms[formUuid]?.caseOperations ?? [];
-	const createPositions = new Map(
-		operations.map((operation, index) => [
-			operation.uuid,
-			index - operations.length,
+	const rootGroups = new Map(
+		doc.forms[formUuid]?.rootCaseChanges?.map((position) => [
+			position.group,
+			position,
 		]),
+	);
+	const createPositions = new Map(
+		operations.map((operation, index) => {
+			const group =
+				operation.placement?.kind === "save-to-case"
+					? operation.placement.path[0]
+					: undefined;
+			const anchor =
+				group === undefined
+					? undefined
+					: rootGroups.get(group)?.beforeDataField;
+			const rootPosition =
+				anchor === undefined
+					? undefined
+					: (anchor === "end"
+							? positions.size
+							: (positions.get(anchor) ?? positions.size)) - 0.5;
+			return [
+				operation.uuid,
+				operation.forEach === undefined && rootPosition !== undefined
+					? rootPosition
+					: index - operations.length,
+			];
+		}),
 	);
 	for (const [uuid, position] of positions) {
 		const field = doc.fields[uuid];

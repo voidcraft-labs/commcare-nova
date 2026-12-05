@@ -36,7 +36,11 @@ import {
 	ReferenceIndexBatch,
 } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
-import { ownRecordValue, savedFieldSortId } from "@/lib/domain";
+import { ownRecordValue, savedFieldSortId, type Uuid } from "@/lib/domain";
+import {
+	submissionLayout,
+	submitsWithoutQuestion,
+} from "@/lib/domain/submissionLayout";
 import { assertNever } from "@/lib/utils/assertNever";
 import { normalizeBlueprintOwnRecords } from "../ownRecords";
 import { applyAppMutation } from "./app";
@@ -248,6 +252,38 @@ export function applyMutation(
 	return applyMutations(draft, [mut])[0];
 }
 
+function caseChangeGroupNeighbors(doc: BlueprintDoc, form: Uuid) {
+	const submitted =
+		submissionLayout(form, doc.fields, doc.fieldOrder).children.get(form) ?? [];
+	const controls = (doc.fieldOrder[form] ?? []).filter((uuid) => {
+		const field = doc.fields[uuid];
+		return field !== undefined && !submitsWithoutQuestion(field.kind);
+	});
+	return { submitted, controls };
+}
+
+/** When an anchor leaves the group's parent, use the next surviving sibling
+ * from the prior order. Never move a group past an unrelated remaining field. */
+function rebaseCaseChangeGroupAnchor(
+	anchor: Uuid | "end" | undefined,
+	before: readonly Uuid[],
+	after: readonly Uuid[],
+	movedFields: ReadonlySet<Uuid>,
+) {
+	if (anchor === undefined || after.length === 0) return;
+	if (anchor === "end") return anchor;
+	const position = before.indexOf(anchor);
+	const next =
+		after.includes(anchor) && !movedFields.has(anchor)
+			? anchor
+			: position >= 0
+				? before
+						.slice(position + 1)
+						.find((field) => after.includes(field) && !movedFields.has(field))
+				: undefined;
+	return next ?? "end";
+}
+
 /**
  * Apply a batch of mutations to a single Immer draft.
  *
@@ -291,10 +327,91 @@ export function applyMutations(
 	// The authoritative batch itself remains frozen and byte-stable for its
 	// accepted-row, event, stream, and tool-result consumers.
 	const reductionMutations = structuredClone(muts) as Mutation[];
+	const layoutChanges =
+		fieldTopologyChanged ||
+		muts.some(
+			(mutation) =>
+				mutation.kind === "updateField" &&
+				(Object.hasOwn(mutation.patch, "submissionPlacement") ||
+					draft.fields[mutation.uuid]?.kind !== mutation.targetKind),
+		);
+	const heldGroupNeighbors = new Map<
+		Uuid,
+		ReturnType<typeof caseChangeGroupNeighbors>
+	>();
+	if (layoutChanges)
+		for (const form of Object.values(draft.forms))
+			if (form.rootCaseChanges)
+				heldGroupNeighbors.set(
+					form.uuid,
+					caseChangeGroupNeighbors(draft, form.uuid),
+				);
 	const batch = new ReferenceIndexBatch();
 	const above = new MenusAbove();
 	for (const mut of reductionMutations) {
 		results.push(applyOne(draft, mut, batch, above));
+	}
+	if (layoutChanges) {
+		const movedFields = new Set(
+			muts.flatMap((mutation) =>
+				mutation.kind === "moveField" ? [mutation.uuid] : [],
+			),
+		);
+		for (const form of Object.values(draft.forms)) {
+			const held = form.rootCaseChanges;
+			if (!held) continue;
+			const previous = heldGroupNeighbors.get(form.uuid);
+			const current = caseChangeGroupNeighbors(draft, form.uuid);
+			const next = held.flatMap((position) => {
+				const { group, defaultPosition } = position;
+				const anchor = (
+					saved: Uuid | "end" | undefined,
+					before: readonly Uuid[],
+					after: readonly Uuid[],
+				) => {
+					const moved = rebaseCaseChangeGroupAnchor(
+						saved,
+						before,
+						after,
+						movedFields,
+					);
+					const natural = defaultPosition === "first" ? after[0] : "end";
+					return held.length === 1 && moved === natural ? undefined : moved;
+				};
+				const beforeDataField = anchor(
+					position.beforeDataField,
+					previous?.submitted ?? [],
+					current.submitted,
+				);
+				const beforeControlField = anchor(
+					position.beforeControlField,
+					previous?.controls ?? [],
+					current.controls,
+				);
+				if (
+					held.length === 1 &&
+					beforeDataField === undefined &&
+					beforeControlField === undefined
+				)
+					return [];
+				if (
+					beforeDataField === position.beforeDataField &&
+					beforeControlField === position.beforeControlField
+				)
+					return [position];
+				return [
+					{
+						group,
+						defaultPosition,
+						...(beforeDataField !== undefined && { beforeDataField }),
+						...(beforeControlField !== undefined && { beforeControlField }),
+					},
+				];
+			});
+			if (next.length === 0) delete form.rootCaseChanges;
+			else if (next.some((position, index) => position !== held[index]))
+				form.rootCaseChanges = next;
+		}
 	}
 	// Keep the relative positions of surviving imported occurrences. The
 	// shared order plan fits new rules around them when publishing or previewing.
