@@ -16,6 +16,7 @@ import {
 	placementFixture,
 	read,
 } from "@/lib/commcare/__tests__/placementFixture";
+import { planPlacements } from "@/lib/commcare/placement";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
@@ -156,8 +157,8 @@ describe("the open and close conditions", () => {
 });
 
 describe("the own case's independence", () => {
-	it("refuses another change saving what the own case saves on a follow-up", () => {
-		const { doc } = placementFixture("followup", {
+	it("keeps both writes when Basic Case Management appends the later block", () => {
+		const { doc, formUuid } = placementFixture("followup", {
 			operations: () => [
 				own({ writes: [{ property: "age", value: read("age") }] }),
 				update("again", {
@@ -165,15 +166,13 @@ describe("the own case's independence", () => {
 				}),
 			],
 		});
-		const [finding] = findings(doc, "CASE_WRITE_DUPLICATE_PROPERTY");
-		expect(finding?.details).toMatchObject({
-			reason: "own-case",
-			property: "age",
-			operationUuid: OP("again"),
+		expect(findings(doc, "CASE_WRITE_DUPLICATE_PROPERTY")).toEqual([]);
+		const { placements } = planPlacements(doc, formUuid);
+		expect(placements.get(OWN)?.placement).toEqual({
+			kind: "basic",
+			slot: "own",
 		});
-		expect(finding?.message).toBe(
-			"“again” saves age to this form's case, which this form's own change already saves. You can save it in one of the two.",
-		);
+		expect(placements.get(OP("again"))?.placement.kind).toBe("save-to-case");
 	});
 
 	it("refuses another change saving what the own case saves on a registration", () => {
@@ -216,7 +215,7 @@ describe("the own case's independence", () => {
 		expect(findings(doc, "CASE_WRITE_DUPLICATE_PROPERTY")).toEqual([]);
 	});
 
-	it("refuses another change closing the own case", () => {
+	it("keeps a separate close beside a Basic follow-up's managed update", () => {
 		const close = (): CaseOperation =>
 			({
 				uuid: OP("shut"),
@@ -226,12 +225,13 @@ describe("the own case's independence", () => {
 				target: { kind: "session" },
 			}) as CaseOperation;
 		const followup = placementFixture("followup", {
-			operations: () => [own(), close()],
+			operations: () => [
+				own({ writes: [{ property: "age", value: read("age") }] }),
+				close(),
+			],
 		});
-		expect(
-			findings(followup.doc, "CASE_OPERATION_CLOSES_OWN_CASE")[0]?.message,
-		).toBe(
-			"“shut” closes this form's own case. You can make “Under test” a close form, which closes it, and remove this change.",
+		expect(findings(followup.doc, "CASE_OPERATION_CLOSES_OWN_CASE")).toEqual(
+			[],
 		);
 		const closeForm = placementFixture("close", {
 			operations: () => [own(), close()],
@@ -243,7 +243,7 @@ describe("the own case's independence", () => {
 		);
 	});
 
-	it("refuses a retype of the own case only where the own case saves", () => {
+	it("allows the managed block after a retype and still checks a type-bound authored block", () => {
 		const retype = update("retype", { retype: "kid" });
 		const writing = placementFixture("followup", {
 			operations: () => [
@@ -251,12 +251,25 @@ describe("the own case's independence", () => {
 				retype,
 			],
 		});
+		expect(
+			findings(writing.doc, "CASE_OPERATION_TARGET_TYPE_MISMATCH"),
+		).toEqual([]);
+		const authored = placementFixture("followup", {
+			operations: () => [
+				own(),
+				retype,
+				update("later", { writes: [{ property: "age", value: read("age") }] }),
+			],
+		});
 		const [mismatch] = findings(
-			writing.doc,
+			authored.doc,
 			"CASE_OPERATION_TARGET_TYPE_MISMATCH",
 		);
-		expect(mismatch?.message).toMatch(/^This form's own case is kid /);
-		expect(mismatch?.details?.subject).toBe("own-case");
+		expect(mismatch?.message).toMatch(/^The operation target is kid /);
+		expect(mismatch?.details).toMatchObject({
+			operationUuid: OP("later"),
+			reason: "type-change",
+		});
 
 		const closingOnly = placementFixture("followup", {
 			operations: () => [own(), retype],
@@ -275,10 +288,14 @@ describe("the builder's sentences", () => {
 		).toBe(
 			'"Under test" is a close form, so it needs a change for its own case, and it has none. Setting the form\'s type again adds it.',
 		);
-		const duplicate = placementFixture("followup", {
+		const duplicate = placementFixture("registration", {
 			operations: () => [
-				own({ writes: [{ property: "age", value: read("age") }] }),
+				own({
+					name: read("name"),
+					writes: [{ property: "age", value: read("age") }],
+				}),
 				update("again", {
+					target: { kind: "op", opUuid: OWN },
 					writes: [{ property: "age", value: read("age") }],
 				}),
 			],
