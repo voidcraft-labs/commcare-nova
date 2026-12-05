@@ -33,6 +33,12 @@ date and time copied to another property is written again in the device's time
 zone, so it can land a day off when that zone's date differs from the date
 that was saved.
 
+When a form brought in from CommCare HQ saves to the same case property from
+Save to Case and Basic Case Management, the Save to Case change can run first.
+Case Management saves an answer that was present in the submitted form. A
+visible blank answer can clear the earlier value. A question hidden by form
+logic leaves that earlier value in place.
+
 A case update that saves an empty answer writes a blank value. If the update
 itself is skipped, the case keeps its previous value. A time question saves
 the clock shown to the worker. When the question starts from a saved time with
