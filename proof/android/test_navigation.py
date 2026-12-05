@@ -276,7 +276,7 @@ def test_an_inline_search_link_uses_the_supplied_case_fixture_on_android(
             "inline_search": True,
         }
         body, content_type = ops.form_body([
-            ("type", json.dumps("client")), ("search_properties", json.dumps(search)),
+            ("type", json.dumps("case")), ("search_properties", json.dumps(search)),
         ])
         ops.post(author, "edit_module_detail_screens", [project.app_id, module.unique_id],
                  body, content_type, "turn on inline Search in the app editor")
