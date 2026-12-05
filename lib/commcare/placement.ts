@@ -1198,7 +1198,10 @@ export function basicWorkerWriteOrder(doc: BlueprintDoc, formUuid: Uuid) {
 /**
  * HQ adds the Basic Case Management block after the submitted form's source.
  * A direct authored update of the same selected case can therefore write an
- * ordinary property that the managed block writes later.
+ * ordinary property that the managed block writes later. Ordinary groups,
+ * repeats and additional facets do not advance an authored block past the
+ * appended block. The other validators still check those facets, links and
+ * any change of the selected record's type.
  */
 export function basicOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 	const facts = caseSlotFacts(doc, formUuid);
@@ -1228,32 +1231,13 @@ export function basicOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 	)
 		return undefined;
 
-	const submittedChildren = facts.submittedChildren.get(formUuid) ?? [];
 	const authored = new Map<Uuid, ReadonlySet<string>>();
 	for (const operation of facts.operations) {
 		if (
 			plan.placements.get(operation.uuid)?.placement.kind !== "save-to-case" ||
 			operation.action !== "update" ||
 			operation.target.kind !== "session" ||
-			operation.caseType !== caseType ||
-			operation.forEach !== undefined ||
-			operation.rename !== undefined ||
-			operation.owner !== undefined ||
-			operation.retype !== undefined ||
-			operation.retypeExpression !== undefined ||
-			operation.closeAfter ||
-			operation.links?.length
-		)
-			continue;
-		if (
-			facts.positionedOperations.has(operation.uuid) &&
-			!submittedChildren.some((uuid) => {
-				const field = doc.fields[uuid];
-				return (
-					field?.kind === "case_change" &&
-					field.operationUuid === operation.uuid
-				);
-			})
+			operation.caseType !== caseType
 		)
 			continue;
 

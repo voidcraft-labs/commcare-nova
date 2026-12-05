@@ -26,6 +26,9 @@ it("counts case identity overlaps across pages without returning case or app IDs
 				"2013-03-09T03:30:09.007000Z",
 				"2013-03-09T06:30:09.007+03",
 				"20201203T11:12:13",
+				"0999-04-06T00:24:47Z",
+				"999-04-06T00:24:47.000000Z",
+				"0001-01-01T00:00:00+01:00",
 			],
 		],
 		["app-b", "project-b", ["2020-12-03T11:12:13.000000Z", "ordinary-id"]],
@@ -40,10 +43,11 @@ it("counts case identity overlaps across pages without returning case or app IDs
 		await scanReceivedCaseIds(h.db as unknown as Kysely<Database>),
 	).toEqual({
 		apps: 1,
-		alternateSpellings: 3,
-		normalizedIds: 2,
+		alternateSpellings: 4,
+		outsideHqUtcRange: 1,
+		normalizedIds: 3,
 		multipleSpellings: 1,
-		overlapsWithReceivedId: 1,
+		overlapsWithReceivedId: 2,
 		crossAppOverlaps: 1,
 	});
 });

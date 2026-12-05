@@ -1,4 +1,5 @@
 import { routeContainsForm } from "@/lib/domain/listedForms";
+import { retainedNavigationPackageProblem } from "@/lib/domain/mediaPlacement";
 /**
  * Form-level validation rules.
  *
@@ -70,7 +71,7 @@ import {
 	menuMediaProblemDetails,
 	navigationMediaProblem,
 	navigationMediaProblemText,
-} from "@/lib/domain/navigationMedia";
+} from "@/lib/domain/navigationPackaging";
 import {
 	questionIdProblem,
 	questionIdProblemSentence,
@@ -1374,11 +1375,12 @@ export function runFormRules(
 	};
 
 	const errors: ValidationError[] = [];
-	const mediaProblem = navigationMediaProblem(
-		form,
-		effectiveAppLocalization(doc.localization),
-		doc,
-	);
+	const mediaProblem =
+		navigationMediaProblem(
+			form,
+			effectiveAppLocalization(doc.localization),
+			doc,
+		) ?? retainedNavigationPackageProblem(doc, form);
 	if (mediaProblem)
 		errors.push(
 			validationError(
