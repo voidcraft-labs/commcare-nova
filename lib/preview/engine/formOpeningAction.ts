@@ -4,7 +4,10 @@ import { z } from "zod";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
-import { readSealedPreviewSelection } from "@/lib/case-store/postgres/previewCaseSelections";
+import {
+	type PreviewSelectionAudience,
+	readSealedPreviewSelection,
+} from "@/lib/case-store/postgres/previewCaseSelections";
 import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
@@ -50,6 +53,7 @@ import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
 import { previewPlatformRules } from "../platform";
+import { formEntryClaimChoices } from "../searchClaims";
 import { workerListDocument } from "../workerModule";
 import {
 	androidCompanionListFrame,
@@ -62,6 +66,7 @@ import type { ParentCaseSelection } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import { previewDataRefusalOf } from "./dataRefusal";
 import { deviceReceiptRangeSchema } from "./deviceJournal";
+import { readRetainedEndpointCaseFixture } from "./endpointCaseFixture";
 import {
 	caseListStepSession,
 	entrySessionData,
@@ -266,6 +271,8 @@ async function readOpening(
 			| undefined;
 		let sealedParents: ParentCaseSelection | null = null;
 		const linkedCaseTypes = new Map<string, string>();
+		let endpointSearches: FormOpeningProjection["endpointSearches"];
+		let endpointSelectionAudience: PreviewSelectionAudience | undefined;
 		const destination = menuWithInheritedCaseSettings(doc, args.module);
 		const selectionSource =
 			args.recordSelection?.sourceModule ??
@@ -311,16 +318,20 @@ async function readOpening(
 				);
 			const endpointRequirements =
 				endpoint && entryPointRequirements(doc, endpoint.target);
+			const fixtureRequired =
+				endpointRequirements?.available &&
+				endpointRequirements.caseFixtures.length > 0;
 			const endpointProvidesSelection =
 				endpointRequirements?.available &&
 				endpointRequirements.requiredSelections.some(
 					(requirement) =>
-						requirement.cardinality === "multiple" &&
+						(requirement.cardinality === "multiple" || fixtureRequired) &&
 						requirement.moduleUuid === selectionSource &&
 						(linked ||
-							(endpoint?.target.kind === "form" &&
+							(endpoint &&
 								endpoint.target.moduleUuid === args.module &&
-								endpoint.target.formUuid === args.form) ||
+								(endpoint.target.kind !== "form" ||
+									endpoint.target.formUuid === args.form)) ||
 							requirement.destinationConsumers?.includes(args.module) ||
 							requirement.firstMenuConsumers?.includes(args.module)),
 				);
@@ -342,7 +353,9 @@ async function readOpening(
 				!destination.parentCaseModuleUuid &&
 				caseSelectionCanFlowBetweenModules(source, destination);
 			if (
-				!selection ||
+				(!selection && !fixtureRequired) ||
+				(fixtureRequired !== true &&
+					args.recordSelection.fixtureDigest !== undefined) ||
 				(endpointUuid !== undefined && !endpointProvidesSelection) ||
 				(linked
 					? !followsLink
@@ -366,25 +379,29 @@ async function readOpening(
 					...audience,
 					journalGeneration: receiptRange?.generation,
 				});
+			const selectionAudience: PreviewSelectionAudience = {
+				app: audience.app,
+				project: audience.project,
+				actor: audience.actor,
+				session: audience.session,
+				worker: audience.worker,
+				run: uuidSchema.parse(args.run),
+				module: selectionSource,
+				endpoint: endpointUuid,
+				blueprintDigest: args.blueprintDigest,
+			};
 			const sealed = await db.transaction().execute((tx) =>
 				readSealedPreviewSelection(
 					tx,
-					{
-						app: audience.app,
-						project: audience.project,
-						actor: audience.actor,
-						session: audience.session,
-						worker: audience.worker,
-						run: uuidSchema.parse(args.run),
-						module: selectionSource,
-						endpoint: endpointUuid,
-						blueprintDigest: args.blueprintDigest,
-					},
+					selectionAudience,
 					id,
 					revision,
 					endpointUuid
 						? CASE_SELECTION_MAXIMUM
-						: Math.min(selection.maximum, caseSelectionMaximum(destination)),
+						: Math.min(
+								selection?.maximum ?? 1,
+								caseSelectionMaximum(destination),
+							),
 					linked &&
 						linkedModule &&
 						linkedOwner &&
@@ -401,6 +418,14 @@ async function readOpening(
 			sealedRecords = sealed?.records;
 			sealedParents = sealed?.parents ?? null;
 			if (!sealedRecords?.length) return unavailable;
+			if (fixtureRequired) {
+				endpointSearches = await readRetainedEndpointCaseFixture(
+					selectionAudience,
+					args.recordSelection,
+				);
+				if (!endpointSearches) return unavailable;
+				if (!linked) endpointSelectionAudience = selectionAudience;
+			}
 			if (linked && linkedCarryScope !== undefined) {
 				// The selected identities stay in their original order. Only the
 				// form that passed them can establish a new type for this entry.
@@ -626,10 +651,67 @@ async function readOpening(
 				doc.forms[formContentUuid(doc, args.form)]?.activityKeyText
 					? Date.now()
 					: undefined;
-			const restore = await readCaseDatabaseSnapshot(context.store, {
-				appId: args.app,
-				restoreScope: context.restoreScope,
-			});
+			const readRestore = () =>
+				readCaseDatabaseSnapshot(context.store, {
+					appId: args.app,
+					restoreScope: context.restoreScope,
+				});
+			let restore = await readRestore();
+			if (
+				endpointSelectionAudience?.endpoint &&
+				sealedRecords &&
+				args.recordSelection
+			) {
+				const held = new Set(restore.rows.map((row) => row.case_id));
+				const parentSelections: Record<string, PreviewMenuCaseSelection> = {};
+				for (const [module, ids] of Object.entries(args.parentChoices ?? {})) {
+					const caseType = doc.modules[module as Uuid]?.caseType;
+					if (!caseType || ids.some((id) => !held.has(id))) return unavailable;
+					parentSelections[module] = {
+						caseType,
+						cases: ids.map((caseId) => ({ caseId })),
+					};
+				}
+				const claimChoices = formEntryClaimChoices({
+					doc,
+					moduleUuid: args.module,
+					formUuid: args.form,
+					chosen: sealedRecords.map(({ caseId }) => ({ caseId })),
+					selections: parentSelections,
+				});
+				if (claimChoices.some(({ caseId }) => !held.has(caseId))) {
+					try {
+						await context.store.claimCases({
+							appId: args.app,
+							caseIds: [],
+							endpointArguments: [
+								{
+									audience: {
+										...endpointSelectionAudience,
+										endpoint: endpointSelectionAudience.endpoint,
+									},
+									id: args.recordSelection.id,
+									revision: args.recordSelection.revision,
+								},
+							],
+							entryPointRestoreScope: context.restoreScope,
+							expectedAppMutationSeq: audience.revision,
+						});
+					} catch (error) {
+						if (
+							error instanceof AppAccessError &&
+							error.reason === "insufficient_role"
+						)
+							return {
+								kind: "error",
+								message:
+									"This form claims a case for the Preview worker. You can open it with Project edit access.",
+							} as const;
+						throw error;
+					}
+					restore = await readRestore();
+				}
+			}
 			/* A device keeps what it submitted until it syncs, a case a
 			 * submission closed among it, so the form reads the restore with
 			 * each of those submissions' committed patches, read from this
@@ -699,6 +781,7 @@ async function readOpening(
 				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
 				...(receiptRange && { submittedReceiptRange: receiptRange }),
 				lookup: lookup.data,
+				...(endpointSearches && { endpointSearches }),
 				choices: [],
 				primaryCaseIds: [],
 				datums: {},
