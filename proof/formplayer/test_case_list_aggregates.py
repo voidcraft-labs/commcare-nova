@@ -106,3 +106,39 @@ def test_hq_keeps_a_case_filter_using_another_restored_types_count(
         observe("reopened", title)
         saved = operations.held_app(project.unit, project.app_id)
         assert [(form.unique_id, form.xmlns) for form in saved.get_forms()] == form_ids
+
+
+def test_hq_case_list_editor_and_build_with_a_null_column(
+    hq, formplayer_documents, editor_driver, evidence,
+):
+    """Exercise the original retained malformed column through HQ itself."""
+    from proof.matrix.ops import set_json
+
+    document = formplayer_documents["hq-case-lists"]
+    with webapps_hq.authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        module_id = project.module_id(0)
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        pointer = "/modules/0/case_details/short/columns/5"
+        try:
+            set_json(author, app_id, pointer, None)
+        except Exception as error:
+            evidence("hq-wrap-refused-null", {"class": type(error).__name__, "message": str(error)})
+            pytest.fail(f"HQ wrapping refused {pointer}: {type(error).__name__}: {error}")
+        app = operations.held_app(unit, app_id)
+        columns = app.get_module(0).case_details.short.to_json()["columns"]
+        evidence("hq-null-column-before-editor", columns)
+        try:
+            build = webapps_hq._make_build(unit, app)
+        except Exception as error:
+            evidence("hq-build-refused-null", {"class": type(error).__name__, "message": str(error)})
+        else:
+            evidence("hq-built-null-column", build.get_module(0).case_details.short.to_json()["columns"])
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, module_id)
+        evidence("hq-null-column-editor", {
+            "status": saved.save.status if saved.save else None,
+            "alerts": saved.alerts, "dialog": saved.unsent,
+        })
+        reopened = operations.held_app(unit, app_id)
+        evidence("hq-null-column-after-editor", reopened.get_module(0).case_details.short.to_json()["columns"])
+        assert saved.save is not None and saved.save.status == 200, (saved.alerts, saved.unsent)

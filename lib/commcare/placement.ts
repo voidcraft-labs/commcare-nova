@@ -32,9 +32,7 @@ import {
 	type AdvancedPlacement,
 	type BlueprintDoc,
 	type CaseOperation,
-	type CaseOperationWrite,
 	type CasePlacement,
-	effectiveCaseTypes,
 	type FormCaseSelection,
 	isCaseOperationIdentifier,
 	isStandardCaseListProperty,
@@ -1273,14 +1271,11 @@ export function basicWorkerTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
 }
 
 /**
- * HQ appends a basic form's Case Management update after its authored blocks.
- * Keep this overlap only when both sides write one ordinary Text property of
- * the same selected case. The authored update can supply a fixed value or
- * read an answer. The later update reads an optional Text answer. Other
- * blocks may create fresh child cases but
- * cannot change the selected case's identity, type or lifecycle.
+ * HQ adds the Basic Case Management block after the submitted form's source.
+ * A direct authored update of the same selected case can therefore write an
+ * ordinary property that the managed block writes later.
  */
-export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
+export function basicOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 	const facts = caseSlotFacts(doc, formUuid);
 	const own = facts.own;
 	const caseType = facts.module?.caseType;
@@ -1288,60 +1283,19 @@ export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
 		facts.form.type !== "followup" ||
 		facts.form.shadowOf !== undefined ||
 		facts.severalCases ||
-		facts.operations.length < 2 ||
 		own === undefined ||
-		own.action !== "own" ||
-		own.name !== undefined ||
-		own.owner !== undefined ||
-		own.links?.length ||
 		caseType === undefined ||
-		own.writes?.length !== 1
+		Object.values(doc.forms).some((form) => form.shadowOf?.form === formUuid)
 	)
 		return undefined;
-
-	const prop = own.writes[0].property;
-	const isPlainTextWrite = (
-		write: CaseOperationWrite | undefined,
-		optional: boolean,
-	) => {
-		if (
-			write === undefined ||
-			write.property !== prop ||
-			write.via !== undefined ||
-			write.condition !== undefined ||
-			write.onlyIfChanged
-		)
-			return false;
-		if (
-			!optional &&
-			write.value.kind === "term" &&
-			write.value.term.kind === "literal" &&
-			typeof write.value.term.value === "string" &&
-			write.value.term.value !== ""
-		)
-			return true;
-		const answer = bareRead(write.value);
-		const field = answer === undefined ? undefined : doc.fields[answer];
-		return (
-			answer !== undefined &&
-			doc.fieldParent[answer] === formUuid &&
-			field?.kind === "text" &&
-			field.relevant === undefined &&
-			(!optional || field.required === undefined)
-		);
-	};
-	if (
-		isStandardCaseListProperty(prop) ||
-		!isPlainTextWrite(own.writes[0], true) ||
-		!effectiveCaseTypes(doc)
-			.find((type) => type.name === caseType)
-			?.properties.some(
-				(property) =>
-					property.name === prop && (property.data_type ?? "text") === "text",
+	const properties = new Set(
+		own.writes
+			?.filter(
+				({ property, via }) => !via && !isStandardCaseListProperty(property),
 			)
-	)
-		return undefined;
-
+			.map(({ property }) => property),
+	);
+	if (properties.size === 0) return undefined;
 	const plan = planPlacements(doc, formUuid);
 	if (
 		plan.formKind !== "basic" ||
@@ -1349,70 +1303,44 @@ export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
 	)
 		return undefined;
 
-	const authored = facts.operations.filter(
-		(operation) =>
-			plan.placements.get(operation.uuid)?.placement.kind === "save-to-case",
-	);
-	const early = authored[0];
-	if (
-		authored.length !== 1 ||
-		early?.action !== "update" ||
-		early.target.kind !== "session" ||
-		early.caseType !== caseType ||
-		early.forEach !== undefined ||
-		early.condition !== undefined ||
-		early.rename !== undefined ||
-		early.owner !== undefined ||
-		early.retype !== undefined ||
-		early.retypeExpression !== undefined ||
-		early.closeAfter ||
-		early.links?.length ||
-		early.writes?.length !== 1 ||
-		!isPlainTextWrite(early.writes[0], false) ||
-		Object.values(doc.forms).some((form) => form.shadowOf?.form === formUuid)
-	)
-		return undefined;
-
-	if (
-		facts.positionedOperations.has(early.uuid) &&
-		!(facts.submittedChildren.get(formUuid) ?? []).some((uuid) => {
-			const field = doc.fields[uuid];
-			return (
-				field?.kind === "case_change" && field.operationUuid === early.uuid
-			);
-		})
-	)
-		return undefined;
-
-	const children = facts.operations.filter(
-		(operation) => operation !== own && operation !== early,
-	);
-	for (const child of children) {
-		const planned = plan.placements.get(child.uuid);
+	const submittedChildren = facts.submittedChildren.get(formUuid) ?? [];
+	const authored = new Map<Uuid, ReadonlySet<string>>();
+	for (const operation of facts.operations) {
 		if (
-			child.action === "own" ||
-			child.forEach !== undefined ||
-			child.caseType === caseType ||
-			planned?.placement.kind !== "basic" ||
-			planned.placement.slot !== "subcase" ||
-			(child.action === "create" && child.target.kind !== "new") ||
-			(child.action === "create" &&
-				child.target.kind === "new" &&
-				(child.target.idFrom !== undefined ||
-					child.target.expr !== undefined)) ||
-			(child.action === "close" &&
-				(child.target.kind !== "op" ||
-					child.target.opUuid !== planned.sharesWith)) ||
-			child.action === "update"
+			plan.placements.get(operation.uuid)?.placement.kind !== "save-to-case" ||
+			operation.action !== "update" ||
+			operation.target.kind !== "session" ||
+			operation.caseType !== caseType ||
+			operation.forEach !== undefined ||
+			operation.rename !== undefined ||
+			operation.owner !== undefined ||
+			operation.retype !== undefined ||
+			operation.retypeExpression !== undefined ||
+			operation.closeAfter ||
+			operation.links?.length
 		)
-			return undefined;
+			continue;
+		if (
+			facts.positionedOperations.has(operation.uuid) &&
+			!submittedChildren.some((uuid) => {
+				const field = doc.fields[uuid];
+				return (
+					field?.kind === "case_change" &&
+					field.operationUuid === operation.uuid
+				);
+			})
+		)
+			continue;
+
+		const written = new Set(
+			operation.writes
+				?.filter(({ property, via }) => !via && properties.has(property))
+				.map(({ property }) => property),
+		);
+		if (written.size === 0) continue;
+		authored.set(operation.uuid, written);
 	}
-	return {
-		authored: early.uuid,
-		own: own.uuid,
-		property: prop,
-		appended: [...children.map(({ uuid }) => uuid), own.uuid],
-	};
+	return authored.size > 0 ? { authored, own: own.uuid } : undefined;
 }
 
 /**

@@ -5100,8 +5100,12 @@ async function applyOperationEffects(
 				caseId,
 				rank: "update",
 				apply: async () => {
-					const named = writes.findLast((write) => write.property === "case_name");
-					const owned = writes.findLast((write) => write.property === "owner_id");
+					const named = writes.findLast(
+						(write) => write.property === "case_name",
+					);
+					const owned = writes.findLast(
+						(write) => write.property === "owner_id",
+					);
 					const part = partitionWrites(
 						writes.filter(
 							(write) =>
@@ -5133,7 +5137,9 @@ async function applyOperationEffects(
 										case_name: storedText(named.value),
 									}),
 									...scalars,
-									...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+									...(Object.keys(patch).length > 0
+										? { properties: patch }
+										: {}),
 								},
 							},
 							part.copiedCaseLeaves,

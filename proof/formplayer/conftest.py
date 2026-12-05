@@ -28,6 +28,7 @@ DOCUMENTS = (
     "case-operation-key",
     "case-operation-query",
     "case-operation-sequence",
+    "hq-advanced",
     "hq-bounded-flat-close",
     "hq-case-lists",
     "hq-case-management",
