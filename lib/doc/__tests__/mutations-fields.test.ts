@@ -370,6 +370,47 @@ describe("field topology and identity", () => {
 			toPersistableDoc(before),
 		);
 	});
+	it("keeps a root case-change group beside the surviving questions when its anchor leaves", () => {
+		const group = {
+			group: "nova_operations",
+			defaultPosition: "first",
+		} as const;
+		const before = produce(fixture(), (draft) => {
+			draft.forms[F].caseChangeGroups = [
+				{
+					...group,
+					beforeDataField: Q("b"),
+					beforeControlField: Q("b"),
+				},
+			];
+		});
+		const following = [
+			{
+				...group,
+				beforeDataField: Q("group"),
+				beforeControlField: Q("group"),
+			},
+		];
+		const removed = replay(before, [{ kind: "removeField", uuid: Q("b") }]);
+		expect(removed.forms[F].caseChangeGroups).toEqual(following);
+		const moved = replay(before, [
+			{
+				kind: "moveField",
+				uuid: Q("b"),
+				toParentUuid: Q("group"),
+				after: null,
+			},
+		]);
+		expect(moved.forms[F].caseChangeGroups).toEqual(following);
+		const reordered = replay(before, [
+			{ kind: "moveField", uuid: Q("b"), toParentUuid: F, after: Q("group") },
+		]);
+		expect(reordered.forms[F].caseChangeGroups).toEqual(following);
+		expect(
+			replay(removed, [{ kind: "removeField", uuid: Q("a") }]).forms[F]
+				.caseChangeGroups,
+		).toBeUndefined();
+	});
 	it.each(["remove", "update", "move"] as const)(
 		"replays a stale %s target without manufacturing it",
 		(action) => {

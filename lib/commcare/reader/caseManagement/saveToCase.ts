@@ -1913,19 +1913,12 @@ function readBlock(
 		primaryType.value !== alternateType.value
 	) {
 		const names = [primaryType.value, alternateType.value];
-		const reserved = names.find((type) =>
-			RESERVED_CASE_OPERATION_TYPES.has(type),
-		);
-		if (reserved !== undefined)
-			return fail(
-				SAVE_TO_CASE_CLAIMS.caseTypeXPath,
-				{ name: reserved, reason: "platform-owned-output" },
-				typeBind,
-			);
 		const choiceGuard = caseTypeChoiceGuard(xform, block, primaryType.value);
 		if (
 			names.every(
-				(type) => caseOperationCaseTypeNameProblem(type) === undefined,
+				(type) =>
+					caseOperationCaseTypeNameProblem(type) === undefined &&
+					!RESERVED_CASE_OPERATION_TYPES.has(type),
 			) &&
 			choiceGuard !== undefined &&
 			(choiceGuard !== "computed" || names.every(isDeclared))
@@ -2907,10 +2900,9 @@ function readBlock(
 }
 
 /**
- * Whether a root create's id setvalue is blank on every opening, by what the
- * form's load gives it: the empty literal, or a bare read of a question that
- * no earlier load-time setvalue fills, or fills only with the empty literal.
- * An id whose blankness depends on anything else is the authored id.
+ * A root ID can read a calculate triggered by an earlier ready action.
+ * Only diagnose a blank when a direct read has no possible initialized
+ * source. Native submits the value as held at this exact ready action.
  */
 function blankOnOpening(
 	xform: ReadXForm,
@@ -2922,16 +2914,45 @@ function blankOnOpening(
 	const root = xform.parsed.dataRoot.name;
 	const path =
 		node === undefined ? undefined : resolveContextPath(node, idPath, root);
-	if (path === undefined || fieldAt(xform, path) === undefined) return false;
-	const at = xform.setvalues.indexOf(setvalue);
-	return xform.setvalues
-		.slice(0, at)
-		.filter(
+	const answer = path === undefined ? undefined : fieldAt(xform, path);
+	if (answer === undefined) return false;
+	const earlier = xform.setvalues
+		.slice(0, xform.setvalues.indexOf(setvalue))
+		.filter((one) => one.event === "xforms-ready" && one.target !== undefined);
+	const assigned = new Set(earlier.map((one) => one.target?.join("/")));
+	const visited = new Set<DraftField>();
+	const canFire = (field: DraftField): boolean => {
+		if (visited.has(field)) return false;
+		visited.add(field);
+		const calculated = field.expressions.find(
+			({ slot }) => slot === "calculate",
+		);
+		const syntax = parse(calculated?.text);
+		if (syntax === undefined) return false;
+		let triggered = false;
+		visitSyntax(syntax, (part) => {
+			if (triggered) return;
+			const dependency = resolveContextPath(part, field.node.path, root, {
+				leadingParentsOnly: true,
+				allowRelative: true,
+			});
+			if (dependency === undefined) return;
+			const source = fieldAt(xform, dependency);
+			triggered =
+				assigned.has(dependency.join("/")) ||
+				(source !== undefined && canFire(source));
+		});
+		return triggered;
+	};
+	return (
+		answer.node.text === "" &&
+		!earlier.some(
 			(one) =>
-				one.event === "xforms-ready" &&
-				one.target?.join("/") === path.join("/"),
-		)
-		.every((one) => literalOf(one.value) === "");
+				one.target?.join("/") === path?.join("/") &&
+				literalOf(one.value) !== "",
+		) &&
+		!canFire(answer)
+	);
 }
 
 /** The key a keyed create's id reads and the prefix it stands under:
@@ -5653,6 +5674,125 @@ function createPaths(form: DraftForm, reading: FormBlocks): Map<string, Uuid> {
 	return byPath;
 }
 
+/** The generated-looking group can still have an authored place in the form. */
+function caseChangeGroupPositions(xform: ReadXForm) {
+	const groups = xform.caseRegion.flatMap((node) => {
+		const role = xform.roles.get(node);
+		if (
+			role?.kind !== "case-region" ||
+			(role.container !== "operations" && role.container !== "subcases")
+		)
+			return [];
+		const parent =
+			node.parent === null ? undefined : xform.roles.get(node.parent);
+		const field =
+			parent?.kind === "query-row"
+				? parent.repeat
+				: parent?.kind === "field"
+					? parent.field
+					: undefined;
+		if (node.parent !== null && field?.uuid === undefined) return [];
+		return [
+			{
+				node,
+				field,
+				append: node.parent !== null || role.container === "subcases",
+			},
+		];
+	});
+	if (!groups.length) return;
+	const fields: DraftField[] = [];
+	const visit = (parent: DraftField | null) => {
+		for (const field of xform.childrenOf(parent)) {
+			if (field.uuid !== undefined && !field.standIn) fields.push(field);
+			visit(field);
+		}
+	};
+	visit(null);
+	const path = (steps: readonly string[]) =>
+		`/${[xform.parsed.dataRoot.name, ...steps].join("/")}`;
+	const controls = new Map(
+		descendants(xform.parsed.body).flatMap((element) =>
+			localName(element) === "group" && element.attribs.ref
+				? [[element.attribs.ref, element] as const]
+				: [],
+		),
+	);
+	const siblingOf = (
+		element: Element,
+		parent: Element,
+	): Element | undefined => {
+		let sibling = element;
+		while (sibling.parent !== parent) {
+			if (sibling.parent === null || !isTag(sibling.parent)) return;
+			sibling = sibling.parent;
+		}
+		return sibling;
+	};
+	const position = (
+		element: Element | undefined,
+		fieldsOfParent: readonly DraftField[],
+		data: boolean,
+		append: boolean,
+		useExplicitPosition: boolean,
+	) => {
+		if (element?.parent == null || !isTag(element.parent)) return;
+		const parent = element.parent;
+		const byElement = new Map<Element, Uuid>();
+		for (const field of fieldsOfParent) {
+			const child = data ? field.node.element : field.control?.element;
+			const sibling =
+				child === undefined ? undefined : siblingOf(child, parent);
+			if (sibling !== undefined && field.uuid !== undefined)
+				byElement.set(sibling, field.uuid);
+		}
+		const siblings = children(parent);
+		const index = siblings.indexOf(element);
+		if (
+			!useExplicitPosition &&
+			!append &&
+			!siblings.slice(0, index).some((item) => byElement.has(item))
+		)
+			return;
+		for (const next of siblings.slice(index + 1)) {
+			const uuid = byElement.get(next);
+			if (uuid !== undefined) return uuid;
+		}
+		if (useExplicitPosition || !append) return "end" as const;
+	};
+	const placements = groups.flatMap(({ node, field, append }) => {
+		const parent = field?.uuid;
+		const preserveBetweenGroups =
+			groups.filter((other) => node.parent === other.node.parent).length > 1;
+		const beforeDataField = position(
+			node.element,
+			fields.filter((candidate) => candidate.dataParent === (field ?? null)),
+			true,
+			append,
+			preserveBetweenGroups,
+		);
+		const beforeControlField = position(
+			controls.get(path(node.path)),
+			fields.filter((candidate) => candidate.parent === (field ?? null)),
+			false,
+			append,
+			preserveBetweenGroups,
+		);
+		if (beforeDataField === undefined && beforeControlField === undefined)
+			return [];
+		return [
+			{
+				group: node.name,
+				...(parent !== undefined && { parent }),
+				defaultPosition: append ? ("last" as const) : ("first" as const),
+				...(beforeDataField !== undefined && { beforeDataField }),
+				...(beforeControlField !== undefined && { beforeControlField }),
+			},
+		];
+	});
+	return placements.length ? placements : undefined;
+}
+
 /**
  * Writes `form`'s Save to Case operations into its draft after every other
  * case operation, in document order, with the paths the expression reader
@@ -5677,6 +5817,7 @@ export function writeSaveToCaseOperations(
 		operations.push(operation);
 	}
 	const ownInBlock = reading.proposals.find((one) => one.action === "own");
+	const groupPositions = form.xform && caseChangeGroupPositions(form.xform);
 	ctx.writeDraft(() => {
 		const existing = (form.form.caseOperations ?? []).filter(
 			(one) => !(ownInBlock !== undefined && one.action === "own"),
@@ -5685,6 +5826,7 @@ export function writeSaveToCaseOperations(
 		const rest = operations.filter((one) => one.action !== "own");
 		const all = [...own, ...existing, ...rest];
 		if (all.length > 0) form.form.caseOperations = all;
+		if (groupPositions) form.form.caseChangeGroups = groupPositions;
 		// A registration whose own case is a block reads as a survey from
 		// CommCare HQ's form actions; its block is what makes it one.
 		if (ownInBlock?.target.kind === "new") {

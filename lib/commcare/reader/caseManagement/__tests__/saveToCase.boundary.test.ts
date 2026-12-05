@@ -161,8 +161,11 @@ it("flags a guard whose block moved without it", async () => {
 	if (reading.kind !== "account")
 		throw new Error("The detached guard lost its target.");
 	expect(reading.defects).toEqual([]);
+	// The saved form metadata still names the old path, and the guard's
+	// relative target still looks for the create beside the guard.
 	expect(reading.findings.map((one) => one.code)).toEqual([
-		"questions/savetocase-block-outside-nova-s-own-block-shape",
+		"forms-and-case-writes/case-references-data-save-differing-from-that-computation",
+		"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
 	]);
 });
 
@@ -423,51 +426,40 @@ describe("a root create's authored id", () => {
 			).toEqual([]);
 		});
 
-	it("gives an opening expression outside the typed dialect its own finding", async () => {
-		const reading = readHqApp(
-			await inputFor(
-				exportedBody(app(), {
-					xml: createIdSetTo("concat('visit-', uuid())"),
-				}),
-			),
-		);
-		expect(reading.kind).toBe("account");
-		expect(reading.kind === "account" ? reading.findings : []).toContainEqual(
-			expect.objectContaining({
-				code: "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
-				detail: expect.objectContaining({ reason: "call:uuid" }),
-			}),
-		);
-	});
-
-	it("keeps the complete typed opening expression without an extra ID prefix", async () => {
-		const doc = app();
-		const value = "concat('visit-', today())";
-		const outcome = readHqApp(
-			await inputFor(exportedBody(doc, { xml: createIdSetTo(value) })),
-		);
-		if (outcome.kind !== "read")
-			throw new Error(JSON.stringify(outcome.findings));
-		const held = outcome.draft.doc;
-		const form = Object.values(held.forms)[0];
-		expect(
-			form.caseOperations?.find((operation) => operation.action === "create"),
-		).toMatchObject({
-			target: { kind: "new", expr: { kind: "concat" } },
-		});
-		const emitted = Object.values(expandDoc(held)._attachments).find(
-			(xml): xml is string =>
-				typeof xml === "string" && xml.includes("SaveToCase"),
-		);
-		if (emitted === undefined)
-			throw new Error("The raw form source is absent.");
-		const opening = elements(parseXml(emitted) as unknown as Node).find(
-			(node) =>
-				node.name === "setvalue" &&
-				node.attribs?.ref?.endsWith("/photo/case/@case_id"),
-		);
-		expect(opening?.attribs).toMatchObject({ event: "xforms-ready", value });
-	});
+	it.each([
+		"concat('visit-', today())",
+		"concat('visit-', uuid())",
+		"concat('visit-', uuid(10))",
+	])(
+		"keeps the complete opening expression %s without an extra ID prefix",
+		async (value) => {
+			const doc = app();
+			const outcome = readHqApp(
+				await inputFor(exportedBody(doc, { xml: createIdSetTo(value) })),
+			);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const held = outcome.draft.doc;
+			const form = Object.values(held.forms)[0];
+			expect(
+				form.caseOperations?.find((operation) => operation.action === "create"),
+			).toMatchObject({
+				target: { kind: "new", expr: { kind: "concat" } },
+			});
+			const emitted = Object.values(expandDoc(held)._attachments).find(
+				(xml): xml is string =>
+					typeof xml === "string" && xml.includes("SaveToCase"),
+			);
+			if (emitted === undefined)
+				throw new Error("The raw form source is absent.");
+			const opening = elements(parseXml(emitted) as unknown as Node).find(
+				(node) =>
+					node.name === "setvalue" &&
+					node.attribs?.ref?.endsWith("/photo/case/@case_id"),
+			);
+			expect(opening?.attribs).toMatchObject({ event: "xforms-ready", value });
+		},
+	);
 });
 
 /** The source with the root create's id setvalue edited by `edit`, and the bind of `note` given
