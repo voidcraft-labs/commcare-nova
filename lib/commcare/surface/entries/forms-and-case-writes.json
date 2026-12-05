@@ -3646,6 +3646,28 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/basic-child-android-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic form saves an answer to an Android-readable Unicode property on a new child case",
+		"surfaceKeys": ["schema:OpenSubCaseAction.case_properties"],
+		"valueClass": "basic-child-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the property name, the mapped answer and the child case's placement. Android submits the property to the child case and HQ stores it under the original name.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The original child case property key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/basic-android-secondary-case-property-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

@@ -8632,6 +8632,12 @@ def _held_new():
             accepted("app", own_update("estado_é"), update_map, updates, standing=manifest_usage.HELD),
             accepted("app", secondary_cyrillic, update_map, updates, standing=manifest_usage.HELD),
         ),
+        "forms-and-case-writes/basic-child-android-case-property-name": (
+            refused("app", child_update("größe"), child_map, children),
+            refused("app", child_update("notaЖ"), child_map, children),
+            accepted("app", child_update("note"), child_map, children),
+            accepted("app", child_update("n名字"), child_map, children),
+        ),
         "forms-and-case-writes/advanced-case-property-unicode-name": (
             refused("app", advanced_unicode_update("aЖ١"), "schema:LoadUpdateAction.case_properties",
                     f"{loads}/0/case_properties"),
@@ -8644,7 +8650,8 @@ def _held_new():
         ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
             accepted("app", own_update("größe"), update_map, updates),
-            refused("app", child_update("größe"), child_map, children),
+            accepted("app", child_update("größe"), child_map, children),
+            refused("app", child_update("n名字"), child_map, children),
             accepted("app", own_update("size"), update_map, updates),
             accepted("app", own_update("estado_é"), update_map, updates),
             accepted("app", own_update("estado_é", mode="edit"), update_map, updates),
