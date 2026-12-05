@@ -159,11 +159,14 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
     evidence("generated-menu-audio-address", observed)
 
 
-@pytest.mark.parametrize("french_hint", [None, "text-absent", "image-absent", "missing-file"], ids=[
-    "one-language", "missing-text", "missing-image", "missing-file",
+@pytest.mark.parametrize(("french_hint", "hidden_carrier"), [
+    (None, False), ("text-absent", False), ("image-absent", False), ("missing-file", False),
+    (None, True), ("image-absent", True),
+], ids=[
+    "one-language", "missing-text", "missing-image", "missing-file", "unshown-control", "unshown-control-named-installs",
 ])
 def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
-    hq, editor_driver, webapps_documents, evidence, french_hint,
+    hq, editor_driver, webapps_documents, evidence, french_hint, hidden_carrier,
 ):
     """A form hint can supply the exact path a different control reads."""
     from base64 import b64decode
@@ -213,6 +216,27 @@ def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
                     media.text = "jr://file/commcare/image/data/absent-hint.png"
 
             ops.set_form_source(author, project.app_id, 1, 0, edit, what="vary a French hint's file")
+        if hidden_carrier:
+            def keep_media_in_unshown_label(root, _form):
+                [value] = root.xpath("//*[local-name()='translation' and @lang='en']/*/*[local-name()='value' and @form='image' and text()=$hint]", hint=hint)
+                text_id = value.getparent().get("id")
+                [model] = root.xpath("//*[local-name()='model']")
+                [data] = model.xpath("./*[local-name()='instance'][not(@src)][1]/*")
+                [body] = root.xpath("//*[local-name()='body']")
+                [old_hint] = body.xpath(".//*[local-name()='hint' and contains(@ref, $id)]", id=text_id)
+                space = etree.QName(model).namespace
+                node = "menu_picture_resource"
+                path = f"/{etree.QName(data).localname}/{node}"
+                etree.SubElement(data, f"{{{etree.QName(data).namespace}}}{node}")
+                etree.SubElement(model, f"{{{space}}}bind", {
+                    "nodeset": path, "type": "xsd:string", "relevant": "false()", "readonly": "true()",
+                })
+                control = etree.SubElement(body, f"{{{space}}}input", ref=path)
+                etree.SubElement(control, f"{{{space}}}label", ref=old_hint.get("ref"))
+                old_hint.getparent().remove(old_hint)
+            ops.set_form_source(author, project.app_id, 1, 0, keep_media_in_unshown_label, what="attach the same file to an unshown control")
+            saved = ops.builder_save(author, project.app_id, 1, 0)
+            assert saved.saved and not saved.page_errors, saved
         ops.set_json(author, project.app_id, "/translations", translations)
         if french_hint == "missing-file":
             ops.set_json(author, project.app_id, "/cloudcare_enabled", True)
@@ -271,7 +295,11 @@ def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
         assert reading["kind"] == "read", reading.get("findings")
         doc = reading["held"][0]["found"]
         [note] = [field for field in doc["fields"].values() if field["id"] == "note_count"]
-        assert note["retainedMedia"]["hint"]["image"]
+        if hidden_carrier:
+            [carrier] = [field for field in doc["fields"].values() if field["id"] == "menu_picture_resource"]
+            assert carrier.get("label_media", carrier.get("retainedMedia", {}).get("label", {})).get("image")
+        else:
+            assert note["retainedMedia"]["hint"]["image"]
         label = "Count the notes from this visit"
         [published] = retain.run_bundle([{**request, "emitApplication": {
             "appId": project.app_id, "domain": unit.domain, "mutations": [{

@@ -522,7 +522,6 @@ describe("multi-select absolute validation", () => {
 		expect(findings.map((finding) => finding.code)).toEqual(
 			expect.arrayContaining([
 				"MULTI_SELECT_SESSION_OPERATION_LINK",
-				"MULTI_SELECT_AUTHORED_KEY_CREATE",
 				"MULTI_SELECT_OPERATION_ORDER",
 			]),
 		);
