@@ -60,6 +60,7 @@ import {
 	isRestoredCaseCountSource,
 	readsRestoredCaseCount,
 	restoredColumnCountMatch,
+	searchResultPropertyById,
 } from "@/lib/domain/expression/ruleSets";
 import {
 	asTemporalType,
@@ -287,6 +288,12 @@ export function compileExpression(
 					undefined,
 					match,
 				).select(eb.fn.countAll<number>().as("n"));
+			if (
+				expr.via.kind === "cases" &&
+				expr.via.source === "search-results" &&
+				ctx.reading === "results"
+			)
+				return compileRestoredCaseCount(expr.via, ctx);
 			if (!isRelationPath(expr.via) && isRestoredCaseCountSource(expr.via)) {
 				if (ctx.reading === "casedb")
 					return compileRestoredCaseCount(expr.via, ctx);
@@ -316,6 +323,16 @@ export function compileExpression(
 		case "table-lookup":
 			return compileTableLookup(expr, ctx);
 		case "project": {
+			const result = searchResultPropertyById(expr);
+			if (result && ctx.reading === "results") {
+				const { query, rowContext } = compileRestoredCaseCollection(
+					result.rows,
+					ctx,
+				);
+				return query.select(
+					compileTerm(result.value, rowContext).as("result_value"),
+				);
+			}
 			const read = restoredPropertyById(expr);
 			if (read)
 				return compileRestoredCaseLeaf(
@@ -1705,9 +1722,15 @@ export function compileRestoredCaseCollection(
 	const depth = (ctx.relationPathDepth ?? 0) + 1;
 	const rowAlias = `restored_type_case_${depth}`;
 	let query = restoredTypeRows(ctx, undefined, rowAlias);
+	if (source.source === "search-results" && !source.includeRelatedSearchRows) {
+		query = query.where(
+			sql<boolean>`coalesce(${sql.ref(`${rowAlias}.properties`)} ->> 'commcare_is_related_case', '') = ''`,
+		);
+	}
 	const rowContext = {
 		...ctx,
 		anchorAlias: rowAlias,
+		listedCaseAlias: ctx.listedCaseAlias ?? ctx.anchorAlias,
 		relationPathDepth: depth,
 		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
 	};

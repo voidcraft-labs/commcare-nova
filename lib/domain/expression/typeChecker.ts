@@ -113,6 +113,7 @@ import {
 	positionedRestoredSearchProperty,
 	type RecordPosition,
 	recordPositionVerdict,
+	searchResultPropertyById,
 	TEXT_SHAPED_TYPES,
 	TIME_ORDERING_MESSAGE,
 	typesCompatible,
@@ -1006,11 +1007,19 @@ export function checkExpression(
 			visitExpression(node, path) {
 				if (
 					node.kind === "project" &&
-					(restoredPropertyById(node) || chosenCaseProject(node, ctx))
+					(restoredPropertyById(node) ||
+						chosenCaseProject(node, ctx) ||
+						(slot.slot === "case_list_column_expression" &&
+							slot.member.branch === "search-result" &&
+							searchResultPropertyById(node)))
 				)
 					projections.add(JSON.stringify([...path, "project", "of"]));
 				if (
-					isRestoredCaseCountSource(node) &&
+					((node.kind === "cases" &&
+						node.source === "search-results" &&
+						slot.slot === "case_list_column_expression" &&
+						slot.member.branch === "search-result") ||
+						isRestoredCaseCountSource(node)) &&
 					!(path.at(-2) === "count" && path.at(-1) === "via") &&
 					!projections.has(JSON.stringify(path))
 				)
@@ -1586,6 +1595,20 @@ function admission(
 				(expression.kind === "count" && expression.via.kind === "table-rows"))
 		)
 			return undefined;
+		if (
+			ctx.slot.slot === "case_list_column_expression" &&
+			ctx.slot.member.branch === "search-result" &&
+			ctx.supplies.searchResults !== undefined
+		) {
+			const collection =
+				expression.kind === "count" ? expression.via : expression;
+			if (
+				(collection.kind === "cases" &&
+					collection.source === "search-results") ||
+				searchResultPropertyById(expression)
+			)
+				return undefined;
+		}
 		const restoredQuery =
 			isSearchPromptConstraint(ctx.slot.slot) ||
 			ctx.slot.slot === "case_list_column_expression" ||
@@ -1675,7 +1698,7 @@ function admission(
 			return undefined;
 		if (
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
-				!(
+					!(
 					expression.kind === "call" &&
 					workerSearchValue(ctx.slot.slot) &&
 					(expression.fn === "number" ||
@@ -3420,6 +3443,33 @@ function inferNode(
 			return base;
 		}
 		case "project": {
+			if (
+				"slot" in ctx &&
+				ctx.slot.slot === "case_list_column_expression" &&
+				ctx.slot.member.branch === "search-result"
+			) {
+				const result = searchResultPropertyById(expression);
+				if (result) {
+					read(result.rows, ["project", "of"]);
+					const row = expressionRowScope(result.rows, ctx);
+					const value = inferTerm(
+						result.value,
+						row ? rebind(ctx, row) : ctx,
+						errors,
+						["project", "value"],
+					);
+					const data = scalarDataType(value?.data);
+					if (data !== undefined)
+						return nodes(
+							data,
+							typeof value?.held === "object"
+								? value.held.nodes
+								: scalarHeld(data),
+							"one",
+						);
+					return value;
+				}
+			}
 			const restored = restoredPropertyById(expression);
 			if (
 				restored &&
@@ -3983,7 +4033,24 @@ function inferTerm(
 			return propertyType(term.caseType, term.property, ctx, fail, "casedb");
 		}
 		case "prop": {
-			const row = caseScope(ctx);
+			if (
+				term.listedCase &&
+				"slot" in ctx &&
+				(ctx.slot.slot !== "case_list_column_expression" ||
+					ctx.slot.member.branch !== "search-result" ||
+					ctx.rows.length < 2 ||
+					ctx.rows[0]?.kind !== "case" ||
+					term.via !== undefined)
+			)
+				return fail(
+					"row-scope",
+					"This read needs the case whose Search results column is being calculated.",
+					"case",
+				);
+			const row =
+				term.listedCase && "profile" in ctx && ctx.rows[0]?.kind === "case"
+					? ctx.rows[0]
+					: caseScope(ctx);
 			if (row === undefined && ctx.ruleSet === "form")
 				return fail(
 					"row-scope",
@@ -4000,6 +4067,10 @@ function inferTerm(
 					`Property reference originating scope '${term.caseType}' must equal the current scope '${row.caseType}'.`,
 				);
 			const origin = term.caseType ?? row?.caseType;
+			const rowRoot =
+				row !== undefined && "root" in row && typeof row.root === "string"
+					? row.root
+					: undefined;
 			// CommCare HQ's server search reaches a related record only through
 			// the record type this app declares for the link (the CSQL relation
 			// lift names it), so a condition it runs holds no reached read. A
@@ -4040,7 +4111,7 @@ function inferTerm(
 							term.property,
 							ctx,
 							fail,
-							row !== undefined && "root" in row ? row.root : undefined,
+							rowRoot,
 						);
 					const type = Object.hasOwn(
 						STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
@@ -4058,7 +4129,7 @@ function inferTerm(
 						: systemDateNode(
 								nodes(type, "string"),
 								term.property,
-								row !== undefined && "root" in row ? row.root : undefined,
+								rowRoot,
 							);
 				}
 				return fail(destination.code, destination.message);
@@ -4068,7 +4139,7 @@ function inferTerm(
 				term.property,
 				ctx,
 				fail,
-				row !== undefined && "root" in row ? row.root : undefined,
+				rowRoot,
 			);
 		}
 		case "input": {

@@ -154,13 +154,34 @@ export function queryPrinter(context: QueryPrintContext) {
 		if (rows.kind === "table-rows")
 			return queryPrinter(context.forTable(rows.tableId));
 		const scope = expressionRowScope(rows, context.typeContext);
+		const scoped = context.forDeviceRecords(
+			scope?.kind === "case" ? scope.caseType : undefined,
+		);
 		return queryPrinter(
-			context.forDeviceRecords(
-				scope?.kind === "case" ? scope.caseType : undefined,
-			),
+			rows.source === "search-results"
+				? {
+						...scoped,
+						reference: (value) =>
+							value.kind === "prop" && !value.via
+								? caseRowProperty("record-property", value)
+								: scoped.reference(value),
+					}
+				: scoped,
+		);
+	}
+	function caseRowProperty(
+		name: string,
+		value: Extract<Term, { kind: "prop" }>,
+	) {
+		return call(
+			name,
+			quote(value.property),
+			...(value.caseType ? [quote(value.caseType)] : []),
 		);
 	}
 	function term(value: Term): string {
+		if (value.kind === "prop" && value.listedCase)
+			return caseRowProperty("listed-case-property", value);
 		if (
 			value.kind === "input" &&
 			(value.relativeToAnswer || value.originalSearchContext)
@@ -435,8 +456,20 @@ export function queryPrinter(context: QueryPrintContext) {
 						: expression(value.pattern),
 				);
 			case "cases": {
-				if (value.source !== "casedb")
-					throw new Error("This expression reads the device's own records.");
+				if (value.source === "search-results") {
+					if (
+						value.supplier !== undefined ||
+						restoredCasePosition(value) !== undefined
+					)
+						throw new Error(
+							"This expression needs the current Search's results.",
+						);
+					return call(
+						"search-results",
+						quote(value.includeRelatedSearchRows ? "all" : "matches"),
+						...value.where.map(printerForRows(value).predicate),
+					);
+				}
 				const caseType = rowCaseType(value);
 				const position = restoredCasePosition(value);
 				if (position !== undefined)

@@ -37,11 +37,6 @@ export function compileDetailCaseCollection(
 		const { rowAlias } = selection;
 		const id = sql.ref(`${rowAlias}.case_id`);
 		let query = selection.query;
-		if (readsResults && !source.includeRelatedSearchRows) {
-			query = query.where(
-				sql<boolean>`coalesce(${sql.ref(`${rowAlias}.properties`)} ->> 'commcare_is_related_case', '') = ''`,
-			);
-		}
 		const position = restoredCasePosition(source);
 		if (position !== undefined) {
 			let positioned = query.select(sql<string>`${id}`.as("positioned_id"));

@@ -1295,12 +1295,23 @@ export function bindFormPath(
 		path.root.args.length === 0 &&
 		path.steps.length > 0
 	) {
-		if (context.rows.slice(1).some((row) => row.kind === "case"))
-			reading.listedCaseInQuery?.();
-		return binder.term(
-			rowValue(binder, path.steps, { ...context, rows: [listed] }, whole),
+		const value = rowValue(
+			binder,
+			path.steps,
+			{ ...context, rows: [listed] },
 			whole,
 		);
+		if (context.rows.slice(1).some((row) => row.kind === "case")) {
+			if (
+				context.slot.slot === "case_list_column_expression" &&
+				context.slot.member.branch === "search-result" &&
+				value.kind === "prop" &&
+				value.via === undefined
+			)
+				return binder.term({ ...value, listedCase: true }, whole);
+			reading.listedCaseInQuery?.();
+		}
+		return binder.term(value, whole);
 	}
 	if (reading !== undefined && path.root?.kind === "root") {
 		const generated = generatedValuePath(path);

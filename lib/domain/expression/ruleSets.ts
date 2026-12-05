@@ -257,6 +257,40 @@ export function isRestoredCaseCountSource(
 	);
 }
 
+/** A result's case ID is unique in the returned roster. An ID predicate can
+ * be combined with filters that further restrict that one case. */
+export function searchResultPropertyById(expression: Expression) {
+	if (
+		expression.kind !== "project" ||
+		expression.of.kind !== "cases" ||
+		expression.of.source !== "search-results" ||
+		expression.value.kind !== "prop" ||
+		expression.value.listedCase ||
+		expression.value.via
+	)
+		return;
+	function selectsId(test: Expression): boolean {
+		if (test.kind === "and") return test.clauses.some(selectsId);
+		if (test.kind !== "eq") return false;
+		return [
+			[test.left, test.right],
+			[test.right, test.left],
+		].some(
+			([key, value]) =>
+				key.kind === "term" &&
+				key.term.kind === "prop" &&
+				key.term.property === "case_id" &&
+				!key.term.listedCase &&
+				!key.term.via &&
+				value.kind === "term" &&
+				((value.term.kind === "prop" && value.term.listedCase) ||
+					(value.term.kind === "literal" && value.term.data_type === "text")),
+		);
+	}
+	if (!expression.of.where.some(selectsId)) return;
+	return { rows: expression.of, value: expression.value };
+}
+
 /** One case from a literal position in the full restore or in one case type. */
 export function positionedRestoredSearchCase(expression: Expression) {
 	if (

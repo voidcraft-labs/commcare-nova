@@ -433,6 +433,13 @@ function compiler(bindings: QueryBindings) {
 			if (name === "result-field")
 				return { kind: "search-result-field", name: string(args[0]) };
 			if (name === "record-id") return { kind: "prop", property: "case_id" };
+			if (name === "record-property" || name === "listed-case-property")
+				return propertyRefSchema.parse({
+					kind: "prop",
+					property: string(args[0]),
+					...(args[1] && { caseType: string(args[1]) }),
+					...(name === "listed-case-property" && { listedCase: true }),
+				});
 			if (name === "stored-property" || name === "record-attribute")
 				return termSchema.parse({
 					kind: "restored-property",
@@ -767,6 +774,24 @@ function compiler(bindings: QueryBindings) {
 				fallback: value(args[args.length - 1]),
 			};
 		}
+		if (name === "search-results") {
+			arity(name, args);
+			const scope = string(args[0]);
+			if (scope !== "all" && scope !== "matches")
+				throw new AuthoringInputError(
+					"Choose all Search results or only the matches.",
+				);
+			const filters = args.slice(1);
+			return {
+				kind: "cases",
+				source: "search-results",
+				...(scope === "all" && { includeRelatedSearchRows: true }),
+				where: filters.map(
+					compiler(bindings.forDeviceRecords(guardedRecordType(filters)))
+						.predicate,
+				),
+			};
+		}
 		if (name === "device-records") {
 			arity(name, args);
 			return {
@@ -815,6 +840,7 @@ function compiler(bindings: QueryBindings) {
 				(operand.kind === "call" &&
 					[
 						"device-records",
+						"search-results",
 						"device-record-at",
 						"cases",
 						"table-rows",

@@ -2381,9 +2381,12 @@ it.each([
 	["default-visible", "Seeded on entry", "Seeded on entry"],
 	["default-hidden", "Seeded on entry", "Seeded on entry"],
 	["default-empty", "", "Present"],
+	["standalone-result-count", "", "1"],
+	["standalone-result-record", "", "Default Search client"],
 ] as const)(
-	"keeps a pinned default Search field in signed Details (%s)",
+	"keeps a pinned Search calculation in signed Details (%s)",
 	async (scenario, value, observed) => {
+		const readsRoster = scenario.startsWith("standalone-");
 		const input = JSON.parse(
 			readFileSync(
 				`proof/hq-reads/worker-choice-journeys/${scenario}-search-result-calculation.json`,
@@ -2414,13 +2417,16 @@ it.each([
 					uuid: column.uuid,
 					column: {
 						kind: column.kind,
-						header: column.header,
+						header: readsRoster ? "Search calculation checked" : column.header,
 						expression: column.expression,
 						searchResultCalculation: {
-							expression: concat(
-								term(literal("Checked ")),
-								column.searchResultCalculation.expression,
-							),
+							...column.searchResultCalculation,
+							expression: readsRoster
+								? column.searchResultCalculation.expression
+								: concat(
+										term(literal("Checked ")),
+										column.searchResultCalculation.expression,
+									),
 						},
 					},
 				},
@@ -2458,6 +2464,17 @@ it.each([
 				},
 			},
 		});
+		if (readsRoster) {
+			await store.insert({
+				appId,
+				row: {
+					case_id: "not-offered",
+					case_type: "client",
+					case_name: "Another case",
+					properties: { village: "A different village" },
+				},
+			});
+		}
 		const saved = await setPreviewSearchSettings(
 			{ appId, projectId: PROJECT },
 			ACTOR,
@@ -2496,7 +2513,8 @@ it.each([
 			openSearchRunState(moduleUuid, inputs, session, environment),
 		);
 		const values = new Map([...opened.defaults, ...opened.resolveHidden(true)]);
-		expect(values.get("village")).toBe(value);
+		if (readsRoster) values.set("client_name", "Default Search client");
+		else expect(values.get("village")).toBe(value);
 		const previewRun = crypto.randomUUID();
 		const submission = crypto.randomUUID();
 		const blueprint = toRscSerializableDoc(doc);
@@ -2510,7 +2528,7 @@ it.each([
 			previewRun,
 			searchSubmission: submission,
 			device,
-			defaultSearch: true,
+			defaultSearch: !readsRoster,
 			inputValues: Object.fromEntries(values),
 			page: { offset: 0, limit: 50 },
 		});
@@ -2521,6 +2539,12 @@ it.each([
 		expect(list.rows.map(({ case_id }) => case_id)).toEqual([
 			"default-search-client",
 		]);
+		if (readsRoster)
+			await store.update({
+				appId,
+				caseId: "default-search-client",
+				patch: { case_name: "Renamed after Search" },
+			});
 		const detail = await loadCaseDataAction(
 			appId,
 			"client",
@@ -2545,7 +2569,11 @@ it.each([
 		);
 		expect(detail).toMatchObject({
 			kind: "row",
-			row: { calculated: { [column.uuid]: `Checked Found: ${observed}` } },
+			row: {
+				calculated: {
+					[column.uuid]: `${readsRoster ? "" : "Checked "}Found: ${observed}`,
+				},
+			},
 		});
 	},
 	25_000,

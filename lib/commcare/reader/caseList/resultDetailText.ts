@@ -159,11 +159,15 @@ export function readSearchResultFormula(
 ): { readonly result: string; readonly local?: string } | undefined {
 	const parsed = readFormSyntax(source);
 	if (!parsed.ok || !parsed.node) return;
-	const readsAnswer = (root: FormSyntax): boolean => {
+	const readsSearch = (root: FormSyntax): boolean => {
 		let found = false;
 		visitSyntax(root, (node) => {
 			const args = call(node, "instance", 1);
-			if (literalText(ungroup(args?.[0])) === options.inputInstance)
+			const instance = literalText(ungroup(args?.[0]));
+			if (
+				instance === options.inputInstance ||
+				instance === options.inputInstance.slice("search-input:".length)
+			)
 				found = true;
 		});
 		return found;
@@ -171,13 +175,13 @@ export function readSearchResultFormula(
 	const branches = splitRosterFormula(parsed.node, options.roster);
 	if (branches !== undefined) {
 		const { result, local } = branches;
-		if (readsAnswer(local)) return;
+		if (readsSearch(local)) return;
 		return {
 			result: source.slice(result.from, result.to),
 			local: source.slice(local.from, local.to),
 		};
 	}
-	if (options.searchOnly && readsAnswer(parsed.node)) return { result: source };
+	if (options.searchOnly && readsSearch(parsed.node)) return { result: source };
 }
 
 function readDetail(node: FormSyntax): ResultDetailTextWire | undefined {

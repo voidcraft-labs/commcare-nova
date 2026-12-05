@@ -402,12 +402,12 @@ function printWith(
 			case "prop":
 				if (term.via !== undefined && term.via.kind !== "self")
 					missing(path, "arm");
-				else
-					emit(
-						["case_id", "owner_id", "status"].includes(term.property)
-							? `@${term.property}`
-							: term.property,
-					);
+				else {
+					const path = ["case_id", "owner_id", "status"].includes(term.property)
+						? `@${term.property}`
+						: term.property;
+					emit(term.listedCase ? `current()/${path}` : path);
+				}
 				break;
 			case "form-case":
 				emit(caseReferenceText(term.caseType, term.property));

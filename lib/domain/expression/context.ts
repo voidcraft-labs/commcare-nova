@@ -1510,7 +1510,7 @@ export function slotContext(
 		const deviceLookup =
 			slot.slot === "device_lookup_result_key" ||
 			slot.slot === "device_lookup_extra_value";
-		if (deviceLookup && searchable)
+		if ((deviceLookup || searchResultCalculation) && searchable)
 			companionSearchStorage = moduleFormsReadSearch(module)
 				? `results:${module.searchResultsName ?? "inline"}`
 				: "results";
@@ -1557,7 +1557,7 @@ export function slotContext(
 					slot.slot === "case_list_column_expression" ||
 					slot.slot === "case_list_sort_expression",
 				searchInputs:
-					searchResultCalculation || companionSearchStorage !== undefined
+					companionSearchStorage !== undefined
 						? (module.caseListConfig?.searchInputs ?? []).map((input) => ({
 								uuid: input.uuid,
 								name: input.name,
@@ -1655,6 +1655,7 @@ export function slotContext(
 				module: moduleUuid,
 			});
 		if (
+			searchResultCalculation ||
 			slot.slot === "device_lookup_extra_value" ||
 			slot.slot === "device_lookup_result_key" ||
 			slot.slot === "case_detail_tab_rows" ||

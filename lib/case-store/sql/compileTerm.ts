@@ -264,6 +264,8 @@ export interface TermCompileContext {
 	appId: string;
 	/** Second half — the bound Project (tenant). Non-null; forwarded to `compileRelationPath`. */
 	projectId: string;
+	/** The case displayed by a calculated column, outside any nested predicate. */
+	readonly listedCaseAlias?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
 	/**
@@ -469,12 +471,16 @@ export function compileTerm(
 						"The checker admits `capture-link` only as the whole value a case change saves, and Preview leaves that save unwritten, so the operation program never carries it.",
 				}),
 			);
-		case "prop":
+		case "prop": {
+			const propertyContext = term.listedCase
+				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
+				: ctx;
 			return displayedCaseProperty(
 				term.property,
-				compilePropertyRef(term, ctx),
-				ctx,
+				compilePropertyRef(term, propertyContext),
+				propertyContext,
 			);
+		}
 		case "literal":
 			if (ctx.reading === "casedb" && term.data_type === "time")
 				return eb.cast(eb.val(term.value), "text");

@@ -3153,6 +3153,7 @@ def test_search_locale_keys_keep_interior_but_not_trailing_space_or_equals(
     "default-visible", "default-hidden", "default-empty", "default-address",
     "formatted", "translated", "reversed-roster-guard", "inline-default-name", "inline-custom-name",
     "list-first-without-flag", "list-first-casedb", "list-first-results",
+    "standalone-result-record", "standalone-result-count",
 ])
 def test_search_calculation_distinguishes_input_and_record_sources(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, scenario,
@@ -3185,6 +3186,8 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         "system-value": f"string({field})",
         "row-only": "./case_name",
         "restored-count": "count(instance('casedb')/casedb/case[@case_type = 'client'])",
+        "standalone-result-record": "instance('results')/results/case[@case_id = current()/@case_id]/case_name",
+        "standalone-result-count": "count(instance('results')/results/case)",
         "default-visible": f"string({field})",
         "default-address": f"if(count({field}) > 0, string({field}), 'Missing')",
         "default-hidden": f"string({field})",
@@ -3311,6 +3314,8 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             "reversed-roster-guard": [(False, "Seeded on entry")],
             "row-only": [(False, client.name)],
             "restored-count": [(False, "2")],
+            "standalone-result-record": [(False, client.name)],
+            "standalone-result-count": [(False, "1")],
             "default-visible": [(False, "Seeded on entry"), (True, "Manually entered")],
             "default-address": [(False, "Seeded on entry"), (True, "Missing")],
             "default-hidden": [(False, "Seeded on entry")],

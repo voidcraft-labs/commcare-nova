@@ -112,6 +112,9 @@ export function resultCalculationExpressionWire(
 			options.branch === "search-result"
 				? {
 						...options.bindings,
+						searchResultInstance: searchStorageInstance(
+							calculationSearchShape(options.menu),
+						),
 						searchInputNames: resultCalculationInputNames(options.menu),
 						searchInputInstanceId: searchInputInstanceId(
 							calculationSearchShape(options.menu),

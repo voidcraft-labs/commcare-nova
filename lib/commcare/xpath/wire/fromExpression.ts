@@ -686,6 +686,8 @@ function term(input: Term, ctx: Context): WireExpr {
 		case "location-field":
 			return w.context(locationSteps(input, ctx));
 		case "prop": {
+			if (input.listedCase)
+				return w.append(w.current(), [casePropertyStep(input.property)]);
 			const self = input.via === undefined || input.via.kind === "self";
 			if (self && bindings.emitSelfProperty !== undefined)
 				return bindings.emitSelfProperty(input);

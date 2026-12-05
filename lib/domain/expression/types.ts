@@ -63,6 +63,8 @@ export const propertyRefSchema = z
 		kind: z.literal("prop"),
 		caseType: caseTypeNameSchema.optional(),
 		property: readCasePropertyNameSchema,
+		/** The case whose column is being calculated, outside a nested row predicate. */
+		listedCase: z.literal(true).optional(),
 		via: relationPathSchema.optional(),
 		/** A native property column reads the actual reached row, including an
 		 * existing case of a type no writer in the app declares. */

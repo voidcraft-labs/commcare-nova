@@ -5,6 +5,7 @@ import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { calculatedColumnTypeCheck } from "@/lib/commcare/validator/rules/case-list/calculatedColumnTypeCheck";
@@ -23,8 +24,6 @@ const INLINE_OWN_PROPERTY =
 	"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/village";
 const COLUMN =
 	"menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression";
-const SEARCH_DETAIL =
-	"expressions-and-data/results-results-inline-results-name-in-search-details";
 
 /** A menu of clients that searches by village, its forms reading the search where `inline`. */
 function app(
@@ -89,7 +88,9 @@ function withColumn(
 }
 
 async function read(body: JsonObject) {
-	const outcome = readHqApp(await inputFor(body));
+	const outcome = readHqApp(
+		await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+	);
 	expect(outcome.defects).toEqual([]);
 	if (outcome.kind !== "account")
 		throw new Error("The column read to a document, with no finding.");
@@ -197,17 +198,26 @@ describe("a list column that reads a search's results", () => {
 		}
 	});
 
-	it("refuses a broader listed-case query under the column's entry", async () => {
-		const outcome = await read(
-			withColumn(
-				app(true),
-				"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id][@status = 'open']/village",
-			),
+	it("keeps the inline case identity and status filter in the same calculation", async () => {
+		const formula =
+			"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id][@status = 'open']/village";
+		const outcome = readHqApp(
+			await inputFor(withColumn(app(true), formula), {
+				recordDialect: recordDialectRoundTrip,
+			}),
 		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const emitted = exportedBody(outcome.draft.doc).modules as Array<{
+			case_details: { short: { columns: Array<{ field: string }> } };
+		}>;
+		expect(emitted[0].case_details.short.columns[0].field).toBe(formula);
 		expect(
-			outcome.findings.map((finding) => [finding.code, finding.detail?.reason]),
-		).toEqual([[COLUMN, "listed-case-in-query"]]);
-		expect(outcome.claims.counts[SEARCH_DETAIL]).toBeGreaterThan(0);
+			outcome.claims.counts[
+				"menus-and-case-lists/standalone-search-result-calculation"
+			],
+		).toBeGreaterThan(0);
 	});
 
 	it.each(["text", "date"] as const)(
@@ -217,7 +227,9 @@ describe("a list column that reads a search's results", () => {
 			const expression = `string(instance('search-input:results')/input/field[@name = '${name}'])`;
 			const body = withColumn(app(false, answerKind), expression);
 			body.cloudcare_enabled = true;
-			const outcome = readHqApp(await inputFor(body));
+			const outcome = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			);
 			expect(outcome.defects).toEqual([]);
 			if (outcome.kind !== "read")
 				throw new Error(JSON.stringify(outcome.findings));
@@ -272,16 +284,79 @@ describe("a list column that reads a search's results", () => {
 		).toEqual([[COLUMN, "listed-case-in-query"]]);
 	});
 
-	it("refuses a read of a search that is not inline under the column's entry, never a form's", async () => {
-		const outcome = await read(
-			withColumn(
-				app(false),
-				"instance('results')/results/case[@case_id = current()/@case_id]/village",
-			),
+	it("keeps an unguarded roster count on standalone Search results", async () => {
+		const formula = "count(instance('results')/results/case)";
+		const body = withColumn(app(false), formula, "long");
+		body.cloudcare_enabled = true;
+		const outcome = readHqApp(
+			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
 		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = outcome.draft.doc;
 		expect(
-			outcome.findings.map((finding) => [finding.code, finding.detail?.reason]),
-		).toEqual([[COLUMN, "parse:search-results-remote"]]);
-		expect(outcome.claims.counts[SEARCH_DETAIL]).toBeGreaterThan(0);
+			doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns,
+		).toContainEqual(
+			expect.objectContaining({
+				header: "Found in",
+				searchResultCalculation: {
+					searchOnly: true,
+					expression: {
+						kind: "count",
+						via: {
+							kind: "cases",
+							source: "search-results",
+							where: [],
+							includeRelatedSearchRows: true,
+						},
+					},
+				},
+			}),
+		);
+		const emitted = exportedBody(doc).modules as Array<{
+			case_details: { long: { columns: Array<{ field: string }> } };
+		}>;
+		expect(emitted[0].case_details.long.columns[0].field).toBe(formula);
+	});
+
+	it("reads the selected result's property from the result roster", async () => {
+		const formula =
+			"instance('results')/results/case[@case_id = current()/@case_id]/village";
+		const body = withColumn(app(false), formula);
+		body.cloudcare_enabled = true;
+		const outcome = readHqApp(
+			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = outcome.draft.doc;
+		expect(
+			doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns[0],
+		).toMatchObject({
+			searchResultCalculation: {
+				searchOnly: true,
+				expression: {
+					kind: "project",
+					of: {
+						source: "search-results",
+						where: [
+							{
+								kind: "eq",
+								right: {
+									kind: "term",
+									term: { kind: "prop", property: "case_id", listedCase: true },
+								},
+							},
+						],
+					},
+				},
+			},
+		});
+		const emitted = exportedBody(doc).modules as Array<{
+			case_details: { short: { columns: Array<{ field: string }> } };
+		}>;
+		expect(emitted[0].case_details.short.columns[0].field).toBe(formula);
 	});
 });
