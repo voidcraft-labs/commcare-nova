@@ -155,7 +155,11 @@ final class Queries {
             ModernHttpRequesterMock.setRequestPayloads(new String[]{"jr://archive/" + root + "/"
                     + results.getName()});
         }
+        int toasts = ShadowToast.shownToastCount();
         press(activity);
+        if (namedAnswers != null && namedAnswers.has(storage) && ShadowToast.shownToastCount() > toasts) {
+            query.put("toast", ShadowToast.getTextOfLatestToast());
+        }
         ShadowActivity shadow = Shadows.shadowOf(activity);
         query.put("finishing", activity.isFinishing());
         query.put("resultCode", shadow.getResultCode());

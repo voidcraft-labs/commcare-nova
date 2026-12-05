@@ -370,15 +370,15 @@ function mixedPositionOrderDependency(
 			...(op.owner === undefined ? [] : ["owner_id"]),
 		]);
 	const properties = writesOf(operation);
-	const propertyUpdate = (op: CaseOperation) =>
+	const writesAndClose = (op: CaseOperation) =>
 		(op.action === "update" ||
+			op.action === "close" ||
 			(op.action === "own" && formType === "followup")) &&
 		op.retype === undefined &&
 		op.retypeExpression === undefined &&
 		op.rename === undefined &&
 		op.owner === undefined &&
 		(op.action !== "own" || op.name === undefined) &&
-		!op.closeAfter &&
 		!op.links?.length &&
 		(op.writes ?? []).every((write) => write.via === undefined);
 	return operations.find((other) => {
@@ -398,8 +398,8 @@ function mixedPositionOrderDependency(
 
 		if (
 			appended.has(other.uuid) &&
-			propertyUpdate(operation) &&
-			(propertyUpdate(other) || other.action === "close")
+			writesAndClose(operation) &&
+			writesAndClose(other)
 		)
 			return false;
 
@@ -2312,25 +2312,25 @@ function targetsOwnCase(
 		: CASE_LOADING_FORM_TYPES.has(ctx.form.type) && target.kind === "session";
 }
 
-/** The managed basic follow-up's empty block only records its timestamp.
- * Its submitted case does not reopen or change a property if the separate
- * authored close has already run. */
-function closeBesideEmptyBasicFollowup(
+/** HQ appends the Basic update after the authored source. Its properties
+ * remain writable after a close, and an update never reopens the case.
+ * HQ can sort a close-only block behind the update without changing either
+ * effect. Other rules still check types, writes and links. */
+function closeBesideManagedBasicFollowup(
 	ctx: OperationRuleContext,
 	own: Extract<CaseOperation, { action: "own" }>,
 	operation: CaseOperation,
 ): boolean {
-	const basicOwn =
-		(own.placement?.kind === "basic" && own.placement.slot === "own") ||
-		(own.placement === undefined &&
-			!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid));
+	const plan = planPlacements(ctx.doc, ctx.formUuid);
+	const managed = plan.placements.get(own.uuid)?.placement;
 	return (
 		ctx.form.type === "followup" &&
-		basicOwn &&
-		!ownCaseOperationHasEffects(own) &&
+		plan.formKind === "basic" &&
+		managed?.kind === "basic" &&
+		managed.slot === "own" &&
 		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "session" &&
-		operation.placement?.kind === "save-to-case"
+		plan.placements.get(operation.uuid)?.placement.kind === "save-to-case"
 	);
 }
 
@@ -2372,7 +2372,7 @@ function ownCaseIndependenceFindings(
 		if (!targetsOwnCase(ctx, operation.target, own.uuid)) continue;
 		if (
 			(operation.action === "close" || operation.closeAfter === true) &&
-			!closeBesideEmptyBasicFollowup(ctx, own, operation)
+			!closeBesideManagedBasicFollowup(ctx, own, operation)
 		) {
 			errors.push(
 				opError(

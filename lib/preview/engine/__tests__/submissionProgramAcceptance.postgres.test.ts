@@ -223,6 +223,7 @@ async function submit(
 	store: CaseStore,
 	lookupTableSchemas?: LookupTableSchemas,
 	viewerTimeZone?: string,
+	opening?: FormOpeningProjection,
 ) {
 	const mutation = engine.computeSubmissionMutation({
 		caseIds: [SESSION_CASE],
@@ -236,6 +237,7 @@ async function submit(
 		projection,
 		identity: IDENTITY,
 		viewerTimeZone,
+		opening,
 	});
 	expect(built.program?.ownCase?.caseType).toBe("patient");
 	const withLookupSchemas =
@@ -5492,9 +5494,14 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
-	it.each(["Completed", ""])(
-		"stores the later managed Text answer after a fixed authored update (%j)",
-		async (answer) => {
+	it.each([
+		["Completed", false],
+		["", false],
+		["Completed", true],
+		["", true],
+	] as const)(
+		"stores the later managed answer %j with a separate conditional close (%j)",
+		async (answer, canClose) => {
 			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
 			const form = doc.forms[formUuid];
 			const managed = form.caseOperations?.find(
@@ -5513,27 +5520,71 @@ describe("engine → builder → executor acceptance", () => {
 				{
 					uuid: OP_ROOT,
 					id: "fixed_status",
-					action: "update",
+					action: canClose ? "close" : "update",
 					caseType: "patient",
 					target: { kind: "session" },
+					...(canClose && {
+						closeCondition: eq(
+							term(formField(uuids.note)),
+							term(literal("Completed")),
+						),
+					}),
 					writes: [{ property: "op_status", value: term(literal("fixed")) }],
 				},
 			];
 			expect(
 				mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE).ok,
 			).toBe(true);
-			const store = makeStore();
+			const store = makeStore(true);
 			await seedSessionCase(store, doc);
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device: webAppsDevice(),
+				module: doc.moduleOrder[0],
+				form: formUuid,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic managed update and close opening";
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
 			const engine = engineFor(doc, formUuid);
 			if (answer !== "") engine.setValue("/data/note", answer);
 
-			const result = await submit(doc, engine, store);
+			const opening = await verifyFormOpening(secret, audience, signed);
+			const result = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
 			expect(result.operations).toContainEqual(
 				expect.objectContaining({ operationUuid: OP_ROOT, executed: true }),
 			);
-			expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
-				answer,
-			);
+			const row = await loadCase(store, SESSION_CASE);
+			expect(row?.status).toBe(canClose && answer ? "closed" : "open");
+			expect(row?.properties.op_status).toBe(answer);
 		},
 	);
 

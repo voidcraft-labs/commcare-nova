@@ -1422,6 +1422,111 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             run_worker(release, "nova-reopened")
 
 
+def test_an_hq_authored_empty_search_opens_registration_only_in_web_apps(
+    android_documents, hq, editor_driver, android_walk_evidence,
+):
+    from corehq import privileges
+    from corehq.form_processor.models import CommCareCase
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.webapps import hq as webapps_hq
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = android_documents["hq-empty-search"]
+    database = replace(casedata.document_case_database(document), cases=())
+    with webapps_hq.authored_project(document, "A") as project:
+        unit = project.unit
+        author = Authoring(unit, {}, document.id, editor_driver, operation=unit.operation)
+        edited_name = "Name to register"
+        received_name = "Taylor check-in"
+        sections = [(pages.MODULE_SETTINGS, project.module_id(0))]
+
+        def walk(stage, label):
+            with project.released(
+                services.formplayer(), database=database, driver=editor_driver, saves=sections,
+            ) as release:
+                blobs, stored = Blobs(), []
+                record = observe.app(
+                    release, blobs, label=stage, archive=observe.release_archive(release),
+                    delivered=True, stored=stored,
+                    search_answers={"results:inline": {"patient_name": "Missing patient"}},
+                    questions={"/data/case_name": [received_name]}, views=True,
+                )
+                answer = blobs.get_json(record["answer"])
+                android_walk_evidence({stage: {"answer": answer, "stored": stored}})
+                assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+                assert not answer["completedSearches"] and not stored, answer
+                menu = answer["walks"]["m0"]["steps"]
+                query, = [step["query"] for step in menu if "query" in step]
+                assert query["toast"] == "Query response had no results", query
+                assert not query["finishing"] and not query.get("errorText"), query
+                assert "m0/@action:0" not in answer["walks"], answer
+
+            with project.released(services.formplayer(), database=database) as release:
+                session = Session(release, editor_driver)
+                run = session.run([
+                    *steps.open_app(release.doc["name"]), *steps.choose("Patients"),
+                    *steps.type_prompt(0, "Missing patient"), *steps.run_search(), steps.SCREEN,
+                    *steps.click(steps.LIST_ACTION, "Register patient"), *steps.answer("0", received_name),
+                    steps.SCREEN, *steps.submit_and_land(), steps.SCREEN,
+                ])
+                assert not run.page_errors, run.page_errors
+                searched, form, returned = run.screens
+                assert label in str(form["form"]), form
+                assert searched["list"]["rows"] == returned["list"]["rows"] == []
+                submission, = session.hq.submissions
+                case_id = etree.fromstring(submission.instance).xpath("string(//*[local-name()='case']/@case_id)")
+                saved = CommCareCase.objects.get_case(case_id, unit.domain)
+                assert (saved.type, saved.name) == ("patient", received_name)
+                android_walk_evidence({f"{stage}-web-apps": {"form": form, "case": case_id}})
+
+        walk("hq-source", "Name")
+        original = operations.held_app(unit, project.app_id)
+        identifiers = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                       for menu in original.modules]
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("read-empty-search"):
+                credential = operations.seed_api_user(unit, "empty-search-android@example.invalid", mobile_access=True)
+            captured = retain.app_reads(author, project.app_id, credential)
+            data, media = retain.project_data_reads(author, project.app_id, credential)
+        source = retain.reading_input(captured, data, media, registry.base(document.id), claims="full")
+        source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
+        request = {"id": "android-empty-search", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [read] = retain.run_bundle([request])
+        assert read["kind"] == "read", read.get("findings") or read.get("offered")
+        [field] = [question for question in read["held"][0]["found"]["fields"].values()
+                   if question["id"] == "case_name"]
+        [edited] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": project.app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": field["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edited_name}]}},
+            }],
+        }}])
+        assert edited["kind"] == "read", edited
+        application = edited["application"]
+        with author.step("publish-empty-search"):
+            uploaded = operations.apply_upload(
+                unit, nova_shaped_upload(application, application["name"], app_id=project.app_id),
+            )
+        assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        ops.builder_save(author, project.app_id, 1, 0)
+        reopened = operations.held_app(unit, project.app_id)
+        assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                for menu in reopened.modules] == identifiers
+        walk("nova-reopened", edited_name)
+
+
 def test_android_shows_a_linked_search_receiver_as_an_ordinary_field(android_documents, hq, android_walk_evidence):
     from proof.android import observe
     from proof.observe import casedata

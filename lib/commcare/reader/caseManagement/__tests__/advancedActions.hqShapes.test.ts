@@ -1706,6 +1706,43 @@ describe("an advanced form's loads and open actions", () => {
 		},
 	);
 
+	it("keeps each named choice when the intermediate menu has its own route", async () => {
+		const { doc } = advancedFixture({
+			formType: "followup",
+			menu: "visits",
+			configure: (built) => {
+				built.modules[VISITS].parentCaseModuleUuid = MEMBERS;
+			},
+			operations: () => [{
+				uuid: OP("own"),
+				id: "visit",
+				action: "own",
+				writes: [{ property: "remark", value: read("name") }],
+			}],
+		});
+		const reading = await readCases(doc, {
+			edit: (app) => {
+				const loads = actionsOf(app).load_update_cases;
+				if (loads.length !== 3) throw new Error("Expected three source loads");
+				Object.assign(loads[1].case_index as object, {
+					reference_id: "external.enrollment",
+				});
+				Object.assign(loads[2].case_index as object, {
+					reference_id: "external.referral",
+				});
+			},
+		});
+		if (reading.whole?.kind !== "read")
+			throw new Error(JSON.stringify(findingCodes(reading)));
+		const adopted = reading.whole.draft.doc;
+		const form = formNamed(adopted, "Under test");
+		expect(form.caseSelections?.map((choice) => choice.source)).toMatchObject([
+			{ kind: "choose" },
+			{ kind: "choose", under: { identifier: "external.enrollment" } },
+			{ kind: "choose", under: { identifier: "external.referral" } },
+		]);
+	});
+
 	it("raises one finding at an advanced menu Nova would write basic", async () => {
 		// Two index names between members and households: no one chain index.
 		const { doc } = memberFollowup([
@@ -1952,8 +1989,8 @@ describe("an advanced form's loads and open actions", () => {
 
 describe("a chain through a basic menu", () => {
 	it("reads the chain of an advanced menu chosen under a basic menu with its own parent selection, where the selections are the only evidence of the parent types", async () => {
-		// No form links a member to a household or a visit to a member: the two parent types are
-		// the catalog's, and the menus' parent selections are all a reading has of them.
+		// The Basic menu follows child connections. The Advanced form follows the
+		// exact names in its own loads, even when those are the only type evidence.
 		const followup = (name: string, caseType: string) => ({
 			name,
 			type: "followup" as const,
@@ -2018,16 +2055,15 @@ describe("a chain through a basic menu", () => {
 		const named = (name: string) =>
 			Object.values(read.modules).find((one) => one.name === name);
 		expect(named("Visits")?.heldKind).toBe("advanced");
-		expect(named("Visits")?.parentCaseModuleUuid).toBe(named("Members")?.uuid);
 		expect(named("Members")?.parentCaseModuleUuid).toBe(
 			named("Households")?.uuid,
 		);
-		const parentOf = (name: string) =>
-			read.caseTypes?.find((type) => type.name === name)?.parent_type;
-		expect([parentOf("member"), parentOf("visit")]).toEqual([
-			"household",
-			"member",
-		]);
+		expect(read.caseTypes?.find((type) => type.name === "member")).toMatchObject({
+			parent_type: "household",
+		});
+		expect(read.caseTypes?.find((type) => type.name === "visit")).toMatchObject({
+			relations: [{ identifier: "parent", targetType: "member" }],
+		});
 		// The loads the reading's chain gives are the ones the source stores, tag by tag.
 		const visitsUuid = named("Visits")?.uuid as string;
 		const form = read.formOrder[visitsUuid]?.[0];
@@ -2036,7 +2072,11 @@ describe("a chain through a basic menu", () => {
 		if (visitsForm === undefined) throw new Error("The source holds the form.");
 		const stored = (
 			visitsForm.actions as {
-				load_update_cases: { case_tag: string; case_type: string }[];
+				load_update_cases: {
+					case_tag: string;
+					case_type: string;
+					case_index?: { reference_id?: string; tag?: string };
+				}[];
 			}
 		).load_update_cases;
 		expect(
@@ -2044,8 +2084,15 @@ describe("a chain through a basic menu", () => {
 				planned.actions.load_update_cases.map((load) => [
 					load.case_tag,
 					load.case_type,
+					load.case_index?.reference_id,
+					load.case_index?.tag,
 				]),
-		).toEqual(stored.map((load) => [load.case_tag, load.case_type]));
+		).toEqual(stored.map((load) => [
+			load.case_tag,
+			load.case_type,
+			load.case_index?.reference_id,
+			load.case_index?.tag,
+		]));
 		expect(stored.map((load) => load.case_type)).toEqual([
 			"household",
 			"member",
