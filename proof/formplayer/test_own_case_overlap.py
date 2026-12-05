@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import pytest
 from lxml import etree
 
 from proof.formplayer import apps, hq as formplayer
@@ -25,13 +26,13 @@ def _database(document):
     ))
 
 
-def _open_followup(web):
+def _open_followup(web, title):
     screen = web.navigate(["0"])
     if screen_kind(screen) == "entities":
         screen = web.navigate([*map(str, screen["selections"]), CASE_ID])
     assert screen_kind(screen) == "commands", screen
     ordinal = next(
-        index for index, command in enumerate(screen["commands"]) if command["displayText"] == "Followup"
+        index for index, command in enumerate(screen["commands"]) if command["displayText"] == title
     )
     screen = web.navigate([*map(str, screen["selections"]), str(ordinal)])
     if screen_kind(screen) == "entities":
@@ -41,15 +42,17 @@ def _open_followup(web):
     return screen
 
 
-def _worker(unit, app_id, document, runner, stage, cases):
+def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", note_relevance=False):
     from corehq.form_processor.models import CommCareCase
 
     observations = {}
     with formplayer.serve(unit, document, app_id, runner=runner, database=_database(document), label=stage) as served:
-        for visited, notes, final, blocks in cases:
-            with served.run(f"{stage}-{visited}"):
+        for visited, notes, final, blocks, *given in cases:
+            managed = given[0] if given else (MANAGED if visited == "yes" else None)
+            branch = f"{visited}-blank" if visited == "yes" and managed is None else visited
+            with served.run(f"{stage}-{branch}"):
                 web = apps.web(runner, served)
-                form = _open_followup(web)
+                form = _open_followup(web, title)
                 fields = {node.get("binding"): node for node in questions(form["tree"])}
                 assert {"/data/visited", "/data/new_member", "/data/member_left"} <= fields.keys(), fields
                 selected = fields["/data/visited"]
@@ -60,11 +63,20 @@ def _worker(unit, app_id, document, runner, stage, cases):
                     fields["/data/member_left"]["ix"]: "2",
                     selected["ix"]: str(values.index(visited) + 1),
                 }
-                if visited == "yes":
-                    answers[fields["/data/visit_note"]["ix"]] = MANAGED
+                if note_relevance:
+                    answered = web.answer(form["session_id"], selected["ix"], answers[selected["ix"]])
+                    assert answered["status"] == "accepted", answered
+                    fields = {node.get("binding"): node for node in questions(answered["tree"])}
+                    assert ("/data/visit_note" in fields) is (visited == "yes"), fields
+                if managed is not None:
+                    answers[fields["/data/visit_note"]["ix"]] = managed
                 sent = len(served.hq.submissions)
                 reply = web.submit(form["session_id"], answers)
-                assert reply["status"] == "success", reply
+                assert reply["status"] == "success", str({
+                    "stage": stage, "choice": visited, "notification": reply.get("notification"),
+                    "message": reply.get("submitResponseMessage"), "errors": reply.get("errors"),
+                    "instances": [item.instance.decode() for item in served.hq.submissions[sent:]],
+                })
                 submission, = served.hq.submissions[sent:]
                 root = etree.fromstring(submission.instance)
                 selected_blocks = [block for block in root.iter(f"{CASE_NS}case") if block.get("case_id") == CASE_ID]
@@ -75,17 +87,69 @@ def _worker(unit, app_id, document, runner, stage, cases):
                 assert len(selected_blocks) == blocks, etree.tostring(root)
                 observed = CommCareCase.objects.get_case(CASE_ID, served.domain)
                 assert observed.get_case_property("note") == final
-                observations[visited] = {
+                observations[branch] = {
                     "writes": writes, "case": CASE_ID, "final": observed.get_case_property("note"),
                     "blocks": len(selected_blocks),
                 }
     return observations
 
 
+def _republish_overlap(unit, app_id, stage, editor_driver, evidence, *, base=BASE, menu=0, form_index=2):
+    from corehq import privileges
+
+    from proof.editors import pages, vellum
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain, registry
+
+    original = operations.held_app(unit, app_id)
+    original_ids = [(form.unique_id, form.xmlns) for form in original.get_forms()]
+    form_id = original.modules[menu].forms[form_index].unique_id
+    advanced = original.modules[menu].forms[form_index].doc_type == "AdvancedForm"
+    authoring = Authoring(unit, {}, base, editor_driver, unit.operation)
+    with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+        credential = operations.seed_api_user(unit, f"{stage}-reader@example.invalid", edit_locations=True)
+        answers = retain.app_reads(authoring, app_id, credential)
+        project, media = retain.project_data_reads(authoring, app_id, credential)
+    reading = retain.reading_input(answers, project, media, registry.base(base), claims="full")
+    evidence(f"{stage}-reader-source", reading)
+    [result] = retain.run_bundle([{
+        "id": f"{stage}-read", "mode": "first-read", "input": reading,
+        "holds": [{"key": "app", "pointer": "", "value": None}],
+    }])
+    assert result["kind"] == "read", result.get("findings")
+    doc = result["held"][0]["found"]
+    form = doc["formOrder"][doc["moduleOrder"][menu]][form_index]
+    title = "Review this visit"
+    [result] = retain.run_bundle([{
+        "id": f"{stage}-publish", "mode": "first-read", "input": reading,
+        "emitApplication": {
+            "appId": app_id, "domain": unit.domain,
+            "mutations": [{"kind": "renameForm", "uuid": form, "newId": title}],
+        },
+    }])
+    application = result["application"]
+    uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+    assert uploaded.status == 200 and uploaded.response["success"], uploaded
+    imported = operations.held_app(unit, app_id).modules[menu].forms[form_index]
+    evidence(f"{stage}-published-form", imported.source)
+    saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id)
+    assert saved.loaded and saved.saved and not saved.page_errors, saved
+    page = pages.ADVANCED_CASE_MANAGEMENT if advanced else pages.CASE_MANAGEMENT
+    saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
+    assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+    reopened = operations.held_app(unit, app_id)
+    assert [(form.unique_id, form.xmlns) for form in reopened.get_forms()] == original_ids
+    assert reopened.modules[menu].forms[form_index].name["en"] == title
+    evidence(f"{stage}-reopened-form", reopened.modules[menu].forms[form_index].source)
+    return title
+
+
 def test_an_authored_update_precedes_case_management_for_the_same_case(
-    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+    hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence,
 ):
-    from proof.matrix.ops import set_json
+    from proof.matrix.ops import set_form_source, set_json
     from proof.matrix.registry import named_change
 
     document = formplayer_documents[BASE]
@@ -103,13 +167,45 @@ def test_an_authored_update_precedes_case_management_for_the_same_case(
         for stage, change in (
             ("fixed", "save_to_case_own_case_beside_a_fixed_write"),
             ("positioned-fixed", "save_to_case_positioned_fixed_write_beside_own"),
+            ("computed", "save_to_case_computed_write_beside_own"),
+            ("positioned-computed", "save_to_case_positioned_computed_write_beside_own"),
         ):
             with unit.fork():
                 named_change(change)(authoring, app_id)
-                fixed[stage] = _worker(unit, app_id, document, formplayer_runner, stage, [
-                    ("yes", ["fixed", MANAGED], MANAGED, 2),
-                    ("no", ["fixed", None], "", 2),
-                ])
+                first = f"Member: {AUTHORED}" if stage.endswith("computed") else "fixed"
+                controls = [
+                    ("yes", [first, MANAGED], MANAGED, 2),
+                    ("no", [first, None], "", 2),
+                ]
+                fixed[stage] = _worker(unit, app_id, document, formplayer_runner, stage, controls)
+                if stage.endswith("computed"):
+                    title = _republish_overlap(unit, app_id, stage, editor_driver, evidence)
+                    fixed[f"{stage}-reopened"] = _worker(
+                        unit, app_id, document, formplayer_runner, f"{stage}-reopened", controls, title=title,
+                    )
+        with unit.fork():
+            stage = "computed-relevant"
+            named_change("save_to_case_positioned_computed_write_beside_own")(authoring, app_id)
+
+            def show_note(root, _held):
+                [bind] = root.xpath("//*[local-name()='bind' and @nodeset='/data/visit_note']")
+                bind.set("relevant", "/data/visited = 'yes'")
+
+            set_form_source(authoring, app_id, 0, 2, show_note, what="Show the note for an actual visit")
+            first = f"Member: {AUTHORED}"
+            controls = [
+                ("yes", [first, MANAGED], MANAGED, 2),
+                ("yes", [first, None], "", 2, None),
+                ("no", [first], first, 2, None),
+            ]
+            fixed[stage] = _worker(
+                unit, app_id, document, formplayer_runner, stage, controls, note_relevance=True,
+            )
+            title = _republish_overlap(unit, app_id, stage, editor_driver, evidence)
+            fixed[f"{stage}-reopened"] = _worker(
+                unit, app_id, document, formplayer_runner, f"{stage}-reopened", controls,
+                title=title, note_relevance=True,
+            )
         with unit.fork():
             named_change("save_to_case_positioned_beside_own")(authoring, app_id)
             positioned = _worker(unit, app_id, document, formplayer_runner, "positioned", [
@@ -131,3 +227,132 @@ def test_an_authored_update_precedes_case_management_for_the_same_case(
     evidence("own-case-overlap", {
         "ordinary": ordinary, "paired": paired, "positioned": positioned, "authoredOnly": authored_only, **fixed,
     })
+
+
+@pytest.mark.parametrize("advanced", [False, True], ids=["basic", "advanced"])
+def test_positioned_expression_target_runs_before_managed_case_update(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, advanced,
+):
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.hq import operations
+    from proof.matrix.variants.questions import SESSION_INSTANCE, _block, _change
+
+    document = formplayer_documents["hq-advanced" if advanced else BASE]
+    configuration = document.exports["minimum"].configuration.hq()
+    menu, form_index = (1, 0) if advanced else (0, 2)
+    case_type, property_name = ("member", "notes") if advanced else ("household", "note")
+    choice_path = "/data/notes" if advanced else "/data/new_member"
+    menu_title = "Member visits" if advanced else "Households"
+    form_title = "Untitled Form" if advanced else "Followup"
+    datum = "case_id_load_member1" if advanced else "case_id"
+    selected, other, parent = "overlap-selected", "overlap-other", "overlap-parent"
+    stamp = "2025-12-01T08:00:00.000Z"
+
+    def record(case_id, kind, properties, indices=()):
+        return casedata.CaseRecord(
+            case_id, kind, case_id, casedata.USER_ID, stamp, stamp, None, properties, indices,
+        )
+
+    held = ((("parent", "household", parent, "child"),) if advanced else ())
+    cases = tuple(
+        record(case_id, case_type, ((property_name, "Before"), ("age", "15")), held)
+        for case_id in (selected, other)
+    )
+    if advanced:
+        cases = (record(parent, "household", ()), *cases)
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), cases)
+
+    def open_form(web, title):
+        remaining = [menu_title, title]
+        screen = web.navigate()
+        for _ in range(6):
+            kind = screen_kind(screen)
+            if kind == "form":
+                assert screen["title"] == title, screen
+                return screen
+            if kind == "commands":
+                command, = [index for index, value in enumerate(screen["commands"])
+                            if value["displayText"] == remaining[0]]
+                remaining.pop(0)
+                screen = web.navigate([*screen["selections"], str(command)])
+            elif kind == "entities":
+                ids = {entity["id"] for entity in screen["entities"]}
+                case_id = selected if selected in ids else parent
+                assert case_id in ids, screen
+                screen = web.navigate([*screen["selections"], case_id])
+            else:
+                raise AssertionError(screen)
+        raise AssertionError(f"Formplayer did not open {title}.")
+
+    with hq_check(configuration) as (unit, _):
+        with unit.operation("make an authored update beside Case Management", document.id.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+            app = operations.held_app(unit, app_id)
+            app.cloudcare_enabled = True
+            app.save()
+        author = Authoring(unit, {}, document.id, editor_driver, unit.operation)
+        expression = (
+            f"if({choice_path} = 'other', '{other}', instance('commcaresession')/session/data/{datum})"
+        )
+        data, binds = _block(
+            "earlier", case_type, f"<update><{property_name}/></update>", expression,
+            [(f"update/{property_name}", f'calculate="concat(\'Authored: \', {choice_path})"')],
+            group="/data/when_needed",
+        )
+        marker = "<notes />" if advanced else "<new_member />"
+        gate = f"""<bind nodeset="/data/when_needed" relevant="{choice_path} != 'skip'"/>"""
+        _change(
+            author, app_id, "position an update inside a relevant section",
+            (marker, f"<when_needed>{data}</when_needed>\n{marker}", 1),
+            ("<itext>", f"{gate}{binds}\n<itext>", 1),
+            ("</instance>\n", f"</instance>\n{SESSION_INSTANCE}\n", 1),
+            ("<h:body>", '<h:body>\n<group ref="/data/when_needed"/>', 1),
+            menu=menu, form=form_index,
+        )
+
+        def observe(stage, title):
+            for choice in ("same", "other", "skip"):
+                with formplayer.serve(unit, document, app_id, runner=formplayer_runner,
+                                      database=database, label=f"{stage}-{choice}") as served, served.run(choice):
+                    web = apps.web(formplayer_runner, served)
+                    screen = open_form(web, title)
+                    fields = {node.get("binding"): node for node in questions(screen["tree"])}
+                    answers = {fields[choice_path]["ix"]: choice}
+                    managed = choice if advanced else "Managed response"
+                    if not advanced:
+                        visited = fields["/data/visited"]
+                        yes = [word.lower() for word in visited["choices"]].index("yes") + 1
+                        answers[visited["ix"]] = str(yes)
+                        answers[fields["/data/visit_note"]["ix"]] = managed
+                    reply = web.submit(screen["session_id"], answers)
+                    assert reply["status"] == "success", str({
+                        "stage": stage, "choice": choice, "notification": reply.get("notification"),
+                        "message": reply.get("submitResponseMessage"), "errors": reply.get("errors"),
+                    })
+                    submission, = served.hq.submissions
+                    updates = [
+                        (block.get("case_id"), value.text)
+                        for block in etree.fromstring(submission.instance).iter(f"{CASE_NS}case")
+                        for value in block.findall(f"{CASE_NS}update/{CASE_NS}{property_name}")
+                        if block.get("case_id") in {selected, other}
+                    ]
+                    expected = [] if choice == "skip" else [
+                        (other if choice == "other" else selected, f"Authored: {choice}")
+                    ]
+                    assert updates == [*expected, (selected, managed)], submission.instance
+                    stored = {
+                        case_id: CommCareCase.objects.get_case(case_id, served.domain).get_case_property(property_name)
+                        for case_id in (selected, other)
+                    }
+                    assert stored == {
+                        selected: managed, other: "Authored: other" if choice == "other" else "Before",
+                    }, (updates, stored)
+                    evidence(f"positioned-expression-{stage}-{choice}", {"updates": updates, "cases": stored})
+
+        observe("source", form_title)
+        title = _republish_overlap(
+            unit, app_id, "expression", editor_driver, evidence, base=document.id, menu=menu, form_index=form_index,
+        )
+        observe("reopened", title)

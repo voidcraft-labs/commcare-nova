@@ -13592,9 +13592,9 @@ def worker_record_save_to_case_shape(use):
 
 
 def save_to_case_before_optional_own_update(use, *, worker=False):
-    """A root update before Case Management saves the same property from
-    an optional root answer. The worker case form keeps only fixed text in
-    the first update. HQ still submits the later empty row."""
+    """A root update before Case Management saves the same property.
+    The worker-record shape also requires the fixed-text source and
+    optional Text answer. HQ still submits the later empty row."""
     form, block = _form_element(use)
     if form is None or form.app_form is None or block not in form.paths:
         return False
@@ -13609,7 +13609,7 @@ def save_to_case_before_optional_own_update(use, *, worker=False):
                 and block.getparent().getparent() is not form.data_root)):
         return False
     blocks = [node for node in form.data_root.iter() if node.get(f"{{{VELLUM}}}role") == "SaveToCase"]
-    if blocks != [block] or (worker and block.getparent() is form.data_root):
+    if worker and (blocks != [block] or block.getparent() is form.data_root):
         return False
     actions = source.get("actions") or {}
     if any((actions.get(action, {}).get("condition") or {}).get("type") != "never"
@@ -13622,15 +13622,30 @@ def save_to_case_before_optional_own_update(use, *, worker=False):
     case = block.find(f"{{{CASE}}}case")
     if case is None or [_local(node) for node in _children(case)] != ["update"]:
         return False
+    target = form.bind(f"{form.paths[block]}/case/@case_id")
+    if target is None:
+        return False
+    path = expression_tree(target.get("calculate") or "")
+    if not worker:
+        if (not path or path[:2] != ["path", "instance:commcaresession"]
+                or path[4] != [["child", part, 0] for part in ("session", "data", "case_id")]):
+            return False
+        managed = following.get("update") or {}
+        return any(
+            name in managed and name not in SAVE_TO_CASE_RESERVED_UPDATE_KEYS
+            and isinstance(managed[name], dict) and bool(managed[name].get("question_path"))
+            and form.bind(form.paths[node]) is not None
+            for node in _children(case.find(f"{{{CASE}}}update"))
+            if (name := _local(node))
+        )
     authored = _one_save_to_case_write(form, block, case, permit_fixed_text=True)
     if authored is None:
         return False
     property_name, authored_type = authored
-    if worker:
-        value = form.bind(f"{form.paths[block]}/case/update/{property_name}")
-        fixed = expression_tree(value.get("calculate")) if value is not None and value.get("calculate") else None
-        if not fixed or fixed[0] != "text" or not fixed[1]:
-            return False
+    value = form.bind(f"{form.paths[block]}/case/update/{property_name}")
+    fixed = expression_tree(value.get("calculate")) if value is not None and value.get("calculate") else None
+    if not fixed or fixed[0] != "text" or not fixed[1]:
+        return False
     updates = following.get("update") or {}
     write = updates.get(property_name) or {}
     answer_path = write.get("question_path")
@@ -13659,16 +13674,9 @@ def save_to_case_before_optional_own_update(use, *, worker=False):
         or answer_type not in (None, "string", "xsd:string")
     ):
         return False
-    target = form.bind(f"{form.paths[block]}/case/@case_id")
-    if target is None:
-        return False
-    path = expression_tree(target.get("calculate") or "")
-    if worker:
-        target = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
-                  "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
-        return path is not None and path == expression_tree(target)
-    return (path is not None and path[:2] == ["path", "instance:commcaresession"]
-            and path[4] == [["child", part, 0] for part in ("session", "data", "case_id")])
+    target = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+              "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+    return path is not None and path == expression_tree(target)
 
 
 def save_to_case_retype_property_types(use, *, required_date=False, optional_date=False):
