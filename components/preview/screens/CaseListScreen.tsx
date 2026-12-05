@@ -4552,6 +4552,24 @@ export function CaseListScreen({
 				row={displayedOpenCase}
 				displayContext={detailDisplayContext}
 				search={claimsAtResult}
+				recordRead={
+					moduleUuid
+						? {
+								appId,
+								moduleUuid,
+								blueprint: readDoc,
+								caseType: caseType?.name,
+								language: language.language,
+								caseListConfig: readConfig,
+								ancestorDepth: 0,
+								parentCase: parentCaseConstraint,
+								deviceScoped: true,
+								scopeKey: restoreScopeKey,
+								search: readsSearchResults,
+								positionScreen: "detail",
+							}
+						: undefined
+				}
 			/>
 			{/* The running app's confirm step ends in Continue: on to the
 			 *  case-loading form (or the form menu, when the module has more
