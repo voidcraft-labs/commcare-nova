@@ -43,10 +43,18 @@ BASE = replace(shared_table_journey.BASE, id="hq-multilingual-grid-assigned-look
 
 def _source(name):
     root = etree.fromstring(shared_table_journey.form_source(name).encode())
+    translations = {}
     for translation in root.xpath("//*[local-name()='translation']"):
-        [label] = translation.xpath("./*[local-name()='text' and @id='site-label']")
+        lang = translation.get("lang")
+        if lang in translations:
+            translations[lang].extend(list(translation))
+            translation.getparent().remove(translation)
+        else:
+            translations[lang] = translation
+    for lang, image in QUESTION_IMAGES.items():
+        [label] = translations[lang].xpath("./*[local-name()='text' and @id='site-label']")
         namespace = etree.QName(label).namespace
-        etree.SubElement(label, f"{{{namespace}}}value", form="image").text = QUESTION_IMAGES[translation.get("lang")]
+        etree.SubElement(label, f"{{{namespace}}}value", form="image").text = image
     return etree.tostring(root, encoding="utf-8", xml_declaration=True).decode()
 
 
