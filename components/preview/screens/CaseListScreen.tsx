@@ -800,7 +800,9 @@ export function CaseListScreen({
 				: ordinaryStep,
 		[entryStep, ordinaryStep],
 	);
-	const earlierSearchAnswers = useCompletedStandingSearchAnswers();
+	const earlierSearchAnswers = useCompletedStandingSearchAnswers(
+		menuSource.doc,
+	);
 	const searchEnvironment = useMemo<PreviewSearchEnvironment>(
 		() => ({
 			doc: menuSource.doc,
