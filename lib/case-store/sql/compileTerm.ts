@@ -99,6 +99,7 @@ import {
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
 import {
+	caseStatusAt,
 	caseTypeAt,
 	compileStoredDate,
 	restoredPropertyText,
@@ -1430,10 +1431,7 @@ function reservedColumnRead(
 			}),
 		);
 	const value = scalarColumnRef(alias, reserved.column);
-	// HQ writes a status attribute on every restored and Search result case.
-	// Older Nova rows can have no stored status but still represent open cases.
-	if (property === "status" && (reading === "results" || reading === "casedb"))
-		return sql`coalesce(${value}, 'open')`;
+	if (property === "status") return caseStatusAt(alias);
 	if (
 		reading === "casedb" &&
 		(types.deviceCaseMetadata || readsSubmittedDeviceCases(types.db))

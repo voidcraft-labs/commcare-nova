@@ -184,3 +184,104 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
         assert_editor_label(etree.fromstring(published.stored_source.encode()))
         run_worker("published")
         later_review()
+
+
+@pytest.mark.parametrize("mode", ["one-summary", "one-note-per-selected-case", "one-unlinked-note-per-selected-case"])
+def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
+    hq, editor_driver, formplayer_runner, formplayer_documents, evidence, mode,
+):
+    from corehq.form_processor.models import CommCareCase
+    from proof.matrix.variants.questions import _block
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    per_selected = mode != "one-summary"
+    link_case = mode == "one-note-per-selected-case"
+    chosen = [case.case_id for case in database.cases if case.case_type == "sample"][:2]
+    assert len(chosen) == 2
+    config = Configuration(flags={"CASE_SEARCH_ADVANCED"}, privileges={"CLOUDCARE", "VELLUM_SAVE_TO_CASE"})
+    root = etree.fromstring(_shared_update_source(chosen[0], "", (), False, "sample").encode())
+    [model] = root.xpath("//*[local-name()='model']")
+    [data] = model.xpath("./*[local-name()='instance']/*")
+    space = etree.QName(data).namespace
+    if per_selected:
+        [group] = data.xpath("./*[local-name()='nova_selected_cases']/*[local-name()='item']/*[local-name()='nova_operations']")
+        scope = "/data/nova_selected_cases/item/nova_operations"
+        case_id = "concat('sample-note-', current()/../../../../@id)"
+        rows = [("index/source", 'calculate="current()/../../../../../@id"')] if link_case else []
+        index = '<index><source case_type="sample" relationship="child"/></index>' if link_case else ""
+    else:
+        group = etree.Element(f"{{{space}}}nova_operations")
+        data.insert(0, group)
+        scope = "/data/nova_operations"
+        case_id = "'batch-summary'"
+        rows = []
+        index = ""
+    content, bindings = _block(
+        "record_batch", "sample",
+        "<create><case_type/><case_name/><owner_id/></create>" + index,
+        case_id,
+        [
+            ("create/case_type", 'calculate="&apos;sample&apos;"'),
+            ("create/case_name", 'calculate="&apos;Batch witness&apos;"'),
+            ("create/owner_id", 'calculate="/data/meta/userID"'),
+            *rows,
+        ], group=scope,
+    )
+    group.extend(etree.fromstring(
+        f'<nodes xmlns="{space}" xmlns:vellum="{VELLUM}">{content}</nodes>',
+    )[:])
+    added = etree.fromstring(f'<nodes xmlns="{MODEL}">{bindings}</nodes>')[:]
+    if not per_selected:
+        identity = added.pop()
+        target = f"{scope}/record_batch/case/@case_id"
+        assert identity.get("nodeset") == target
+        model.append(etree.Element(f"{{{MODEL}}}setvalue", ref=target, value=case_id, event="xforms-ready"))
+        [body] = root.xpath("//*[local-name()='body']")
+        body.insert(0, etree.Element(f"{{{MODEL}}}group", ref=scope))
+    model.extend(added)
+
+    with hq_check(config) as (unit, _):
+        author, app_id, _ = _build_app(unit, editor_driver, etree.tostring(root, encoding="unicode"))
+
+        def run_worker(stage):
+            with worker_hq.serve(unit, document, app_id, runner=formplayer_runner, database=database, label=stage) as served:
+                with served.run(stage):
+                    web = apps.web(formplayer_runner, served)
+                    form, selected, offered = _opened(web, "Batch update", choose=chosen[::-1])
+                    [question] = [item for item in form["tree"] if item["type"] == "question"]
+                    if stage == "published":
+                        assert question["caption"] == "Record the visit for the linked case"
+                    sent = len(served.hq.submissions)
+                    reply = web.submit(form["session_id"], {question["ix"]: "Recalled"})
+                    assert reply.get("status") == "success", reply
+                    [submission] = served.hq.submissions[sent:]
+                    submitted = etree.fromstring(submission.instance)
+                    creates = [block for block in submitted.iter(CASE) if block.find(f"{CASE_NS}create") is not None]
+                    expected_ids = [f"sample-note-{case_id}" for case_id in selected] if per_selected else ["batch-summary"]
+                    assert [block.get("case_id") for block in creates] == expected_ids, submission.instance
+                    for case_id in expected_ids:
+                        stored = CommCareCase.objects.get_case(case_id, served.domain)
+                        assert (stored.type, stored.name) == ("sample", "Batch witness")
+                        if link_case:
+                            [connection] = stored.indices
+                            assert connection.referenced_id == case_id.removeprefix("sample-note-")
+                        else:
+                            assert not stored.indices
+                    for case_id in offered:
+                        stored = CommCareCase.objects.get_case(case_id, served.domain)
+                        if case_id in selected:
+                            assert stored.case_json.get("village") == case_id
+                    evidence(f"calculated-ids-{stage}", {
+                        "selected": selected, "ids": expected_ids, "submission": submission.instance.decode(),
+                    })
+
+        run_worker("hq-source")
+        later_review = republish_linked_form(
+            author, replace(case_lists.BASE, configuration=config), app_id, 0, 0, VALUE,
+            "batch-calculated-id",
+            capture_source=lambda held: evidence("reader-source", {"input": held}),
+        )
+        ops.builder_save(author, app_id, 0, 0)
+        run_worker("published")
+        later_review()

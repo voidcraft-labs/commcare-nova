@@ -706,6 +706,58 @@ function allocateGeneratedNodes(
 		heldRest.get(scopePath)?.get(base)?.has(owner) === true
 			? base
 			: operationNamespace(scopePath).allocate(base);
+	// Saved operations can sit in separate physical groups in the same
+	// repeat or at the form root. Siblings in those groups have separate
+	// names, even when both operations got the same editor name in HQ.
+	const physicalGroups = new Map<
+		string,
+		Map<string, (typeof held.paths)[number][]>
+	>();
+	for (const path of held.paths) {
+		if (path.segments.length < 2) continue;
+		const scope =
+			path.repeat === undefined
+				? FormPath.root(form.dataRootName)
+				: repeatScopes.get(path.repeat);
+		if (scope === undefined) continue;
+		const group = path.segments[0];
+		const key = scope.toXPath();
+		const groups = physicalGroups.get(key) ?? new Map();
+		const members = groups.get(group) ?? [];
+		members.push(path);
+		groups.set(group, members);
+		physicalGroups.set(key, groups);
+	}
+	const physicalNamespaces = new Map<string, Namespace>();
+	const localNamespace = (scopePath: string, operation: CaseOperation) => {
+		const groups = physicalGroups.get(scopePath);
+		if (!groups || groups.size < 2) return;
+		const placement = operation.placement;
+		const group =
+			placement?.kind === "save-to-case" && placement.path.length > 1
+				? placement.path[0]
+				: containers.get(scopePath)?.operations;
+		if (group === undefined) return;
+		const key = `${scopePath}/${group}`;
+		let namespace = physicalNamespaces.get(key);
+		const members = groups.get(group) ?? [];
+		if (!namespace) {
+			namespace = new Namespace([
+				...members.flatMap((path) => path.segments.slice(1)),
+				...(containers.get(scopePath)?.operations === group
+					? operations
+							.filter(
+								(item) =>
+									scopeOf(item) === scopePath &&
+									item.placement?.kind !== "save-to-case",
+							)
+							.map((item) => item.id)
+					: []),
+			]);
+			physicalNamespaces.set(key, namespace);
+		}
+		return { namespace, members };
+	};
 	const operationByUuid = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
@@ -716,9 +768,17 @@ function allocateGeneratedNodes(
 	);
 	for (const operation of operations) {
 		const scopePath = scopeOf(operation);
-		const scope = operationNamespace(scopePath);
+		const local = localNamespace(scopePath, operation);
+		const scope = local?.namespace ?? operationNamespace(scopePath);
 		const allocate = (base: string) =>
-			allocateFor(scopePath, operation.uuid, base);
+			local === undefined
+				? allocateFor(scopePath, operation.uuid, base)
+				: local.members.some(
+							({ owner, segments }) =>
+								owner === operation.uuid && segments.slice(1).includes(base),
+						)
+					? base
+					: local.namespace.allocate(base);
 		const keyedRoot = isKeyedRootCreate(operation);
 		const heldPath =
 			operation.placement?.kind === "save-to-case"
