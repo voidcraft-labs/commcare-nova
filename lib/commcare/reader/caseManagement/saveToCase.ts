@@ -6426,6 +6426,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 						.slice(0, index)
 						.some(
 							(close) =>
+								close.action === "close" &&
 								close.forEach === undefined &&
 								close.target.kind === "expression" &&
 								closeCommutesWithKeyedRepeat(close, operation),
