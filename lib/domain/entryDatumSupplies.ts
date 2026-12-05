@@ -4,8 +4,13 @@ import {
 	menuEmittedAdvanced,
 } from "./advancedEntryDatums";
 import {
+	appendedNameTaken,
+	caseSlotFacts,
+	isWorkerRecordUpdate,
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
+	USERCASE_BLOCK_NAME,
+	usercaseSlotReasons,
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
 import type { FormStructure } from "./expression/formStructure";
@@ -34,7 +39,6 @@ import {
 } from "./modules";
 import { isSettled } from "./settled";
 import type { Uuid } from "./uuid";
-import { savesToWorkerRecord } from "./workerRecordRequirements";
 
 /** A physical entry. A browse entry includes its own selection; a case-list
  * evaluation point below runs before that selection has been made. */
@@ -348,9 +352,24 @@ function suppliedAtEntry(
 		)
 			add({ kind: "new-case" });
 		if (saved !== undefined) {
-			// Guarded and repeated Save to Case blocks use the restore directly.
-			// Only an unconditional root update can supply the entry datum.
-			if (savesToWorkerRecord(saved, "root-unconditional"))
+			// HQ adds this datum when its Basic action has an update map.
+			// Save to Case writes address the worker in the restore directly.
+			const facts = caseSlotFacts(doc, entry.form);
+			const workerAction = facts.operations.find(
+				(operation) =>
+					isWorkerRecordUpdate(operation) &&
+					operation.placement?.kind !== "save-to-case" &&
+					!facts.positionedOperations.has(operation.uuid) &&
+					usercaseSlotReasons(facts, operation).length === 0 &&
+					(operation.placement?.kind === "basic" ||
+						!appendedNameTaken(facts, USERCASE_BLOCK_NAME, undefined)),
+			);
+			if (
+				workerAction !== undefined &&
+				((workerAction.writes?.length ?? 0) > 0 ||
+					workerAction.rename !== undefined ||
+					workerAction.owner !== undefined)
+			)
 				add({ kind: "worker-record" });
 			if (
 				mod.caseType !== undefined &&
