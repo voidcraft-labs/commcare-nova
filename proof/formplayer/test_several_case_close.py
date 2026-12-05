@@ -526,6 +526,58 @@ def test_direct_arguments_supply_each_related_case(
                 evidence("direct-related-case-effects", effects)
 
 
+@pytest.mark.parametrize("matched", [True, False], ids=["revealed-by-claim", "still-hidden-after-claim"])
+def test_a_direct_case_claim_precedes_form_visibility(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence, matched,
+):
+    """Web Apps evaluates visibility on the restore after the endpoint claim."""
+    from dataclasses import replace
+
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    wanted = replace(seed, case_id="arg-visibility-wanted", owner_id="outside-worker")
+    unrelated = replace(wanted, case_id="arg-visibility-unrelated")
+    held = replace(seed, case_id="arg-visibility-worker")
+    chosen = wanted if matched else unrelated
+    database = replace(database, cases=(wanted, unrelated, held))
+    with apps.published(document, core_runner, "maximum") as published:
+        unit, app_id = published.unit, published.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        menu = operations.held_app(unit, app_id).get_module(0)
+        position = next(i for i, form in enumerate(menu.forms) if form.name["en"] == EVERY_TIME)
+        states = [
+            ("session_endpoint_id", "claim_then_visibility"),
+            ("form_filter", f"count(instance('casedb')/casedb/case[@case_id='{wanted.case_id}']) > 0"),
+        ]
+        _pages.save_form_attributes(author, app_id, 0, position, states, "give a batch form a worker-restore condition")
+        form = operations.held_app(unit, app_id).get_module(0).get_form(position)
+        assert form.form_filter == states[1][1] and form.respect_relevancy
+        label = "revealed-by-claim" if matched else "hidden-after-claim"
+        with apps.served(published, formplayer_runner, database=database, label=label) as served, served.run(label):
+            web = apps.web(formplayer_runner, served)
+            opened = web.navigate([], route="get_endpoint", endpoint_id="claim_then_visibility",
+                                  endpoint_args={"selected_cases": chosen.case_id})
+            claims = [request.values("case_id") for request in served.hq.claims]
+            evidence("claim-and-destination", {"response": opened, "claims": claims})
+            assert claims == [(chosen.case_id,)]
+            if matched:
+                assert screen_kind(opened) == "form" and opened["title"] == EVERY_TIME, opened
+                result = web.submit(opened["session_id"], {})
+                assert result["status"] == "success", result
+                effects = _held(served.domain, [wanted.case_id, unrelated.case_id, held.case_id])
+                assert effects[wanted.case_id]["closed"]
+                assert not effects[unrelated.case_id]["closed"] and not effects[held.case_id]["closed"]
+            else:
+                assert screen_kind(opened) != "form", opened
+                assert not served.hq.submissions
+
+
 @pytest.mark.reader("webapps")
 def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_id(
     hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence,
