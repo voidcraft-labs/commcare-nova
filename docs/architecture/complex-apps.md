@@ -1102,6 +1102,15 @@ FormActions-driven blocks, with its single collision guard reading the direct
 the XForm source on both export paths, at nested container paths, never at
 bare `/data/case`.
 
+Basic Case Management appends the selected case’s update after the authored
+blocks. When both save ordinary properties of the same record, Core and HQ
+apply the authored block first. The later answer can replace it, even with
+an empty string. HQ’s update checks whether the answer node is present, so
+a question hidden by form logic omits the later write. Signed Preview keeps
+the same distinction and submits the two effects in their published order.
+Vellum’s Save to Case plan feature must be enabled for its editor to retain
+the block’s case ID calculation when it saves the form.
+
 HQ's basic case builder ignores `OpenSubCaseAction.relationship`, so a basic
 child case is always `child`. An extension case is a case operation: a Save to
 Case block whose case id is `uuid()` (or the id an answer keys it by), or an
