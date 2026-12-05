@@ -318,6 +318,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/basic-android-case-property-name`,
 		"schema:UpdateCaseAction.update",
 	),
+	androidWorkerKey: take(
+		`${F}/basic-worker-android-case-property-name`,
+		"schema:UpdateCaseAction.update",
+	),
 	androidChildKey: take(
 		`${F}/basic-child-android-case-property-name`,
 		"schema:OpenSubCaseAction.case_properties",
@@ -2319,12 +2323,14 @@ function readUpdateMap(
 			via !== undefined && (property === "name" || property === "owner_id");
 		const categoryOrState = property === "category" || property === "state";
 		const androidKey =
-			slot === "own" &&
+			(slot === "own" || slot === "usercase") &&
 			propertyNameClass(property) === "non-ascii" &&
 			property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 			advancedCasePropertyNeedsAndroid(property);
 		let androidClaim: Claim<"take"> | undefined;
-		if (androidKey) {
+		if (androidKey && slot === "usercase") {
+			androidClaim = BASIC_CLAIMS.androidWorkerKey;
+		} else if (androidKey) {
 			const question = cursor.peek("question_path");
 			firstEditorMappings ??= firstBasicEditorMappings(
 				r.form.json.peek("actions"),
@@ -2396,11 +2402,9 @@ function readUpdateMap(
 				continue;
 			}
 		}
-		// The worker's record takes a write only to a worker property the reading
-		// declares (`worldEntities.ts::holdsWorkerRecordWrite`). The name and
-		// owner are case facets, and profile sync can change them later.
-		// A key read from an upload names an
-		// attachment, which is the upload question's row.
+		// The name and owner are case facets. A key read from an upload
+		// names an attachment. Other worker case updates follow the case
+		// property grammar, and managed fields have their own lifecycle.
 		if (
 			slot === "usercase" &&
 			!facet &&

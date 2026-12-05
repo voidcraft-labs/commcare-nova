@@ -13,6 +13,7 @@ import {
 	usercaseRecord,
 	usercaseValuesBySlug,
 } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression/builders";
 
 const U1 = testUuid("worker-property-one");
 const U2 = testUuid("worker-property-two");
@@ -71,11 +72,7 @@ describe("usercaseCaseType", () => {
 		expect(names(doc([]))).not.toContain("name");
 	});
 
-	it("leaves external_id off, because HQ never writes it", () => {
-		// HQ FINDS a usercase by external id but never writes one
-		// (`_get_user_case_fields` sets it nowhere, `create_usercase` passes it
-		// nowhere). Writing it would make `external_id = ''` answer one way in
-		// Preview and the other in the field.
+	it("keeps external_id in the case's reserved column", () => {
 		expect(names(doc([]))).not.toContain("external_id");
 	});
 
@@ -87,6 +84,43 @@ describe("usercaseCaseType", () => {
 		expect(names(withProperties)).toEqual(
 			expect.arrayContaining(["clinic_code", "cadre"]),
 		);
+	});
+
+	it("stores exact case-only keys without seeding them from the worker profile", () => {
+		const source = doc([{ uuid: U1, slug: "region", label: "Profile region" }]);
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		source.forms[form].caseOperations = [
+			{
+				uuid: testUuid("worker-case-only-keys"),
+				id: "worker_values",
+				action: "update",
+				caseType: "commcare-user",
+				target: { kind: "worker-record" },
+				writes: ["Region", "notaЖ"].map((property) => ({
+					property,
+					value: term(literal("From the form")),
+				})),
+			},
+		];
+		expect(names(source)).toEqual(
+			expect.arrayContaining(["region", "Region", "notaЖ"]),
+		);
+		const profile = usercaseRecord(
+			{
+				id: "worker",
+				username: "worker",
+				personName: "Worker",
+				email: "",
+				locationIds: [],
+			},
+			{ [U1]: "From the profile" },
+			source,
+			null,
+		);
+		expect(profile.region).toBe("From the profile");
+		expect(profile).not.toHaveProperty("Region");
+		expect(profile).not.toHaveProperty("notaЖ");
 	});
 
 	it("derives text slots for this worker-property catalog", () => {

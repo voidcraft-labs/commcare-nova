@@ -1667,10 +1667,12 @@ function refusedRowKey(
 		target.kind === "worker-record"
 	)
 		return undefined;
-	if (targetsWorkerRecord(target))
+	if (targetsWorkerRecord(target)) {
+		if (sourceWritePropertyProblem(property) !== undefined) return "outside";
 		return holdsWorkerRecordWrite(property)
 			? undefined
 			: SAVE_TO_CASE_CLAIMS.workerKey;
+	}
 	if (property === "case_name" || property === "owner_id") return undefined;
 	// A row HQ's form builder reads as the block's close
 	// (`questionId.ts::sourceWritePropertyProblem`), which no block Nova

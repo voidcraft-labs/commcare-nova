@@ -11,6 +11,7 @@ import {
 } from "@/lib/case-store";
 import { createExplicitBlankApp } from "@/lib/db/appGenesis";
 import { commitAppProjectMove } from "@/lib/db/apps";
+import { updateCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import {
@@ -417,12 +418,128 @@ it("preserves a closed worker row and refuses duplicate semantic identities", as
 		},
 	});
 	const duplicated = await rows(app.appId);
-	await expect(ensure(app)).rejects.toThrow("More than one worker record");
+	expect(await ensure(app)).toEqual({ created: false, changed: 0, stored: {} });
 	await expect(
 		store.applySubmission(await workerSubmissionArgs(app)),
 	).rejects.toThrow("More than one worker record");
 	expect(await rows(app.appId)).toEqual(duplicated);
 });
+
+it("reopens the same worker case on active profile sync", async () => {
+	const app = await create();
+	await ensure(app);
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	const [original] = await rows(app.appId);
+	await store.closeWorkerProfile?.(app.appId);
+	expect((await rows(app.appId))[0]).toMatchObject({
+		case_id: original.case_id,
+		status: "closed",
+	});
+	await ensure(app);
+	expect((await rows(app.appId))[0].status).toBe("closed");
+	const synced = await syncUsercaseRow(store, {
+		appId: app.appId,
+		worker: WORKER,
+		authored: {},
+		doc: app.doc,
+		projectSpace: null,
+	});
+	expect(synced.created).toBe(false);
+	expect(await rows(app.appId)).toEqual([
+		expect.objectContaining({ case_id: original.case_id, status: "open" }),
+	]);
+});
+
+it.each(["external_id", "hq_user_id"] as const)(
+	"keeps a signed %s write and creates the replacement only when the profile syncs",
+	async (property) => {
+		const app = await create();
+		await ensure(app);
+		const [initial] = await rows(app.appId);
+		const [form] = Object.values(app.doc.forms);
+		const [operation] = form.caseOperations ?? [];
+		const [write] = operation?.writes ?? [];
+		if (!operation || !write)
+			throw new Error("The form needs a worker update.");
+		const saved = await applyBlueprintChangeProposal({
+			appId: app.appId,
+			userId: ACTOR,
+			expectedProjectId: PROJECT,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: {
+				mutations: updateCaseOperationMutations(app.doc, form.uuid, {
+					...operation,
+					writes: [{ ...write, property }],
+				}),
+			},
+		});
+		const doc = saved.committedDoc;
+		const answer = "alternate-worker-key";
+		const mutation = await openedSubmission(app.appId, doc, (engine) =>
+			engine.setValue(`/data/${doc.fields[app.fieldUuid].id}`, answer),
+		);
+		const result = await submitOpened(mutation, app.appId, doc);
+		if (result.kind !== "survey")
+			throw new Error(
+				`Worker rekey submission failed: ${JSON.stringify(result)}`,
+			);
+		const physical = async () =>
+			(
+				await h
+					.pool()
+					.query(
+						"SELECT case_id, external_id, worker_profile_origin_id, properties FROM cases WHERE app_id=$1 AND case_type='commcare-user'",
+						[app.appId],
+					)
+			).rows;
+		const [updated] = await physical();
+		expect(updated).toMatchObject({
+			case_id: initial.case_id,
+			external_id: answer,
+			worker_profile_origin_id: ACTOR,
+			properties: { hq_user_id: property === "hq_user_id" ? answer : ACTOR },
+		});
+		const ensured = await ensure({ ...app, doc });
+		expect(ensured.created).toBe(false);
+		expect(ensured.stored?.external_id).toBe(
+			property === "external_id" ? answer : undefined,
+		);
+		expect(await physical()).toEqual([updated]);
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		const args = {
+			appId: app.appId,
+			worker: WORKER,
+			authored: {},
+			doc,
+			projectSpace: null,
+		};
+		const synced = await Promise.all([
+			syncUsercaseRow(store, args),
+			syncUsercaseRow(store, args),
+		]);
+		expect(synced.filter(({ created }) => created)).toHaveLength(1);
+		const after = await physical();
+		expect(after).toHaveLength(2);
+		expect(after.find(({ case_id }) => case_id === initial.case_id)).toEqual(
+			updated,
+		);
+		const replacement = after.find(
+			({ case_id }) => case_id !== initial.case_id,
+		);
+		expect(replacement).toMatchObject({
+			external_id: ACTOR,
+			worker_profile_origin_id: ACTOR,
+			properties: { hq_user_id: ACTOR },
+		});
+		expect(await store.readWorkerProfileCaseId?.(app.appId)).toBe(
+			replacement.case_id,
+		);
+		expect((await ensure({ ...app, doc })).stored?.external_id).toBe(
+			property === "external_id" ? undefined : ACTOR,
+		);
+	},
+);
 
 it("does not write a normal case whose id happens to equal the worker id", async () => {
 	const app = await create();
@@ -498,7 +615,7 @@ it("refuses a matching worker record owned by another worker", async () => {
 	expect(await ensure(app)).toMatchObject({
 		created: false,
 		changed: 0,
-		stored: undefined,
+		stored: {},
 	});
 	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
 	await expect(

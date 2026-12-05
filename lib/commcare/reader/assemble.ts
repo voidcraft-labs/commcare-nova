@@ -1471,7 +1471,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		apply: menuAndFormIdsAsRead,
 	},
 	{
-		/** A worker field the logic reads by name that no worker property names, and the read of a
+		/** A worker session field the logic reads by name that no worker property names, and the read of a
 		 *  worker property of that slug, labelled with it: both print one source, and the reader
 		 *  returns the second, minting the property as a re-read of the app does and reading each
 		 *  read by name of its slug as the property, as the gate holds a declared slug's read
@@ -1482,7 +1482,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 	},
 	{
 		/** A worker or location property as authored, and as a reading gives it: no export carries
-		 *  either, only the slug a read prints, so the reader returns each property the logic reads
+		 *  either, only the slug a read prints, so the reader returns the known properties the logic reads
 		 *  labelled with its slug, with no choices and no requirement, in the order of the slugs,
 		 *  and none that nothing reads (`worldEntities.ts::worldPropertiesAsRead`). It runs after
 		 *  `worker-fields-read-by-name-are-properties`. */

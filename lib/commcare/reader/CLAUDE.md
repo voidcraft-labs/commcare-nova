@@ -783,9 +783,9 @@ from what the reading is told and what the logic reads, so its canonical rows ru
 own functions (`worldEntities.ts::levelsFromHq`, `worldEntitiesFromReads`) over what a document's
 publish gives them (`levelsAsPublished`). Of worker names that differ only in capitalization, which
 CommCare keeps apart and HQ's user-data schema and the gate hold as one, a reading declares one
-property (`worldEntities.ts::heldWorkerSlugs`: the first written in code-unit order, else the first
-read) and holds each read of another as the name-backed read of its slug, which prints the same
-source. An entity a reading mints that the document did not hold
+profile property for a session read or a declaration known on re-read.
+A form can read and write exact worker case keys in both capitalizations independently of
+profile data. A case read with no matching profile declaration stays name-backed. An entity a reading mints that the document did not hold
 (a worker property for a field read by name) takes the UUID a re-read of the app mints under the
 app's own id, so a test that reads Nova's export whole passes `matchingResolver(doc.appId, …)`.
 
@@ -994,11 +994,8 @@ A change that holds one removes its line.
   `usercase_update` turned on beside Nova's export of one), or a later change in its repeat row that
   may be of its case. The gate refuses these because HQ's server applies a case's create before its
   other changes while a device applies them in form order, and it cannot prove the two cases apart.
-- **Names of the world that differ only in capitalization, where the gate holds one**: a write of
-  the worker's record to a second such name is refused at its form under
-  `forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`
-  (`caseManagement/index.ts::refuseWritesOfFoldedWorkerNames`); a `location_data` read of a second
-  such name, or of one the gate refuses for a location property, under
+- **Names of profile or place information that differ only in capitalization**: a
+  `location_data` read of another such name, or one the gate refuses for a location property, under
   `expressions-and-data/a-read-of-a-place-s-location-data-under-a-name-no-location-property-takes`
   (`worldEntities.ts::locationDataNameRefused`); a session read of the worker's `user/data/` under a
   second such name, or under one the gate refuses for a worker property, under

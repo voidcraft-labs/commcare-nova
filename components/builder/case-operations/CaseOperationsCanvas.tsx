@@ -64,7 +64,6 @@ import {
 import { useCaseOperations } from "@/lib/doc/hooks/useCaseOperations";
 import { useSharedFormOrigin } from "@/lib/doc/hooks/useFormEntryChoices";
 import { useFormFieldEntries } from "@/lib/doc/hooks/useFormFieldEntries";
-import { useUserProperties } from "@/lib/doc/hooks/useUserCollections";
 import { asUuid, type Uuid } from "@/lib/doc/types";
 import {
 	type CaseOperation,
@@ -79,12 +78,9 @@ import { operationFormFieldDecls } from "./formFieldScope";
 import { planKeyboardMove, type ReorderKey } from "./keyboardMove";
 import { OpeningCasesSection } from "./OpeningCasesSection";
 import { moveRefusalReason } from "./refusalCopy";
-import {
-	seedCaseOperation,
-	takenOperationIds,
-	workerRecordSeed,
-} from "./seeds";
+import { seedCaseOperation, takenOperationIds } from "./seeds";
 import { useOperationSentenceContext } from "./useOperationSentenceContext";
+import { WritePropertyPicker } from "./WritePropertyPicker";
 
 const CONTAINER_KIND = "case-operations";
 
@@ -429,7 +425,6 @@ export function CaseOperationsCanvas({
 					formUuid={formUuid}
 					operations={operations}
 					addVerdict={view.addVerdict}
-					writeValueType={view.writeValueType}
 					open={addOpen}
 					onOpenChange={setAddOpen}
 					onAdd={add}
@@ -481,16 +476,14 @@ type SessionChangeChoice =
 /**
  * Adding is chooser-first: the question is what the change DOES, because
  * that answer decides the action, the target, and which facets are legal.
- * Every choice lands a complete, valid change and opens it. Update the
- * worker's record joins the choices where the app declares worker
- * properties (`seeds.ts::workerRecordSeed`).
+ * Every choice lands a complete, valid change and opens it. An update to
+ * a worker's case can start with an existing property or a new case key.
  */
 function AddChangeControl({
 	moduleUuid,
 	formUuid,
 	operations,
 	addVerdict,
-	writeValueType,
 	open,
 	onOpenChange,
 	onAdd,
@@ -499,14 +492,14 @@ function AddChangeControl({
 	readonly formUuid: Uuid;
 	readonly operations: readonly CaseOperation[];
 	readonly addVerdict: ReturnType<typeof useCaseOperations>["addVerdict"];
-	readonly writeValueType: ReturnType<
-		typeof useCaseOperations
-	>["writeValueType"];
+
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
 	readonly onAdd: (operation: CaseOperation) => void;
 }) {
-	const [mode, setMode] = useState<"intent" | "create-type">("intent");
+	const [mode, setMode] = useState<
+		"intent" | "create-type" | "worker-property"
+	>("intent");
 	const moduleCaseType = useModuleCaseType(moduleUuid);
 	const sessionAvailable = useFormHasSessionCase(moduleUuid, formUuid);
 	const sessionCaseType =
@@ -555,34 +548,7 @@ function AddChangeControl({
 			close: choice("close-session"),
 		};
 	}, [addVerdict, operations, sessionCaseType, sessionReason]);
-	/* Update the worker's record is offered only where the app declares
-	 * worker properties; there it is the seed or the gate's reason. A form
-	 * holds one such update, so a second is refused by the gate in its own
-	 * words. */
-	const workerProperties = useUserProperties();
 	const fieldEntries = useFormFieldEntries(formUuid);
-	const workerChoice = useMemo<SessionChangeChoice | undefined>(() => {
-		const seed = workerRecordSeed(
-			workerProperties,
-			// The form's uuid names no case change, so every writer of the
-			// property counts toward the type its value must fit.
-			(property) => writeValueType(formUuid, USERCASE_CASE_TYPE, property),
-			operationFormFieldDecls(fieldEntries, undefined),
-		);
-		if (seed === undefined) return undefined;
-		const operation = seedCaseOperation(seed, takenOperationIds(operations));
-		const verdict = addVerdict(operation);
-		return verdict.ok
-			? { available: true, operation }
-			: { available: false, reason: verdict.reason };
-	}, [
-		addVerdict,
-		fieldEntries,
-		formUuid,
-		operations,
-		workerProperties,
-		writeValueType,
-	]);
 	/* Stable so `CaseTypePickerContent` can memoize the whole verdict map: it
 	 * asks once per offered case type, each ask is a whole-document validation,
 	 * and the picker re-renders on every keystroke in its create-new box. The
@@ -628,7 +594,35 @@ function AddChangeControl({
 				<span className="flex-1 text-left">Add a change</span>
 			</PopoverTrigger>
 			<PopoverContent align="start" className="w-[22rem] p-2">
-				{mode === "create-type" ? (
+				{mode === "worker-property" ? (
+					<>
+						<WritePropertyPicker
+							inMenu
+							caseTypeName={USERCASE_CASE_TYPE}
+							alreadyWritten={new Set()}
+							formFields={operationFormFieldDecls(fieldEntries, undefined)}
+							onChoose={(property, value) => {
+								const operation = seedCaseOperation(
+									{ kind: "update-worker-record", property, value },
+									takenOperationIds(operations),
+								);
+								const verdict = addVerdict(operation);
+								if (!verdict.ok) return verdict.reason;
+								onAdd(operation);
+								return undefined;
+							}}
+						/>
+						<Button
+							type="button"
+							variant="ghost"
+							onClick={() => setMode("intent")}
+							className="w-full justify-start text-[13px]"
+						>
+							<Icon icon={tablerArrowLeft} width="14" height="14" />
+							Back
+						</Button>
+					</>
+				) : mode === "create-type" ? (
 					<div className="space-y-2">
 						<p className="px-1 pt-1 text-[13px] leading-relaxed text-nova-text-secondary">
 							What kind of case does this form create?
@@ -691,24 +685,13 @@ function AddChangeControl({
 								}
 							}}
 						/>
-						{workerChoice !== undefined && (
-							<IntentRow
-								icon={tablerUser}
-								title="Update the worker's record"
-								detail={
-									workerChoice.available
-										? "Save answers onto the record of the worker filling in the form"
-										: workerChoice.reason
-								}
-								disabledReason={
-									workerChoice.available ? undefined : workerChoice.reason
-								}
-								dataAttribute="worker-record"
-								onClick={() => {
-									if (workerChoice.available) onAdd(workerChoice.operation);
-								}}
-							/>
-						)}
+						<IntentRow
+							icon={tablerUser}
+							title="Update the worker's record"
+							detail="Save answers onto the record of the worker filling in the form"
+							dataAttribute="worker-record"
+							onClick={() => setMode("worker-property")}
+						/>
 					</div>
 				)}
 			</PopoverContent>

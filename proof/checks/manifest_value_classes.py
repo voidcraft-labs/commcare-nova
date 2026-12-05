@@ -10346,26 +10346,6 @@ def reserved_save_to_case_key(use, manifest):
     )
 
 
-# The keys of the worker's own case CommCare HQ's user-case sync writes from the worker's profile
-# (``callcenter/sync_usercase.py::_get_user_case_fields``; ``lib/domain/usercase.ts::USERCASE_BUILT_IN_KEYS``).
-USERCASE_BUILT_IN_KEYS = frozenset(
-    {
-        "case_name",
-        "username",
-        "email",
-        "first_name",
-        "last_name",
-        "hq_user_id",
-        "language",
-        "phone_number",
-        "last_device_id_used",
-        "commcare_profile",
-        "commcare_location_id",
-        "commcare_location_ids",
-        "commcare_primary_case_sharing_id",
-        "commcare_project",
-    }
-)
 # The names HQ's user data refuses for a field (``custom_data_fields/models.py::SYSTEM_FIELDS``;
 # ``lib/domain/users.ts::USER_DATA_SYSTEM_FIELDS``) and the prefixes it refuses (``USER_DATA_RESERVED_PREFIXES``).
 USER_DATA_SYSTEM_FIELDS = frozenset(
@@ -10433,18 +10413,13 @@ HQ_PROPERTY = re.compile(r"[a-zA-Z][\w-]*\n?")
 
 
 def _no_worker_property(key):
-    """Whether the worker's record takes no write to ``key`` (``lib/commcare/reader/worldEntities.ts::
-    holdsWorkerRecordWrite``): a key HQ's user-case sync writes over, or a name no worker property takes. The two
-    ``hq_user_id`` HQ's sync writes over, and ``location_id``, a worker property's slug, the record holds in its
-    location column (``update-keys-location-id-hq-user-id``)."""
-    lowered = key.lower()
-    return (
-        key in USERCASE_BUILT_IN_KEYS
-        or WORKER_PROPERTY_SLUG.fullmatch(key) is None
-        or lowered in USER_DATA_SYSTEM_FIELDS
-        or lowered in RESERVED_CASE_PROPERTIES
-        or any(lowered.startswith(prefix) for prefix in USER_DATA_RESERVED_PREFIXES)
+    """A structural or invalid custom case key. Profile keys are writable as case properties."""
+    case_key = (
+        len(key) <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
+        and (AUTHORED_CASE_PROPERTY_NAME.fullmatch(key) is not None or _android_unicode_property(key))
+        and key not in {"name", "date-opened", "external-id"}
     )
+    return key in HQ_CASE_RESERVED_WORDS or not case_key
 
 
 def _hq_build_refuses_key(key):
@@ -15659,6 +15634,15 @@ def basic_child_android_unicode_key(use, manifest):
     )
 
 
+def basic_worker_android_unicode_key(use, manifest):
+    """Basic worker case writes keep their exact Android-readable key."""
+    at = _json(use)
+    written = _written_properties(at) if at is not None else None
+    return None if written is None else any(
+        slot == "worker" and _android_unicode_property(name) for slot, _, name in written
+    )
+
+
 def non_ascii_core_name_key(use, manifest):
     """Non-ASCII XML names outside the witnessed basic runtime refusal."""
     at = _json(use)
@@ -15666,7 +15650,7 @@ def non_ascii_core_name_key(use, manifest):
     return None if written is None else any(
         _non_ascii_core_name(property_name)
         and not _advanced_android_unicode_property(slot, key, property_name)
-        and not (slot in ("own", "child") and _android_unicode_property(property_name))
+        and not (slot in ("own", "child", "worker") and _android_unicode_property(property_name))
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
         for slot, key, property_name in written
@@ -17606,6 +17590,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/advanced-case-property-unicode-name": advanced_android_unicode_key,
     "forms-and-case-writes/basic-android-secondary-case-property-name": basic_secondary_android_unicode_key,
     "forms-and-case-writes/basic-android-case-property-name": basic_android_unicode_key,
+    "forms-and-case-writes/basic-worker-android-case-property-name": basic_worker_android_unicode_key,
     "forms-and-case-writes/basic-child-android-case-property-name": basic_child_android_unicode_key,
     "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_editor_mapping,
     "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_editor_mapping,

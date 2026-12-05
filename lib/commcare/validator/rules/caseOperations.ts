@@ -89,10 +89,8 @@ import {
 	sameCaseWriteKey,
 	type TargetedCaseOperation,
 	targetsCaseIdWithoutTypeAssertion,
-	USERCASE_BUILT_IN_KEYS,
 	USERCASE_CASE_TYPE,
 	type Uuid,
-	userPropertiesOf,
 } from "@/lib/domain";
 import {
 	chainLoadOfTarget,
@@ -151,6 +149,7 @@ import {
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { WRITABLE_STANDARD_CASE_PROPERTY_WORDS } from "@/lib/domain/standardCaseProperties";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
 import {
 	entryDatumIdResolver,
@@ -778,7 +777,11 @@ function validateOperation(
 		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "op" &&
 		priorCreates.has(operation.target.opUuid);
-	const workerRecord = addressesWorkerRecord(ctx.form, operation);
+	const workerRecord = addressesWorkerRecord(
+		ctx.form,
+		operation,
+		ctx.module.caseType,
+	);
 	const directWorker =
 		operation.action === "update" && operation.target.kind === "worker-record";
 	const directOpeningChoice = directSelectionId && directlyChosen;
@@ -1826,9 +1829,8 @@ function validateWriteProperty(
 }
 
 /**
- * A write to the worker's record saves one of the worker details the app
- * declares (Worker information in App setup), never one Nova keeps in step
- * with the worker's profile.
+ * A form can add case properties independently of the worker's profile.
+ * Managed and structural fields have separate behavior and validation.
  */
 function validateWorkerRecordProperty(
 	ctx: OperationRuleContext,
@@ -1837,28 +1839,13 @@ function validateWorkerRecordProperty(
 	errors: ValidationError[],
 ): void {
 	const location = { property: write.property, caseType: USERCASE_CASE_TYPE };
-	if (USERCASE_BUILT_IN_KEYS.includes(write.property)) {
-		errors.push(
-			opError(
-				ctx,
-				operation,
-				"USERCASE_WRITE_MANAGED_PROPERTY",
-				`“${operation.id}” in “${ctx.form.name}” saves to "${write.property}" on the worker's own record. Nova keeps that one in step with the worker's profile, so a value saved there is replaced the next time that worker changes. You can save to a worker detail you added under Worker information instead.`,
-				location,
-			),
-		);
-		return;
-	}
-	const declared = Object.values(userPropertiesOf(ctx.doc)).some(
-		(property) => property.slug === write.property,
-	);
-	if (declared) return;
+	if (workerRecordWriteNameAllowed(write.property)) return;
 	errors.push(
 		opError(
 			ctx,
 			operation,
-			"USERCASE_WRITE_UNDECLARED_PROPERTY",
-			`“${operation.id}” in “${ctx.form.name}” saves to "${write.property}" on the worker's own record, but no worker detail by that name exists. You can add it under Worker information in App setup, or save to one that is already there.`,
+			"CASE_OPERATION_UNKNOWN_PROPERTY",
+			`“${operation.id}” in “${ctx.form.name}” cannot save to "${write.property}" on the worker's record. Choose a valid case property name.`,
 			location,
 		),
 	);

@@ -1146,15 +1146,16 @@ export function CaseOperationDetailCanvas({
 								caseTypeName={destination}
 								alreadyWritten={destinationWrittenProperties(operation)}
 								formFields={formFields}
-								onChoose={(property, value) =>
+								onChoose={(property, value) => {
 									commit({
 										...operation,
 										writes: [
 											...(operation.writes ?? []),
 											seedCaseOperationWrite(property, value),
 										],
-									})
-								}
+									});
+									return undefined;
+								}}
 							/>
 						)}
 					</div>

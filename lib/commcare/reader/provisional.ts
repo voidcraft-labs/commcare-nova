@@ -38,7 +38,6 @@ import { inventoryIndex } from "../surface/inventory";
 import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
-import { workerRecordWriteSlugs } from "./caseManagement";
 import type { ReadContext } from "./context";
 import { readerDefect } from "./defects";
 import {
@@ -56,6 +55,7 @@ import {
 	instanceIdsRead,
 	unreadDeclarationUse,
 } from "./expressions/surfaceUses";
+import { externalKey } from "./identity";
 import { pointerToken } from "./jsonCursor";
 import { manifestFindingOf } from "./languages";
 import {
@@ -1240,7 +1240,7 @@ function* resolveFilteredChoices(
  * the expression reader is kept only for what it learns the app reads of the worker and of
  * places, which the drafts then hold, together with the worker properties the searches' filter
  * rows read, which the search stage names (`searchRowUserFields`), and the worker properties
- * the writes of the worker's record save to (`caseManagement/index.ts::workerRecordWriteSlugs`),
+ * only the worker profile fields supported by session reads or retained identity,
  * which the gate holds to a declared one; the second, over the
  * document that holds them, is the reading, and the one applied.
  */
@@ -1281,7 +1281,14 @@ export function* bindExpressionsSteps(
 				...first.worldReads.sessionUserFields,
 				...rows.sessionUserFields,
 			],
-			writtenUserFields: workerRecordWriteSlugs(ctx),
+			knownWorkerFields: [
+				...first.worldReads.userFields,
+				...rows.userFields,
+			].filter(
+				(slug) =>
+					ctx.input.resolver.knownUuidOf?.(externalKey.userProperty(slug)) !==
+					undefined,
+			),
 		},
 		ctx.identities,
 	);
