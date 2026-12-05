@@ -127,6 +127,7 @@ export interface RelationPathCompileContext {
 	reading?: CaseReading;
 	/** The completed Search stores its cases and indices apart from casedb. */
 	sealedSearchResults?: true;
+	deviceCaseMetadata?: true;
 	/** Relation-walk nesting depth — see file header for the alias-isolation rationale. */
 	relationPathDepth?: number;
 	/**
@@ -155,6 +156,7 @@ export interface RelationPathContextSource {
 	readonly anchorAlias: string;
 	readonly reading?: CaseReading;
 	readonly sealedSearchResults?: true;
+	readonly deviceCaseMetadata?: true;
 	readonly relationPathDepth?: number;
 	readonly restrictToRestoreScope?: <QB>(qb: QB, casesAlias: string) => QB;
 }
@@ -184,6 +186,7 @@ export function relationPathContextFrom(
 		anchorAlias: overrides?.anchorAlias ?? source.anchorAlias,
 		reading: source.reading,
 		sealedSearchResults: source.sealedSearchResults,
+		deviceCaseMetadata: source.deviceCaseMetadata,
 		relationPathDepth:
 			overrides?.relationPathDepth ?? source.relationPathDepth ?? 0,
 		...(source.restrictToRestoreScope === undefined
@@ -688,7 +691,8 @@ function deviceMetadataProjection(
 	alias: string,
 ) {
 	return (
-		readsSubmittedDeviceCases(ctx.db)
+		(ctx.deviceCaseMetadata || readsSubmittedDeviceCases(ctx.db)) &&
+		!readsSealedResults(ctx)
 			? sql`${sql.ref(`${alias}.__nova_device_case_metadata`)}`
 			: sql`null::jsonb`
 	).as("__nova_device_case_metadata");
