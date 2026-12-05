@@ -4148,6 +4148,7 @@ async function resolveOperationProgram(
 						writesFromBasicUserProperties(instance.envelope) ||
 							instance.envelope.advancedWorkerLoad ||
 							instance.envelope.basicOwnNameDay ||
+							instance.envelope.nativeUpdateAnswerLeaves ||
 							instance.envelope.allowBlankRename ||
 							instance.envelope.blankSavesNothing ||
 							savedRename?.noRenameGuard
@@ -5740,6 +5741,7 @@ async function applyMutationEffect(
 					}),
 					...((entry.instance.envelope.basicOwnNameDay ||
 						entry.instance.envelope.advancedWorkerLoad ||
+						entry.instance.envelope.nativeUpdateAnswerLeaves ||
 						entry.instance.envelope.allowBlankRename ||
 						savedRename?.noRenameGuard) && {
 						allowBlankName: true,
