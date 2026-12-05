@@ -86,14 +86,24 @@ export const BATCH_DEEP_LINK_SEED = {
 	fixtureLabel: "Records sent by the link",
 } as const;
 
-export function buildBatchDeepLinkBlueprint(appId: string, inline = false) {
+type SearchLinkFixture = "batch" | "web-apps-inline" | "android-inline";
+
+export function buildBatchDeepLinkBlueprint(
+	appId: string,
+	kind: SearchLinkFixture = "batch",
+) {
 	const seed = BATCH_DEEP_LINK_SEED;
+	const inline = kind !== "batch";
+	const android = kind === "android-inline";
 	return buildDoc(
 		{
 			appId,
 			appName: seed.appName,
 			caseTypes: [{ name: seed.caseType, properties: [] }],
-			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			appSettings: {
+				...NEW_APP_SETTINGS,
+				runsOnlyOn: android ? "android" : "web-apps",
+			},
 			modules: [
 				{
 					name: seed.moduleName,
@@ -101,7 +111,7 @@ export function buildBatchDeepLinkBlueprint(appId: string, inline = false) {
 					...(inline && { caseSearchConfig: { formsReadSearch: true } }),
 					caseListConfig: {
 						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: { kind: "multiple", maximum: 2 },
+						...(!android && { selection: { kind: "multiple", maximum: 2 } }),
 						...(inline && {
 							searchInputs: [
 								simpleSearchInputDef(
@@ -128,8 +138,9 @@ export function buildBatchDeepLinkBlueprint(appId: string, inline = false) {
 												kind: "text",
 												id: "search_count",
 												label: seed.fixtureLabel,
-												default_value:
-													"count(instance('results:inline')/results/case)",
+												default_value: android
+													? "if(false(), count(instance('results:inline')/results/case), 'Search skipped')"
+													: "count(instance('results:inline')/results/case)",
 											}),
 										]
 									: []),

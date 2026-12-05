@@ -700,9 +700,18 @@ export function FormScreen(props: FormScreenProps) {
 	const mode = useEditMode();
 	const endpointSearches =
 		props.opening?.projection.endpointSearches ?? NO_SEARCH_FRAMES;
+	const device = usePreviewDevice();
+	const launch = usePreviewEntryPointLaunch();
+	// Android runs the endpoint stack without downloading its Search instances.
+	// A guarded read still opens when the form never evaluates that branch.
+	const androidLinkWithoutSearch =
+		device.platform === "android" &&
+		launch?.location.kind === "form" &&
+		launch.location.formUuid === screen.formUuid &&
+		launch.location.moduleUuid === screen.moduleUuid;
 	const needed = useMemo(
 		() =>
-			mode !== "preview" || draft
+			mode !== "preview" || draft || androidLinkWithoutSearch
 				? []
 				: [
 						...formSearchReads(source.doc, screen.formUuid, screen.moduleUuid),
@@ -712,6 +721,7 @@ export function FormScreen(props: FormScreenProps) {
 							!endpointSearches.some((frame) => frame.menu === menu),
 					),
 		[
+			androidLinkWithoutSearch,
 			draft,
 			endpointSearches,
 			mode,
@@ -727,7 +737,11 @@ export function FormScreen(props: FormScreenProps) {
 			completed={endpointSearches}
 		/>
 	) : (
-		<ReadyFormScreen {...props} searches={endpointSearches} />
+		<ReadyFormScreen
+			{...props}
+			searches={endpointSearches}
+			androidLinkWithoutSearch={androidLinkWithoutSearch}
+		/>
 	);
 }
 
@@ -739,7 +753,11 @@ function ReadyFormScreen({
 	projection,
 	onReopen,
 	searches,
-}: FormScreenProps & { searches: readonly CompletedFormSearch[] }) {
+	androidLinkWithoutSearch,
+}: FormScreenProps & {
+	searches: readonly CompletedFormSearch[];
+	androidLinkWithoutSearch?: boolean;
+}) {
 	const { formUuid, moduleUuid } = screen;
 	const resumedOpening = draft?.opened;
 	const { showIncompleteForms, showSavedForms } = useAppSettings();
@@ -917,6 +935,7 @@ function ReadyFormScreen({
 	 * captures its search answers once, at activation. */
 	const readsSearchDefaults =
 		mode === "preview" &&
+		!androidLinkWithoutSearch &&
 		endpointSearch === undefined &&
 		formOpensSearchScreen({
 			admission: noMatchesAdmission,
@@ -956,7 +975,7 @@ function ReadyFormScreen({
 	 * the screen's state and shown in place of the form, never an error
 	 * leaving the render. */
 	const searchAnswersRead = useMemo(() => {
-		if (mode !== "preview") return undefined;
+		if (mode !== "preview" || androidLinkWithoutSearch) return undefined;
 		if (endpointSearch)
 			return { kind: "read", value: new Map(endpointSearch.answers) } as const;
 		return readFormSearchAnswers({
@@ -983,6 +1002,7 @@ function ReadyFormScreen({
 		});
 	}, [
 		mode,
+		androidLinkWithoutSearch,
 		endpointSearch,
 		noMatchesAdmission,
 		hostSearchInputs,
@@ -1011,12 +1031,13 @@ function ReadyFormScreen({
 	const readsSearchResults = useMemo(
 		() =>
 			mode === "preview" &&
+			!androidLinkWithoutSearch &&
 			mod !== undefined &&
 			formUuid !== undefined &&
 			moduleFormsReadSearch(mod) &&
 			formSearchReads(menuSource.doc, formUuid, moduleUuid).get(moduleUuid)
 				?.readsResults === true,
-		[mode, mod, formUuid, menuSource.doc, moduleUuid],
+		[mode, androidLinkWithoutSearch, mod, formUuid, menuSource.doc, moduleUuid],
 	);
 	const endpointResults = endpointSearch?.results;
 	const searchResultsRefused =

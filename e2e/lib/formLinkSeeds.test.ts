@@ -41,7 +41,11 @@ const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 	],
 	[
 		"deep links with inline Search and batch selection",
-		buildBatchDeepLinkBlueprint("batch-inline-deep-links", true),
+		buildBatchDeepLinkBlueprint("batch-inline-deep-links", "web-apps-inline"),
+	],
+	[
+		"Android deep link with a guarded inline Search read",
+		buildBatchDeepLinkBlueprint("android-inline-deep-link", "android-inline"),
 	],
 ];
 

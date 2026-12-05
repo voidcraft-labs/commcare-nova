@@ -203,6 +203,7 @@ export type PreviewDataRefusalSubject =
 			readonly fieldUuid?: Uuid;
 	  }
 	| { readonly kind: "search-answers" }
+	| { readonly kind: "search-results" }
 	/** The Search field that lost its choice on the last refresh pass, or whose dates could not open. */
 	| {
 			readonly kind:
@@ -257,6 +258,7 @@ export function previewDataRefusalSubject(
 	if (instanceId === SESSION_INSTANCE_ID) return { kind: "worker-information" };
 	if (instanceId.startsWith(SEARCH_INPUT_INSTANCE_PREFIX))
 		return { kind: "search-answers" };
+	if (instanceId.startsWith("results:")) return { kind: "search-results" };
 	const table = lookupData?.naming.tables.find(
 		(candidate) =>
 			candidate.xformInstanceId === instanceId ||

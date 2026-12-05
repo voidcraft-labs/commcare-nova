@@ -22,6 +22,7 @@ export const SMOKE_PROFILES = [
 	"deep-links",
 	"batch-deep-link",
 	"batch-inline-deep-link",
+	"android-inline-deep-link",
 	"list-icon-action",
 	"forms-read-search",
 	"advanced-inline-search",

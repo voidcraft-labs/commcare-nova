@@ -393,6 +393,11 @@ function evalInvoke(
 		}
 		const instance = ctx.resolveXPathInstance(instanceId);
 		if (!instance) {
+			if (
+				instanceId.startsWith("results:") ||
+				instanceId.startsWith("search-input:")
+			)
+				throw new XPathInvalidPathError(instanceId);
 			throw new Error(
 				`Unsupported XPath instance in Preview: instance('${instanceId}')`,
 			);

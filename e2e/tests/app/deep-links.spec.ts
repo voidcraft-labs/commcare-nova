@@ -377,3 +377,28 @@ for (const [profile, title] of [
 		await expect(page).toHaveURL(new RegExp(`/build/${appId}$`));
 	});
 }
+
+test("an Android link opens a form that skips its guarded inline Search read", {
+	tag: "@seed:android-inline-deep-link",
+}, async ({ scenario, page }) => {
+	const { route, appId } = seedFor(scenario, "android-inline-deep-link");
+	const seed = BATCH_DEEP_LINK_SEED;
+	await openBuilder(page, route);
+	await page
+		.getByRole("combobox", { name: `${seed.moduleName} cases`, exact: true })
+		.click();
+	await page.getByRole("option", { name: "Bravo", exact: true }).click();
+	await page
+		.getByRole("button", { name: "Test in Preview", exact: true })
+		.click();
+	await expect(page).toHaveURL(new RegExp(`/build/${appId}/${seed.formUuid}$`));
+	const form = page.locator("main");
+	await expect(
+		form.getByRole("textbox", { name: seed.fixtureLabel }),
+	).toHaveValue("Search skipped");
+	await form
+		.getByRole("textbox", { name: seed.fieldLabel })
+		.fill("Visit complete");
+	await form.getByRole("button", { name: "Submit", exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(`/build/${appId}$`));
+});

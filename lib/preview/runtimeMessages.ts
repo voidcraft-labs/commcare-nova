@@ -1034,6 +1034,8 @@ export function dataRefusalCopy(
 			};
 		case "search-answers":
 			return { title, body: body("dataRefusalSearchAnswers") };
+		case "search-results":
+			return { title, body: body("searchResultsRefusalBody") };
 		case "starting-range":
 			return {
 				title,

@@ -11,7 +11,7 @@ import {
 } from "../../engine/xpathInstances";
 import { evaluateAsync } from "../asyncEvaluator";
 import { evaluate, evaluateRuntime } from "../evaluator";
-import { isXPathNodeSet } from "../runtimeValues";
+import { isXPathNodeSet, XPathInvalidPathError } from "../runtimeValues";
 import type { EvalContext } from "../types";
 
 function repeatedInstance() {
@@ -141,6 +141,21 @@ function context(
 }
 
 describe("structural XPath evaluation", () => {
+	it.each(["results:inline", "results:visits", "search-input:results:inline"])(
+		"reads a missing %s instance only on the selected branch",
+		(instanceId) => {
+			const ctx = {
+				...contextForRoot(repeatedInstance()),
+				resolveXPathInstance: () => undefined,
+			};
+			const read = `count(instance('${instanceId}')/*)`;
+			expect(evaluate(`if(false(), ${read}, 'skipped')`, ctx)).toBe("skipped");
+			expect(() => evaluate(`if(true(), ${read}, 'skipped')`, ctx)).toThrow(
+				new XPathInvalidPathError(instanceId),
+			);
+		},
+	);
+
 	it("projects the emitted primary-instance root attributes", () => {
 		const data = new DataInstance(
 			xformDataRootRuntimeAttributes("Household Follow-up"),
