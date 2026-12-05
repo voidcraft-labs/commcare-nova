@@ -1,4 +1,4 @@
-/** Old snapshots could omit a search name or result mode that the adopted HQ app carried.
+/** Old snapshots could omit a search name that the adopted HQ menu still carried.
  * The outer exact-source conversion authenticates the frozen facts and reruns
  * their selector inside the fenced transaction. */
 export function convertSearchResults(
@@ -16,10 +16,8 @@ export function convertSearchResults(
 			"Search name conversion requires its app, Project and verified adoption sources.",
 		);
 	const names = new Map();
-	const modes = new Set();
 	for (const target of settings.searchResults.targets) {
 		if (target.app_id !== appId || target.project_id !== projectId) continue;
-		if (target.resultMode != null) modes.add(target.resultMode);
 		for (const { menu, name } of target.menus) {
 			if (names.has(menu) && names.get(menu) !== name)
 				throw new Error(
@@ -36,19 +34,5 @@ export function convertSearchResults(
 		if (modules === snapshot.modules) modules = { ...modules };
 		modules[id] = { ...menu, searchResultsName: name };
 	}
-	if (modes.size > 1 && snapshot.appSettings?.searchResultMode === undefined)
-		throw new Error(
-			"Two active adoptions disagree about Search indexing. Compare the retained sources before cutover.",
-		);
-	const takesUnindexed =
-		modes.has("unindexed") &&
-		snapshot.appSettings?.searchResultMode === undefined;
-	if (modules === snapshot.modules && !takesUnindexed) return snapshot;
-	return {
-		...snapshot,
-		modules,
-		...(takesUnindexed && {
-			appSettings: { ...snapshot.appSettings, searchResultMode: "unindexed" },
-		}),
-	};
+	return modules === snapshot.modules ? snapshot : { ...snapshot, modules };
 }
