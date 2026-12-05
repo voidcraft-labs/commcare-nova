@@ -6,8 +6,10 @@ import {
 	NEW_APP_SETTINGS,
 	plainColumn,
 	proseText,
+	simpleSearchInputDef,
 	tileCell,
 } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { buildDoc, f } from "./docHelpers";
 
 const uuid = (name: string) => testUuid(`list-icon-visits-${name}`);
@@ -101,6 +103,44 @@ export function listIconVisits(appId: string, assetId: MediaAssetId) {
 			},
 		},
 	};
+}
+
+export function listIconSearchRejection(appId: string, assetId: MediaAssetId) {
+	const doc = listIconVisits(appId, assetId);
+	const origin = doc.modules[visitActionModule];
+	const destination = uuid("visit-search");
+	const name = plainColumn(uuid("destination-name"), "case_name", "Visit");
+	doc.moduleOrder.push(destination);
+	doc.formOrder[visitActionModule] = [];
+	doc.formOrder[destination] = [visitActionForm];
+	doc.modules[destination] = {
+		...origin,
+		uuid: destination,
+		id: "visit_search",
+		name: "Visit Search",
+		caseSearchConfig: { formsReadSearch: true },
+		caseListConfig: {
+			...caseListOf([name]),
+			searchInputs: [
+				simpleSearchInputDef(
+					uuid("destination-query"),
+					"name",
+					"Name",
+					"text",
+					"case_name",
+				),
+			],
+			searchFilters: [
+				{
+					uuid: uuid("destination-first-visit"),
+					target: { kind: "property", property: "case_name" },
+					value: term(literal("First visit")),
+				},
+			],
+		},
+	};
+	origin.caseListMenuItem = {};
+	return doc;
 }
 
 export function groupedListIconVisits(appId: string, assetId: MediaAssetId) {

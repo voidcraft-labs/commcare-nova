@@ -661,6 +661,15 @@ export function tileCellFor(
 	return column.tile;
 }
 
+/** Web Apps reads the heading cell at the same index as the tapped body cell. */
+export function groupedTileHeaderForBodyColumn<T extends string>(
+	headingColumns: readonly T[],
+	bodyColumns: readonly T[],
+	bodyColumn: T,
+): T | undefined {
+	return headingColumns[bodyColumns.indexOf(bodyColumn)];
+}
+
 /**
  * Whether a Results tile cell draws only on Android. HQ writes an
  * `invisible` field (a cell marked `androidOnly`) and an `address` (a map

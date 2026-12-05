@@ -585,7 +585,9 @@ export async function launchEntryPointAction(input: {
 					fixture.cardinality === "one" &&
 					!initialFixture.selectableIds?.includes(selection.caseIds[0])
 				)
-					return resumeAtSearch();
+					return icon
+						? { kind: "list-icon-stopped", caseId: selection.caseIds[0] }
+						: resumeAtSearch();
 				const locale = effectiveAppLocalization(doc.localization);
 				const language = locale.languageOrder.find(
 					(tag) => locale.wireCodes[tag] === context.device.appLanguage,
@@ -639,10 +641,7 @@ export async function launchEntryPointAction(input: {
 				);
 				if (unavailableCaseId !== undefined) {
 					if (icon)
-						return {
-							kind: "refused",
-							message: `Search couldn't select case “${unavailableCaseId}” from this link.`,
-						};
+						return { kind: "list-icon-stopped", caseId: unavailableCaseId };
 					return resumeAtSearch({
 						moduleUuid: fixture.searchModuleUuid,
 						state: {

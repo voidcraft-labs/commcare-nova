@@ -81,7 +81,7 @@ export interface EntryPointPreviewLaunch {
 	 *  opens without their saved values and without a persistent case tile. */
 	readonly blankCaseIds?: readonly string[];
 }
-export type EntryPointLaunchResult =
+export type PreparedEntryPointLaunch =
 	| {
 			readonly kind: "ready";
 			readonly launch: EntryPointPreviewLaunch;
@@ -94,3 +94,7 @@ export type EntryPointLaunchResult =
 			readonly blankCaseIds: readonly string[];
 	  }
 	| { readonly kind: "refused"; readonly message: string };
+
+export type EntryPointLaunchResult =
+	| PreparedEntryPointLaunch
+	| { readonly kind: "list-icon-stopped"; readonly caseId: string };
