@@ -614,6 +614,36 @@ describe("Preview structural XPath instances", () => {
 		).toBe("Northern");
 	});
 
+	it("gives positional Search choices the same nodes and order through both aliases", () => {
+		const instances = searchScreenXPathInstances({
+			session: previewSessionValues(
+				previewAsMe({
+					id: "worker-1",
+					name: "Amara",
+					email: "amara@example.test",
+				}),
+				webAppsDevice(),
+			),
+			answers: new Map([
+				["b", "district-two"],
+				["a", "district-one"],
+			]),
+		});
+		expect(instances.get("search-input")).toBe(
+			instances.get(SEARCH_INPUT_INSTANCE_ID),
+		);
+		const ctx = context(instances);
+		expect(evaluate("instance('search-input')/input/field[1]/@name", ctx)).toBe(
+			"a",
+		);
+		expect(
+			evaluate(
+				"count(instance('search-input')/input/field[count(instance('search-input:results')/input/field) = 1])",
+				ctx,
+			),
+		).toBe(2);
+	});
+
 	it("projects lookup fixtures under their XForm-local table tag", () => {
 		const data = regionsLookup();
 		const instances = lookupXPathInstances(data);

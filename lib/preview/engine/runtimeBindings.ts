@@ -218,7 +218,11 @@ export function searchInputInstanceValues(
 	const values = new Map(
 		withSearchInputExpressionValues(searchInputs, inputValues, encoding),
 	);
+	const ordered = new Map<string, string>();
 	for (const input of searchInputs) {
+		const value = values.get(input.name);
+		if (value !== undefined) ordered.set(input.name, value);
+		values.delete(input.name);
 		if (input.kind === "hidden") continue;
 		values.delete(searchForBlankKey(input.name));
 		if (input.type !== "date-range") continue;
@@ -227,7 +231,7 @@ export function searchInputInstanceValues(
 		values.delete(searchDraftKey(input.name, "starting"));
 		values.delete(searchDraftKey(input.name, "opening"));
 	}
-	return values;
+	return new Map([...ordered, ...values]);
 }
 
 /**

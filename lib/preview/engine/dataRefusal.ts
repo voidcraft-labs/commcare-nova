@@ -80,6 +80,11 @@ export type PreviewDataRefusalReason =
 			readonly inputUuid: Uuid;
 			readonly input: string;
 	  }
+	| {
+			readonly kind: "ambiguous-search-choice";
+			readonly inputUuid: Uuid;
+			readonly input: string;
+	  }
 	/** A date-range Search field whose starting value Web Apps' date picker
 	 * cannot show as a pair of dates, so its screen does not open. */
 	| {
@@ -128,7 +133,9 @@ export class PreviewDataRefusal extends Error {
 												? `CommCare could not finish refreshing the choices for “${reason.input}”.`
 												: reason.kind === "ambiguous-spinner-answer"
 													? `Android cannot display several selected choices for “${reason.input}”.`
-													: "CommCare refuses this choice list: its table has no rows.",
+													: reason.kind === "ambiguous-search-choice"
+														? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
+														: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -208,7 +215,8 @@ export type PreviewDataRefusalSubject =
 			readonly kind:
 				| "starting-choice"
 				| "starting-range"
-				| "ambiguous-spinner-answer";
+				| "ambiguous-spinner-answer"
+				| "ambiguous-search-choice";
 			readonly input: string;
 	  }
 	/** A key of the worker's data the device holds none of: a place key of
@@ -248,7 +256,10 @@ export function previewDataRefusalSubject(
 	if (reason.kind === "owner-without-place") return { kind: "owner-place" };
 	if (reason.kind === "unreadable-starting-range")
 		return { kind: "starting-range", input: reason.input };
-	if (reason.kind === "ambiguous-spinner-answer")
+	if (
+		reason.kind === "ambiguous-spinner-answer" ||
+		reason.kind === "ambiguous-search-choice"
+	)
 		return { kind: reason.kind, input: reason.input };
 	if (reason.kind === "unoffered-starting-choice")
 		return { kind: "starting-choice", input: reason.input };
