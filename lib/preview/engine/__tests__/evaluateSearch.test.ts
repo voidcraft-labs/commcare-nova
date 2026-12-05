@@ -247,7 +247,7 @@ it("opens and submits the worker platform’s date-range values and keeps intern
 	const shown = await web();
 	expect(shown.draft).toContainEqual({
 		name: "dates:starting",
-		value: "__range__" + raw,
+		value: `__range__${raw}`,
 	});
 	expect(shown.displayedAnswers).toEqual([
 		{ name: "dates", value: "1/2/2024 to 2/12/2024 to 5/21/2024" },
@@ -683,4 +683,104 @@ it("keeps an authored field separate from a range bound with the same older answ
 		context,
 	);
 	expect(resumed.submitted).toEqual(observed.submitted);
+});
+
+it("evaluates a child Search choice against its completed named parent query", () => {
+	const parent = testUuid("parent-search-choices-parent");
+	const child = testUuid("parent-search-choices-child");
+	const answer = testUuid("parent-search-choices-answer");
+	const tableId = lookupTableIdSchema.parse(
+		"0199abcd-deaf-7000-a000-000000000001",
+	);
+	const prompt: SelectSearchInputDef = {
+		kind: "simple",
+		type: "select",
+		uuid: testUuid("parent-search-choices-child-field"),
+		name: "parent_cohort",
+		label: "Parent cohort",
+		property: "case_name",
+		options: {
+			kind: "query",
+			tableId,
+			rows: term({ kind: "input", searchInputUuid: answer, supplier: parent }),
+			rowLabel: term({ kind: "choice-row-node", detail: "search-field-name" }),
+			rowValue: term({ kind: "choice-row-node" }),
+			rowSort: term({ kind: "choice-row-node" }),
+		},
+	};
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "household", properties: [] },
+			{ name: "member", parent_type: "household", properties: [] },
+		],
+		modules: [
+			{
+				uuid: parent,
+				name: "Households",
+				caseType: "household",
+				caseSearchConfig: { formsReadSearch: true },
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Household" }]),
+					searchInputs: [
+						simpleSearchInputDef(
+							answer,
+							"cohort",
+							"Cohort",
+							"text",
+							"case_name",
+						),
+					],
+				},
+				forms: [{ name: "Review household", type: "followup" }],
+			},
+			{
+				uuid: child,
+				name: "Visits",
+				caseType: "member",
+				parentCaseModuleUuid: parent,
+				caseSearchConfig: { formsReadSearch: true },
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Member" }]),
+					searchInputs: [prompt],
+				},
+				forms: [{ name: "Review member", type: "followup" }],
+			},
+		],
+	});
+	doc.modules[parent].searchResultsName = "parent_results";
+	doc.modules[child].searchResultsName = "child_results";
+	const slot = {
+		entity: "module",
+		uuid: child,
+		slot: "search_choice_rows",
+		member: { searchInputUuid: prompt.uuid },
+	} as const;
+	expect(slotContext(doc, slot)?.searchChoiceSuppliers?.get(parent)).toBe(
+		"parent_results",
+	);
+	expect(
+		resolveSearchInputChoices(
+			prompt,
+			{ context: {}, user: {}, userPropertySlugs: {} },
+			{
+				doc,
+				moduleUuid: child,
+				earlierSearchAnswers: new Map([[parent, { cohort: "Pilot" }]]),
+			},
+			new Map([["cohort", "Different child answer"]]),
+		),
+	).toMatchObject([{ label: "cohort", value: "Pilot" }]);
+	const withoutInline = {
+		...doc,
+		modules: {
+			...doc.modules,
+			[parent]: {
+				...doc.modules[parent],
+				caseSearchConfig: { workflow: "search-first" as const },
+			},
+		},
+	};
+	expect(
+		slotContext(withoutInline, slot)?.searchChoiceSuppliers?.has(parent),
+	).toBeFalsy();
 });
