@@ -446,18 +446,23 @@ def test_a_menu_listing_shared_forms_offers_the_sources_mixed_case_selection(
     from proof.hq.conftest import nova_shaped_upload
     from proof.matrix.registry import HQ_APPS
     from proof.observe import casedata
+    from proof.webapps.hq import ReleaseRefused
 
     title = "Shared visits"
     note = "One note for both visits"
     stamp = "2025-12-01T08:00:00.000Z"
     config = Configuration(flags={"APP_BUILDER_SHADOW_MODULES", "CASE_SEARCH_ADVANCED"}, privileges={"CLOUDCARE"})
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
-        casedata.CaseRecord(case_id, case_type, case_id, casedata.USER_ID, stamp, stamp, None, ())
+        casedata.CaseRecord(
+            case_id, case_type, case_id, casedata.USER_ID, stamp, stamp, None,
+            (("village", "outside" if case_id == "e-filtered" else "shared"),),
+        )
         for case_id, case_type in (
             ("a-patient", "patient"),
             ("b-visit", "visit"),
             ("c-patient", "patient"),
             ("d-other", "other"),
+            ("e-filtered", "patient"),
         )
     ))
     source = json.loads((HQ_APPS / "hq-case-lists" / "app.json").read_bytes())
@@ -482,6 +487,7 @@ def test_a_menu_listing_shared_forms_offers_the_sources_mixed_case_selection(
                 listing.case_details = deepcopy(owner.case_details)
                 listing.case_details.short.columns = listing.case_details.short.columns[:1]
                 listing.case_details.short.columns[0].header["en"] = "Shared record"
+                listing.case_details.short.filter = "village = 'shared'"
             else:
                 listing.case_details.short.columns = []
             app.save()
@@ -494,6 +500,13 @@ def test_a_menu_listing_shared_forms_offers_the_sources_mixed_case_selection(
         assert held.source_module_id == owner.unique_id
         assert held.additional_case_types == ["visit"] and held.is_multi_select() and held.max_select_value == 2
         assert [listed.unique_id for listed in held.get_suite_forms()] == [followup.unique_id]
+        if not own_columns:
+            with pytest.raises(ReleaseRefused, match="no case detail") as native:
+                with serve(unit, None, app_id, runner=formplayer_runner, database=database):
+                    pytest.fail("HQ built a shared form entry with no case list columns")
+            assert listing.unique_id in str(native.value)
+            evidence("shared-menu-no-case-detail", str(native.value))
+            return
         with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
             with served.run("shared-mixed-cases"):
                 web = apps.web(formplayer_runner, served)
@@ -527,7 +540,7 @@ def test_a_menu_listing_shared_forms_offers_the_sources_mixed_case_selection(
                 assert sorted(blocks) == [("a-patient", note), ("b-visit", note)], submission.instance
                 persisted = {
                     case_id: CommCareCase.objects.get_case(case_id, unit.domain).case_json.get("notes")
-                    for case_id in ("a-patient", "b-visit", "c-patient", "d-other")
+                    for case_id in ("a-patient", "b-visit", "c-patient", "d-other", "e-filtered")
                 }
-                assert persisted == {"a-patient": note, "b-visit": note, "c-patient": None, "d-other": None}
+                assert persisted == {"a-patient": note, "b-visit": note, "c-patient": None, "d-other": None, "e-filtered": None}
                 evidence("mixed-shared-case-writes", {"blocks": blocks, "stored": persisted})
