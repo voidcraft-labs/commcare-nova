@@ -787,7 +787,7 @@ def test_search_choice_paths_share_the_devices_instances(
                     assert field["itemsetChoices"] == ["seed"]
                     assert field["itemsetChoicesKey"] == ["d2"]
                     selected = "d2"
-                elif scenario in {"lookup-row-wildcard", "conditional-projection-fixture"}:
+                elif scenario in {"lookup-row-wildcard", "conditional-projection-fixture", "conditional-projection-fixture-declared"}:
                     assert field["itemsetChoices"] == ["Lower valley", "Upper valley"]
                     assert field["itemsetChoicesKey"] == ["d2", "d1"]
                     selected = "d2"

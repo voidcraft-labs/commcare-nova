@@ -1,3 +1,4 @@
+import type { ChoiceProjectionFixtures } from "@/lib/commcare/lookup/choiceProjection";
 import {
 	hqFixtureElementText,
 	hqWorkerRow,
@@ -353,7 +354,7 @@ export async function readGlobalSourceChoices(
 	actorUserId: string,
 	definition: LookupTableDefinition,
 	doc: BlueprintDoc,
-	projectionFixtures: import("@/lib/commcare/lookup/choiceProjection").ChoiceProjectionFixtures,
+	projectionFixtures: ChoiceProjectionFixtures,
 ) {
 	definition = currentLookupSourceDefinition(definition);
 	const { origin, connection, table, unavailable, check } =

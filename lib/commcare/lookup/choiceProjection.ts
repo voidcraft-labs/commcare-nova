@@ -92,33 +92,46 @@ export function compileChoiceProjection(
 	});
 	const { text: xpath, instances } = serializeWire(wire, { target: "preview" });
 	const needed = new Set([...instances].map(({ id }) => id));
+	const references = new Map(
+		tables.flatMap((definition) => {
+			const wireTable = naming.tableFor(definition.id);
+			const id =
+				owner.kind === "search-input"
+					? wireTable.fixtureId
+					: wireTable.xformInstanceId;
+			return needed.has(id) ? [[id, definition] as const] : [];
+		}),
+	);
 	const declarations =
-		fixtures && owner.kind === "search-input" && needed.size
-			? searchChoiceDeclarations(doc, naming, owner.moduleUuid, needed)
+		fixtures && owner.kind === "search-input" && references.size
+			? searchChoiceDeclarations(
+					doc,
+					naming,
+					owner.moduleUuid,
+					new Set(references.keys()),
+				)
 			: undefined;
-	const available = new Map<string, XPathInstance>();
+	const available = new Map<string, XPathInstance | null>();
 	function resolveFixture(id: string) {
-		const cached = available.get(id);
-		if (cached !== undefined || fixtures === undefined) return cached;
-		const definition = tables.find((candidate) => {
-			const wireTable = naming.tableFor(candidate.id);
-			return owner.kind === "search-input"
-				? id === wireTable.fixtureId &&
-						declarations?.get(id) === `jr://fixture/${wireTable.fixtureId}`
-				: id === wireTable.xformInstanceId;
-		});
-		if (definition === undefined) return undefined;
-		const rows = fixtures.rowsByTable.get(definition.id);
-		if (rows === undefined) return undefined;
-		const fixtureData = previewLookupData({
-			projectRevision: fixtures.projectRevision,
-			definitions: [definition],
-			rowsByTable: new Map([[definition.id, rows]]),
-		});
-		const fixture = lookupXPathInstances(fixtureData, {
-			includeFixtureAliases: true,
-		}).get(id);
-		if (fixture !== undefined) available.set(id, fixture);
+		if (fixtures === undefined) return undefined;
+		if (available.has(id)) return available.get(id) ?? undefined;
+		const definition = references.get(id);
+		const declared =
+			owner.kind === "field" || declarations?.get(id) === `jr://fixture/${id}`;
+		const rows =
+			definition && declared && fixtures.rowsByTable.get(definition.id);
+		const fixture =
+			definition && rows
+				? lookupXPathInstances(
+						previewLookupData({
+							projectRevision: fixtures.projectRevision,
+							definitions: [definition],
+							rowsByTable: new Map([[definition.id, rows]]),
+						}),
+						{ includeFixtureAliases: true },
+					).get(id)
+				: undefined;
+		available.set(id, fixture ?? null);
 		return fixture;
 	}
 	const read =
@@ -138,8 +151,7 @@ export function compileChoiceProjection(
 			getValue: () => undefined,
 			contextPath: "",
 			...entry?.context,
-			resolveXPathInstance: (id) =>
-				entry?.context.resolveXPathInstance?.(id) ?? resolveFixture(id),
+			resolveXPathInstance: resolveFixture,
 			contextNode,
 			originalContextNode: contextNode,
 			position: undefined,
