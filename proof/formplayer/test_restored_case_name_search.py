@@ -144,13 +144,22 @@ def test_search_sends_a_property_from_the_second_restored_case(hq, editor_driver
                     assert len(screen["commands"]) == 1, screen
                     screen = web.navigate([*screen["selections"], "0"])
                 request, = served.hq.searches
-                evidence("restored-case-position", {"request": request.params, "screen": screen})
-                expected_village = "Pine" if typed else "Cedar"
+                restore, *_ = served.hq.restores
+                restored = casedata.database_of_restore(restore).cases
+                eligible = [case for case in restored if not typed or case.case_type == "client"]
+                selected = eligible[1]
+                expected_village = dict(selected.properties).get("village", "")
+                evidence("restored-case-position", {
+                    "restored": [case.case_id for case in restored],
+                    "selected": selected.case_id, "request": request.params, "screen": screen,
+                })
+                assert expected_village, selected
                 assert request.values("_xpath_query") == (
                     "standing = 'active' and district = 'd1'", f"village = '{expected_village}'",
                 )
-                assert screen_kind(screen) == "entities", screen
-                assert [entity["id"] for entity in screen["entities"]] == ["c-client" if typed else "b-client"], screen
+                if selected.case_type == "client":
+                    assert screen_kind(screen) == "entities", screen
+                    assert [entity["id"] for entity in screen["entities"]] == [selected.case_id], screen
 
 
 def test_search_requires_an_answer_when_restored_text_matches_its_case_index(

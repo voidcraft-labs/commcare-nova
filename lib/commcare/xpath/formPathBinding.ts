@@ -13,6 +13,8 @@ import {
 	withFormContextNode,
 	withProjectedNode,
 } from "@/lib/domain/expression/context";
+import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
+import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	datumRefKey,
@@ -1085,6 +1087,30 @@ function instancePath(
 					steps[consumed - 1].node.to),
 	});
 	if (projected.length === 0) return base;
+	const restoredPosition = positionedRestoredSearchCase(base);
+	if (
+		context.ruleSet === "record" &&
+		serverOnlySearchSlot(context.profile) &&
+		restoredPosition !== undefined &&
+		restoredPosition.caseType === undefined &&
+		projected.length === 1 &&
+		projected[0].where.length === 0
+	) {
+		const leaf = name(projected[0].node);
+		if (leaf && (!leaf.attribute || restoredCaseAttribute(leaf.name)))
+			return binder.remember(
+				{
+					kind: "project",
+					of: base,
+					value: {
+						kind: "restored-property",
+						name: leaf.name,
+						...(leaf.attribute && { attribute: true }),
+					},
+				},
+				whole,
+			);
+	}
 	if (
 		(context.slot.slot === "case_operation_write_value" ||
 			context.slot.slot === "calculate") &&

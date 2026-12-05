@@ -22324,13 +22324,6 @@
 		"id": "hq-case-management/worker-record-first-name",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/usercase-update-with-condition-always-or-if-read-as-always-xform",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 1,
-			"menuName": "Households",
-			"name": "Followup Form"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/1/actions/usercase_update/update/first_name",
