@@ -43,8 +43,8 @@ jobs:
           SMOKE_LANE: app
           SMOKE_WORKERS: 1
         run: |
-          node_modules/.bin/playwright test e2e/tests/app/deep-links.spec.ts --project=authed --grep "a Web Apps link" --list
-          npm run test:smoke -- e2e/tests/app/deep-links.spec.ts --project=authed --grep "a Web Apps link" --fail-on-flaky-tests
+          node_modules/.bin/playwright test e2e/tests/app/list-icon-action.spec.ts --project=authed --list
+          npm run test:smoke -- e2e/tests/app/list-icon-action.spec.ts --project=authed --fail-on-flaky-tests
       - uses: actions/upload-artifact@v7
         if: always()
         with:
