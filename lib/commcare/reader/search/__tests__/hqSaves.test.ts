@@ -10,8 +10,7 @@
  *   workflow and extra cases where no registry is named;
  * - additional types widen the list and Search, including retained types with no menu when
  *   HQ's Settings save omits the input. A save that sends some types drops any unavailable one.
- * - a prompt without `exclude` whose name Nova's property grammar refuses, or that HQ reads as
- *   the case's name, is a finding at the search, never a document the schema refuses;
+ * - a prompt can send a literal stored property key outside Nova's typed property catalog;
  * - Nova's zero-input row beside a list filter is the filter's clauses left unrestated;
  * - a search on a menu that shows its forms above is a finding whatever its three booleans hold;
  * - a row held up to a rewrite reports the rewrite in the reading; a row that splices the device's
@@ -267,7 +266,10 @@ describe("additional case types", () => {
 		"keeps types without menus when the Settings save omits the selection (Search: %s)",
 		async (search) => {
 			const reading = await readLists(
-				patients(COLUMNS, search ? { searchInputs: [NOTES] } : {}),
+				patients(
+					[...COLUMNS, plainColumn(uuid(2), "notes", "Notes")],
+					search ? { searchInputs: [NOTES] } : {},
+				),
 				{
 					edit: (app) => {
 						searchConfig(app).additional_case_types = ["household", "visit"];
@@ -279,10 +281,24 @@ describe("additional case types", () => {
 				"household",
 				"visit",
 			]);
-			expect(
-				searchConfig(await emittedApp(reading.ctx.doc as BlueprintDoc))
-					.additional_case_types,
-			).toEqual(["household", "visit"]);
+			const doc = reading.ctx.doc as BlueprintDoc;
+			for (const name of ["household", "visit"]) {
+				expect(doc.caseTypes?.find((type) => type.name === name)).toMatchObject(
+					{
+						properties: [{ name: "notes" }],
+					},
+				);
+				expect(
+					nativeSearchFilters(
+						doc.modules[doc.moduleOrder[0]],
+						doc.moduleOrder[0],
+						doc,
+					),
+				).toEqual([]);
+			}
+			expect(searchConfig(await emittedApp(doc)).additional_case_types).toEqual(
+				["household", "visit"],
+			);
 		},
 	);
 
@@ -378,13 +394,9 @@ describe("additional case types", () => {
 });
 
 describe("a bare prompt's name", () => {
-	it.each([
-		["_x", "case-search/prompt-key-outside-nova-s-name-grammar"],
-		["date-opened", "case-search/prompt-key-outside-nova-s-name-grammar"],
-		["external-id", "case-search/prompt-key-outside-nova-s-name-grammar"],
-	])(
-		"%s is a finding at the search, not a property no document holds",
-		async (name, code) => {
+	it.each(["_x", "date-opened", "external-id"])(
+		"keeps %s as a literal key in the published Search",
+		async (name) => {
 			const reading = await readLists(
 				patients(COLUMNS, { searchInputs: [NOTES] }),
 				{
@@ -393,7 +405,17 @@ describe("a bare prompt's name", () => {
 					},
 				},
 			);
-			expect(codes(reading)).toContain(code);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).searchInputs[0]).toMatchObject({
+				kind: "parameter",
+				name,
+				sendAnswer: true,
+			});
+			const published = prompt(
+				await emittedApp(reading.ctx.doc as BlueprintDoc),
+			);
+			expect(published.name).toBe(name);
+			expect(published.exclude ?? false).toBe(false);
 			expect(
 				reading.ctx.draft.caseTypes
 					?.find((type) => type.name === "patient")

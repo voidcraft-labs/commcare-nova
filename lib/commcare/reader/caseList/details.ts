@@ -138,6 +138,7 @@ import {
 import { literalText } from "./literalText";
 import { CALCULATED_FIELD, readSortElements, type SortReading } from "./order";
 import { claimRestUnderFinding } from "./refusedWhole";
+import { additionalListTypesOf } from "./sourceRecordTypes";
 import {
 	readTile,
 	type TileReading,
@@ -2633,17 +2634,25 @@ export function readCaseDetails(
 	// Each property a column or a sort element reads is a property of the catalog: of the case
 	// type its walk reaches, for a column read through a relation.
 	const caseType = module.module.caseType;
+	const listTypes = [
+		caseType,
+		...additionalListTypesOf(module.json.peek("search_config")),
+	];
 	// The case types whose properties a column shows: the list's own on
 	// Results, and a Details tab's child type on Details. A column on neither
 	// detail (a sort's carrier) reads the list's own type.
 	const typesOf = (column: JoinedColumn) => {
+		const childType =
+			column.long === undefined ? undefined : childTypeAt(column.long);
 		const types = new Set([
-			...(column.short !== undefined ? [caseType] : []),
+			...(column.short !== undefined ? listTypes : []),
 			...(column.long !== undefined
-				? [childTypeAt(column.long) ?? caseType]
+				? childType === undefined
+					? listTypes
+					: [childType]
 				: []),
 		]);
-		return [...(types.size > 0 ? types : [caseType])];
+		return [...(types.size > 0 ? types : new Set(listTypes))];
 	};
 	const properties = joined.columns.flatMap((column) => {
 		const body = column.proposal.column;
