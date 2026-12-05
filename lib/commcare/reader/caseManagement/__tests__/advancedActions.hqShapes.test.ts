@@ -1136,16 +1136,22 @@ describe("an advanced form's loads and open actions", () => {
 						key,
 					).toEqual([]);
 				}
-				// A name in Nova's grammar past its length is unrecognized at its map.
-				const long = await writing(doc, "a".repeat(256), stored);
-				expect(long.outcome.defects).toEqual([]);
-				expect(codesOf(long)).toEqual([
-					`unrecognized:${
-						surface === "a load's"
-							? "schema:LoadUpdateAction.case_properties"
-							: "schema:AdvancedOpenCaseAction.case_properties"
-					}`,
-				]);
+			});
+
+		for (const [surface, fixture, stored] of [
+			["a load's", () => memberFollowup().doc, lastLoad],
+			["an open action's", () => registration().doc, ownOpen],
+		] as const)
+			it(`keeps ${surface} write keys beyond the Data Dictionary limit`, async () => {
+				for (const length of [255, 256, 1024]) {
+					const key = "a".repeat(length);
+					const reading = await writing(fixture(), key, stored);
+					expect(reading.outcome.defects).toEqual([]);
+					expect(codesOf(reading)).toEqual([]);
+					expect(Object.values(reading.doc?.forms ?? {}).flatMap((form) =>
+						(form.caseOperations ?? []).flatMap(({writes}) => (writes ?? []).map(({property}) => property)),
+					)).toContain(key);
+				}
 			});
 
 		// HQ's build writes a key whose question is an `<upload>` into the block's

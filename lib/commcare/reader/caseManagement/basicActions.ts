@@ -24,7 +24,6 @@ import {
 	isAdvancedWriteConnection,
 	isCaseScalarTextProperty,
 	isCaseWriteConnection,
-	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
 	ownCaseOperationId,
 	RESERVED_CASE_OPERATION_TYPES,
 	type RelationStep,
@@ -47,11 +46,7 @@ import {
 } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { isJavaRosaDateText } from "@/lib/preview/xpath/types";
-import {
-	circumstanceFinding,
-	type FindingDetail,
-	type HqPlace,
-} from "@/lib/publish/hqFindings";
+import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
 import {
 	HQ_CASE_RESERVED_WORDS,
 	RESERVED_CASE_PROPERTIES,
@@ -1446,16 +1441,11 @@ function isCoreNameCharacter(character: string): boolean {
  *   (`xform.py::make_case_elem`);
  * - `non-ascii`: in that XML name range with a character past ASCII. The
  *   direct basic update reader checks its witnessed runtime refusal separately;
- * - `too-long`: Nova's grammar past its length, which no row of HQ's names.
  *
  * A key of every surface that writes a property takes the same class: a basic
  * update's or child's, and an advanced load's or open action's.
  */
-export type PropertyNameClass =
-	| "illegal"
-	| "non-core"
-	| "non-ascii"
-	| "too-long";
+export type PropertyNameClass = "illegal" | "non-core" | "non-ascii";
 
 export function propertyNameClass(key: string): PropertyNameClass | undefined {
 	if (
@@ -1463,9 +1453,7 @@ export function propertyNameClass(key: string): PropertyNameClass | undefined {
 		!RESERVED_CASE_PROPERTIES.has(key) &&
 		!HQ_CASE_RESERVED_WORDS.has(key)
 	)
-		return key.length > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
-			? "too-long"
-			: undefined;
+		return undefined;
 	if (
 		!HQ_PROPERTY.test(key) ||
 		HQ_CASE_RESERVED_WORDS.has(key) ||
@@ -1536,17 +1524,14 @@ function basicUpdateHasUnaddressableLetter(name: string): boolean {
 }
 
 /** The claim of a basic update's (`child` false) or child's property key
- *  outside Nova's grammar (`propertyNameClass`), under the key's own surface;
- *  `unrecognized` for one past Nova's length. */
+ *  outside the field's name grammar, under the key's own surface. */
 function propertyNameFinding(
 	key: string,
 	child: boolean,
-): Claim<"refuse"> | "unrecognized" | undefined {
+): Claim<"refuse"> | undefined {
 	switch (propertyNameClass(key)) {
 		case undefined:
 			return undefined;
-		case "too-long":
-			return "unrecognized";
 		case "illegal":
 			return child ? BASIC_CLAIMS.illegalChildKey : BASIC_CLAIMS.illegalKey;
 		case "non-core":
@@ -1789,20 +1774,6 @@ function refuseEntry(
 	cursor.refuseMapEntry(claim, { name: key });
 }
 
-/** One entry of an update map no row names: `unrecognized` once at the form,
- *  under `name`, with every key of the entry covered by it. */
-function unrecognizedEntry(
-	r: FormReading,
-	cursor: JsonCursor,
-	name: string,
-): void {
-	const place = r.form.place;
-	r.ctx.accounting.circumstance("unrecognized", place, { name });
-	const raised = circumstanceFinding("unrecognized", place, { name });
-	for (const key of ["question_path", "update_mode", ...cursor.undeclared()])
-		r.ctx.accounting.cover({ json: cursor, key }, raised);
-}
-
 /**
  * The entry a question path that read into `read` is claimed under, by the
  * rows of "A question path" before the key's own row: a capture's link, a
@@ -1932,7 +1903,6 @@ function valueInScope(
 /** An accented XML key Core can read on Android but Vellum marks as invalid. */
 function isBasicAccentedEditorKey(name: string): boolean {
 	return (
-		name.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 		/[À-ÖØ-öø-ÿ]/u.test(name) &&
 		/^[A-Za-z][A-Za-z0-9_À-ÖØ-öø-ÿ-]*$/u.exec(name)?.[0] === name &&
 		isPortableName(name, ["android"])
@@ -1942,7 +1912,6 @@ function isBasicAccentedEditorKey(name: string): boolean {
 /** A Cyrillic continuation the pinned Android name table admits but Vellum rejects. */
 function isBasicCyrillicEditorKey(name: string): boolean {
 	return (
-		name.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 		/[Ѐ-ӿ]/u.test(name) &&
 		/^[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*$/u.exec(name)?.[0] === name &&
 		isPortableName(name, ["android"])
@@ -2321,7 +2290,6 @@ function readUpdateMap(
 		const androidKey =
 			(slot === "own" || slot === "usercase") &&
 			propertyNameClass(property) === "non-ascii" &&
-			property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 			advancedCasePropertyNeedsAndroid(property);
 		let androidClaim: Claim<"take"> | undefined;
 		if (androidKey && slot === "usercase") {
@@ -2375,16 +2343,11 @@ function readUpdateMap(
 		}
 		if (!facet && !viaFacet && !categoryOrState && !androidKey) {
 			const named = propertyNameFinding(property, false);
-			if (named === "unrecognized") {
-				unrecognizedEntry(r, cursor, "schema:UpdateCaseAction.update");
-				continue;
-			}
 			if (named !== undefined) {
 				const claim =
 					named === BASIC_CLAIMS.nonAsciiKey &&
 					slot === "own" &&
-					indices.length === 0 &&
-					property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
+					indices.length === 0
 						? basicUpdateHasUnaddressableLetter(property)
 							? BASIC_CLAIMS.uncasedUpdateKey
 							: /[Ⅰ-ⅿ]/u.test(property) &&
@@ -3294,22 +3257,11 @@ function readSubcases(
 				ok = false;
 				continue;
 			}
-			const androidKey =
-				key.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
-				advancedCasePropertyNeedsAndroid(key);
+			const androidKey = advancedCasePropertyNeedsAndroid(key);
 			const named =
 				key === "owner_id" || androidKey
 					? undefined
 					: propertyNameFinding(key, true);
-			if (named === "unrecognized") {
-				unrecognizedEntry(
-					r,
-					cursor,
-					"schema:OpenSubCaseAction.case_properties",
-				);
-				ok = false;
-				continue;
-			}
 			if (named !== undefined) {
 				refuseEntry(cursor, named, key);
 				ok = false;

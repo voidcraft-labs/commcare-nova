@@ -79,8 +79,14 @@ export async function evaluateFormOpeningActions(input: {
 			cases: input.cases,
 			lookup: input.lookup,
 			searchResults: reached.searchResults,
+			searches: reached.searches,
 		},
-		{ entryKey: audience.entry, session: reached, includeActivity },
+		{
+			entryKey: audience.entry,
+			routeModuleUuid: audience.module,
+			session: reached,
+			includeActivity,
+		},
 	);
 	if (!activity) return opening;
 	const windowSeconds = webFormActivityWindow(activity.window);

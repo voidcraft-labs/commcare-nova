@@ -368,9 +368,17 @@ export function workerListDocument(
 	moduleUuid: Uuid,
 	purpose?: WorkerListPurpose,
 	searchResults = true,
+	selectionSourceUuid?: Uuid,
 ): BlueprintDoc {
 	const menu = menuWithInheritedCaseSettings(doc, moduleUuid);
-	const module = purpose ? workerListFor(menu, purpose) : menu;
+	const selected =
+		selectionSourceUuid && selectionSourceUuid !== moduleUuid
+			? menuWithInheritedCaseSettings(doc, selectionSourceUuid)
+			: undefined;
+	const withSelection = menuWithWorkerSelection(menu, selected);
+	const module = purpose
+		? workerListFor(withSelection, purpose)
+		: withSelection;
 	if (!module || module === doc.modules[moduleUuid]) return doc;
 	const caseListConfig = workerListReadConfig(
 		module.caseListConfig,
@@ -380,6 +388,21 @@ export function workerListDocument(
 	return {
 		...doc,
 		modules: { ...doc.modules, [moduleUuid]: { ...module, caseListConfig } },
+	};
+}
+
+/** A Basic shared entry's selection still uses the source menu's population
+ * and cardinality, even when another menu supplies its screen. */
+export function menuWithWorkerSelection(menu?: Module, selected?: Module) {
+	if (!menu || !selected) return menu;
+	return {
+		...menu,
+		caseType: selected.caseType,
+		caseListConfig: menu.caseListConfig && {
+			...menu.caseListConfig,
+			selection: selected.caseListConfig?.selection,
+			additionalCaseTypes: selected.caseListConfig?.additionalCaseTypes,
+		},
 	};
 }
 
