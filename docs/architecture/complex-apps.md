@@ -1014,7 +1014,10 @@ properties.
 Reserved case types are `commcare-user`, `commcare-case-claim`, and
 `user-owner-mapping-case`. Preview writes `commcare-case-claim` rows, one open claim
 owned by the worker with a `host` extension index to each chosen case, as HQ's
-claim does, and a person releases them from the identity menu. Reserved write properties are
+claim does, and a person releases them from the identity menu. A form can also
+create a claim and link it to a case it creates or can otherwise reach. A fresh
+restore then includes the linked case when the worker owns the claim, even if a
+different owner holds the case itself. Reserved write properties are
 `lib/commcare/constants.ts::RESERVED_CASE_PROPERTIES` — HQ's authoring-side
 case-reserved-words list plus `name` and `owner_id` — extended with
 `external_id`.

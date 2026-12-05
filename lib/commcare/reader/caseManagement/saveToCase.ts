@@ -42,6 +42,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
 import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import {
@@ -1973,9 +1974,13 @@ function readBlock(
 		(creates && caseType === "" && typeExpression === undefined)
 	)
 		return { ok: false };
-	// The selected editor label is separate from the case ID of an update
-	// or close. Creating either managed type still stands at the boundary.
-	if (creates && RESERVED_CASE_OPERATION_TYPES.has(caseType))
+	// The case processor uses the claim type on both search claims and
+	// claims a form creates. Worker-profile types have separate lifecycles.
+	if (
+		creates &&
+		caseType !== CASE_CLAIM_CASE_TYPE &&
+		RESERVED_CASE_OPERATION_TYPES.has(caseType)
+	)
 		return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: caseType });
 	// A case type the gate refuses by its name (`CASE_OPERATION_INVALID_CASE_TYPE`,
 	// `caseOperationCaseTypeNameProblem`): the block's, and below a `case_type`
@@ -2891,6 +2896,15 @@ function readBlock(
 			links,
 			...(condition !== undefined && { condition }),
 			closes,
+			...(ownerCondition !== undefined && { ownerCondition }),
+			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
+			...(closeCondition !== undefined && { closeCondition }),
+			place,
+			...(sharedHolds && { shared: sharedRows }),
+		},
+	};
+}
+
 /** Relevance on any submitted ancestor can omit the block. The case ID
  * must be valid when the block runs, even if it was blank on opening. */
 function openingBlockCanBeOmitted(
@@ -2903,15 +2917,6 @@ function openingBlockCanBeOmitted(
 		if (relevant !== undefined && !isCall(relevant, "true")) return true;
 	}
 	return false;
-}
-
-			...(ownerCondition !== undefined && { ownerCondition }),
-			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
-			...(closeCondition !== undefined && { closeCondition }),
-			place,
-			...(sharedHolds && { shared: sharedRows }),
-		},
-	};
 }
 
 /**
@@ -5687,6 +5692,8 @@ function createPaths(form: DraftForm, reading: FormBlocks): Map<string, Uuid> {
 				one.uuid,
 			);
 	return byPath;
+}
+
 /** The generated-looking group can still have an authored place in the form. */
 function caseChangeGroupPositions(xform: ReadXForm) {
 	const groups = xform.caseRegion.flatMap((node) => {
@@ -5806,8 +5813,6 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 	return placements.length ? placements : undefined;
 }
 
-}
-
 /**
  * Writes `form`'s Save to Case operations into its draft after every other
  * case operation, in document order, with the paths the expression reader
@@ -5830,8 +5835,8 @@ export function writeSaveToCaseOperations(
 			continue;
 		}
 		operations.push(operation);
-	const groupPositions = form.xform && caseChangeGroupPositions(form.xform);
 	}
+	const groupPositions = form.xform && caseChangeGroupPositions(form.xform);
 	const ownInBlock = reading.proposals.find((one) => one.action === "own");
 	ctx.writeDraft(() => {
 		const existing = (form.form.caseOperations ?? []).filter(
