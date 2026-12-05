@@ -5,8 +5,8 @@ import { submittedElementNameNeedsAndroid } from "./submittedAnswerName";
 /**
  * The one accepted Nova vocabulary for an authored case-property name.
  *
- * The pattern is the portable CommCare property identifier grammar and the
- * length bound is the platform's case-property storage limit. The three
+ * The pattern is the portable CommCare property identifier grammar. HQ’s
+ * Data Dictionary limits the names it catalogs to 255 characters. The three
  * rejected spellings are pre-cutover CommCare detail aliases, not alternate
  * Nova names. Runtime code never normalizes them: frozen migration code may
  * recognize its own historical inputs, while every live authoring and storage
