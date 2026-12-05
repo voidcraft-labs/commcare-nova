@@ -962,7 +962,12 @@ export function CaseListScreen({
 		(platformRules.searchFieldGroups &&
 			(config?.searchInputGroups?.length ?? 0) > 0 &&
 			(config?.searchInputs.length ?? 0) > 0);
-	const searchButtonCondition = searchConfig?.searchButtonDisplayCondition;
+	/* An inline Search runs before the list exists. A saved condition applies
+	 * to a Search action on the ordinary list, which inline Search omits. */
+	const formsReadSearch = mod !== undefined && moduleFormsReadSearch(mod);
+	const searchButtonCondition = formsReadSearch
+		? undefined
+		: searchConfig?.searchButtonDisplayCondition;
 	const formActionRule =
 		mod?.caseListRegistrationForm?.kind === "always"
 			? mod.caseListRegistrationForm.showWhen
@@ -1041,11 +1046,6 @@ export function CaseListScreen({
 	);
 	const searchActionIsRelevant =
 		searchActionRead.kind === "read" && searchActionRead.value === true;
-	/* The menu's forms read the search (CommCare's inline search): the
-	 * search runs before the list exists, its context is what the forms and
-	 * the case list registration form read, and its claim sits in each
-	 * form's entry. */
-	const formsReadSearch = mod !== undefined && moduleFormsReadSearch(mod);
 	/* Search again on a skip-to-results menu opens the Search screen, which
 	 * the menu otherwise passes by; the worker's next search closes it. The
 	 * request stands and lets go as a search does (a crumb above the list, a

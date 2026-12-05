@@ -8230,16 +8230,19 @@ it.each(["form", "linked", "menu"] as const)(
 
 it.each([
 	{ caseIds: ["outside"] },
+	{ caseIds: ["outside"], hiddenButton: true },
+	{ caseIds: ["outside"], startingCasePrompt: true },
 	{ caseIds: ["outside", "held", "outside"] },
 	{ caseIds: [...Array<string>(100).fill("outside"), "held"] },
 	{ caseIds: ["outside", "held", "outside"], filter: "request" },
 	{ caseIds: ["outside", "held", "outside"], filter: "results" },
 ])(
 	"signs the rebuilt Search before opening a form from its link (%#)",
-	async ({ caseIds, filter }) => {
+	async ({ caseIds, filter, hiddenButton, startingCasePrompt }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic inline endpoint");
-		const app = `signed-case-fixture-${filter ?? caseIds.length}`;
+		const app = `signed-case-fixture-${filter ?? caseIds.length}-${hiddenButton ? "hidden" : startingCasePrompt ? "prompt" : "ordinary"}`;
 		const several = caseIds.length > 1;
+		const seesHeld = several || startingCasePrompt;
 		const endpoint = testUuid("inline-case-fixture-entry-point");
 		const doc = buildDoc(
 			{
@@ -8262,7 +8265,12 @@ it.each([
 					{
 						name: "Visit",
 						caseType: "person",
-						caseSearchConfig: { formsReadSearch: true },
+						caseSearchConfig: {
+							formsReadSearch: true,
+							...(hiddenButton && {
+								searchButtonDisplayCondition: { kind: "match-none" },
+							}),
+						},
 						caseListConfig: {
 							...caseListConfig([{ field: "case_name", header: "Name" }]),
 							...(several && { selection: { kind: "multiple", maximum: 2 } }),
@@ -8289,6 +8297,21 @@ it.each([
 									"text",
 									"case_name",
 								),
+								...(startingCasePrompt
+									? [
+											simpleSearchInputDef(
+												testUuid("inline-case-fixture-default-id"),
+												"case_id",
+												"Starting case",
+												"text",
+												"case_id",
+												{
+													matching: "project-space",
+													default: term(literal("held")),
+												},
+											),
+										]
+									: []),
 							],
 						},
 						forms: [
@@ -8480,11 +8503,11 @@ it.each([
 		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		expect(opened.projection.primaryCaseIds).toEqual(caseIds);
 		expect(opened.projection.endpointSearches?.[0]?.results?.rows).toHaveLength(
-			several ? 2 : 1,
+			seesHeld ? 2 : 1,
 		);
 		expect(opened.projection.endpointSearches?.[0]?.results?.rows).toEqual(
 			expect.arrayContaining([
-				...(several ? [expect.objectContaining({ case_id: "held" })] : []),
+				...(seesHeld ? [expect.objectContaining({ case_id: "held" })] : []),
 				expect.objectContaining({
 					case_id: "outside",
 					case_name: "Snapshot name",
@@ -8530,7 +8553,7 @@ it.each([
 			});
 			if (faults.length) throw faults[0];
 			expect(Number(controller.store.getState()[observed.uuid]?.value)).toBe(
-				several ? 2 : 1,
+				seesHeld ? 2 : 1,
 			);
 			const submitted = await submitFormAction(
 				{

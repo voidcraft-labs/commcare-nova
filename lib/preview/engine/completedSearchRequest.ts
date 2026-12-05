@@ -65,6 +65,7 @@ export function completedSearchRequest(
 	/** The menu's default search ran it, as the list opened: no prompt's
 	 *  answer is sent (`CaseSearchRequest.unsentPrompts`). */
 	defaultSearch = false,
+	endpointCaseIds?: readonly string[],
 ): CaseSearchRequest {
 	const list = module.caseListConfig;
 	const search = effectiveCaseSearchConfig(module);
@@ -225,6 +226,18 @@ export function completedSearchRequest(
 			values,
 		});
 	}
+	if (endpointCaseIds !== undefined) {
+		// Formplayer appends the frame's case IDs to the query's other
+		// values under case_id. HQ then matches that key as one set.
+		const saved = parameters.get("case_id");
+		parameters.set("case_id", {
+			key: "case_id",
+			field: "Case ID",
+			target: { kind: "record-id" },
+			...saved,
+			values: [...new Set([...(saved?.values ?? []), ...endpointCaseIds])],
+		});
+	}
 	const resultCondition =
 		moduleFormsReadSearch(module) && module.caseListConfig?.filter !== undefined
 			? effectiveFilterForEmission(
@@ -250,6 +263,7 @@ export function completedSearchRequest(
 			field: "Result order",
 		});
 	return {
+		...(endpointCaseIds !== undefined && { endpointCaseIds }),
 		parameters: [...parameters.values()],
 		...(unsentPrompts.length > 0 && { unsentPrompts }),
 		...(evaluated.order.length && { order: evaluated.order }),

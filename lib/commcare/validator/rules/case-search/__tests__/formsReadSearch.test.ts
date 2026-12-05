@@ -157,27 +157,15 @@ describe("Search on form entries", () => {
 	});
 });
 
-describe("formsReadSearchNoButtonDisplayCondition", () => {
-	const CODE = "FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION";
-
-	it("refuses a Search button condition where the forms read the search", () => {
-		const doc = docWith({
-			caseSearchConfig: {
-				formsReadSearch: true,
-				searchButtonDisplayCondition: buttonCondition(),
-			},
-		});
-		expect(codes(doc, CODE)).toEqual([
-			`Module "Followup" has its forms read the search, so it has no Search button for its button condition to show or hide. You can clear the condition, or turn off Forms read the search (formsReadSearch null) to bring the Search button back.`,
-		]);
+it("keeps a case-list Search availability condition where the forms read Search", () => {
+	const doc = docWith({
+		caseSearchConfig: {
+			formsReadSearch: true,
+			searchButtonDisplayCondition: buttonCondition(),
+		},
 	});
-
-	it("admits the same condition on a menu that searches first", () => {
-		const doc = docWith({
-			caseSearchConfig: { searchButtonDisplayCondition: buttonCondition() },
-		});
-		expect(codes(doc, CODE)).toEqual([]);
-	});
+	blueprintDocSchema.parse(toPersistableDoc(doc));
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 });
 
 describe("formsReadSearchUniqueInstance", () => {

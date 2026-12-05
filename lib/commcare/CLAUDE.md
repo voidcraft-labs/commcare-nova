@@ -2303,11 +2303,12 @@ at every site:
 In a menu with both registration and follow-up forms, a worker chooses the form
 first. The follow-up entry runs the query before the case datum and the ordinary
 registration entry opens without that query. Preview determines which searches
-are available from the chosen entry. The validation includes
-`FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION` (there is no action for
-`relevant` to gate) and
-`FORMS_READ_SEARCH_UNIQUE_INSTANCE` (navigation and selection parents using inline search need distinct effective
-results names from their child, even when the child has no Search action).
+are available from the chosen entry. HQ keeps the case-list Search action's
+condition when the forms read Search. The inline request and Search again
+run independently of it, and it applies if the menu restores the case-list
+Search action. `FORMS_READ_SEARCH_UNIQUE_INSTANCE` checks that navigation and
+selection parents using inline search have distinct effective
+results names from their child, even when the child has no Search action.
 An ordinary Search action keeps its own remote-request instance. An inline
 query stores into `results:<menu searchResultsName or inline>`. Its input
 instance is `search-input:<result id>`. Forms bind prompts by UUID, with an

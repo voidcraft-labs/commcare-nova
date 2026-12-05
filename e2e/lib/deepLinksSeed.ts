@@ -117,7 +117,14 @@ export function buildBatchDeepLinkBlueprint(
 				{
 					name: seed.moduleName,
 					caseType: seed.caseType,
-					...(inline && { caseSearchConfig: { formsReadSearch: true } }),
+					...(inline && {
+						caseSearchConfig: {
+							formsReadSearch: true,
+							...(search === "filtered" && {
+								searchButtonDisplayCondition: { kind: "match-none" },
+							}),
+						},
+					}),
 					caseListConfig: {
 						...caseListConfig([{ field: "case_name", header: "Name" }]),
 						selection: { kind: "multiple", maximum: 2 },

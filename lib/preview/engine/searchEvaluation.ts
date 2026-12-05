@@ -66,8 +66,6 @@ import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
 export interface SearchEvaluationInput {
 	/** Complete the preceding Search when a form reads its Results. */
 	completeForForm?: boolean;
-	/** A link replays the entry query independently of the Search action on the list. */
-	readonly replayEntryQuery?: true;
 	readonly listPurpose?: WorkerListPurpose;
 	/** A registration return runs a remote query keyed to the new case. */
 	readonly registeredResult?: boolean;
@@ -148,12 +146,14 @@ async function searchSnapshot(
 	);
 	const slot = mod.caseListRegistrationForm;
 	const rule = slot?.kind === "always" ? slot.showWhen : undefined;
-	const actionCondition = search?.searchButtonDisplayCondition;
+	const formsReadSearch = moduleFormsReadSearch(mod);
+	const actionCondition = formsReadSearch
+		? undefined
+		: search?.searchButtonDisplayCondition;
 	const relevant =
 		search !== undefined &&
 		!moduleShowsFormsInMenuAbove(mod) &&
-		(input.replayEntryQuery ||
-			actionCondition === undefined ||
+		(actionCondition === undefined ||
 			readingSurfaceNow("list", () =>
 				evaluatePreviewSearchPredicate(
 					actionCondition,
@@ -165,7 +165,6 @@ async function searchSnapshot(
 				),
 			));
 	const workflow = moduleSearchWorkflow(mod);
-	const formsReadSearch = moduleFormsReadSearch(mod);
 	/* The Search screen opens as Preview opens it (`openSearchRunState`),
 	 * making every read Core's query manager makes as it is built. A read of
 	 * data the device lacks stops a menu that opens on its search or its

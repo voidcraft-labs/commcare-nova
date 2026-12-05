@@ -187,7 +187,7 @@ export const RESULTS_ON_OPEN_LINE =
 export const BUTTON_CONDITION_LINE =
 	"While this condition is false, the menu opens on its case list.";
 export const FORMS_READ_SEARCH_NO_BUTTON_LINE =
-	"This menu's forms read the search, so there is no Search button to show or hide.";
+	"Search runs as part of opening a form. The case list has no separate Search action.";
 
 /** The canvas sentences for one menu's search, in reading order. */
 export function searchWorkflowCanvasLines({
