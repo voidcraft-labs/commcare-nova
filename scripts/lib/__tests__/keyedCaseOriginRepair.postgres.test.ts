@@ -428,6 +428,11 @@ it.each([
 		caseType: "sample",
 	},
 	{ ownership: "adopted", baselineAfterRemoval: "push", caseType: "sample" },
+	{
+		ownership: "adopted",
+		baselineAfterRemoval: "push and restore",
+		caseType: "sample",
+	},
 	{ ownership: "adopted", baselineAfterRemoval: "changes", caseType: "visit" },
 ] as const)(
 	"recovers the removed $caseType member of an $ownership HQ claim after $baselineAfterRemoval",
@@ -511,7 +516,7 @@ it.each([
 					{ kind: "removeForm", uuid: member.formUuid },
 				]),
 			});
-			if (baselineAfterRemoval === "push") {
+			if (baselineAfterRemoval !== "changes") {
 				// A no-mutation take still sets this coordinate. A subsequent
 				// same-claim publish replaces the baseline without clearing it.
 				await h
@@ -541,7 +546,7 @@ it.each([
 				.db()
 				.updateTable("app_deployment_baselines")
 				.set({
-					origin: baselineAfterRemoval,
+					origin: baselineAfterRemoval === "changes" ? "changes" : "push",
 					nova_revision: saved.seq,
 					source_gzip: gzipSync(newSource),
 					source_bytes: Buffer.byteLength(newSource),
@@ -555,6 +560,12 @@ it.each([
 				.where("deployment_id", "=", deployment)
 				.where("nova_operation_uuid", "=", member.operationUuid)
 				.execute();
+			if (baselineAfterRemoval === "push and restore") {
+				await softDeleteApp(appId, actor);
+				await expect(restoreApp(appId, actor)).resolves.toEqual({
+					stoppedPublishing: [],
+				});
+			}
 			await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
 				"original HQ source",
 			);

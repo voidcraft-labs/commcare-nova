@@ -734,6 +734,7 @@ export interface AppDeploymentsTable {
 export interface AppDeploymentResourcesTable {
 	/** Changes when a take adopts different target facts on this claim. */
 	review_generation: ColumnType<string | null, never, string | null>;
+	/** Latest taken content revision of this mapping, retained across release and restore. */
 	reviewed_nova_revision: ColumnType<
 		string | number | null,
 		never,

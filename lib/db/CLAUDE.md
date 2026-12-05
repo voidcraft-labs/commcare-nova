@@ -118,7 +118,9 @@ The cutover drains live old writers, and restores code and database together.
 The mapping's `review_generation` identifies the target facts the last
 semantic take accepted. App and media admissions save that generation;
 an unchanged review retains it. A take of app content also records its
-`reviewed_nova_revision`. The claim trigger resets both when a claim changes.
+`reviewed_nova_revision`. The claim trigger clears the live review generation
+and HQ save counter for a release or reclaim. The mapping keeps the local
+revision for recovery, including after a publish replaces its baseline.
 An import's `accepted_remote_revision` is written when HQ returns the
 working-app save that accepted it. Its hold continues through read-back and
 recording. During the hold, an earlier or unordered review cannot accept a
