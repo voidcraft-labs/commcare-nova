@@ -401,6 +401,7 @@ export type AppTestScreen =
 	| {
 			kind: "details";
 			tabUuid?: Uuid;
+			offset?: number;
 			moduleUuid: Uuid;
 			caseId: string;
 			source: Extract<AppTestScreen, { kind: "records" }>;
@@ -443,6 +444,8 @@ export type AppTestScreen =
 			 *  (`PreviewSearchState`'s `listsNoRow`). */
 			listsNoRow?: true;
 			searchAnswers?: readonly { name: string; value: string }[];
+			resultSnapshot?: SearchResultsSnapshot;
+			completedInlineSearch?: true;
 			resultDetails?: readonly {
 				readonly caseId: string;
 				readonly values: readonly import("../engine/searchResultDetailProjection").RetainedSearchCalculation[];

@@ -300,6 +300,7 @@ export type PreviewSearchState =
 			readonly answers: PreviewSearchAnswers;
 			readonly matchCount: number;
 			readonly resultReceipt?: string;
+			readonly resultDetailReceipt?: string;
 			readonly deviceValues?: PreviewSearchDeviceValues;
 			/** Set once the no-matches form registers a case: Results then
 			 * shows that one case, as the wire's return frame does. */
