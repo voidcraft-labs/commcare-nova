@@ -46,6 +46,7 @@ import {
 } from "@/lib/domain/entryCaseIdentity";
 import { type DatumRef, datumRefKey } from "@/lib/domain/expression/types";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
+import { routeContainsForm } from "@/lib/domain/listedForms";
 import type {
 	PreviewCaseChoice,
 	PreviewEntryChoice,
@@ -74,6 +75,8 @@ export interface EntrySessionInput {
 	/** The saved app the entry's `uuid()` datums are minted in. An app not
 	 *  saved yet has no ids to mint, so those datums stay unvalued. */
 	readonly appId: string | undefined;
+	/** The menu whose entry actually opened the form, including listed forms. */
+	readonly routeModuleUuid?: Uuid;
 	readonly entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	/** The cases the form is bound to, in selection order: the case target. */
 	readonly boundCases: readonly PreviewCaseChoice[];
@@ -155,7 +158,8 @@ export function entrySessionData(
 		renderEntryValues: true,
 		lookupNaming: args.lookupData?.naming,
 	});
-	const moduleUuid = owningModuleOf(ctx, formUuid);
+	const owner = owningModuleOf(ctx, formUuid);
+	const moduleUuid = args.routeModuleUuid ?? owner;
 	if (moduleUuid === undefined || doc.forms[formUuid] === undefined)
 		return {
 			data: {},
@@ -163,6 +167,8 @@ export function entrySessionData(
 			selectedCases: {},
 			reachedCaseIds: new Map(),
 		};
+	if (!routeContainsForm(doc, moduleUuid, formUuid))
+		throw new Error("This form is unavailable from this menu.");
 	const datums = entrySessionDatums(doc, ctx, moduleUuid, formUuid);
 	const ids = entryDatumIds(doc, ctx, moduleUuid, formUuid);
 	if (ids.length !== datums.length)
@@ -210,10 +216,11 @@ export function entrySessionData(
 		data[id] = value.value;
 		values.set(id, value);
 	};
-	/* The form's own module holds the bound cases; any other module holds
-	 * what its menu chose. */
+	/* The entry's main selection supplies the bound cases under the route
+	 * and the form's owner identity. Parent selections use the entry's own
+	 * route-specific datum references. */
 	const chosenCases = (module: Uuid): readonly PreviewCaseChoice[] =>
-		module === moduleUuid
+		module === moduleUuid || module === owner
 			? args.boundCases
 			: (previewMenuCaseContext(menuSource, module, args.menuSelections)
 					.selectedCase?.cases ?? []);

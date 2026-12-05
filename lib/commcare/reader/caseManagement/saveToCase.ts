@@ -70,10 +70,7 @@ import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
 import { planFormCaseWire } from "../../casePlacementPlan";
-import {
-	MAX_CASE_INDEX_IDENTIFIER_LENGTH,
-	MAX_CASE_PROPERTY_LENGTH,
-} from "../../constants";
+import { MAX_CASE_INDEX_IDENTIFIER_LENGTH } from "../../constants";
 import { expandDoc } from "../../expander";
 import { sessionDataRef } from "../../formLinkProjection";
 import { isMultiSelectMenu } from "../../hq/publishedCaseBlocks";
@@ -1686,7 +1683,7 @@ function rowCondition(
  *   (`FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`: `name`, which HQ reads as
  *   the case's name, `date_opened`, `user_id`, `status`, `closed`, …) is a
  *   fact of the case or a word CommCare HQ reserves: `reservedKey`;
- * - a name outside the operation's property grammar or past its length,
+ * - a name outside the operation's property grammar,
  *   which HQ's form builder marks as an error and Nova's emitter never
  *   writes, is a block outside Nova's own shape (`"outside"`).
  */
@@ -1713,11 +1710,7 @@ function refusedRowKey(
 	if (sourceWritePropertyProblem(property) !== undefined) return "outside";
 	if (FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES.has(property))
 		return SAVE_TO_CASE_CLAIMS.reservedKey;
-	if (
-		!isCaseOperationProperty(property) ||
-		property.length > MAX_CASE_PROPERTY_LENGTH
-	)
-		return "outside";
+	if (!isCaseOperationProperty(property)) return "outside";
 	return undefined;
 }
 

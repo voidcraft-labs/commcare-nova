@@ -43,10 +43,7 @@ import {
 	advancedKindBlockers,
 } from "@/lib/domain/advancedModule";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
-import {
-	advancedCasePropertyNeedsAndroid,
-	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
-} from "@/lib/domain/casePropertyName";
+import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName";
 import {
 	actingUser,
 	dateCoerce,
@@ -59,11 +56,7 @@ import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { isPortableName } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { submittedElementNameNeedsAndroid } from "@/lib/domain/submittedAnswerName";
-import {
-	circumstanceFinding,
-	type Finding,
-	type HqPlace,
-} from "@/lib/publish/hqFindings";
+import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
 import { advancedActionsWithEntry } from "../../advancedEntryValues";
 import type { PlannedLoad } from "../../advancedSelections";
 import { HQ_CASE_TAG_PATTERN } from "../../advancedTags";
@@ -718,7 +711,6 @@ const LOAD_PROPERTY_CLAIMS = {
 	map: ADVANCED_CLAIMS.loadProperties,
 	path: ADVANCED_CLAIMS.loadQuestionPath,
 	slash: undefined,
-	surface: "schema:LoadUpdateAction.case_properties",
 	names: {
 		illegal: ADVANCED_CLAIMS.loadIllegalKey,
 		"non-core": ADVANCED_CLAIMS.loadNonCoreKey,
@@ -1100,12 +1092,8 @@ function readProperties(
 		readonly map: Claim<"take">;
 		readonly path: Claim<"take">;
 		readonly slash: Claim<"refuse"> | undefined;
-		/** The map's surface key, which an `unrecognized` key names. */
-		readonly surface: string;
 		/** The rows of a key outside Nova's property grammar, by `propertyNameClass`. */
-		readonly names: Readonly<
-			Record<Exclude<PropertyNameClass, "too-long">, Claim<"refuse">>
-		>;
+		readonly names: Readonly<Record<PropertyNameClass, Claim<"refuse">>>;
 		/** The worker's load's row of a key the worker's record takes no write to
 		 *  (`worldEntities.ts::holdsWorkerRecordWrite`); absent on every other action. */
 		readonly worker?: Claim<"refuse">;
@@ -1249,29 +1237,7 @@ function readProperties(
 		const unicode =
 			rawNameClass === "non-ascii" &&
 			advancedCasePropertyNeedsAndroid(property);
-		const named = unicode
-			? property.length > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
-				? "too-long"
-				: undefined
-			: rawNameClass;
-		if (named === "too-long") {
-			const place = r.form.place;
-			r.ctx.accounting.circumstance("unrecognized", place, {
-				name: claims.surface,
-			});
-			const raised = circumstanceFinding("unrecognized", place, {
-				name: claims.surface,
-			});
-			for (const covered of [
-				"question_path",
-				"update_mode",
-				...cursor.undeclared(),
-			])
-				r.ctx.accounting.cover({ json: cursor, key: covered }, raised);
-			r.ok = false;
-			out.refused = true;
-			continue;
-		}
+		const named = unicode ? undefined : rawNameClass;
 		if (named !== undefined) {
 			cursor.refuseMapEntry(claims.names[named], { name: key });
 			r.ok = false;
@@ -2711,7 +2677,6 @@ function readOrdinaryAdvancedActions(
 				map: ADVANCED_CLAIMS.openProperties,
 				path: ADVANCED_CLAIMS.openQuestionPath,
 				slash: ADVANCED_CLAIMS.openSlashKey,
-				surface: "schema:AdvancedOpenCaseAction.case_properties",
 				names: {
 					illegal: ADVANCED_CLAIMS.openIllegalKey,
 					"non-core": ADVANCED_CLAIMS.openNonCoreKey,

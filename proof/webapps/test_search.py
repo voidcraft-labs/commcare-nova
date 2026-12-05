@@ -3496,6 +3496,70 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             assert revised["searchResultCalculation"] == column["searchResultCalculation"]
 
 
+def test_inline_list_directly_reads_the_prompt_answer_after_search(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """The short list keeps the standalone Search branch and its empty-answer disclosure."""
+    from proof.formplayer.test_restored_case_name_search import _republish_search
+    from proof.hq import operations
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.variants.expressions_and_data import INLINE_VILLAGE_ANSWER
+
+    document = webapps_documents["hq-search"]
+    seed = casedata.document_case_database(document)
+    template = next(case for case in seed.cases if case.case_type == "client")
+    client = dataclasses.replace(
+        template, case_id="inline-short-answer", name="Juniper",
+        properties=tuple({**dict(template.properties), "village": "north", "standing": "open"}.items()),
+    )
+    data = dataclasses.replace(seed, cases=(client,))
+    with webapps_hq.authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        registry.named_change("visits_list_shows_a_search_field")(author, app_id)
+        app = operations.held_app(unit, app_id)
+        app.cloudcare_enabled = True
+        app.save()
+        menu = app.modules[2]
+        sections = [(page, menu.unique_id) for page in (pages.CASE_SEARCH, pages.CASE_LIST)]
+
+        def worker(release, stage, title):
+            for answer in ("north", ""):
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose(title), steps.SCREEN,
+                    *(steps.type_prompt(0, answer) if answer else []),
+                    *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                ])
+                observed = {"screens": run.screens, "errors": run.page_errors,
+                            "dialogs": run.dialogs, "requests": _menu_requests(run),
+                            "responses": [exchange.json() for exchange in run.answered("navigate_menu")]}
+                evidence(f"inline-short-answer-{stage}-{answer or 'absent'}", observed)
+                assert not run.page_errors and not run.dialogs, observed
+                [search] = [request for request in observed["requests"] if request["searched"]]
+                if stage == "source" and not answer:
+                    assert search["screen"] == "text", observed
+                    assert not any(row["id"] == f"row-{client.case_id}"
+                                   for row in run.screens[-1]["list"]["rows"]), observed
+                    continue
+                assert search["screen"] == "entities", observed
+                [row] = run.screens[-1]["list"]["rows"]
+                assert row["id"] == f"row-{client.case_id}", observed
+                assert row["cells"][1]["text"] == answer, observed
+
+        with project.released(formplayer_runner, database=data, driver=editor_driver,
+                              saves=sections, label="plain-inline-answer-source") as release:
+            [column] = [row for row in release.doc["modules"][2]["case_details"]["short"]["columns"]
+                        if row["header"].get("en") == "Village searched"]
+            assert column["field"] == INLINE_VILLAGE_ANSWER
+            worker(release, "source", "Visits")
+        title = "Visits by village"
+        _republish_search(unit, editor_driver, app_id, menu, 2, title, evidence=evidence, review_prompt="village")
+        with project.released(formplayer_runner, database=data, driver=editor_driver,
+                              saves=sections, label="plain-inline-answer-republished") as release:
+            worker(release, "reopened", title)
+
+
 @pytest.mark.parametrize(("key", "dates"), [
     ("_x", False), ("date-opened", False), ("external-id", False), ("date-opened", True),
 ], ids=["underscore", "hyphenated-date", "hyphenated-external-id", "range-with-default"])

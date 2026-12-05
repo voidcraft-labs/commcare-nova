@@ -9,6 +9,7 @@ import { CASE_LOADING_FORM_TYPES } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { parentCaseConstraint } from "@/lib/preview/caseSelectionNavigation";
 import { blueprintRevisionDigest } from "@/lib/preview/engine/caseDataBindingClient";
 import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
@@ -18,7 +19,7 @@ import {
 	formNeedsOpeningEvidence,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
-import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
+import { usePreviewEntryAutoCases } from "@/lib/preview/hooks/usePreviewEntryAutoCases";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import { useReloadableResource } from "@/lib/preview/hooks/useReloadableResource";
 import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
@@ -213,6 +214,7 @@ function ConfiguredFormEntry({
 		[menuSource, screen.moduleUuid, selections],
 	);
 	const form = doc.forms[screen.formUuid];
+	const menu = menuWithInheritedCaseSettings(doc, screen.moduleUuid);
 	// A second entry keeps its own choices, as a form with its own does.
 	const ownChoices = entrySelectionSettings(form) !== undefined;
 	const held = ownChoices
@@ -226,7 +228,7 @@ function ConfiguredFormEntry({
 		!ownChoices &&
 		form !== undefined &&
 		CASE_LOADING_FORM_TYPES.has(form.type) &&
-		doc.modules[screen.moduleUuid]?.caseListConfig?.selection === undefined &&
+		menu?.caseListConfig?.selection === undefined &&
 		!entryWalksChoices(doc, screen.formUuid);
 	const autoParentCase = useMemo(
 		() =>
@@ -240,10 +242,13 @@ function ConfiguredFormEntry({
 		[autoSelect, doc, screen.moduleUuid, menuCaseContext.parentCase],
 	);
 	const restoreScopeKey = useRestoreScopeKey(persona);
-	const autoCases = useCases({
+	const autoCases = usePreviewEntryAutoCases({
+		doc,
+		moduleUuid: screen.moduleUuid,
 		appId: app,
-		caseType: autoSelect ? doc.modules[screen.moduleUuid]?.caseType : undefined,
+		enabled: autoSelect,
 		parentCase: autoParentCase,
+		menuSelections: selections,
 		requestScopeKey: `${screen.moduleUuid}\u0000${screen.formUuid}\u0000${restoreScopeKey}`,
 	});
 	const autoRow =

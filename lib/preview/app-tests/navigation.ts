@@ -575,6 +575,7 @@ export function appTestFormOpening(
 	const snapshot = scoped ?? state.deviceCases;
 	const entry = entrySessionData(context.doc, formUuid, {
 		appId: undefined,
+		routeModuleUuid: moduleUuid,
 		entryKey: "",
 		boundCases: [],
 		menuSelections: state.selections,
