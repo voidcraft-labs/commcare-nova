@@ -3,6 +3,8 @@
 import json
 from xml.etree import ElementTree
 
+import pytest
+
 from proof.editors import pages
 from proof.formplayer import apps
 from proof.formplayer.hq import serve
@@ -93,9 +95,12 @@ def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driv
                 })
 
 
-def test_search_sends_a_property_from_the_second_restored_case(hq, editor_driver, formplayer_runner, evidence):
+@pytest.mark.parametrize("typed", [True, False], ids=["one-type", "any-type"])
+def test_search_sends_a_property_from_the_second_restored_case(hq, editor_driver, formplayer_runner, evidence, typed):
+    variant_id = ("hq-search/value-from-the-second-case-in-the-device-database" if typed
+                  else "hq-search/value-from-a-restored-case-of-no-one-type")
     row, = [variant for variant in load_variants()
-            if variant.id == "hq-search/value-from-the-second-case-in-the-device-database"]
+            if variant.id == variant_id]
     source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
     assert row.change["pointer"] == "/modules/1/search_config/default_properties/-"
     source["modules"][1]["search_config"]["default_properties"].append(row.change["value"])
@@ -140,11 +145,12 @@ def test_search_sends_a_property_from_the_second_restored_case(hq, editor_driver
                     screen = web.navigate([*screen["selections"], "0"])
                 request, = served.hq.searches
                 evidence("restored-case-position", {"request": request.params, "screen": screen})
+                expected_village = "Pine" if typed else "Cedar"
                 assert request.values("_xpath_query") == (
-                    "standing = 'active' and district = 'd1'", "village = 'Pine'",
+                    "standing = 'active' and district = 'd1'", f"village = '{expected_village}'",
                 )
                 assert screen_kind(screen) == "entities", screen
-                assert [entity["id"] for entity in screen["entities"]] == ["c-client"], screen
+                assert [entity["id"] for entity in screen["entities"]] == ["c-client" if typed else "b-client"], screen
 
 
 def test_search_requires_an_answer_when_restored_text_matches_its_case_index(
@@ -205,3 +211,53 @@ def test_search_requires_an_answer_when_restored_text_matches_its_case_index(
                     traces[standing] = village
                     assert bool(village["required"]) is (standing == "household-a"), village
         evidence("search-required-case-index", {"stored": requirement.to_json(), "screens": traces})
+
+
+def test_search_requirement_counts_the_restore_across_case_types(
+    hq, editor_driver, formplayer_runner, evidence,
+):
+    row, = [variant for variant in load_variants()
+            if variant.id == "hq-search/required-counting-an-untyped-case-list"]
+    source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
+    source["modules"][0]["search_config"]["properties"][1] = row.change["value"]
+    source["cloudcare_enabled"] = True
+    config = Configuration(
+        flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
+               "SYNC_SEARCH_CASE_CLAIM"},
+        privileges={"CLOUDCARE", "LOOKUP_TABLES"},
+        case_search_enabled=True,
+    )
+    stamp = "2025-12-01T08:00:00.000Z"
+    foreign = casedata.CaseRecord("foreign-a", "visitor", "A visitor", casedata.USER_ID,
+                                  stamp, stamp, None, (), ())
+    primary = casedata.CaseRecord("client-a", "client", "A client", casedata.USER_ID,
+                                  stamp, stamp, None, (), ())
+    seen = {}
+    with hq_check(config) as (unit, _):
+        with unit.operation("required-untyped-count:import", row.id.encode()):
+            assert operations.upload_lookup_workbook(unit, _districts(), replace=False).errors == []
+            app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Any restored record")])
+        module = operations.held_app(unit, app_id).modules[0]
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        requirement = operations.held_app(unit, app_id).modules[0].search_config.properties[1].required
+        assert requirement.test == row.change["value"]["required"]["test"]
+        for label, cases in (("none", ()), ("visitor", (foreign,)), ("mixed", (foreign, primary))):
+            database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), cases)
+            with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
+                with served.run(f"required-untyped-count:{label}"):
+                    web = apps.web(formplayer_runner, served)
+                    menu = web.navigate(["0"])
+                    assert screen_kind(menu) == "commands", menu
+                    screen = web.navigate([*menu["selections"], "1"])
+                    if screen_kind(screen) == "entities":
+                        action, = (index for index, item in enumerate(screen["actions"])
+                                   if item["text"] == "Search All Cases")
+                        screen = web.navigate([*screen["selections"], f"action {action}"])
+                    assert screen_kind(screen) == "query", screen
+                    village, = [display for display in screen["displays"] if display["id"] == "village"]
+                    seen[label] = village
+        evidence("search-required-untyped-count", {"stored": requirement.to_json(), "screens": seen})
+        assert {name: bool(prompt["required"]) for name, prompt in seen.items()} == {
+            "none": False, "visitor": True, "mixed": True,
+        }

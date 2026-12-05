@@ -77,9 +77,9 @@ const ssn = simpleSearchInputDef(SSN, "ssn", "SSN", "text", "ssn", {
 });
 const INPUTS = [name, phone, ssn];
 
-it.each([false, true])(
-	"checks required against restored cases, with property matching %s",
-	(matching) => {
+it.each(["any type", "one type", "matching text"] as const)(
+	"checks required against restored cases (%s)",
+	(selection) => {
 		const input = {
 			...name,
 			required: {
@@ -87,12 +87,12 @@ it.each([false, true])(
 					count({
 						kind: "cases",
 						source: "casedb",
-						where: [
+						where: selection === "any type" ? [] : [
 							eq(
 								{ kind: "case-row-type" },
 								{ kind: "case-type", caseType: "person" },
 							),
-							...(matching
+							...(selection === "matching text"
 								? [eq(prop("person", "phone"), literal("yes"))]
 								: []),
 						],
@@ -133,8 +133,8 @@ it.each([false, true])(
 			).get("name");
 		expect(mark(environment)).toBeUndefined();
 		expect(mark(withCases([]))).toBe(false);
-		expect(mark(withCases([caseRow("outside")]))).toBe(false);
-		expect(mark(withCases([caseRow("person", "no")]))).toBe(!matching);
+		expect(mark(withCases([caseRow("outside")]))).toBe(selection === "any type");
+		expect(mark(withCases([caseRow("person", "no")]))).toBe(selection !== "matching text");
 		const one = withCases([caseRow("outside"), caseRow("person")]);
 		expect(mark(one)).toBe(true);
 		expect(

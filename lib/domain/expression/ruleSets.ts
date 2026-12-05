@@ -362,6 +362,7 @@ export function restoredCasePropertyMatch(
 
 export function isSearchRequiredCaseQuery(expression: Expression): boolean {
 	return (
+		(isRestoredCaseCountSource(expression) && expression.where.length === 0) ||
 		isRestoredCaseTypeQuery(expression) ||
 		restoredCasePropertyMatch(expression) !== undefined ||
 		restoredSearchIndexMatch(expression) !== undefined
