@@ -4310,23 +4310,7 @@ export function columnSupportsLoadBehavior(column: Column): boolean {
 	);
 }
 
-/**
- * A case list with no columns and no search — the shape a config is BORN with.
- *
- * A factory rather than a shared constant because the two ordering arrays are
- * mutable and a shared literal would let one module's config alias another's.
- * Both arrays are written even when empty: an ordering array that is merely
- * absent would mean "derive it somehow", which is the ambiguity array position
- * exists to remove.
- */
-export function emptyCaseListConfig(): CaseListConfig {
-	return {
-		columns: [],
-		listColumnOrder: [],
-		detailColumnOrder: [],
-		searchInputs: [],
-	};
-}
+export { emptyCaseListConfig } from "./emptyCaseListConfig";
 
 /**
  * Effective selection cardinality without coupling it to module navigation.
