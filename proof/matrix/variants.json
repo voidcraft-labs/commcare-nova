@@ -17870,9 +17870,8 @@
 	{
 		"id": "hq-case-lists/null-among-the-columns",
 		"base": "hq-case-lists",
-		"entry": "unrecognized",
-		"key": "schema:Detail.columns",
-		"standing": "not-yet",
+		"entry": "menus-and-case-lists/null-entry-in-case-columns",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "case-list",
 			"menu": 0,

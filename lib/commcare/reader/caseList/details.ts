@@ -159,6 +159,7 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 	short: take(`${A}detail-columns-short`, "schema:DetailPair.short"),
 	long: take(`${A}detail-columns-long`, "schema:DetailPair.long"),
 	shortColumns: take(`${A}detail-columns-short`, "schema:Detail.columns"),
+	nullColumn: refuse(`${A}null-entry-in-case-columns`, "schema:Detail.columns"),
 	longColumns: take(`${A}detail-columns-long`, "schema:Detail.columns"),
 	/** A long detail holding no column, HQ's own default: no case detail screen of its own. */
 	longColumnsEmpty: take(`${A}long-columns-empty`, "schema:Detail.columns"),
@@ -2429,11 +2430,23 @@ export function readCaseDetails(
 			ctx.accounting.findingAt(D.shortEmptyParent, listPlace, pair.pointer);
 		whole &&= need === "unread";
 	}
-	const shortCursors = short.list("columns", "DetailColumn", D.shortColumns);
 	const storedLong = long.peek("columns");
+	const detailColumns = (
+		detail: JsonCursor,
+		stored: unknown,
+		claim: typeof D.shortColumns | typeof D.longColumns,
+	) => {
+		if (Array.isArray(stored) && stored.includes(null)) {
+			detail.refuse("columns", D.nullColumn);
+			whole = false;
+			return [];
+		}
+		return detail.list("columns", "DetailColumn", claim);
+	};
+	const shortCursors = detailColumns(short, storedShort, D.shortColumns);
 	if (Array.isArray(storedLong) && storedLong.length === 0)
 		long.takeDefault("columns", D.longColumnsEmpty);
-	const longCursors = long.list("columns", "DetailColumn", D.longColumns);
+	const longCursors = detailColumns(long, storedLong, D.longColumns);
 	const shared = {
 		selectProperty,
 		optimizationsOn:

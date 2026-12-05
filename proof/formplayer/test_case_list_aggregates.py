@@ -106,3 +106,38 @@ def test_hq_keeps_a_case_filter_using_another_restored_types_count(
         observe("reopened", title)
         saved = operations.held_app(project.unit, project.app_id)
         assert [(form.unique_id, form.xmlns) for form in saved.get_forms()] == form_ids
+
+
+@pytest.mark.parametrize("screen", ["short", "long"])
+def test_hq_case_list_editor_and_build_with_a_null_column(
+    hq, formplayer_documents, editor_driver, evidence, screen,
+):
+    from proof.editors.hq import EditorRunFailed
+    from proof.matrix.ops import set_json
+
+    document = formplayer_documents["hq-case-lists"]
+    with webapps_hq.authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        module_id = project.module_id(0)
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        index = "5" if screen == "short" else "-"
+        set_json(author, app_id, f"/modules/0/case_details/{screen}/columns/{index}", None)
+        app = operations.held_app(unit, app_id)
+        columns = getattr(app.get_module(0).case_details, screen).to_json()["columns"]
+        assert None in columns
+        with pytest.raises(TypeError, match="NoneType.*not iterable") as refusal:
+            webapps_hq._make_build(unit, app)
+        with pytest.raises(EditorRunFailed, match="Cannot read properties of null") as editor:
+            pages.fresh_section_save(
+                editor_driver, unit, pages.CASE_LIST, app_id, module_id, deadline=12,
+            )
+        _, save_path = pages._urls(unit, pages.CASE_LIST, app_id, module_id)
+        assert not any(
+            exchange.method == "POST" and exchange.path == save_path
+            for exchange in editor.value.exchanges
+        )
+        evidence("hq-null-column", {
+            "screen": screen, "columns": columns,
+            "buildError": str(refusal.value),
+            "editorErrors": editor.value.error.detail["run"]["pageErrors"],
+        })

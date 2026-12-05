@@ -8274,6 +8274,13 @@ def _missing_lookup_arguments(detail):
     )
 
 
+def null_in_case_columns(use, manifest):
+    at = _json(use)
+    if at is None or at.key != "columns" or not isinstance(at.value, list):
+        return None
+    return any(value is None for value in at.value)
+
+
 def lookup_without_arguments(use, manifest):
     """HQ's Case List editor requires a row in both argument lists for an active lookup."""
     detail = _short_lookup(use)
@@ -17566,6 +17573,7 @@ VALUE_CLASSES = {
     "case-search/date-range-matching-a-related-case-property": related_date_range_prompt_key,
     "questions/data-root-name-that-workers-cannot-address": unaddressable_answer_root,
     "questions/answer-root-that-the-form-designer-reads-as-its-own-element": designer_reserved_answer_root,
+    "menus-and-case-lists/null-entry-in-case-columns": null_in_case_columns,
     "menus-and-case-lists/callout-with-no-extras-or-no-responses": lookup_without_arguments,
     "menus-and-case-lists/lookup-on-the-long-detail-tabbed-or-not": lookup_on_long_detail,
     "menus-and-case-lists/lookup-enabled-lookup-action": lookup_outside_fixed_text,
