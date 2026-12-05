@@ -890,6 +890,13 @@ export function readSearchSettings(
 						T.additionalTypes,
 						() => additional,
 					).value;
+					if (offers && values.includes(module.module.caseType))
+						sameState(
+							ctx,
+							T.additionalTypes.entry,
+							`${cursor.pointer}/additional_case_types`,
+							"list-settings-respelled",
+						);
 					ctx.writeDraft(() => {
 						const target = module.module as { caseListConfig?: CaseListConfig };
 						target.caseListConfig ??= emptyCaseListConfig();
