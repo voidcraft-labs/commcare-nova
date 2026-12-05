@@ -489,8 +489,9 @@ describe("a name outside a grammar Nova keeps unchanged", () => {
 			term: { kind: "prop", caseType: "patient", property },
 		}) as never;
 
-	it("refuses a case property name outside the authored grammar, under the non-ASCII entry where it holds a character past ASCII", () => {
-		expect(nameGrammarEntry(prop("prénom"))).toEqual({
+	it("keeps a readable accented property and reports names outside that grammar", () => {
+		expect(nameGrammarEntry(prop("prénom"))).toBeUndefined();
+		expect(nameGrammarEntry(prop("prénom!"))).toEqual({
 			entryId:
 				"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
 			reason: "name:case-property",
