@@ -37,8 +37,8 @@ import {
 	menuMayLoadRegistryCase,
 } from "../../hq/publishedCaseBlocks";
 import {
-	basicOwnPropertyOverlaps,
 	basicWorkerWriteOrder,
+	managedOwnPropertyOverlaps,
 	type PlacementSubject,
 	placedBasic,
 	planPlacements,
@@ -907,13 +907,15 @@ function settleCaseChanges(
 					formName: formDoc.name,
 				})),
 	];
-	const overlap = basicOwnPropertyOverlaps(doc, form.uuid);
+	const overlap = managedOwnPropertyOverlaps(doc, form.uuid);
 	if (overlap !== undefined)
 		for (const proposal of saveToCaseReading(form)?.proposals ?? [])
 			if (overlap.authored.has(proposal.uuid))
 				form.xform?.cursor.within(
 					{ element: proposal.block.element },
-					SAVE_TO_CASE_CLAIMS.basicOwnTextOverlap,
+					overlap.formKind === "basic" && formDoc?.type === "followup"
+						? SAVE_TO_CASE_CLAIMS.basicOwnTextOverlap
+						: SAVE_TO_CASE_CLAIMS.managedOwnPropertyOverlap,
 					["mug:SaveToCase"],
 				);
 	const operationOf = (finding: { readonly details?: unknown }) => {
