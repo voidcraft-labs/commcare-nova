@@ -502,6 +502,7 @@ def test_direct_arguments_supply_each_related_case(
             parent_config = {
                 "properties": [{"name": "name", "label": "Name", "appearance": ""}],
                 "default_properties": [{"property": "case_id", "defaultValue": f"'{parent.case_id}'"}],
+                "custom_sort_properties": [],
                 "auto_launch": True, "inline_search": True, "instance_name": "parent_results",
             }
             body, content_type = ops.form_body([
@@ -511,7 +512,7 @@ def test_direct_arguments_supply_each_related_case(
                      content_type, "give the parent menu its own inline search and fixed initial case")
         if filtered_child:
             ops.set_json(author, app_id, "/modules/1/case_details/short/filter", "case_name = 'Child control'")
-            ops.set_json(author, app_id, "/modules/1/case_details/short/auto_select",
+            ops.set_json(author, app_id, "/modules/1/auto_select_case",
                          parent_search == "auto-filtered-child")
         ops.set_json(author, app_id, "/modules/1/parent_select", {
             "active": True, "relationship": "parent", "module_id": app.modules[0].unique_id,
