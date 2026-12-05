@@ -126,7 +126,10 @@ export function menuWithInheritedCaseSettings(
 /** Ownership for an ordinary menu, membership for a route. Some owned forms are reached
  * through search; callers that distinguish such forms can apply their own placed refusal. */
 export function routeContainsForm(
-	doc: Pick<BlueprintDoc, "formOrder" | "modules">,
+	doc: {
+		readonly modules: BlueprintDoc["modules"];
+		readonly formOrder: Readonly<Partial<Record<Uuid, readonly Uuid[]>>>;
+	},
 	moduleUuid: Uuid,
 	formUuid: Uuid,
 ): boolean {

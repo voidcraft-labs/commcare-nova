@@ -370,6 +370,7 @@ async function appTestFormContext(
 			captureEntry: true,
 			session: {
 				appId: scope.appId,
+				routeModuleUuid: screen.moduleUuid,
 				menuSelections:
 					screen.caseListRegistrationLaunch?.selections ?? state.selections,
 				entryChoices: screen.entryChoices,

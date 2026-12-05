@@ -191,8 +191,6 @@ export function previewLeafAsksParentCase(
 			isParentDatum(ctx, chain, datum),
 		);
 	}
-	if (!(doc.formOrder[moduleUuid] ?? []).includes(formUuid)) return false;
-	if (formUuid === undefined) return true;
 	if (!routeContainsForm(doc, moduleUuid, formUuid)) return false;
 	const ctx = contextOf(doc);
 	return entrySessionDatums(doc, ctx, moduleUuid, formUuid).some((datum) =>
