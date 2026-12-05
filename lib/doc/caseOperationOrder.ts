@@ -491,16 +491,18 @@ export function caseOperationWireOrderViolationDetails(
 /** A keyed create can replace a case's type, name and owner without
  * reopening it. A separate close has the same effect before or after that
  * replacement, including when two repeat rows intentionally share a key.
- * Disjoint direct property writes survive that replacement. */
+ * Disjoint direct property writes survive that replacement. Both blocks
+ * may also assign the same repeat-invariant value to an ordinary key. */
 export function closeCommutesWithKeyedRepeat(
 	close: CaseOperation,
 	create: CaseOperation,
+	rootFields: ReadonlySet<Uuid>,
 ): boolean {
 	return (
 		close.action === "close" &&
 		(close.placement === undefined ||
 			close.placement.kind === "save-to-case") &&
-		closeWritesCommuteWithCreate(close, create) &&
+		closeWritesCommuteWithCreate(close, create, rootFields) &&
 		create.action === "create" &&
 		create.forEach !== undefined &&
 		create.target.kind === "new" &&
@@ -521,19 +523,25 @@ export function closeCommutesWithKeyedRepeat(
 function closeWritesCommuteWithCreate(
 	close: CaseOperation,
 	create: CaseOperation,
+	rootFields: ReadonlySet<Uuid>,
 ): boolean {
-	const createProperties = new Set(
-		create.writes?.map(({ property }) => property),
+	const createProperties = new Map(
+		create.writes?.map(({ property, value }) => [property, value]),
 	);
-	for (const { property, via } of close.writes ?? []) {
+	for (const { property, value, via } of close.writes ?? []) {
 		if (
 			via !== undefined ||
 			property === "name" ||
 			property === "case_name" ||
 			property === "owner_id" ||
 			property === "userid" ||
-			property === "case_type" ||
-			createProperties.has(property)
+			property === "case_type"
+		)
+			return false;
+		const createdValue = createProperties.get(property);
+		if (
+			createdValue !== undefined &&
+			!(deepEqual(createdValue, value) && repeatInvariantValue(value, rootFields))
 		)
 			return false;
 		if (
@@ -581,7 +589,7 @@ function keyedCreateOrderMatters(
 			operation.placement.slot === "usercase" &&
 			!operation.writes?.some((write) => write.via !== undefined)
 		);
-	if (closeCommutesWithKeyedRepeat(operation, create)) return false;
+	if (closeCommutesWithKeyedRepeat(operation, create, rootFields)) return false;
 	const writes = operation.writes ?? [];
 	// An index write to an ancestor has a separate target and block.
 	if (writes.some((write) => (write.via?.length ?? 0) > 0)) return true;
@@ -634,7 +642,7 @@ function keyedCreateOrderMatters(
 	});
 }
 
-function fieldsOutsideRepeats(
+export function fieldsOutsideRepeats(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlySet<Uuid> {

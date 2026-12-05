@@ -1,7 +1,7 @@
 /** Which forms a worker can reach from one particular menu. Ownership remains in formOrder. */
 import type { BlueprintDoc } from "./blueprint";
 import type { Form } from "./forms";
-import type { Module } from "./modules";
+import { emptyCaseListConfig, type Module } from "./modules";
 import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
@@ -110,9 +110,11 @@ export function menuWithInheritedCaseSettings(
 	return {
 		...route,
 		caseType: source.caseType,
-		...(route.caseListConfig && {
+		...((route.caseListConfig ||
+			source.caseListConfig?.additionalCaseTypes?.length ||
+			source.caseListConfig?.selection) && {
 			caseListConfig: {
-				...route.caseListConfig,
+				...(route.caseListConfig ?? emptyCaseListConfig()),
 				additionalCaseTypes: source.caseListConfig?.additionalCaseTypes,
 				selection: source.caseListConfig?.selection,
 			},

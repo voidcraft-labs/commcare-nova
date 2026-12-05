@@ -425,7 +425,7 @@ export function formLinkSelectionCardinality(
 	for (const { role, link } of entries) {
 		const target = resolveFormLinkTarget(doc, ctx.formUuid, link.target);
 		if (target?.type !== "form") continue;
-		const targetModule = doc.modules[target.moduleUuid];
+		const targetModule = menuWithInheritedCaseSettings(doc, target.moduleUuid);
 		const targetForm = doc.forms[target.formUuid];
 		if (targetModule === undefined || !isBatchConsumer(targetForm)) continue;
 		const targetCardinality = caseSelectionCardinality(targetModule);
