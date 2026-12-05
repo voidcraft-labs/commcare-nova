@@ -1805,6 +1805,75 @@ export async function createSmokeBuilders(
 				},
 			};
 		},
+		"shared-basic-menu": async () => {
+			const input = JSON.parse(
+				await readFile(
+					"proof/hq-reads/worker-choice-journeys/shared-basic-parent-source.json",
+					"utf8",
+				),
+			) as LaneReadInput;
+			const source = await readForLane({ ...input, claims: "counts" });
+			if (source.kind !== "read")
+				throw new Error("The shared visit must come from its HQ source.");
+			const doc = source.doc;
+			const form = doc.forms[doc.formOrder[doc.moduleOrder[1]][0]];
+			const field = doc.fieldOrder[form.uuid]
+				.map((uuid) => doc.fields[uuid])
+				.find(({ id }) => id === "status_note");
+			if (field?.kind !== "text")
+				throw new Error("The visit form is missing its note question.");
+			const label = "Record the visit for the linked case";
+			const edited = mutationCommitVerdict(
+				doc,
+				[
+					{
+						kind: "updateField",
+						uuid: field.uuid,
+						targetKind: "text",
+						patch: { label: proseText(label) },
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+			const appId = await seedRuntimeApp(doc.appName, (id) => ({
+				...edited.nextDoc,
+				appId: id,
+			}));
+			for (const [parent, child] of [
+				["Cedar", "Juniper"],
+				["Maple", "Willow"],
+			]) {
+				const saved = await caseStore.insert({
+					appId,
+					row: {
+						case_type: "household",
+						case_name: parent,
+						status: "open",
+						properties: {},
+					},
+				});
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: "member",
+						case_name: child,
+						status: "open",
+						properties: {},
+						parent_case_id: saved.caseId,
+					},
+				});
+			}
+			const route = doc.modules[doc.moduleOrder[3]];
+			return {
+				appId,
+				route: route.name,
+				form: form.name,
+				label,
+				moduleUuid: route.uuid,
+				formUuid: form.uuid,
+			};
+		},
 		"shared-form-entries": async () => {
 			const appId = await seedRuntimeApp(
 				"Shared visits",

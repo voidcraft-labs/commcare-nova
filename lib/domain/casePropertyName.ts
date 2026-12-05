@@ -5,8 +5,8 @@ import { submittedElementNameNeedsAndroid } from "./submittedAnswerName";
 /**
  * The one accepted Nova vocabulary for an authored case-property name.
  *
- * The pattern is the portable CommCare property identifier grammar and the
- * length bound is the platform's case-property storage limit. The three
+ * The pattern is the portable CommCare property identifier grammar. HQ’s
+ * Data Dictionary limits the names it catalogs to 255 characters. The three
  * rejected spellings are pre-cutover CommCare detail aliases, not alternate
  * Nova names. Runtime code never normalizes them: frozen migration code may
  * recognize its own historical inputs, while every live authoring and storage
@@ -17,6 +17,19 @@ export const BASIC_CASE_PROPERTY_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 // character table and HQ's Unicode word-character rule both apply below.
 export const AUTHORED_CASE_PROPERTY_NAME_PATTERN =
 	/^[A-Za-z][A-Za-z0-9_\u0080-\uFFFF-]*$/;
+
+/** HQ's form editor and submission reader enforce libxml's NCName byte limit. */
+export const MAX_HQ_CASE_PROPERTY_NAME_BYTES = 50_000;
+export const HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE =
+	"CommCare HQ accepts up to 50,000 UTF-8 bytes in a submitted case property name. Shorten the property name.";
+
+export function casePropertyNameFitsHqSubmission(name: string): boolean {
+	return (
+		name.length <= Math.floor(MAX_HQ_CASE_PROPERTY_NAME_BYTES / 3) ||
+		(name.length <= MAX_HQ_CASE_PROPERTY_NAME_BYTES &&
+			new TextEncoder().encode(name).length <= MAX_HQ_CASE_PROPERTY_NAME_BYTES)
+	);
+}
 
 export function isReadableCasePropertyName(value: string): boolean {
 	return (
@@ -34,8 +47,6 @@ export function advancedCasePropertyNeedsAndroid(value: string): boolean {
 		isPortableName(value, ["android"])
 	);
 }
-export const MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH = 255;
-
 export const readCasePropertyNameSchema = z
 	.string()
 	.min(1, "Case property name must not be empty.")
@@ -55,10 +66,7 @@ export const readCasePropertyNameSchema = z
 				"Use Nova's canonical standard property name: case_name, date_opened, or external_id.",
 		},
 	);
-export const authoredCasePropertyNameSchema = readCasePropertyNameSchema.max(
-	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
-	`Case property name must be ${MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH} characters or fewer.`,
-);
+export const authoredCasePropertyNameSchema = readCasePropertyNameSchema;
 
 export type AuthoredCasePropertyName = z.infer<
 	typeof authoredCasePropertyNameSchema
