@@ -151,7 +151,10 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	>();
 	for (const { groups } of inferred) {
 		for (const [prefix, { anchor, members }] of groups) {
-			const union = membership.get(prefix) ?? { members: new Map() };
+			const union = membership.get(prefix) ?? {
+				members: new Map<string, KeyedCaseScope>(),
+				anchor: undefined,
+			};
 			for (const member of members) union.members.set(scopeKey(member), member);
 			if (anchor !== undefined) union.anchor = anchor;
 			membership.set(prefix, union);
