@@ -28,7 +28,8 @@ test("a listed HQ form uses its own parent screen and saves the chosen member", 
 		url.pathname.endsWith(`/${moduleUuid}/forms/${formUuid}`),
 	);
 	const visit = "Visit from the Nova-edited HQ app";
-	await main.getByRole("textbox", { name: label, exact: true }).fill(visit);
+	await expect(main.getByText(label, { exact: true })).toBeVisible();
+	await main.getByRole("textbox", { name: label }).fill(visit);
 	await main.getByRole("button", { name: "Submit", exact: true }).click();
 	const connectionString = process.env.NOVA_DB_LOCAL_URL;
 	if (!connectionString)
