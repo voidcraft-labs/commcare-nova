@@ -185,6 +185,10 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"advanced-case-property-name-requires-android": [
 		"forms-and-case-writes/advanced-case-property-unicode-name",
+		"forms-and-case-writes/basic-android-case-property-name",
+		"forms-and-case-writes/basic-android-secondary-case-property-name",
+		"forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
+		"forms-and-case-writes/basic-update-key-with-a-cyrillic-letter",
 	],
 	"advanced-index-name-requires-android": [
 		"forms-and-case-writes/advanced-open-connection-unicode-name",

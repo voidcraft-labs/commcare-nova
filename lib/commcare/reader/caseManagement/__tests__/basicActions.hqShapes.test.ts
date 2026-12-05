@@ -1573,10 +1573,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 
 	it.each([
 		["n名字", `${F}/basic-update-key-with-an-unaddressable-uncased-letter`],
-		["estado_é", `${F}/basic-update-key-with-an-accented-latin-name`],
 		["aⅣ", `${F}/basic-update-key-with-a-roman-numeral`],
-		["aЖ", `${F}/basic-update-key-with-a-cyrillic-letter`],
-		["größe", `${F}/basic-update-key-with-an-accented-latin-name`],
 		[
 			"note½",
 			`${F}/update-key-holding-a-character-validate-property-accepts-that-is`,
@@ -1599,24 +1596,30 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		["estado_é", "always", "basic-update-key-with-an-accented-latin-name"],
 		["estado_é", "edit", "basic-update-key-with-an-accented-latin-name"],
 		["aЖ", "edit", "basic-update-key-with-a-cyrillic-letter"],
+		["größe", "always", "basic-update-key-with-an-accented-latin-name"],
 	])(
-		"places the Basic mapping of %s in %s mode under its exact refusal",
+		"keeps the Android Basic mapping of %s in %s mode",
 		async (key, update_mode, entry) => {
-			const reading = await readMenusOf(app([visit]), (json) => {
+			const android = produce(app([visit]), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+			});
+			const reading = await readMenusOf(android, (json) => {
 				const update = actionsOf(json as AppJson).update_case.update as Record<
 					string,
 					unknown
 				>;
 				update[key] = { question_path: "/data/other", update_mode };
 			});
-			expect(atActions(reading)).toEqual([`${F}/${entry}`]);
-			expect(reading.findings).toContainEqual(
-				expect.objectContaining({
-					code: `${F}/${entry}`,
-					standing: "fix-in-hq",
-					detail: { name: key },
-				}),
-			);
+			expect(atActions(reading)).toEqual([]);
+			expect(reading.outcome.kind).toBe("read");
+			if (reading.outcome.kind !== "read")
+				throw new Error(JSON.stringify(reading.findings));
+			expect(reading.outcome.claims.counts[`${F}/${entry}`]).toBeGreaterThan(0);
+			expect(
+				Object.values(
+					reading.outcome.draft.doc.forms,
+				)[0].caseOperations?.flatMap((operation) => operation.writes ?? []),
+			).toContainEqual(expect.objectContaining({ property: key }));
 		},
 	);
 
@@ -1636,8 +1639,32 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
+	it.each(["always", "edit"] as const)(
+		"keeps an Android-readable secondary Basic property mapping in %s mode",
+		async (update_mode) => {
+			const android = produce(app([visit]), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+			});
+			const read = await readMenusOf(android, (json) => {
+				const action = actionsOf(json as AppJson).update_case;
+				const updates = action.update as Record<string, unknown>;
+				updates.az = { question_path: "/data/other", update_mode: "always" };
+				updates.aЖ = { question_path: "/data/other", update_mode };
+			});
+			if (read.outcome.kind !== "read")
+				throw Error(JSON.stringify(read.findings));
+			const form = Object.values(read.outcome.draft.doc.forms)[0];
+			const own = form.caseOperations?.find(({ action }) => action === "own");
+			expect(own?.placement).toMatchObject({ kind: "basic", slot: "own" });
+			expect(own?.writes?.map(({ property }) => property)).toEqual([
+				"notes",
+				"az",
+				"aЖ",
+			]);
+		},
+	);
+
 	it.each([
-		"second property",
 		"relative path",
 		"inactive open case",
 		"phone input",
@@ -1646,7 +1673,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		"competing trigger with a bind alias",
 		"competing trigger with a Vellum path",
 	] as const)(
-		"keeps the general Cyrillic finding with a %s",
+		"checks the source mapping the same way for ASCII and Cyrillic with a %s",
 		async (control) => {
 			const source =
 				control === "phone input"
@@ -1658,11 +1685,13 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 							],
 						}
 					: visit;
-			const reading = await readMenusOfUnheld(app([source]), (json) => {
+			const android = produce(app([source]), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+			});
+			const read = (key: string) => readMenusOfUnheld(android, (json) => {
 				const actions = actionsOf(json as AppJson);
 				const updates = actions.update_case.update as Record<string, unknown>;
 				const mapping = { question_path: "/data/other", update_mode: "always" };
-				if (control === "second property") updates.az = mapping;
 				if (control === "inactive open case") {
 					Object.assign(actions.open_case, { name_update: mapping });
 				}
@@ -1681,17 +1710,23 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 						);
 					}
 				}
-				updates.aЖ = {
+				updates[key] = {
 					question_path: control === "relative path" ? "other" : "/data/other",
 					update_mode: "edit",
 				};
 			});
+			const ascii = await read("aZ");
+			const reading = await read("aЖ");
 			expect(reading.outcome.defects).toEqual([]);
 			if (!control.startsWith("competing"))
 				expect(unrecognizedOf(reading.findings)).toEqual([]);
-			expect(atActions(reading)).toEqual([
-				`${F}/update-key-holding-a-non-ascii-core-name-character`,
-			]);
+			expect(atActions(reading)).toEqual(atActions(ascii));
+			expect(reading.outcome.kind).toBe(ascii.outcome.kind);
+			if (reading.outcome.kind === "read")
+				expect(
+					Object.values(reading.outcome.draft.doc.forms)[0].caseOperations
+						?.flatMap((operation) => operation.writes ?? []),
+				).toContainEqual(expect.objectContaining({ property: "aЖ" }));
 		},
 	);
 

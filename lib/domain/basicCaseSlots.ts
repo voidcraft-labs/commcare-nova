@@ -27,7 +27,10 @@
 // the answer of the modules it did not change.
 
 import type { BlueprintDoc } from "./blueprint";
-import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "./casePropertyName";
+import {
+	advancedCasePropertyNeedsAndroid,
+	BASIC_CASE_PROPERTY_NAME_PATTERN,
+} from "./casePropertyName";
 import {
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
@@ -725,7 +728,15 @@ export function ownSlotReasons(
 		)
 	)
 		reasons.push({ reason: "write-condition" });
-	if (writesCasePropertyBasicEditorCannotKeep(operation))
+	// Case Management can edit Android-readable update keys. Vellum can
+	// flag the primary mapping's spelling and still keep it on save.
+	if (
+		operation.writes?.some(
+			({ property }) =>
+				!BASIC_CASE_PROPERTY_NAME_PATTERN.test(property) &&
+				!advancedCasePropertyNeedsAndroid(property),
+		)
+	)
 		reasons.push({ reason: "basic-property-name" });
 	if ((operation.links ?? []).length > 0) reasons.push({ reason: "links" });
 	if (f.registration) {

@@ -32,7 +32,7 @@ MENU_NAME = "Members"
 FORM_NAME = "Visit"
 
 
-def _author_basic_mapping(state, *, key=ACCENTED, web_apps=False, mode="always"):
+def _author_basic_mapping(state, *, key=ACCENTED, web_apps=False, mode="always", additional=()):
     from corehq.apps.app_manager.form_action_diff import make_multi
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, DetailColumn
 
@@ -59,11 +59,12 @@ def _author_basic_mapping(state, *, key=ACCENTED, web_apps=False, mode="always")
         ("requires", "case"),
         ("actions", json.dumps(make_multi(form.actions.to_json()))),
         ("case_mapping_diff", json.dumps({"update_case": {"add": {
-            key: [{"question_path": "/data/note", "update_mode": mode}],
+            prop: [{"question_path": "/data/note", "update_mode": mode}]
+            for prop in (key, *additional)
         }}})),
     ])
     kept = operations.held_app(state, app_id).get_form(form.unique_id).actions.update_case.update
-    assert {name: write.question_path for name, write in kept.items()} == {key: "/data/note"}
+    assert {name: write.question_path for name, write in kept.items()} == {prop: "/data/note" for prop in (key, *additional)}
     assert kept[key].update_mode == mode
     if web_apps:
         from proof.observe.hqside import app_attributes
@@ -117,7 +118,10 @@ def test_basic_case_management_saves_the_accented_key_without_changing_its_spell
 
 
 @pytest.mark.reader("android")
-def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypatch):
+@pytest.mark.parametrize(("key", "submits"), [
+    (ACCENTED, True), ("aЖ", True), ("aΩ", True), ("aⅣ", False),
+], ids=["accented", "cyrillic", "greek", "roman-numeral"])
+def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypatch, evidence, key, submits):
     from corehq.form_processor.models import CommCareCase
 
     from proof.android import observe
@@ -127,7 +131,7 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
     from proof.observe.record import Blobs
 
     with hq_check(CONFIGURATION) as (state, _):
-        app_id, _ = _author_basic_mapping(state)
+        app_id, _ = _author_basic_mapping(state, key=key)
         restore = person_cases(TEMPLATE_RESTORE.read_bytes(), [SELECTED])
         database = casedata.database_of_restore(restore)
         with forms_hq.serve(state, None, app_id, database=database) as release:
@@ -150,13 +154,18 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
                 installation_languages=("en",), views=True, sent=sent, stored=stored,
             )
             walk = blobs.get_json(result["answer"])["walks"]["m0-f0"]
+            evidence("android-basic-property-name", {"key": key, "walk": walk, "hq": received_properties})
+            if not submits:
+                assert sent == [] and received_properties == [], walk
+                assert key in json.dumps(walk, ensure_ascii=False), walk
+                return
             assert len(sent) == 1, walk
-            _assert_wire(sent[0])
+            _assert_wire(sent[0], key)
             receipt, = stored
             assert "raised" not in receipt, receipt
             assert receipt["form"]["normal"] is True
             assert set(receipt["cases"]) == {SELECTED}, receipt
-            assert received_properties == [{ACCENTED: ANSWER}]
+            assert received_properties == [{key: ANSWER}]
 
 
 @pytest.mark.reader("webapps")
@@ -432,3 +441,189 @@ def test_vellum_marks_the_same_case_property_in_edit_only_mode(hq, editor_driver
         kept = native.modules[0].forms[0].actions.update_case.update[property_key]
         assert kept.update_mode == "edit"
         write_evidence(f"basic-accented-edit-only-{property_key}", {"messages": result, "mode": kept.update_mode})
+
+
+@pytest.mark.parametrize("unicode_first", [False, True], ids=["ascii-first", "non-ascii-first"])
+def test_vellum_checks_the_primary_mapping_when_one_question_updates_two_properties(
+    hq, editor_driver, core_runner, tmp_path, unicode_first,
+):
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+
+    unicode_key, ascii_key = "aЖ", "z_note" if unicode_first else "a_note"
+    first, second = (unicode_key, ascii_key) if unicode_first else (ascii_key, unicode_key)
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id, xmlns = _author_basic_mapping(state, key=first, additional=(second,))
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        [question] = [question for question in saved.questions if question["path"] == "/data/note"]
+        errors = [message for message in question["messages"] if message["level"] == "error"]
+        write_evidence(f"vellum-shared-mapping-{first}", {
+            "question": question,
+            "mappings": list(_kept_basic_mapping(state, app_id, form.unique_id)),
+        })
+        assert _kept_basic_mapping(state, app_id, form.unique_id) == {first: "/data/note", second: "/data/note"}
+        assert [message["key"] for message in errors] == (["mug-caseProperty-error"] if unicode_first else [])
+        assert any(message["level"] == "info" and message["attribute"] == "caseProperty"
+                   for message in question["messages"]), question
+        def observe(stage):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            table = load_answer_table()
+            table["novaKinds"]["mapping-note"] = [ANSWER]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installation:
+                assert installation["admitted"], installation["problems"]
+                trace = core_runner.session(
+                    installation["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [SELECTED]),
+                    answer_table=table, question_kinds={"/data/note": "mapping-note"},
+                )
+            run, = (item for item in trace["runs"] if (step := form_step(item)) and step.get("xmlns") == xmlns)
+            assert run["end"] == "submitted", run
+            submission, _ = unmarked_submission(run)
+            case, = etree.fromstring(submission).iter(f"{{{CASE}}}case")
+            assert case.get("case_id") == SELECTED
+            assert {etree.QName(leaf).localname: leaf.text for leaf in case.find(f"{{{CASE}}}update")} == {
+                unicode_key: ANSWER, ascii_key: ANSWER,
+            }
+            seeded = operations.process_case_blocks(
+                state, _submission(_case(SELECTED, _create("person", "Selected person"))),
+            )
+            assert seeded.refusal is None
+            applied = operations.process_case_blocks(state, submission, cases=[seeded.touched[SELECTED].case])
+            assert applied.refusal is None
+            assert {key: applied.touched[SELECTED].case.case_json[key] for key in (unicode_key, ascii_key)} == {
+                unicode_key: ANSWER, ascii_key: ANSWER,
+            }
+            write_evidence(f"vellum-shared-mapping-submission-{first}-{stage}", submission.decode())
+
+        observe("source")
+        from proof.editors.test_first_advanced_parent_write import republish_linked_form
+        from proof.matrix.authoring import Authoring
+        from proof.matrix.bases.hq_case_management import BASE
+        from proof.matrix.registry import Declaration
+
+        base = replace(BASE, configuration=CONFIGURATION, declaration=Declaration("android"))
+        author = Authoring(state, {}, "unicode-basic-shared-property", editor_driver, state.operation)
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/note", "unicode-basic-shared-property",
+            capture_source=lambda source: write_evidence("unicode-basic-shared-property-reader-source", source),
+        )
+        assert _kept_basic_mapping(state, app_id, form.unique_id) == {first: "/data/note", second: "/data/note"}
+        reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        [same_question] = [question for question in reopened.questions if question["path"] == "/data/note"]
+        errors = [message["key"] for message in same_question["messages"] if message["level"] == "error"]
+        assert errors == (["mug-caseProperty-error"] if unicode_first else [])
+        assert "Record the visit for the linked case" in reopened.stored_source
+        observe("published")
+        later_review()
+
+
+@pytest.mark.parametrize("mapping", ["linked", "mixed", "registration"])
+def test_vellum_first_mapping_applies_across_basic_case_targets(
+    hq, editor_driver, core_runner, tmp_path, mapping,
+):
+    """Check the first mapped key when one question writes to several Basic case targets."""
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.registry import Declaration, base
+
+    source = base("hq-case-management")
+
+    configuration = replace(source.configuration, privileges=source.configuration.privileges | {"CLOUDCARE"})
+    source = replace(source, configuration=configuration, declaration=Declaration("android"))
+    with hq_check(configuration) as (state, record):
+        author = Authoring(state, {}, source.id, editor_driver, state.operation)
+        app_id = source.build(author)
+        if mapping == "registration":
+            menu, position, key, path = 0, 0, "zЖ", "/data/head_name"
+            additions = {key: [{"question_path": path, "update_mode": "always"}]}
+        else:
+            menu, position, key, path = 1, 0, "parent/zЖ", "/data/status_note"
+            companion = "parent/a_note" if mapping == "linked" else "a_note"
+            additions = {
+                name: [{"question_path": path, "update_mode": "always"}]
+                for name in (companion, key)
+            }
+        _pages.save_case_management(
+            author, app_id, menu, position, diff={"update_case": {"add": additions}},
+            what=f"map the same answer to the {mapping} case properties",
+        )
+        form = operations.held_app(state, app_id).get_module(menu).get_form(position)
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        [question] = [question for question in saved.questions if question["path"] == path]
+        held = operations.held_app(state, app_id).get_form(form.unique_id)
+        updates = held.actions.update_case.update
+        assert {name: updates[name].question_path for name in additions} == dict.fromkeys(additions, path)
+        write_evidence(f"vellum-{mapping}-secondary-property", {
+            "question": question, "updates": list(updates),
+        })
+        assert not [message for message in question["messages"] if message["level"] == "error"], question
+        assert any(message["key"] == "mug-caseProperty-multipleAssignments" for message in question["messages"])
+
+        def observe(stage):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            household = _case("unicode-household", _create("household", "Household").replace("u-1", "test_uuid"))
+            member = _case("unicode-member", _create("member", "Member").replace("u-1", "test_uuid")
+                           + "<index><parent case_type='household'>unicode-household</parent></index>")
+            for case in (household, member):
+                restore.append(etree.fromstring(case.encode()))
+            table = load_answer_table()
+            table["novaKinds"]["mapping-note"] = [ANSWER]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installation:
+                assert installation["admitted"], installation["problems"]
+                trace = core_runner.session(
+                    installation["app"], restore=etree.tostring(restore),
+                    answer_table=table, question_kinds={path: "mapping-note"},
+                )
+            runs = [
+                run for run in trace["runs"]
+                if (step := form_step(run)) and step.get("xmlns") == form.xmlns
+            ]
+            assert runs, trace
+            assert all(run["end"] == "submitted" for run in runs), runs
+            submission, _ = unmarked_submission(runs[0])
+            seeded = operations.process_case_blocks(state, _submission(household + member))
+            assert seeded.refusal is None
+            applied = operations.process_case_blocks(
+                state, submission, cases=[item.case for item in seeded.touched.values()],
+            )
+            assert applied.refusal is None
+            written = [record.case for record in applied.touched.values() if record.case.case_json.get("zЖ") == ANSWER]
+            assert len(written) == 1
+            assert written[0].type == "household"
+            if mapping != "registration":
+                assert written[0].case_id == "unicode-household"
+                if mapping == "mixed":
+                    assert applied.touched["unicode-member"].case.case_json["a_note"] == ANSWER
+                else:
+                    assert written[0].case_json["a_note"] == ANSWER
+            write_evidence(f"vellum-{mapping}-secondary-property-effects-{stage}", submission.decode())
+
+        observe("source")
+
+        review_later_edit = republish_linked_form(
+            author, source, app_id, menu, position, path, f"unicode-basic-{mapping}-targets",
+            capture_source=lambda payload: write_evidence(f"vellum-{mapping}-reader-source", payload),
+        )
+        reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+        [question] = [question for question in reopened.questions if question["path"] == path]
+        errors = [message["key"] for message in question["messages"] if message["level"] == "error"]
+        assert errors == (["mug-caseProperty-error"] if mapping == "registration" else []), question
+        updated = operations.held_app(state, app_id).get_form(form.unique_id)
+        assert updated.xmlns == form.xmlns
+        if mapping == "registration":
+            assert updated.actions.open_case.name_update.question_path == "/data/nova_trimmed_head_name"
+        write_evidence(f"vellum-{mapping}-reopened-property", {"question": question, "errors": errors})
+        assert {name: updated.actions.update_case.update[name].question_path for name in additions} == dict.fromkeys(
+            additions, path,
+        )
+        observe("published")
+        review_later_edit()

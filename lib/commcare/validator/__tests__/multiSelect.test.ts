@@ -585,6 +585,26 @@ describe("multi-select absolute validation", () => {
 		expectAdmittedDoc({ ...doc });
 	});
 
+ it("carries the full set of offered types to the next form", () => {
+  const doc = directCollectionLinkDoc();
+  for (const module of [SOURCE_MODULE, TARGET_MODULE]) {
+   const list = doc.modules[module].caseListConfig;
+   if (!list) throw new Error("Expected a case list.");
+   list.additionalCaseTypes = ["visit"];
+  }
+  expectAdmittedDoc(doc);
+ });
+
+ it("allows a selected case to change to an additional type the next form opens", () => {
+  const doc = directCollectionLinkDoc([
+   retypeSelected(eq(formField(KEY), literal("change"))),
+  ]);
+  const list = doc.modules[TARGET_MODULE].caseListConfig;
+  if (!list) throw new Error("Expected a case list.");
+  list.additionalCaseTypes = ["visit"];
+  expectAdmittedDoc(doc);
+ });
+
 	it("refuses to carry selected cases after a session operation can change their type", () => {
 		const doc = directCollectionLinkDoc([
 			retypeSelected(eq(formField(KEY), literal("change"))),
