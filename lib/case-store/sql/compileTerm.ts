@@ -253,6 +253,8 @@ export interface TermCompileContext {
 	 * readable, and how a number becomes a date. Every compile site names it.
 	 */
 	reading: CaseReading;
+	/** Completed remote results are a separate instance within the same query. */
+	sealedSearchResults?: true;
 	db: Kysely<Database>;
 	/** First half of the `(app_id, project_id)` tenant pair — forwarded to `compileRelationPath`. */
 	appId: string;
@@ -336,6 +338,8 @@ export interface TermCompileContext {
 	 * `table-column` terms are legal nowhere else.
 	 */
 	lookupRowScope?: LookupRowScope;
+	/** Fixture place bound inside a record tab, separate from its open case. */
+	locationRowAlias?: string;
 	bindings: TermBindings;
 }
 
@@ -358,6 +362,7 @@ export function recordQueryContextFor(
 			]),
 		),
 		lookupTableId: ctx.lookupRowScope?.tableId as LookupTableId | undefined,
+		locationRow: ctx.locationRowAlias !== undefined,
 		formFieldTypes: ctx.formFieldTypes,
 		...(ctx.formFieldHeld === undefined
 			? {}
@@ -425,12 +430,23 @@ export function compileTerm(
 			);
 		case "session-datum":
 			return eb.cast(eb.val(chosenCaseId(term, ctx)), "text");
+		case "location-field": {
+			const alias = ctx.locationRowAlias;
+			if (alias === undefined)
+				throw new Error("A Details expression needs its bound place row.");
+			const field = term.field;
+			const body = sql.ref(`${alias}.body`);
+			if (typeof field === "string")
+				return sql<string>`${body} ->> ${field}::text`;
+			const key = "level" in field ? field.level : field.property;
+			const group = "level" in field ? "levels" : "properties";
+			return sql<string>`${body} -> ${group}::text ->> ${key}::text`;
+		}
 		case "form-node":
 		case "case-index":
 		case "repeat-row":
 		case "location-level":
 		case "worker-group-field":
-		case "location-field":
 		case "form-case":
 			throw new Error(
 				compilerBugMessage({

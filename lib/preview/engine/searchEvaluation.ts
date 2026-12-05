@@ -138,6 +138,7 @@ async function searchSnapshot(
 		moduleUuid: input.moduleUuid,
 		lookup,
 		caseDatabase: context.cases,
+		earlierSearchAnswers: context.earlierSearchAnswers,
 	};
 	const expressions = moduleExpressionContexts(
 		doc,

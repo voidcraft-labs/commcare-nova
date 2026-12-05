@@ -147,6 +147,7 @@ import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
@@ -754,9 +755,10 @@ export function CaseListScreen({
 	const canonicalConfig = resultDetailMenu?.caseListConfig;
 	const hasSearchResultDetail =
 		resultDetailMenu !== undefined &&
-		searchResultDetailColumns(listDoc, resultDetailMenu).some(
-			showsSearchResultOnDetail,
-		);
+		(hasSearchRecordTabs(listDoc, resultDetailMenu) ||
+			searchResultDetailColumns(listDoc, resultDetailMenu).some(
+				showsSearchResultOnDetail,
+			));
 	const searchConfig = mod ? effectiveCaseSearchConfig(mod) : undefined;
 	const projectProse = useProseProjection();
 	const { signIn } = useAuth();
@@ -798,7 +800,9 @@ export function CaseListScreen({
 				: ordinaryStep,
 		[entryStep, ordinaryStep],
 	);
-	const earlierSearchAnswers = useCompletedStandingSearchAnswers();
+	const earlierSearchAnswers = useCompletedStandingSearchAnswers(
+		menuSource.doc,
+	);
 	const searchEnvironment = useMemo<PreviewSearchEnvironment>(
 		() => ({
 			doc: menuSource.doc,
@@ -2258,15 +2262,19 @@ export function CaseListScreen({
 		search: readsSearchResults,
 		searchSubmission:
 			searchAttempt?.submission ??
-			(hasSearchResultDetail && readsSearchResults
+			(hasSearchResultDetail &&
+			readsSearchResults &&
+			fixedResultCaseIds === undefined
 				? standingSubmission || undefined
 				: undefined),
 		...(hasSearchResultDetail &&
-			readsSearchResults && { previewRun: previewSessionId }),
+			readsSearchResults &&
+			fixedResultCaseIds === undefined && { previewRun: previewSessionId }),
 		retainSearchResult:
 			searchAttempt?.kind === "running" ||
 			(hasSearchResultDetail &&
 				readsSearchResults &&
+				fixedResultCaseIds === undefined &&
 				standingSubmission !== ""),
 		/* The menu's default search sends no prompt's answer (Formplayer's
 		 * `doQuery` with `isDefaultSearch`), so a starting value narrows only
@@ -3360,7 +3368,10 @@ export function CaseListScreen({
 	}, [routeCase, routeCaseAction, routeCaseId]);
 	// The entry's datum can choose a list's sole record even if it has a
 	// confirmation screen. The module's own list item has no such datum.
-	const resultDetailRequired = hasSearchResultDetail && readsSearchResults;
+	const resultDetailRequired =
+		readsSearchResults &&
+		hasSearchResultDetail &&
+		fixedResultCaseIds === undefined;
 	const resultDetailReceipt =
 		resultDetailRequired && state.kind === "rows"
 			? (state.resultDetailReceipt ?? state.resultReceipt)
@@ -4556,6 +4567,34 @@ export function CaseListScreen({
 				row={displayedOpenCase}
 				displayContext={detailDisplayContext}
 				search={claimsAtResult}
+				recordRead={
+					moduleUuid
+						? {
+								appId,
+								moduleUuid,
+								blueprint: readDoc,
+								caseType: caseType?.name,
+								language: language.language,
+								caseListConfig: readConfig,
+								ancestorDepth: 0,
+								parentCase: parentCaseConstraint,
+								deviceScoped: true,
+								scopeKey: restoreScopeKey,
+								search: readsSearchResults && fixedResultCaseIds === undefined,
+								positionScreen: "detail",
+								...(formsReadSearch &&
+									searchState?.kind === "completed" && {
+										searchAnswers: searchState.answers,
+									}),
+								...(detailOpening && {
+									resultDetail: {
+										...detailOpening,
+										previewRun: previewSessionId,
+									},
+								}),
+							}
+						: undefined
+				}
 			/>
 			{/* The running app's confirm step ends in Continue: on to the
 			 *  case-loading form (or the form menu, when the module has more

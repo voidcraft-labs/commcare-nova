@@ -15,7 +15,7 @@ import {
 	FLAT_CLOSE_SELECTED_RECORDS,
 	FlatClosePayloadTooLargeError,
 } from "../flatCloseBudget";
-import type { AndroidCalloutRecordKey } from "../store";
+import type { AndroidCalloutRecordKey, DetailSearchSnapshot } from "../store";
 import {
 	materializePreviewSelection,
 	type PreviewSelectionAudience,
@@ -137,9 +137,13 @@ import {
 	searchRelatedLiveScope,
 } from "../sql";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
+import { compileDetailCaseCollection } from "../sql/compileDetailCaseCollection";
+import { compileDetailPlaceCollection } from "../sql/compileDetailPlaceCollection";
+import { compileLookupCollection } from "../sql/compileLookup";
 import { coreSortNumber } from "../sql/coreSortNumber";
 import type {
 	CaseIndicesTable,
+	CasesTable,
 	Database,
 	JsonObject,
 	JsonValue,
@@ -167,6 +171,9 @@ import type {
 	ClaimCasesArgs,
 	ConversionImpact,
 	CountArgs,
+	DetailCaseRowsQuery,
+	DetailFixtureRow,
+	DetailFixtureRowsQuery,
 	DeviceCaseDatabase,
 	GenerateSampleDataArgs,
 	GroupedQueryArgs,
@@ -664,6 +671,27 @@ function searchPopulationWithRestoreMessage(where: "query" | "count"): string {
 	});
 }
 
+/** Core's Entity field validity excludes empty text, but retains zero and false. */
+function detailRecordsHaveValues(
+	reads: readonly RelatedRead[],
+	context: ExpressionCompileContext,
+) {
+	const values = reads.map(({ expression, showOwner, display }) => {
+		const raw = compileDeviceTextExpression(
+			expression,
+			showOwner ? { ...context, showColumnOwnerName: true } : context,
+		);
+		const shown =
+			display === "distance"
+				? compileCaseDistance(raw, context.bindings.viewerLocation, "display")
+				: raw;
+		return sql<boolean>`coalesce(cast(${shown} as text), '') <> ''`;
+	});
+	return values.length
+		? sql<boolean>`(${sql.join(values, sql` or `)})`
+		: sql<boolean>`false`;
+}
+
 export class PostgresCaseStore implements CaseStore {
 	/**
 	 * Bound Project (tenant) for every read/write, or `null` for a
@@ -964,6 +992,8 @@ export class PostgresCaseStore implements CaseStore {
 		args: QueryArgs,
 		db = this.db,
 		resultIds?: readonly string[],
+		detailAnchor?: RawBuilder<Selectable<CasesTable>>,
+		resultsDetails?: true,
 	) {
 		const calculated = args.calculated ?? [];
 		const distances = new Map(
@@ -1037,6 +1067,7 @@ export class PostgresCaseStore implements CaseStore {
 		const exprCtx: ExpressionCompileContext = {
 			...expressionContextFor({ ...ctx, reading: args.reading.columns }),
 			...(heldBy && { restrictWorkerToRestore: heldBy.restrict }),
+			...(resultsDetails && { sealedSearchResults: resultsDetails }),
 			...(deviceGroups !== undefined &&
 				(related.some((read) => read.showOwner) ||
 					args.sort?.some((key) => key.showOwner)) && {
@@ -1126,8 +1157,10 @@ export class PostgresCaseStore implements CaseStore {
 		// `selectAll("c")` first so every `cases` column lands; the
 		// per-calculated-column projection chains via `select(...)`
 		// under prefixed aliases.
+		const cases =
+			detailAnchor ?? sql<Selectable<CasesTable>>`${sql.table("cases")}`;
 		let qb = (restore?.creator ?? heldBy?.creator ?? db)
-			.selectFrom("cases as c")
+			.selectFrom(cases.as("c"))
 			.selectAll("c")
 			.where("c.app_id", "=", args.appId)
 			.where(
@@ -1159,14 +1192,14 @@ export class PostgresCaseStore implements CaseStore {
 		// the authored predicate, and the hold all see the same restricted
 		// population — a scope applied anywhere else would let `count` and
 		// `query` disagree.
-		if (restore !== undefined) {
+		if (restore !== undefined && detailAnchor === undefined) {
 			qb = restore.restrict(qb, "c");
 		}
 		// The HOLD: a case with an active (undismissed) kept value is
 		// out of every read unless the caller opts in — the running app
 		// never sees a case whose data is waiting on review. Dismissal
 		// is the release valve, so archived entries hold nothing.
-		if (args.includeHeld !== true) {
+		if (args.includeHeld !== true && detailAnchor === undefined) {
 			qb = qb.where(({ not, exists, selectFrom }) =>
 				not(
 					exists(
@@ -1729,7 +1762,254 @@ export class PostgresCaseStore implements CaseStore {
 	}
 
 	async query(args: QueryArgs): Promise<CaseRowWithCalculated[]> {
+		if (args.detailResultSnapshot) {
+			const [caseId, extra] = args.caseIds ?? [];
+			if (!caseId || extra || args.reading.columns !== "results")
+				throw new Error(
+					"A kept Search detail needs its selected case identity.",
+				);
+			const rows = await this.withDetailPopulation(
+				{ selected: args, resultSnapshot: args.detailResultSnapshot, caseId },
+				true,
+				(built) => this.readCasePage(args, built),
+			);
+			return [...rows];
+		}
 		return this.withCaseSelect(args, (built) => this.readCasePage(args, built));
+	}
+
+	/** Hold the selected case from the sealed Search apart from the worker's
+	 * restore. The same case ID can carry different values in those instances. */
+	private async withDetailPopulation<T>(
+		args: {
+			selected: QueryArgs;
+			caseId: string;
+			resultSnapshot?: DetailSearchSnapshot;
+		},
+		readResults: boolean,
+		read: (
+			built: ReturnType<PostgresCaseStore["buildCaseSelect"]>,
+			resultIds?: readonly string[],
+		) => Promise<readonly T[]>,
+	): Promise<readonly T[]> {
+		const { selected, caseId, resultSnapshot } = args;
+		if (!resultSnapshot) {
+			if (!selected.restoreScope) return [];
+			return this.withCaseSelect({ ...selected, caseIds: [caseId] }, (built) =>
+				read(built),
+			);
+		}
+		const resultRows = resultSnapshot.rows.map((row) => ({
+			...row,
+			app_id: selected.appId,
+			project_id: this.requireProjectId(),
+		}));
+		const match = resultRows.find((row) => row.case_id === caseId);
+		if (!match) return [];
+		const resultIds = resultRows.map(({ case_id }) => case_id);
+		const anchor = sql<Selectable<CasesTable>>`jsonb_populate_record(
+			null::cases, ${JSON.stringify(match)}::jsonb
+		)`;
+		return this.dataTransaction(async (tx) => {
+			const localOptions = {
+				...selected,
+				caseIds: [caseId],
+				parentCases: undefined,
+				searchPopulation: undefined,
+				restoreScope: resultSnapshot.restoreScope,
+			};
+			const restoreDb = await this.deviceCaseReadDb(tx, localOptions);
+			const population = readResults
+				? (restoreDb
+						.withRecursive(
+							"detail_result_cases",
+							() => sql<Selectable<CasesTable>>`(
+							select * from jsonb_populate_recordset(null::cases, ${JSON.stringify(resultRows)}::jsonb)
+						)`,
+						)
+						.with(
+							"detail_result_indices",
+							() => sql<Selectable<CaseIndicesTable>>`(
+							select * from jsonb_populate_recordset(null::case_indices, ${JSON.stringify(resultSnapshot.indices)}::jsonb)
+						)`,
+						) as unknown as Kysely<Database>)
+				: restoreDb;
+			const options = readResults
+				? {
+						...localOptions,
+						restoreScope: undefined,
+						searchPopulation: { heldBy: resultSnapshot.restoreScope },
+					}
+				: localOptions;
+			const selectedCase = this.buildCaseSelect(
+				options,
+				population,
+				readResults ? resultIds : undefined,
+				anchor,
+				readResults ? true : undefined,
+			);
+			return read(
+				{ ...selectedCase, exprCtx: { ...selectedCase.exprCtx, db: tx } },
+				readResults ? resultIds : undefined,
+			);
+		}, true);
+	}
+
+	async readDetailCaseRows(
+		args: DetailCaseRowsQuery,
+	): Promise<readonly CaseRowWithCalculated[]> {
+		const { selected, source, caseType } = args;
+		const readResults =
+			source.kind === "cases"
+				? source.source === "search-results"
+				: selected.reading.columns === "results";
+		return this.withDetailPopulation(
+			args,
+			readResults,
+			async ({ qb, exprCtx }, resultIds) => {
+				const groups = (
+					selected.restoreScope ?? args.resultSnapshot?.restoreScope
+				)?.groups;
+				const groupNames =
+					groups &&
+					JSON.stringify(groups.map(({ id, name }) => ({ id, name })));
+				const { query, rowAlias, rowContext } = compileDetailCaseCollection(
+					source,
+					{ ...exprCtx, ...(groupNames && { workerGroupNames: groupNames }) },
+					resultIds,
+				);
+				const aliasFor = (uuid: string) => `__nova_calc__${uuid}`;
+				const regular = args.calculated ?? [];
+				const related = args.related ?? [];
+				let rows = query.selectAll(rowAlias);
+				for (const column of regular) {
+					const value =
+						"deviceText" in column
+							? compileDeviceTextExpression(column.expression, rowContext)
+							: compileExpression(column.expression, rowContext);
+					rows = rows.select(value.as(aliasFor(column.uuid)));
+				}
+				for (const column of related) {
+					const value = compileDeviceTextExpression(
+						column.expression,
+						column.showOwner
+							? { ...rowContext, showColumnOwnerName: true }
+							: rowContext,
+					);
+					const shown =
+						column.display === "distance"
+							? compileCaseDistance(
+									value,
+									rowContext.bindings.viewerLocation,
+									"display",
+								)
+							: value;
+					rows = rows.select(shown.as(aliasFor(column.uuid)));
+				}
+				if (args.visibleWhenAny)
+					rows = rows.where(
+						detailRecordsHaveValues(args.visibleWhenAny, rowContext),
+					);
+				for (const key of args.sort) {
+					for (const part of compileSortKey(key, rowContext, caseType))
+						rows = rows.orderBy(part.expression, part.direction);
+				}
+				const id = sql.ref(`${rowAlias}.case_id`);
+				rows =
+					rowContext.reading === "results" && resultIds
+						? rows.orderBy(
+								sql`array_position(${resultIds}::text[], ${id})`,
+								"asc",
+							)
+						: rows
+								.orderBy(sql.ref(`${rowAlias}.opened_on`), "asc")
+								.orderBy(id, "asc");
+				const page = rows
+					.offset(args.offset)
+					.limit(args.limit)
+					.as("detail_items");
+				const statement = qb
+					.clearSelect()
+					.innerJoinLateral(page, (join) => join.onTrue())
+					.selectAll("detail_items");
+				const values = (await statement.execute()) as (CaseRow &
+					Record<string, unknown>)[];
+				const calculated = [...regular, ...related].map(({ uuid }) => ({
+					uuid,
+					alias: aliasFor(uuid),
+				}));
+				return this.restoreDecimalMetadata(
+					exprCtx.db,
+					selected.appId,
+					values.map((row) =>
+						this.shapeCaseRow(
+							row,
+							calculated,
+							[],
+							false,
+							selected.caseTypeSchemas,
+						),
+					),
+					rowContext.reading === "results" ? "results" : "casedb",
+				);
+			},
+		);
+	}
+
+	async readDetailFixtureRows(
+		args: DetailFixtureRowsQuery,
+	): Promise<readonly DetailFixtureRow[]> {
+		const { selected, source, calculated } = args;
+		return this.withDetailPopulation(
+			args,
+			selected.reading.columns === "results",
+			async ({ qb, exprCtx }) => {
+				const { query, rowAlias, rowContext } =
+					source.kind === "places"
+						? compileDetailPlaceCollection(source, exprCtx)
+						: compileLookupCollection(source, exprCtx);
+				const id = sql.ref(`${rowAlias}.id`);
+				const order = sql.ref(`${rowAlias}.order_key`);
+				let rows = query.select(
+					sql<string>`concat(${order}, ':', ${id})`.as("record_id"),
+				);
+				for (const column of calculated) {
+					const expression =
+						"deviceText" in column
+							? compileDeviceTextExpression(column.expression, rowContext)
+							: compileExpression(column.expression, rowContext);
+					rows = rows.select(expression.as(`__nova_calc__${column.uuid}`));
+				}
+				if (args.visibleWhenAny)
+					rows = rows.where(
+						detailRecordsHaveValues(args.visibleWhenAny, rowContext),
+					);
+				for (const key of args.sort) {
+					for (const part of compileSortKey(key, rowContext, selected.caseType))
+						rows = rows.orderBy(part.expression, part.direction);
+				}
+				const page = rows
+					.orderBy(order, "asc")
+					.orderBy(id, "asc")
+					.offset(args.offset)
+					.limit(args.limit)
+					.as("detail_items");
+				const values = await qb
+					.clearSelect()
+					.innerJoinLateral(page, (join) => join.onTrue())
+					.selectAll("detail_items")
+					.execute();
+				return values.map((row) => ({
+					id: String(row.record_id),
+					calculated: Object.fromEntries(
+						calculated.map(({ uuid }) => [
+							uuid,
+							(row[`__nova_calc__${uuid}`] ?? null) as CalculatedValue,
+						]),
+					),
+				}));
+			},
+		);
 	}
 
 	/** Core matches the returned keys after loading the eligible list and
