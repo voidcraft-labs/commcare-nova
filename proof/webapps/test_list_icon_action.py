@@ -1,5 +1,6 @@
 """An editor-saved icon updates exactly the clicked record and keeps the worker on Results."""
 from lxml import etree
+import pytest
 
 from proof.editors import pages, vellum
 from proof.hq.operations import held_app
@@ -10,14 +11,55 @@ from proof.webapps.session import Session
 DOCUMENT = "targeted-case-list-icon-action"
 
 
+@pytest.mark.parametrize("inline_search", [False, True], ids=["case-list", "inline-search"])
 def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
-    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence
+    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, inline_search
 ):
+    import json
+    from dataclasses import replace
+
     from corehq.apps.app_manager.views.modules import _form_endpoint_options
+
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
 
     document = webapps_documents[DOCUMENT]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
-    with webapps_hq.project(document) as project:
+    def configure(config):
+        return replace(config, flags=config.flags | {"CASE_SEARCH_ADVANCED", "SYNC_SEARCH_CASE_CLAIM"},
+                       case_search_enabled=True)
+
+    with webapps_hq.project(document, configure=configure if inline_search else None) as project:
+        if inline_search:
+            author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+            menu = held_app(project.unit, project.app_id).get_module(0)
+            search = {
+                "properties": [{"name": "name", "label": "Name", "appearance": ""}],
+                "default_properties": [],
+                "custom_sort_properties": [],
+                "auto_launch": True,
+                "default_search": True,
+                "inline_search": True,
+            }
+            body, content_type = ops.form_body([
+                ("type", json.dumps("case")), ("search_properties", json.dumps(search)),
+            ])
+            ops.post(author, "edit_module_detail_screens", [project.app_id, menu.unique_id],
+                     body, content_type, "turn on inline Search on the action form's case list")
+
+            def read_results(root, _form):
+                [model] = root.xpath("//*[local-name()='model']")
+                [data] = model.xpath("./*[local-name()='instance'][1]/*")
+                xf = f"{{{etree.QName(model).namespace}}}"
+                ns = f"{{{etree.QName(data).namespace}}}"
+                etree.SubElement(data, f"{ns}search_members")
+                etree.SubElement(model, f"{xf}instance", id="results:inline", src="jr://instance/remote/results:inline")
+                etree.SubElement(model, f"{xf}bind", nodeset="/data/search_members",
+                                 calculate="join(' ', instance('results:inline')/results/case/@case_id)",
+                                 type="xsd:string")
+
+            ops.set_form_source(author, project.app_id, 0, 0, read_results, what="read Search in the action form")
+
         held = held_app(project.unit, project.app_id)
         form = held.get_module(0).get_form(0)
         saved = vellum.open_and_save(editor_driver, project.unit, project.app_id, form.unique_id)
@@ -45,16 +87,22 @@ def test_click_after_form_and_case_list_saves_submits_only_the_second_record(
                 steps.SCREEN,
             ])
             requests = run.answered("get_endpoint")
-            updated = []
+            updated, search_members = [], []
             for submission in session.hq.submissions:
                 if submission.instance:
                     root = etree.fromstring(submission.instance)
+                    search_members.extend(root.xpath("./*[local-name()='search_members']/text()"))
                     for block in root.xpath("//*[local-name()='case'][@case_id]"):
                         updated.append((block.get("case_id"), block.xpath("string(./*[local-name()='update']/*[local-name()='visit_state'])")))
-            evidence("saved-list-icon", {"offered":offered, "updated":updated, "after":run.screens[-1]})
+            evidence("saved-list-icon", {
+                "offered": offered, "updated": updated, "search_members": search_members,
+                "endpoint": [request.request_json() for request in requests], "after": run.screens[-1],
+            })
             assert not run.page_errors, run.page_errors
             assert len(requests) == 1 and run.answered("get_details"), run.formplayer
             assert updated == [("second-visit", "visited")]
+            if inline_search:
+                assert search_members == ["second-visit"]
             assert run.screens[-1]["list"], run.screens[-1]
 
 
