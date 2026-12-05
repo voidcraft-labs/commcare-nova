@@ -27,11 +27,14 @@ import {
 import { recordPublishPlacements } from "@/lib/deployment/placements";
 import { servedHqApp } from "@/lib/deployment/reading/__tests__/servedHqApp";
 import {
+	admitAppCreate,
 	admitAppWrite,
 	applyDeploymentObservation,
 	foldDeploymentAttempt,
 	readTargetIdentity,
+	recordCreatedRemoteApp,
 	recordImportAcknowledgement,
+	recordRemoteResource,
 	settleRemoteWrites,
 } from "@/lib/deployment/store";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
@@ -163,6 +166,110 @@ function publishedSource(
 	return normalized.text;
 }
 
+it("requires the original checkpoint when a read-only adoption loses an opaque group", async () => {
+	const appId = await h.seedAppWithBlueprint(fixture(), {
+		owner: actor,
+		projectId: project,
+	});
+	await h.seedProjectMember(actor, project, "owner");
+	await repairAuthoringBaseline(appId);
+	const before = await loadApp(appId);
+	if (!before) throw new Error("The adoption fixture is missing.");
+	const original = hydratePersistedBlueprint(before.blueprint);
+	const deployment = await adopted(
+		appId,
+		before.mutation_seq,
+		prefix,
+		publishedSource(original, prefix),
+	);
+	const member = forms[1];
+	const old = deriveAuthoredCaseId(
+		{ appId, ...member, caseType: "sample" },
+		"A17",
+	);
+	if (!old.ok) throw new Error("The old submission lost its case ID.");
+	await h.pool().query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,owner_id,status,properties)
+		 VALUES ($1,$2,$3,'sample','Original sample',$4,'open','{}')`,
+		[appId, project, old.caseId, actor],
+	);
+	const checkpoint = await h
+		.db()
+		.startTransaction()
+		.setAccessMode("read only")
+		.setIsolationLevel("repeatable read")
+		.execute();
+	try {
+		await checkpoint
+			.selectFrom("app_deployment_baselines")
+			.select("source_digest")
+			.where("deployment_id", "=", deployment)
+			.executeTakeFirstOrThrow();
+		const saved = await commitGuardedBatch({
+			appId,
+			actorUserId: actor,
+			expectedProjectId: project,
+			kind: "autosave",
+			batchId: testUuid("remove the same source form in HQ and in Nova"),
+			mutations: admitMutationBatch([
+				{ kind: "removeForm", uuid: member.formUuid },
+			]),
+		});
+		const later = await loadApp(appId);
+		if (!later) throw new Error("The adopted app should still be present.");
+		const newSource = publishedSource(
+			hydratePersistedBlueprint(later.blueprint),
+			prefix,
+		);
+		await h
+			.db()
+			.updateTable("app_deployment_baselines")
+			.set({
+				origin: "changes",
+				nova_revision: saved.seq,
+				source_gzip: gzipSync(newSource),
+				source_bytes: Buffer.byteLength(newSource),
+				source_digest: createHash("sha256").update(newSource).digest("hex"),
+			})
+			.where("deployment_id", "=", deployment)
+			.execute();
+		await h
+			.db()
+			.deleteFrom("app_deployment_keyed_case_ids")
+			.where("deployment_id", "=", deployment)
+			.where("nova_operation_uuid", "=", member.operationUuid)
+			.execute();
+		await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
+			"original HQ source",
+		);
+		const repair = keyedCaseOriginRepair({}, checkpoint);
+		const [plan] = repair.verify(await repair.scan(appId)).entries;
+		if (!plan)
+			throw new Error(
+				"The trusted checkpoint should prove the original group.",
+			);
+		expect(await repair.apply(plan)).toBe("repaired");
+		const repaired = await loadApp(appId);
+		const placement =
+			repaired?.blueprint.forms[forms[0].formUuid]?.caseOperations?.[0]
+				.placement;
+		expect(placement).toMatchObject({
+			keyedCaseOrigin: {
+				prefix,
+				legacyScopes: expect.arrayContaining([
+					{
+						formUuid: member.formUuid,
+						operationUuid: member.operationUuid,
+						caseType: "sample",
+					},
+				]),
+			},
+		});
+	} finally {
+		await checkpoint.rollback().execute();
+	}
+});
+
 async function adopted(
 	appId: string,
 	novaRevision: number,
@@ -238,6 +345,7 @@ it.each([
 	"displaced-origin",
 	"stopped-preflight",
 	"stopped-after-republish",
+	"stopped-and-published-to-another-app",
 	"displaced-after-republish",
 	"remote-missing",
 ] as const)(
@@ -299,10 +407,12 @@ it.each([
 		}
 		const base = await loadApp(appId);
 		if (!base) throw new Error("The app fixture is missing.");
+		const replacing = history === "stopped-and-published-to-another-app";
 		const endedReason =
 			history === "stopped-origin" ||
 			history === "stopped-after-republish" ||
-			history === "stopped-preflight"
+			history === "stopped-preflight" ||
+			replacing
 				? "stopped"
 				: history === "displaced-origin" ||
 						history === "displaced-after-republish"
@@ -312,9 +422,10 @@ it.each([
 		const removeFirstForm =
 			history !== "both-forms" &&
 			history !== "remote-missing" &&
-			(!stopped || history.endsWith("-after-republish"));
+			(!stopped || history.endsWith("-after-republish") || replacing);
 		const publishedRemoval = removeFirstForm && history !== "removed-locally";
-		const recoverFromArchive = history === "removed-last-row-with-archive";
+		const recoverFromArchive =
+			history === "removed-last-row-with-archive" || replacing;
 		const recoverFromImport =
 			history === "removed-last-row-after-import" || recoverFromArchive;
 		const removedMember =
@@ -525,7 +636,7 @@ it.each([
 					.where("deployment_id", "=", deployment)
 					.where("nova_operation_uuid", "=", removedMember.operationUuid)
 					.execute();
-			if (recoverFromArchive) {
+			if (recoverFromArchive && !replacing) {
 				await h
 					.db()
 					.insertInto("app_deployment_identities")
@@ -582,6 +693,125 @@ it.each([
 					.where("deployment_id", "=", deployment)
 					.execute(),
 			).toEqual([]);
+		}
+		if (replacing) {
+			const scope = {
+				appId,
+				projectId: project,
+				actorUserId: actor,
+				role: "owner",
+			} as const;
+			const target = {
+				server: "production",
+				domain: "synthetic-samples",
+			} as const;
+			const shell = "d".repeat(32);
+			const now = new Date().toISOString();
+			const writeId = await admitAppCreate(scope, target, {
+				expectedEndings: 1,
+			});
+			await recordCreatedRemoteApp(
+				scope,
+				target,
+				{
+					remoteId: shell,
+					expectedEndings: 1,
+					baseline: {
+						origin: "unread",
+						remoteAppId: shell,
+						novaRevision: null,
+						sourceGzip: null,
+						sourceBytes: null,
+						sourceDigest: null,
+						ownership: null,
+						discard: null,
+						observedAt: now,
+						mediaFiles: { kind: "keep" },
+						firstPublish: { kind: "set", list: null },
+					},
+				},
+				{
+					writeIds: [writeId],
+					settle: [
+						{
+							writeIds: [writeId],
+							how: { kind: "settled", resourceId: shell },
+						},
+					],
+				},
+			);
+			const upload = await h
+				.db()
+				.selectFrom("app_deployment_resources")
+				.select("push_token")
+				.where("deployment_id", "=", deployment)
+				.where("kind", "=", "app")
+				.where("remote_id", "=", shell)
+				.executeTakeFirstOrThrow();
+			const importWrite = await admitAppWrite(scope, target, {
+				remoteAppId: shell,
+				expectedEndings: 1,
+				observedPushToken: upload.push_token,
+				compiledAtSeq: publishedRevision,
+				compiledIdentity: await readTargetIdentity(scope, target),
+				writeKind: "import",
+			});
+			if (importWrite.kind !== "admitted")
+				throw new Error(`The replacement upload was ${importWrite.kind}.`);
+			await recordImportAcknowledgement(
+				scope,
+				target,
+				importWrite.writeId,
+				shell,
+				{
+					version: 2,
+					acceptedVersion: 2,
+					managesInstallations: false,
+				},
+			);
+			await recordRemoteResource(
+				scope,
+				target,
+				{
+					kind: "app",
+					novaResourceId: appId,
+					remoteId: shell,
+					ownership: "nova-created",
+					pushedRevision: publishedRevision,
+					remoteRevision: 2,
+					uploadedAt: now,
+					expectedEndings: 1,
+					baseline: {
+						origin: "push",
+						remoteAppId: shell,
+						novaRevision: publishedRevision,
+						sourceGzip: gzipSync(source),
+						sourceBytes: Buffer.byteLength(source),
+						sourceDigest: createHash("sha256").update(source).digest("hex"),
+						ownership: OWNERSHIP,
+						observedAt: now,
+						discard: null,
+						mediaFiles: { kind: "keep" },
+						firstPublish: { kind: "set", list: null },
+					},
+				},
+				{
+					writeIds: [importWrite.writeId],
+					settle: [
+						{ writeIds: [importWrite.writeId], how: { kind: "settled" } },
+					],
+				},
+			);
+			expect(
+				(
+					await h
+						.db()
+						.selectFrom("app_deployment_baselines")
+						.select("remote_app_id")
+						.where("deployment_id", "=", deployment)
+						.executeTakeFirstOrThrow()
+				).remote_app_id,
+			).toBe(shell);
 		}
 		if (history === "stopped-preflight") {
 			await foldDeploymentAttempt(
