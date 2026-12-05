@@ -7,13 +7,12 @@ import pytest
 from proof.editors import pages
 from proof.formplayer import apps
 from proof.formplayer.walk import screen_kind
-from proof.hq import operations
+from proof.hq import operations, redis as hq_redis
 from proof.hq.conftest import nova_shaped_upload
-from proof.hq import redis as hq_redis
 from proof.hq.seams import also_granted, api_rate_limits
 from proof.matrix import retain
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases.case_lists import BASE, save_list
+from proof.matrix.registry import base
 from proof.observe import casedata
 from proof.webapps import hq as webapps_hq
 
@@ -33,6 +32,8 @@ def test_hq_keeps_a_case_filter_using_another_restored_types_count(
     hq, formplayer_runner, editor_driver, formplayer_documents, evidence, quantity, visits, offered,
 ):
     from corehq import privileges
+
+    from proof.matrix.bases.case_lists import save_list
 
     document = formplayer_documents["hq-case-lists"]
     database = casedata.document_case_database(document)
@@ -80,7 +81,7 @@ def test_hq_keeps_a_case_filter_using_another_restored_types_count(
             credential = operations.seed_api_user(project.unit, "list-count@example.invalid", edit_locations=True)
             answers = retain.app_reads(author, project.app_id, credential)
             data, media = retain.project_data_reads(author, project.app_id, credential)
-        reading = retain.reading_input(answers, data, media, BASE, claims="full")
+        reading = retain.reading_input(answers, data, media, base(document.id), claims="full")
         [result] = retain.run_bundle([{
             "id": "read-restored-type-count", "mode": "first-read", "input": reading,
             "holds": [{"key": "app", "pointer": "", "value": None}],
