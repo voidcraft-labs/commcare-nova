@@ -29,7 +29,10 @@
 
 "use client";
 
-import type { CaseProperty, Column } from "@/lib/domain";
+import {
+	type CaseProperty,
+	groupedTileHeaderForBodyColumn,
+} from "@/lib/domain";
 import type { GroupedTileProjection } from "@/lib/preview/caseTileGrouping";
 import type { TileResultsColumn } from "@/lib/preview/caseTileRendering";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
@@ -68,14 +71,14 @@ export function CaseTileGroup({
 				NonNullable<ColumnDisplayContext["listIconAction"]>["run"]
 			>[0],
 		) => {
-			const position = projection.body.cells.findIndex(
-				(cell) => cell.columnUuid === column.uuid,
+			const header = groupedTileHeaderForBodyColumn(
+				projection.header.cells.map(({ columnUuid }) => columnUuid),
+				projection.body.cells.map(({ columnUuid }) => columnUuid),
+				column.uuid,
 			);
-			const header = projection.header.cells[position];
-			const target =
-				header &&
-				columns.find((placed) => placed.column.uuid === header.columnUuid)
-					?.column;
+			const target = columns.find(
+				(placed) => placed.column.uuid === header,
+			)?.column;
 			return target?.kind === "image-map" && target.entryPointUuid
 				? target
 				: undefined;
