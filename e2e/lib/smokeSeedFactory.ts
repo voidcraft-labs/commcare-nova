@@ -867,6 +867,27 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
+	async function seedBatchDeepLink(inline: boolean) {
+		const seed = BATCH_DEEP_LINK_SEED;
+		const appId = await seedRuntimeApp(seed.appName, (appId) =>
+			buildBatchDeepLinkBlueprint(appId, inline),
+		);
+		for (const name of ["Alpha", "Bravo", "Control"])
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: seed.caseType,
+					case_name: name,
+					status: "open",
+					properties: {},
+				},
+			});
+		return {
+			appId,
+			route: `${deepLinksRoute(appId)}/${seed.entryPointUuid}`,
+		};
+	}
+
 	async function seedOpen() {
 		const { appId: openAppId } = await createExplicitBlankApp(
 			SEED.userId,
@@ -1505,27 +1526,8 @@ export async function createSmokeBuilders(
 				},
 			};
 		},
-		"batch-deep-link": async () => {
-			const seed = BATCH_DEEP_LINK_SEED;
-			const appId = await seedRuntimeApp(
-				seed.appName,
-				buildBatchDeepLinkBlueprint,
-			);
-			for (const name of ["Alpha", "Bravo", "Control"])
-				await caseStore.insert({
-					appId,
-					row: {
-						case_type: seed.caseType,
-						case_name: name,
-						status: "open",
-						properties: {},
-					},
-				});
-			return {
-				appId,
-				route: `${deepLinksRoute(appId)}/${seed.entryPointUuid}`,
-			};
-		},
+		"batch-deep-link": () => seedBatchDeepLink(false),
+		"batch-inline-deep-link": () => seedBatchDeepLink(true),
 		"deep-links": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
 				SEED.userId,

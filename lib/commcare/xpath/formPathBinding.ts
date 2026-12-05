@@ -895,14 +895,8 @@ function instancePath(
 				expected.right.kind === "call" &&
 				expected.right.name === "true" &&
 				expected.right.args.length === 0;
-			if (!excluded && !companionResults)
-				refuse(
-					"search-results-unexcluded",
-					whole,
-					`Search results also hold cases CommCare adds to show related details. You can read the cases the search found with instance('${id}')/results/case[not(commcare_is_related_case = true())].`,
-				);
 			if (excluded) predicates = predicates.slice(1);
-			else includeRelated = companionResults;
+			else includeRelated = true;
 		}
 		if (id.startsWith("results:") && form && resultSupplier === undefined)
 			refuse(

@@ -1750,16 +1750,6 @@ function admission(
 	)
 		return searchResultsNotSupplied(ctx);
 	if (
-		expression.kind === "cases" &&
-		expression.includeRelatedSearchRows &&
-		ctx.companionSearchStorage === undefined
-	)
-		return refusal(
-			"arm-unavailable",
-			"Only an Android lookup can read all rows returned for related details.",
-			"related-search-rows",
-		);
-	if (
 		!profile.caseData &&
 		(["exists", "missing", "cases"].includes(expression.kind) ||
 			(expression.kind === "count" && isRelationPath(expression.via)))

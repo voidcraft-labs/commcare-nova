@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { CaseNotFoundError } from "@/lib/case-store";
+import { buildCaseTypeMap, CaseNotFoundError } from "@/lib/case-store";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import {
 	beginEndpointCaseArguments,
@@ -27,6 +27,8 @@ import {
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
+	effectiveAppLocalization,
+	effectiveCaseTypes,
 	entryPointInventory,
 	menuRecordTypes,
 	type SuppliedCaseCreation,
@@ -39,10 +41,20 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./engine/caseDataBindingTelemetry";
+import { retainEndpointCaseFixture } from "./engine/endpointCaseFixture";
 import type { SealedPreviewSelection } from "./engine/formOpeningSnapshot";
 import { previewLookupData } from "./engine/lookupEvaluation";
+import { searchInputInstanceValues } from "./engine/runtimeBindings";
+import {
+	serverRecordsRead,
+	serverSearchResults,
+} from "./engine/serverSearchRead";
 import { signReceiptRunTransition } from "./engine/signedFormOpening";
 import { readPreviewLookup } from "./engine/workerLookupScope";
+import {
+	type CompletedFormSearch,
+	formReadsSearchScore,
+} from "./engine/xpathInstances";
 import { prepareEntryPointLaunch } from "./entryPointLaunch";
 import type {
 	EntryPointLaunchResult,
@@ -65,7 +77,7 @@ const endpointArgumentEdit = z.strictObject({
 			kind: z.literal("append"),
 			id: uuidSchema,
 			editRevision: uuidSchema,
-			caseIds: z.array(z.string().min(1).max(255)).min(1).max(100),
+			caseIds: z.array(z.string().min(1)).min(1).max(100),
 		}),
 		z.strictObject({
 			kind: z.literal("remove"),
@@ -177,6 +189,7 @@ const requestSchema = z.strictObject({
 		.strictObject({ moduleUuid: uuidSchema, columnUuid: uuidSchema })
 		.optional(),
 	listIconRun: z.uuid().optional(),
+	viewerTimeZone: z.string().optional(),
 	argumentRun: uuidSchema.optional(),
 	expectedSeq: z.number().int().nonnegative(),
 	creations: z.array(suppliedCaseCreationSchema).optional(),
@@ -207,6 +220,7 @@ export async function launchEntryPointAction(input: {
 	personaUuid?: string;
 	listIcon?: ListIconSource;
 	listIconRun?: string;
+	viewerTimeZone?: string;
 	argumentRun?: Uuid;
 	expectedSeq: number;
 	selections: readonly EntryPointLaunchSelection[];
@@ -268,6 +282,18 @@ export async function launchEntryPointAction(input: {
 						"This icon's action changed. You can return to the list and try again.",
 				};
 		}
+		const endpoint = entryPointInventory(doc).find(
+			(item) => item.entryPoint.uuid === args.entryPointUuid,
+		);
+		const requirements =
+			endpoint && entryPointRequirements(doc, endpoint.target);
+		const fixtures =
+			context.device.platform === "web-apps" && requirements?.available
+				? requirements.caseFixtures
+				: [];
+		const argumentRun =
+			args.argumentRun ??
+			(fixtures.length && !icon ? uuidSchema.parse(randomUUID()) : undefined);
 		const selections: EntryPointSelection[] = [];
 		const pending: {
 			audience: EndpointArgumentAudience;
@@ -279,6 +305,39 @@ export async function launchEntryPointAction(input: {
 		for (const selection of args.selections) {
 			if ("caseIds" in selection) {
 				selections.push(selection);
+				if (
+					argumentRun &&
+					selection.caseIds.length > 0 &&
+					fixtures.length > 0 &&
+					requirements?.available &&
+					requirements.requiredSelections.some(
+						({ moduleUuid }) => moduleUuid === selection.moduleUuid,
+					)
+				) {
+					const audience = caseArgumentAudience(context, doc, {
+						...args,
+						moduleUuid: selection.moduleUuid,
+						run: argumentRun,
+					});
+					if (!audience) return entryCaseArgumentsChanged;
+					const db = await getCaseStoreDatabase();
+					const draft = await beginEndpointCaseArguments(
+						db,
+						audience,
+						selection.caseIds.length,
+					);
+					const menu = menuWithInheritedCaseSettings(doc, selection.moduleUuid);
+					if (!draft || !menu?.caseType) return entryCaseArgumentsChanged;
+					const selected = await modifyEndpointCaseArguments(
+						db,
+						audience,
+						draft,
+						{ kind: "append", caseIds: selection.caseIds },
+						menuRecordTypes(menu.caseType, menu.caseListConfig),
+					);
+					if (!selected) return entryCaseArgumentsChanged;
+					pending.push({ audience, draft: selected });
+				}
 				continue;
 			}
 			if (!args.argumentRun || icon || !rules.severalCaseSelection)
@@ -309,15 +368,14 @@ export async function launchEntryPointAction(input: {
 			pending.push({ audience, draft: selection.argumentDraft });
 		}
 		const tableIds = extractLookupReferenceTargets(doc).tableIds;
-		const [database, lookup] = await Promise.all([
+		const [database, lookupBundle] = await Promise.all([
 			readCaseDatabaseSnapshot(context.store, {
 				appId: args.appId,
 				restoreScope: context.restoreScope,
 			}),
-			tableIds.length
-				? readPreviewLookup(context.scope, tableIds).then(previewLookupData)
-				: undefined,
+			tableIds.length ? readPreviewLookup(context.scope, tableIds) : undefined,
 		]);
+		const lookup = lookupBundle && previewLookupData(lookupBundle);
 		/* A chosen case the worker's restore does not hold, read with its
 		 * direct index edges as a claim of it would deliver it: the exact rows
 		 * of this app in the bound Project, so nothing else is read. */
@@ -372,7 +430,7 @@ export async function launchEntryPointAction(input: {
 				message:
 					"The app changed while the entry point was loading. Try again.",
 			};
-		if (result.kind === "ready" && pending.length && args.argumentRun) {
+		if (result.kind === "ready" && pending.length && argumentRun) {
 			const db = await getCaseStoreDatabase();
 			const prepared = result.launch;
 			const saved = await db.transaction().execute(async (tx) => {
@@ -388,6 +446,94 @@ export async function launchEntryPointAction(input: {
 				}
 				return refs;
 			});
+			const completed: CompletedFormSearch[] = [];
+			for (const fixture of fixtures) {
+				const selection = selections.find(
+					({ moduleUuid }) => moduleUuid === fixture.moduleUuid,
+				);
+				if (!selection) return entryCaseArgumentsChanged;
+				// Formplayer loads the case fixture to rebuild the endpoint
+				// frame, then starts its Search again with these IDs as request
+				// extras. Forms read the result of that second request.
+				const supplier = menuWithInheritedCaseSettings(doc, fixture.moduleUuid);
+				await context.store.readEndpointCaseFixture({
+					appId: args.appId,
+					caseTypes: menuRecordTypes(
+						fixture.caseType,
+						supplier?.caseListConfig,
+					),
+					caseIds: selection.caseIds,
+				});
+				const locale = effectiveAppLocalization(doc.localization);
+				const language = locale.languageOrder.find(
+					(tag) => locale.wireCodes[tag] === context.device.appLanguage,
+				);
+				if (!language) return entryCaseArgumentsChanged;
+				const worker = await serverRecordsRead(
+					{
+						appId: args.appId,
+						projectId: context.scope.projectId,
+						doc: { ...doc, caseTypes: effectiveCaseTypes(doc) },
+						identity: context.identity,
+						device: context.device,
+						deviceCases: database,
+						lookup: lookupBundle ?? {
+							projectRevision: "0",
+							definitions: [],
+							rowsByTable: new Map(),
+						},
+						language,
+						timeZone: args.viewerTimeZone ?? "UTC",
+						caseTypeSchemas: buildCaseTypeMap(doc),
+						restoreScope: context.restoreScope,
+						selections: prepared.menuSelections,
+					},
+					{
+						moduleUuid: fixture.moduleUuid,
+						completeForForm: true,
+						endpointCaseIds: selection.caseIds,
+					},
+					() => new EndpointCaseArgumentsChanged(),
+				);
+				const readsScore =
+					prepared.location.kind === "form" &&
+					formReadsSearchScore(doc, prepared.location.formUuid);
+				const snapshot = await serverSearchResults(
+					context.store,
+					worker.read,
+					readsScore,
+				);
+				if (!snapshot)
+					return {
+						kind: "refused",
+						message:
+							worker.refusal ??
+							Object.values(worker.search.errors)[0] ??
+							"The Search from this link could not run.",
+					};
+				completed.push({
+					menu: fixture.moduleUuid,
+					submission: `${argumentRun}-${fixture.moduleUuid}`,
+					answers: [
+						...searchInputInstanceValues(
+							supplier?.caseListConfig?.searchInputs ?? [],
+							worker.search.inputValues,
+						),
+					],
+					results: snapshot,
+				});
+			}
+			if (completed.length)
+				for (const { audience } of pending) {
+					const ref = saved.get(audience.module);
+					if (!ref) continue;
+					const fixtureDigest = await retainEndpointCaseFixture(
+						audience,
+						ref,
+						completed,
+					);
+					saved.set(audience.module, { ...ref, fixtureDigest });
+				}
 			postedArguments = pending.flatMap(({ audience }) => {
 				const ref = saved.get(audience.module);
 				return ref ? [{ audience, id: ref.id, revision: ref.revision }] : [];
@@ -424,7 +570,7 @@ export async function launchEntryPointAction(input: {
 				launch: {
 					...prepared,
 					menuSelections,
-					run: args.argumentRun,
+					run: argumentRun,
 					formTarget,
 					firstMenuSelections:
 						prepared.firstMenuSelections &&

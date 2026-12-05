@@ -629,6 +629,116 @@ def test_public_link_redirect_uses_plus_in_place_of_a_space_in_a_supplied_case_i
 
 
 
+def test_an_inline_endpoint_hydrates_supplied_cases_before_the_form_reads_results(
+    hq, formplayer_runner, formplayer_documents, evidence,
+):
+    """An endpoint query requests the selected IDs and keeps their related case data."""
+    import json
+    from dataclasses import replace
+
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+    from proof.webapps.hq import authored_project
+
+    document = formplayer_documents["hq-bounded-flat-close"]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    household = replace(seed, case_id="arg-search-household", case_type="household", name="Related household")
+    outside = replace(seed, case_id="arg-search-outside", owner_id="another-worker", name="On another restore",
+                      indices=(("parent", "household", household.case_id, "child"),))
+    control = replace(seed, case_id="arg-search-control", name="Not supplied")
+    held = replace(seed, case_id="arg-search-held", name="In the worker restore")
+    database = replace(database, cases=(household, outside, control, held))
+
+    def configure(config):
+        return replace(config, flags=config.flags | {"SESSION_ENDPOINTS", "SYNC_SEARCH_CASE_CLAIM", "CASE_SEARCH_ADVANCED"},
+                       case_search_enabled=True)
+
+    with authored_project(document, "A", configure=configure) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        search = {
+            "properties": [{"name": "name", "label": "Name", "appearance": ""}],
+            "default_properties": [],
+            "custom_sort_properties": [],
+            "auto_launch": True,
+            "inline_search": True,
+        }
+        module = operations.held_app(project.unit, project.app_id).get_module(0)
+        body, content_type = ops.form_body([
+            ("type", json.dumps("case")), ("search_properties", json.dumps(search)),
+        ])
+        ops.post(author, "edit_module_detail_screens", [project.app_id, module.unique_id],
+                 body, content_type, "turn on inline Search in the app editor")
+        ops.set_json(author, project.app_id, "/modules/0/case_details/short/auto_select", False)
+        ops.set_json(author, project.app_id, "/modules/0/case_details/short/max_select_value", 2)
+        _pages.save_form_attributes(author, project.app_id, 0, 0, [("session_endpoint_id", "inline_batch")],
+                                    "give a batch form an inline Search endpoint")
+
+        def read_results(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance'][1]/*")
+            xf = f"{{{etree.QName(model).namespace}}}"
+            ns = f"{{{etree.QName(data).namespace}}}"
+            etree.SubElement(data, f"{ns}fixture_members")
+            etree.SubElement(model, f"{xf}instance", id="results:inline", src="jr://instance/remote/results:inline")
+            etree.SubElement(model, f"{xf}bind", nodeset="/data/fixture_members",
+                             calculate="join(' ', instance('results:inline')/results/case/@case_id)",
+                             type="xsd:string")
+
+        ops.set_form_source(author, project.app_id, 0, 0, read_results, what="read the inline query in the form")
+        form = operations.held_app(project.unit, project.app_id).get_module(0).get_form(0)
+        assert form.requires == "case"
+        with project.released(formplayer_runner, database=database, label="inline-argument-hydration") as served:
+            with served.run("inline-argument-hydration"):
+                served.hq.capture_search_fixtures = True
+                web = apps.web(formplayer_runner, served)
+                ordered = [outside.case_id, held.case_id, outside.case_id]
+                opened = web.navigate([], route="get_endpoint", endpoint_id="inline_batch",
+                                      endpoint_args={"selected_cases": ",".join(ordered)})
+                evidence("inline-argument-opening", opened)
+                assert screen_kind(opened) == "form", opened
+                submitted = web.submit(opened["session_id"], {})
+                assert submitted["status"] == "success", submitted
+                [receipt] = served.hq.submissions
+                payload = etree.fromstring(receipt.instance)
+                [fixture_text] = payload.xpath("./*[local-name()='fixture_members']/text()")
+                observed = _submitted(receipt.instance)
+                fixture_requests = [
+                    {"params": request.params, "body": request.fixture.decode() if request.fixture else None}
+                    for request in served.hq.case_fixtures
+                ]
+                replayed_search = [
+                    {"params": request.params, "body": request.fixture.decode() if request.fixture else None}
+                    for request in served.hq.searches
+                ]
+                evidence("inline-argument-responses", {
+                    "fixture_requests": fixture_requests, "replayed_search": replayed_search,
+                    "form_fixture": fixture_text,
+                    "selected": observed["selected"], "claims": [request.params for request in served.hq.claims],
+                    "hq": _held(served.domain, [outside.case_id, held.case_id, household.case_id, control.case_id]),
+                })
+                assert fixture_requests, [(asked.url_name, asked.status) for asked in served.hq.exchanges]
+                assert any(
+                    household.case_id in {row.attrib["case_id"] for row in etree.fromstring(request["body"])}
+                    for request in fixture_requests if request["body"]
+                ), fixture_requests
+                assert replayed_search, [(asked.url_name, asked.status) for asked in served.hq.exchanges]
+                assert any(
+                    set(dict(request["params"]).get("case_id", ())) == {outside.case_id, held.case_id}
+                    for request in replayed_search
+                ), replayed_search
+                assert sorted(fixture_text.split()) == sorted([outside.case_id, held.case_id])
+                assert observed["selected"] == ordered
+                assert observed["blocks"] == [(case_id, True) for case_id in ordered]
+                effects = _held(served.domain, [outside.case_id, held.case_id, household.case_id, control.case_id])
+                assert effects[outside.case_id]["closed"] and effects[held.case_id]["closed"]
+                assert not effects[household.case_id]["closed"] and not effects[control.case_id]["closed"]
+                evidence("inline-argument-fixture-and-hq", {"fixture": fixture_text.split(), "hq": effects})
+
+
 @pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only", "large-basic-update", "large-positioned-update"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     hq, formplayer_runner, formplayer_documents, evidence, request, kind,
