@@ -1226,7 +1226,7 @@ export function compileTemporalValues(
 ): AliasableExpression<unknown>[] {
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileTemporalBranch(value, ctx, promotions[index]),
+		compileBranchValue(value, ctx, promotions[index]),
 	);
 }
 
@@ -1368,6 +1368,8 @@ function compileBranchValue(
 	if (value.kind === "term" && value.term.kind === "field") {
 		const type = ctx.formFieldTypes?.get(value.term.uuid);
 		if (type === "int" || type === "decimal") {
+			// An answer arrives as text. Without its own type, Postgres reads
+			// a decimal answer against an integer literal as an integer.
 			if (ctx.bindings.formFields?.get(value.term.uuid) === "")
 				return eb.cast(eb.val(null), "numeric");
 			return compileCast(value, "numeric", ctx);
@@ -1520,13 +1522,6 @@ function switchDispatch(
 		],
 		ctx,
 	);
-	// Bound numeric questions have unknown SQL types until a consumer supplies
-	// one. Simple CASE resolves its discriminator before inspecting WHEN values.
-	if (on.kind === "term" && on.term.kind === "field") {
-		const type = ctx.formFieldTypes?.get(on.term.uuid);
-		if (type === "int" || type === "decimal")
-			comparisonValues[0] = compileCast(on, "numeric", ctx);
-	}
 	let dispatch = eb.case(comparisonValues[0]);
 	for (let index = 0; index < cases.length; index++) {
 		dispatch = dispatch
