@@ -905,14 +905,21 @@ export type SaveToCaseBlockSegment =
 	| "condition"
 	| "block";
 
-/** A create at the form root keyed by an answer, which stands in a one-row
- *  repeat of its own. */
-export function isKeyedRootCreate(operation: CaseOperation): boolean {
+/** A create keyed by an answer that uses a one-row repeat of its own.
+ * A selected-case row already has repeat timing. Keep its extra wrapper
+ * only when the imported app gave the create one. */
+export function isKeyedRootCreate(
+	operation: CaseOperation,
+	insideSelectedCase = false,
+): boolean {
 	return (
 		operation.action === "create" &&
 		operation.forEach === undefined &&
 		operation.target.kind === "new" &&
-		operation.target.idFrom !== undefined
+		operation.target.idFrom !== undefined &&
+		(!insideSelectedCase ||
+			(operation.placement?.kind === "save-to-case" &&
+				operation.placement.path.length === 5))
 	);
 }
 
@@ -929,12 +936,16 @@ export function ownOrCreateBlockShape(
 		return f.severalCases
 			? ["selected-cases", "selected-case", "operations", "condition", "block"]
 			: ["operations", "block"];
+	const insideSelectedCase =
+		f.severalCases && caseOperationRunsPerSelectedCase(operation);
 	return [
-		...(f.severalCases && caseOperationRunsPerSelectedCase(operation)
+		...(insideSelectedCase
 			? (["selected-cases", "selected-case"] as const)
 			: []),
 		"operations",
-		...(isKeyedRootCreate(operation) ? (["keyed"] as const) : []),
+		...(isKeyedRootCreate(operation, insideSelectedCase)
+			? (["keyed"] as const)
+			: []),
 		"block",
 	];
 }
@@ -952,11 +963,27 @@ function ownOrCreateSaveToCaseReasons(
 		reasons.push({ reason: "only-if-changed" });
 	if (writes.some((write) => write.via !== undefined))
 		reasons.push({ reason: "via" });
-	if (placement.repeat !== operation.forEach?.repeat)
+	if (!saveToCasePlacementHasScope(f, placement, operation.forEach?.repeat))
 		reasons.push({ reason: "scope" });
 	if (placement.path.length !== ownOrCreateBlockShape(f, operation).length)
 		reasons.push({ reason: "block-shape" });
 	return reasons;
+}
+
+export function saveToCasePlacementHasScope(
+	f: CaseSlotFacts,
+	placement: SaveToCasePlacement,
+	repeat: Uuid | undefined,
+): boolean {
+	if (placement.repeat !== repeat) return false;
+	const parent = placement.parent;
+	if (parent === undefined) return true;
+	const field = f.doc.fields[parent];
+	return (
+		(field?.kind === "group" || field?.kind === "section") &&
+		f.repeatOf.has(parent) &&
+		f.repeatOf.get(parent) === repeat
+	);
 }
 
 function keepsHeldSaveToCase(

@@ -1,9 +1,11 @@
 import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
-import { placedBasic } from "@/lib/commcare/placement";
+import { placedBasic, planPlacements } from "@/lib/commcare/placement";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
+import { caseOperationsInSubmissionOrder } from "@/lib/doc/caseOperationOrder";
 import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
+	type CasePlacement,
 	caseOperationRunsPerSelectedCase,
 	caseScalarTextGuards,
 	caseSelectionCardinality,
@@ -35,12 +37,12 @@ function rootCaseCreates(
 ): FormEngineInput["rootCaseCreates"] {
 	const form = doc.forms[formUuid];
 
-	const sequence = orderedCaseOperations(form).filter(
+	const operations = orderedCaseOperations(form).filter(
 		(operation) =>
 			!selectsSeveral || !caseOperationRunsPerSelectedCase(operation),
 	);
 	if (
-		!sequence.some(
+		!operations.some(
 			(op) =>
 				op.action === "create" &&
 				op.forEach === undefined &&
@@ -55,6 +57,18 @@ function rootCaseCreates(
 			id,
 		]),
 	);
+	const placements = planPlacements(doc, formUuid).placements;
+	const physical = new Map<Uuid, CasePlacement>();
+	for (const { uuid } of operations) {
+		const placement = placements.get(uuid)?.placement;
+		if (placement !== undefined) physical.set(uuid, placement);
+	}
+	const sequence = caseOperationsInSubmissionOrder(
+		doc,
+		formUuid,
+		operations,
+		physical,
+	);
 	const physicalFields = new Map<Uuid, Uuid>();
 	const structure = formStructure(doc, formUuid);
 	for (const [fieldUuid, field] of structure?.fields ?? []) {
@@ -62,6 +76,15 @@ function rootCaseCreates(
 		if (field.kind === "case_change" && stored?.kind === "case_change")
 			physicalFields.set(stored.operationUuid, fieldUuid);
 	}
+	const afterSubtree = (uuid: Uuid): Uuid | "end" => {
+		const parent = structure?.fields.get(uuid)?.parent;
+		if (parent === undefined) return "end";
+		const siblings = structure?.fieldOrder.get(parent) ?? [];
+		const index = siblings.indexOf(uuid);
+		return (
+			(index === -1 ? undefined : siblings[index + 1]) ?? afterSubtree(parent)
+		);
+	};
 	return sequence.flatMap((op) => {
 		if (
 			op.action !== "create" &&
@@ -74,13 +97,21 @@ function rootCaseCreates(
 		)
 			return [];
 		const datum = datums.get(op.uuid);
-		const group =
-			op.placement?.kind === "save-to-case" ? op.placement.path[0] : undefined;
+		const placement = physical.get(op.uuid);
+		const saved = placement?.kind === "save-to-case" ? placement : undefined;
+		const parent = saved?.parent;
+		const group = form.caseChangeGroups?.find(
+			(position) =>
+				position.parent === parent && position.group === saved?.path[0],
+		);
+		const position = group?.beforeDataField;
 		const atField =
 			physicalFields.get(op.uuid) ??
-			doc.forms[formUuid]?.caseChangeGroups?.find(
-				(position) => position.parent === undefined && position.group === group,
-			)?.beforeDataField;
+			(position === "end" || (parent !== undefined && position === undefined)
+				? parent === undefined
+					? "end"
+					: afterSubtree(parent)
+				: position);
 		return [
 			{
 				uuid: op.uuid,

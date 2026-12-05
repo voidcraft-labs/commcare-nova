@@ -1,6 +1,7 @@
 import type {
 	BlueprintDoc,
 	CaseOperation,
+	CasePlacement,
 	CaseTarget,
 	TargetedCaseOperation,
 	Uuid,
@@ -10,10 +11,14 @@ import {
 	advancedIndexHoldsSelectedId,
 	CASE_LOADING_FORM_TYPES,
 	caseIdOriginPrefix,
+	caseOperationRunsPerSelectedCase,
+	caseSelectionCardinality,
 	fixedRetypeGuardType,
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
+	moduleUuidOfForm,
 	orderedCaseOperations,
+	orderHeldCaseChangeSiblings,
 	skippedRetypeGuardType,
 	targetsCaseIdWithoutTypeAssertion,
 } from "@/lib/domain";
@@ -202,6 +207,7 @@ export function caseEffectLayout(
 	operations: readonly CaseOperation[],
 	appendedRoot?: readonly Uuid[],
 	includeGeneratedOnly = false,
+	placements?: ReadonlyMap<Uuid, CasePlacement>,
 ): readonly CaseEffectLayoutNode[] | undefined {
 	const { children, parents } = submissionLayout(
 		formUuid,
@@ -209,6 +215,12 @@ export function caseEffectLayout(
 		doc.fieldOrder,
 	);
 	const groupPositions = doc.forms[formUuid]?.caseChangeGroups ?? [];
+	const savedPlacementOf = (operation: CaseOperation) => {
+		const placement = placements?.get(operation.uuid) ?? operation.placement;
+		return placement?.kind === "save-to-case" ? placement : undefined;
+	};
+	const pathOf = (operation: CaseOperation): readonly string[] =>
+		savedPlacementOf(operation)?.path ?? [];
 	const positions = new Map<Uuid, Uuid>();
 	for (const uuid of parents.keys()) {
 		const field = doc.fields[uuid];
@@ -226,8 +238,15 @@ export function caseEffectLayout(
 	const positioned = new Map<Uuid, CaseOperation>();
 	const generated = new Map<
 		Uuid,
-		Map<Uuid | "end" | undefined, CaseOperation[]>
+		Map<Uuid | "end" | undefined, Map<string, CaseOperation[]>>
 	>();
+	const module = moduleUuidOfForm(doc, formUuid);
+	const form = doc.forms[formUuid];
+	const selectsSeveral =
+		form !== undefined &&
+		CASE_LOADING_FORM_TYPES.has(form.type) &&
+		module !== undefined &&
+		caseSelectionCardinality(doc.modules[module]) === "multiple";
 	const groupsByParent = new Map<Uuid, (typeof groupPositions)[number][]>();
 	for (const group of groupPositions) {
 		const parent = group.parent ?? formUuid;
@@ -242,33 +261,73 @@ export function caseEffectLayout(
 			positioned.set(fieldUuid, operation);
 			continue;
 		}
-		const parent = operation.forEach?.repeat ?? formUuid;
-		const path: readonly string[] =
-			operation.placement?.kind === "save-to-case"
-				? operation.placement.path
-				: [];
-		const group = groupsByParent
-			.get(parent)
-			?.find(({ group }) => path.includes(group));
+		const parent =
+			savedPlacementOf(operation)?.parent ??
+			operation.forEach?.repeat ??
+			formUuid;
+		const path = pathOf(operation);
+		const perSelected =
+			selectsSeveral && caseOperationRunsPerSelectedCase(operation);
+		const candidates = groupsByParent.get(parent);
+		const key =
+			path[0] ?? (perSelected ? "nova_selected_cases" : "nova_operations");
+		const group = candidates?.find(({ group }) => group === key);
 		const anchor =
 			group?.beforeDataField ??
-			(group?.defaultPosition === "last" || parent !== formUuid
+			(group?.defaultPosition === "last" || parent !== formUuid || perSelected
 				? "end"
 				: undefined);
 		const byAnchor =
 			generated.get(parent) ??
-			new Map<Uuid | "end" | undefined, CaseOperation[]>();
-		const list = byAnchor.get(anchor) ?? [];
+			new Map<Uuid | "end" | undefined, Map<string, CaseOperation[]>>();
+		const groups = byAnchor.get(anchor) ?? new Map<string, CaseOperation[]>();
+		const list = groups.get(key) ?? [];
 		list.push(operation);
-		byAnchor.set(anchor, list);
+		groups.set(key, list);
+		byAnchor.set(anchor, groups);
 		generated.set(parent, byAnchor);
 	}
 	const generatedAt = (
 		parent: Uuid,
 		anchor?: Uuid | "end",
 	): CaseEffectLayoutNode[] => {
-		const operations = generated.get(parent)?.get(anchor);
-		return operations ? [{ kind: "generated", operations }] : [];
+		const entries = generated.get(parent)?.get(anchor);
+		if (!entries) return [];
+		const held = groupsByParent.get(parent);
+		return orderHeldCaseChangeSiblings(
+			[...entries],
+			held?.map(({ group }) => group),
+			([group]) => group,
+		).map<CaseEffectLayoutNode>(([group, operations]) => {
+			const rowGroups = held?.find(
+				({ group: name }) => name === group,
+			)?.selectedRowGroups;
+			const selected =
+				selectsSeveral && operations.some(caseOperationRunsPerSelectedCase);
+			if (!selected) return { kind: "generated", operations };
+			const byRowGroup = new Map<string, CaseOperation[]>();
+			for (const operation of operations) {
+				const name = pathOf(operation)[2] ?? "nova_operations";
+				const siblings = byRowGroup.get(name) ?? [];
+				siblings.push(operation);
+				byRowGroup.set(name, siblings);
+			}
+			const rowGroupOrder = rowGroups?.map(({ group }) => group);
+			return {
+				kind: "generated",
+				operations: orderHeldCaseChangeSiblings(
+					[...byRowGroup],
+					rowGroupOrder,
+					([name]) => name,
+				).flatMap(([name, siblings]) =>
+					orderHeldCaseChangeSiblings(
+						siblings,
+						rowGroups?.find(({ group }) => group === name)?.children,
+						(operation) => pathOf(operation)[3],
+					),
+				),
+			};
+		});
 	};
 	const walk = (parent: Uuid): CaseEffectLayoutNode[] => {
 		const nodes = generatedAt(parent);
@@ -333,8 +392,16 @@ export function caseOperationsInSubmissionOrder(
 	operations: readonly CaseOperation[] = orderedCaseOperations(
 		doc.forms[formUuid] ?? {},
 	),
+	placements?: ReadonlyMap<Uuid, CasePlacement>,
 ): readonly CaseOperation[] {
-	const layout = caseEffectLayout(doc, formUuid, operations);
+	const layout = caseEffectLayout(
+		doc,
+		formUuid,
+		operations,
+		undefined,
+		false,
+		placements,
+	);
 	if (!layout) return operations;
 	const positioned = caseOperationsInLayout(layout);
 	return positioned.length === operations.length ? positioned : operations;
@@ -450,8 +517,16 @@ export function caseOperationWireOrderViolationDetails(
 		doc.forms[formUuid] ?? {},
 	),
 	appendedRoot?: readonly Uuid[],
+	placements?: ReadonlyMap<Uuid, CasePlacement>,
 ): CaseOperationWireOrderViolation[] {
-	const layout = caseEffectLayout(doc, formUuid, operations, appendedRoot);
+	const layout = caseEffectLayout(
+		doc,
+		formUuid,
+		operations,
+		appendedRoot,
+		false,
+		placements,
+	);
 	const scopeRank = new Map(
 		caseOperationMultiplicityScopes(doc, formUuid).map((scope, index) => [
 			scope,

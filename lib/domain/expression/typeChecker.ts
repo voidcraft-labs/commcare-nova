@@ -1743,15 +1743,15 @@ function admission(
 					["cases", "table-rows"].includes(expression.via.kind)))
 		)
 			return undefined;
-		const generatesSubmissionId =
+		const supportedSubmissionCall =
 			expression.kind === "call" &&
-			expression.fn === "uuid" &&
+			(expression.fn === "uuid" || expression.fn === "string-length") &&
 			ctx.slot.entity === "form" &&
 			"member" in ctx.slot &&
 			"operationUuid" in ctx.slot.member;
 		if (
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
-				!generatesSubmissionId &&
+				!supportedSubmissionCall &&
 				!(
 					expression.kind === "call" &&
 					workerSearchValue(ctx.slot.slot) &&

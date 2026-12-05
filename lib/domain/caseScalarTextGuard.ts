@@ -222,6 +222,15 @@ function deriveFormCaseScalarText(
 			)
 			.map((operation) => operation.uuid),
 	);
+	const retainedNameSiblings = new Set(
+		(form.caseOperations ?? []).flatMap((operation) =>
+			operation.action === "create" &&
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.createScalars?.nameFromTrimmedAnswer
+				? [operation.uuid]
+				: [],
+		),
+	);
 	const written = [...formCaseWriteViews(doc, formUuid)];
 	// The caller's predicates, answered once per operation into plain sets.
 	const operations = [
@@ -249,6 +258,11 @@ function deriveFormCaseScalarText(
 			// case and a child under it, and an advanced form's open and load
 			// actions carry a case of any destination.
 			if (view.destination === "worker-record") continue;
+			if (
+				view.property === "case_name" &&
+				retainedNameSiblings.has(view.operationUuid)
+			)
+				siblings.add(fieldUuid);
 			if (placed !== undefined && !placed.has(view.operationUuid)) continue;
 			if (view.link || view.calendarDay) continue;
 			if (!isCaseScalarTextProperty(view.property)) continue;

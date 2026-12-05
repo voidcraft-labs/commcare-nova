@@ -39,6 +39,7 @@ import {
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import {
 	type PlacementSubject,
+	placementSubjectKey,
 	planBasicSubcases,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -76,6 +77,7 @@ import {
 	moduleUuidOfForm,
 	operationTarget,
 	orderedCaseOperations,
+	orderHeldCaseChangeSiblings,
 	organizationLevelsOf,
 	type Uuid,
 	userPropertySlugsByUuid,
@@ -210,6 +212,10 @@ interface GeneratedGroup {
 	readonly controls: Element[];
 }
 
+type CaseOperationSiblingPlacement =
+	| { readonly placement: "prepend" | "append" }
+	| { readonly placement: "before"; readonly sibling: string };
+
 export type CaseOperationDataChild = {
 	readonly parentPath: FormPath;
 	readonly element: Element;
@@ -220,8 +226,8 @@ export type CaseOperationDataChild = {
 );
 
 export type CaseOperationBodyChild = {
-	/** Undefined means the form body itself; otherwise the exact authored repeat. */
-	readonly parentRepeatPath?: FormPath;
+	/** Undefined means the form body itself. */
+	readonly parentPath?: FormPath;
 	/**
 	 * The adopted root group can stand between its existing controls.
 	 */
@@ -811,7 +817,16 @@ export function buildCaseOperations(
 	const basicSubcases = planBasicSubcases(doc, formUuid);
 	const registration = form.type === "registration";
 
-	const operations = caseOperationsInSubmissionOrder(doc, formUuid);
+	const operations = caseOperationsInSubmissionOrder(
+		doc,
+		formUuid,
+		orderedCaseOperations(form),
+		new Map(
+			[...placements].flatMap(([uuid, planned]) =>
+				uuid === "own-close" ? [] : [[uuid, planned.placement]],
+			),
+		),
+	);
 	const blockOf = new Map<Uuid | "own-close", SaveToCaseBlock>();
 	for (const block of written)
 		blockOf.set(
@@ -839,16 +854,16 @@ export function buildCaseOperations(
 	const selectedScopeAt = (
 		authoredParentPath: FormPath,
 		name: string,
+		insideRepeat: boolean,
 	): SelectedScope => {
 		const containerPath = authoredParentPath.child(name);
 		const key = containerPath.toXPath();
 		const known = selectedScopes.get(key);
 		if (known !== undefined) return known;
 		const itemPath = containerPath.queryBoundIteration();
-		const countPlacement =
-			authoredParentPath.segments().length === 1
-				? undefined
-				: selectedCountPlacementNames(name);
+		const countPlacement = insideRepeat
+			? selectedCountPlacementNames(name)
+			: undefined;
 		const scope = {
 			authoredParentPath,
 			name,
@@ -936,10 +951,15 @@ export function buildCaseOperations(
 		}
 		const names = blockNames(doc, formUuid, block);
 		const selectedName = names.get("selected-cases");
+		const held = placements.get(placementSubjectKey(block.subject))?.placement;
 		const selected =
 			selectedName === undefined
 				? undefined
-				: selectedScopeAt(block.scope, selectedName);
+				: selectedScopeAt(
+						block.scope,
+						selectedName,
+						held?.kind === "save-to-case" && held.repeat !== undefined,
+					);
 		const parentPath = selected?.itemPath ?? block.scope;
 		const operationsName = names.get("operations") as string;
 		const name = names.get("block") as string;
@@ -2819,7 +2839,7 @@ export function buildCaseOperations(
 		before: Uuid | "end" | undefined,
 		control: boolean,
 		append: boolean,
-	) => {
+	): CaseOperationSiblingPlacement => {
 		if (before === undefined)
 			return { placement: append ? ("append" as const) : ("prepend" as const) };
 		if (before === "end") return { placement: "append" as const };
@@ -2842,7 +2862,7 @@ export function buildCaseOperations(
 			element: el(group.name, {}, group.children),
 		});
 		bodyChildren.push({
-			...(!atRoot(group.parentPath) && { parentRepeatPath: group.parentPath }),
+			...(!atRoot(group.parentPath) && { parentPath: group.parentPath }),
 			...placement(position?.beforeControlField, true, append),
 			element: groupControl(group),
 		});
@@ -2855,9 +2875,32 @@ export function buildCaseOperations(
 	for (const group of subcaseGroups.values()) appendGroupAt(group, true);
 
 	for (const scope of selectedScopes.values()) {
-		const scopeGroups = [...operationGroups.values()].filter(
+		const held = groupPositions.get(scope.containerPath.toXPath());
+		const mandatoryGroups = [...operationGroups.values()].filter(
 			(group) => group.parentPath.toXPath() === scope.itemPath.toXPath(),
 		);
+		const scopeGroups = orderHeldCaseChangeSiblings(
+			mandatoryGroups,
+			held?.selectedRowGroups?.map(({ group }) => group),
+			(group) => group.name,
+		).map((group) => {
+			const order = held?.selectedRowGroups?.find(
+				({ group: name }) => name === group.name,
+			)?.children;
+			return {
+				...group,
+				children: orderHeldCaseChangeSiblings(
+					group.children,
+					order,
+					(child) => child.name,
+				),
+				controls: orderHeldCaseChangeSiblings(
+					group.controls,
+					order,
+					(control) => control.attribs.ref?.split("/").at(-1),
+				),
+			};
+		});
 		if (scopeGroups.length === 0) continue;
 		const idsPath = scope.containerPath.attr("ids");
 		const countPath = scope.containerPath.attr("count");
@@ -2879,6 +2922,8 @@ export function buildCaseOperations(
 				setvalues,
 				dataChildren,
 				bodyChildren,
+				placement(held?.beforeDataField, false, true),
+				placement(held?.beforeControlField, true, true),
 			);
 			continue;
 		}
@@ -2947,7 +2992,7 @@ export function buildCaseOperations(
 		);
 		dataChildren.push({
 			parentPath: scope.authoredParentPath,
-			placement: "append",
+			...placement(held?.beforeDataField, false, true),
 			element: el(
 				scope.name,
 				{
@@ -2966,7 +3011,10 @@ export function buildCaseOperations(
 			),
 		});
 		bodyChildren.push({
-			placement: "append",
+			...(!atRoot(scope.authoredParentPath) && {
+				parentPath: scope.authoredParentPath,
+			}),
+			...placement(held?.beforeControlField, true, true),
 			// A repeat's wrapper group carries no `ref`, as HQ's form builder
 			// writes it (`mugs/types/group.js`, `writeControlRefAttr: null`).
 			element: el("group", {}, [
@@ -2986,11 +3034,27 @@ export function buildCaseOperations(
 		});
 	}
 
+	const heldGroups = [...groupPositions.keys()];
 	return {
-		dataChildren,
+		dataChildren: orderHeldCaseChangeSiblings(
+			dataChildren,
+			heldGroups,
+			({ parentPath, element }) => parentPath.child(element.name).toXPath(),
+		),
 		binds,
 		setvalues,
-		bodyChildren,
+		bodyChildren: orderHeldCaseChangeSiblings(
+			bodyChildren,
+			heldGroups,
+			({ element }) => {
+				if (element.attribs.ref !== undefined) return element.attribs.ref;
+				const repeat = element.children.find(
+					(child): child is Element => isTag(child) && child.name === "repeat",
+				);
+				const row = repeat?.attribs.nodeset;
+				return row?.endsWith("/item") ? row.slice(0, -5) : undefined;
+			},
+		),
 	};
 }
 
@@ -3031,6 +3095,8 @@ function emitSelectedCountPlacement(
 	setvalues: Element[],
 	dataChildren: CaseOperationDataChild[],
 	bodyChildren: CaseOperationBodyChild[],
+	dataPlacement: CaseOperationSiblingPlacement,
+	controlPlacement: CaseOperationSiblingPlacement,
 ): void {
 	const idsPath = scope.containerPath.child(names.ids);
 	const countPath = scope.containerPath.child(names.count);
@@ -3080,7 +3146,7 @@ function emitSelectedCountPlacement(
 	setvalues.push(...row.setvalues);
 	dataChildren.push({
 		parentPath: scope.authoredParentPath,
-		placement: "append",
+		...dataPlacement,
 		element: el(scope.name, {}, [
 			el(names.ids, {}),
 			el(names.count, {}),
@@ -3092,8 +3158,8 @@ function emitSelectedCountPlacement(
 		]),
 	});
 	bodyChildren.push({
-		parentRepeatPath: scope.authoredParentPath,
-		placement: "append",
+		parentPath: scope.authoredParentPath,
+		...controlPlacement,
 		// The wrapper's own group carries its `ref` and nothing else, so HQ's
 		// form builder reads it as a plain Group around a Repeat named `item`;
 		// the repeat's group carries none, as the form builder writes it.
@@ -3195,28 +3261,29 @@ export function attachCaseOperationData(
 	}
 }
 
-/** Attach each group's control inside its data parent's control: the body
- * itself at the root, or the exact authored repeat. */
+/** Attach each group's control inside its authored parent or the body. */
 export function attachCaseOperationBody(
 	body: Element,
 	children: readonly CaseOperationBodyChild[],
 ): void {
 	for (const child of children) {
 		let parent: Element = body;
-		if (child.parentRepeatPath !== undefined) {
-			const repeat = findOne(
+		if (child.parentPath !== undefined) {
+			const container = findOne(
 				(candidate) =>
-					candidate.name === "repeat" &&
-					candidate.attribs.nodeset === child.parentRepeatPath?.toXPath(),
+					(candidate.name === "repeat" &&
+						candidate.attribs.nodeset === child.parentPath?.toXPath()) ||
+					(candidate.name === "group" &&
+						candidate.attribs.ref === child.parentPath?.toXPath()),
 				body.children,
 				true,
 			);
-			if (repeat === null) {
+			if (container === null) {
 				throw new Error(
-					`Case-operation scope '${child.parentRepeatPath.toXPath()}' is absent from the XForm body.`,
+					`Case-operation scope '${child.parentPath.toXPath()}' is absent from the XForm body.`,
 				);
 			}
-			parent = repeat;
+			parent = container;
 		}
 		if (child.placement === "before")
 			insertCaseOperationGroup(

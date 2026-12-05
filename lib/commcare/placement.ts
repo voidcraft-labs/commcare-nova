@@ -66,6 +66,7 @@ import {
 	type PlannedBasicSubcase,
 	type StatedCondition,
 	SUBJECT_CANNOT_HOLD,
+	saveToCasePlacementHasScope,
 	sharingCloses,
 	stateCondition,
 	subcaseReasons,
@@ -229,7 +230,7 @@ function saveToCaseReasons(
 		reasons.push({ reason: "only-if-changed" });
 	if (writes.some((write) => write.via !== undefined))
 		reasons.push({ reason: "via" });
-	if (placement.repeat !== operation?.forEach?.repeat)
+	if (!saveToCasePlacementHasScope(f, placement, operation?.forEach?.repeat))
 		reasons.push({ reason: "scope" });
 	if (
 		placement.path.length !==
@@ -449,10 +450,9 @@ function planCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
 		const keptHeld =
 			held === undefined
 				? undefined
-				: ownCloseReasons(f, { kind: "save-to-case", path: held.path })
-							.length === 0
+				: ownCloseReasons(f, held).length === 0
 					? {
-							placement: { kind: "save-to-case", path: held.path } as const,
+							placement: held,
 							held: true,
 						}
 					: undefined;
@@ -671,11 +671,13 @@ function advancedRootNames(f: CaseSlotFacts): ReadonlySet<string> {
 	for (const op of f.operations)
 		if (
 			op.placement?.kind === "save-to-case" &&
-			op.placement.repeat === undefined
+			op.placement.repeat === undefined &&
+			op.placement.parent === undefined
 		)
 			names.add(op.placement.path[0]);
 	const ownClose = f.form.ownClosePlacement;
-	if (ownClose !== undefined) names.add(ownClose.path[0]);
+	if (ownClose !== undefined && ownClose.parent === undefined)
+		names.add(ownClose.path[0]);
 	return names;
 }
 
@@ -688,7 +690,11 @@ function advancedRowNames(f: CaseSlotFacts, repeat: Uuid): ReadonlySet<string> {
 		if (field !== undefined) names.add(field.id);
 	}
 	for (const op of f.operations)
-		if (op.placement?.kind === "save-to-case" && op.placement.repeat === repeat)
+		if (
+			op.placement?.kind === "save-to-case" &&
+			op.placement.repeat === repeat &&
+			op.placement.parent === undefined
+		)
 			names.add(op.placement.path[0]);
 	return names;
 }
@@ -961,10 +967,9 @@ function planAdvancedCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
 		const held = f.form.ownClosePlacement;
 		const ownPlanned = placements.get(own.uuid);
 		const keptHeld =
-			held !== undefined &&
-			ownCloseReasons(f, { kind: "save-to-case", path: held.path }).length === 0
+			held !== undefined && ownCloseReasons(f, held).length === 0
 				? {
-						placement: { kind: "save-to-case", path: held.path } as const,
+						placement: held,
 						held: true,
 					}
 				: undefined;

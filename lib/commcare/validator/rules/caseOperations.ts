@@ -648,6 +648,12 @@ export function validateCaseOperations(
 			formUuid,
 			operations,
 			appendedRoot,
+			new Map(
+				operations.flatMap(({ uuid }) => {
+					const placement = placements.get(uuid)?.placement;
+					return placement === undefined ? [] : [[uuid, placement]];
+				}),
+			),
 		).map((violation) => [violation.operationUuid, violation]),
 	);
 	for (const operation of caseOperationsInSubmissionOrder(
@@ -2880,7 +2886,14 @@ function validateTarget(
 				operation.action === "create" &&
 				operation.target.kind === "new" &&
 				operation.target.expr !== undefined;
-			if (exactCreateId && operation.forEach === undefined) {
+			const readsSelectedRow =
+				caseSelectionCardinality(ctx.module) === "multiple" &&
+				caseOperationRunsPerSelectedCase(operation);
+			if (
+				exactCreateId &&
+				operation.forEach === undefined &&
+				!readsSelectedRow
+			) {
 				let readsKeyedId = false;
 				walkExpressionNodes(target.expr, (node) => {
 					if (node.kind !== "id-of") return;
@@ -3438,6 +3451,43 @@ function validateRepeatReference(
 ): void {
 	const producerRepeat = producer.forEach?.repeat;
 	const consumerRepeat = consumer.forEach?.repeat;
+	const several =
+		CASE_LOADING_FORM_TYPES.has(ctx.form.type) &&
+		caseSelectionCardinality(ctx.module) === "multiple";
+	if (several && caseOperationRunsPerSelectedCase(producer)) {
+		if (!caseOperationRunsPerSelectedCase(consumer)) {
+			errors.push(
+				opError(
+					ctx,
+					consumer,
+					"CASE_OPERATION_AMBIGUOUS_REFERENCE",
+					`Case operation "${consumer.id}" runs once for the form. "${producer.id}" creates a case for each selected record. Choose an explicit case ID or put both changes in the selected-case row.`,
+				),
+			);
+			return;
+		}
+		const planned = planPlacements(ctx.doc, ctx.formUuid).placements;
+		const container = (operation: CaseOperation) => {
+			const placement = planned.get(operation.uuid)?.placement;
+			return placement?.kind === "save-to-case"
+				? `${placement.parent ?? placement.repeat ?? ""}/${placement.path[0]}`
+				: undefined;
+		};
+		if (
+			producerRepeat !== consumerRepeat ||
+			container(producer) !== container(consumer)
+		) {
+			errors.push(
+				opError(
+					ctx,
+					consumer,
+					"CASE_OPERATION_REPEAT_CORRELATION",
+					`Case operation "${consumer.id}" must run in the same selected-case row as "${producer.id}" to use the case it creates.`,
+				),
+			);
+		}
+		return;
+	}
 	if (producerRepeat === undefined) return;
 	if (consumerRepeat === undefined) {
 		errors.push(
