@@ -698,23 +698,36 @@ export function FormScreen(props: FormScreenProps) {
 	const { screen, draft } = props;
 	const source = usePreviewMenuSource();
 	const mode = useEditMode();
+	const endpointSearches =
+		props.opening?.projection.endpointSearches ?? NO_SEARCH_FRAMES;
 	const needed = useMemo(
 		() =>
 			mode !== "preview" || draft
 				? []
 				: [
 						...formSearchReads(source.doc, screen.formUuid, screen.moduleUuid),
-					].filter(([menu]) => menu !== screen.moduleUuid),
-		[draft, mode, screen.formUuid, screen.moduleUuid, source.doc],
+					].filter(
+						([menu]) =>
+							menu !== screen.moduleUuid &&
+							!endpointSearches.some((frame) => frame.menu === menu),
+					),
+		[
+			draft,
+			endpointSearches,
+			mode,
+			screen.formUuid,
+			screen.moduleUuid,
+			source.doc,
+		],
 	);
 	return needed.length ? (
 		<SearchBeforeForm
 			{...props}
 			pending={needed}
-			completed={NO_SEARCH_FRAMES}
+			completed={endpointSearches}
 		/>
 	) : (
-		<ReadyFormScreen {...props} searches={NO_SEARCH_FRAMES} />
+		<ReadyFormScreen {...props} searches={endpointSearches} />
 	);
 }
 
@@ -837,6 +850,9 @@ function ReadyFormScreen({
 	 * module's search context says whether that search found nothing. The
 	 * admitted answers are what `#search/<name>` reads in the engine. */
 	const searchState = usePreviewStandingSearchState(moduleUuid);
+	const endpointSearch = opening?.projection.endpointSearches?.find(
+		(frame) => frame.menu === moduleUuid,
+	);
 	const setPreviewSearchState = useSetPreviewStandingSearchState();
 	/* A submission ends the searches the form was opened under on the screen
 	 * it lands on: Web Apps clears the query data of the address it pushes
@@ -901,6 +917,7 @@ function ReadyFormScreen({
 	 * captures its search answers once, at activation. */
 	const readsSearchDefaults =
 		mode === "preview" &&
+		endpointSearch === undefined &&
 		formOpensSearchScreen({
 			admission: noMatchesAdmission,
 			formsReadSearch,
@@ -940,6 +957,8 @@ function ReadyFormScreen({
 	 * leaving the render. */
 	const searchAnswersRead = useMemo(() => {
 		if (mode !== "preview") return undefined;
+		if (endpointSearch)
+			return { kind: "read", value: new Map(endpointSearch.answers) } as const;
 		return readFormSearchAnswers({
 			searchInputs: hostSearchInputs ?? [],
 			admission: noMatchesAdmission,
@@ -964,6 +983,7 @@ function ReadyFormScreen({
 		});
 	}, [
 		mode,
+		endpointSearch,
 		noMatchesAdmission,
 		hostSearchInputs,
 		formsReadSearch,
@@ -998,8 +1018,9 @@ function ReadyFormScreen({
 				?.readsResults === true,
 		[mode, mod, formUuid, menuSource.doc, moduleUuid],
 	);
+	const endpointResults = endpointSearch?.results;
 	const searchResultsRefused =
-		readsSearchResults && searchState?.kind !== "completed";
+		readsSearchResults && !endpointResults && searchState?.kind !== "completed";
 	const searchParentCase = useMemo(
 		() =>
 			parentCaseConstraint(
@@ -1010,7 +1031,7 @@ function ReadyFormScreen({
 		[menuSource.doc, moduleUuid, menuCaseContext.parentCase],
 	);
 	const searchResults = useSearchResultsSnapshot({
-		enabled: readsSearchResults,
+		enabled: readsSearchResults && endpointResults === undefined,
 		formUuid,
 		appId,
 		doc: menuSource.doc,
@@ -1021,9 +1042,10 @@ function ReadyFormScreen({
 		language: language.language,
 	});
 	const searchResultsSnapshot =
-		searchResults.state.kind === "data"
+		endpointResults ??
+		(searchResults.state.kind === "data"
 			? searchResults.state.snapshot
-			: undefined;
+			: undefined);
 	const searchResultsReady =
 		!readsSearchResults || searchResultsSnapshot !== undefined;
 	const formNameUnitId = makeTranslationUnitId(
@@ -2769,6 +2791,7 @@ function ReadyFormScreen({
 									id: saved.id,
 									revision: saved.revision,
 									endpoint: saved.endpoint,
+									fixtureDigest: saved.fixtureDigest,
 									sourceModule: saved.sourceModule ?? submitted.moduleUuid,
 									linkedFrom: {
 										entry: submitted.entryKey,

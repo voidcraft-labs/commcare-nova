@@ -423,6 +423,7 @@ function actionStore(overrides: Partial<CaseStore> = {}): CaseStore {
 		query: appCaseQuery(),
 		querySearchResults: vi.fn(),
 		readSearchResultInstance: vi.fn(),
+		readEndpointCaseFixture: vi.fn(),
 		holdsDeviceCases: vi.fn(async () => true),
 		readHeldDeviceCaseIds: vi.fn(
 			async ({ caseIds }: { caseIds: readonly string[] }) => new Set(caseIds),

@@ -83,6 +83,9 @@ export interface ServerSearchRequest {
 		readonly under?: { caseId: string; caseType: string; identifier: string };
 	};
 	readonly moduleUuid: Uuid;
+	/** The case IDs the link's frame supplied. A rebuilt query narrows to
+	 * these before applying the normal Search request and its result limit. */
+	readonly endpointCaseIds?: readonly string[];
 	/** A previous completed search, including its system-generated values. */
 	readonly submitted?: readonly { name: string; value: string }[];
 	readonly entry?: SearchEvaluationInput["entry"];
@@ -346,18 +349,23 @@ export async function serverRecordsRead(
 								searchPopulation: {
 									heldBy: world.restoreScope,
 									...(registeredCaseId === undefined && {
-										request: completedSearchRequest(
-											mod,
-											search.inputValues,
-											wire?.filterValues,
-											world.device.searchConfiguration,
-											{
-												doc: world.doc,
-												caseType,
-												moduleUuid: request.moduleUuid,
-											},
-											search.defaultSearch,
-										),
+										request: {
+											...completedSearchRequest(
+												mod,
+												search.inputValues,
+												wire?.filterValues,
+												world.device.searchConfiguration,
+												{
+													doc: world.doc,
+													caseType,
+													moduleUuid: request.moduleUuid,
+												},
+												search.defaultSearch,
+											),
+											...(request.endpointCaseIds !== undefined && {
+												endpointCaseIds: request.endpointCaseIds,
+											}),
+										},
 									}),
 								},
 							}
