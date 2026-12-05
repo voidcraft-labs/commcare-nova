@@ -552,6 +552,7 @@ async function prepareInput<S extends z.ZodType>(args: {
 		input,
 		ctx,
 		formUuid,
+		moduleUuid: root.moduleUuid,
 		lookup: lookupIndex,
 		authoringAt(path) {
 			const scope = scopeAt(path);

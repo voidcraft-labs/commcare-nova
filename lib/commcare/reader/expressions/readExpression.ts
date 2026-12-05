@@ -1470,6 +1470,14 @@ function printSlotWith(
 						return text(wire.required?.test);
 					case "search_input_validation_rule":
 						return text(wire.validation?.test);
+					case "search_choice_rows":
+						return text(wire.itemset?.nodeset);
+					case "search_choice_label":
+						return text(wire.itemset?.label);
+					case "search_choice_value":
+						return text(wire.itemset?.value);
+					case "search_choice_sort":
+						return text(wire.itemset?.sort);
 					case "search_input_options":
 						return text(
 							wire.itemset === undefined
@@ -1724,6 +1732,14 @@ function withSearchSlot<
 				...record,
 				options: { ...(record.options as object), filter: expression },
 			};
+		case "search_choice_rows":
+			return { ...record, options: { ...(record.options as object), rows: expression } };
+		case "search_choice_label":
+			return { ...record, options: { ...(record.options as object), rowLabel: expression } };
+		case "search_choice_value":
+			return { ...record, options: { ...(record.options as object), rowValue: expression } };
+		case "search_choice_sort":
+			return { ...record, options: { ...(record.options as object), rowSort: expression } };
 		default:
 			return input;
 	}
