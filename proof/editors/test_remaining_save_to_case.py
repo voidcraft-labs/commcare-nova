@@ -1207,7 +1207,7 @@ def _android_keyed_order(state, app_id, restore, keyed_id, control_id):
     assert cases[control_id]["name"] == "Independent record" and control_id not in received["cases"]
 
 
-def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id, control_id):
+def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id, control_id, decision_caption):
     """After Formplayer processes the actual submission, its next list uses its locally saved case type."""
     from corehq.form_processor.models import CommCareCase
     from proof.editors.conftest import write_evidence
@@ -1242,7 +1242,7 @@ def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id
         session = screen["session_id"]
         visible = {q["caption"]: q for q in questions(screen["tree"]) if q["type"] == "question"}
         count = visible["How many records?"]["ix"]
-        decision = visible["Change the type again?"]["ix"]
+        decision = visible[decision_caption]["ix"]
         changed = web.answer(session, count, "2")
         assert changed["status"] == "accepted", changed
         keys = [item["ix"] for item in questions(changed["tree"]) if item.get("caption") == "Record key"]
@@ -1418,7 +1418,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             assert not any(bind.get("relevant") for bind in guard_parent)
         form_id, xmlns = form.unique_id, form.xmlns
 
-        def worker(stage):
+        def worker(stage, decision_caption="Change the type again?"):
             form = operations.held_app(state, app_id).get_form(form_id)
             assert form.unique_id == form_id and form.xmlns == xmlns
             built = compare.build(state, app_id, record)
@@ -1493,7 +1493,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         if decision == "yes" and guard_shape.endswith("-formplayer"):
                             _formplayer_keyed_order(
                                 state, app_id, form.name["en"], request.getfixturevalue("formplayer_runner"),
-                                etree.tostring(restore), case_id, control_id,
+                                etree.tostring(restore), case_id, control_id, decision_caption,
                             )
                         write_evidence(f"guard-{stage}-{guard_shape}-{decision}-primary-effects", {
                             "reused_id": case_id, "original_type": existing_type,
@@ -1574,7 +1574,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
         assert reopened.loaded and reopened.saved and not reopened.page_errors
         assert edited in reopened.stored_source
-        worker("reopened")
+        worker("reopened", decision_caption=edited)
 
 
 @pytest.mark.parametrize("rename_later", [False, True], ids=["rename-first", "rename-after-note"])
