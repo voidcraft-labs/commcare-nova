@@ -179,21 +179,29 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
                     fixture = _fixture(unit, released.worker, region)
                     session = Session(released, editor_driver)
                     start = [*steps.open_app(APP), steps.SCREEN, *steps.choose(MENU),
-                             *steps.choose(form_name), steps.SCREEN]
+                             steps.SCREEN]
                     picture = {"eval": f"""() => [...document.querySelectorAll('#row-{CASE_ID} img')]
                         .map(image => image.src.split('/').pop())"""}
                     picture_step = len(start)
-                    start.extend([picture, *steps.select_case(CASE_ID)])
+                    start.extend([picture, *steps.select_case(CASE_ID), steps.SCREEN, *steps.choose(form_name)])
                     if region is None:
-                        run = session.run([*start, *steps.arrive(any_screen=True), steps.SCREEN], worker_language=lang)
+                        run = session.run([*start, *steps.arrive(any_screen=True), steps.SCREEN], worker_language=lang, deadline=50)
                         assert not session.hq.submissions, run.screens
                         assert run.screens[-1].get("form") is None, run.screens[-1]
                     else:
                         entered = [*start, *steps.arrive(form=True), steps.SCREEN]
                         run = session.run([
                             *entered, VISIBLE_CHOICES,
-                            *steps.answer("0", "2"), *steps.answer("1", f"Visit from {worker}"), *steps.submit_form(),
-                        ], worker_language=lang)
+                            {"mark": True},
+                            {"eval": """() => {
+                                const radio = document.querySelectorAll('#webforms .q input[type=radio]')[1];
+                                radio.labels[0].click();
+                                return radio.value;
+                            }"""},
+                            {"awaitRequest": {"method": "POST", "pathname": steps.ANSWER}, "sinceMark": True},
+                            steps.SETTLE,
+                            *steps.answer("1", f"Visit from {worker}"), *steps.submit_form(),
+                        ], worker_language=lang, deadline=50)
                         assert run.value(len(entered)) == ["Riverside", "Riverside", "Mobile clinic"]
                         # Web Apps binds radio choices by label and encodes the
                         # first index for an exactly repeated label.

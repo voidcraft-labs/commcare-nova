@@ -234,6 +234,7 @@ def test_an_hq_authored_search_and_shared_child_form_keep_their_routes_after_pub
     from corehq.apps.app_manager.models import (
         ConditionalCaseUpdate, DetailColumn, FormActionCondition, OpenSubCaseAction, ParentSelect, ShadowModule,
     )
+    from corehq.apps.app_manager.suite_xml.sections.entries import EntriesHelper
     from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.editors import pages
@@ -303,12 +304,30 @@ def test_an_hq_authored_search_and_shared_child_form_keep_their_routes_after_pub
 
         _pages.change_app_model(author, app_id, "set the related case and shared menu", configure)
 
+        # HQ’s current sidebar puts both children beside the parent when
+        # saving its order. The original roadmap excludes the deprecated
+        # LEGACY_CHILD_MODULES arrangement.
+        with author.step("save the current HQ sidebar order"):
+            body, content_type = ops.form_body([("from", "3"), ("to", "2"), ("ajax", "true")])
+            ops.post(author, "rearrange", [app_id, "modules"], body, content_type, "move Clinic beside its parent")
+        routed = operations.held_app(unit, app_id)
+        source_form = routed.modules[1].forms[0]
+        helper = EntriesHelper(routed)
+        routes = [
+            {datum.case_type: datum.id for datum in helper.get_datums_meta_for_form_generic(source_form, menu)
+             if datum.requires_selection}
+            for menu in (routed.modules[1], routed.modules[2])
+        ]
+        assert routes[0] == routes[1] and routes[0].keys() == {"household", "person"}, routes
+        evidence("hq-authored-shared-entry-datums", routes)
+        bindings = (("selected_household", routes[0]["household"]), ("selected_person", routes[0]["person"]))
+
         def hold_entry_values(root, _form):
             [model] = root.xpath("//*[local-name()='model']")
             [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
             node_ns, model_ns = etree.QName(data).namespace, etree.QName(model).namespace
             model.insert(1, etree.Element(f"{{{model_ns}}}instance", id="commcaresession", src="jr://instance/session"))
-            for key, datum in (("selected_household", "parent_id"), ("selected_person", "case_id")):
+            for key, datum in bindings:
                 etree.SubElement(data, f"{{{node_ns}}}{key}")
                 etree.SubElement(model, f"{{{model_ns}}}bind", nodeset=f"/data/{key}", type="xsd:string",
                                  calculate=f"instance('commcaresession')/session/data/{datum}")
@@ -328,7 +347,7 @@ def test_an_hq_authored_search_and_shared_child_form_keep_their_routes_after_pub
 
         later = republish_linked_form(
             author, base, app_id, 1, 0, "/data/note", "authored-searched-shared-visit", extra_mutations=reorder,
-            module_order=(0, 3, 1, 2), capture_source=lambda body: evidence("searched-shared-visit-hq-source", body),
+            module_order=(0, 2, 1, 3), capture_source=lambda body: evidence("searched-shared-visit-hq-source", body),
         )
         after = _worker_visits(published, formplayer_runner, "nova-publish", ["Clinic", "Visits"], ORIGINAL_SEARCH_LABELS,
                                question_label="Record the visit for the linked case")
