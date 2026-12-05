@@ -3244,15 +3244,20 @@ async function resolveOperationProgram(
 		}
 		let neutralTextProperties: ReadonlySet<string> | undefined;
 		let deviceCaseType: string | undefined;
-		const readType = (value: unknown, expression: DomainExpression): string => {
+		const readType = (
+			value: unknown,
+			expression: DomainExpression,
+			createsWithoutManagedIdentity = false,
+		): string => {
 			const rawType = evaluatedText(value);
 			const deviceType = normalizeCaseScalarTextValue(rawType);
 			const caseType = receivedCaseDatetimeText(rawType);
 			if (
 				deviceType.length > MAX_CASE_TYPE_LENGTH ||
 				Array.from(caseType).length > MAX_CASE_TYPE_LENGTH ||
-				RESERVED_CASE_OPERATION_TYPES.has(deviceType) ||
-				RESERVED_CASE_OPERATION_TYPES.has(caseType)
+				(!createsWithoutManagedIdentity &&
+					(RESERVED_CASE_OPERATION_TYPES.has(deviceType) ||
+						RESERVED_CASE_OPERATION_TYPES.has(caseType)))
 			)
 				throw new SubmissionRejectedError({
 					kind: "expression",
@@ -3270,7 +3275,18 @@ async function resolveOperationProgram(
 		if (createsWithFormula && operation.typeExpression !== undefined)
 			operation = {
 				...operation,
-				caseType: readType(bag?.caseType, operation.typeExpression),
+				caseType: readType(
+					bag?.caseType,
+					operation.typeExpression,
+					// A native calculated label can name a managed type without
+					// making this new case a worker profile, claim or owner map.
+					allocations.get(index)?.identity === "fresh" &&
+						!operation.links?.length &&
+						!operation.writes?.some(
+							({ property }) =>
+								property === "external_id" || property === "hq_user_id",
+						),
+				),
 			};
 		if (skippedRetypes.has(index))
 			operation = {

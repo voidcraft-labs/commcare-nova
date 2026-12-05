@@ -208,35 +208,72 @@ export function caseEffectLayout(
 		doc.fields,
 		doc.fieldOrder,
 	);
+	const groupPositions = doc.forms[formUuid]?.caseChangeGroups ?? [];
 	const positions = new Map<Uuid, Uuid>();
 	for (const uuid of parents.keys()) {
 		const field = doc.fields[uuid];
 		if (field?.kind === "case_change") positions.set(field.operationUuid, uuid);
 	}
-	if (positions.size === 0 && !appendedRoot?.length && !includeGeneratedOnly)
+	if (
+		positions.size === 0 &&
+		groupPositions.length === 0 &&
+		!appendedRoot?.length &&
+		!includeGeneratedOnly
+	)
 		return undefined;
 
 	const appendedIds = new Set(appendedRoot);
 	const positioned = new Map<Uuid, CaseOperation>();
-	const generated = new Map<Uuid | undefined, CaseOperation[]>();
+	const generated = new Map<
+		Uuid,
+		Map<Uuid | "end" | undefined, CaseOperation[]>
+	>();
+	const groupsByParent = new Map<Uuid, (typeof groupPositions)[number][]>();
+	for (const group of groupPositions) {
+		const parent = group.parent ?? formUuid;
+		const entries = groupsByParent.get(parent) ?? [];
+		entries.push(group);
+		groupsByParent.set(parent, entries);
+	}
 	for (const operation of operations) {
 		if (appendedIds.has(operation.uuid)) continue;
 		const fieldUuid = positions.get(operation.uuid);
-		if (fieldUuid !== undefined) positioned.set(fieldUuid, operation);
-		else {
-			const repeat = operation.forEach?.repeat;
-			const group = generated.get(repeat) ?? [];
-			group.push(operation);
-			generated.set(repeat, group);
+		if (fieldUuid !== undefined) {
+			positioned.set(fieldUuid, operation);
+			continue;
 		}
+		const parent = operation.forEach?.repeat ?? formUuid;
+		const path =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.path
+				: [];
+		const group = groupsByParent
+			.get(parent)
+			?.find(({ group }) => path.includes(group));
+		const anchor =
+			group?.beforeDataField ??
+			(group?.defaultPosition === "last" || parent !== formUuid
+				? "end"
+				: undefined);
+		const byAnchor =
+			generated.get(parent) ??
+			new Map<Uuid | "end" | undefined, CaseOperation[]>();
+		const list = byAnchor.get(anchor) ?? [];
+		list.push(operation);
+		byAnchor.set(anchor, list);
+		generated.set(parent, byAnchor);
 	}
-	const generatedAt = (repeat?: Uuid): CaseEffectLayoutNode[] => {
-		const group = generated.get(repeat);
-		return group ? [{ kind: "generated", operations: group }] : [];
+	const generatedAt = (
+		parent: Uuid,
+		anchor?: Uuid | "end",
+	): CaseEffectLayoutNode[] => {
+		const operations = generated.get(parent)?.get(anchor);
+		return operations ? [{ kind: "generated", operations }] : [];
 	};
 	const walk = (parent: Uuid): CaseEffectLayoutNode[] => {
-		const nodes: CaseEffectLayoutNode[] = [];
+		const nodes = generatedAt(parent);
 		for (const uuid of children.get(parent) ?? []) {
+			nodes.push(...generatedAt(parent, uuid));
 			const field = doc.fields[uuid];
 			if (field === undefined) continue;
 			if (field.kind === "case_change") {
@@ -244,7 +281,7 @@ export function caseEffectLayout(
 				if (operation)
 					nodes.push({ kind: "positioned", fieldUuid: uuid, operation });
 			} else if (field.kind === "repeat") {
-				const nested = [...walk(uuid), ...generatedAt(uuid)];
+				const nested = walk(uuid);
 				if (nested.length > 0)
 					nodes.push({ kind: "repeat", repeat: uuid, children: nested });
 			} else {
@@ -263,9 +300,10 @@ export function caseEffectLayout(
 				else nodes.push(...nested);
 			}
 		}
+		nodes.push(...generatedAt(parent, "end"));
 		return nodes;
 	};
-	const layout = [...generatedAt(), ...walk(formUuid)];
+	const layout = walk(formUuid);
 	if (appendedRoot?.length) {
 		const operationsByUuid = new Map(operations.map((one) => [one.uuid, one]));
 		const appended = appendedRoot.flatMap((uuid) => {
@@ -318,10 +356,33 @@ export function caseOperationMultiplicityScopes(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): Array<Uuid | undefined> {
-	return [
-		undefined,
-		...caseOperationRepeatScopes(doc, formUuid).map((scope) => scope.repeat),
-	];
+	const repeats = caseOperationRepeatScopes(doc, formUuid).map(
+		(scope) => scope.repeat,
+	);
+	const groups = doc.forms[formUuid]?.caseChangeGroups?.filter(
+		({ parent }) => parent === undefined,
+	);
+	const position = groups?.length === 1 ? groups[0].beforeDataField : undefined;
+	if (position === undefined) return [undefined, ...repeats];
+	if (position === "end") return [...repeats, undefined];
+	const layout = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+	const root = layout.children.get(formUuid) ?? [];
+	const next = root.indexOf(position);
+	if (next < 0) return [...repeats, undefined];
+	const followsRoot = new Set(root.slice(next));
+	const index = repeats.findIndex((repeat) => {
+		let outer = repeat;
+		for (
+			let parent = layout.parents.get(outer);
+			parent !== undefined && parent !== formUuid;
+			parent = layout.parents.get(outer)
+		)
+			outer = parent;
+		return followsRoot.has(outer);
+	});
+	return index < 0
+		? [...repeats, undefined]
+		: [...repeats.slice(0, index), undefined, ...repeats.slice(index)];
 }
 
 /** Repeat definitions in post-order, with the repeat that encloses each row. */

@@ -19,6 +19,7 @@ import {
 	caseNameUsesSavedValidation,
 } from "@/lib/domain/caseScalarTextGuard";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formWireName } from "@/lib/domain/formWireName";
 import type { FormEngineInput } from "./formEngine";
@@ -47,6 +48,13 @@ function rootCaseCreates(
 			id,
 		]),
 	);
+	const physicalFields = new Map<Uuid, Uuid>();
+	const structure = formStructure(doc, formUuid);
+	for (const [fieldUuid, field] of structure?.fields ?? []) {
+		const stored = doc.fields[fieldUuid];
+		if (field.kind === "case_change" && stored?.kind === "case_change")
+			physicalFields.set(stored.operationUuid, fieldUuid);
+	}
 	return sequence.flatMap((op) => {
 		if (
 			op.action !== "create" &&
@@ -59,10 +67,20 @@ function rootCaseCreates(
 		)
 			return [];
 		const datum = datums.get(op.uuid);
+		const group =
+			op.placement?.kind === "save-to-case" ? op.placement.path[0] : undefined;
+		const atField =
+			physicalFields.get(op.uuid) ??
+			doc.forms[formUuid]?.caseChangeGroups?.find(
+				(position) => position.parent === undefined && position.group === group,
+			)?.beforeDataField;
 		return [
 			{
 				uuid: op.uuid,
 				...(datum !== undefined && { datum }),
+				...(atField === "end"
+					? { atEnd: true as const }
+					: atField !== undefined && { atField }),
 				...(op.target?.kind === "new" &&
 					op.target.expr !== undefined && { exact: true as const }),
 			},

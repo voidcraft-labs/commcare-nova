@@ -41,6 +41,7 @@ export async function evaluateFormOpeningActions(input: {
 	| {
 			readonly activity?: WebFormActivityEntry;
 			readonly caseCreateIds?: Readonly<Record<string, string>>;
+			readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 	  }
 	| undefined
 > {
@@ -64,25 +65,24 @@ export async function evaluateFormOpeningActions(input: {
 			operation.target.expr !== undefined,
 	);
 	if (!includeActivity && !exactRoot) return undefined;
-	const { activity, caseCreateIds } =
-		await evaluateAuthorizedFormOpeningSnapshot(
-			doc,
-			{
-				formUuid: audience.form,
-				caseIds: input.caseIds,
-				answers: [],
-				language,
-			},
-			{
-				identity,
-				device: audience.device,
-				cases: input.cases,
-				lookup: input.lookup,
-				searchResults: reached.searchResults,
-			},
-			{ entryKey: audience.entry, session: reached, includeActivity },
-		);
-	if (!activity) return { caseCreateIds };
+	const { activity, ...opening } = await evaluateAuthorizedFormOpeningSnapshot(
+		doc,
+		{
+			formUuid: audience.form,
+			caseIds: input.caseIds,
+			answers: [],
+			language,
+		},
+		{
+			identity,
+			device: audience.device,
+			cases: input.cases,
+			lookup: input.lookup,
+			searchResults: reached.searchResults,
+		},
+		{ entryKey: audience.entry, session: reached, includeActivity },
+	);
+	if (!activity) return opening;
 	const windowSeconds = webFormActivityWindow(activity.window);
 	if (windowSeconds <= 0) throw new InvalidWebActivityWindowError();
 	const digest = createHmac("sha256", input.secret)
@@ -97,7 +97,7 @@ export async function evaluateFormOpeningActions(input: {
 		)
 		.digest("hex");
 	return {
-		caseCreateIds,
+		...opening,
 		activity: {
 			digest,
 			workerName: (identity.session.context.username ?? identity.ownerId).split(

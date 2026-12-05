@@ -2472,12 +2472,11 @@ export function readCaseDetails(
 			? (typeof search.instance_name === "string" && search.instance_name) ||
 				"inline"
 			: undefined;
-	const calculatedSearchInputInstance =
-		ctx.facts.webAppsOnInHq && autoLaunch
-			? inlineName === undefined
-				? "search-input:results"
-				: `search-input:results:${inlineName}`
-			: undefined;
+	const calculatedSearchInputInstance = autoLaunch
+		? inlineName === undefined
+			? "search-input:results"
+			: `search-input:results:${inlineName}`
+		: undefined;
 	const caseList = module.json.peek("case_list");
 	const standaloneAndroidAnswers =
 		ctx.input.source.cloudcareEnabled === false &&
@@ -2504,6 +2503,7 @@ export function readCaseDetails(
 			autoLaunch || short.peek("instance_name") === "results",
 		inlineResultProperty,
 		standaloneResultDetailText,
+		standaloneResultCalculation: standalonePromptRoute,
 		calculatedSearchInputInstance,
 		standaloneAndroidAnswers,
 	};
@@ -2514,6 +2514,7 @@ export function readCaseDetails(
 		filterChangesBuild: false,
 		searchInstancesRead: autoLaunch || long.peek("instance_name") === "results",
 		standaloneResultDetailText,
+		standaloneResultCalculation: standalonePromptRoute,
 		calculatedSearchInputInstance,
 	};
 	const shortReadings = shortCursors.map((column, index) =>
