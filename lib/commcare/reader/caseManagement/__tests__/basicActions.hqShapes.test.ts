@@ -1869,6 +1869,14 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		};
 		for (const [label, edit] of Object.entries(edits)) {
 			const reading = await readMenusOf(doc, (json) => edit(json as AppJson));
+			if (label === "never, an extension of a host") {
+				// The Case Management editor saves this action as a child
+				// (native inactive-action export proof in test_remaining_save_to_case).
+				expect(codesOf(reading)).toEqual([
+					"forms-and-case-writes/subcases-relationship-extension",
+				]);
+				continue;
+			}
 			expect(reading.findings, label).toEqual([]);
 			if (reading.outcome.kind !== "read") throw new Error(label);
 			const held = Object.values(reading.outcome.draft.doc.forms).find(
@@ -1882,8 +1890,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 				placement: { kind: "basic", slot: "subcase", index: 0 },
 				links: [
 					{
-						identifier:
-							label === "never, an extension of a host" ? "host" : "parent",
+						identifier: "parent",
 						relationship: "child",
 						targetType: "patient",
 					},

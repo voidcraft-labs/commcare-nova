@@ -90,8 +90,6 @@ const QUESTION_ID =
 const OUTSIDE = "questions/savetocase-block-outside-nova-s-own-block-shape";
 const READS_MENU_CASE =
 	"questions/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none";
-const DECLARED_TYPE =
-	"questions/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches";
 const CASE_TYPE_NAME =
 	"questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters";
 const LONG_TYPE = `v${"x".repeat(299)}`;
@@ -419,16 +417,6 @@ const cases: readonly (readonly [
 				visitCreate({ links: [sessionLink(`p${"a".repeat(299)}`, "patient")] }),
 			]),
 	],
-	[
-		"a link whose case type is not the type of the case a menu chose",
-		"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-		DECLARED_TYPE,
-		() =>
-			app("followup", [
-				own,
-				visitCreate({ links: [sessionLink("parent", "visit")] }),
-			]),
-	],
 
 	...(
 		[
@@ -551,6 +539,27 @@ describe("Save to Case blocks the gate refuses on their own", () => {
 			expect(outcome.findings.map((one) => one.code)).toEqual([entry]);
 			expect(outcome.findings[0]?.place).toMatchObject({ kind: "question" });
 		});
+
+	it("keeps the saved link label and uses the selected case ID", async () => {
+		const doc = app("followup", [
+			own,
+			visitCreate({ links: [sessionLink("parent", "visit")] }),
+		]);
+		expect(gateCodes(doc)).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const create = outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(operation) => operation.action === "create",
+		);
+		expect(create?.links).toEqual([
+			{
+				...sessionLink("parent", "visit"),
+				keepTargetId: true,
+			},
+		]);
+	});
 
 	it("keeps the editor's type label on a conditional write to an earlier create", async () => {
 		const requested = update({
