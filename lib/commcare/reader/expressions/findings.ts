@@ -11,12 +11,13 @@ import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
+import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
 import {
 	formFieldPath,
 	formStructure,
 } from "@/lib/domain/expression/formStructure";
 import {
-	readsSearchRequiredCaseQuery,
+	readsSearchConstraintCaseQuery,
 	searchSessionContextPairOrder,
 	searchSessionTextOrder,
 } from "@/lib/domain/expression/ruleSets";
@@ -2196,7 +2197,7 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	search_input_required_when: {
 		...fixed(C["required-test-text"].entry, M6),
 		held(_doc, _ref, bound) {
-			return readsSearchRequiredCaseQuery(bound)
+			return readsSearchConstraintCaseQuery(bound)
 				? C["required-condition-counts-restored-cases"].entry
 				: C["required-test-text"].entry;
 		},
@@ -3414,7 +3415,8 @@ export function nameGrammarEntry(
 			if (found !== undefined) return;
 			if (term.kind === "case-index") {
 				if (
-					slot !== "search_input_required_when" ||
+					slot === undefined ||
+					!isSearchPromptConstraint(slot) ||
 					!isAdvancedCaseIndexIdentifier(term.identifier)
 				)
 					index(term.identifier);

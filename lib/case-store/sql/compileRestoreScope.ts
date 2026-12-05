@@ -62,6 +62,7 @@ import {
 import type { Database } from "./database";
 
 export interface RestoreScopeArgs {
+	readonly withoutWorkerProfileRecords?: true;
 	/** First half of `(app_id, project_id)`. */
 	readonly appId: string;
 	/** Second half — the bound Project (tenant). */
@@ -190,7 +191,14 @@ export function searchRelatedLiveScope(
 
 function buildLiveCaseScope(
 	db: Kysely<Database>,
-	{ appId, projectId }: Pick<RestoreScopeArgs, "appId" | "projectId">,
+	{
+		appId,
+		projectId,
+		withoutWorkerProfileRecords,
+	}: Pick<
+		RestoreScopeArgs,
+		"appId" | "projectId" | "withoutWorkerProfileRecords"
+	>,
 	seed: { column: "seed.case_id" | "seed.owner_id"; values: readonly string[] },
 ): RestoreScopeQuery {
 	const scoped = db
@@ -202,6 +210,9 @@ function buildLiveCaseScope(
 				.select((eb) => ["seed.case_id", eb.lit<boolean>(true).as("is_open")])
 				.where("seed.app_id", "=", appId)
 				.where("seed.project_id", "=", projectId)
+				.$if(withoutWorkerProfileRecords === true, (query) =>
+					query.where("seed.worker_profile_origin_id", "is", null),
+				)
 				.$if(seed.column === "seed.owner_id", (owned) =>
 					owned.where("seed.status", "is distinct from", CLOSED),
 				)
@@ -224,12 +235,15 @@ function buildLiveCaseScope(
 								.on("ci.depth", "=", 1)
 								.on("ci.relationship", "=", "extension"),
 						)
-						.innerJoin("cases as host", (join) =>
-							join
+						.innerJoin("cases as host", (join) => {
+							const host = join
 								.onRef("host.case_id", "=", "ci.ancestor_id")
 								.on("host.app_id", "=", appId)
-								.on("host.project_id", "=", projectId),
-						)
+								.on("host.project_id", "=", projectId);
+							return withoutWorkerProfileRecords
+								? host.on("host.worker_profile_origin_id", "is", null)
+								: host;
+						})
 						.select((inner) => [
 							"host.case_id",
 							inner("host.status", "is distinct from", CLOSED)
@@ -350,6 +364,13 @@ function buildLiveCaseScope(
 									)
 									.where("next_case.app_id", "=", appId)
 									.where("next_case.project_id", "=", projectId)
+									.$if(withoutWorkerProfileRecords === true, (query) =>
+										query.where(
+											"next_case.worker_profile_origin_id",
+											"is",
+											null,
+										),
+									)
 									.limit(1)
 									.as("nxt"),
 							(join) => join.onTrue(),

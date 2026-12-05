@@ -383,6 +383,8 @@ export type { CaseFilterReading, CaseQueryReading };
  * reading, the stored truth. Only the running preview passes one.
  */
 export interface RestoreScope {
+	/** This restore omits cases materialized for worker profiles. */
+	readonly withoutWorkerProfileRecords?: true;
 	/** The ordered group fixture supplied by this worker’s authorized restore. */
 	readonly groups?: readonly { readonly id: string; readonly name: string }[];
 	/**

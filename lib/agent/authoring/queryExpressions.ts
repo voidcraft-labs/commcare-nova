@@ -48,6 +48,7 @@ import {
 export interface QueryBindings {
 	typeContext: RecordQueryContext;
 	readonly currentCaseType?: string;
+	readonly deviceRecordRow?: boolean;
 	choice(field: Uuid, value: Literal): Literal | Choice;
 	/** Resolvers reject missing or ambiguous names in their current scope. */
 	reference(namespace: string, path: readonly string[]): Term;
@@ -433,13 +434,15 @@ function compiler(bindings: QueryBindings) {
 				});
 			if (name === "record-type") return { kind: "case-row-type" };
 			if (name === "linked-record-id") {
-				if (!bindings.currentCaseType)
+				if (!bindings.currentCaseType && !bindings.deviceRecordRow)
 					throw new AuthoringInputError(
-						"A linked record ID needs a case of a known type.",
+						"A linked record ID needs a record row in scope.",
 					);
 				return caseIndexTermSchema.parse({
 					kind: "case-index",
-					caseType: bindings.currentCaseType,
+					...(bindings.currentCaseType && {
+						caseType: bindings.currentCaseType,
+					}),
 					identifier: string(args[0]),
 				});
 			}
@@ -788,9 +791,13 @@ function compiler(bindings: QueryBindings) {
 			if (
 				(operand.kind === "reference" && operand.namespace === "search") ||
 				(operand.kind === "call" &&
-					["device-records", "cases", "table-rows", "search"].includes(
-						operand.name,
-					))
+					[
+						"device-records",
+						"device-record-at",
+						"cases",
+						"table-rows",
+						"search",
+					].includes(operand.name))
 			) {
 				if (args.length !== 1)
 					throw new AuthoringInputError(
@@ -813,10 +820,15 @@ function compiler(bindings: QueryBindings) {
 		}
 		if (name === "cases" || name === "device-record-at") {
 			arity(name, args);
-			const caseType = caseTypeNameSchema.parse(string(args[0]));
-			const rows = compiler(bindings.forRows(caseType));
+			const typed =
+				name === "cases" ||
+				(args[0]?.kind === "literal" && typeof args[0].value === "string");
+			const caseType = typed
+				? caseTypeNameSchema.parse(string(args[0]))
+				: undefined;
+			const positionArg = typed ? 1 : 0;
 			const position =
-				name === "device-record-at" ? number(args[1]) : undefined;
+				name === "device-record-at" ? number(args[positionArg]) : undefined;
 			if (
 				position !== undefined &&
 				(!Number.isInteger(position) ||
@@ -826,6 +838,12 @@ function compiler(bindings: QueryBindings) {
 				throw new AuthoringInputError(
 					"Choose a whole record position from 1 through 2,147,483,647.",
 				);
+			const where = args.slice(position === undefined ? 1 : positionArg + 1);
+			const rows = compiler(
+				caseType !== undefined
+					? bindings.forRows(caseType)
+					: bindings.forDeviceRecords(guardedRecordType(where)),
+			);
 			return {
 				kind: "cases",
 				source: "casedb",
@@ -833,12 +851,12 @@ function compiler(bindings: QueryBindings) {
 				...(position !== undefined &&
 					position > 1 && { restoredPosition: position }),
 				where: [
-					{
+					...(caseType === undefined ? [] : [{
 						kind: "eq",
 						left: { kind: "term", term: { kind: "case-row-type" } },
 						right: { kind: "term", term: { kind: "case-type", caseType } },
-					},
-					...(position === undefined ? args.slice(1).map(rows.predicate) : []),
+					}]),
+					...where.map(rows.predicate),
 				],
 			};
 		}
