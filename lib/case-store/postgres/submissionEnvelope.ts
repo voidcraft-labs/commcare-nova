@@ -1003,6 +1003,7 @@ interface EvalRequest {
 	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
 	readonly keepsCaseLeaf?: boolean;
+	readonly dateTimeBinding?: true;
 }
 
 /** Execute the normal expression compiler against the signed entry's device rows.
@@ -1152,7 +1153,10 @@ async function evaluateBatch(
 						: request.expression !== undefined
 							? compileSubmissionValue(
 									request.expression,
-									expressionContextFor(ctx),
+									{
+										...expressionContextFor(ctx),
+										submissionDateTimeBinding: request.dateTimeBinding,
+									},
 									request.savedAsText === true,
 									request.keepsCaseLeaf,
 								)
@@ -2957,6 +2961,7 @@ async function resolveOperationProgram(
 			predicate?: DomainExpression;
 			savedAsText?: true;
 			keepsCaseLeaf?: boolean;
+			dateTimeBinding?: true;
 		},
 	) => {
 		valueSlots.push({ instance, kind });
@@ -2981,7 +2986,10 @@ async function resolveOperationProgram(
 			request(index, "name", { expression: operation.name });
 		}
 		if (operation.modifiedAt !== undefined)
-			request(index, "modifiedAt", { expression: operation.modifiedAt });
+			request(index, "modifiedAt", {
+				expression: operation.modifiedAt,
+				dateTimeBinding: true,
+			});
 		if (operation.modifiedBy !== undefined)
 			request(index, "modifiedBy", {
 				expression: operation.modifiedBy,

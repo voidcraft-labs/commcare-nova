@@ -5335,6 +5335,9 @@ describe("engine → builder → executor acceptance", () => {
 			expect(afterSession).toEqual({
 				...beforeSession,
 				modified_on: afterSession?.modified_on,
+				// HQ supplies the submitting worker if this older case has
+				// never recorded who first opened it.
+				opened_by: beforeSession?.opened_by || ACTOR,
 			});
 
 			const submittedIds = registered.rows.map((row) => row.case_id);
@@ -5597,6 +5600,7 @@ describe("engine → builder → executor acceptance", () => {
 		["advanced", "Completed", true, false, false],
 		["basic", "Completed", true, false, "literal"],
 		["basic", "Completed", true, false, "start"],
+		["basic", "Completed", true, false, "start-branch"],
 		["advanced", "Completed", true, false, "unzoned"],
 	] as const)(
 		"stores the later %s managed answer %j with an authored close (%j), managed close (%j) and custom attribution (%j)",
@@ -5619,6 +5623,20 @@ describe("engine → builder → executor acceptance", () => {
 				throw Error("Missing the Case Management update");
 			const originalTime = "2026-04-05T12:34:56.000Z";
 			const attributedWorker = "worker-on-the-case-block";
+			const startClock = { kind: "now", clock: "form-start" } as const;
+			const caseCloses = eq(
+				term(formField(uuids.note)),
+				term(literal("Completed")),
+			);
+			const attributionDates = {
+				start: startClock,
+				"start-branch": ifExpr(caseCloses, startClock, {
+					kind: "now",
+					clock: "form-completion",
+				}),
+				literal: term(literal(originalTime)),
+				unzoned: term(literal(originalTime.slice(0, -1))),
+			} as const;
 			form.caseOperations = [
 				{
 					...managed,
@@ -5636,23 +5654,9 @@ describe("engine → builder → executor acceptance", () => {
 					action: canClose ? "close" : "update",
 					caseType: "patient",
 					target: { kind: "session" },
-					...(canClose && {
-						closeCondition: eq(
-							term(formField(uuids.note)),
-							term(literal("Completed")),
-						),
-					}),
+					...(canClose && { closeCondition: caseCloses }),
 					...(customAttribution && {
-						modifiedAt:
-							customAttribution === "start"
-								? { kind: "now", clock: "form-start" }
-								: term(
-										literal(
-											customAttribution === "unzoned"
-												? originalTime.slice(0, -1)
-												: originalTime,
-										),
-									),
+						modifiedAt: attributionDates[customAttribution],
 						modifiedBy: term(literal(attributedWorker)),
 					}),
 					writes: [{ property: "op_status", value: term(literal("fixed")) }],

@@ -151,6 +151,9 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	numericBranchCondition?: Expression<SqlBool>;
 	/** Lexical depth keeps nested private SQL projections from shadowing guards. */
 	numericBranchDepth?: number;
+	/** A case block's Date Modified attribute binds xsd:dateTime. Core keeps
+	 * the clock when wrapping an evaluated Date in this binding. */
+	submissionDateTimeBinding?: true;
 }
 
 // ---------------------------------------------------------------
@@ -936,6 +939,7 @@ export function compileSubmissionValue(
 	const compiled = compileExpression(expr, ctx);
 	if (
 		type === "datetime" &&
+		!ctx.submissionDateTimeBinding &&
 		!(expr.kind === "term" && expr.term.kind === "field") &&
 		submittedDateIsTyped(expr, ctx)
 	)
@@ -1000,6 +1004,10 @@ function compileSubmittedBranch(
 	if (canReturnNumericCaseText(expr, ctx))
 		return submittedCaseScalar(expr, ctx);
 	const compiled = compileBranchValue(expr, ctx, false);
+	if (type === "datetime" && submittedDateIsTyped(expr, ctx))
+		return ctx.submissionDateTimeBinding
+			? sql`to_jsonb(to_char(timezone('UTC', ${eb.cast(compiled, "timestamptz")}), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
+			: sql`to_jsonb(${eb.cast(compileDeviceDay(expr, ctx), "text")})`;
 	// PostgreSQL's JSON encoder spells numeric NaN as a string. Core skips
 	// numeric NaN but keeps the literal text "NaN".
 	const value =
@@ -1010,9 +1018,7 @@ function compileSubmittedBranch(
 				])
 			: type === "multi_select"
 				? compiled
-				: type === "datetime" && submittedDateIsTyped(expr, ctx)
-					? eb.cast(compileDeviceDay(expr, ctx), "text")
-					: eb.cast(compiled, "text");
+				: eb.cast(compiled, "text");
 	return eb.fn("to_jsonb", [value]);
 }
 
