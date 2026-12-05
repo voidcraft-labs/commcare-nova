@@ -194,25 +194,24 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/type-distance@web-apps": structural("sort-by-distance"),
 	"menus-and-case-lists/9-distance@web-apps": structural("worker-distance"),
 	"case-search/inline-search-true-auto-launch-true-on-a-module-with-visible@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"case-search/inline-search-default-search-on-a-module-without-visible-inputs@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"menus-and-case-lists/inline-search-in-a-parent-select-module-hq-adds-xpath-query@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"menus-and-case-lists/case-list-form-on-a-search-first-host-pointing-at-a-registration@android":
-		structural("forms-read-search"),
-	/* The read is admitted only in a menu whose forms read the search, which
-	 * Android refuses. */
+		stated("forms-read-search"),
+	/* Form-entry Search can open a case held by the Android device. */
 	"expressions-and-data/search-input-read-in-form-expressions-of-an-inline-search-module@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"expressions-and-data/search-input-read-in-the-forms-of-a-child-menu-of-an-inline-search-menu@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"case-search/inline-search-true-auto-launch-true-on-a-module-without-visible@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"case-search/inline-search-default-search-on-a-module-with-visible-inputs@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"case-search/list-first-where-web-apps-is-declared@web-apps":
 		structural("list-first"),
 	"case-search/list-first-with-a-search-that-skips-to-results@web-apps":
@@ -678,7 +677,7 @@ export const PLATFORM_CELLS: Readonly<
 		"search-result-detail-text",
 	),
 	"menus-and-case-lists/inline-search-result-own-text-property@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"menus-and-case-lists/invisible-or-address-column-in-a-custom-tile@android":
 		stated("raw-custom-tile-field"),
 	"menus-and-case-lists/11-geo-boundary@web-apps": stated("case-map-layers"),

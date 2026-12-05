@@ -2594,6 +2594,118 @@ it.each([
 	25_000,
 );
 
+it("opens only a held Android inline Search result in signed Preview", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic Android inline Search secret");
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/android-inline-result-roster.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane({ ...source, claims: "counts" });
+	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+	const app = "signed-hq-android-inline-search";
+	const original = { ...imported.doc, appId: app };
+	const [module] = original.moduleOrder;
+	const form = original.formOrder[module].find(
+		(uuid) => original.forms[uuid].type === "followup",
+	);
+	if (!form) throw new Error("Expected the HQ follow-up form.");
+	const edit = mutationCommitVerdict(
+		original,
+		[{ kind: "renameForm", uuid: form, newId: "Record the roster visit" }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+	const doc = edit.nextDoc;
+	const config = doc.modules[module].caseListConfig;
+	if (!config) throw new Error("Expected the HQ inline Search list.");
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+		VALUES (${app}, ${PROJECT}, 'roster-alpha', 'client', 'Alpha clinic', 'open', 'other-worker', '{}'),
+		       (${app}, ${PROJECT}, 'roster-beta', 'client', 'Beta clinic', 'open', ${ACTOR}, '{}')`.execute(
+		h.db(),
+	);
+	const saved = await setPreviewSearchSettings(
+		{ appId: app, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+	);
+	if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+	const device = {
+		...androidDevice(),
+		searchConfiguration: {
+			target: LOCAL,
+			revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+		},
+	};
+	const run = crypto.randomUUID();
+	const list = await loadCasesAction({
+		appId: app,
+		moduleUuid: module,
+		caseType: "client",
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig: config,
+		search: true,
+		previewRun: run,
+		searchSubmission: crypto.randomUUID(),
+		inputValues: {},
+		device,
+		page: { offset: 0, limit: 10 },
+	});
+	if (list.kind !== "rows" || !list.resultReceipt)
+		throw new Error(JSON.stringify(list));
+	expect(
+		Object.fromEntries(
+			list.rows.map(({ case_id, heldOnDevice }) => [case_id, heldOnDevice]),
+		),
+	).toEqual({
+		"roster-alpha": false,
+		"roster-beta": true,
+	});
+	const open = async (caseId: string) =>
+		readFormOpeningAction(
+			{
+				app,
+				module,
+				form,
+				run,
+				bound: [caseId],
+				entry: crypto.randomUUID(),
+				blueprintDigest: await blueprintRevisionDigest(doc),
+			},
+			device,
+		);
+	const opened = await open("roster-beta");
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	expect(opened.projection).toMatchObject({
+		complete: true,
+		primaryCaseIds: ["roster-beta"],
+	});
+	expect(await open("roster-alpha")).toEqual({ kind: "record-unavailable" });
+	expect(
+		await claimSearchedCasesAction({
+			appId: app,
+			caseIds: ["roster-alpha"],
+			sources: [{ moduleUuid: module, answers: [], caseIds: ["roster-alpha"] }],
+			device,
+		}),
+	).toEqual({ kind: "refused", message: "Session refresh required" });
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	expect(await store.countClaims({ appId: app })).toBe(0);
+});
+
 it.each(["opening", "submission"])(
 	"keeps the assigned case on the imported list and excludes its owner from signed Search through %s",
 	async (journey) => {

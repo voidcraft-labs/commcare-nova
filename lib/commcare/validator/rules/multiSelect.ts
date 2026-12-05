@@ -238,23 +238,6 @@ export function multiSelectFormSemantics(
 		}
 		enteredSelectedCaseScope ||= perSelectedCase;
 
-		if (
-			operation.action === "create" &&
-			operation.target.kind === "new" &&
-			(operation.target.idFrom !== undefined ||
-				operation.target.expr !== undefined)
-		) {
-			errors.push(
-				validationError(
-					"MULTI_SELECT_AUTHORED_KEY_CREATE",
-					"form",
-					`Create operation "${operation.id}" chooses its case ID from the form. A form that runs over several selected cases may reuse that ID across cases. Use a generated case id instead.`,
-					loc,
-					{ operationUuid: operation.uuid, operationId: operation.id },
-				),
-			);
-		}
-
 		// A link to the loaded case names the current selected case wherever
 		// its operation runs once per selected case (a create so linked is
 		// made once under each). An operation that runs once for the form has

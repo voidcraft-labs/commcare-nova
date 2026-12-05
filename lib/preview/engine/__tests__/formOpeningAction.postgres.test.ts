@@ -151,6 +151,31 @@ it.each([
 		keyField: "weight",
 		existing: true,
 	},
+	{
+		fixture: "generated-case-id-standard",
+		keyField: "standard-uuid",
+		existing: false,
+	},
+	{
+		fixture: "generated-case-id-short",
+		keyField: "short-uuid",
+		existing: false,
+	},
+	{
+		fixture: "case-id-after-ready-assignment",
+		keyField: "ready-calculation",
+		existing: false,
+	},
+	{
+		fixture: "case-id-between-ready-groups",
+		keyField: "ready-calculation",
+		existing: false,
+	},
+	{
+		fixture: "case-id-after-volatile-answer",
+		keyField: "ready-calculation",
+		existing: false,
+	},
 ])(
 	"runs a signed keyed case submission from $fixture (existing=$existing)",
 	async ({ fixture: sourceName, keyField, existing }) => {
@@ -200,14 +225,21 @@ it.each([
 		);
 		// Preview's Project case store has its own namespace. The adopted HQ app
 		// keeps its original one in the target ledger when Nova publishes to it.
+		const generated = [
+			"standard-uuid",
+			"short-uuid",
+			"ready-calculation",
+		].includes(keyField);
 		const create = edited.nextDoc.forms[form].caseOperations?.find(
 			(operation) =>
 				operation.action === "create" &&
 				operation.target.kind === "new" &&
-				operation.target.idFrom !== undefined,
+				(generated
+					? operation.target.expr !== undefined
+					: operation.target.idFrom !== undefined),
 		);
 		if (create?.action !== "create")
-			throw new Error("Missing the keyed create.");
+			throw new Error("Missing the case create.");
 		const key = deriveAuthoredCaseId(
 			{
 				appId: app,
@@ -226,6 +258,7 @@ it.each([
 		SELECT $1,$2,'unrelated','household','Unrelated','open',$4,now(),'{}'::jsonb`,
 			[app, project, caseId, member.id, existing],
 		);
+		const volatile = sourceName === "case-id-after-volatile-answer";
 		const device = androidDevice();
 		const context = await resolveAuthorizedPreviewContext({
 			appId: app,
@@ -263,13 +296,24 @@ it.each([
 					appId: app,
 					boundCases: [],
 					openedEntryKey: opening.entry,
+					resumedCheckpoint: opened.projection.openingCheckpoint,
 					menuSelections: {},
 					heldEntryValues: opened.projection.resolvedEntries,
 					openingLookup: restoreOpeningLookup(opened.projection.lookup),
 				},
 			);
-			const answers =
-				keyField !== "name"
+			const startingName =
+				opened.projection.openingCheckpoint?.state["/data/full_name"]?.value;
+			const generatedName =
+				/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
+			if (volatile) expect(startingName).toMatch(generatedName);
+			else if (keyField === "ready-calculation")
+				expect(startingName).toBe("Clinic");
+			const answers = generated
+				? volatile
+					? []
+					: [["/data/full_name", "Named household"]]
+				: keyField !== "name"
 					? [
 							["/data/full_name", "Two rows"],
 							keyField === "age"
@@ -309,18 +353,39 @@ it.each([
 			);
 			if (submitted.kind !== "survey")
 				throw new Error(JSON.stringify(submitted));
-			const savedCase = {
-				case_id: caseId,
-				case_type: "visit",
-				case_name: keyField !== "name" ? "Same member" : "New name",
-				status: keyField === "weight" ? "open" : "closed",
-				properties:
-					keyField === "age"
-						? { closed_reason: "Reached the same case" }
-						: keyField === "weight"
-							? {}
-							: { note: "Unrelated note from the create" },
-			};
+			const added = submitted.caseDatabasePatch?.rows.find((row) =>
+				keyField === "ready-calculation"
+					? row.case_id === `${startingName}-assigned`
+					: row.case_id.startsWith("household-"),
+			);
+			if (keyField === "ready-calculation")
+				expect(added?.case_id).toBe(`${startingName}-assigned`);
+			else if (generated)
+				expect(added?.case_id).toMatch(
+					keyField === "short-uuid"
+						? /^household-[0-9A-Z]{8}$/
+						: /^household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+				);
+			const savedCase = generated
+				? {
+						case_id: added?.case_id,
+						case_type: "household",
+						case_name: volatile ? startingName : "Named household",
+						status: "open",
+						properties: { head: volatile ? startingName : "Named household" },
+					}
+				: {
+						case_id: caseId,
+						case_type: "visit",
+						case_name: keyField !== "name" ? "Same member" : "New name",
+						status: keyField === "weight" ? "open" : "closed",
+						properties:
+							keyField === "age"
+								? { closed_reason: "Reached the same case" }
+								: keyField === "weight"
+									? {}
+									: { note: "Unrelated note from the create" },
+					};
 			expect(submitted.caseDatabasePatch?.rows).toEqual(
 				expect.arrayContaining([expect.objectContaining(savedCase)]),
 			);
@@ -329,8 +394,24 @@ it.each([
 			WHERE app_id=$1 AND case_type <> 'commcare-user' ORDER BY case_id`,
 				[app],
 			);
+			const betweenGroups = sourceName === "case-id-between-ready-groups";
+			const earlier = betweenGroups
+				? submitted.caseDatabasePatch?.rows.find((row) =>
+						row.case_id.startsWith("household-"),
+					)
+				: undefined;
+			if (betweenGroups) {
+				expect(earlier?.case_id).toMatch(
+					/^household-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+				);
+				expect(Object.values(opened.projection.caseCreateIds ?? {})).toEqual([
+					earlier?.case_id,
+					added?.case_id,
+				]);
+			}
 			expect(observed.rows).toEqual([
 				savedCase,
+				...(betweenGroups ? [{ ...savedCase, case_id: earlier?.case_id }] : []),
 				{
 					case_id: "unrelated",
 					case_type: "household",

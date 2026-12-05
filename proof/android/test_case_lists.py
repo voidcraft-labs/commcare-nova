@@ -1242,9 +1242,11 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
         "submitted": submitted,
     }], observation
 
-@pytest.mark.parametrize("inline", [False], ids=["standalone"])
+@pytest.mark.parametrize("inline, held", [
+    (False, True), (True, True), (True, False),
+], ids=["standalone", "inline-held", "inline-unheld"])
 def test_android_result_columns_read_the_returned_cases_without_search_answers(
-    android_documents, hq, editor_driver, android_walk_evidence, inline,
+    android_documents, hq, editor_driver, android_walk_evidence, inline, held,
 ):
     from corehq import privileges
 
@@ -1264,7 +1266,8 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
     seed = casedata.document_case_database(document)
     template = next(case for case in seed.cases if case.case_type == "client")
     database = replace(seed, cases=(
-        replace(template, case_id="roster-alpha", name="Alpha clinic"),
+        replace(template, case_id="roster-alpha", name="Alpha clinic",
+                owner_id=template.owner_id if held else "android-search-away-owner"),
         replace(template, case_id="roster-beta", name="Beta clinic"),
     ))
     storage = "results:inline" if inline else "results"
@@ -1331,6 +1334,16 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             assert any("Picked Alpha clinic" in str(listing.get("detail")) for listing in lists), lists
             heading = "Result record name" if stage == "source" else "Result record checked"
             assert any(heading in str(listing.get("detail")) for listing in lists), lists
+            if inline:
+                opened = [step["form"] for step in walk["steps"] if "form" in step]
+                synced = [step for step in walk["steps"] if "post" in step]
+                assert not synced, walk
+                if held:
+                    assert any(form["loaded"] for form in opened), walk
+                else:
+                    assert not opened, walk
+                    assert walk["steps"][-1]["alert"]["title"] == "Session Refresh Required", walk
+                    assert walk["steps"][-1]["session"]["command"] is None, walk
 
         with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
             run_worker(release, "source")
@@ -1345,7 +1358,8 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         request = {"id": "android-search-roster", "mode": "first-read", "input": source,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
         from proof.editors.conftest import write_evidence
-        write_evidence(f"android-search-roster-{storage.replace(':', '-')}-hq-source", source)
+        case_scope = "held" if held else "unheld"
+        write_evidence(f"android-search-roster-{storage.replace(':', '-')}-{case_scope}-hq-source", source)
         [reading] = retain.run_bundle([request])
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
         doc = reading["held"][0]["found"]
