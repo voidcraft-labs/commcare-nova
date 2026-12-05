@@ -273,7 +273,7 @@ describe("location data names that differ only in capitalization", () => {
 });
 
 describe("worker names a write and a read spell in other letters", () => {
-	it("declares the written one", () => {
+	it("keeps the case write independent of the profile lookup", () => {
 		const { userProperties } = worldEntitiesFromReads(
 			{
 				userFields: ["Region", "district"],
@@ -283,9 +283,8 @@ describe("worker names a write and a read spell in other letters", () => {
 			claimsUnder(mintingResolver("app-1")),
 		);
 		expect(userProperties.map((one) => one.slug)).toEqual([
+			"Region",
 			"district",
-			"region",
-			"zz_region",
 		]);
 	});
 });

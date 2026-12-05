@@ -3668,6 +3668,28 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/basic-worker-android-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic form saves an answer to an Android-readable Unicode property on the worker’s case",
+		"surfaceKeys": ["schema:UpdateCaseAction.update"],
+		"valueClass": "basic-worker-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the property name, the mapped answer and the worker case’s identity. Android submits the property to the worker case and HQ stores it under the original name.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The original worker case property key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/basic-android-secondary-case-property-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

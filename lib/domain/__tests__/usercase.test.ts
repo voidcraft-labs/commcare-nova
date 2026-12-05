@@ -13,6 +13,7 @@ import {
 	usercaseRecord,
 	usercaseValuesBySlug,
 } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression/builders";
 
 const U1 = testUuid("worker-property-one");
 const U2 = testUuid("worker-property-two");
@@ -87,6 +88,43 @@ describe("usercaseCaseType", () => {
 		expect(names(withProperties)).toEqual(
 			expect.arrayContaining(["clinic_code", "cadre"]),
 		);
+	});
+
+	it("stores exact case-only keys without seeding them from the worker profile", () => {
+		const source = doc([{ uuid: U1, slug: "region", label: "Profile region" }]);
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		source.forms[form].caseOperations = [
+			{
+				uuid: testUuid("worker-case-only-keys"),
+				id: "worker_values",
+				action: "update",
+				caseType: "commcare-user",
+				target: { kind: "worker-record" },
+				writes: ["Region", "notaЖ"].map((property) => ({
+					property,
+					value: term(literal("From the form")),
+				})),
+			},
+		];
+		expect(names(source)).toEqual(
+			expect.arrayContaining(["region", "Region", "notaЖ"]),
+		);
+		const profile = usercaseRecord(
+			{
+				id: "worker",
+				username: "worker",
+				personName: "Worker",
+				email: "",
+				locationIds: [],
+			},
+			{ [U1]: "From the profile" },
+			source,
+			null,
+		);
+		expect(profile.region).toBe("From the profile");
+		expect(profile).not.toHaveProperty("Region");
+		expect(profile).not.toHaveProperty("notaЖ");
 	});
 
 	it("derives text slots for this worker-property catalog", () => {

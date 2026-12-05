@@ -323,14 +323,19 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
                     assert block.findtext(f"{{{CASE}}}index/{{{CASE}}}parent") in receipt["cases"]
 
         observe_submission("hq")
-        if target == "child":
-            later_review = republish_linked_form(
-                author, source, app_id, 0, position, question, "unicode-basic-child-case",
-                capture_source=lambda value: write_evidence("unicode-basic-child-reader-source", value),
-            )
-            assert stored_mapping(state, app_id)[key].question_path == question
-            observe_submission("nova-reopened")
-            later_review()
+        def check_imported(source):
+            if target == "worker":
+                assert all(prop["slug"] != key for prop in source.get("userProperties", {}).values())
+            return []
+
+        later_review = republish_linked_form(
+            author, source, app_id, 0, position, question, f"unicode-basic-{target}-case",
+            capture_source=lambda value: write_evidence(f"unicode-basic-{target}-reader-source", value),
+            extra_mutations=check_imported,
+        )
+        assert stored_mapping(state, app_id)[key].question_path == question
+        observe_submission("nova-reopened")
+        later_review()
 
 
 def _kept_basic_mapping(state, app_id, form_id):

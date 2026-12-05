@@ -36,7 +36,10 @@ import {
 import type { Term } from "@/lib/domain/expression/types";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
-import { USERCASE_BUILT_IN_KEYS } from "@/lib/domain/usercase";
+import {
+	USERCASE_BUILT_IN_KEYS,
+	workerRecordWriteNameAllowed,
+} from "@/lib/domain/usercase";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
 import { circumstanceFinding, type Finding } from "@/lib/publish/hqFindings";
 import type { HqLocationType } from "../hq/locations";
@@ -191,18 +194,9 @@ export function holdsWorkerProperty(slug: string): boolean {
 	);
 }
 
-/**
- * Whether a write of the worker's record to `key` is one a reading holds, as the commit gate holds
- * such a write (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`): a worker
- * property the reading declares (`holdsWorkerProperty`), and none of the keys CommCare HQ keeps in
- * step with the worker's profile (`USERCASE_BUILT_IN_KEYS`, which HQ's user-case sync writes over,
- * `callcenter/sync_usercase.py::_get_user_case_fields`). Every reader of such a write asks it where
- * it reads the key: `basicActions.ts::readUpdateMap` (`usercase_update`),
- * `advancedActions.ts::readProperties` (the worker's load) and `saveToCase.ts::refusedRowKey` (a
- * block of `commcare-user`).
- */
+/** A worker case can hold custom case updates independently of profile data. */
 export function holdsWorkerRecordWrite(key: string): boolean {
-	return !USERCASE_BUILT_IN_KEYS.includes(key) && holdsWorkerProperty(key);
+	return workerRecordWriteNameAllowed(key);
 }
 
 /** Each distinct name of `names`, in code-unit order. */
@@ -334,8 +328,10 @@ export function worldEntitiesFromReads(
 } {
 	const userProperties: UserProperty[] = [];
 	for (const slug of heldWorkerSlugs(
-		worldReads.userFields,
-		worldReads.writtenUserFields ?? [],
+		worldReads.userFields.filter(
+			(slug) => !worldReads.writtenUserFields?.includes(slug),
+		),
+		[],
 		worldReads.sessionUserFields ?? [],
 	)) {
 		const claim = claims.claim(externalKey.userProperty(slug), whereText(APP));
@@ -539,8 +535,13 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
 	const held = new Set(
 		Object.values(doc.userProperties ?? {}).map((one) => foldKey(one.slug)),
 	);
+	const reads = worldReadsOf(doc);
+	const caseOnly = new Set(reads.writtenUserFields);
+	for (const slug of reads.sessionUserFields) caseOnly.delete(slug);
 	const minted = onePerKey(
-		worldReadsOf(doc).byName.filter(holdsWorkerProperty),
+		reads.byName.filter(
+			(slug) => !caseOnly.has(slug) && holdsWorkerProperty(slug),
+		),
 	).filter((slug) => !held.has(foldKey(slug)));
 	if (minted.length === 0) return doc;
 	const claims = claimsUnder(heldResolver(doc));

@@ -1,9 +1,9 @@
-import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { entryOperationCaseType } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import { isExpression } from "./expression/types";
 import { walkExpressionTerms } from "./expression/walk";
-import type { CaseOperation, Form } from "./forms";
+import { entrySelectionSettings } from "./formEntryCases";
+import type { Form } from "./forms";
 import { isProseTemplate } from "./prose";
 import {
 	FORM_REFERENCE_SLOTS,
@@ -12,7 +12,12 @@ import {
 	readSlotValues,
 	translatedFieldProse,
 } from "./referenceSlots";
-import { USERCASE_CASE_TYPE } from "./usercase";
+import {
+	addressesWorkerRecord,
+	USERCASE_CASE_TYPE,
+} from "./workerRecordTarget";
+
+export { addressesWorkerRecord } from "./workerRecordTarget";
 
 /** One form that reads or saves to the worker's own record. */
 export interface WorkerRecordRequirement {
@@ -47,39 +52,6 @@ export function readsWorkerRecord(value: unknown): boolean {
 			reads = true;
 	});
 	return reads;
-}
-
-/** An explicit selection uses the worker property catalog when its declared
- * type is the worker record. Its ID still comes from the entry and must be
- * resolved against the authenticated worker's actual cases at submission. */
-export function addressesWorkerRecord(
-	form: Pick<Form, "caseSelections">,
-	operation: CaseOperation,
-	menuCaseType?: string,
-): boolean {
-	if (operation.action === "own") return menuCaseType === USERCASE_CASE_TYPE;
-	const target = operation.target;
-	if (target.kind === "worker-record") return true;
-	if (
-		operation.caseType !== USERCASE_CASE_TYPE ||
-		target.kind !== "expression" ||
-		target.expr.kind !== "term" ||
-		target.expr.term.kind !== "session-datum"
-	)
-		return false;
-	const ref = target.expr.term.datum;
-	if (ref.kind === "worker-record")
-		return (
-			operation.placement?.kind === "save-to-case" &&
-			operation.placement.directSelectionId === true
-		);
-	return (
-		ref.kind === "form-selection" &&
-		!!entrySelectionSettings(form)?.some(
-			(row) =>
-				row.uuid === ref.selection && row.caseType === USERCASE_CASE_TYPE,
-		)
-	);
 }
 
 /** Whether one of the form's case operations saves to the worker's record. */
