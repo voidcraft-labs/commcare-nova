@@ -1287,7 +1287,10 @@ export class PostgresCaseStore implements CaseStore {
 		if (population === undefined || request === undefined) {
 			const readRows = async (db: Kysely<Database>) => {
 				const selectionDb = await this.deviceCaseReadDb(db, args);
-				return read(this.buildCaseSelect(args, selectionDb), selectionDb);
+				// The selected query carries the submitted-device CTEs. Run any
+				// enclosing statement on the same transaction's executor, since
+				// a Kysely `with` query creator has no executor-provider method.
+				return read(this.buildCaseSelect(args, selectionDb), db);
 			};
 			if (transaction !== undefined) return readRows(transaction);
 			// A case row and the declaration that formats its numbers must

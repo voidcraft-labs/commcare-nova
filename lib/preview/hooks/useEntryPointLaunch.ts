@@ -119,7 +119,7 @@ export function useEntryPointLaunch() {
 				};
 			/* A claim changes the restore even if a display condition stops
 			 * the destination from opening. */
-			if (result.kind !== "list-icon-stopped" && result.claimCaseIds?.length)
+			if (result.claimCaseIds?.length)
 				for (const caseType of effectiveCaseTypes(capturedDoc))
 					invalidateCaseData(before.appId, caseType.name);
 			if (result.kind === "ready") {

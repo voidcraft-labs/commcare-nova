@@ -62,6 +62,9 @@ export function prepareEntryPointLaunch(args: {
 	readonly creations?: readonly SuppliedCaseCreation[];
 	/** Web Apps checks visibility on its restore after the claim posts. */
 	readonly waitForClaimBeforeVisibility?: true;
+	/** Web Apps checks the complete list predicate, including the parent, on
+	 * the server as it rebuilds a plain scalar datum. */
+	readonly verifyParentInBrowseDatum?: true;
 	readonly database: CaseDatabaseSnapshot;
 	/** The chosen cases this worker's device does not hold, read from the
 	 *  Project past the worker's restore (`onlyOutsideRestore`). */
@@ -205,8 +208,9 @@ export function prepareEntryPointLaunch(args: {
 	}
 	for (const requirement of required) {
 		if (
+			(args.verifyParentInBrowseDatum && requirement.cardinality === "one") ||
 			args.doc.modules[requirement.moduleUuid]?.parentCaseModuleUuid ===
-			undefined
+				undefined
 		)
 			continue;
 		const { parentCase } = previewMenuCaseContext(

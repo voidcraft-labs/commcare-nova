@@ -102,4 +102,8 @@ export type PreparedEntryPointLaunch =
 
 export type EntryPointLaunchResult =
 	| PreparedEntryPointLaunch
-	| { readonly kind: "list-icon-stopped"; readonly caseId: string };
+	| {
+			readonly kind: "list-icon-stopped";
+			readonly caseId: string;
+			readonly claimCaseIds?: readonly string[];
+	  };
