@@ -94,6 +94,7 @@ import {
 	inStoredKeyOrder,
 	sourceFromBaseline,
 } from "./baselineSource";
+import type { RetainedKeyNamespaces } from "./keyedCaseHistory";
 import type { ReferenceDocument } from "./reference";
 
 /** Recover the Preview namespace from the exact prefix this target received. */
@@ -178,6 +179,7 @@ export interface HqChangeReadingsInput {
 	readonly reference: Extract<ReferenceDocument, { readonly kind: "ok" }>;
 	/** The entities of the deployment's target-identity record (`store.ts::readTargetIdentity`). */
 	readonly targetIdentity: TargetIdentity;
+	readonly retiredKeys?: RetainedKeyNamespaces;
 	readonly media: {
 		/** Every file the reference publishes to the deployment, settled against the source now
 		 *  (`hqMediaStandings`, then `settleHqMedia`): no path `moved` or `unrecorded`. */
@@ -604,9 +606,24 @@ export function* makeHqChangeReadingsSteps(
 		if (scopes.length === 1 && !shared.knownNewCaseNamespaces.has(prefix))
 			knownKeyedCaseAnchors.set(prefix, scopes[0]);
 	}
+	const knownKeyedCaseOrigins = new Map(input.retiredKeys?.wireNames);
+	for (const [wire, logical] of shared.knownKeyedCaseOrigins)
+		knownKeyedCaseOrigins.set(wire, logical);
+	const knownNewCaseNamespaces = new Set(shared.knownNewCaseNamespaces);
+	for (const [prefix, scopes] of input.retiredKeys?.scopes ?? []) {
+		if (knownSharedCaseKeys.has(prefix) || knownNewCaseNamespaces.has(prefix))
+			continue;
+		knownSharedCaseKeys.set(prefix, scopes);
+		const anchor = input.retiredKeys?.anchors.get(prefix);
+		if (anchor !== undefined) knownKeyedCaseAnchors.set(prefix, anchor);
+		if (input.retiredKeys?.fresh.has(prefix))
+			knownNewCaseNamespaces.add(prefix);
+	}
 	const nowInput: ReaderInput = {
 		...nextSourceInput,
 		knownSharedCaseKeys,
+		knownKeyedCaseOrigins,
+		knownNewCaseNamespaces,
 		knownKeyedCaseMembership,
 		knownKeyedCaseAnchors,
 	};

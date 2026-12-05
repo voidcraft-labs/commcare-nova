@@ -55,7 +55,10 @@ import {
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { withProjectContext } from "@/lib/case-store";
+import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
+import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import type { Database as CaseDatabase } from "@/lib/case-store/sql/database";
+import { buildCaseTypeMap } from "@/lib/case-store/store";
 import { decrypt } from "@/lib/commcare/encryption";
 import { wireBuildProfiles } from "@/lib/commcare/installationProfiles";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
@@ -100,6 +103,20 @@ import {
 import { getLookupTable, updateLookupTableTag } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
+import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { validateCaptureSubmissionProjection } from "@/lib/preview/engine/captureSubmissionValidation";
+import {
+	buildCaseOperationProgramFromDoc,
+	buildSubmissionReceiptIdentity,
+	submissionEnvelopeArgs,
+} from "@/lib/preview/engine/caseDataBindingHelpers";
+import { buildEngineInput } from "@/lib/preview/engine/engineInput";
+import { FormEngine } from "@/lib/preview/engine/formEngine";
+import { openingCaseData } from "@/lib/preview/engine/formOpeningSnapshot";
+import {
+	signFormOpening,
+	verifyFormOpening,
+} from "@/lib/preview/engine/signedFormOpening";
 import type { StoredFirstPublish } from "@/lib/publish/firstPublishChangeIds";
 import { FIRST_PUBLISH_SENTENCES } from "@/lib/publish/firstPublishCopy";
 import {
@@ -7268,6 +7285,140 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				operationUuid: after.operation.uuid,
 			}),
 		]);
+	});
+
+	it("reuses the original signed Preview case when an HQ edit returns to its earlier namespace", async () => {
+		const source = keyedCreateApp();
+		const appId = await broughtIn(source, servedKeyedApp(2));
+		const target = scope(appId);
+		const identity = {
+			actorUserId: target.actorUserId,
+			ownerId: target.actorUserId,
+			session: {
+				context: { userid: target.actorUserId, username: "case-key-builder" },
+				user: {},
+				userPropertySlugs: {},
+			},
+			usercase: {},
+		};
+		const secret = "synthetic key space return";
+		const device = webAppsDevice();
+		const db = h.db() as unknown as Kysely<CaseDatabase>;
+		async function submit(stage: string) {
+			const snapshot = await loadApp(appId);
+			if (!snapshot) throw new Error("The brought-in app is missing.");
+			const doc = hydratePersistedBlueprint(snapshot.blueprint);
+			const [module] = doc.moduleOrder;
+			const [form] = doc.formOrder[module];
+			const change = doc.forms[form].caseOperations?.find(
+				({ action }) => action === "create",
+			);
+			if (change?.placement?.kind !== "save-to-case")
+				throw new Error("The form should hold its case key.");
+			const store = new PostgresCaseStore({
+				projectId: target.projectId,
+				actorUserId: target.actorUserId,
+				ownerId: identity.ownerId,
+				db,
+				sampleGenerator: new HeuristicCaseGenerator(),
+				authorizeMutation: async () => ({
+					appMutationSeq: snapshot.mutation_seq,
+				}),
+			});
+			for (const caseType of ["patient", "sample"])
+				await store.applySchemaChange({
+					appId,
+					caseType,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+				});
+			const audience = {
+				app: appId,
+				project: target.projectId,
+				actor: target.actorUserId,
+				worker: identity.ownerId,
+				session: "namespace-return",
+				persona: null,
+				device,
+				module,
+				form,
+				entry: testUuid(`key namespace entry ${stage}`),
+				run: testUuid(`key namespace run ${stage}`),
+				revision: snapshot.mutation_seq,
+				blueprintDigest: canonicalJsonDigest(snapshot.blueprint),
+			};
+			const evidence = await signFormOpening(secret, audience, {
+				cases: openingCaseData({ rows: [], indices: [] }),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const input = buildEngineInput(doc, form, null);
+			if (!input) throw new Error("The keyed registration should be runnable.");
+			const engine = new FormEngine(input);
+			engine.setValue("/data/name", `Patient ${stage}`);
+			engine.setValue("/data/code", "A17");
+			const mutation = engine.computeSubmissionMutation({
+				entryKey: audience.entry,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				blueprint: doc,
+				device,
+				mutation,
+				projection,
+				identity,
+				opening: await verifyFormOpening(secret, audience, evidence),
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, appId, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId,
+							identity,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: snapshot.mutation_seq,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const sample = result.operations.find(
+				({ operationUuid }) => operationUuid === change.uuid,
+			);
+			if (!sample?.caseId)
+				throw new Error("The keyed answer did not save a case.");
+			return sample.caseId;
+		}
+		const original = await submit("original");
+		const changed = servedKeyedApp(
+			3,
+			keyedPrefixIn("a-new-key-for-the-same-form"),
+		);
+		expect((await reviewAndBringIn(appId, source, changed)).outcome.kind).toBe(
+			"brought-in",
+		);
+		const temporary = await submit("new namespace");
+		expect(temporary).not.toBe(original);
+		expect(
+			(await reviewAndBringIn(appId, source, servedKeyedApp(4))).outcome.kind,
+		).toBe("brought-in");
+		expect(await submit("restored native namespace")).toBe(original);
+		const rows = await db
+			.selectFrom("cases")
+			.select("case_id")
+			.where("app_id", "=", appId)
+			.where("project_id", "=", target.projectId)
+			.where("case_type", "=", "sample")
+			.execute();
+		expect(new Set(rows.map(({ case_id }) => case_id))).toEqual(
+			new Set([original, temporary]),
+		);
 	});
 
 	it("keeps the old Preview case ID out of a different key space joined in HQ", async () => {

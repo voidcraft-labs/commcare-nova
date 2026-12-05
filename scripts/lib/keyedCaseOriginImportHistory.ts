@@ -10,7 +10,6 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import {
 	caseKeyMember,
-	caseKeyMemberAtPrefix,
 	heldKeyedScopes,
 } from "../migrations/step7-keyed-cases";
 import {
@@ -98,6 +97,9 @@ export function historicalCaseKeyImports(
 			"r.superseded_at as endedAt",
 			"w.id as receiptId",
 			"w.identity_digest as identityDigest",
+			sql<SqlBool>`w.review_generation IS NULL AND w.claim_generation = r.id`.as(
+				"initialClaim",
+			),
 			sql<string>`w.opened_at::text`.as("admittedAt"),
 			"b.source_digest as currentSourceDigest",
 		])
@@ -120,7 +122,6 @@ export async function keyedCaseOriginsFromImportHistory(
 	const scopes = new Map<string, ReturnType<typeof heldKeyedScopes>>();
 	const unresolved = [];
 	const receipts = [];
-	const witnessed = new Map<string, Set<string>>();
 	const coordinates = new Map<number, ReturnType<typeof heldKeyedScopes>>();
 	for (const row of await historicalCaseKeyImports(tx, doc.appId).execute()) {
 		if (row.projectId !== projectId || row.identityDigest === null)
@@ -212,11 +213,7 @@ export async function keyedCaseOriginsFromImportHistory(
 			});
 			continue;
 		}
-		const prior = witnessed.get(row.mappingId) ?? new Set<string>();
-		const additions = keys.filter(
-			(key) => !prior.has(caseKeyMemberAtPrefix(key)),
-		);
-		if (!additions.length) continue;
+		if (!keys.length) continue;
 		scopes.set(row.mappingId, [
 			...(scopes.get(row.mappingId) ?? []),
 			...historical,
@@ -227,8 +224,7 @@ export async function keyedCaseOriginsFromImportHistory(
 			currentSourceDigest: row.currentSourceDigest,
 			revision,
 		});
-		for (const key of additions) {
-			prior.add(caseKeyMemberAtPrefix(key));
+		for (const key of keys) {
 			evidence.push({
 				appId: doc.appId,
 				projectId,
@@ -239,10 +235,10 @@ export async function keyedCaseOriginsFromImportHistory(
 				...(row.endedAt !== null && { ended: true as const }),
 				baselineDigest: row.identityDigest,
 				priorObservedAt: new Date(row.admittedAt).toISOString(),
+				...(row.initialClaim && { priorFromInitialClaim: true as const }),
 				...key,
 			});
 		}
-		witnessed.set(row.mappingId, prior);
 	}
 	return { evidence, scopes, unresolved, receipts };
 }

@@ -541,7 +541,9 @@ export function keyedCaseOriginRepair(
 							) ||
 							additionalRows.some(
 								(row) =>
-									row.mappingId === mappingId && caseKeyMember(row) === member,
+									row.mappingId === mappingId &&
+									caseKeyMember(row) === member &&
+									row.priorFromInitialClaim,
 							)
 						)
 							continue;
