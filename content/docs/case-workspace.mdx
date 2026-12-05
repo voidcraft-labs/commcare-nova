@@ -581,9 +581,10 @@ data the worker reads.
 For example, the choice path can select just the district codes in a
 region. The saved value can be the code itself. Use the label and sort
 calculations to control what a worker sees and how the choices are ordered.
-When a choice label, saved value, or sort calculation reads another table,
-the Search entry needs to load it, for example through a starting value or
-another field’s choice rows. If a field brought in from HQ uses translation
+A filter on a selected code can read other columns in the same row.
+When a choice label, saved value, or sort calculation reads another data
+source, the Search entry needs to load it, for example through a starting
+value or another field’s choice rows. If a field brought in from HQ uses translation
 keys and Web Apps shows blank labels, **Use choice labels as text** lets
 the calculation supply the displayed label.
 

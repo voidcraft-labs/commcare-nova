@@ -4,15 +4,20 @@ import { slotContext } from "@/lib/domain/expression/context";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import type {
+	LookupFixtureDataSnapshot,
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
+import { lookupXPathInstances } from "@/lib/preview/engine/xpathInstances";
 import { evaluateRuntime } from "@/lib/preview/xpath/evaluator";
 import {
 	invalidPathError,
 	isXPathNodeSet,
+	type XPathInstance,
 	type XPathNode,
 } from "@/lib/preview/xpath/runtimeValues";
+import { searchChoiceDeclarations } from "../hq/searchChoiceDeclarations";
 import { toWireNodes } from "../xpath/wire/fromExpression";
 import { serializeWire } from "../xpath/wire/serialize";
 import type { ChoiceFormEntry } from "./choiceReachability";
@@ -21,6 +26,10 @@ import { lookupReadCandidates, resolveLookupRead } from "./read";
 import type { FixtureAtom } from "./row";
 
 export type ChoiceRole = "label" | "value" | "sort";
+export type ChoiceProjectionFixtures = Pick<
+	LookupFixtureDataSnapshot,
+	"definitions" | "rowsByTable" | "projectRevision"
+>;
 
 /** Keep the identity of the occurrence the worker selected, so general
  * publication can validate the original cell bytes, including large slots. */
@@ -31,7 +40,7 @@ export function compileChoiceProjection(
 	role: ChoiceRole,
 	expression: Expression,
 	entry?: ChoiceFormEntry,
-	definitions: readonly LookupTableDefinition[] = [table],
+	fixtures?: ChoiceProjectionFixtures,
 ) {
 	const { owner } = carrier;
 	const ref: SlotContextRef =
@@ -57,7 +66,10 @@ export function compileChoiceProjection(
 								? "search_choice_value"
 								: "search_choice_sort",
 				};
-	const tables = [table, ...definitions.filter(({ id }) => id !== table.id)];
+	const tables = [
+		table,
+		...(fixtures?.definitions.filter(({ id }) => id !== table.id) ?? []),
+	];
 	const types = slotContext(
 		doc,
 		ref,
@@ -78,7 +90,37 @@ export function compileChoiceProjection(
 			},
 		},
 	});
-	const xpath = serializeWire(wire, { target: "preview" }).text;
+	const { text: xpath, instances } = serializeWire(wire, { target: "preview" });
+	const needed = new Set([...instances].map(({ id }) => id));
+	const declarations =
+		fixtures && owner.kind === "search-input" && needed.size
+			? searchChoiceDeclarations(doc, naming, owner.moduleUuid, needed)
+			: undefined;
+	const available = new Map<string, XPathInstance>();
+	function resolveFixture(id: string) {
+		const cached = available.get(id);
+		if (cached !== undefined || fixtures === undefined) return cached;
+		const definition = tables.find((candidate) => {
+			const wireTable = naming.tableFor(candidate.id);
+			return owner.kind === "search-input"
+				? id === wireTable.fixtureId &&
+						declarations?.get(id) === `jr://fixture/${wireTable.fixtureId}`
+				: id === wireTable.xformInstanceId;
+		});
+		if (definition === undefined) return undefined;
+		const rows = fixtures.rowsByTable.get(definition.id);
+		if (rows === undefined) return undefined;
+		const fixtureData = previewLookupData({
+			projectRevision: fixtures.projectRevision,
+			definitions: [definition],
+			rowsByTable: new Map([[definition.id, rows]]),
+		});
+		const fixture = lookupXPathInstances(fixtureData, {
+			includeFixtureAliases: true,
+		}).get(id);
+		if (fixture !== undefined) available.set(id, fixture);
+		return fixture;
+	}
 	const read =
 		role === "label"
 			? carrier.source.labelColumnId
@@ -96,6 +138,8 @@ export function compileChoiceProjection(
 			getValue: () => undefined,
 			contextPath: "",
 			...entry?.context,
+			resolveXPathInstance: (id) =>
+				entry?.context.resolveXPathInstance?.(id) ?? resolveFixture(id),
 			contextNode,
 			originalContextNode: contextNode,
 			position: undefined,

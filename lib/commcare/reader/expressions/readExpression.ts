@@ -500,7 +500,7 @@ export function suiteReadSources(
 			: interpolateHqXPath(text, slot);
 	const projection = readsSearchChoiceProjection(pending);
 	const scanned = projection
-		? (pending.suiteSources ?? new Map())
+		? searchChoiceReadSources(doc, pending)
 		: instanceSourcesAfterScan(
 				pending.suiteSources ?? new Map(),
 				{
@@ -551,6 +551,24 @@ export function suiteReadSources(
 				? { missingTable: missing.slice("item-list:".length) }
 				: { missingSearchFixture: missing }),
 	};
+}
+
+function searchChoiceReadSources(
+	doc: BlueprintDoc,
+	pending: PendingExpression,
+): ReadonlyMap<string, string> {
+	const sources = new Map(pending.suiteSources);
+	if (pending.ref.entity !== "module") return sources;
+	const input = searchInstanceOf(doc.modules[pending.ref.uuid]);
+	// The query manager installs both names when it evaluates the current
+	// choices, even when no suite expression has declared these aliases.
+	sources.set("search-input", "jr://instance/search-input");
+	if (input !== undefined)
+		sources.set(
+			input,
+			`jr://instance/search-input/${input.slice("search-input:".length)}`,
+		);
+	return sources;
 }
 
 /** Only an expression evaluated inside the XForm shares its local declarations.

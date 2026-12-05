@@ -4550,13 +4550,20 @@ at runtime. Search does not run the form itemset's descendant check on its
 label, value, or sort.
 
 A lookup path names the fixture root. It can then select rows or values
-with a wildcard. A Search choice can read the current Search answers as
-nodes, including their field names. When a label, saved value, or sort
-reads a second lookup table, another part of each entry must actually load
-that table. HQ's suite builder discovers dependencies in the choice rows,
-starting values, and other entry expressions. It skips choice projections.
-The reader checks the default build and each installation profile. Nova
-checks the same dependency when a builder edits an entry.
+with a wildcard. A predicate on a selected lookup value can climb to the
+row that supplied it and read another column or attribute by identity.
+Search’s current and legacy answer instance IDs refer to the same nodes.
+Preview uses the order in which Core’s Java map returns those answers,
+including tied sorts and positional predicates.
+
+HQ’s suite builder discovers table, worker-group, and place dependencies
+in the choice rows, starting values, and other entry expressions. It skips
+the label, saved value, and sort paths. A choice can read a fixture through
+a projection when the entry loads it elsewhere. An unevaluated branch can
+mention a fixture the entry does not load. Import checks the declarations
+of reachable Search entries. Preview uses the selected form’s entry and
+the selected installation profile when evaluating choices. Starting values
+and hidden Search answers read the worker’s restored groups and places.
 
 The Core binding `jr:itext(…)` stores a translation key in each choice's
 label slot. Formplayer displays the plain label as blank and keeps the

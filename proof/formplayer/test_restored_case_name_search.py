@@ -599,7 +599,7 @@ def test_search_itemset_over_lookup_nodes(
     "search-input-first-position", "search-input-tied-sort",
     "nested-translation-label",
     "search-input-shared-alias", "group-sort-unavailable", "group-sort-declared",
-    "conditional-projection-fixture", "lookup-child-sibling-filter",
+    "conditional-projection-fixture", "conditional-projection-fixture-declared", "lookup-child-sibling-filter",
 ])
 def test_search_choice_paths_share_the_devices_instances(
     hq, editor_driver, formplayer_runner, evidence, scenario,
@@ -662,6 +662,12 @@ def test_search_choice_paths_share_the_devices_instances(
         itemset["sort"] = "instance('groups')/groups"
     if scenario == "conditional-projection-fixture":
         itemset["label"] = f"name[if(true(), true(), count({wards}) > 0)]"
+    if scenario == "conditional-projection-fixture-declared":
+        itemset["label"] = f"name[count({wards}[id = 'w2']) > 0]"
+        properties.append({
+            "name": "declares_wards", "label": {"en": "Starting ward"}, "exclude": True,
+            "default_value": f"{wards}[1]/name", "doc_type": "CaseSearchProperty",
+        })
     if scenario == "lookup-child-sibling-filter":
         itemset.update(nodeset=nodes + "/id[../name = 'Lower valley']", label=".", value=".", sort=".")
     if scenario in {"search-input-filtered-rows", "search-input-wildcard-rows"}:

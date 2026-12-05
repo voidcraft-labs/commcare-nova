@@ -483,7 +483,7 @@ export function lookupSelectSourceRowFindings(
 			first.table,
 			rows,
 			first.coveringField,
-			snapshot.definitions,
+			snapshot,
 		);
 		if (
 			others.some(
@@ -496,7 +496,7 @@ export function lookupSelectSourceRowFindings(
 							other.table,
 							rows,
 							other.coveringField,
-							snapshot.definitions,
+							snapshot,
 						),
 					),
 			)
@@ -523,7 +523,7 @@ function choiceFindingsForTable(
 	table: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
 	possibleCoveringField: string | undefined,
-	definitions: readonly LookupTableDefinition[],
+	fixtures: LookupFixtureDataSnapshot,
 ): ValidationError[] {
 	const findings = new Map<string, ValidationError>();
 	for (const entry of projectedChoiceEntries(doc, carrier)) {
@@ -539,7 +539,7 @@ function choiceFindingsForTable(
 				table,
 				rows,
 				possibleCoveringField,
-				definitions,
+				fixtures,
 				entry,
 				reader,
 			))
@@ -554,7 +554,7 @@ function choiceFindingsForEntry(
 	table: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
 	possibleCoveringField: string | undefined,
-	definitions: readonly LookupTableDefinition[],
+	fixtures: LookupFixtureDataSnapshot,
 	entry?: ChoiceFormEntry,
 	reader?: "android" | "web-apps",
 ): ValidationError[] {
@@ -669,7 +669,7 @@ function choiceFindingsForEntry(
 				role,
 				expression,
 				entry,
-				definitions,
+				fixtures,
 			);
 			projections[role] = (row) => {
 				const atom = projected(
