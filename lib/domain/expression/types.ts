@@ -770,7 +770,13 @@ export const CALL_FUNCTIONS = [
 export type CallFunction = (typeof CALL_FUNCTIONS)[number];
 export type SwitchCase = { when: Literal | Choice; then: Expression };
 export type ConditionArm =
-	| { kind: ComparisonKind; left: Expression; right: Expression }
+	| {
+			kind: ComparisonKind;
+			left: Expression;
+			right: Expression;
+			/** Keep Core’s direct numeric conversion at an ordering operator. */
+			deviceNumeric?: true;
+	  }
 	| {
 			kind: "in";
 			left: Expression;
@@ -1092,7 +1098,17 @@ export const tableLookupExpressionSchema = z.strictObject({
 	where: E,
 });
 const conditionSchemas = [
-	z.strictObject({ kind: z.enum(COMPARISON_KINDS), left: E, right: E }),
+	z
+		.strictObject({
+			kind: z.enum(COMPARISON_KINDS),
+			left: E,
+			right: E,
+			deviceNumeric: z.literal(true).optional(),
+		})
+		.refine(
+			({ kind, deviceNumeric }) =>
+				!deviceNumeric || (kind !== "eq" && kind !== "neq"),
+		),
 	z.strictObject({
 		kind: z.literal("in"),
 		left: E,

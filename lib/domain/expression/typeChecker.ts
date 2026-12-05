@@ -1301,6 +1301,16 @@ function admission(
 	if (!("profile" in ctx)) return undefined;
 	const profile = ctx.profile;
 	if (
+		"deviceNumeric" in expression &&
+		expression.deviceNumeric &&
+		ctx.ruleSet !== "form"
+	)
+		return refusal(
+			"arm-unavailable",
+			"This numeric comparison uses CommCare’s form runtime. Choose a form calculation or a rule in the form.",
+			"device-numeric-ordering",
+		);
+	if (
 		expression.kind === "cases" &&
 		restoredCasePosition(expression) !== undefined &&
 		ctx.slot.slot !== "case_search_filter"
@@ -5690,6 +5700,7 @@ function checkFormComparison(
 	 * finding of anything else never does. */
 	before: number,
 ): void {
+	if (expression.deviceNumeric) return;
 	const ordering = expression.kind !== "eq" && expression.kind !== "neq";
 	const leftNode = infer(expression.left, ctx).type;
 	const rightNode = infer(expression.right, ctx).type;

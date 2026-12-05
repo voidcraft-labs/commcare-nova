@@ -24,7 +24,6 @@ import {
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
-import { literalShape } from "@/lib/domain/expression/ruleSets";
 import { expressionContextAtPath } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
@@ -2061,137 +2060,6 @@ function catalogNeedsNameDiagnostics(env: ExpressionReadEnv): boolean {
 	return needed;
 }
 
-/** A root Text field used without traversing or filtering the answer node. */
-function rootTextOrderLeaf(
-	doc: BlueprintDoc,
-	form: Uuid,
-	value: Expression,
-	source: FormSyntax,
-): boolean {
-	return (
-		source.kind === "child" &&
-		!source.descendant &&
-		source.step.kind === "name" &&
-		source.left?.kind === "child" &&
-		!source.left.descendant &&
-		source.left.left === undefined &&
-		source.left.step.kind === "name" &&
-		value.kind === "term" &&
-		value.term.kind === "field" &&
-		value.term.filters === undefined &&
-		doc.fields[value.term.uuid]?.kind === "text" &&
-		doc.fieldParent[value.term.uuid] === form
-	);
-}
-
-/** One root Text answer or a flat concatenation that reads at least one. */
-function rootTextOrderInput(
-	doc: BlueprintDoc,
-	form: Uuid,
-	value: Expression,
-	source: FormSyntax,
-): boolean {
-	if (value.kind !== "concat")
-		return rootTextOrderLeaf(doc, form, value, source);
-	if (
-		source.kind !== "call" ||
-		source.name !== "concat" ||
-		value.parts.length !== source.args.length
-	)
-		return false;
-	if (source.args.every((operand) => operand.kind === "string")) return false;
-	return value.parts.every((part, index) => {
-		const operand = source.args[index];
-		if (operand.kind !== "string")
-			return rootTextOrderLeaf(doc, form, part, operand);
-		return (
-			part.kind === "term" &&
-			part.term.kind === "literal" &&
-			part.term.value === operand.value
-		);
-	});
-}
-
-/** Root text answers ordered against text in a root Hidden Value's
- * calculation. Core coerces each side with exactly the `number()` function.
- * Keep the reference, the comparison and both authored branches. */
-function explicitTextOrder(
-	doc: BlueprintDoc,
-	pending: PendingExpression,
-	expression: Expression,
-	source: FormSyntax,
-):
-	| { readonly candidate: Expression; readonly comparisonSource: FormSyntax }
-	| undefined {
-	const ref = pending.ref;
-	if (
-		ref.entity !== "field" ||
-		ref.slot !== "calculate" ||
-		pending.mode.target !== "xform" ||
-		doc.fields[ref.uuid]?.kind !== "hidden" ||
-		expression.kind !== "if" ||
-		expression.cond.kind !== "lt" ||
-		source.kind !== "call" ||
-		source.name !== "if" ||
-		source.args.length !== 3
-	)
-		return undefined;
-	const { left, right } = expression.cond;
-	const [condition, then, otherwise] = source.args;
-	if (
-		condition.kind !== "binary" ||
-		condition.op !== "<" ||
-		condition.right.kind !== "string" ||
-		then.kind !== "string" ||
-		otherwise.kind !== "string" ||
-		right.kind !== "term" ||
-		right.term.kind !== "literal" ||
-		typeof right.term.value !== "string" ||
-		right.term.value === ""
-	)
-		return undefined;
-	// Other temporal literals have their own ordering and refusal rules.
-	const shape = literalShape(right.term.value)?.type;
-	if (shape === "time" || shape === "datetime") return undefined;
-	const form = formOfField(doc, ref.uuid);
-	if (
-		form === undefined ||
-		doc.fieldParent[ref.uuid] !== form ||
-		!rootTextOrderInput(doc, form, left, condition.left)
-	)
-		return undefined;
-	const numeric = (operand: Expression): Expression => ({
-		kind: "call",
-		fn: "number",
-		args: [operand],
-	});
-	const numericSource = (operand: FormSyntax): FormSyntax => ({
-		kind: "call",
-		name: "number",
-		args: [operand],
-		from: operand.from,
-		to: operand.to,
-	});
-	return {
-		candidate: {
-			...expression,
-			cond: { ...expression.cond, left: numeric(left), right: numeric(right) },
-		},
-		comparisonSource: {
-			...source,
-			args: [
-				{
-					...condition,
-					left: numericSource(condition.left),
-					right: numericSource(condition.right),
-				},
-				then,
-				otherwise,
-			],
-		},
-	};
-}
-
 /** The direct Android survey has no producer for this session datum.
  * Fold a comparison of the empty nodeset only when the reached value is
  * literal text and the skipped branch would read an absent node. */
@@ -2380,17 +2248,10 @@ export function bindSlot(
 	const context = holdsUntypedTemporalLiteral(parsed.expression)
 		? slotContext(doc, pending.ref, lookupTypes(env))
 		: undefined;
-	const explicit = explicitTextOrder(
-		doc,
-		pending,
-		parsed.expression,
-		prepared.syntax,
-	);
 	const typed =
-		explicit?.candidate ??
-		(context === undefined
+		context === undefined
 			? parsed.expression
-			: typedWhereRequired(parsed.expression, context));
+			: typedWhereRequired(parsed.expression, context);
 	const candidate = retainDeviceDatetimeDefault(
 		doc,
 		pending,
@@ -2415,9 +2276,6 @@ export function bindSlot(
 		bound: {
 			candidate,
 			source: prepared.syntax,
-			...(explicit !== undefined && {
-				comparisonSource: explicit.comparisonSource,
-			}),
 			foldSites,
 			spans: sites.spans,
 			...(sites.listedCaseInQuery && { listedCaseInQuery: true }),

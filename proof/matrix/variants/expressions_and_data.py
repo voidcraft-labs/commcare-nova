@@ -505,13 +505,13 @@ def three_parts_assembled_for_ordering(authoring, app_id):
 
 
 def text_with_literal_prefix_ordered_against_text(authoring, app_id):
-    """A literal prefix is outside the admitted answer-leading assembly."""
+    """A literal prefix before the answer preserves Core's numeric ordering."""
     _language(authoring, app_id, "if(concat('prefix', /data/code) < 'm', 'early', 'late')",
               "text-with-literal-prefix-ordered-against-text")
 
 
 def text_with_literal_prefix_greater_than_text(authoring, app_id):
-    """The greater-than comparison remains outside the admitted hidden calculation shape."""
+    """A literal prefix under greater-than preserves Core's numeric ordering."""
     _language(authoring, app_id, "if(concat('prefix', /data/code) > 'm', 'early', 'late')",
               "text-with-literal-prefix-greater-than-text")
 

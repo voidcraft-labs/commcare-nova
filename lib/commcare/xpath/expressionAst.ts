@@ -9,6 +9,11 @@ import { printFormExpression } from "@/lib/domain/expression/print";
 import { type ExpressionSpans, spanKey } from "@/lib/domain/expression/spans";
 import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
 import {
+	formComparisonOperandTypes,
+	scalarDataType,
+	typeOf,
+} from "@/lib/domain/expression/typeChecker";
+import {
 	CALL_FUNCTIONS,
 	type CallFunction,
 	type CheckPath,
@@ -817,11 +822,33 @@ export function bindFormSyntax(
 						node,
 						"This expression needs a supported comparison or arithmetic operator.",
 					);
+				const left = choiceFor(rawLeft, rawRight, ctx);
+				const right = choiceFor(rawRight, rawLeft, ctx);
+				const comparison = { kind, left, right };
+				if (ctx.ruleSet !== "form" || kind === "eq" || kind === "neq")
+					return remember(comparison, node);
+				const sides = formComparisonOperandTypes(
+					comparison,
+					scalarDataType(typeOf(left, ctx)?.data),
+					scalarDataType(typeOf(right, ctx)?.data),
+				);
+				// Core orders text-like values by its own numeric conversion.
+				// An extra number() hides the direct operand from RangeHint.
+				const deviceNumeric =
+					sides.left !== "datetime" &&
+					sides.right !== "datetime" &&
+					sides.left !== "time" &&
+					sides.right !== "time" &&
+					[sides.left, sides.right].some(
+						(type) =>
+							type === "text" ||
+							type === "single_select" ||
+							type === "multi_select",
+					);
 				return remember(
 					{
-						kind,
-						left: choiceFor(rawLeft, rawRight, ctx),
-						right: choiceFor(rawRight, rawLeft, ctx),
+						...comparison,
+						...(deviceNumeric && { deviceNumeric: true as const }),
 					},
 					node,
 				);
