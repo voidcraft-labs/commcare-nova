@@ -36,6 +36,8 @@ export type AppTestCaseStore = Pick<
 	CaseStore,
 	| "traverse"
 	| "query"
+	| "readWorkerRecord"
+	| "syncWorkerProfile"
 	| "count"
 	| "queryGrouped"
 	| "queryAutomaticSelection"
