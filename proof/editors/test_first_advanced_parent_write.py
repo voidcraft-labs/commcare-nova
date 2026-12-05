@@ -88,7 +88,7 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
 
 def republish_linked_form(
     authoring, base, app_id, menu, form, question, journey,
-    *, capture_source=None, extra_mutations=None, module_order=None,
+    *, capture_source=None, extra_mutations=None, module_order=None, first_edit=None,
 ):
     from corehq import privileges
     from proof.editors import vellum
@@ -132,11 +132,14 @@ def republish_linked_form(
     for segment in question.split("/")[2:]:
         [field_id] = [field for field in source["fieldOrder"][field_id]
                       if source["fields"][field]["id"] == segment]
-    edit = "Record the visit for the linked case"
+    edit, patch = first_edit or (
+        "Record the visit for the linked case",
+        {"label": {"parts": [{"kind": "text", "text": "Record the visit for the linked case"}]}},
+    )
     _, edited = read("nova-edit", emitApplication={
         "appId": app_id, "domain": unit.domain, "mutations": [{
             "kind": "updateField", "uuid": field_id, "targetKind": source["fields"][field_id]["kind"],
-            "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
+            "patch": patch,
         }, *(extra_mutations(source) if extra_mutations else ())],
     })
     application = edited["application"]
