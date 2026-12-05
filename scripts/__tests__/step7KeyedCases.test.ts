@@ -5,6 +5,7 @@ import {
 	keyedCreateApp,
 } from "@/lib/deployment/reading/__tests__/servedHqApp";
 import type { BlueprintDoc } from "@/lib/domain";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { convertKeyedCaseOrigins } from "../migrations/step7-keyed-cases";
 
 it.each(["adopted", "nova-created"] as const)(
@@ -104,6 +105,59 @@ it.each(["adopted", "nova-created"] as const)(
 			]),
 		});
 		expect(convertKeyedCaseOrigins(converted, facts, scope)).toEqual(converted);
+		const additional = ["third", "fourth"].map((label) => ({
+			formUuid: testUuid(`${label}-keyed-form`),
+			operationUuid: testUuid(`${label}-keyed-create`),
+			caseType: operation.caseType,
+		}));
+		const secondPrefix = authoredCaseIdPrefix({ ...scope, ...additional[0] });
+		const held = saved.forms[otherForm].caseOperations?.[0];
+		if (!held) throw new Error("The fixture needs a retained case change.");
+		const moreForms: BlueprintDoc = {
+			...saved,
+			forms: {
+				...saved.forms,
+				...Object.fromEntries(
+					additional.map(({ formUuid, operationUuid }) => [
+						formUuid,
+						{
+							...source,
+							uuid: formUuid,
+							caseOperations: [{ ...held, uuid: operationUuid }],
+						},
+					]),
+				),
+			},
+		};
+		const bothTargets = convertKeyedCaseOrigins(
+			moreForms,
+			{
+				...facts,
+				rows: [
+					...facts.rows,
+					{
+						...common,
+						prefix: secondPrefix,
+						operationUuid: additional[1].operationUuid,
+						baselineRevision: "12",
+						ownership: "nova-created",
+						deploymentId: testUuid("another-deployment"),
+						mappingId: testUuid("another-mapping"),
+					},
+				],
+			},
+			scope,
+		);
+		for (const group of [
+			[otherForm, prefix],
+			[additional[1].formUuid, secondPrefix],
+		] as const) {
+			const placement =
+				bothTargets.forms[group[0]].caseOperations?.[0].placement;
+			expect(placement).toMatchObject({
+				keyedCaseOrigin: { prefix: group[1], legacyScopes: expect.any(Array) },
+			});
+		}
 		if (ownership === "nova-created")
 			expect(
 				convertKeyedCaseOrigins(

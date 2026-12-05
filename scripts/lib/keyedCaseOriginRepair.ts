@@ -1,5 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
+import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { loadFoldOperatorReference } from "@/lib/deployment/hqChanges/reference";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -35,25 +37,36 @@ const historicKeyedOperation = z.object({
 
 /** Compare just the identity fields. Older fold starts may store a document
  * dialect that the current authoring schema no longer accepts. */
-async function findHistoricAnchors(
+async function findHistoricScopes(
 	tx: Transaction<AppDatabase>,
 	scope: { appId: string; projectId: string; revision: number },
-	prefixes: ReadonlySet<string>,
+	prefixes: Set<string>,
+	members: Set<string>,
 ): Promise<KeyedCaseScope[]> {
-	if (prefixes.size === 0) return [];
+	const complete = () => !prefixes.size && !members.size;
+	if (complete()) return [];
 	const rows = await tx
 		.selectFrom("app_change_fold_baselines")
 		.select([
+			"seq",
+			"project_id",
 			sql<string>`snapshot ->> 'appId'`.as("snapshot_app_id"),
 			sql<unknown>`snapshot -> 'forms'`.as("forms"),
 		])
 		.where("app_id", "=", scope.appId)
-		.where("project_id", "=", scope.projectId)
 		.where("seq", "<", scope.revision)
 		.orderBy("seq", "desc")
 		.execute();
-	const anchors = new Map<string, KeyedCaseScope>();
+	const found = new Map<string, KeyedCaseScope>();
+	const match = (keyScope: KeyedCaseScope) => {
+		const prefix = authoredCaseIdPrefix({ appId: scope.appId, ...keyScope });
+		const member = memberKey(keyScope);
+		const anchorMatch = prefixes.delete(prefix);
+		const memberMatch = members.delete(member);
+		if (anchorMatch || memberMatch) found.set(member, keyScope);
+	};
 	for (const row of rows) {
+		if (row.project_id !== scope.projectId) continue;
 		if (row.snapshot_app_id !== scope.appId)
 			throw new Error(
 				"The historical case-key snapshot belongs to a different app.",
@@ -68,22 +81,43 @@ async function findHistoricAnchors(
 			for (const candidate of form.caseOperations ?? []) {
 				const operation = historicKeyedOperation.safeParse(candidate);
 				if (!operation.success) continue;
-				const keyScope = {
+				match({
 					formUuid: form.uuid,
 					operationUuid: operation.data.uuid,
 					caseType: operation.data.caseType,
-				};
-				const prefix = authoredCaseIdPrefix({
-					appId: scope.appId,
-					...keyScope,
 				});
-				if (prefixes.has(prefix) && !anchors.has(prefix))
-					anchors.set(prefix, keyScope);
 			}
 		}
-		if (anchors.size === prefixes.size) break;
+		if (complete()) break;
 	}
-	return [...anchors.values()];
+	let end = scope.revision - 1;
+	for (const row of rows) {
+		if (complete()) break;
+		const start = safePersistedSequence(row.seq);
+		if (end > start) {
+			const inputs = await readCanonicalFoldInputs(tx, {
+				appId: scope.appId,
+				seq: end,
+			});
+			let previousForms: BlueprintDoc["forms"] | undefined;
+			foldCanonicalAppChangeSuffixBounded(inputs, (doc, projectId) => {
+				if (projectId !== scope.projectId || complete()) return;
+				if (doc.appId !== scope.appId)
+					throw new Error(
+						"The historical case-key fold belongs to a different app.",
+					);
+				if (previousForms === doc.forms) return;
+				previousForms = doc.forms;
+				for (const keyScope of heldKeyedScopes(doc)) match(keyScope);
+			});
+		}
+		end = start - 1;
+	}
+	return [...found.values()];
+}
+
+function memberKey(scope: Pick<KeyedCaseScope, "operationUuid" | "caseType">) {
+	return JSON.stringify([scope.operationUuid, scope.caseType]);
 }
 
 export const {
@@ -127,9 +161,7 @@ export const {
 				),
 			),
 		);
-		const originRows = facts.rows.some((row) => row.ownership === "adopted")
-			? facts.rows.filter((row) => row.ownership === "adopted")
-			: facts.rows;
+		const originRows = facts.rows;
 		const targetPrefix = (row: (typeof originRows)[number]) =>
 			JSON.stringify([row.deploymentId, row.prefix]);
 		const currentPrefixes = new Set(
@@ -151,7 +183,7 @@ export const {
 				.map(targetPrefix),
 		);
 		const published = new Map<string, BlueprintDoc>();
-		const olderAnchors = new Map<string, readonly KeyedCaseScope[]>();
+		const olderScopes = new Map<string, readonly KeyedCaseScope[]>();
 		for (const row of originRows) {
 			if (
 				!row.baselineRevision ||
@@ -184,25 +216,35 @@ export const {
 					"The original case-key publication cannot be compared.",
 				);
 			published.set(row.deploymentId, reference.doc);
+			const referenceScopes = heldKeyedScopes(reference.doc);
 			const visiblePrefixes = new Set(
-				heldKeyedScopes(reference.doc).map((scope) =>
+				referenceScopes.map((scope) =>
 					authoredCaseIdPrefix({ appId: row.appId, ...scope }),
 				),
 			);
+			const visibleMembers = new Set(
+				[...referenceScopes, ...heldKeyedScopes(before)].map(memberKey),
+			);
+			const relatedRows = originRows.filter(
+				(other) =>
+					other.deploymentId === row.deploymentId &&
+					unknownLegacyRoots.has(targetPrefix(other)),
+			);
 			const missingPrefixes = new Set(
-				originRows
+				relatedRows
 					.filter(
 						(other) =>
-							other.deploymentId === row.deploymentId &&
-							unknownLegacyRoots.has(targetPrefix(other)) &&
 							!visiblePrefixes.has(other.prefix) &&
 							!currentPrefixes.has(other.prefix),
 					)
 					.map((other) => other.prefix),
 			);
-			olderAnchors.set(
+			const missingMembers = new Set(
+				relatedRows.map(memberKey).filter((key) => !visibleMembers.has(key)),
+			);
+			olderScopes.set(
 				row.deploymentId,
-				await findHistoricAnchors(
+				await findHistoricScopes(
 					tx,
 					{
 						appId: row.appId,
@@ -210,6 +252,7 @@ export const {
 						revision: novaRevision,
 					},
 					missingPrefixes,
+					missingMembers,
 				),
 			);
 		}
@@ -219,7 +262,7 @@ export const {
 				facts,
 				coordinate,
 				published,
-				olderAnchors,
+				olderScopes,
 			),
 			basisDigest: facts.digest,
 		};
