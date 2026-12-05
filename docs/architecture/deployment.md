@@ -420,10 +420,16 @@ and HQ claim, including claims a recently deleted app can recover. Inspect
 the plan and repeat it after the rollout’s writer drain. The original Step 7
 migration and its receipt stay in place.
 
-If a later publication removed the first form from a shared key, the scan
-can recover the original generator from an earlier immutable snapshot of
-the same app and Project. It verifies that the older form and case change
-produce the exact prefix still recorded for the surviving form.
+When a later publication removed a form from a shared key, the scan reads
+the same app and Project's immutable snapshots and the confirmed mutations
+between them. It checks each prior form and case change against the exact
+prefix from that publication. When publishing stopped or another Nova app
+took over the HQ claim, the scan can recover the prefix from the ended
+publication's saved HQ source. The app, revision, form namespace and case
+change's position must all agree. Separate HQ targets can supply evidence
+for separate groups of forms. If the evidence disagrees, or if the source
+for an opaque original key has been replaced, use a verified checkpoint
+or the archived HQ source to establish the original group before repair.
 
 After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
 <private-plan> --digest <reviewed-digest> --execute` with the candidate’s

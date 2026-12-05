@@ -96,6 +96,11 @@ interface FoldSuffixCoreResult {
 	readonly mutationCount: number;
 }
 
+type ObserveFoldState = (
+	doc: FoldSuffixCoreResult["folded"],
+	projectId: string,
+) => void;
+
 /**
  * The shared fold core: strictly admit the contiguous suffix after one
  * immutable fold baseline, then replay it as exact mutation reduction,
@@ -103,14 +108,17 @@ interface FoldSuffixCoreResult {
  * before reduction begins — a malformed later envelope must not be hidden
  * behind an earlier reducer failure.
  */
-function foldSuffixCore(input: {
-	readonly baselineSnapshotText: string;
-	readonly baselineSeq: string | number;
-	readonly baselineProjectId: string;
-	readonly targetSeq: string | number;
-	readonly targetSeqContext: string;
-	readonly suffix: readonly CanonicalAppChangeSuffixRow[];
-}): FoldSuffixCoreResult {
+function foldSuffixCore(
+	input: {
+		readonly baselineSnapshotText: string;
+		readonly baselineSeq: string | number;
+		readonly baselineProjectId: string;
+		readonly targetSeq: string | number;
+		readonly targetSeqContext: string;
+		readonly suffix: readonly CanonicalAppChangeSuffixRow[];
+	},
+	observe?: ObserveFoldState,
+): FoldSuffixCoreResult {
 	let folded = parseFoldBaselineSnapshot(input.baselineSnapshotText);
 	let foldedProjectId = requireNonblankProjectId(
 		input.baselineProjectId,
@@ -160,6 +168,7 @@ function foldSuffixCore(input: {
 		throw new Error("canonical app-change suffix does not reach its target.");
 	}
 
+	observe?.(folded, foldedProjectId);
 	for (const change of admitted) {
 		if (change.kind === "project-move") {
 			if (foldedProjectId !== change.fromProjectId) {
@@ -174,6 +183,8 @@ function foldSuffixCore(input: {
 				applyMutations(draft, change.mutations);
 			});
 		}
+		if (change.kind === "project-move" || change.mutations.length > 0)
+			observe?.(folded, foldedProjectId);
 	}
 
 	return { folded, foldedProjectId, endSeq: expectedSeq, mutationCount };
@@ -256,15 +267,19 @@ export function replayCanonicalAppChangeSuffix(
  */
 export function foldCanonicalAppChangeSuffixBounded(
 	input: BoundedCanonicalAppChangeFoldInput,
+	observe?: ObserveFoldState,
 ): CanonicalAppChangeFoldResult {
-	const core = foldSuffixCore({
-		baselineSnapshotText: input.baselineSnapshotText,
-		baselineSeq: input.baselineSeq,
-		baselineProjectId: input.baselineProjectId,
-		targetSeq: input.targetSeq,
-		targetSeqContext: "design_change_sets.base_seq",
-		suffix: input.suffix,
-	});
+	const core = foldSuffixCore(
+		{
+			baselineSnapshotText: input.baselineSnapshotText,
+			baselineSeq: input.baselineSeq,
+			baselineProjectId: input.baselineProjectId,
+			targetSeq: input.targetSeq,
+			targetSeqContext: "design_change_sets.base_seq",
+			suffix: input.suffix,
+		},
+		observe,
+	);
 	const snapshot = toPersistableDoc(core.folded);
 	blueprintDocSchema.parse(snapshot);
 	return {

@@ -2704,7 +2704,7 @@ function blankOnOpening(
  *  the comparison prints it back as read. A prefix in any other shape is an
  *  authored id: the deployment ledger stores only the derived shape, and the
  *  key's bound keeps the id within HQ's 255 only under that shape's length. */
-function keyedKey(
+export function keyedKey(
 	text: string | undefined,
 ): { readonly key: string; readonly prefix: string } | undefined {
 	if (text === undefined) return undefined;
