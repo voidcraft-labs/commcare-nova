@@ -4537,3 +4537,31 @@ and verifies its exact current edge before it types and writes the answer. A
 single form can therefore save to cases of different types on different entries.
 The pinned editor, Core and HQ case-processing witness is
 `proof/editors/test_first_advanced_parent_write.py`.
+
+## Search choice paths
+
+A Search choice field can store four typed expressions for the selected
+nodes, per-node label, value, and sort. Keep the selected HQ editor table by
+its Project identity separately from the data the device reads. The reader,
+suite, HQ JSON, and Preview resolve the same node paths. Core builds these
+bindings before it evaluates their predicates. A parent path in a binding
+fails when the screen opens. A parent read inside a predicate is evaluated
+at runtime. Search does not run the form itemset's descendant check on its
+label, value, or sort.
+
+A lookup path names the fixture root. It can then select rows or values
+with a wildcard. A Search choice can read the current Search answers as
+nodes, including their field names. When a label, saved value, or sort
+reads a second lookup table, another part of each entry must actually load
+that table. HQ's suite builder discovers dependencies in the choice rows,
+starting values, and other entry expressions. It skips choice projections.
+The reader checks the default build and each installation profile. Nova
+checks the same dependency when a builder edits an entry.
+
+The Core binding `jr:itext(…)` stores a translation key in each choice's
+label slot. Formplayer displays the plain label as blank and keeps the
+choice's saved value. Pinned Android fails when its single-choice picker
+or checkboxes try to display the missing plain label, including for a
+field hidden in Web Apps. Nova’s platform declaration checks preserve the
+binding for Web Apps. A closing parenthesis inside the translation-key
+path truncates the path in Core and prevents Search from opening.

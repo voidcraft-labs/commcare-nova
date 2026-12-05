@@ -56,6 +56,112 @@ def test_search_address_fills_two_text_fields_with_the_same_subscription(
     assert sent[0]["village"] == sent[0]["client_name"] == "Upper valley"
 
 
+@pytest.mark.parametrize("translation_label", [False, True], ids=["text-label", "translation-label"])
+def test_calculated_choice_labels_drive_web_address_selection(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, translation_label,
+):
+    from proof.observe.search_address import save_search_prompts, set_district_choices
+
+    document = webapps_documents["hq-search"]
+
+    def change(app):
+        _geocoder_fields(app, "single")
+        field = next(field for field in app["modules"][0]["search_config"]["properties"]
+                     if field["name"] == "district")
+        field["itemset"].update(
+            nodeset="instance('item-list:districts')/districts_list/*",
+            label="jr:itext(name)" if translation_label else "name",
+            value="id", sort="name",
+        )
+
+    read = {
+        "eval": """() => {
+            const select = document.querySelector('select.query-field[data-receive="home-region"]');
+            return {
+                choices: Object.fromEntries([...select.options].map(option => [option.value, option.text.trim()])),
+                value: select.value,
+            };
+        }""",
+    }
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        set_district_choices(project, [("0", "Upper valley"), ("-1", "Fallback")])
+        menu_id = save_search_prompts(project, change)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            opening = [
+                {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                TYPE_ADDRESS,
+                {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"},
+                 "within": 8000},
+                steps.SETTLE,
+                read,
+            ]
+            run = Session(release, editor_driver).run([
+                *opening, *steps.type_prompt(0, "Amina"), *steps.run_search(), steps.SCREEN,
+            ])
+            selected = run.value(len(opening) - 1)
+            requests = [list(search.params) for search in release.hq.searches]
+    evidence("calculated-address-selection", {"control": selected, "searches": requests, "errors": run.page_errors})
+    assert run.page_errors == []
+    assert {key: selected["choices"][key] for key in ("0", "-1")} == (
+        {"0": "", "-1": ""} if translation_label else
+        {"0": "Upper valley", "-1": "Fallback"}
+    )
+    # The template enumerates the numeric option keys first. The visible
+    # Upper valley match is at position 0; a missing match uses -1.
+    expected = "-1" if translation_label else "0"
+    assert selected["value"] == expected
+    [request] = requests
+    assert dict(request).get("district", ()) == (expected,)
+
+
+@pytest.mark.parametrize(("picker", "opens", "receives"), [
+    ("home_1", True, True), ("1home", False, False), ("-1home", False, False),
+    ("1été", False, False), ("été", True, True),
+])
+def test_native_web_address_picker_id_boundaries(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, picker, opens, receives,
+):
+    from proof.observe.search_address import save_search_prompts
+
+    document = webapps_documents["hq-search"]
+
+    def change(app):
+        _geocoder_fields(app, "text")
+        fields = app["modules"][0]["search_config"]["properties"]
+        next(field for field in fields if field["name"] == "home")["name"] = picker
+        next(field for field in fields if field["name"] == "village")["receiver_expression"] = f"{picker}-region"
+
+    opening = [
+        {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+        *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+        *([TYPE_ADDRESS, {"until": "webapps/choose_address", "arg": {
+             "name": PLACE["place_name"], "scope": f'[id="{picker}_mapbox"]',
+         }, "within": 8000}, steps.SETTLE] if opens else []),
+        {"eval": """() => ({
+            address: document.querySelector('[id$="_mapbox"] input')?.value,
+            village: document.querySelector('input.query-field[id="Village"]')?.value,
+            picked: JSON.parse(sessionStorage.geocoderValues || "{}"),
+        })"""},
+    ]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu_id = save_search_prompts(project, change)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            run = Session(release, editor_driver).run(opening)
+    answer = run.value(len(opening) - 1)
+    evidence("native-address-name", {"answer": answer, "errors": run.page_errors, "dialogs": run.dialogs})
+    if not opens:
+        assert "address" not in answer and picker not in answer["picked"], answer
+        return
+    assert run.page_errors == []
+    assert answer["address"] == answer["picked"][picker] == PLACE["place_name"]
+    assert answer["village"] == ("Upper valley" if receives else "")
+
+
 @pytest.mark.parametrize(("expression", "result"), [
     ("home", "typed value"), ("home||city", "typed value"), ("home||city||region", "typed value"),
     ("absent", "typed value"), ("home-city name", ""), ("home-", ""),

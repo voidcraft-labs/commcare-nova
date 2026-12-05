@@ -588,19 +588,26 @@ export function contextualizeAbsolutePathSelection(
 		return selection;
 	}
 	const contextNode = context.contextNode;
-	if (
-		contextNode === undefined ||
-		selection.candidates.length === 0 ||
-		(contextNode.instanceId === null
-			? !source.slice(node.from, node.to).trimStart().startsWith("/")
-			: absoluteInstancePath(node, source) !== contextNode.instanceId)
-	) {
+	if (contextNode === undefined || selection.candidates.length === 0)
 		return selection;
+	if (contextNode.instanceId === null) {
+		if (!source.slice(node.from, node.to).trimStart().startsWith("/"))
+			return selection;
+	} else {
+		const instance = absoluteInstancePath(node, source);
+		if (
+			instance === undefined ||
+			(context.resolveXPathInstance?.(instance)?.id ?? instance) !==
+				contextNode.instanceId
+		)
+			return selection;
 	}
 
 	const contextSegments = indexedPathSegments(contextNode.path);
 	const first = selection.candidates[0];
-	if (first === undefined) return selection;
+	if (first === undefined) {
+		return selection;
+	}
 	const selectedSegments = indexedPathSegments(first.path);
 	if (
 		selectedSegments.length === 0 ||

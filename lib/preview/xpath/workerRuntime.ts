@@ -431,6 +431,18 @@ function classifyWorkerFailure(
  * expressions. The async companion delegates wholly synchronous subtrees to
  * the existing evaluator.
  */
+function workerSecondaryInstances(
+	snapshots: readonly XPathWorkerInstanceSnapshot[] = [],
+): Map<string | null, WorkerXPathInstance> {
+	const instances = new Map<string | null, WorkerXPathInstance>();
+	for (const snapshot of snapshots) {
+		const instance = new WorkerXPathInstance(snapshot);
+		instances.set(snapshot.id, instance);
+		for (const alias of snapshot.aliases ?? []) instances.set(alias, instance);
+	}
+	return instances;
+}
+
 export async function evaluateXPathWorkerRequest(
 	request: XPathWorkerEvaluateRequest,
 	tools: XPathWorkerEvaluationTools,
@@ -447,12 +459,7 @@ export async function evaluateXPathWorkerRequest(
 					main: request.instances.main
 						? new WorkerXPathInstance(request.instances.main)
 						: undefined,
-					secondary: new Map(
-						(request.instances.secondary ?? []).map((snapshot) => {
-							const instance = new WorkerXPathInstance(snapshot);
-							return [snapshot.id, instance] as const;
-						}),
-					),
+					secondary: workerSecondaryInstances(request.instances.secondary),
 				};
 				if (worldCache !== undefined) worldCache.world = world;
 			} else if (world?.key !== requestedWorldKey) {
@@ -468,12 +475,7 @@ export async function evaluateXPathWorkerRequest(
 				: world?.main;
 		const secondary =
 			requestedWorldKey === undefined
-				? new Map(
-						(request.instances.secondary ?? []).map((snapshot) => {
-							const instance = new WorkerXPathInstance(snapshot);
-							return [snapshot.id, instance] as const;
-						}),
-					)
+				? workerSecondaryInstances(request.instances.secondary)
 				: (world?.secondary ?? new Map());
 		const pathValues = new Map(
 			(request.instances.pathValues ?? []).map(({ path, value }) => [

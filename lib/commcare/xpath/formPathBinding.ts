@@ -49,7 +49,10 @@ import {
 } from "../formLinkProjection";
 import { bindLookupRead, lookupReadSyntax } from "../lookup/readPath";
 import { CASE_LIST_SEARCH_TEXT_DATA_NAME } from "../sessionContext";
-import { inlineSearchInstance } from "../suite/case-search/types";
+import {
+	inlineSearchInstance,
+	searchInputInstanceForModule,
+} from "../suite/case-search/types";
 import type { FormNodeProjection } from "./formNodeProjection";
 import { FormParseRefusal, refuse } from "./formParseIssues";
 import type { FormParseScope } from "./formParseScope";
@@ -790,6 +793,17 @@ function instancePath(
 		id.startsWith("search-input:results:") ||
 		(searchChoice && id === "search-input")
 	) {
+		if (
+			searchChoice &&
+			id !== "search-input" &&
+			context.slot.entity === "module" &&
+			id !== searchInputInstanceForModule(binder.scope.doc.modules[context.slot.uuid])
+		)
+			refuse(
+				"search-answer-unloaded",
+				whole,
+				"This choice path needs the answers from this Search.",
+			);
 		// Core builds this instance as <input><field name="…">answer</field>
 		// …</input> (`VirtualInstances.java::buildSearchInputInstance`), so an
 		// answer is read as /input/field[@name = '<name>'] with the name quoted.

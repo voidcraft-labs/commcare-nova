@@ -46,7 +46,7 @@ import tablerDatabase from "@iconify-icons/tabler/database";
 import tablerExclamationCircle from "@iconify-icons/tabler/exclamation-circle";
 import tablerPlus from "@iconify-icons/tabler/plus";
 import tablerWand from "@iconify-icons/tabler/wand";
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
 	type SearchableChoice,
 	SearchableChoiceCombobox,
@@ -54,6 +54,8 @@ import {
 import { ToggleRow } from "@/components/builder/inspector/inspectorChrome";
 import { useSourceLanguageBehindLens } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { ControlWording } from "@/components/builder/localization/ControlWording";
+import { useBuilderLookupCatalog } from "@/components/builder/lookup/BuilderLookupCatalogProvider";
+import { LookupChoiceNameOption } from "@/components/builder/lookup/LookupChoiceNameOption";
 import { firstComparisonDefault } from "@/components/builder/shared/cards/comparisonSeed";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
 import { editorAxesOf } from "@/components/builder/shared/editorAxes";
@@ -89,6 +91,13 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
+import { Label } from "@/components/shadcn/label";
+import {
+	Select,
+	SelectContent,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/shadcn/select";
 import { fixedSearchRangeDates } from "@/lib/doc/expressionText";
 import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
@@ -2854,8 +2863,73 @@ function UseCalculatedSearchChoices({
 }
 
 function SearchChoiceQueryEditor(props: SearchChoiceQueryEditorProps) {
+	const tableId = useId();
+	const catalog = useBuilderLookupCatalog();
+	const platforms = useDeclaredPlatforms();
+	const canEdit = useCanEdit();
+	const [failure, setFailure] = useState<readonly string[]>([]);
+	const tables = catalog.kind === "ready" ? catalog.definitions : [];
+	const source = props.source;
+	const change = (next: QueriedSearchInputOptions) => {
+		const result = props.onChange(next);
+		setFailure(result?.ok === false ? result.messages : []);
+	};
 	return (
 		<div className="space-y-3">
+			<div>
+				<Label htmlFor={tableId}>Table selected in CommCare HQ</Label>
+				<Select
+					value={source.tableId}
+					disabled={!canEdit || catalog.kind !== "ready"}
+					onValueChange={(selected) => {
+						const table = tables.find(({ id }) => id === selected);
+						if (table && table.id !== source.tableId)
+							change({ ...source, tableId: table.id });
+					}}
+				>
+					<SelectTrigger id={tableId} wrapValue className="mt-1 w-full">
+						<SelectValue>
+							{(selected) => tables.find(({ id }) => id === selected)?.name ??
+								(catalog.kind === "loading"
+									? "Loading Project data tables"
+									: "Table unavailable")}
+						</SelectValue>
+					</SelectTrigger>
+					<SelectContent>
+						{tables.map((table) => (
+							<LookupChoiceNameOption
+								key={table.id}
+								value={table.id}
+								name={table.tag}
+								label={table.name}
+								part="tag"
+								slot="search_input_options"
+								platforms={platforms}
+							/>
+						))}
+					</SelectContent>
+				</Select>
+			</div>
+			{source.labelAsTranslationId && (
+				<div className="space-y-2">
+					<p className="text-sm text-muted-foreground">
+						This field uses translation keys. Web Apps shows its choice labels as blank.
+					</p>
+					{canEdit && (
+						<Button
+							type="button"
+							variant="ghost"
+							onClick={() => {
+								const { labelAsTranslationId: _marker, ...plain } = source;
+								change(plain);
+							}}
+						>
+							Use choice labels as text
+						</Button>
+					)}
+				</div>
+			)}
+			<InlineError errors={failure} />
 			{(
 				Object.keys(
 					SEARCH_CHOICE_QUERY_PARTS,

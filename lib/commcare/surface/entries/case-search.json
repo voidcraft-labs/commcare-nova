@@ -3518,6 +3518,77 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/search-choice-translation-key-label",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a single-choice or checkbox Search field whose choice label reads a translation key",
+		"surfaceKeys": ["schema:Itemset.label"],
+		"valueClass": "search-choice-translation-key-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Core stores the label as a translation key. Search keeps the value and sees no plain label. Android tries to display the missing plain label.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "DIFFERENT / UNAVAILABLE",
+			"webApps": {
+				"reading": "different",
+				"note": "the choices keep their saved values and show blank labels"
+			},
+			"android": {
+				"reading": "unavailable",
+				"note": "it cannot display these Search choices"
+			}
+		},
+		"emission": {
+			"cell": "the saved translation-key label binding",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/choice-translation-key-label-closes-early",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a translation-key choice label with a closing parenthesis inside its path",
+		"surfaceKeys": ["schema:Itemset.label"],
+		"valueClass": "search-choice-translation-key-label-with-inner-parenthesis",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core truncates the choice label at the first closing parenthesis and cannot open Search.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare cannot open Search when a translation-key choice label contains a closing parenthesis. In CommCare HQ, use a choice label that returns text."
+			}
+		]
+	},
+	{
+		"id": "case-search/choice-reads-an-unavailable-search-answer-instance",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Search choice path names an answer instance the entry does not supply",
+		"surfaceKeys": ["schema:Itemset.nodeset", "schema:Itemset.label", "schema:Itemset.value", "schema:Itemset.sort"],
+		"valueClass": "unavailable-search-answer-instance",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ cannot build a Search choice path that names an unknown answer instance.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "CommCare HQ cannot find the Search answers named by this choice path. You can choose the answer instance for this Search in CommCare HQ."
+			}
+		]
+	},
+	{
 		"id": "case-search/choice-binding-climbs-to-a-parent",
 		"area": "case-search",
 		"section": "Case search",
