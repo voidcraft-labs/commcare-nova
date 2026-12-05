@@ -6035,7 +6035,7 @@ def _prompt_reader(test):
 
 
 def additional_record_type_without_menu(use, manifest):
-    """HQ's Module Settings only offers types in the app's menus (views/modules.py)."""
+    """A menu settings save sends only the currently offered selected types."""
     at = _json(use)
     if at is None:
         return None
@@ -6050,7 +6050,7 @@ def additional_record_type_without_menu(use, manifest):
         row["case_type"] for row in app.get("modules") or []
         if isinstance(row, dict) and isinstance(row.get("case_type"), str) and row["case_type"]
     }
-    return any(name != menu.get("case_type") and name not in available for name in requested)
+    return any(name in available for name in requested) and any(name not in available for name in requested)
 
 
 def search_group_layout_unreadable(use, manifest):
@@ -13434,7 +13434,7 @@ def itemset_label_itext(use, manifest):
     return "jr:itext" in parsed["functions"]
 
 
-# The case types Vellum's SaveToCase refuses to create, close or link (``commcare-user``) or to name at all.
+# Vellum's saved case type can be an editor error independently of the runtime target.
 USER_CASE_TYPE, RESERVED_SAVE_TO_CASE_TYPE = "commcare-user", "user-owner-mapping-case"
 
 
@@ -15397,6 +15397,8 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     """A stock Basic follow-up, whose selected case receives this exact root text answer on each submit."""
     if slot != "own" or key != name or not 1 <= len(name) <= 255 or name.isascii():
         return False
+    if _basic_secondary_android_property(at, slot, key, name):
+        return False
     permitted = r"[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*" if roman_numeral else r"[A-Za-z][A-Za-z0-9_À-ÖØ-öø-ÿ-]*"
     if cyrillic:
         permitted = r"[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*"
@@ -15568,10 +15570,56 @@ def basic_cyrillic_update_editor_refusal(use, manifest):
     )
 
 
-def _advanced_android_unicode_property(slot, key, property_name):
-    if slot not in ("load", "open") or not _non_ascii_core_name(property_name):
+def _basic_secondary_android_property(at, slot, key, property_name):
+    if slot != "own" or not _android_unicode_property(property_name):
         return False
-    if len(property_name) > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH:
+    form = at.nearest("Form")
+    if form is None:
+        return False
+    actions = _actions(form)
+    action = actions.get("update_case") or {}
+    mappings = action.get("update") or {}
+    conflicts = action.get("conflicts") or {}
+    question = _held(mappings.get(key), "question_path")
+    if not isinstance(question, str) or not question:
+        return False
+
+    def paths(rows):
+        return [path for row in rows if isinstance(path := _held(row, "question_path"), str) and path]
+
+    opening = actions.get("open_case") or {}
+    assigned = {"name": paths([opening.get("name_update"), *(opening.get("conflicts") or [])])}
+    if not assigned["name"]:
+        del assigned["name"]
+    for name, mapping in mappings.items():
+        found = paths([mapping, *(conflicts.get(name) or [])])
+        if found:
+            assigned[name] = found
+    for name in conflicts.keys() - mappings.keys():
+        found = paths(conflicts[name])
+        if found:
+            assigned[name] = found
+    primary = next((name for name, questions in assigned.items() if question in questions), None)
+    return (
+        primary is not None and primary != key
+        and (primary in mappings or (primary == "name" and _requires(form) == "none" and _active(opening)))
+        and all(AUTHORED_CASE_PROPERTY_NAME.fullmatch(part) is not None for part in primary.split("/"))
+    )
+
+
+def basic_secondary_android_unicode_key(use, manifest):
+    """Vellum checks the first Basic mapping to the question. Android reads a later Unicode name."""
+    at = _json(use)
+    written = _written_properties(at) if at is not None else None
+    return None if written is None else any(_basic_secondary_android_property(at, *entry) for entry in written)
+
+
+def _advanced_android_unicode_property(slot, key, property_name):
+    return slot in ("load", "open") and _android_unicode_property(property_name)
+
+
+def _android_unicode_property(property_name):
+    if not _non_ascii_core_name(property_name) or len(property_name) > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH:
         return False
     _, android = _worker_name_ranges()
     return all(
@@ -15596,6 +15644,7 @@ def non_ascii_core_name_key(use, manifest):
     return None if written is None else any(
         _non_ascii_core_name(property_name)
         and not _advanced_android_unicode_property(slot, key, property_name)
+        and not _basic_secondary_android_property(at, slot, key, property_name)
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
@@ -17537,6 +17586,7 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": address_in_web_apps_grouped_tile_body,
     "case-search/field-key-without-a-search-heading": nonempty_unmatched_search_heading,
     "forms-and-case-writes/advanced-case-property-unicode-name": advanced_android_unicode_key,
+    "forms-and-case-writes/basic-android-secondary-case-property-name": basic_secondary_android_unicode_key,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,

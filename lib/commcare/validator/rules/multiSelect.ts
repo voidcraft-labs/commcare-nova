@@ -20,6 +20,8 @@ import {
 	fieldReferenceSlotsFor,
 	formLinkEntries,
 	formLinkSelectionIsCompatible,
+	menuOffersRecordType,
+	menuRecordTypes,
 	isOrdinaryCaseSearchConfig,
 	type Module,
 	moduleIsBareCaseList,
@@ -408,18 +410,20 @@ export function formLinkSelectionCardinality(
 		if (compatible) {
 			const expectedCaseType = targetModule.caseType;
 			const incompatibleFinalCaseTypes = [...finalSessionCaseTypes].filter(
-				(caseType) => caseType !== expectedCaseType,
+				(caseType) => !menuOffersRecordType(targetModule, caseType),
 			);
 			if (
 				sourceCardinality === "multiple" &&
 				expectedCaseType !== undefined &&
 				incompatibleFinalCaseTypes.length > 0
 			) {
+    const allowed = menuRecordTypes(expectedCaseType, targetModule.caseListConfig)
+     .map((caseType) => `"${caseType}"`).join(" or ");
 				errors.push(
 					validationError(
 						"FORM_LINK_SELECTION_CASE_TYPE_CHANGED",
 						"form",
-						`"${form.name}" can change selected cases to ${incompatibleFinalCaseTypes.map((caseType) => `"${caseType}"`).join(" or ")} before linking to "${targetForm.name}", which opens only "${expectedCaseType}" cases. Link to the destination module so the next cases can be chosen there, or keep every selected case as "${expectedCaseType}".`,
+						`"${form.name}" can change selected cases to ${incompatibleFinalCaseTypes.map((caseType) => `"${caseType}"`).join(" or ")} before linking to "${targetForm.name}", which opens ${allowed} cases. Link to the destination menu to choose cases there, or keep every selected case within the destination’s types.`,
 						loc,
 						{
 							linkUuid: link.uuid,

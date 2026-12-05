@@ -4587,6 +4587,12 @@ def _search_and_menus():
             ),
             accepted(
                 "app",
+                search(_search_module(additional_case_types=["household", "visit"])),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
+            accepted(
+                "app",
                 search(_search_module(additional_case_types=["patient"])),
                 "schema:CaseSearch.additional_case_types",
                 f"{config}/additional_case_types",
@@ -8588,6 +8594,11 @@ def _held_new():
             accepted("app", aliased_bind, update_map, updates),
             accepted("app", no_case_type, update_map, updates),
         ),
+        "forms-and-case-writes/basic-android-secondary-case-property-name": (
+            refused("app", secondary_cyrillic, update_map, updates),
+            accepted("app", own_update("aЖ", mode="edit"), update_map, updates,
+                     standing=manifest_usage.REFUSED),
+        ),
         "forms-and-case-writes/advanced-case-property-unicode-name": (
             refused("app", advanced_unicode_update("aЖ١"), "schema:LoadUpdateAction.case_properties",
                     f"{loads}/0/case_properties"),
@@ -8608,7 +8619,7 @@ def _held_new():
             accepted("app", own_update("aⅣ", mode="edit"), update_map, updates),
             accepted("app", own_update("aЖ"), update_map, updates),
             refused("app", own_update("aΩ"), update_map, updates),
-            refused("app", secondary_cyrillic, update_map, updates),
+            accepted("app", secondary_cyrillic, update_map, updates),
             refused("app", relative_cyrillic, update_map, updates),
             refused("app", spaced_cyrillic, update_map, updates),
             refused("app", previous_open_mapping, update_map, updates),

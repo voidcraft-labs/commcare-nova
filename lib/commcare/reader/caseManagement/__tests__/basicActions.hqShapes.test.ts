@@ -1636,8 +1636,32 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
+	it.each(["always", "edit"] as const)(
+		"keeps an Android-readable secondary Basic property mapping in %s mode",
+		async (update_mode) => {
+			const android = produce(app([visit]), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+			});
+			const read = await readMenusOf(android, (json) => {
+				const action = actionsOf(json as AppJson).update_case;
+				const updates = action.update as Record<string, unknown>;
+				updates.az = { question_path: "/data/other", update_mode: "always" };
+				updates.aЖ = { question_path: "/data/other", update_mode };
+			});
+			if (read.outcome.kind !== "read")
+				throw Error(JSON.stringify(read.findings));
+			const form = Object.values(read.outcome.draft.doc.forms)[0];
+			const own = form.caseOperations?.find(({ action }) => action === "own");
+			expect(own?.placement).toMatchObject({ kind: "basic", slot: "own" });
+			expect(own?.writes?.map(({ property }) => property)).toEqual([
+				"notes",
+				"az",
+				"aЖ",
+			]);
+		},
+	);
+
 	it.each([
-		"second property",
 		"relative path",
 		"inactive open case",
 		"phone input",
@@ -1662,7 +1686,6 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 				const actions = actionsOf(json as AppJson);
 				const updates = actions.update_case.update as Record<string, unknown>;
 				const mapping = { question_path: "/data/other", update_mode: "always" };
-				if (control === "second property") updates.az = mapping;
 				if (control === "inactive open case") {
 					Object.assign(actions.open_case, { name_update: mapping });
 				}

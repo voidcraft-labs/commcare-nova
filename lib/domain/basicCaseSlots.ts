@@ -707,6 +707,44 @@ function writesCasePropertyBasicEditorCannotKeep(
 	);
 }
 
+/** Vellum validates the first mapped key for each question; a later case
+ * write from that same question can keep an Android-readable name. */
+function basicOwnPrimaryMappingFails(
+	f: CaseSlotFacts,
+	operation: CaseOperation,
+): boolean {
+	const fields = new Set<Uuid>();
+	const primary = (key: string, value: Expression): boolean => {
+		const field = bareRead(value);
+		const valid = key
+			.split("/")
+			.every((part) => BASIC_CASE_PROPERTY_NAME_PATTERN.test(part));
+		if (field === undefined) return !valid;
+		if (fields.has(field)) return false;
+		fields.add(field);
+		return !valid;
+	};
+	const name =
+		operation.rename ??
+		(operation.name === undefined
+			? undefined
+			: (basicOwnNameCalendarDay(f, operation) ?? operation.name));
+	if (name !== undefined) primary("name", name);
+	if (operation.owner !== undefined) primary("owner_id", operation.owner);
+	return (operation.writes ?? []).some((write) => {
+		const property = write.property === "case_name" ? "name" : write.property;
+		const key = write.via
+			? `${write.via.map((step) => step.identifier).join("/")}/${property}`
+			: property;
+		return primary(
+			key,
+			basicOwnExternalIdDayValue(f, write)?.value ??
+				caseWriteCalendarDayRead(f.doc, write.value) ??
+				write.value,
+		);
+	});
+}
+
 export const SUBJECT_CANNOT_HOLD: PlacementIneligibility = { reason: "scope" };
 
 export function ownSlotReasons(
@@ -725,7 +763,7 @@ export function ownSlotReasons(
 		)
 	)
 		reasons.push({ reason: "write-condition" });
-	if (writesCasePropertyBasicEditorCannotKeep(operation))
+	if (basicOwnPrimaryMappingFails(f, operation))
 		reasons.push({ reason: "basic-property-name" });
 	if ((operation.links ?? []).length > 0) reasons.push({ reason: "links" });
 	if (f.registration) {

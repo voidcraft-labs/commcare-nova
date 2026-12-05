@@ -298,11 +298,14 @@ have two grammars: `readCasePropertyNameSchema` (no length bound, for reads,
 catalog declarations and the identity of an existing property in a removal,
 move or rename source) and `authoredCasePropertyNameSchema` (255 at most, for
 every name an author or a case write introduces). Both preserve exact
-portable name units after the ASCII initial required by HQ. Basic Case
-Management and Save to Case writes use their ASCII editor grammar. Advanced
-Case Management can keep Android-readable Unicode write keys. The platform
-gate requires Android for those writes because Formplayer decodes the
-generated submission instance as ASCII.
+portable name units after the ASCII initial required by HQ. Save to Case
+uses its ASCII editor grammar. Advanced Case Management can keep
+Android-readable Unicode write keys. For Basic Case Management, Vellum
+validates the first property mapped to each question and displays later
+mappings in Case Management. Later updates can keep Android-readable Unicode
+names, including a write through an index. The platform gate requires
+Android for Unicode write keys because Formplayer decodes the generated
+submission instance as ASCII.
 
 Default order can use a column's own value or an independent calculation in
 `caseListConfig.calculatedSorts`. Each calculation has its own UUID, checked
