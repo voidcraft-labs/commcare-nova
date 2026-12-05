@@ -62,6 +62,7 @@ import {
 	caseChoiceValueTokens,
 	caseIdScopeWithOrigin,
 	caseOperationProtectsAuthoredKey,
+	caseCreateHasNoManagedIdentity,
 	caseOperationRunsPerSelectedCase,
 	casePropertyDataTypes,
 	caseWriteValueField,
@@ -640,7 +641,7 @@ function allocateCreateIdentities(
 			continue;
 		}
 		if (operation.target.expr !== undefined) {
-			if (instance.scopeRepeat === undefined) {
+			if (instance.scopeRepeat === undefined && !instance.perSelectedCase) {
 				const caseId = program.openingCreateIds?.get(operation.uuid);
 				if (caseId !== undefined)
 					allocations.set(index, { caseId, identity: "exact" });
@@ -664,7 +665,10 @@ function allocateCreateIdentities(
 			continue;
 		}
 		if (operation.target.idFrom === undefined) {
-			const initialized = program.openingCreateIds?.get(operation.uuid);
+			const initialized =
+				instance.scopeRepeat === undefined && !instance.perSelectedCase
+					? program.openingCreateIds?.get(operation.uuid)
+					: undefined;
 			allocations.set(index, {
 				caseId: initialized ?? uuidv7(),
 				identity: "fresh",
@@ -809,43 +813,45 @@ async function allocateRepeatedExactIdentities(
 	bindingsFor: (index: number) => TermBindings,
 ): Promise<ReadonlyMap<number, boolean>> {
 	const executing = new Map<number, boolean>();
-	let pending = instances.flatMap(({ envelope, scopeRepeat }, index) => {
-		const { operation } = envelope;
-		if (
-			scopeRepeat === undefined ||
-			operation.action !== "create" ||
-			operation.target.kind !== "new" ||
-			operation.target.expr === undefined
-		)
-			return [];
-		const conditions = [
-			...envelope.guardConditions,
-			...(operation.condition === undefined ? [] : [operation.condition]),
-		];
-		const [first, ...rest] = conditions;
-		const predicate: DomainExpression | undefined =
-			first === undefined || rest.length === 0
-				? first
-				: { kind: "and", clauses: [first, ...rest] };
-		const dependencies = new Set(caseOperationDependencyUuids(operation));
-		for (const condition of envelope.guardConditions)
-			walkExpressionNodes(condition, (node) => {
-				if (node.kind === "id-of") dependencies.add(node.opUuid);
-			});
-		return [
-			{
-				request: {
-					instance: index,
-					operationUuid: operation.uuid,
-					operationId: operation.id,
-					expression: operation.target.expr,
-					slot: "case ID",
+	let pending = instances.flatMap(
+		({ envelope, scopeRepeat, perSelectedCase }, index) => {
+			const { operation } = envelope;
+			if (
+				(scopeRepeat === undefined && !perSelectedCase) ||
+				operation.action !== "create" ||
+				operation.target.kind !== "new" ||
+				operation.target.expr === undefined
+			)
+				return [];
+			const conditions = [
+				...envelope.guardConditions,
+				...(operation.condition === undefined ? [] : [operation.condition]),
+			];
+			const [first, ...rest] = conditions;
+			const predicate: DomainExpression | undefined =
+				first === undefined || rest.length === 0
+					? first
+					: { kind: "and", clauses: [first, ...rest] };
+			const dependencies = new Set(caseOperationDependencyUuids(operation));
+			for (const condition of envelope.guardConditions)
+				walkExpressionNodes(condition, (node) => {
+					if (node.kind === "id-of") dependencies.add(node.opUuid);
+				});
+			return [
+				{
+					request: {
+						instance: index,
+						operationUuid: operation.uuid,
+						operationId: operation.id,
+						expression: operation.target.expr,
+						slot: "case ID",
+					},
+					dependencies,
+					predicate,
 				},
-				dependencies,
-				predicate,
-			},
-		];
-	});
+			];
+		},
+	);
 	while (pending.length > 0) {
 		const unready = new Set(
 			pending.map(({ request }) => request.operationUuid),
@@ -1660,17 +1666,6 @@ function validatedSelectedCaseIds(
 	}
 	if (ordinary.selection.kind === "multiple") {
 		for (const entry of args.operations?.operations ?? []) {
-			if (
-				entry.operation.action === "create" &&
-				entry.operation.target.kind === "new" &&
-				(entry.operation.target.idFrom !== undefined ||
-					entry.operation.target.expr !== undefined)
-			) {
-				rejectSelection({
-					kind: "selection",
-					reason: "authored-key-create-not-supported",
-				});
-			}
 			// Inside an operation that runs per selected case, a link to the
 			// loaded case names that selected case; any other operation runs
 			// once for the form and has no one selected case to name.
@@ -3213,16 +3208,24 @@ async function resolveOperationProgram(
 				slot: "target",
 				reason: "not-found-or-out-of-scope",
 			});
+		const createsWithoutManagedIdentity =
+			allocations.get(index)?.identity === "fresh" &&
+			caseCreateHasNoManagedIdentity(operation);
+		let ordinarySystemLabel = false;
 		if (operation.action === "create" && operation.typeChoice !== undefined) {
 			const branch = bag?.caseType;
+			const choosesSystemLabel = RESERVED_CASE_OPERATION_TYPES.has(
+				operation.typeChoice.otherwise,
+			);
 			if (
 				typeof branch !== "boolean" ||
 				allocations.get(index)?.identity !== "fresh" ||
 				program.entryCaseKeys?.has(operation.uuid) === true ||
 				operation.caseType === operation.typeChoice.otherwise ||
-				RESERVED_CASE_OPERATION_TYPES.has(operation.typeChoice.otherwise) ||
+				(choosesSystemLabel && !createsWithoutManagedIdentity) ||
 				!program.caseTypeSchemas.has(operation.caseType) ||
-				(!operation.typeChoice.reapplyPrimaryAtEnd &&
+				(!choosesSystemLabel &&
+					!operation.typeChoice.reapplyPrimaryAtEnd &&
 					!program.caseTypeSchemas.has(operation.typeChoice.otherwise))
 			)
 				throw new SubmissionRejectedError({
@@ -3240,19 +3243,27 @@ async function resolveOperationProgram(
 						? operation.caseType
 						: operation.typeChoice.otherwise,
 			};
+			ordinarySystemLabel =
+				choosesSystemLabel &&
+				RESERVED_CASE_OPERATION_TYPES.has(operation.caseType);
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
 		}
 		let neutralTextProperties: ReadonlySet<string> | undefined;
 		let deviceCaseType: string | undefined;
-		const readType = (value: unknown, expression: DomainExpression): string => {
+		const readType = (
+			value: unknown,
+			expression: DomainExpression,
+			createsWithoutManagedIdentity = false,
+		): string => {
 			const rawType = evaluatedText(value);
 			const deviceType = normalizeCaseScalarTextValue(rawType);
 			const caseType = receivedCaseDatetimeText(rawType);
 			if (
 				deviceType.length > MAX_CASE_TYPE_LENGTH ||
 				Array.from(caseType).length > MAX_CASE_TYPE_LENGTH ||
-				RESERVED_CASE_OPERATION_TYPES.has(deviceType) ||
-				RESERVED_CASE_OPERATION_TYPES.has(caseType)
+				(!createsWithoutManagedIdentity &&
+					(RESERVED_CASE_OPERATION_TYPES.has(deviceType) ||
+						RESERVED_CASE_OPERATION_TYPES.has(caseType)))
 			)
 				throw new SubmissionRejectedError({
 					kind: "expression",
@@ -3270,7 +3281,11 @@ async function resolveOperationProgram(
 		if (createsWithFormula && operation.typeExpression !== undefined)
 			operation = {
 				...operation,
-				caseType: readType(bag?.caseType, operation.typeExpression),
+				caseType: readType(
+					bag?.caseType,
+					operation.typeExpression,
+					createsWithoutManagedIdentity,
+				),
 			};
 		if (skippedRetypes.has(index))
 			operation = {
@@ -3298,9 +3313,17 @@ async function resolveOperationProgram(
 				(isSelectedEntryCaseTarget(operation.target) ||
 					(operation.target.kind === "session" &&
 						instance.envelope.advancedLoadBlock !== undefined)));
-		if (createsWithFormula || operation.retypeExpression !== undefined) {
+		if (
+			createsWithFormula ||
+			ordinarySystemLabel ||
+			operation.retypeExpression !== undefined
+		) {
 			const caseType = operation.retype ?? operation.caseType;
-			const schema = program.caseTypeSchemas.get(caseType);
+			const schema =
+				ordinarySystemLabel ||
+				(createsWithFormula && RESERVED_CASE_OPERATION_TYPES.has(caseType))
+					? undefined
+					: program.caseTypeSchemas.get(caseType);
 			const textProperties = new Set(
 				operation.writes
 					?.filter(

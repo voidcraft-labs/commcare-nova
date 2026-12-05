@@ -848,9 +848,7 @@ function detail(
  *   `MULTI_SELECT_APP_OPERATION_CASE_READ`: on a form of a menu that chooses
  *   several cases, a change that runs once for the form and links to, or
  *   reads, "the" chosen case, which the form holds as a set
- *   (`validator/rules/multiSelect.ts::multiSelectFormSemantics`); and
- *   `MULTI_SELECT_AUTHORED_KEY_CREATE`, a create there keyed by one answer,
- *   the authored create id's entry.
+ *   (`validator/rules/multiSelect.ts::multiSelectFormSemantics`).
  *
  * The gate's other refusals of a change on its own are a reader stage's,
  * where it reads the change (a slot's expression, a key, a link's name, a
@@ -1025,10 +1023,6 @@ function settleCaseChanges(
 			case "MULTI_SELECT_SESSION_OPERATION_LINK":
 			case "MULTI_SELECT_APP_OPERATION_CASE_READ":
 				if (block !== undefined) refuseBlock(block.uuid, OUTSIDE_VOCABULARY);
-				break;
-			case "MULTI_SELECT_AUTHORED_KEY_CREATE":
-				if (block !== undefined)
-					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.authoredCreateId);
 				break;
 			case "CAPTURE_CASE_WRITE_STANDARD_PROPERTY":
 				if (block !== undefined) refuseBlock(block.uuid, OUTSIDE_VOCABULARY);

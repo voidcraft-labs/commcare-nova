@@ -414,7 +414,6 @@ function describeSubmissionRejection(
 				case "case-type-mismatch":
 					return "Nothing was saved: one of the selected cases no longer belongs to this case list. Return to Results and choose the cases again.";
 				case "program-selection-mismatch":
-				case "authored-key-create-not-supported":
 				case "session-link-not-supported":
 					return "Nothing was saved: this form has a case action that cannot run over several selected cases. Ask an app editor to review the form's case actions.";
 			}
@@ -1341,6 +1340,7 @@ function ReadyFormScreen({
 							boundCases: effectiveCases ?? [],
 							heldEntryValues,
 							openedEntryKey: opening?.entry,
+							resumedCheckpoint: opening?.projection.openingCheckpoint,
 							openingLookup: openedLookup,
 							caseListLookupCounts: opening?.projection.caseListLookupCounts,
 							searches,
@@ -1360,6 +1360,7 @@ function ReadyFormScreen({
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,
+			opening?.projection.openingCheckpoint,
 			opening?.projection.caseListLookupCounts,
 			draft,
 			resumedOpening,
