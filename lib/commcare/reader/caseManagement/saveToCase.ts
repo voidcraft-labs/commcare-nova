@@ -18,6 +18,7 @@ import { isTag } from "domhandler";
 import {
 	caseOperationConditionalGuardUuids,
 	closeCommutesWithKeyedRepeat,
+	fieldsOutsideRepeats,
 } from "@/lib/doc/caseOperationOrder";
 import {
 	AUTHORED_CASE_ID_VERSION,
@@ -6405,6 +6406,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	const settled = ctx.doc ?? doc;
 	if (xform !== null) {
 		const operations = settled.forms[form.uuid]?.caseOperations ?? [];
+		const rootFields = fieldsOutsideRepeats(settled, form.uuid);
 		for (const [index, operation] of operations.entries()) {
 			const block = reading.proposals.find(
 				(one) => one.uuid === operation.uuid,
@@ -6431,7 +6433,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 								close.action === "close" &&
 								close.forEach === undefined &&
 								close.target.kind === "expression" &&
-								closeCommutesWithKeyedRepeat(close, operation),
+								closeCommutesWithKeyedRepeat(close, operation, rootFields),
 						)
 				)
 					xform.cursor.within(

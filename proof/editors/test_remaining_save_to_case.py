@@ -710,8 +710,9 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
 
 
 @pytest.mark.parametrize("existing", [False, True], ids=["fresh-key", "existing-key"])
+@pytest.mark.parametrize("shared_write", [False, True], ids=["disjoint", "same-property"])
 def test_repeat_rows_can_each_close_the_case_created_under_their_shared_key(
-    hq, core_runner, editor_driver, tmp_path, existing,
+    hq, core_runner, editor_driver, tmp_path, existing, shared_write,
 ):
     from dataclasses import replace
 
@@ -730,7 +731,7 @@ def test_repeat_rows_can_each_close_the_case_created_under_their_shared_key(
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
 
         group = "/data/members/nova_operations"
-        witness = f"repeat-closes-shared-key-{existing}"
+        witness = f"repeat-closes-shared-key-{existing}-{shared_write}"
 
         def close_each(root, _form):
             data, binds = _block(
@@ -750,6 +751,16 @@ def test_repeat_rows_can_each_close_the_case_created_under_their_shared_key(
             model.extend(etree.fromstring(
                 f'<nodes xmlns="{xforms_ns}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">{binds}</nodes>'.encode(),
             )[:])
+            if shared_write:
+                [create] = container.xpath("./*[local-name()='kid']/*[local-name()='case']")
+                update = create.find(f"{CASE}update")
+                if update is None:
+                    update = etree.SubElement(create, f"{CASE}update")
+                etree.SubElement(update, f"{CASE}closed_reason")
+                etree.SubElement(model, f"{{{xforms_ns}}}bind", {
+                    "nodeset": f"{group}/kid/case/update/closed_reason",
+                    "calculate": "'Reached the same case'",
+                })
 
         ops.set_form_source(author, app_id, 0, 0, close_each, what="close the repeated case")
         before = operations.held_app(state, app_id).get_module(0).get_form(0).source
@@ -1596,8 +1607,6 @@ def test_vellum_keeps_the_name_and_later_owner_as_separate_writes(
     with hq_check(config) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
-        if guard_shape.endswith("-formplayer"):
-            _pages.turn_web_apps_on(author, app_id)
 
         def source(name):
             form = XFormBuilder(name)
@@ -1787,8 +1796,6 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
     with hq_check(config) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
-        if guard_shape.endswith("-formplayer"):
-            _pages.turn_web_apps_on(author, app_id)
 
         def source(name):
             form = XFormBuilder(name)
