@@ -16083,7 +16083,7 @@ def _index_is_xml_name(name):
 
 
 def _writer_unavailable_source(at, index, *, repeat=False, verify_repeat_source=True):
-    """HQ writes this child connection in the initial primary instance. Repeat templates can be absent."""
+    """HQ writes this connection in the initial primary instance. Repeat templates can be absent."""
     form = at.nearest("AdvancedForm")
     action = at.nearest("AdvancedOpenCaseAction")
     if action is None or form is None:
@@ -16116,7 +16116,7 @@ def _writer_unavailable_source(at, index, *, repeat=False, verify_repeat_source=
     tag = index.get("tag")
     return (
         isinstance(tag, str) and bool(tag)
-        and index.get("relationship", "child") == "child"
+        and index.get("relationship", "child") in (("child",) if repeat else ("child", "extension"))
         and any(load.get("case_tag") == tag for load in loads)
     )
 

@@ -2778,8 +2778,6 @@ function readOrdinaryAdvancedActions(
 					const unavailableWriter =
 						nameProblem === "one-platform" &&
 						form.docType === "AdvancedForm" &&
-						(index.relationship === undefined ||
-							index.relationship === "child") &&
 						indexTag !== "" &&
 						loadIndex !== undefined &&
 						submittedElementNameNeedsAndroid(identifier) &&
@@ -2788,11 +2786,16 @@ function readOrdinaryAdvancedActions(
 					if (
 						unavailableWriter &&
 						context === "" &&
+						(index.relationship === undefined ||
+							index.relationship === "child" ||
+							index.relationship === "extension") &&
 						(openCondition === "always" || openCondition === "if")
 					)
 						onePlatform = ADVANCED_CLAIMS.rootOpenIndexWebOnly;
 					else if (
 						unavailableWriter &&
+						(index.relationship === undefined ||
+							index.relationship === "child") &&
 						openCondition === "always" &&
 						repeat !== undefined &&
 						!closes

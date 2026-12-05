@@ -710,13 +710,18 @@ describe("an advanced form's loads and open actions", () => {
 	);
 
 	it.each([
-		[undefined, { type: "always" }],
-		["web-apps", { type: "always" }],
-		["android", { type: "always" }],
-		[undefined, { type: "if", question: "/data/age", answer: "3" }],
+		[undefined, { type: "always" }, "child"],
+		["web-apps", { type: "always" }, "child"],
+		["android", { type: "always" }, "child"],
+		[undefined, { type: "if", question: "/data/age", answer: "3" }, "child"],
+		[
+			undefined,
+			{ type: "if", question: "/data/age", answer: "3" },
+			"extension",
+		],
 	] as const)(
-		"offers the runtime reason for the top-level connection with platform %s and condition %j",
-		async (runsOnlyOn, openCondition) => {
+		"offers the runtime reason for the top-level connection with platform %s and condition %j and relationship %s",
+		async (runsOnlyOn, openCondition, relationship) => {
 			const { doc } = memberFollowup();
 			if (runsOnlyOn !== undefined) doc.appSettings.runsOnlyOn = runsOnlyOn;
 			const reading = await readCases(doc, {
@@ -737,7 +742,7 @@ describe("an advanced form's loads and open actions", () => {
 									doc_type: "CaseIndex",
 									tag: parent.case_tag,
 									reference_id: "აprobe",
-									relationship: "child",
+									relationship,
 								},
 							],
 						},
