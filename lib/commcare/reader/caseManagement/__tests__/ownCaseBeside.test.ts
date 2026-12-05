@@ -187,54 +187,53 @@ it.each([
 );
 
 describe("a Save to Case change of the form's own case beside the form's own change of it", () => {
-	const cases: readonly (readonly [string, string, () => BlueprintDoc])[] = [
-		[
-			"a follow-up's rename beside the own change's name",
-			"CASE_WRITE_DUPLICATE_PROPERTY",
-			() =>
-				app("followup", [
-					{ uuid: OWN, id: "patient", action: "own", name: answer },
-					sessionUpdate({ rename: answer }, "visited"),
-				]),
-		],
-		[
-			"a follow-up's owner beside the own change's owner",
-			"CASE_WRITE_DUPLICATE_PROPERTY",
-			() =>
-				app("followup", [
-					{
-						uuid: OWN,
-						id: "patient",
+	it.each([
+		["name", "rename"],
+		["owner", "owner"],
+	] as const)(
+		"keeps the authored and managed %s writes on the selected case",
+		async (managed, authored) => {
+			const source = app("followup", [
+				{ ...ownWrites, [managed]: answer },
+				sessionUpdate(
+					{ [authored]: term(literal("Earlier value")) },
+					"visited",
+				),
+			]);
+			expect(gateCodes(source)).toEqual([]);
+			const outcome = await readBack(source);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(outcome.draft.doc.forms[FORM].caseOperations).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
 						action: "own",
-						owner: answer,
-						writes: [{ property: "outcome", value: answer }],
-					},
-					sessionUpdate({ owner: answer }, "visited"),
+						[managed]: answer,
+						placement: { kind: "basic", slot: "own" },
+					}),
+					expect.objectContaining({
+						action: "update",
+						[authored]: term(literal("Earlier value")),
+						placement: expect.objectContaining({ kind: "save-to-case" }),
+					}),
 				]),
-		],
-		[
-			"a registration's update of the case its own change creates",
-			"CASE_WRITE_DUPLICATE_PROPERTY",
-			() =>
-				app("registration", [
-					{ ...ownWrites, name: answer },
-					sessionUpdate({ target: { kind: "op", opUuid: OWN } }),
-				]),
-		],
-	];
-	for (const [name, code, make] of cases)
-		it(`is one finding at the form for ${name}`, async () => {
-			const doc = make();
-			expect(gateCodes(doc)).toContain(code);
-			const outcome = await readBack(doc);
-			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account")
-				throw new Error(
-					"A change of the form's own case the gate refuses was read.",
-				);
-			expect(outcome.findings.map((one) => one.code)).toEqual([BESIDE]);
-			expect(outcome.findings[0]?.place).toMatchObject({ kind: "form" });
-		});
+			);
+		},
+	);
+
+	it("names the place of a registration's overlapping write to its newly opened case", async () => {
+		const doc = app("registration", [
+			{ ...ownWrites, name: answer },
+			sessionUpdate({ target: { kind: "op", opUuid: OWN } }),
+		]);
+		expect(gateCodes(doc)).toContain("CASE_WRITE_DUPLICATE_PROPERTY");
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "account")
+			throw new Error("Expected a finding for the new case.");
+		expect(outcome.findings.map((one) => one.code)).toEqual([BESIDE]);
+		expect(outcome.findings[0]?.place).toMatchObject({ kind: "form" });
+	});
 
 	it.each([
 		["followup", onYes],

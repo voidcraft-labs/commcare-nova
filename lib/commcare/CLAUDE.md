@@ -2833,6 +2833,12 @@ answer to that same property. Native submission and Preview apply the
 authored block first. The later answer replaces its value, including when
 the worker leaves the answer blank.
 
+The selected case can also receive a name or owner from both Save to Case
+and the appended Case Management block. Both blocks keep their original
+placement. Direct managed update binds use the presence of their question
+to decide whether to write. A visible empty owner still sends an owner
+leaf and HQ takes the case update's worker as the persisted owner.
+
 A plain root Save to Case Text update that follows an unconditional retype
 of a newly generated case keeps its older Vellum type label. Preview uses
 the type the case holds at that point. CommCare’s submission addresses the

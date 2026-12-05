@@ -2806,6 +2806,7 @@ async function resolveOperationProgram(
 		const basicWorker = writesFromBasicUserProperties(instance.envelope);
 		const ownerAnswer =
 			basicWorker ||
+			instance.envelope.nativeUpdateAnswerLeaves ||
 			(operation.placement?.kind === "save-to-case" &&
 				operation.placement.updateOwner?.requiresPresentAnswer)
 				? caseWriteValueField(operation.owner)
@@ -2847,6 +2848,7 @@ async function resolveOperationProgram(
 		}
 		const renameAnswer =
 			basicWorker ||
+			instance.envelope.nativeUpdateAnswerLeaves ||
 			(operation.placement?.kind === "save-to-case" &&
 				operation.placement.renameRequiresPresentAnswer)
 				? caseWriteValueField(operation.rename)
@@ -4087,12 +4089,14 @@ async function resolveOperationProgram(
 				evaluatedText(bag?.owner),
 				writesFromBasicUserProperties(instance.envelope) ||
 					instance.envelope.advancedWorkerLoad ||
+					instance.envelope.nativeUpdateAnswerLeaves ||
 					instance.envelope.blankSavesNothing ||
 					(updateOwner !== undefined && !updateOwner.guarded)
 					? "allow"
 					: "reject",
 				writesFromBasicUserProperties(instance.envelope) ||
-					instance.envelope.advancedWorkerLoad
+					instance.envelope.advancedWorkerLoad ||
+					instance.envelope.nativeUpdateAnswerLeaves
 					? "native-raw"
 					: updateOwner?.raw
 						? updateOwner.guarded

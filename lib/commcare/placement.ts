@@ -1227,13 +1227,15 @@ export function managedOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 		caseType === undefined
 	)
 		return undefined;
-	const properties = new Set(
+	const properties = new Set<string>(
 		own.writes
 			?.filter(
 				({ property, via }) => !via && !isStandardCaseListProperty(property),
 			)
 			.map(({ property }) => property),
 	);
+	if (own.name !== undefined) properties.add("case_name");
+	if (own.owner !== undefined) properties.add("owner_id");
 	if (properties.size === 0) return undefined;
 	const plan = planPlacements(doc, formUuid);
 	if (!isManagedSelectedCasePlacement(plan.placements.get(own.uuid)?.placement))
@@ -1254,6 +1256,10 @@ export function managedOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 				?.filter(({ property, via }) => !via && properties.has(property))
 				.map(({ property }) => property),
 		);
+		if (operation.rename !== undefined && properties.has("case_name"))
+			written.add("case_name");
+		if (operation.owner !== undefined && properties.has("owner_id"))
+			written.add("owner_id");
 		if (written.size === 0) continue;
 		authored.set(operation.uuid, written);
 	}

@@ -2394,16 +2394,21 @@ function ownCaseIndependenceFindings(
 				),
 			);
 		}
-		if (own.name !== undefined && operation.rename !== undefined)
+		const ordered = overlap?.authored.get(operation.uuid);
+		if (
+			own.name !== undefined &&
+			operation.rename !== undefined &&
+			!ordered?.has("case_name")
+		)
 			duplicate(operation, "case_name");
-		if (own.owner !== undefined && operation.owner !== undefined)
+		if (
+			own.owner !== undefined &&
+			operation.owner !== undefined &&
+			!ordered?.has("owner_id")
+		)
 			duplicate(operation, "owner_id");
 		for (const write of operation.writes ?? []) {
-			if (
-				write.via === undefined &&
-				overlap?.authored.get(operation.uuid)?.has(write.property)
-			)
-				continue;
+			if (write.via === undefined && ordered?.has(write.property)) continue;
 			const key = caseWriteKeyOf(write);
 			if (
 				(own.name !== undefined &&

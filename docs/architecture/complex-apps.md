@@ -1105,12 +1105,12 @@ FormActions-driven blocks, with its single collision guard reading the direct
 the XForm source on both export paths, at nested container paths, never at
 bare `/data/case`.
 
-Basic Case Management appends the selected case’s update after the authored
-blocks. When both save ordinary properties of the same record, Core and HQ
-apply the authored block first. The later answer can replace it, even with
-an empty string. HQ’s update checks whether the answer node is present, so
-a question hidden by form logic omits the later write. Signed Preview keeps
-the same distinction and submits the two effects in their published order.
+Case Management appends the selected case’s update after the authored
+blocks. When both write the same property, name, or owner, Core and HQ
+apply the authored block first. A later empty property or name clears the
+earlier value. A later empty owner falls back to the submitting worker in
+HQ case processing. A question hidden by form logic omits the later write.
+Signed Preview keeps the two effects in their published order.
 Vellum’s Save to Case plan feature must be enabled for its editor to retain
 the block’s case ID calculation when it saves the form.
 
@@ -1304,6 +1304,12 @@ compares the day with the value at opening. The other calculations in the
 form still see the full answer. The native proof opens the same app after
 publishing and checks both a changed day and a day already on the case in
 `proof/editors/test_datetime_external_id.py`.
+
+An Advanced open can name a new case from the calendar day of a Date and
+time answer. The action keeps the original question path, including in a
+section or its own repeat. The same answer keeps its full date and time
+for other questions and calculations. If the builder chooses the Date and
+time split for Web Apps, the action reads the joined value at the same path.
 
 A numeric case property can contain text from an earlier type or a restored case.
 A direct copy keeps the selected leaf's lexical value. For a conditional calculation

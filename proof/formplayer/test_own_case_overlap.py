@@ -291,6 +291,84 @@ def test_an_authored_rename_and_property_update_precede_case_management(
     evidence("own-case-overlap-with-rename", native)
 
 
+@pytest.mark.parametrize(("key", "leaf"), [("name", "case_name"), ("owner_id", "owner_id")])
+def test_authored_and_managed_blocks_can_write_the_same_name_or_owner(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, key, leaf,
+):
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.variants.questions import MENU_CASE, _block, _edit, _with_blocks
+
+    is_name = key == "name"
+    initial = casedata.USER_ID
+    authored = "Name from Save to Case" if is_name else "save-to-case-owner"
+    managed = "Name from Case Management" if is_name else "case-management-owner"
+    document = formplayer_documents[BASE]
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        with unit.operation(f"create overlapping {key} writers", document.id.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+            if not is_name:
+                operations.seed_mobile_worker(unit, "authored-owner", authored)
+                operations.seed_mobile_worker(unit, "managed-owner", managed)
+        author = Authoring(unit, {}, BASE, editor_driver, unit.operation)
+        block = _block("earlier_facet", "household", f"<update><{leaf}/></update>", MENU_CASE,
+                       [(f"update/{leaf}", f'calculate="&apos;{authored}&apos;"')])
+        _edit(author, app_id, "save the same facet before Case Management",
+              lambda source: _with_blocks(source, [block], data_before="<visited />", binds_before="<itext>",
+                                          group_after="<h:body>"), form=2)
+
+        def show_managed_answer(root, _form):
+            bind, = root.xpath("//*[local-name()='bind' and @nodeset='/data/visit_note']")
+            bind.set("relevant", "/data/visited = 'yes'")
+
+        ops.set_form_source(author, app_id, 0, 2, show_managed_answer, what="Show the later answer for an actual visit")
+        ops.set_json(author, app_id, f"/modules/0/forms/2/actions/update_case/update/{key}", {
+            "question_path": "/data/visit_note", "update_mode": "always", "doc_type": "ConditionalCaseUpdate",
+        })
+
+        def observe(stage, title):
+            results = {}
+            for choice, typed in [("yes", managed), ("yes", None), ("no", None)]:
+                branch = f"{choice}-{'answered' if typed else 'blank'}"
+                with formplayer.serve(unit, document, app_id, runner=formplayer_runner,
+                                      database=_database(document), label=f"{stage}-{branch}") as served, served.run(branch):
+                    web = apps.web(formplayer_runner, served)
+                    form = _open_followup(web, title)
+                    fields = {node.get("binding"): node for node in questions(form["tree"])}
+                    visited = fields["/data/visited"]
+                    selected = str([label.lower() for label in visited["choices"]].index(choice) + 1)
+                    changed = web.answer(form["session_id"], visited["ix"], selected)
+                    assert changed["status"] == "accepted", changed
+                    fields = {node.get("binding"): node for node in questions(changed["tree"])}
+                    answers = {visited["ix"]: selected, fields["/data/new_member"]["ix"]: "New member",
+                               fields["/data/member_left"]["ix"]: "2"}
+                    if typed is not None:
+                        answers[fields["/data/visit_note"]["ix"]] = typed
+                    reply = web.submit(form["session_id"], answers)
+                    assert reply["status"] == "success", reply
+                    submitted, = served.hq.submissions
+                    payload = etree.fromstring(submitted.instance)
+                    values = [value.text for row in payload.iter(f"{CASE_NS}case") if row.get("case_id") == CASE_ID
+                              for value in row.findall(f"{CASE_NS}update/{CASE_NS}{leaf}")]
+                    assert values == ([authored, typed] if choice == "yes" else [authored]), etree.tostring(payload)
+                    case = CommCareCase.objects.get_case(CASE_ID, served.domain)
+                    final = case.name if is_name else case.owner_id
+                    expected = authored if choice == "no" else typed if typed else "" if is_name else initial
+                    assert final == expected
+                    results[branch] = {"writes": values, "final": final}
+            return results
+
+        native = observe("source", "Followup")
+        title = _republish_overlap(unit, app_id, f"authored-and-managed-{key}", editor_driver, evidence)
+        assert observe("reopened", title) == native
+    evidence(f"authored-and-managed-{key}-effect", native)
+
+
 @pytest.mark.parametrize(("combine", "managed_close"), [
     pytest.param(False, None, id="close-only"),
     pytest.param(True, None, id="write-and-close"),

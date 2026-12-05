@@ -3582,6 +3582,12 @@ export function buildCaseOperationProgramFromDoc(args: {
 				? advancedLoads.get(placement.tag)
 				: undefined;
 		const advancedWorkerLoad = load?.auto_select?.mode === "usercase";
+		const nativeUpdateAnswerLeaves =
+			load !== undefined ||
+			(boundOperation.action === "own" &&
+				form.type !== "registration" &&
+				caseWire.kind === "basic" &&
+				!ownSaveToCase);
 		// HQ's native case actions emit count(answer) > 0 on their direct
 		// update leaves, even on an Open and on a non-primary load.
 		const withNativePresence =
@@ -3724,6 +3730,9 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(advancedWorkerLoad && { advancedWorkerLoad: true as const }),
+			...(nativeUpdateAnswerLeaves && {
+				nativeUpdateAnswerLeaves: true as const,
+			}),
 			...(authoredCaseChanges.has(operation.uuid) &&
 				boundOperation.action !== "own" &&
 				operationGuardKinds(boundOperation).length > 0 && {

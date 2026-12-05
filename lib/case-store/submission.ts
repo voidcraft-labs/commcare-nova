@@ -192,6 +192,8 @@ export interface EnvelopeCaseOperation {
 	readonly allowBlankCreateName?: true;
 	/** The committed question can submit a blank rename through its trimmed sibling. */
 	readonly allowBlankRename?: true;
+	/** Case Management emits direct update leaves only when the question is present. */
+	readonly nativeUpdateAnswerLeaves?: true;
 	/** Individual indexed case-name writes that use their saved question validation. */
 	readonly allowBlankNameWrites?: ReadonlySet<number>;
 	/** A proven text-to-date overwrite on this submission's fresh case. */

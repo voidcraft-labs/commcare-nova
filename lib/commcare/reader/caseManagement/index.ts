@@ -909,15 +909,20 @@ function settleCaseChanges(
 	];
 	const overlap = managedOwnPropertyOverlaps(doc, form.uuid);
 	if (overlap !== undefined)
-		for (const proposal of saveToCaseReading(form)?.proposals ?? [])
-			if (overlap.authored.has(proposal.uuid))
+		for (const proposal of saveToCaseReading(form)?.proposals ?? []) {
+			const written = overlap.authored.get(proposal.uuid);
+			if (written !== undefined)
 				form.xform?.cursor.within(
 					{ element: proposal.block.element },
-					overlap.formKind === "basic" && formDoc?.type === "followup"
+					overlap.formKind === "basic" &&
+						formDoc?.type === "followup" &&
+						!written.has("case_name") &&
+						!written.has("owner_id")
 						? SAVE_TO_CASE_CLAIMS.basicOwnTextOverlap
 						: SAVE_TO_CASE_CLAIMS.managedOwnPropertyOverlap,
 					["mug:SaveToCase"],
 				);
+		}
 	const operationOf = (finding: { readonly details?: unknown }) => {
 		const uuid = detail(finding, "operationUuid");
 		return operations.find((one) => one.uuid === uuid);
