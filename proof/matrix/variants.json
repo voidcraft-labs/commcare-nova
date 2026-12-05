@@ -22012,7 +22012,24 @@
 		"change": {
 			"op": "named",
 			"name": "save_to_case_close_and_update_before_advanced_load"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/placement/kind",
+				"value": "advanced"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/action",
+				"value": "close"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "notes"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/save-to-case-positioned-computed-write-beside-own",
