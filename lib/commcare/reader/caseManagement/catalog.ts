@@ -19,6 +19,7 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
+import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
 import {
@@ -49,6 +50,7 @@ import {
 	type RelationPath,
 } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { type ProseTemplate, proseText } from "@/lib/domain/prose";
@@ -136,13 +138,32 @@ interface ReadLink {
 	readonly relationship: "child" | "extension";
 }
 
+interface SelectedRelation {
+	readonly child: string;
+	readonly parent: string;
+	/** A manual Advanced load fixes the connection name, not its kind. */
+	readonly identifier?: string;
+}
+
+function noteFormSelections(
+	selections: SelectedRelation[],
+	choices: ReturnType<typeof entrySelectionSettings>,
+): void {
+	for (const { origin, edge } of caseChoiceRelations(choices))
+		selections.push({
+			child: origin,
+			parent: edge.targetType,
+			identifier: edge.identifier,
+		});
+}
+
 /** Bind the declared catalog after all case writers and selections have been
  * read. HQ's index name is scoped to the source type and can reach several
  * different target types, including child and extension relationships. */
 function noteParents(
 	caseTypes: Catalog,
 	links: readonly ReadLink[],
-	selections: readonly { readonly child: string; readonly parent: string }[],
+	selections: readonly SelectedRelation[],
 	known: ReaderKnownCaseTypes | undefined,
 ): void {
 	const graph = new CaseRelationCatalog([]);
@@ -153,6 +174,13 @@ function noteParents(
 			relationship: link.relationship,
 		});
 	for (const selected of selections) {
+		if (selected.identifier !== undefined) {
+			graph.note(selected.child, {
+				identifier: selected.identifier,
+				targetType: selected.parent,
+			});
+			continue;
+		}
 		const existing = graph.edges(selected.child, "parent");
 		if (!existing.some((edge) => edge.targetType === selected.parent))
 			graph.note(selected.child, {
@@ -808,7 +836,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		writes.push(write);
 	}
 
-	const selections: { child: string; parent: string }[] = [];
+	const selections: SelectedRelation[] = [];
 	for (const module of app.modules) {
 		const parent = app.modules.find(
 			(one) => one.uuid === module.module.parentCaseModuleUuid,
@@ -816,7 +844,13 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		const child = module.module.caseType;
 		const parentType = parent?.module.caseType;
 		if (child !== undefined && parentType !== undefined)
-			selections.push({ child, parent: parentType });
+			selections.push({
+				child,
+				parent: parentType,
+				identifier: module.module.parentCaseLink?.identifier,
+			});
+		for (const form of module.forms)
+			noteFormSelections(selections, entrySelectionSettings(form.form));
 	}
 	// A link names its target's type, which the catalog declares, as the gate
 	// holds every link's (`CASE_OPERATION_UNKNOWN_CASE_TYPE`): an unlink's too,
@@ -1234,7 +1268,7 @@ export function catalogAsRead(
 		/** The writing question's kind, or `expression` for any other value. */
 		kind: string;
 	}[] = [];
-	const selections: { child: string; parent: string }[] = [];
+	const selections: SelectedRelation[] = [];
 	const reads: { caseType: string; property: string }[] = [];
 	for (const uuid of doc.moduleOrder)
 		noteType(caseTypes, doc.modules[uuid]?.caseType);
@@ -1243,11 +1277,17 @@ export function catalogAsRead(
 		const menuType = module?.caseType;
 		if (module?.parentCaseModuleUuid !== undefined && menuType !== undefined) {
 			const parent = doc.modules[module.parentCaseModuleUuid]?.caseType;
-			if (parent !== undefined) selections.push({ child: menuType, parent });
+			if (parent !== undefined)
+				selections.push({
+					child: menuType,
+					parent,
+					identifier: module.parentCaseLink?.identifier,
+				});
 		}
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			if (form === undefined) continue;
+			noteFormSelections(selections, entrySelectionSettings(form));
 			for (const opening of form.openingAssignments ?? []) {
 				const caseType = openingAssignmentPropertyType(doc, formUuid, opening);
 				if (caseType !== undefined)

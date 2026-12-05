@@ -28,49 +28,93 @@ def _open_command(web, screen, label):
 
 
 @pytest.mark.reader("formplayer")
-@pytest.mark.parametrize("reference", ["external.enrollment", "métrique"])
+@pytest.mark.parametrize(("reference", "nested"), [
+    pytest.param("external.enrollment", False, id="external"),
+    pytest.param("métrique", False, id="unicode"),
+    pytest.param("external.enrollment", True, id="independent-intermediate"),
+])
 def test_advanced_list_follows_a_restored_connection_this_app_does_not_write(
-    hq, formplayer_runner, editor_driver, evidence, reference,
+    hq, formplayer_runner, editor_driver, evidence, reference, nested,
 ):
+    from corehq.apps.app_manager.models import CaseIndex, ConditionalCaseUpdate, LoadUpdateAction
     from corehq.form_processor.models import CommCareCase
 
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.formplayer.test_receiving_answers import _questions
     from proof.matrix import ops
     from proof.matrix.authoring import Authoring
-    from proof.matrix.bases.hq_advanced import BASE
+    from proof.matrix.bases.hq_advanced import BASE, HOUSEHOLD_LOAD, MEMBER_LOAD, MEMBER_VISIT, new_advanced_module
 
     chosen, child = "selected-household", "selected-member"
-    database = _worker_database(
+    visit, visit_link = "selected-visit", "external.referral"
+    records = [
         _worker_case(chosen, "household", "Selected household"),
         _worker_case(child, "member", "Selected member", indices=((reference, "household", chosen, "child"),)),
         _worker_case("different-connection", "member", "Different connection",
                      indices=(("parent", "household", chosen, "child"),)),
-    )
+    ]
+    if nested:
+        records += [
+            _worker_case(visit, "visit", "Selected visit", indices=((visit_link, "member", child, "child"),)),
+            _worker_case("different-member-visit", "visit", "Other visit",
+                         indices=((visit_link, "member", "different-connection", "child"),)),
+        ]
+    database = _worker_database(*records)
+    menu_index, menu_title = (3, "Visits by referral") if nested else (1, "Member visits")
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE"})
     with hq_check(config) as (state, _):
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
         app_id = BASE.build(author)
         for menu, form in BASE.vellum:
             ops.builder_save(author, app_id, menu, form)
+        if nested:
+            new_advanced_module(author, app_id, menu_title)
+            ops.upload_form_source(author, app_id, menu_index, 0, MEMBER_VISIT, "referral-visit")
+            ops.builder_save(author, app_id, menu_index, 0)
         app = operations.held_app(state, app_id)
         app.cloudcare_enabled = True
-        form_id = app.modules[1].forms[0].unique_id
+        if nested:
+            own = app.modules[menu_index]
+            own.case_type = "visit"
+            from copy import deepcopy
+
+            first, second = deepcopy(app.modules[1].forms[0].actions.load_update_cases)
+            first.case_properties = {}
+            second.case_properties = {}
+            second.preload = {}
+            second.details_module = app.modules[1].unique_id
+            second.case_index = CaseIndex(tag=HOUSEHOLD_LOAD, reference_id=reference, relationship="child")
+            own.forms[0].actions.load_update_cases = [first, second, LoadUpdateAction(
+                case_type="visit", case_tag="load_visit2", details_module=own.unique_id,
+                case_index=CaseIndex(tag=MEMBER_LOAD, reference_id=visit_link, relationship="child"),
+                case_properties={"notes": ConditionalCaseUpdate(question_path="/data/notes")},
+            )]
+        form_id = app.modules[menu_index].forms[0].unique_id
         app.save()
-        _edit_connections(editor_driver, state, app_id, form_id, reference, ["case_index.reference_id"])
+        if nested:
+            saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
+            assert saved.save is not None and not saved.refused, (saved.unsent, saved.alerts)
+        else:
+            _edit_connections(editor_driver, state, app_id, form_id, reference, ["case_index.reference_id"])
 
         def observe(phase, label):
             kept = operations.held_app(state, app_id).get_form(form_id)
-            assert kept.actions.load_update_cases[-1].case_index.reference_id == reference
+            assert kept.actions.load_update_cases[1].case_index.reference_id == reference
+            if nested:
+                assert kept.actions.load_update_cases[2].case_index.reference_id == visit_link
             with serve(state, None, app_id, runner=formplayer_runner, database=database) as served:
                 with served.run(phase):
                     web = apps.web(formplayer_runner, served)
-                    menu = _open_command(web, web.navigate(), "Member visits")
+                    menu = _open_command(web, web.navigate(), menu_title)
                     assert screen_kind(menu) == "entities", menu
                     members = web.navigate([*map(str, menu["selections"]), chosen])
                     assert screen_kind(members) == "entities", members
                     assert [row["id"] for row in members["entities"]] == [child], members
                     current = web.navigate([*map(str, members["selections"]), child])
+                    if nested:
+                        assert screen_kind(current) == "entities", current
+                        assert [row["id"] for row in current["entities"]] == [visit], current
+                        current = web.navigate([*map(str, current["selections"]), visit])
                     if screen_kind(current) == "commands":
                         current = _open_command(web, current, kept.name["en"])
                     assert screen_kind(current) == "form", current
@@ -81,15 +125,18 @@ def test_advanced_list_follows_a_restored_connection_this_app_does_not_write(
                     })
                     assert submitted["status"] == "success", submitted
                     assert len(served.hq.submissions) == 1
-                    member = CommCareCase.objects.get_case(child, state.domain)
-                    neighbor = CommCareCase.objects.get_case("different-connection", state.domain)
-                    assert member.case_json["notes"] == phase
+                    selected_id = visit if nested else child
+                    selected = CommCareCase.objects.get_case(selected_id, state.domain)
+                    neighbor_id = "different-member-visit" if nested else "different-connection"
+                    neighbor = CommCareCase.objects.get_case(neighbor_id, state.domain)
+                    assert selected.case_json["notes"] == phase
                     assert "notes" not in neighbor.case_json
-                    assert [(row.identifier, row.referenced_id) for row in member.indices] == [(reference, chosen)]
-                    evidence(phase, {"connection": reference, "record": child, "notes": phase})
+                    connection = (visit_link, child) if nested else (reference, chosen)
+                    assert [(row.identifier, row.referenced_id) for row in selected.indices] == [connection]
+                    evidence(phase, {"connection": connection, "record": selected_id, "notes": phase})
 
         observe("hq-source", "Notes")
-        later_review = republish_linked_form(author, BASE, app_id, 1, 0, "/data/notes", reference)
+        later_review = republish_linked_form(author, BASE, app_id, menu_index, 0, "/data/notes", reference)
         observe("nova-reopened", "Record the visit for the linked case")
         later_review()
 

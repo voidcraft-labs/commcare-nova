@@ -1577,16 +1577,16 @@ function sourceListMenu(
 	return [...menus.values()].find(sameType);
 }
 
-const sharedManualSequences = new WeakMap<DraftModule, boolean>();
+const manualSequences = new WeakMap<DraftModule, ReadonlySet<string>>();
 
 /** A menu has an implicit sequence only if its case-loading entries agree.
  * Compute this once per menu so independently configured forms do not acquire
  * each other's parent selection. */
-function sharesManualSequence(
+function manualSequencesOf(
 	own: DraftModule,
 	menus: ReadonlyMap<string, DraftModule>,
-): boolean {
-	const held = sharedManualSequences.get(own);
+): ReadonlySet<string> {
+	const held = manualSequences.get(own);
 	if (held !== undefined) return held;
 	const distinct = new Set<string>();
 	for (const form of own.forms) {
@@ -1611,9 +1611,8 @@ function sharesManualSequence(
 		distinct.add(JSON.stringify(signature));
 		if (distinct.size > 1) break;
 	}
-	const shared = distinct.size <= 1;
-	sharedManualSequences.set(own, shared);
-	return shared;
+	manualSequences.set(own, distinct);
+	return distinct;
 }
 
 interface SourceChoice {
@@ -1633,6 +1632,31 @@ interface SourceChoice {
 
 type UnreadChoice = { readonly issue: Claim<"refuse">; readonly name?: string };
 type ParsedChoice = SourceChoice | UnreadChoice;
+
+/** The module-wide chain can reuse an earlier menu's own chain only where
+ * that menu's forms make these same choices. Otherwise this form owns the
+ * choices, including the exact name of each connection. */
+function sharesEarlierManualSequence(
+	manual: readonly SourceChoice[],
+	menus: ReadonlyMap<string, DraftModule>,
+): boolean {
+	for (let end = 1; end < manual.length - 1; end++) {
+		const menu = manual[end]?.menu;
+		if (menu?.docType !== "AdvancedModule") return false;
+		const expected = JSON.stringify(
+			manual
+				.slice(0, end + 1)
+				.map((row, index) => [
+					row.menu?.uuid,
+					index === 0 ? null : index - 1,
+					index === 0 ? null : row.index,
+				]),
+		);
+		const sequences = manualSequencesOf(menu, menus);
+		if (sequences.size !== 1 || !sequences.has(expected)) return false;
+	}
+	return true;
+}
 
 /** Classify each source row independently so a malformed sibling cannot
  * change the standing of a valid raw, worker, table or indexed choice. */
@@ -1826,7 +1850,8 @@ function explicitFormChoices(
 		known !== undefined ||
 		(manual.length > 0 &&
 			(registration ||
-				!sharesManualSequence(own, menus) ||
+				manualSequencesOf(own, menus).size > 1 ||
+				!sharesEarlierManualSequence(manual, menus) ||
 				(manual.length > 1 &&
 					manual.some((row) => row.caseType === "commcare-user")))) ||
 		source.some(
@@ -3776,7 +3801,7 @@ export function writeAdvancedChains(ctx: ReadContext): void {
 		ctx.writeDraft(() => {
 			module.module.parentCaseModuleUuid = parent;
 		});
-		if (disagreeing.length > 0 || module.json.peek("root_module_id")) continue;
+		if (disagreeing.length > 0) continue;
 		const chosen = forms
 			.map((form) => READINGS.get(form))
 			.filter(
