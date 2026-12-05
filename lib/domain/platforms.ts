@@ -300,6 +300,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"case-map-layers",
 	"search-screen-text",
 	"search-address-picker",
+	"search-choice-translation-label",
 	"search-field-checks",
 	"search-starting-dates",
 	"barcode-search-field",
@@ -1318,6 +1319,23 @@ export const PLATFORM_FEATURES: Readonly<
 				reading: "unavailable",
 				note: "the address field is unavailable",
 			},
+		},
+	},
+	"search-choice-translation-label": {
+		label: "Search choices with translation-key labels",
+		channel: "structure",
+		webApps: {
+			reading: "different",
+			note: "the choices keep their saved values and show blank labels",
+		},
+		android: {
+			reading: "unavailable",
+			note: "Search cannot display these choices",
+		},
+		refusal: {
+			what: "uses translation keys for the labels of a Search field's choices",
+			why: "Android cannot open Search when it shows these choices.",
+			alternative: "use a choice label that returns text",
 		},
 	},
 	"search-screen-text": {

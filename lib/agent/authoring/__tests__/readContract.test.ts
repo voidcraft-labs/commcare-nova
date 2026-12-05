@@ -974,4 +974,11 @@ it("requires a second table used by Search choice order to be loaded by the same
 			searchInputs: [field, alsoReadsWards],
 		}),
 	).toMatchObject({ ok: true });
+	const configured = h.currentDoc();
+	const removingDeclaration = await h.call("removeSearchInput", {
+		moduleUuid: "Clients",
+		searchInputUuid: "seed",
+	});
+	expect(JSON.stringify(removingDeclaration)).toContain("same Search entry");
+	expect(h.currentDoc()).toEqual(configured);
 });
