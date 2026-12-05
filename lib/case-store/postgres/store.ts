@@ -1253,17 +1253,77 @@ export class PostgresCaseStore implements CaseStore {
 		return { qb, ctx, exprCtx, calcAliases, heldBy };
 	}
 
-	private async deviceCaseReadDb(db: Kysely<Database>, args: QueryArgs) {
-		if (!args.deviceCasePatch) return db;
+	/** The profile is an authorized restore row only while no saved worker
+	 * case has ever existed. Check again inside the device's read transaction
+	 * so an editor materializing or rekeying it cannot be shadowed. */
+	private async readOnlyWorkerProfileRow(
+		db: Kysely<Database>,
+		appId: string,
+		scope: RestoreScope | undefined,
+	): Promise<CaseRow | undefined> {
+		const profile = scope?.readOnlyWorkerProfile;
+		if (profile === undefined || scope?.withoutWorkerProfileRecords)
+			return undefined;
+		if (
+			profile.workerId !== this.requireOwnerId() ||
+			!scope?.ownerIds.includes(profile.workerId)
+		)
+			return undefined;
+		const worker = await this.workerRecordInSnapshot(db, appId);
+		if (worker.hasHistory) return undefined;
+		const projectId = this.requireProjectId();
+		const occupied = await db
+			.selectFrom("cases")
+			.select("case_id")
+			.where("app_id", "=", appId)
+			.where("project_id", "=", projectId)
+			.where("case_id", "=", profile.caseId)
+			.executeTakeFirst();
+		if (occupied) return undefined;
+		return {
+			app_id: appId,
+			case_id: profile.caseId,
+			case_type: USERCASE_CASE_TYPE,
+			case_name: profile.caseName,
+			external_id: profile.workerId,
+			location_id: profile.locationId ?? null,
+			owner_id: profile.workerId,
+			parent_case_id: null,
+			status: "open",
+			opened_on: null,
+			modified_on: null,
+			closed_on: null,
+			properties: profile.properties,
+		};
+	}
+
+	private async deviceCaseReadDb(
+		db: Kysely<Database>,
+		args: Pick<
+			QueryArgs,
+			"appId" | "deviceCasePatch" | "restoreScope" | "searchPopulation"
+		>,
+	) {
+		const profile = args.searchPopulation
+			? undefined
+			: await this.readOnlyWorkerProfileRow(db, args.appId, args.restoreScope);
+		const patch = args.deviceCasePatch;
+		if (!patch && !profile) return db;
 		if (!args.restoreScope || args.searchPopulation)
 			throw new Error(
-				"A submitted device case patch requires a local restore scope.",
+				"A device case projection requires a local restore scope.",
 			);
 		return withSubmittedDeviceCases(
 			db,
 			args.appId,
 			this.requireProjectId(),
-			args.deviceCasePatch,
+			profile && !patch?.rows.some(({ case_id }) => case_id === profile.case_id)
+				? {
+						...patch,
+						rows: [...(patch?.rows ?? []), profile],
+						indices: patch?.indices ?? [],
+					}
+				: (patch ?? { rows: [], indices: [] }),
 		);
 	}
 
@@ -1296,7 +1356,8 @@ export class PostgresCaseStore implements CaseStore {
 			if (transaction !== undefined) return readRows(transaction);
 			// A case row and the declaration that formats its numbers must
 			// describe the same committed schema, including during retypes.
-			return args.reading.columns === "casedb"
+			return args.reading.columns === "casedb" ||
+				args.restoreScope?.readOnlyWorkerProfile !== undefined
 				? this.dataTransaction(readRows, true)
 				: readRows(this.db);
 		}
@@ -1995,7 +2056,8 @@ export class PostgresCaseStore implements CaseStore {
 	}): Promise<boolean> {
 		if (!args.caseIds.length) return true;
 		return this.dataTransaction(async (trx) => {
-			const result = await this.heldDeviceCaseQuery(trx, args)
+			const db = await this.deviceCaseReadDb(trx, args);
+			const result = await this.heldDeviceCaseQuery(db, args)
 				.select((eb) => eb.fn.countAll<string>().as("held"))
 				.executeTakeFirstOrThrow();
 			return Number(result.held) === args.caseIds.length;
@@ -2007,7 +2069,8 @@ export class PostgresCaseStore implements CaseStore {
 	): Promise<ReadonlySet<string>> {
 		if (!args.caseIds.length) return new Set();
 		return this.dataTransaction(async (trx) => {
-			const rows = await this.heldDeviceCaseQuery(trx, args)
+			const db = await this.deviceCaseReadDb(trx, args);
+			const rows = await this.heldDeviceCaseQuery(db, args)
 				.select("live.case_id")
 				.execute();
 			return new Set(rows.map((row) => row.case_id));
@@ -2015,10 +2078,10 @@ export class PostgresCaseStore implements CaseStore {
 	}
 
 	private heldDeviceCaseQuery(
-		trx: Transaction<Database>,
+		db: Kysely<Database>,
 		args: Parameters<CaseStore["holdsDeviceCases"]>[0],
 	) {
-		const scope = buildRestoreScope(trx, {
+		const scope = buildRestoreScope(db, {
 			appId: args.appId,
 			projectId: this.requireProjectId(),
 			...args.restoreScope,
@@ -2043,7 +2106,8 @@ export class PostgresCaseStore implements CaseStore {
 	}): Promise<DeviceCaseDatabase> {
 		const projectId = this.requireProjectId();
 		return this.dataTransaction(async (trx): Promise<DeviceCaseDatabase> => {
-			const rowRestore = buildRestoreScope(trx, {
+			const db = await this.deviceCaseReadDb(trx, args);
+			const rowRestore = buildRestoreScope(db, {
 				appId: args.appId,
 				projectId,
 				...args.restoreScope,
@@ -4200,7 +4264,10 @@ export class PostgresCaseStore implements CaseStore {
 		const [first] = matching;
 		const hasHistory =
 			first !== undefined ||
-			(await cases
+			(await db
+				.selectFrom("cases")
+				.where("app_id", "=", appId)
+				.where("project_id", "=", this.requireProjectId())
 				.where("worker_profile_origin_id", "=", workerId)
 				.select("case_id")
 				.limit(1)

@@ -35,6 +35,13 @@ uncasts it; `answerCast` reports the existing entry refusal for that case.
 
 Search checkboxes read the offered lookup rows and submit their checked values in displayed order. On Android, restoring an answer checks every row with that value, including repeated rows. Web Apps indexes options by value, so duplicates share a control with the last label. It enumerates integer keys first. The Web Apps multiple-choice list and the checkbox field preserve their distinct controls.
 
+When a destination includes worker profile records, a Project viewer’s device
+restore can read the profile it would receive on first sync. Preview projects
+that profile with the saved worker’s stable identity. Postgres checks the same
+snapshot for a saved profile or profile history before including the projected
+row. This lets Search and case reads see the profile without creating a case
+through read-only access. The HQ-style Search server still reads persisted cases.
+
 ## Platforms
 
 Preview plays one platform the app runs on at a time, Web Apps or Android.
