@@ -856,3 +856,85 @@ def test_editor_keeps_a_case_id_from_a_typed_answer(
             observe_case_synced_after_opening()
         nova_title = _republish_overlap(unit, app_id, f"typed-id-{kind.replace(':', '-')}", editor_driver, evidence)
         observe("reopened", nova_title)
+
+
+def test_registration_applies_an_authored_update_after_the_managed_create(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence,
+):
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix import registry  # noqa: F401 (initialize the matrix bases)
+    from proof.matrix.bases import _pages
+    from proof.matrix.variants.questions import _block, _edit, _with_blocks
+
+    document = formplayer_documents[BASE]
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        with unit.operation("own-case-overlap:registration", BASE.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=BASE, operation=unit.operation)
+        registration = operations.held_app(unit, app_id).modules[0].forms[0]
+        _pages.save_case_management(
+            authoring, app_id, 0, 0,
+            diff={"update_case": {"add": {"note": [{"question_path": "/data/head_name", "update_mode": "always"}]}}},
+            what="save the name to the managed registration note",
+        )
+        datum = registration.session_var_for_action("open_case")
+        new_case = f"instance('commcaresession')/session/data/{datum}"
+        block = _block(
+            "registration_note", "household", "<update><note/></update>", new_case,
+            [("update/note", 'calculate="/data/household_ref"')],
+        )
+        _edit(
+            authoring, app_id, "save a registration note to the case the form opens",
+            lambda source: _with_blocks(
+                source, [block], data_before="<head_name />", binds_before="<itext>", group_after="<h:body>",
+            ),
+        )
+        saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, registration.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        retained = operations.held_app(unit, app_id).modules[0].forms[0]
+        evidence("registration-overlap-vellum", retained.source)
+        assert datum in retained.source, retained.source
+        with formplayer.serve(
+            unit, document, app_id, runner=formplayer_runner, database=_database(document),
+            label="registration-overlap",
+        ) as served, served.run("registration-overlap"):
+            web = apps.web(formplayer_runner, served)
+            screen = web.navigate(["0"])
+            command = next(
+                index for index, node in enumerate(screen["commands"])
+                if node["displayText"] == registration.name["en"]
+            )
+            form = web.navigate([*map(str, screen["selections"]), str(command)])
+            assert screen_kind(form) == "form", form
+            fields = {node.get("binding"): node for node in questions(form["tree"])}
+            answers = {
+                fields["/data/head_name"]["ix"]: "Managed value",
+                fields["/data/household_ref"]["ix"]: "Authored value",
+                fields["/data/first_member"]["ix"]: "First member",
+            }
+            sent = len(served.hq.submissions)
+            result = web.submit(form["session_id"], answers)
+            submissions = served.hq.submissions[sent:]
+            evidence("registration-overlap-response", result)
+            evidence("registration-overlap-submissions", [item.instance.decode() for item in submissions])
+            assert result["status"] == "success", repr(result)
+            submission, = submissions
+            root = etree.fromstring(submission.instance)
+            blocks = list(root.iter(f"{CASE_NS}case"))
+            created, = [block for block in blocks if block.findtext(f"{CASE_NS}create/{CASE_NS}case_type") == "household"]
+            case_id = created.get("case_id")
+            assert case_id
+            siblings = [block for block in blocks if block.get("case_id") == case_id]
+            assert len(siblings) == 2 and siblings[1] is created
+            assert [block.findtext(f"{CASE_NS}update/{CASE_NS}note") for block in siblings] == [
+                "Authored value", "Managed value",
+            ]
+            case = CommCareCase.objects.get_case(case_id, served.domain)
+            assert case.name == "Managed value"
+            assert case.get_case_property("note") == "Authored value"
