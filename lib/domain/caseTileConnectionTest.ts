@@ -48,14 +48,37 @@ const textTestSchema = z.strictObject({
 	pattern: textOperandSchema,
 });
 
-const positionOperandSchema = z.union([z.number(), z.literal("position")]);
+export const tilePositionOperators = ["+", "-", "*", "div", "mod"] as const;
+export type CaseTilePositionOperand =
+	| number
+	| "position"
+	| { operation: "negate"; value: CaseTilePositionOperand }
+	| {
+			operation: (typeof tilePositionOperators)[number];
+			left: CaseTilePositionOperand;
+			right: CaseTilePositionOperand;
+	  };
+const positionOperandSchema: z.ZodType<CaseTilePositionOperand> = z.lazy(() =>
+	z.union([
+		z.number(),
+		z.literal("position"),
+		z.strictObject({
+			operation: z.enum(tilePositionOperators),
+			left: positionOperandSchema,
+			right: positionOperandSchema,
+		}),
+		z.strictObject({
+			operation: z.literal("negate"),
+			value: positionOperandSchema,
+		}),
+	]),
+);
 const positionComparisonSchema = z.strictObject({
 	kind: z.literal("compare-position"),
 	operation: z.enum(["=", "!=", "<", "<=", ">", ">="]),
 	left: positionOperandSchema,
 	right: positionOperandSchema,
 });
-export type CaseTilePositionOperand = z.infer<typeof positionOperandSchema>;
 
 export type CaseTileConnectionTest =
 	| z.infer<typeof comparisonSchema>
@@ -64,6 +87,7 @@ export type CaseTileConnectionTest =
 	| { kind: "all" | "any"; tests: CaseTileConnectionTest[] }
 	| { kind: "not"; test: CaseTileConnectionTest }
 	| { kind: "text-present"; value: CaseTileTextOperand }
+	| { kind: "position-truth"; value: CaseTilePositionOperand }
 	| {
 			kind: "choose";
 			when: CaseTileConnectionTest;
@@ -92,6 +116,10 @@ export const caseTileConnectionTestSchema: z.ZodType<CaseTileConnectionTest> =
 				value: textOperandSchema,
 			}),
 			z.strictObject({
+				kind: z.literal("position-truth"),
+				value: positionOperandSchema,
+			}),
+			z.strictObject({
 				kind: z.literal("choose"),
 				when: caseTileConnectionTestSchema,
 				yes: caseTileConnectionTestSchema,
@@ -104,6 +132,10 @@ export const caseTileConnectionPredicateSchema = z.union([
 	caseTileConnectionTestSchema,
 	z.strictObject({ kind: z.literal("position"), position: z.number() }),
 	z.strictObject({ kind: z.literal("each-position") }),
+	z.strictObject({
+		kind: z.literal("calculate-position"),
+		value: positionOperandSchema,
+	}),
 ]);
 export type CaseTileConnectionPredicate = z.infer<
 	typeof caseTileConnectionPredicateSchema
@@ -127,6 +159,7 @@ export function tileConnectionPredicates(
 export function isTilePositionTest(test: CaseTileConnectionTest): boolean {
 	switch (test.kind) {
 		case "compare-position":
+		case "position-truth":
 			return true;
 		case "all":
 		case "any":
@@ -151,6 +184,14 @@ export function selectTileConnections<Row>(
 		if (predicate.kind === "position") {
 			const position = tileConnectionPosition(predicate.position);
 			candidates = candidates.slice(position - 1, position);
+		} else if (predicate.kind === "calculate-position") {
+			candidates = candidates.filter(
+				(_, index) =>
+					tileConnectionPosition(
+						readTilePosition(predicate.value, index + 1),
+					) ===
+					index + 1,
+			);
 		} else {
 			candidates = candidates.filter((row, index) =>
 				caseTileConnectionMatches(
@@ -164,14 +205,36 @@ export function selectTileConnections<Row>(
 	return candidates;
 }
 
+export function readTilePosition(
+	value: CaseTilePositionOperand,
+	position: number,
+): number {
+	if (typeof value === "number") return value;
+	if (value === "position") return position;
+	if (value.operation === "negate")
+		return -readTilePosition(value.value, position);
+	const left = readTilePosition(value.left, position);
+	const right = readTilePosition(value.right, position);
+	switch (value.operation) {
+		case "+":
+			return left + right;
+		case "-":
+			return left - right;
+		case "*":
+			return left * right;
+		case "div":
+			return left / right;
+		case "mod":
+			return left % right;
+	}
+}
+
 function comparePosition(
 	test: Extract<CaseTileConnectionTest, { kind: "compare-position" }>,
 	position: number,
 ): boolean {
-	const operand = (value: CaseTilePositionOperand) =>
-		value === "position" ? position : value;
-	const left = operand(test.left);
-	const right = operand(test.right);
+	const left = readTilePosition(test.left, position);
+	const right = readTilePosition(test.right, position);
 	switch (test.operation) {
 		case "=":
 			return Math.abs(left - right) < 1e-12;
@@ -237,6 +300,8 @@ export function caseTileConnectionMatches(
 			return !caseTileConnectionMatches(test.test, readField, position);
 		case "text-present":
 			return readTileText(test.value, readField) !== "";
+		case "position-truth":
+			return Math.abs(readTilePosition(test.value, position)) > 1e-12;
 		case "choose":
 			return caseTileConnectionMatches(
 				caseTileConnectionMatches(test.when, readField, position)

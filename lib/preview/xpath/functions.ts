@@ -216,9 +216,10 @@ register("translate", (args) => {
 });
 register("substr", (args, { dayNumberEpoch }) => {
 	const str = xpathToString(args[0] ?? "");
-	// JavaRosa is 0-based, accepts negative offsets from the end, and returns
-	// blank (rather than swapping indices like String.substring) for an invalid
-	// adjusted range.
+	// JavaRosa uses zero-based UTF-16 offsets, with negative offsets from
+	// the end. An end after the string returns blank. An end still negative
+	// after adjustment throws when Java calls String.substring.
+	if (str.length === 0) return "";
 	let start = javaIntValue(toNumber(args[1] ?? 0, dayNumberEpoch));
 	let end =
 		args.length > 2
@@ -227,7 +228,8 @@ register("substr", (args, { dayNumberEpoch }) => {
 	if (start < 0) start = str.length + start;
 	if (end < 0) end = str.length + end;
 	start = Math.min(Math.max(0, start), end);
-	end = Math.min(Math.max(0, end), end);
+	if (end < 0)
+		throw new RangeError("The substring end is before the start of the text.");
 	return start <= end && end <= str.length ? str.slice(start, end) : "";
 });
 register("join", (args) => {

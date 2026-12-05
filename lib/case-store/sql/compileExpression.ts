@@ -43,6 +43,7 @@ import {
 	type CommCareDateFormatToken,
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
+import { expressionChildren } from "@/lib/domain/expression/children";
 import {
 	readChosenCaseProperty,
 	restoredPropertyById,
@@ -422,18 +423,13 @@ export function compileExpression(
 			if (expr.kind === "call" && expr.fn === "uuid") {
 				const [length] = expr.args;
 				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
-				const size = numericCaseValue(length, ctx);
-				// Core's optional length gives independent uppercase base-36
-				// characters. Generate one string per evaluation of the call.
-				return sql<string>`(select coalesce(
-					string_agg(substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
-					from (select ${size} as n offset 0) as length
-					cross join lateral generate_series(1, case
-						when n is null or n = 'NaN'::numeric then 0
-						when n >= 2147483647 then 2147483647
-						when n <= 0 then 0 else trunc(n)::int end))`;
+				return randomBase36(sql`greatest(0, ${javaIntOperand(length, ctx)})`);
 			}
+			if (expr.kind === "call" && expr.fn === "substr")
+				return utf16Text(compileCaseSubstring(expr.args, ctx));
 			if (expr.kind === "call" && expr.fn === "string-length") {
+				if (containsCaseSubstring(expr.args[0]))
+					return sql<number>`coalesce(octet_length(${compileCaseUtf16(expr.args[0], ctx)}) / 2, 0)`;
 				const value = compileReadingText(expr.args[0], ctx);
 				// Java counts UTF-16 code units. Add one for each supplementary character.
 				return sql<number>`(select char_length(v) + char_length(
@@ -606,6 +602,108 @@ export function numericCaseValue(
 ) {
 	return sql`(select nullif(${caseScalarNumber(sql.ref("case_value.v"), ctx)}, 'NaN'::float8)::numeric
 		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as case_value)`;
+}
+
+function javaIntOperand(expr: DomainExpression, ctx: ExpressionCompileContext) {
+	return sql`trunc(greatest(-2147483648, least(2147483647,
+		coalesce(${numericCaseValue(expr, ctx)}, 0))))::bigint`;
+}
+
+function randomBase36(length: Expression<unknown>) {
+	return sql<string>`(select coalesce(string_agg(
+		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
+		from generate_series(1::bigint, ${length}))`;
+}
+
+function containsCaseSubstring(expr: DomainExpression): boolean {
+	return (
+		(expr.kind === "call" && expr.fn === "substr") ||
+		expressionChildren(expr).some(
+			(child) =>
+				child.kind === "expression" && containsCaseSubstring(child.value),
+		)
+	);
+}
+
+function utf16Text(value: AliasableExpression<unknown>) {
+	return sql<string>`public.nova_device_utf16_text(${value})`;
+}
+
+function concatCaseUtf16(
+	parts: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	if (parts.length === 0) return sql`''::bytea`;
+	return sql`(${sql.join(
+		parts.map(
+			(part) => sql`coalesce(${compileCaseUtf16(part, ctx)}, ''::bytea)`,
+		),
+		sql` || `,
+	)})`;
+}
+
+function compileCaseUtf16(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (expr.kind === "concat") return concatCaseUtf16(expr.parts, ctx);
+	if (expr.kind === "call" && expr.fn === "substr")
+		return compileCaseSubstring(expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCond(expr.args, ctx, compileCaseUtf16);
+	if (
+		expr.kind === "call" &&
+		expr.fn === "string" &&
+		containsCaseSubstring(expr.args[0])
+	)
+		return compileCaseUtf16(expr.args[0], ctx);
+	if (expr.kind === "if")
+		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseUtf16);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileCaseUtf16,
+		);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileCaseUtf16);
+	return sql`public.nova_device_utf16(${caseScalarText(expr, ctx)})`;
+}
+
+/** Core's offsets are zero-based UTF-16 boundaries. A GUID's unobserved
+ * characters can be skipped because every character is sampled independently. */
+function compileCaseSubstring(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const [source, from, to] = args;
+	const guidLength =
+		source.kind === "call" && source.fn === "uuid" ? source.args[0] : undefined;
+	const input =
+		guidLength === undefined ? compileCaseUtf16(source, ctx) : sql`null::bytea`;
+	const length =
+		guidLength === undefined
+			? sql`coalesce(octet_length(input_bytes) / 2, 0)::bigint`
+			: sql`greatest(0, ${javaIntOperand(guidLength, ctx)})`;
+	const end = to === undefined ? sql`units` : javaIntOperand(to, ctx);
+	const selected =
+		guidLength === undefined
+			? sql`substring(input_bytes from (2 * lower_bound + 1)::int for (2 * (upper_bound - lower_bound))::int)`
+			: sql`public.nova_device_utf16(${randomBase36(sql`upper_bound - lower_bound`)})`;
+	// The Java call also throws for an adjusted end that remains negative.
+	return sql`(select case
+		when units = 0 or upper_bound > units then ''::bytea
+		when upper_bound < 0 then substring(''::bytea for upper_bound::int)
+		when upper_bound = lower_bound then ''::bytea
+		else ${selected} end
+		from (select ${input} as input_bytes offset 0) input
+		cross join lateral (select ${length} as units offset 0) size
+		cross join lateral (select ${javaIntOperand(from, ctx)} as start_pos, ${end} as end_pos offset 0) offsets
+		cross join lateral (select case when end_pos < 0 then units + end_pos else end_pos end as upper_bound) adjusted
+		cross join lateral (select least(upper_bound, greatest(0, case
+			when start_pos < 0 then units + start_pos else start_pos end)) as lower_bound) bounds)`;
 }
 
 function caseScalarText(expr: DomainExpression, ctx: ExpressionCompileContext) {
@@ -1293,6 +1391,8 @@ function compileConcat(
 	parts: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (parts.some(containsCaseSubstring))
+		return utf16Text(concatCaseUtf16(parts, ctx));
 	const partExprs = parts.map((p) =>
 		eb.cast(compileReadingText(p, ctx), "text"),
 	);
@@ -1511,10 +1611,12 @@ function compileCoalesce(
 					? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
 					: branch === compileSubmittedBranch
 						? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
-						: eb.or([
-								eb(value, "is", null),
-								eb(eb.cast(value, "text"), "=", ""),
-							]);
+						: branch === compileCaseUtf16
+							? sql<SqlBool>`(${value} is null or octet_length(${value}) = 0)`
+							: eb.or([
+									eb(value, "is", null),
+									eb(eb.cast(value, "text"), "=", ""),
+								]);
 		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
 		valueContext = withNumericBranchCondition(
 			valueContext,

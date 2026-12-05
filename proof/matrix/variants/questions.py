@@ -3648,6 +3648,22 @@ def save_to_case_positioned_computed_write_beside_own(authoring, app_id):
     save_to_case_positioned_beside_own(authoring, app_id, first_value="concat('Member: ', /data/new_member)")
 
 
+def save_to_case_close_and_update_before_advanced_load(authoring, app_id):
+    """The Advanced managed load saves notes after the source's update and close."""
+    block = _block(
+        "earlier", "member", "<update><notes/></update><close/>",
+        "instance('commcaresession')/session/data/case_id_load_member1",
+        [("update/notes", 'calculate="concat(\'Authored: \', /data/notes)"'),
+         ("close", 'relevant="/data/notes = \'same\'"')],
+    )
+    _edit(
+        authoring, app_id, "update the selected member and close it conditionally",
+        lambda text: _with_blocks(text, [block], data_before="<notes />", binds_before="<itext>",
+                                  group_after="<h:body>"),
+        menu=1,
+    )
+
+
 # More questions ------------------------------------------------------------------------------------------------------
 
 

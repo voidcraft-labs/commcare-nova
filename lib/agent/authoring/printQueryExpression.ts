@@ -371,6 +371,7 @@ export function queryPrinter(context: QueryPrintContext) {
 				if (
 					value.fn === "position" ||
 					value.fn === "uuid" ||
+					value.fn === "substr" ||
 					value.fn === "sum" ||
 					value.fn === "min" ||
 					value.fn === "max" ||

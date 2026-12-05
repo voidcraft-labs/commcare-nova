@@ -22006,6 +22006,15 @@
 		}
 	},
 	{
+		"id": "hq-advanced/save-to-case-close-and-update-before-advanced-load",
+		"base": "hq-advanced",
+		"entry": "questions/a-managed-case-write-after-an-authored-update-or-close",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_close_and_update_before_advanced_load"
+		}
+	},
+	{
 		"id": "hq-case-management/save-to-case-positioned-computed-write-beside-own",
 		"base": "hq-case-management",
 		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
@@ -46968,11 +46977,6 @@
 			"place": { "kind": "search", "menu": 0, "name": "Clients" }
 		},
 		"also": [
-			{
-				"entry": "no-platform-runs-everything",
-				"standing": "fix-in-hq",
-				"place": { "kind": "menu", "menu": 2, "name": "Visits" }
-			},
 			{
 				"entry": "no-platform-runs-everything",
 				"standing": "fix-in-hq",

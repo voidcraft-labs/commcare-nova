@@ -14,7 +14,8 @@ import {
 	ownCaseOperationFindings,
 } from "@/lib/commcare/ownCaseOperationFindings";
 import {
-	basicOwnPropertyOverlaps,
+	isManagedSelectedCasePlacement,
+	managedOwnPropertyOverlaps,
 	placementIneligibility,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -373,7 +374,8 @@ function mixedPositionOrderDependency(
 	const writesAndClose = (op: CaseOperation) =>
 		(op.action === "update" ||
 			op.action === "close" ||
-			(op.action === "own" && formType === "followup")) &&
+			(op.action === "own" &&
+				(formType === "followup" || formType === "close"))) &&
 		op.retype === undefined &&
 		op.retypeExpression === undefined &&
 		op.rename === undefined &&
@@ -461,7 +463,7 @@ export function validateCaseOperations(
 	const overlap =
 		operations.length === 0
 			? undefined
-			: basicOwnPropertyOverlaps(doc, formUuid);
+			: managedOwnPropertyOverlaps(doc, formUuid);
 	const positions = new Set<Uuid>();
 	// Position checks need submitted order and the enclosing repeat, even
 	// when an ID in that tree cannot yet be used as an XForm element name.
@@ -2312,11 +2314,11 @@ function targetsOwnCase(
 		: CASE_LOADING_FORM_TYPES.has(ctx.form.type) && target.kind === "session";
 }
 
-/** HQ appends the Basic update after the authored source. Its properties
+/** HQ appends the managed update after the authored source. Its properties
  * remain writable after a close, and an update never reopens the case.
  * HQ can sort a close-only block behind the update without changing either
  * effect. Other rules still check types, writes and links. */
-function closeBesideManagedBasicFollowup(
+function closeBesideManagedOwnCase(
 	ctx: OperationRuleContext,
 	own: Extract<CaseOperation, { action: "own" }>,
 	operation: CaseOperation,
@@ -2324,10 +2326,8 @@ function closeBesideManagedBasicFollowup(
 	const plan = planPlacements(ctx.doc, ctx.formUuid);
 	const managed = plan.placements.get(own.uuid)?.placement;
 	return (
-		ctx.form.type === "followup" &&
-		plan.formKind === "basic" &&
-		managed?.kind === "basic" &&
-		managed.slot === "own" &&
+		CASE_LOADING_FORM_TYPES.has(ctx.form.type) &&
+		isManagedSelectedCasePlacement(managed) &&
 		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "session" &&
 		plan.placements.get(operation.uuid)?.placement.kind === "save-to-case"
@@ -2347,7 +2347,7 @@ function closeBesideManagedBasicFollowup(
 function ownCaseIndependenceFindings(
 	ctx: OperationRuleContext,
 	operations: readonly CaseOperation[],
-	overlap: ReturnType<typeof basicOwnPropertyOverlaps>,
+	overlap: ReturnType<typeof managedOwnPropertyOverlaps>,
 ): ValidationError[] {
 	const own = operations.find((operation) => operation.action === "own");
 	if (own === undefined) return [];
@@ -2372,7 +2372,7 @@ function ownCaseIndependenceFindings(
 		if (!targetsOwnCase(ctx, operation.target, own.uuid)) continue;
 		if (
 			(operation.action === "close" || operation.closeAfter === true) &&
-			!closeBesideManagedBasicFollowup(ctx, own, operation)
+			!closeBesideManagedOwnCase(ctx, own, operation)
 		) {
 			errors.push(
 				opError(
