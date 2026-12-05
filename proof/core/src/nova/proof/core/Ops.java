@@ -1,7 +1,13 @@
 package nova.proof.core;
 
+import org.commcare.cases.model.Case;
+import org.javarosa.core.util.externalizable.SerializationLimitationException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
@@ -9,7 +15,7 @@ import java.util.List;
 /** The runner's operations, one per request "op". */
 final class Ops {
     static final List<String> NAMES = List.of("validateForm", "admit", "release", "session", "evaluate",
-            "xpathParse", "xpathStrings", "xpathSame", "formShape", "shutdown");
+            "xpathParse", "xpathStrings", "xpathSame", "formShape", "casePropertyStorage", "shutdown");
 
     private Ops() {
     }
@@ -34,10 +40,29 @@ final class Ops {
                 return XPathSame.run(request);
             case "formShape":
                 return Shapes.formShape(request);
+            case "casePropertyStorage":
+                return casePropertyStorage(requireString(request, "key"));
             default:
                 throw new RequestException("The runner has no op named \"" + op + "\". Send one of: "
                         + String.join(", ", NAMES) + ".");
         }
+    }
+
+    /** Core writes and reads the case through its normal binary externalizer. */
+    private static JSONObject casePropertyStorage(String key) throws Exception {
+        Case original = new Case("Synthetic case", "household");
+        original.setProperty(key, "Observed value");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream output = new DataOutputStream(bytes)) {
+            original.writeExternal(output);
+        } catch (SerializationLimitationException refused) {
+            return new JSONObject().put("stored", false).put("reason", refused.getClass().getSimpleName());
+        }
+        Case restored = new Case();
+        try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            restored.readExternal(input, ProofEngine.PROTOTYPES);
+        }
+        return new JSONObject().put("stored", true).put("value", restored.getProperty(key));
     }
 
     /**
