@@ -77,6 +77,8 @@ export function rebaseFormMediaLanguages(
 	newDefault: LanguageTag,
 ): void {
 	for (const field of Object.values(fields)) {
+		for (const media of Object.values(field.retainedMedia ?? {}))
+			if (media) rebaseBundle(media, source, retained, oldDefault, newDefault);
 		if ("label_media" in field && field.label_media)
 			rebaseBundle(field.label_media, source, retained, oldDefault, newDefault);
 		if ("help_media" in field && field.help_media)

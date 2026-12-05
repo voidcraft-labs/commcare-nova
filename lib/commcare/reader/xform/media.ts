@@ -469,7 +469,10 @@ function readSlotMedia(
 						itextRecipients: recipients.get(path),
 						...inheritedAt(path === defaultPath),
 						place,
-						slot: slotString(slot.media),
+						slot:
+							retainedRole === undefined
+								? slotString(slot.media)
+								: "unheld_itext",
 					});
 				missing.add(path);
 			}
@@ -498,7 +501,11 @@ function readSlotMedia(
 				slot: slotString(slot.media),
 			});
 		const defaultFile = assets.get(defaultLanguage);
-		if (missing.size || defaultFile === undefined) continue;
+		if (
+			(retainedRole === undefined && missing.size) ||
+			defaultFile === undefined
+		)
+			continue;
 		const shared = assets.get(source) ?? defaultFile;
 		// A language whose text holds no value of this kind keeps inheriting
 		// the form default's file (null), so a publish writes what HQ's source
@@ -511,7 +518,9 @@ function readSlotMedia(
 			if (own !== undefined && own !== shared) translated.set(language, own);
 			else if (
 				own === undefined &&
-				(slot.forms.has(language) || shared !== defaultFile)
+				(retainedRole !== undefined ||
+					slot.forms.has(language) ||
+					shared !== defaultFile)
 			)
 				translated.set(language, null);
 		}

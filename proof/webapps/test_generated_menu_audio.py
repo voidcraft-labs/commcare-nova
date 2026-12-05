@@ -1,5 +1,6 @@
 """Check the actual HQ media package for a translated menu recording."""
 
+import pytest
 from lxml import etree
 
 from proof.checks.compare.app_strings import parse_app_strings
@@ -158,52 +159,114 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
     evidence("generated-menu-audio-address", observed)
 
 
+@pytest.mark.parametrize("french_hint", [None, "text-absent", "image-absent", "missing-file"], ids=[
+    "one-language", "missing-text", "missing-image", "missing-file",
+])
 def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
-    hq, editor_driver, webapps_documents, evidence,
+    hq, editor_driver, webapps_documents, evidence, french_hint,
 ):
     """A form hint can supply the exact path a different control reads."""
+    from base64 import b64decode
+    from copy import deepcopy
+    from dataclasses import replace
+
     from corehq import privileges
 
     from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_media_upload, nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import ops, registry, retain
     from proof.matrix.authoring import Authoring
     from proof.webapps import hq as webapps_hq
 
-    with webapps_hq.authored_project(webapps_documents["hq-media"], "A") as project:
+    def configure(config):
+        return replace(config, privileges=config.privileges | {"BUILD_PROFILES", webapps_hq.WEB_APPS_PRIVILEGE})
+
+    with webapps_hq.authored_project(webapps_documents["hq-media"], "A", configure=configure) as project:
         app = operations.held_app(project.unit, project.app_id)
         [hint] = [path for path in app.multimedia_map if path.endswith("/note_count_hint.png")]
         [unused] = [path for path in app.multimedia_map if path.endswith("/unused_picture.png")]
         author = Authoring(project.unit, {}, "hq-media", editor_driver, project.unit.operation)
         translations = {lang: dict(entries) for lang, entries in app.translations.items()}
         translations.setdefault("en", {}).update({"modules.m0.icon": hint, "modules.m1.icon": unused})
+        if french_hint is not None:
+            translations.setdefault("fr", {})["modules.m0.icon"] = hint
+            ops.set_json(author, project.app_id, "/langs", ["en", "fr"])
+            ops.set_json(author, project.app_id, "/build_profiles", {
+                "english": {"doc_type": "BuildProfile", "name": "English", "langs": ["en"]},
+                "french": {"doc_type": "BuildProfile", "name": "French", "langs": ["fr"]},
+            })
+
+            def edit(root, _form):
+                [english] = root.xpath("//*[local-name()='translation' and @lang='en']")
+                french = deepcopy(english)
+                french.set("lang", "fr")
+                french.attrib.pop("default", None)
+                english.addnext(french)
+                media, = french.xpath("./*/*[local-name()='value' and @form='image' and text()=$hint]", hint=hint)
+                text = media.getparent()
+                if french_hint == "text-absent":
+                    french.remove(text)
+                elif french_hint == "image-absent":
+                    text.remove(media)
+                else:
+                    media.text = "jr://file/commcare/image/data/absent-hint.png"
+
+            ops.set_form_source(author, project.app_id, 1, 0, edit, what="vary a French hint's file")
         ops.set_json(author, project.app_id, "/translations", translations)
+        if french_hint == "missing-file":
+            ops.set_json(author, project.app_id, "/cloudcare_enabled", True)
+
+        def package(app, profile=None):
+            suite = etree.fromstring(app.create_media_suite(build_profile_id=profile))
+            return list(suite.xpath("./media/resource/location/text()"))
+
+        def keeps_hint(paths):
+            return any(path.endswith("/data/note_count_hint.png") for path in paths)
+
+        def named(app):
+            if french_hint is None:
+                return {}
+            return {language: keeps_hint(package(app, language)) for language in ["english", "french"]}
         app = operations.held_app(project.unit, project.app_id)
         strings = parse_app_strings(app.create_app_strings("en"))
         assert strings["modules.m0.icon"] == hint
         assert strings["modules.m1.icon"] == unused
         assert hint in app.get_module(1).get_form(0).all_media_paths(lang="en")
         assert hint not in app.get_module(0).all_media_paths(lang="en")
-        suite = etree.fromstring(app.create_media_suite())
-        locations = list(suite.xpath("./media/resource/location/text()"))
-        evidence("hint-carries-menu-picture", {"paths": locations, "menuPicture": hint})
-        assert any(path.endswith("/data/note_count_hint.png") for path in locations), locations
+        locations = package(app)
+        original_profiles = named(app)
+        evidence("hint-carries-menu-picture", {"paths": locations, "named": original_profiles, "menuPicture": hint})
+        if french_hint is not None:
+            assert original_profiles == {"english": True, "french": False}, original_profiles
+        assert keeps_hint(locations), locations
         assert not any(path.endswith("/data/unused_picture.png") for path in locations), locations
         unit = project.unit
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             with author.step("hint-carrier-reader"):
                 credential = operations.seed_api_user(unit, "hint-carrier-reader@example.invalid", mobile_access=True)
-            answers = retain.app_reads(author, project.app_id, credential)
-            project_data, media = retain.project_data_reads(author, project.app_id, credential)
-        source = retain.reading_input(answers, project_data, media, registry.base("hq-media"), claims="full")
+
+        def capture_source():
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                answers = retain.app_reads(author, project.app_id, credential)
+                project_data, media = retain.project_data_reads(author, project.app_id, credential)
+            return retain.reading_input(answers, project_data, media, registry.base("hq-media"), claims="full")
+
+        source = capture_source()
         evidence("hint-carrier-hq-source", source)
-
-        from base64 import b64decode
-
-        from proof.hq.conftest import nova_shaped_media_upload, nova_shaped_upload
 
         request = {"id": "hint-carrier", "mode": "first-read", "input": source,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
+        if french_hint == "missing-file":
+            [both_platforms] = retain.run_bundle([request])
+            assert both_platforms["kind"] == "account", both_platforms.get("findings")
+            assert {finding["code"] for finding in both_platforms["findings"]} == {
+                "expressions-and-data/a-media-reference-with-no-file-on-a-slot-android-s-install",
+            }
+            properties = operations.held_app(unit, project.app_id).profile.get("properties", {})
+            ops.set_json(author, project.app_id, "/profile/properties", {**properties, "cc-content-valid": "yes"})
+            request["input"] = capture_source()
+            evidence("hint-carrier-hq-source-validation-off", request["input"])
         [reading] = retain.run_bundle([request])
         assert reading["kind"] == "read", reading.get("findings")
         doc = reading["held"][0]["found"]
@@ -227,6 +290,10 @@ def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
         for archive in published.get("mediaUploadZips", ()):
             applied = operations.apply_media_upload(unit, project.app_id, nova_shaped_media_upload(b64decode(archive)))
             assert applied.status == 200 and applied.processing, applied
+        imported = operations.held_app(unit, project.app_id)
+        published_profiles = named(imported)
+        evidence("hint-carries-menu-picture-published", {"profiles": published_profiles, "paths": package(imported)})
+        assert published_profiles == original_profiles
         saved = ops.builder_save(author, project.app_id, 1, 0)
         assert saved.saved and not saved.page_errors and label in saved.stored_source, saved
         reopened = operations.held_app(unit, project.app_id)
@@ -234,8 +301,9 @@ def test_hq_packages_a_menu_picture_whose_only_carrier_is_a_question_hint(
                 for menu in reopened.modules] == identities
         assert parse_app_strings(reopened.create_app_strings("en"))["modules.m0.icon"] == hint
         assert hint in reopened.get_module(1).get_form(0).all_media_paths(lang="en")
-        rebuilt = etree.fromstring(reopened.create_media_suite())
-        reopened_paths = rebuilt.xpath("./media/resource/location/text()")
-        evidence("hint-carries-menu-picture-reopened", {"paths": reopened_paths, "menuPicture": hint})
-        assert any(path.endswith("/data/note_count_hint.png") for path in reopened_paths), reopened_paths
+        reopened_paths = package(reopened)
+        evidence("hint-carries-menu-picture-reopened", {
+            "paths": reopened_paths, "named": named(reopened), "menuPicture": hint,
+        })
+        assert keeps_hint(reopened_paths), reopened_paths
         assert not any(path.endswith("/data/unused_picture.png") for path in reopened_paths), reopened_paths

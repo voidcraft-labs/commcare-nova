@@ -75,6 +75,10 @@ export interface FormReadingOptions {
 	readonly mint?: boolean;
 	/** The app's language codes, HQ's `langs`, where a test reads text in several languages. */
 	readonly langs?: readonly string[];
+	readonly menuImage?: string;
+	readonly translations?: Readonly<
+		Record<string, Readonly<Record<string, string>>>
+	>;
 	/** What the media index answers for a path; every path has no entry where none is given. */
 	readonly media?: (path: string) => ReaderMediaResolution;
 }
@@ -92,6 +96,9 @@ export async function readForm(
 				unique_id: "m-reader",
 				name: { en: "Menu" },
 				case_type: "",
+				...(options.menuImage !== undefined && {
+					media_image: { en: options.menuImage },
+				}),
 				forms: [
 					{
 						doc_type: "Form",
@@ -104,6 +111,9 @@ export async function readForm(
 		],
 		_attachments: { "r1.xml": source },
 		...(options.langs === undefined ? {} : { langs: options.langs }),
+		...(options.translations === undefined
+			? {}
+			: { translations: options.translations }),
 	};
 	const input = readerInput(
 		await sourceFromBody(body),

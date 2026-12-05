@@ -607,12 +607,14 @@ function formHoldsPlacement(form: {
 	readonly ownClosePlacement?: unknown;
 	readonly heldSelectionTags?: unknown;
 	readonly heldBasicOpening?: unknown;
+	readonly rootCaseChanges?: unknown;
 	readonly caseOperations?: readonly { readonly placement?: unknown }[];
 }): boolean {
 	return (
 		form.heldSelectionTags !== undefined ||
 		form.ownClosePlacement !== undefined ||
 		form.heldBasicOpening !== undefined ||
+		form.rootCaseChanges !== undefined ||
 		(form.caseOperations ?? []).some(
 			(operation) => operation.placement !== undefined,
 		)
@@ -620,7 +622,7 @@ function formHoldsPlacement(form: {
 }
 
 const HELD_FORM_PLACEMENT_MESSAGE =
-	"A new form can't hold where a published app keeps its case changes, since no edit chooses that. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening` and each case change's `placement`, and the form takes the placements its shape gives.";
+	"A new form uses the placements its shape gives. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening`, `rootCaseChanges` and each case change's `placement`.";
 
 /**
  * `addModule`'s module: any module, holding no kind. Whether CommCare HQ
