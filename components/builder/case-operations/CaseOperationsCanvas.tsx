@@ -85,6 +85,7 @@ import {
 	workerRecordSeed,
 } from "./seeds";
 import { useOperationSentenceContext } from "./useOperationSentenceContext";
+import { WritePropertyPicker } from "./WritePropertyPicker";
 
 const CONTAINER_KIND = "case-operations";
 
@@ -481,9 +482,8 @@ type SessionChangeChoice =
 /**
  * Adding is chooser-first: the question is what the change DOES, because
  * that answer decides the action, the target, and which facets are legal.
- * Every choice lands a complete, valid change and opens it. Update the
- * worker's record joins the choices where the app declares worker
- * properties (`seeds.ts::workerRecordSeed`).
+ * Every choice lands a complete, valid change and opens it. An update to
+ * a worker's case can start with an existing property or a new case key.
  */
 function AddChangeControl({
 	moduleUuid,
@@ -506,7 +506,9 @@ function AddChangeControl({
 	readonly onOpenChange: (open: boolean) => void;
 	readonly onAdd: (operation: CaseOperation) => void;
 }) {
-	const [mode, setMode] = useState<"intent" | "create-type">("intent");
+	const [mode, setMode] = useState<
+		"intent" | "create-type" | "worker-property"
+	>("intent");
 	const moduleCaseType = useModuleCaseType(moduleUuid);
 	const sessionAvailable = useFormHasSessionCase(moduleUuid, formUuid);
 	const sessionCaseType =
@@ -628,7 +630,33 @@ function AddChangeControl({
 				<span className="flex-1 text-left">Add a change</span>
 			</PopoverTrigger>
 			<PopoverContent align="start" className="w-[22rem] p-2">
-				{mode === "create-type" ? (
+				{mode === "worker-property" ? (
+					<>
+						<WritePropertyPicker
+							inMenu
+							caseTypeName={USERCASE_CASE_TYPE}
+							alreadyWritten={new Set()}
+							formFields={operationFormFieldDecls(fieldEntries, undefined)}
+							onChoose={(property, value) =>
+								onAdd(
+									seedCaseOperation(
+										{ kind: "update-worker-record", property, value },
+										takenOperationIds(operations),
+									),
+								)
+							}
+						/>
+						<Button
+							type="button"
+							variant="ghost"
+							onClick={() => setMode("intent")}
+							className="w-full justify-start text-[13px]"
+						>
+							<Icon icon={tablerArrowLeft} width="14" height="14" />
+							Back
+						</Button>
+					</>
+				) : mode === "create-type" ? (
 					<div className="space-y-2">
 						<p className="px-1 pt-1 text-[13px] leading-relaxed text-nova-text-secondary">
 							What kind of case does this form create?
@@ -691,24 +719,25 @@ function AddChangeControl({
 								}
 							}}
 						/>
-						{workerChoice !== undefined && (
-							<IntentRow
-								icon={tablerUser}
-								title="Update the worker's record"
-								detail={
-									workerChoice.available
-										? "Save answers onto the record of the worker filling in the form"
-										: workerChoice.reason
-								}
-								disabledReason={
-									workerChoice.available ? undefined : workerChoice.reason
-								}
-								dataAttribute="worker-record"
-								onClick={() => {
-									if (workerChoice.available) onAdd(workerChoice.operation);
-								}}
-							/>
-						)}
+						<IntentRow
+							icon={tablerUser}
+							title="Update the worker's record"
+							detail={
+								workerChoice?.available === false
+									? workerChoice.reason
+									: "Save answers onto the record of the worker filling in the form"
+							}
+							disabledReason={
+								workerChoice?.available === false
+									? workerChoice.reason
+									: undefined
+							}
+							dataAttribute="worker-record"
+							onClick={() => {
+								if (workerChoice?.available) onAdd(workerChoice.operation);
+								else if (workerChoice === undefined) setMode("worker-property");
+							}}
+						/>
 					</div>
 				)}
 			</PopoverContent>

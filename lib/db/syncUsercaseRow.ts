@@ -180,11 +180,9 @@ export interface SyncUsercaseRowArgs {
  * before anything is layered on). So the sync overwrites it, exactly as a user
  * save does in the field. The never-remove rule protects keys OUTSIDE the
  * record, and the case type's `additionalProperties: false` means the only way
- * to have one is for the catalog to have dropped a property whose values are
- * still on the rows — which `applySchemaChange` parks. An undeclared write
- * destination is therefore unstorable rather than merely unwise, and refusing
- * one belongs to the worker-record operation's admission
- * (`USERCASE_WRITE_UNDECLARED_PROPERTY`), where an author can be told why.
+ * to store a case update is for the schema to hold its key. Worker case
+ * updates contribute keys to that schema without adding them to the sync
+ * record. If the app drops a property, applySchemaChange parks its values.
  */
 export async function syncUsercaseRow(
 	store: Pick<CaseStore, "query" | "insert" | "update" | "updateWorkerProfile">,

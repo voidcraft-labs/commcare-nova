@@ -6999,6 +6999,168 @@ it.each([
 	},
 );
 
+it("keeps a case-only worker property through signed Preview on the HQ-authored form", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case-only worker property proof");
+	const fixture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/unicode-basic-worker-reader-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane(fixture);
+	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+	const app = "signed-hq-worker-case-only";
+	const key = "notaЖ";
+	const source = { ...imported.doc, appId: app };
+	const [module] = source.moduleOrder;
+	const form = source.formOrder[module][1];
+	const field = source.fieldOrder[form].find(
+		(uuid) => source.fields[uuid]?.id === "visit_note",
+	);
+	if (!field) throw Error("The authored visit note is missing.");
+	const label = {
+		parts: [{ kind: "text" as const, text: "Review the household visit" }],
+	};
+	const edited = mutationCommitVerdict(
+		source,
+		[
+			{
+				kind: "updateField",
+				uuid: field,
+				targetKind: "text",
+				patch: { label },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw Error(JSON.stringify(edited.findings));
+	expect(
+		Object.values(edited.nextDoc.userProperties ?? {}).map(({ slug }) => slug),
+	).not.toContain(key);
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'household','household','Household','open',$3,'{"members":2,"village":"Saved village"}'),
+		        ($1,$2,'worker','commcare-user','Test worker','open',$3,
+		         jsonb_build_object('hq_user_id',$3::text,'kept','Original', $4::text, 'Before')),
+		        ($1,$2,'other','commcare-user','Other worker','open','unrelated',
+		         jsonb_build_object('hq_user_id','unrelated',$4::text,'Other worker’s note'))`,
+		[app, project, member.id, key],
+	);
+	const device = androidDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw Error(JSON.stringify(context));
+	const doc = hydratePersistedBlueprint(context.blueprint);
+	expect(doc.fields[field]).toMatchObject({ label });
+	const request = {
+		app,
+		module,
+		form,
+		bound: ["household"],
+		run: testUuid("worker-case-only-run"),
+		entry: testUuid("worker-case-only-entry"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	const opening = await readFormOpeningAction(request, device);
+	if (opening.kind !== "opening" || !opening.projection.complete)
+		throw Error(JSON.stringify(opening));
+	const cases = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+	const household = cases.rows.find(({ case_id }) => case_id === "household");
+	if (!household) throw Error("The visit lost its household.");
+	expect(
+		cases.rows.find(({ case_id }) => case_id === "worker")?.properties[key],
+	).toBe("Before");
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const engine = new EngineController();
+	try {
+		engine.setDocStore(store);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		await engine.activateFormAsync(form, undefined, cases, undefined, {
+			appId: app,
+			boundCases: [previewCaseChoiceOf(household)],
+			openedEntryKey: request.entry,
+			menuSelections: {},
+			heldEntryValues: opening.projection.resolvedEntries,
+			openingLookup: restoreOpeningLookup(opening.projection.lookup),
+		});
+		expect(await engine.setValueAtAsync("/data/visit_note", "Completed")).toBe(
+			true,
+		);
+		expect(await engine.setValueAtAsync("/data/members", "7")).toBe(true);
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: ["household"] },
+			request.entry,
+		);
+		if (!ready) throw Error("Preview could not prepare the visit.");
+		const saved = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: request.run, module, evidence: opening.evidence },
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			request.run,
+		);
+		if (saved.kind !== "followup") throw Error(JSON.stringify(saved));
+		expect(
+			(
+				await pool.query(
+					`SELECT case_id, properties FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+					[app, project],
+				)
+			).rows,
+		).toEqual([
+			{
+				case_id: "household",
+				properties: expect.objectContaining({
+					members: 7,
+					village: "Saved village",
+				}),
+			},
+			{
+				case_id: "other",
+				properties: { hq_user_id: "unrelated", [key]: "Other worker’s note" },
+			},
+			{
+				case_id: "worker",
+				properties: {
+					hq_user_id: member.id,
+					kept: "Original",
+					last_visit_note: "Completed",
+					[key]: "Completed",
+				},
+			},
+		]);
+	} finally {
+		engine.dispose();
+		await engine.awaitSettled();
+	}
+});
+
 it.each([
 	["name", "always", "New worker name"],
 	["name", "edit", "New worker name"],

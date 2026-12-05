@@ -3529,7 +3529,7 @@
 		"id": "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "a write of the worker's record (`usercase_update`, an advanced load auto-selected by `usercase`, a SaveToCase block of `commcare-user`) to a key no worker property takes: one HQ's user-case sync keeps in step with the worker's profile (`case_name`, `name`, `owner_id`, `case_type`, `first_name`, `username`, `email`, …), or a name HQ's user data or Nova refuses for a worker property (`external_id`, `user_type`, a `commcare` or `xml` prefix, a case-reserved word in any capitalization such as `Status`, past 127 characters), `hq_user_id` among them, other than `location_id` (`update-keys-location-id-hq-user-id`) and a key HQ's build refuses",
+		"item": "A form writes a managed worker profile field or a reserved structural key as a generic worker case property",
 		"surfaceKeys": [
 			"schema:UpdateCaseAction.update",
 			"schema:LoadUpdateAction.case_properties",
@@ -3537,12 +3537,12 @@
 		],
 		"valueClass": "worker-record-key-no-worker-property",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: unrepresentable identity: not a worker property Nova can hold: Nova keeps a write of the worker's record only to a worker property the app declares (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`), and no worker property takes this name: CommCare HQ's user data refuses `external_id`, `user_type`, `name`, `owner_id`, a name starting `commcare` or `xml` and a case-reserved word in any capitalization (`custom_data_fields/edit_model.py::validate_reserved_words`, `CustomDataFieldsForm.verify_no_reserved_words`), Nova a name past 127 characters or outside its slug grammar (`validator/userPropertySlug.ts`), and HQ's user-case sync writes the worker's profile over the case's name, owner, type, `first_name`, `username`, `email` and its other keys each time the worker changes (`callcenter/sync_usercase.py::_get_user_case_fields`, `USERCASE_BUILT_IN_KEYS`), finding the case by its external id (`get_case_by_external_id`); HQ's build writes the key as the update's (`xform.py::XForm._add_usercase`, `_create_casexml_advanced`, `XFormCaseBlock.add_case_updates`, which writes `name` as `case_name`) and HQ's form builder a block's (`saveToCase.js`), and HQ's server applies it (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`)",
+		"dispositionCell": "**REFUSED**: worker case keys are exact case properties. Profile slugs have separate rules. Nova currently reports a generic update to a key HQ's worker profile sync manages or to a key reserved by the case transaction.",
 		"subject": "worker-record",
 		"reasons": [
 			{
 				"kind": "unrepresentable-identity",
-				"named": "not a worker property Nova can hold: Nova keeps a write of the worker's record only to a worker property the app declares (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`), and no worker property takes this name: CommCare HQ's user data refuses `external_id`, `user_type`, `name`, `owner_id`, a name starting `commcare` or `xml` and a case-reserved word in any capitalization (`custom_data_fields/edit_model.py::validate_reserved_words`, `CustomDataFieldsForm.verify_no_reserved_words`), Nova a name past 127 characters or outside its slug grammar (`validator/userPropertySlug.ts`), and HQ's user-case sync writes the worker's profile over the case's name, owner, type, `first_name`, `username`, `email` and its other keys each time the worker changes (`callcenter/sync_usercase.py::_get_user_case_fields`, `USERCASE_BUILT_IN_KEYS`), finding the case by its external id (`get_case_by_external_id`); HQ's build writes the key as the update's (`xform.py::XForm._add_usercase`, `_create_casexml_advanced`, `XFormCaseBlock.add_case_updates`, which writes `name` as `case_name`) and HQ's form builder a block's (`saveToCase.js`), and HQ's server applies it (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`)"
+				"named": "worker case keys are exact case properties. Profile slugs have separate rules. Nova currently reports a generic update to a key HQ's worker profile sync manages or to a key reserved by the case transaction."
 			}
 		],
 		"platforms": {

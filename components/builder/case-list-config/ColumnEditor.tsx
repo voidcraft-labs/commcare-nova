@@ -39,6 +39,7 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
+import { useWorkerRecordCaseType } from "@/lib/doc/hooks/useCaseTypes";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
 import { useExpressionSlotContextBuilder } from "@/lib/doc/hooks/useExpressionSlotContext";
 import {
@@ -55,6 +56,7 @@ import type {
 } from "@/lib/domain";
 import { columnKindPropertyRequirement } from "@/lib/domain";
 import { bindWorkerColumn } from "@/lib/domain/columnRelation";
+import { withStandardCaseProperties } from "@/lib/domain/expression/context";
 import {
 	type PlatformFeatureId,
 	platformPickerLine,
@@ -74,7 +76,6 @@ import {
 	columnCardSchemas,
 	resolveColumnProperty,
 } from "./columnEditorSchemas";
-import { caseViewWorkerRecord } from "./columnSources";
 import { NO_SEARCH_INPUTS } from "./searchInputResolution";
 
 /**
@@ -178,9 +179,18 @@ export function ColumnEditor({
 					),
 		[moduleUuid, buildContext],
 	);
+	const workerRecord = useWorkerRecordCaseType();
 	const sourceCaseTypes = useMemo(
-		() => [...caseTypes, caseViewWorkerRecord(userProperties)],
-		[caseTypes, userProperties],
+		() =>
+			workerRecord === undefined
+				? caseTypes
+				: [
+						...caseTypes.filter(
+							(caseType) => caseType.name !== workerRecord.name,
+						),
+						...withStandardCaseProperties([workerRecord]),
+					],
+		[caseTypes, workerRecord],
 	);
 	const ctx = useMemo<ColumnEditContext>(
 		() => ({

@@ -421,7 +421,7 @@ describe("the worker's record as a target", () => {
 		]);
 	});
 
-	it("refuses a save to a worker detail the app doesn't declare", () => {
+	it("admits a custom worker case property without a worker profile declaration", () => {
 		const { doc } = fixture("followup", {
 			operations: () => [
 				own(),
@@ -429,11 +429,6 @@ describe("the worker's record as a target", () => {
 					writes: [{ property: "nickname", value: read("name") }],
 				}),
 			],
-		});
-		const [finding] = findings(doc, "USERCASE_WRITE_UNDECLARED_PROPERTY");
-		expect(finding?.details).toMatchObject({
-			property: "nickname",
-			operationUuid: OP("me"),
 		});
 		expect(findings(doc, "CASE_OPERATION_RESERVED_CASE_TYPE")).toEqual([]);
 		expect(findings(doc, "CASE_OPERATION_UNKNOWN_PROPERTY")).toEqual([]);

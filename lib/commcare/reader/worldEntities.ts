@@ -215,28 +215,12 @@ function onePerKey(names: readonly string[]): readonly string[] {
 	});
 }
 
-/**
- * The slugs a reading declares worker properties for, of the names its logic reads of the worker
- * (`read`) and the names its writes of the worker's record save to (`written`), each a slug Nova
- * can hold (`holdsWorkerProperty`), in code-unit order. Two names that differ only in their
- * capitalization are two names to CommCare (Core's session user data and the worker's case hold
- * each by its own element, `SessionInstanceBuilder.addUserProperties`, and HQ's user-case sync
- * writes each key as it stands, `callcenter/sync_usercase.py::_get_user_case_fields`), but one
- * to CommCare HQ's user-data schema and the gate (`foldKey`), so a reading declares one of them:
- * the first written in code-unit order where a write names one, since the gate holds a write of
- * the worker's record to a declared property (`validateWorkerRecordProperty`); else the first
- * read from the session (`session`, a subset of `read`), since the gate holds a session read of
- * worker information only by identity (`undeclared-worker-field`); else the first read. A read
- * of another from the worker's own case stays the name-backed read the parser binds where a
- * held property spells its slug in other letters only
- * (`xpath/referenceBindings.ts::formUserProperty`), a session read of another is refused at its
- * slot (`workerDataNameRefused`), and a write of another is refused
- * (`caseManagement/index.ts::refuseWritesOfFoldedWorkerNames`).
- */
-export function heldWorkerSlugs(
+/** HQ profile slugs are case-insensitively unique. Prefer a session read
+ * when the same name is also read from the case. Case keys retain their
+ * exact spelling independently of this choice. */
+function heldWorkerSlugs(
 	read: readonly string[],
-	written: readonly string[],
-	session: readonly string[] = [],
+	session: readonly string[],
 ): readonly string[] {
 	const keys = new Set<string>();
 	const take = (names: readonly string[]) => {
@@ -246,7 +230,7 @@ export function heldWorkerSlugs(
 		for (const slug of taken) keys.add(foldKey(slug));
 		return taken;
 	};
-	return distinct([...take(written), ...take(session), ...take(read)]);
+	return distinct([...take(session), ...take(read)]);
 }
 
 /** Whether a location property can take `slug` as the gate holds one: its schema's slug and
@@ -301,8 +285,7 @@ export function workerDataNameRefused(
 /**
  * The worker properties and the location properties an app's logic reads,
  * from what the first pass over its expressions met: a worker property for
- * each name read of the worker's own data, or written to the worker's
- * record, that `heldWorkerSlugs` holds, and a location property for each
+ * each eligible name read of the worker's own data, and a location property for each
  * slug read as a place's `location_data` that the gate takes for one
  * (`holdsLocationProperty`), one of each `foldKey`, the first
  * in code-unit order (HQ's location fields compare slugs as worker fields
@@ -331,7 +314,6 @@ export function worldEntitiesFromReads(
 		worldReads.userFields.filter(
 			(slug) => !worldReads.writtenUserFields?.includes(slug),
 		),
-		[],
 		worldReads.sessionUserFields ?? [],
 	)) {
 		const claim = claims.claim(externalKey.userProperty(slug), whereText(APP));

@@ -12,31 +12,12 @@ import {
 	type PropertyColumn,
 	sameColumnVia,
 	USERCASE_CASE_TYPE,
-	type UserProperty,
 } from "@/lib/domain";
 import {
 	CASE_LIST_LINK_NAME_PATTERN,
 	declaredCaseRelations,
 } from "@/lib/domain/caseRelations";
-import { withStandardCaseProperties } from "@/lib/domain/expression/context";
 import { humanizeId } from "@/lib/domain/idSlug";
-import { usercaseCaseType } from "@/lib/domain/usercase";
-
-/** Case views may read the worker's own record, including worker information
- * declared in this app. It stays outside the types a menu can manage. */
-export function caseViewWorkerRecord(
-	properties: readonly UserProperty[],
-): CaseType {
-	const userProperties = Object.fromEntries(
-		properties.map((property) => [property.uuid, property]),
-	);
-	const [record] = withStandardCaseProperties([
-		usercaseCaseType({ userProperties }),
-	]);
-	if (!record)
-		throw new Error("The case-view catalog lost the worker’s record.");
-	return record;
-}
 
 /** One case a column can read from: its walk (none for this case), the case
  *  type it reaches, and what the picker calls it. */

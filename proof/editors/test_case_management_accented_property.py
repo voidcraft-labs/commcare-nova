@@ -237,8 +237,18 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
 
 
 @pytest.mark.reader("android")
-@pytest.mark.parametrize("target", ["child", "worker"])
-def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq, editor_driver, target):
+@pytest.mark.parametrize(("target", "keys", "round_trip"), [
+    pytest.param("child", ("notaЖ",), True, id="child"),
+    pytest.param("worker", ("notaЖ",), True, id="worker"),
+    pytest.param("worker", ("region", "Region", "Status", "commcare_role", "xml_note", "user_type", "w" + "e" * 254),
+                 True, id="worker-case-only-keys"),
+    pytest.param("worker", ("first_name", "username", "email"), False, id="worker-profile-keys"),
+    pytest.param("worker", ("external_id",), False, id="worker-external-id"),
+    pytest.param("worker", ("hq_user_id",), False, id="worker-hq-user-id"),
+])
+def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(
+    hq, editor_driver, target, keys, round_trip,
+):
     from proof.android import observe
     from proof.editors import pages, vellum
     from proof.editors.conftest import write_evidence
@@ -250,7 +260,7 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
     from proof.observe import casedata
     from proof.observe.record import Blobs
 
-    key = "notaЖ"
+    key = keys[0]
     position = 0 if target == "child" else 1
     question = "/data/first_member" if target == "child" else "/data/visit_note"
     target_type = "member" if target == "child" else "commcare-user"
@@ -258,10 +268,8 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
 
     def change(actions):
         mapping = {"question_path": question, "update_mode": "always", "doc_type": "ConditionalCaseUpdate"}
-        if target == "child":
-            actions["subcases"][0]["case_properties"][key] = mapping
-        else:
-            actions["usercase_update"]["update"][key] = mapping
+        writes = actions["subcases"][0]["case_properties"] if target == "child" else actions["usercase_update"]["update"]
+        writes.update({name: dict(mapping) for name in keys})
 
     def stored_mapping(state, app_id):
         actions = operations.held_app(state, app_id).get_module(0).get_form(position).actions
@@ -273,7 +281,7 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
         _pages.save_case_management(
             author, app_id, 0, position, change=change, what=f"map an answer to the {target} case",
         )
-        assert stored_mapping(state, app_id)[key].question_path == question
+        assert all(stored_mapping(state, app_id)[name].question_path == question for name in keys)
         form = operations.held_app(state, app_id).get_module(0).get_form(position)
         case_management = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
         write_evidence(f"unicode-{target}-case-management", {
@@ -287,7 +295,7 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
             "keys": list(stored_mapping(state, app_id)),
         })
         assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
-        assert stored_mapping(state, app_id)[key].question_path == question
+        assert all(stored_mapping(state, app_id)[name].question_path == question for name in keys)
 
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(_case(SELECTED, _create("household", "Member household")).encode()))
@@ -312,20 +320,49 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
                 assert receipt["form"]["normal"] and receipt["form"]["xmlns"] == form.xmlns, receipt
                 [block] = [
                     item for item in etree.fromstring(submission).iter(f"{{{CASE}}}case")
-                    if item.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == ANSWER
+                    if all(item.findtext(f"{{{CASE}}}update/{{{CASE}}}{name}") == ANSWER for name in keys)
                 ]
                 case_id = block.get("case_id")
                 row = receipt["cases"][case_id]
-                assert row["type"] == target_type and row["properties"][key] == ANSWER, receipt
+                assert row["type"] == target_type, receipt
                 if target == "worker":
                     assert case_id == release.usercase_id
+                    from corehq.apps.callcenter.sync_usercase import _get_sync_usercase_helper
+                    from corehq.form_processor.models import CommCareCase
+
+                    submitted = CommCareCase.objects.get_case(case_id, release.domain)
+                    assert all(
+                        (submitted.external_id if name == "external_id" else submitted.case_json.get(name)) == ANSWER
+                        for name in keys
+                    ), (submitted.external_id, submitted.case_json)
+                    sync = _get_sync_usercase_helper(release.worker, release.domain, target_type, release.worker.get_id)
+                    blocks = [etree.fromstring(item.as_text().encode()) for item in sync.case_blocks]
+                    if any(name in keys for name in ("external_id", "hq_user_id")):
+                        assert submitted.external_id == ANSWER
+                        assert len(blocks) == 1 and blocks[0].find(f"{{{CASE}}}create") is not None
+                        assert blocks[0].get("case_id") != case_id
+                    elif not round_trip:
+                        [profile] = blocks
+                        assert profile.get("case_id") == case_id
+                        assert all(profile.findtext(f"{{{CASE}}}update/{{{CASE}}}{name}") != ANSWER for name in keys)
+                    elif blocks:
+                        assert all(block.find(f"{{{CASE}}}update/{{{CASE}}}{name}") is None
+                                   for block in blocks for name in keys)
+                    write_evidence(f"worker-{keys[0]}-{stage}-profile-sync", {
+                        "caseId": case_id, "externalId": submitted.external_id,
+                        "stored": submitted.case_json, "nextSync": [etree.tostring(item, encoding="unicode") for item in blocks],
+                    })
                 else:
+                    assert row["properties"][key] == ANSWER, receipt
                     assert block.findtext(f"{{{CASE}}}index/{{{CASE}}}parent") in receipt["cases"]
 
         observe_submission("hq")
+        if not round_trip:
+            return
+
         def check_imported(source):
             if target == "worker":
-                assert all(prop["slug"] != key for prop in source.get("userProperties", {}).values())
+                assert all(prop["slug"] not in keys for prop in source.get("userProperties", {}).values())
             return []
 
         later_review = republish_linked_form(
@@ -333,7 +370,7 @@ def test_installed_android_keeps_a_unicode_basic_mapping_on_each_case_target(hq,
             capture_source=lambda value: write_evidence(f"unicode-basic-{target}-reader-source", value),
             extra_mutations=check_imported,
         )
-        assert stored_mapping(state, app_id)[key].question_path == question
+        assert all(stored_mapping(state, app_id)[name].question_path == question for name in keys)
         observe_submission("nova-reopened")
         later_review()
 

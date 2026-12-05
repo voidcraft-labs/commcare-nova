@@ -13,6 +13,7 @@
 
 "use client";
 
+import { useMemo } from "react";
 import {
 	type CasePropertyDataType,
 	type CaseType,
@@ -21,12 +22,29 @@ import {
 	propertyAgreedType,
 } from "@/lib/domain";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { useBlueprintDoc } from "./useBlueprintDoc";
+import { usercaseCaseType } from "@/lib/domain/usercase";
+import { useBlueprintDoc, useBlueprintDocShallow } from "./useBlueprintDoc";
 
 const EMPTY: readonly CaseType[] = [];
 
 export function useCaseTypes(): CaseType[] {
 	return useBlueprintDoc((s) => s.caseTypes ?? (EMPTY as CaseType[]));
+}
+
+/** The worker case fields offered when choosing a case destination. */
+export function useWorkerRecordCaseType(enabled = true): CaseType | undefined {
+	const source = useBlueprintDocShallow((doc) =>
+		enabled
+			? {
+					forms: doc.forms,
+					formOrder: doc.formOrder,
+					modules: doc.modules,
+					moduleOrder: doc.moduleOrder,
+					userProperties: doc.userProperties,
+				}
+			: undefined,
+	);
+	return useMemo(() => source && usercaseCaseType(source), [source]);
 }
 
 /**
