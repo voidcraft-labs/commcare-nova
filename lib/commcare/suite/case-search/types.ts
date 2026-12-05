@@ -6,6 +6,8 @@
 // `WireShape` is Nova-internal: the flags are the authored workflow's
 // spelling, one shape for every platform.
 
+import { type Module, moduleFormsReadSearch } from "@/lib/domain/modules";
+
 /**
  * The three wire flags the orchestrator and case-list short-detail
  * emitter consume. Each lands in a specific CCHQ wire slot:
@@ -55,4 +57,14 @@ export function searchInputInstanceId(
 	wire: Pick<WireShape, "inlineSearch" | "resultsName">,
 ): `search-input:${ReturnType<typeof searchStorageInstance>}` {
 	return `search-input:${searchStorageInstance(wire)}`;
+}
+
+/** The answers created by this menu's own Search query. */
+export function searchInputInstanceForModule(
+	module: Module,
+): ReturnType<typeof searchInputInstanceId> {
+	return searchInputInstanceId({
+		inlineSearch: moduleFormsReadSearch(module),
+		resultsName: module.searchResultsName,
+	});
 }

@@ -28,6 +28,7 @@ export function compileChoiceProjection(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
+	definitions: readonly LookupTableDefinition[],
 	role: ChoiceRole,
 	expression: Expression,
 	entry?: ChoiceFormEntry,
@@ -56,13 +57,18 @@ export function compileChoiceProjection(
 								? "search_choice_value"
 								: "search_choice_sort",
 				};
+	const tables = definitions.map((definition) =>
+		definition.id === table.id ? table : definition,
+	);
 	const types = slotContext(
 		doc,
 		ref,
-		new Map([[table.id, lookupReadTypes(table)]]),
+		new Map(
+			tables.map((definition) => [definition.id, lookupReadTypes(definition)]),
+		),
 	);
 	if (!types) throw new Error("The projected choice has no form context.");
-	const naming = lookupWireNaming([table]);
+	const naming = lookupWireNaming(tables);
 	const wire = toWireNodes(expression, {
 		target: "preview",
 		form: entry?.projection,

@@ -1105,9 +1105,17 @@ export function checkExpression(
 			expression.kind === "term" &&
 			expression.term.kind === "form-case" &&
 			CASTING_PROPERTY_TYPES.has(expectation.type as CasePropertyDataType);
+		const formatsFixtureCount =
+			ctx.slot.entity === "module" &&
+			(ctx.slot.slot === "search_input_default" ||
+				ctx.slot.slot === "search_input_hidden_value") &&
+			expectation.type === "text" &&
+			expression.kind === "count" &&
+			searchStartingValueReadsFixture(expression);
 		if (
 			data !== undefined &&
 			!castsCaseText &&
+			!formatsFixtureCount &&
 			!typesCompatible(data, expectation.type)
 		)
 			errors.push({
@@ -1576,6 +1584,11 @@ function admission(
 					restoredQuery(expression.via)))
 		)
 			return undefined;
+		const searchStartingValue =
+			ctx.slot.slot === "search_input_default" ||
+			ctx.slot.slot === "search_input_hidden_value";
+		if (searchStartingValue && searchStartingValueReadsFixture(expression))
+			return undefined;
 		// A server search reads a query of the device's data in a value the
 		// device works out before the search runs: held for import, and
 		// admitted only there (`csqlFindings`).
@@ -1732,6 +1745,20 @@ function admission(
 	if (expression.kind === "term") return termAdmission(expression.term, ctx);
 	return undefined;
 }
+function searchStartingValueReadsFixture(expression: Expression): boolean {
+	const collection =
+		expression.kind === "count" && !isRelationPath(expression.via)
+			? expression.via
+			: expression.kind === "project"
+				? expression.of
+				: expression;
+	return (
+		collection.kind === "worker-groups" ||
+		collection.kind === "locations" ||
+		collection.kind === "table-rows"
+	);
+}
+
 /** The case list's search text: a form's questions and Connect settings read
  * it, and only where the entry opens after exactly one case list, whose
  * search box Android keeps on the frame (`SessionInstanceBuilder.addUserQueryData`). */
@@ -2584,13 +2611,17 @@ export function expressionRowScope(
 		} as RowScope;
 	}
 	if (expression.kind === "worker-groups")
-		return "kind" in ctx
-			? { kind: "worker-group" }
-			: { kind: "worker-group", root: "worker-groups" };
+		return expression.rootOnly
+			? undefined
+			: "kind" in ctx
+				? { kind: "worker-group" }
+				: { kind: "worker-group", root: "worker-groups" };
 	if (expression.kind === "locations")
-		return "kind" in ctx
-			? { kind: "location" }
-			: { kind: "location", root: "locations" };
+		return expression.rootOnly
+			? undefined
+			: "kind" in ctx
+				? { kind: "location" }
+				: { kind: "location", root: "locations" };
 	if (expression.kind === "project")
 		return expressionRowScope(expression.of, ctx);
 	if (expression.kind !== "cases") return undefined;
@@ -3299,7 +3330,16 @@ function inferNode(
 		case "worker-groups":
 		case "locations": {
 			const row = expressionRowScope(expression, ctx);
-			const scoped = row === undefined ? ctx : rebind(ctx, row as RowScope);
+			const root =
+				(expression.kind === "worker-groups" ||
+					expression.kind === "locations") &&
+				expression.rootOnly;
+			const scoped =
+				root && "slot" in ctx
+					? withProjectedNode(ctx, expression)
+					: row === undefined
+						? ctx
+						: rebind(ctx, row as RowScope);
 			const whereTypes = expression.where.map((where, index) =>
 				inferAt(
 					where,
@@ -3315,6 +3355,7 @@ function inferNode(
 				"profile" in ctx
 			)
 				searchResultsRowFindings(expression, ctx, whereTypes, errors);
+			if (root) return nodes("text", "string", "one");
 			return nodes(
 				expression.kind === "cases"
 					? "case"
@@ -4258,6 +4299,24 @@ function inferTerm(
 			return nodes("text", "string");
 		}
 		case "table-column": {
+			if (term.lookupRowParentDepth) {
+				const source = "slot" in ctx ? ctx.projectedLookupColumn : undefined;
+				const type = lookupReadType(
+					ctx.lookupTables.get(term.tableId),
+					term.columnId,
+				);
+				return "slot" in ctx &&
+					isQueriedChoiceSlot(ctx.slot.slot) &&
+					source?.tableId === term.tableId &&
+					source.parentRowDepth === term.lookupRowParentDepth &&
+					!term.relativeToValue &&
+					type !== undefined
+					? nodes(type, "string")
+					: fail(
+							"lookup-table-scope",
+							"Choose a column from the row that supplied this lookup value.",
+						);
+			}
 			if (term.relativeToValue) {
 				const source = "slot" in ctx ? ctx.projectedLookupColumn : undefined;
 				const read = term.columnId;

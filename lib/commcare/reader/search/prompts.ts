@@ -78,6 +78,7 @@ import {
 	lookupReadNames,
 	lookupReadPath,
 } from "../../lookup/readPath";
+import { isSearchChoiceFixture } from "../../queriedChoices";
 import { isBuiltInSearchSetting } from "../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
@@ -334,6 +335,22 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		"schema:Itemset.instance_id",
 	),
 	itemsetParentPath: refuse(`${S}choice-binding-climbs-to-a-parent`, null),
+	itemsetUnknownAnswersNodeset: refuse(
+		`${S}choice-reads-an-unavailable-search-answer-instance`,
+		"schema:Itemset.nodeset",
+	),
+	itemsetUnknownAnswersLabel: refuse(
+		`${S}choice-reads-an-unavailable-search-answer-instance`,
+		"schema:Itemset.label",
+	),
+	itemsetUnknownAnswersValue: refuse(
+		`${S}choice-reads-an-unavailable-search-answer-instance`,
+		"schema:Itemset.value",
+	),
+	itemsetUnknownAnswersSort: refuse(
+		`${S}choice-reads-an-unavailable-search-answer-instance`,
+		"schema:Itemset.sort",
+	),
 	itemsetTranslationEndsEarly: refuse(
 		`${S}choice-translation-key-label-closes-early`,
 		"schema:Itemset.label",
@@ -2192,6 +2209,25 @@ function readPrompt(
 				const parentBinding = (
 					["nodeset", "label", "value", "sort"] as const
 				).find((key) => itemsetBindingClimbs(parse(itemset[key], true)));
+				const choiceBindings = [
+					["nodeset", P.itemsetUnknownAnswersNodeset],
+					["label", P.itemsetUnknownAnswersLabel],
+					["value", P.itemsetUnknownAnswersValue],
+					["sort", P.itemsetUnknownAnswersSort],
+				] as const;
+				const namedResults = sourceFactories(ctx.input).namedResults;
+				const unknownAnswers = choiceBindings.find(([key]) => {
+					const syntax = parse(itemset[key], true);
+					return (
+						syntax !== undefined &&
+						[...instanceIdsIn(syntax)].some(
+							(id) =>
+								id.startsWith("search-input:results:") &&
+								id !== "search-input:results:inline" &&
+								!namedResults.has(id.slice("search-input:".length)),
+						)
+					);
+				});
 				const nameRefusal = source?.undiscovered
 					? undiscoveredLookupName(source.tag)
 					: table === undefined || source === undefined
@@ -2221,6 +2257,11 @@ function readPrompt(
 				} else if (scheme !== undefined && scheme !== "item-list") {
 					// An instance of another scheme, which HQ's build refuses.
 					const raised = refuseWith("instance_id", P.itemsetScheme, cursor);
+					cover(cursor, ITEMSET_KEYS, raised);
+					cover(prompt, ["input_"], raised);
+				} else if (unknownAnswers !== undefined) {
+					const [key, claim] = unknownAnswers;
+					const raised = refuseWith(key, claim, cursor, named);
 					cover(cursor, ITEMSET_KEYS, raised);
 					cover(prompt, ["input_"], raised);
 				} else if (translationLabel?.includes(")")) {
@@ -2675,7 +2716,7 @@ function readPrompt(
 		const choiceScope =
 			selection &&
 			instanceIdsIn(selection).some(
-				(id) => id.startsWith("item-list:") && !suiteSources.has(id),
+				(id) => isSearchChoiceFixture(id) && !suiteSources.has(id),
 			)
 				? [suiteSearchScope(module.index)]
 				: undefined;

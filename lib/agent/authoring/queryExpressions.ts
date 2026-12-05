@@ -27,6 +27,7 @@ import {
 	type Term,
 	termSchema,
 	valueSchema,
+	workerGroupFieldSchema,
 } from "@/lib/domain/expression/types";
 import {
 	FUNCTION_REGISTRY,
@@ -482,6 +483,17 @@ function compiler(bindings: QueryBindings) {
 					ownerCaseType: string(args[1]),
 				};
 			}
+			if (name === "worker-group-field") {
+				const field = string(args[0]);
+				return {
+					kind: "worker-group-field",
+					field: workerGroupFieldSchema.parse(
+						field === "key" || field === "value"
+							? { detail: field, ...(args[1] && { key: string(args[1]) }) }
+							: field,
+					),
+				};
+			}
 			if (name === "place-field")
 				return {
 					kind: "location-field",
@@ -802,6 +814,10 @@ function compiler(bindings: QueryBindings) {
 						"device-record-at",
 						"cases",
 						"table-rows",
+						"places",
+						"places-root",
+						"worker-groups",
+						"worker-groups-root",
 						"search",
 					].includes(operand.name))
 			) {
@@ -883,9 +899,18 @@ function compiler(bindings: QueryBindings) {
 				where: args.slice(1).map(rows.predicate),
 			};
 		}
-		if (name === "places") {
+		if (
+			name === "places" ||
+			name === "places-root" ||
+			name === "worker-groups" ||
+			name === "worker-groups-root"
+		) {
 			arity(name, args);
-			return { kind: "locations", where: [] };
+			return {
+				kind: name.startsWith("places") ? "locations" : "worker-groups",
+				...(name.endsWith("-root") && { rootOnly: true as const }),
+				where: args.map(predicate),
+			};
 		}
 		if (name === "chosen-case") {
 			arity(name, args);

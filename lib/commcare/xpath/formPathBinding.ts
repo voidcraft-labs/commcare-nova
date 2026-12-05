@@ -49,7 +49,10 @@ import {
 } from "../formLinkProjection";
 import { bindLookupRead, lookupReadSyntax } from "../lookup/readPath";
 import { CASE_LIST_SEARCH_TEXT_DATA_NAME } from "../sessionContext";
-import { inlineSearchInstance } from "../suite/case-search/types";
+import {
+	inlineSearchInstance,
+	searchInputInstanceForModule,
+} from "../suite/case-search/types";
 import type { FormNodeProjection } from "./formNodeProjection";
 import { FormParseRefusal, refuse } from "./formParseIssues";
 import type { FormParseScope } from "./formParseScope";
@@ -790,6 +793,20 @@ function instancePath(
 		id.startsWith("search-input:results:") ||
 		(searchChoice && id === "search-input")
 	) {
+		if (
+			searchChoice &&
+			id !== "search-input" &&
+			context.slot.entity === "module" &&
+			id !==
+				searchInputInstanceForModule(
+					binder.scope.doc.modules[context.slot.uuid],
+				)
+		)
+			refuse(
+				"search-answer-unloaded",
+				whole,
+				"This choice path needs the answers from this Search.",
+			);
 		// Core builds this instance as <input><field name="…">answer</field>
 		// …</input> (`VirtualInstances.java::buildSearchInputInstance`), so an
 		// answer is read as /input/field[@name = '<name>'] with the name quoted.
@@ -1041,6 +1058,25 @@ function instancePath(
 				? context.facts.moduleCaseTypes.get(source)
 				: undefined;
 		row = searched === undefined ? typed : { ...typed, caseType: searched };
+	} else if (
+		(id === "groups" || id === "locations") &&
+		steps.length === 1 &&
+		name(steps[0].node)?.name === id &&
+		!name(steps[0].node)?.attribute
+	) {
+		const root: Expression = {
+			kind: id === "groups" ? "worker-groups" : "locations",
+			rootOnly: true,
+			where: [],
+		};
+		const scoped = withProjectedNode(context, root);
+		return binder.remember(
+			{
+				...root,
+				where: steps[0].where.map((test) => binder.bind(test, scoped)),
+			},
+			whole,
+		);
 	} else if (id === "groups") {
 		if (
 			!plain(steps[0], "groups") ||
@@ -1443,6 +1479,29 @@ function bindFormNodePath(
 				context.slot.slot !== "search_choice_rows" &&
 				isQueriedChoiceSlot(context.slot.slot)))
 	) {
+		const lookupValue = context.projectedLookupColumn;
+		if (lookupValue && first?.node.kind === "parent") {
+			const parents = path.steps.findIndex(
+				({ node, where }) => node.kind !== "parent" || where.length > 0,
+			);
+			if (parents === lookupValue.parentRowDepth) {
+				const value = rowValue(
+					binder,
+					path.steps.slice(parents),
+					pushRowScope(context, {
+						kind: "table",
+						root: "table",
+						tableId: lookupValue.tableId,
+					}),
+					whole,
+				);
+				if (value.kind === "table-column")
+					return binder.term(
+						{ ...value, lookupRowParentDepth: lookupValue.parentRowDepth },
+						whole,
+					);
+			}
+		}
 		// Form emission writes the predicate's "." as "./." so HQ keeps
 		// the row context when it processes the expression.
 		if (
