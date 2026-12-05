@@ -39,7 +39,7 @@ import { serverOnlySearchSlot } from "./expression/profiles";
 import { walkSearchRuntimeValues } from "./expression/searchRuntimeValues";
 import { scalarDataType, typeOf } from "./expression/typeChecker";
 import type { CheckPath, Expression, SlotContextRef } from "./expression/types";
-import { walkExpressionNodes } from "./expression/walk";
+import { walkExpressionNodes, walkExpressionTerms } from "./expression/walk";
 import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
 import { inlineOptionsOf } from "./fields/selectOptionsSource";
@@ -937,9 +937,19 @@ function moduleUses(
 		const target = columnOwner(column.uuid);
 		const uses: PlatformFeatureUse[] = [...byOwner(target)];
 		const slot = (path: string) => `caseListConfig.columns[${index}].${path}`;
+		let readsSubmittedAnswer = false;
 		if (
 			column.kind === "calculated" &&
-			(column.searchResultDetail || column.searchResultCalculation) &&
+			column.searchResultCalculation &&
+			wanted("search-result-detail-text")
+		)
+			walkExpressionTerms(column.searchResultCalculation.expression, (term) => {
+				if (term.kind === "input" || term.kind === "search-field-nodes")
+					readsSubmittedAnswer = true;
+			});
+		if (
+			column.kind === "calculated" &&
+			(column.searchResultDetail || readsSubmittedAnswer) &&
 			wanted("search-result-detail-text")
 		)
 			uses.push(

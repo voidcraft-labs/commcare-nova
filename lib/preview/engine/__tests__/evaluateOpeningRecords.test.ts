@@ -68,105 +68,143 @@ function fixture() {
 	return { doc, formUuid: form.uuid, context };
 }
 
-it("freezes root case IDs after authored defaults and before HQ's opening assignments", async () => {
-	const key = testUuid("ready-case-key");
-	const first = testUuid("ready-case-first");
-	const second = testUuid("ready-case-second");
-	const doc = buildDoc({
-		appId: "eval",
-		caseTypes: [{ name: "person", properties: [] }],
-		modules: [
+it.each([false, true])(
+	"runs root case IDs in the data order before HQ preloads (positioned=%s)",
+	async (positioned) => {
+		const key = testUuid("ready-case-key");
+		const computed = testUuid("ready-case-computed");
+		const first = testUuid("ready-case-first");
+		const second = testUuid("ready-case-second");
+		const doc = buildDoc({
+			appId: "eval",
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									uuid: key,
+									id: "key",
+									kind: "text",
+									default_value: term(literal("initial")),
+								}),
+								f({
+									uuid: computed,
+									id: "computed",
+									kind: "hidden",
+									calculate: concat(
+										term(formField(key)),
+										term(literal("-computed")),
+									),
+								}),
+								...(positioned
+									? [
+											f({
+												kind: "case_change",
+												id: "first",
+												operationUuid: first,
+											}),
+											f({
+												kind: "case_change",
+												id: "second",
+												operationUuid: second,
+											}),
+										]
+									: []),
+							],
+						},
+					],
+				},
+			],
+		});
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const form = doc.forms[formUuid];
+		form.openingAssignments = [
 			{
-				name: "People",
+				uuid: testUuid("ready-case-preload"),
+				field: key,
+				source: { kind: "own" },
+				property: "case_name",
+			},
+		];
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				uuid: first,
+				id: "first",
+				action: "create",
 				caseType: "person",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
-				forms: [
-					{
-						name: "Visit",
-						type: "followup",
-						fields: [
-							f({
-								uuid: key,
-								id: "key",
-								kind: "text",
-								default_value: term(literal("initial")),
-							}),
-						],
-					},
-				],
+				...(positioned && {
+					placement: { kind: "save-to-case", path: ["first"] },
+				}),
+				target: {
+					kind: "new",
+					expr: concat(term(literal("case-")), term(formField(computed))),
+				},
+				name: term(literal("First case")),
 			},
-		],
-	});
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	const form = doc.forms[formUuid];
-	form.openingAssignments = [
-		{
-			uuid: testUuid("ready-case-preload"),
-			field: key,
-			source: { kind: "own" },
-			property: "case_name",
-		},
-	];
-	form.caseOperations = [
-		...(form.caseOperations ?? []),
-		{
-			uuid: first,
-			id: "first",
-			action: "create",
-			caseType: "person",
-			target: {
-				kind: "new",
-				expr: concat(term(literal("case-")), term(formField(key))),
+			{
+				uuid: second,
+				id: "second",
+				action: "create",
+				caseType: "person",
+				...(positioned && {
+					placement: { kind: "save-to-case", path: ["second"] },
+				}),
+				target: {
+					kind: "new",
+					expr: concat(idOf(first), term(literal("-detail"))),
+				},
+				name: term(literal("Second case")),
 			},
-			name: term(literal("First case")),
-		},
-		{
-			uuid: second,
-			id: "second",
-			action: "create",
-			caseType: "person",
-			target: {
-				kind: "new",
-				expr: concat(idOf(first), term(literal("-detail"))),
+		];
+		assertAdmittedPreviewDoc(doc);
+		const identity = previewAsMe({ id: "member", name: "Member" }, doc);
+		if (!identity) throw new Error("Expected the worker's identity.");
+		const cases = { rows: [person("p-1", "after-HQ-preload")], indices: [] };
+		const entryKey = "11111111-1111-4111-8111-111111111111";
+		const device = webAppsDevice();
+		const opened = await evaluateAuthorizedFormOpeningSnapshot(
+			doc,
+			{ formUuid, caseIds: ["p-1"], answers: [] },
+			{
+				identity,
+				device,
+				cases,
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
 			},
-			name: term(literal("Second case")),
-		},
-	];
-	assertAdmittedPreviewDoc(doc);
-	const identity = previewAsMe({ id: "member", name: "Member" }, doc);
-	if (!identity) throw new Error("Expected the worker's identity.");
-	const cases = { rows: [person("p-1", "after-HQ-preload")], indices: [] };
-	const entryKey = "11111111-1111-4111-8111-111111111111";
-	const device = webAppsDevice();
-	const opened = await evaluateAuthorizedFormOpeningSnapshot(
-		doc,
-		{ formUuid, caseIds: ["p-1"], answers: [] },
-		{
-			identity,
-			device,
-			cases,
-			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
-		},
-		{
-			entryKey,
-			includeActivity: false,
-			session: entrySessionData(doc, formUuid, {
-				appId: doc.appId,
+			{
 				entryKey,
-				boundCases: [{ caseId: "p-1" }],
-				menuSelections: {},
-				caseDatabase: cases,
-				session: previewSessionValues(identity, device),
-			}),
-		},
-	);
-	expect(opened.caseCreateIds).toEqual({
-		[first]: "case-initial",
-		[second]: "case-initial-detail",
-	});
-});
+				includeActivity: false,
+				session: entrySessionData(doc, formUuid, {
+					appId: doc.appId,
+					entryKey,
+					boundCases: [{ caseId: "p-1" }],
+					menuSelections: {},
+					caseDatabase: cases,
+					session: previewSessionValues(identity, device),
+				}),
+			},
+		);
+		const id = positioned ? "case-initial-computed" : "case-";
+		expect(opened.caseCreateIds).toEqual({
+			[first]: id,
+			[second]: `${id}-detail`,
+		});
+	},
+);
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
 	try {

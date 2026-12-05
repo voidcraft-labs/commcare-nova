@@ -368,6 +368,54 @@ describe("media on a text", () => {
 		expect(reading.ctx.facts.pendingMedia).toEqual([]);
 	});
 
+	it.each(["no-hint", "text-only", "missing-file", "translated-file"] as const)(
+		"retains exact hint packaging by language when another control uses its file (%s)",
+		async (scenario) => {
+			const path = "jr://file/commcare/h.png";
+			const frenchPath =
+				scenario === "missing-file"
+					? "jr://file/commcare/missing.png"
+					: scenario === "translated-file"
+						? "jr://file/commcare/h-fr.png"
+						: undefined;
+			let french = texts({ hint: frenchPath });
+			if (scenario === "no-hint")
+				french = french.replace(
+					'<text id="q-hint"><value>H</value></text>',
+					"",
+				);
+			const xml = source({ en: texts({ hint: path }), fr: french });
+			const options = {
+				langs: ["en", "fr"],
+				media: index,
+				translations: { en: { "modules.m0.icon": path } },
+			};
+			const active = await readForm(xml, {
+				...options,
+				menuImage: "jr://file/commcare/ordinary.png",
+			});
+			expect(field(active, "q").retainedMedia).toEqual({
+				hint: {
+					image: "asset-h.png",
+					mediaByLanguage: {
+						fra: {
+							image: scenario === "translated-file" ? "asset-h-fr.png" : null,
+						},
+					},
+				},
+			});
+			if (scenario === "missing-file")
+				expect(active.ctx.facts.pendingMedia).toContainEqual(
+					expect.objectContaining({ path: frenchPath, slot: "unheld_itext" }),
+				);
+			const unused = await readForm(xml, options);
+			expect(field(unused, "q").retainedMedia).toBeUndefined();
+			expect(unused.ctx.facts.unheldMedia).toContainEqual(
+				expect.objectContaining({ path, slot: "unheld_itext" }),
+			);
+		},
+	);
+
 	it("hands an unheld slot's path with no file off as unheld_itext", async () => {
 		const reading = await readForm(
 			source({

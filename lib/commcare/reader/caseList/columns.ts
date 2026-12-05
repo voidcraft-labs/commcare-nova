@@ -1444,6 +1444,7 @@ export interface ColumnOptions {
 	 *  (`helpers/validators.py::ModuleBaseValidator.validate_detail_columns`). */
 	readonly searchInstancesRead: boolean;
 	readonly standaloneResultDetailText?: boolean;
+	readonly standaloneResultCalculation?: boolean;
 	readonly calculatedSearchInputInstance?: string;
 	readonly standaloneAndroidAnswers?: ReadonlySet<string>;
 	readonly inlineResultProperty?: boolean;
@@ -2039,7 +2040,8 @@ function readColumn(
 		const result = readSearchResultFormula(field.text, {
 			roster: "results",
 			inputInstance: options.calculatedSearchInputInstance,
-			searchOnly: options.standaloneResultDetailText || screen === "short",
+			searchOnly:
+				options.standaloneResultCalculation === true || screen === "short",
 		});
 		if (result) {
 			const mapped =

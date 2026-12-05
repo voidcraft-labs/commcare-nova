@@ -1171,6 +1171,18 @@ export const formSchema = z.strictObject({
 	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
 	/** Adopted assignments keep their saved map order when questions move. */
 	heldOpeningOrder: z.literal(true).optional(),
+	/** Adopted root case-change groups can have different positions in the
+	 * submitted data and in the form editor's controls. */
+	rootCaseChanges: z
+		.array(
+			z.strictObject({
+				group: z.string().min(1),
+				defaultPosition: z.enum(["first", "last"]),
+				beforeDataField: z.union([uuidSchema, z.literal("end")]).optional(),
+				beforeControlField: z.union([uuidSchema, z.literal("end")]).optional(),
+			}),
+		)
+		.optional(),
 	/** The opened record's saved assignment map in an adopted basic form.
 	 * Its case editor preserves that map. New forms get an editor with an
 	 * Add property control for these values. */
