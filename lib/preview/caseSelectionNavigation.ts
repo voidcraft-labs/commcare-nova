@@ -1,9 +1,29 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { advancedMenuChainIndex } from "@/lib/domain/advancedModule";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	basicMenuSelectionPath,
+	menuWithInheritedCaseSettings,
+} from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import type { ParentCaseSelection } from "./engine/caseDataBindingTypes";
+
+/** A Basic shared entry reads the source's ancestry but can use a different
+ * screen for its immediate parent. Advanced entries keep their own named
+ * chain. Both are returned in worker selection order. */
+export function previewCaseSelectionPath(doc: BlueprintDoc, moduleUuid: Uuid) {
+	if (!menuEmittedAdvanced(doc, moduleUuid))
+		return basicMenuSelectionPath(doc, moduleUuid);
+	const path: ReturnType<typeof basicMenuSelectionPath> = [];
+	const seen = new Set<Uuid>();
+	let current: Uuid | undefined = moduleUuid;
+	while (current && !seen.has(current)) {
+		path.unshift({ source: current, detail: current });
+		seen.add(current);
+		current = doc.modules[current]?.parentCaseModuleUuid;
+	}
+	return path;
+}
 
 /** The running Results row action, shared by the browser and app tests. */
 export function caseSelectionRowAction(args: {
@@ -79,10 +99,11 @@ export function parentCaseConstraint(
 ): ParentCaseSelection | undefined {
 	if (parentCase === undefined) return undefined;
 	const index = parentCaseIndex(doc, moduleUuid);
-	const parentUuid = doc.modules[moduleUuid]?.parentCaseModuleUuid;
+	const parentUuid = previewCaseSelectionPath(doc, moduleUuid).at(-2)?.source;
 	const additionalCaseTypes =
 		index === undefined && parentUuid
-			? doc.modules[parentUuid]?.caseListConfig?.additionalCaseTypes
+			? menuWithInheritedCaseSettings(doc, parentUuid)?.caseListConfig
+					?.additionalCaseTypes
 			: undefined;
 	return {
 		caseType: parentCase.caseType,

@@ -5599,6 +5599,9 @@ describe("engine → builder → executor acceptance", () => {
 		["advanced", "", true, false, false],
 		["advanced", "Completed", true, false, false],
 		["basic", "Completed", true, false, "literal"],
+		["basic", "Completed", true, false, "unpadded"],
+		["basic", "Completed", true, false, "crossing-offset"],
+		["basic", "Completed", true, false, "microseconds"],
 		["basic", "Completed", true, false, "start"],
 		["basic", "Completed", true, false, "start-branch"],
 		["advanced", "Completed", true, false, "unzoned"],
@@ -5635,6 +5638,9 @@ describe("engine → builder → executor acceptance", () => {
 					clock: "form-completion",
 				}),
 				literal: term(literal(originalTime)),
+				unpadded: term(literal("2026-4-5T12:34:56.000Z")),
+				"crossing-offset": term(literal("2026-04-05T01:34:56.000+05:30")),
+				microseconds: term(literal("2026-04-05T12:34:56.9999999Z")),
 				unzoned: term(literal(originalTime.slice(0, -1))),
 			} as const;
 			form.caseOperations = [
@@ -5727,7 +5733,13 @@ describe("engine → builder → executor acceptance", () => {
 					.where("case_id", "=", SESSION_CASE)
 					.executeTakeFirstOrThrow();
 				expect(stored).toEqual({
-					closed_on: new Date(originalTime),
+					closed_on: new Date(
+						customAttribution === "crossing-offset"
+							? "2026-04-04T20:04:56.000Z"
+							: customAttribution === "microseconds"
+								? "2026-04-05T12:34:56.999Z"
+								: originalTime,
+					),
 					closed_by: attributedWorker,
 					modified_by: ACTOR,
 				});
@@ -5738,9 +5750,20 @@ describe("engine → builder → executor acceptance", () => {
 					new Date(
 						customAttribution === "unzoned"
 							? "2026-04-05T19:34:56.000Z"
-							: originalTime,
+							: customAttribution === "crossing-offset"
+								? "2026-04-05T20:04:56.000Z"
+								: customAttribution === "microseconds"
+									? "2026-04-05T12:34:56.999Z"
+									: originalTime,
 					),
 				);
+				if (customAttribution === "microseconds") {
+					const { rows } = await sql<{ precise: string }>`
+						SELECT to_char(closed_on AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS precise
+						FROM cases WHERE app_id = ${APP_ID} AND case_id = ${SESSION_CASE}
+					`.execute(db);
+					expect(rows).toEqual([{ precise: "2026-04-05T12:34:56.999999" }]);
+				}
 			}
 		},
 	);

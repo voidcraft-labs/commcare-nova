@@ -2,7 +2,10 @@
 
 import { z } from "zod";
 import { iconRefSchema } from "./builtinIcons";
-import { authoredCasePropertyNameSchema } from "./casePropertyName";
+import {
+	authoredCasePropertyNameSchema,
+	readCasePropertyNameSchema,
+} from "./casePropertyName";
 import { formEntryPointSchema } from "./entryPoints";
 import {
 	conditionSchema,
@@ -608,7 +611,7 @@ export const formOpeningAssignmentSchema = z.strictObject({
 export type FormOpeningAssignment = z.infer<typeof formOpeningAssignmentSchema>;
 
 export const caseOperationWriteSchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
+	property: readCasePropertyNameSchema,
 	value: valueSchema,
 	condition: conditionSchema.optional(),
 	/** Follow these links from the selected record using the worker’s opening snapshot. */
@@ -642,7 +645,7 @@ export type CaseOperationWrite = {
  * validator refuses.
  */
 export const caseWriteKeySchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
+	property: readCasePropertyNameSchema,
 	via: caseWriteViaSchema.optional(),
 });
 export type CaseWriteKey = {

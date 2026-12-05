@@ -75,6 +75,7 @@ export async function evaluatePostSubmissionSnapshot(
 	const form = doc.forms[args.formUuid];
 	if (!moduleUuid || !form)
 		throw new FormEvaluationInputError("The submitted form is unavailable.");
+	const routeModuleUuid = context.session?.routeModuleUuid ?? moduleUuid;
 	const caseType = doc.modules[moduleUuid].caseType;
 	const ids = args.result.primaryCaseIds;
 	let caseData =
@@ -113,6 +114,7 @@ export async function evaluatePostSubmissionSnapshot(
 	 * the form read, created cases included. */
 	const entry = entrySessionData(doc, args.formUuid, {
 		appId: context.session?.appId,
+		routeModuleUuid,
 		lookupData: previewLookupData(context.lookup),
 		entryKey: args.mutation.entryKey,
 		boundCases:
@@ -131,6 +133,7 @@ export async function evaluatePostSubmissionSnapshot(
 	const input = {
 		doc,
 		formUuid: args.formUuid,
+		routeMenuUuid: routeModuleUuid,
 		session: previewSessionValues(context.identity, context.device),
 		usercase: context.identity.usercase,
 		sessionDatums: afterSubmitSessionDatums(
@@ -209,7 +212,7 @@ export async function evaluatePostSubmissionSnapshot(
 			const collection = automaticLinkedCaseCollection({
 				choice,
 				doc,
-				sourceModuleUuid: moduleUuid,
+				sourceModuleUuid: routeModuleUuid,
 				sourceFormType: form.type,
 				sourceFormUuid: args.formUuid,
 				submittedCases,
@@ -294,9 +297,9 @@ export async function evaluatePostSubmissionSnapshot(
 				route.kind === "module"
 					? route.moduleUuid
 					: route.kind === "post-submit" && route.destination === "module"
-						? moduleUuid
+						? routeModuleUuid
 						: route.kind === "post-submit" && route.destination === "parentMenu"
-							? doc.modules[moduleUuid]?.parentModuleUuid
+							? doc.modules[routeModuleUuid]?.parentModuleUuid
 							: undefined;
 			frames.push({
 				route,

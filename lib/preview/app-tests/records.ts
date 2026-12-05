@@ -28,7 +28,7 @@ import {
 import { type AppTestContext, appTestFlatSelection } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
-import { isCaseListMenuItemList } from "./navigation";
+import { appTestParentRequestOf, isCaseListMenuItemList } from "./navigation";
 import type { AppTestSessionState } from "./types";
 
 /** The session an App Test's server-side search reads. */
@@ -117,6 +117,8 @@ export async function prepareAppTestRecords(
 			appTestSearchWorld(context, scope, state),
 			{
 				moduleUuid: screen.moduleUuid,
+				selectingForModuleUuid:
+					appTestParentRequestOf(screen)?.requestingModuleUuid,
 				advancedListItem:
 					isCaseListMenuItemList(context, screen) &&
 					menuEmittedAdvanced(context.doc, screen.moduleUuid),
