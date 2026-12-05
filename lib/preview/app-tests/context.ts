@@ -231,6 +231,7 @@ async function contextFor(
 		workerGroups: groupRows,
 		restoreScope: {
 			ownerIds,
+			groups: groupRows,
 			...(workerRecords === false && {
 				withoutWorkerProfileRecords: true as const,
 			}),

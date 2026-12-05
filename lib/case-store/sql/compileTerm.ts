@@ -255,6 +255,8 @@ export interface TermCompileContext {
 	reading: CaseReading;
 	/** Completed remote results are a separate instance within the same query. */
 	sealedSearchResults?: true;
+	/** A surrounding statement supplies the submitted-device metadata column. */
+	deviceCaseMetadata?: true;
 	db: Kysely<Database>;
 	/** First half of the `(app_id, project_id)` tenant pair — forwarded to `compileRelationPath`. */
 	appId: string;
@@ -1386,7 +1388,8 @@ function reservedColumnRead(
 	property: string,
 	read: PropertyRead,
 	reading: CaseReading,
-	types: DeviceTextTypes & Pick<TermCompileContext, "db" | "bindings">,
+	types: DeviceTextTypes &
+		Pick<TermCompileContext, "db" | "bindings" | "deviceCaseMetadata">,
 ): AliasableExpression<unknown> {
 	if (read === "stored-text" && !reserved.blankable)
 		throw new Error(
@@ -1398,7 +1401,10 @@ function reservedColumnRead(
 			}),
 		);
 	const value = scalarColumnRef(alias, reserved.column);
-	if (reading === "casedb" && readsSubmittedDeviceCases(types.db)) {
+	if (
+		reading === "casedb" &&
+		(types.deviceCaseMetadata || readsSubmittedDeviceCases(types.db))
+	) {
 		const metadata = sql.ref(`${alias}.__nova_device_case_metadata`);
 		const localDay =
 			property === "date_opened"

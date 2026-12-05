@@ -203,6 +203,7 @@ import { parseSubmissionEnvelopeResult } from "../submission";
 import { clearCaseIndices, replaceCaseIndex } from "./caseIndexWrites";
 import {
 	type DeviceCaseReadMetadata,
+	readsSubmittedDeviceCases,
 	withSubmittedDeviceCases,
 } from "./deviceCaseRead";
 import { caseSchemaIndexLockScope } from "./indexIdentity";
@@ -992,8 +993,12 @@ export class PostgresCaseStore implements CaseStore {
 		args: QueryArgs,
 		db = this.db,
 		resultIds?: readonly string[],
-		detailAnchor?: RawBuilder<Selectable<CasesTable>>,
-		resultsDetails?: true,
+		detail?: {
+			anchor: RawBuilder<Selectable<CasesTable>>;
+			expressionDb: Kysely<Database>;
+			sealedResults?: true;
+			deviceCaseMetadata?: true;
+		},
 	) {
 		const calculated = args.calculated ?? [];
 		const distances = new Map(
@@ -1041,7 +1046,7 @@ export class PostgresCaseStore implements CaseStore {
 			// closure, and inside a `UNION` branch it is not even legal SQL.
 			// Only the outermost statement below attaches the CTEs; the
 			// membership reference is visible throughout it.
-			db,
+			db: detail?.expressionDb ?? db,
 			appId: args.appId,
 			caseType: args.caseType,
 			schemas: args.caseTypeSchemas ?? new Map(),
@@ -1062,12 +1067,15 @@ export class PostgresCaseStore implements CaseStore {
 				);
 		if (resultIds !== undefined)
 			ctx.restrictToRestoreScope = onlyDeliveredCases(resultIds);
+		if (detail?.deviceCaseMetadata) ctx.deviceCaseMetadata = true;
 		const deviceGroups = (args.restoreScope ?? args.searchPopulation?.heldBy)
 			?.groups;
 		const exprCtx: ExpressionCompileContext = {
 			...expressionContextFor({ ...ctx, reading: args.reading.columns }),
 			...(heldBy && { restrictWorkerToRestore: heldBy.restrict }),
-			...(resultsDetails && { sealedSearchResults: resultsDetails }),
+			...(detail?.sealedResults && {
+				sealedSearchResults: detail.sealedResults,
+			}),
 			...(deviceGroups !== undefined &&
 				(related.some((read) => read.showOwner) ||
 					args.sort?.some((key) => key.showOwner)) && {
@@ -1158,7 +1166,7 @@ export class PostgresCaseStore implements CaseStore {
 		// per-calculated-column projection chains via `select(...)`
 		// under prefixed aliases.
 		const cases =
-			detailAnchor ?? sql<Selectable<CasesTable>>`${sql.table("cases")}`;
+			detail?.anchor ?? sql<Selectable<CasesTable>>`${sql.table("cases")}`;
 		let qb = (restore?.creator ?? heldBy?.creator ?? db)
 			.selectFrom(cases.as("c"))
 			.selectAll("c")
@@ -1192,14 +1200,14 @@ export class PostgresCaseStore implements CaseStore {
 		// the authored predicate, and the hold all see the same restricted
 		// population — a scope applied anywhere else would let `count` and
 		// `query` disagree.
-		if (restore !== undefined && detailAnchor === undefined) {
+		if (restore !== undefined && detail === undefined) {
 			qb = restore.restrict(qb, "c");
 		}
 		// The HOLD: a case with an active (undismissed) kept value is
 		// out of every read unless the caller opts in — the running app
 		// never sees a case whose data is waiting on review. Dismissal
 		// is the release valve, so archived entries hold nothing.
-		if (args.includeHeld !== true && detailAnchor === undefined) {
+		if (args.includeHeld !== true && detail === undefined) {
 			qb = qb.where(({ not, exists, selectFrom }) =>
 				not(
 					exists(
@@ -1807,9 +1815,6 @@ export class PostgresCaseStore implements CaseStore {
 		const match = resultRows.find((row) => row.case_id === caseId);
 		if (!match) return [];
 		const resultIds = resultRows.map(({ case_id }) => case_id);
-		const anchor = sql<Selectable<CasesTable>>`jsonb_populate_record(
-			null::cases, ${JSON.stringify(match)}::jsonb
-		)`;
 		return this.dataTransaction(async (tx) => {
 			const localOptions = {
 				...selected,
@@ -1819,6 +1824,11 @@ export class PostgresCaseStore implements CaseStore {
 				restoreScope: resultSnapshot.restoreScope,
 			};
 			const restoreDb = await this.deviceCaseReadDb(tx, localOptions);
+			const deviceCaseMetadata = readsSubmittedDeviceCases(restoreDb);
+			const anchor = sql<Selectable<CasesTable>>`(
+				select sealed.* ${deviceCaseMetadata ? sql`, null::jsonb as __nova_device_case_metadata` : sql``}
+				from jsonb_populate_record(null::cases, ${JSON.stringify(match)}::jsonb) as sealed
+			)`;
 			const population = readResults
 				? (restoreDb
 						.withRecursive(
@@ -1845,13 +1855,14 @@ export class PostgresCaseStore implements CaseStore {
 				options,
 				population,
 				readResults ? resultIds : undefined,
-				anchor,
-				readResults ? true : undefined,
+				{
+					anchor,
+					expressionDb: tx,
+					...(readResults && { sealedResults: true as const }),
+					...(deviceCaseMetadata && { deviceCaseMetadata: true as const }),
+				},
 			);
-			return read(
-				{ ...selectedCase, exprCtx: { ...selectedCase.exprCtx, db: tx } },
-				readResults ? resultIds : undefined,
-			);
+			return read(selectedCase, readResults ? resultIds : undefined);
 		}, true);
 	}
 

@@ -4284,17 +4284,40 @@ describe("a Details tab that lists records", () => {
 			"Second search value",
 		]);
 		expect(search.map(({ calculated }) => calculated[localCount])).toEqual([
-			1, 1,
+			"1",
+			"1",
 		]);
+		const device = await store.readCaseDatabasePatch({
+			appId: APP_ID,
+			caseIds: [local],
+		});
 		const restored = await store.readDetailCaseRows({
 			...base,
+			selected: {
+				...base.selected,
+				bindings: { viewerTimeZone: "America/Los_Angeles" },
+				deviceCasePatch: {
+					...device,
+					rows: device.rows.map((row) => ({
+						...row,
+						case_name: "Local before syncing",
+						opened_on: new Date("2026-01-02T01:00:00Z"),
+						deviceLocalOpenedOn: true,
+					})),
+				},
+			},
 			source: {
 				kind: "cases",
 				source: "casedb",
-				where: [eq({ kind: "case-row-type" }, literal("patient"))],
+				where: [
+					eq({ kind: "case-row-type" }, literal("patient")),
+					eq(prop("patient", "date_opened"), dateLiteral("2026-01-01")),
+				],
 			},
 		});
-		expect(restored.map(({ case_id }) => case_id)).toEqual([local]);
+		expect(restored).toMatchObject([
+			{ case_id: local, case_name: "Local before syncing" },
+		]);
 		expect(
 			await store.readDetailCaseRows({
 				...base,
