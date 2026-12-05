@@ -1,4 +1,6 @@
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import type { AppDatabase } from "@/lib/db/pg";
 import { loadFoldOperatorReference } from "@/lib/deployment/hqChanges/reference";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
@@ -6,10 +8,83 @@ import {
 	KEYED_CASE_ORIGIN_REPAIR_ACTOR,
 	KEYED_CASE_ORIGIN_REPAIR_BATCH,
 } from "@/lib/domain/caseOperationIdentity";
+import type { KeyedCaseScope } from "@/lib/domain/placements";
+import { uuidSchema } from "@/lib/domain/uuid";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
-import { convertKeyedCaseOrigins } from "../migrations/step7-keyed-cases";
+import {
+	convertKeyedCaseOrigins,
+	heldKeyedScopes,
+} from "../migrations/step7-keyed-cases";
 import { hqAdoptionRepair } from "./hqAdoptionRepair";
 import { keyedCaseOriginFacts } from "./keyedCaseOriginScan";
+
+const historicForms = z.record(
+	uuidSchema,
+	z.object({
+		uuid: uuidSchema,
+		caseOperations: z.array(z.unknown()).optional(),
+	}),
+);
+const historicKeyedOperation = z.object({
+	uuid: uuidSchema,
+	caseType: z.string().min(1),
+	action: z.literal("create"),
+	target: z.object({ kind: z.literal("new"), idFrom: uuidSchema }),
+	placement: z.object({ kind: z.literal("save-to-case") }),
+});
+
+/** Compare just the identity fields. Older fold starts may store a document
+ * dialect that the current authoring schema no longer accepts. */
+async function findHistoricAnchors(
+	tx: Transaction<AppDatabase>,
+	scope: { appId: string; projectId: string; revision: number },
+	prefixes: ReadonlySet<string>,
+): Promise<KeyedCaseScope[]> {
+	if (prefixes.size === 0) return [];
+	const rows = await tx
+		.selectFrom("app_change_fold_baselines")
+		.select([
+			sql<string>`snapshot ->> 'appId'`.as("snapshot_app_id"),
+			sql<unknown>`snapshot -> 'forms'`.as("forms"),
+		])
+		.where("app_id", "=", scope.appId)
+		.where("project_id", "=", scope.projectId)
+		.where("seq", "<", scope.revision)
+		.orderBy("seq", "desc")
+		.execute();
+	const anchors = new Map<string, KeyedCaseScope>();
+	for (const row of rows) {
+		if (row.snapshot_app_id !== scope.appId)
+			throw new Error(
+				"The historical case-key snapshot belongs to a different app.",
+			);
+		for (const [formUuid, form] of Object.entries(
+			historicForms.parse(row.forms),
+		)) {
+			if (formUuid !== form.uuid)
+				throw new Error(
+					"The historical case-key form has inconsistent identity.",
+				);
+			for (const candidate of form.caseOperations ?? []) {
+				const operation = historicKeyedOperation.safeParse(candidate);
+				if (!operation.success) continue;
+				const keyScope = {
+					formUuid: form.uuid,
+					operationUuid: operation.data.uuid,
+					caseType: operation.data.caseType,
+				};
+				const prefix = authoredCaseIdPrefix({
+					appId: scope.appId,
+					...keyScope,
+				});
+				if (prefixes.has(prefix) && !anchors.has(prefix))
+					anchors.set(prefix, keyScope);
+			}
+		}
+		if (anchors.size === prefixes.size) break;
+	}
+	return [...anchors.values()];
+}
 
 export const {
 	apply: applyKeyedCaseOriginRepair,
@@ -76,6 +151,7 @@ export const {
 				.map(targetPrefix),
 		);
 		const published = new Map<string, BlueprintDoc>();
+		const olderAnchors = new Map<string, readonly KeyedCaseScope[]>();
 		for (const row of originRows) {
 			if (
 				!row.baselineRevision ||
@@ -108,9 +184,43 @@ export const {
 					"The original case-key publication cannot be compared.",
 				);
 			published.set(row.deploymentId, reference.doc);
+			const visiblePrefixes = new Set(
+				heldKeyedScopes(reference.doc).map((scope) =>
+					authoredCaseIdPrefix({ appId: row.appId, ...scope }),
+				),
+			);
+			const missingPrefixes = new Set(
+				originRows
+					.filter(
+						(other) =>
+							other.deploymentId === row.deploymentId &&
+							unknownLegacyRoots.has(targetPrefix(other)) &&
+							!visiblePrefixes.has(other.prefix) &&
+							!currentPrefixes.has(other.prefix),
+					)
+					.map((other) => other.prefix),
+			);
+			olderAnchors.set(
+				row.deploymentId,
+				await findHistoricAnchors(
+					tx,
+					{
+						appId: row.appId,
+						projectId: row.projectId,
+						revision: novaRevision,
+					},
+					missingPrefixes,
+				),
+			);
 		}
 		return {
-			doc: convertKeyedCaseOrigins(before, facts, coordinate, published),
+			doc: convertKeyedCaseOrigins(
+				before,
+				facts,
+				coordinate,
+				published,
+				olderAnchors,
+			),
 			basisDigest: facts.digest,
 		};
 	},

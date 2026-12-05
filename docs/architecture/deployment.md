@@ -477,6 +477,11 @@ and HQ claim, including claims a recently deleted app can recover. Inspect
 the plan and repeat it after the rollout’s writer drain. The original Step 7
 migration and its receipt stay in place.
 
+If a later publication removed the first form from a shared key, the scan
+can recover the original generator from an earlier immutable snapshot of
+the same app and Project. It verifies that the older form and case change
+produce the exact prefix still recorded for the surviving form.
+
 After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
 <private-plan> --digest <reviewed-digest> --execute` with the candidate’s
 migration connection. Each app’s original revision and HQ evidence must
