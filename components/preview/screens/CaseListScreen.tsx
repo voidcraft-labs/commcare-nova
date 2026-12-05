@@ -1055,17 +1055,25 @@ export function CaseListScreen({
 		searchState,
 		searchRun.hasSubmitted,
 	);
-	const step = caseListScreenStep({
-		workflow: mod === undefined ? undefined : moduleSearchWorkflow(mod),
-		formsReadSearch,
-		searchRelevant:
-			searchActionRead.kind === "read" ? searchActionRead.value : false,
-		hasSubmitted: searchRun.hasSubmitted,
-		submittedFoundNothing:
-			emptySubmission !== undefined && emptySubmission === searchRun.submitted,
-		searchReopened,
-		rules: platformRules,
-	});
+	const unavailableEndpointCaseId =
+		searchState?.kind === "completed"
+			? searchState.unavailableEndpointCaseId
+			: undefined;
+	const step =
+		unavailableEndpointCaseId !== undefined
+			? "results"
+			: caseListScreenStep({
+					workflow: mod === undefined ? undefined : moduleSearchWorkflow(mod),
+					formsReadSearch,
+					searchRelevant:
+						searchActionRead.kind === "read" ? searchActionRead.value : false,
+					hasSubmitted: searchRun.hasSubmitted,
+					submittedFoundNothing:
+						emptySubmission !== undefined &&
+						emptySubmission === searchRun.submitted,
+					searchReopened,
+					rules: platformRules,
+				});
 	/* Whether a Search has been pressed whose query has not yet been seen to
 	 * start and end; read by the settlement effect below. */
 	const awaitingSearchFetchRef = useRef(false);
@@ -1163,21 +1171,16 @@ export function CaseListScreen({
 	const activeSearchInputValues = searchActionIsRelevant
 		? searchRun.submitted
 		: undefined;
-	/* After the no-matches form registers a case, Results shows exactly that
-	 * case: the wire's return frame re-keys the inline search to the new
-	 * case id (`CaseListFormWorkflow`), and Search again starts over. Where
-	 * the frame ends on the search, Web Apps lists no row of it
-	 * (`listsNoRow`), and neither does Results. */
-	const registeredCaseIds = useMemo(
-		() =>
-			searchState?.kind === "completed" &&
-			searchState.registeredCaseId !== undefined
-				? searchState.listsNoRow === true
-					? []
-					: [searchState.registeredCaseId]
-				: undefined,
-		[searchState],
-	);
+	/* Registration can return to a list containing only the new case.
+	 * Formplayer can also return to an empty list after failing to select
+	 * a supplied case from a link, even when the Search itself found rows. */
+	const registeredCaseIds = useMemo(() => {
+		if (searchState?.kind !== "completed") return undefined;
+		if (searchState.listsNoRow === true) return [];
+		if (searchState.registeredCaseId !== undefined)
+			return [searchState.registeredCaseId];
+		return undefined;
+	}, [searchState]);
 	/* A completed or submitted search's Results read HQ's search population,
 	 * not the worker's restore; so do the reads of cases chosen from them. */
 	const readsSearchResults =
@@ -4865,6 +4868,12 @@ export function CaseListScreen({
 					</>
 				)}
 			</div>
+			{unavailableEndpointCaseId !== undefined && (
+				<p role="alert" className="mb-4 text-sm text-nova-text-secondary">
+					Search couldn't select case “{unavailableEndpointCaseId}” from this
+					link.
+				</p>
+			)}
 			{platformRules.caseListDeviceLookup &&
 				(step === "browse" || step === "results") &&
 				accessPhase === "authorized" &&

@@ -1311,7 +1311,12 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 							newPreviewSessionId(),
 						previewSelectedCase: undefined,
 						previewParentCaseRequest: undefined,
-						previewSearchStates: {},
+						previewSearchStates: launch.searchRecovery
+							? {
+									[launch.searchRecovery.moduleUuid]:
+										launch.searchRecovery.state,
+								}
+							: {},
 						sidebars: s.previewing
 							? s.sidebars
 							: {

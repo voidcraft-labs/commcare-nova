@@ -12,6 +12,7 @@ import {
 	readEndpointCaseArguments,
 	sealEndpointCaseArguments,
 } from "@/lib/case-store/postgres/previewCaseSelections";
+import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import {
 	AppAccessError,
 	resolveAuthorizedAppSnapshot,
@@ -41,10 +42,12 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./engine/caseDataBindingTelemetry";
+import { SearchInputValuesError } from "./engine/dateRangeInputValidation";
 import { retainEndpointCaseFixture } from "./engine/endpointCaseFixture";
 import type { SealedPreviewSelection } from "./engine/formOpeningSnapshot";
 import { previewLookupData } from "./engine/lookupEvaluation";
 import { searchInputInstanceValues } from "./engine/runtimeBindings";
+import { serverPreviewDataRefusalOf } from "./engine/serverDataRefusal";
 import {
 	serverRecordsRead,
 	serverSearchResults,
@@ -293,7 +296,7 @@ export async function launchEntryPointAction(input: {
 				: [];
 		const argumentRun =
 			args.argumentRun ??
-			(fixtures.length && !icon ? uuidSchema.parse(randomUUID()) : undefined);
+			(fixtures.length ? uuidSchema.parse(randomUUID()) : undefined);
 		const selections: EntryPointSelection[] = [];
 		const pending: {
 			audience: EndpointArgumentAudience;
@@ -511,6 +514,43 @@ export async function launchEntryPointAction(input: {
 							Object.values(worker.search.errors)[0] ??
 							"The Search from this link could not run.",
 					};
+				const selectable = new Set(snapshot.selectableIds);
+				const unavailableCaseId = selection.caseIds.find(
+					(caseId) => !selectable.has(caseId),
+				);
+				if (unavailableCaseId !== undefined) {
+					if (icon)
+						return {
+							kind: "refused",
+							message: `Search couldn't select case “${unavailableCaseId}” from this link.`,
+						};
+					const { [fixture.moduleUuid]: _failedSelection, ...menuSelections } =
+						prepared.menuSelections;
+					return {
+						kind: "ready",
+						claimCaseIds: [],
+						blankCaseIds: [],
+						launch: {
+							...prepared,
+							location: { kind: "cases", moduleUuid: fixture.moduleUuid },
+							formTarget: undefined,
+							menuSelections,
+							ignoreDisplayConditions: false,
+							searchRecovery: {
+								moduleUuid: fixture.moduleUuid,
+								state: {
+									kind: "completed",
+									attempt: 1,
+									submission: `${argumentRun}-${fixture.moduleUuid}`,
+									answers: worker.search.submitted ?? {},
+									matchCount: snapshot.totalMatches,
+									listsNoRow: true,
+									unavailableEndpointCaseId: unavailableCaseId,
+								},
+							},
+						},
+					};
+				}
 				completed.push({
 					menu: fixture.moduleUuid,
 					submission: `${argumentRun}-${fixture.moduleUuid}`,
@@ -630,7 +670,7 @@ export async function launchEntryPointAction(input: {
 							form: result.launch.location.formUuid,
 							revision: args.expectedSeq,
 						},
-						{ from: randomUUID(), to: args.listIconRun },
+						{ from: argumentRun ?? randomUUID(), to: args.listIconRun },
 					),
 				},
 			};
@@ -653,6 +693,13 @@ export async function launchEntryPointAction(input: {
 				message:
 					"One of the chosen cases was removed from the app's case data, so it can't be opened. Choose the cases again.",
 			};
+		if (
+			error instanceof CaseSearchUnavailableError ||
+			error instanceof SearchInputValuesError
+		)
+			return { kind: "refused", message: error.message };
+		const dataRefusal = serverPreviewDataRefusalOf(error);
+		if (dataRefusal) return { kind: "refused", message: dataRefusal.message };
 		reportUnexpectedActionError("launchEntryPoint", error, {
 			appId: args.appId,
 		});

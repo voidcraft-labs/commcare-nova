@@ -3,6 +3,7 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { asUuid, NEW_APP_SETTINGS, simpleSearchInputDef } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { buildUrl } from "@/lib/routing/location";
 import { buildFormLinksBlueprint, FORM_LINKS_SEED } from "./formLinksSeed";
 
@@ -86,8 +87,12 @@ export const BATCH_DEEP_LINK_SEED = {
 	fixtureLabel: "Records sent by the link",
 } as const;
 
-export function buildBatchDeepLinkBlueprint(appId: string, inline = false) {
+export function buildBatchDeepLinkBlueprint(
+	appId: string,
+	search: "none" | "inline" | "filtered" = "none",
+) {
 	const seed = BATCH_DEEP_LINK_SEED;
+	const inline = search !== "none";
 	return buildDoc(
 		{
 			appId,
@@ -102,6 +107,15 @@ export function buildBatchDeepLinkBlueprint(appId: string, inline = false) {
 					caseListConfig: {
 						...caseListConfig([{ field: "case_name", header: "Name" }]),
 						selection: { kind: "multiple", maximum: 2 },
+						...(search === "filtered" && {
+							searchFilters: [
+								{
+									uuid: testUuid("batch-link-search-prefix"),
+									target: { kind: "property", property: "case_name" },
+									value: term(literal("Bravo")),
+								},
+							],
+						}),
 						...(inline && {
 							searchInputs: [
 								simpleSearchInputDef(

@@ -118,7 +118,10 @@ import {
 	withSnapshotDecimals,
 } from "../restoredCaseValue";
 import type { SampleCaseGenerator } from "../sample/generator";
-import { CaseSearchUnavailableError } from "../searchRequest";
+import {
+	type CaseSearchRequest,
+	CaseSearchUnavailableError,
+} from "../searchRequest";
 import type { ExpressionCompileContext } from "../sql";
 import {
 	buildRestoreScope,
@@ -1306,26 +1309,14 @@ export class PostgresCaseStore implements CaseStore {
 				ids,
 				request,
 			);
-			const device = this.buildCaseSelect(
-				{
-					...args,
-					...(request.offersPrimaryTypeOnly && {
-						additionalCaseTypes: undefined,
-					}),
-					reading: { filter: "results", columns: "results" },
-					predicate: request.resultCondition,
-				},
+			const device = this.buildSearchResultCaseSelect(
 				tx,
-				[...ids, ...supporting],
+				args,
+				request,
+				ids,
+				supporting,
 			);
-			// The worker's datum excludes every returned case marked related.
-			// A primary hit can itself carry an author-written property of
-			// that name. Core unpacks its text and converts it to boolean.
-			let qb = device.qb
-				.where(sql<boolean>`c.case_id = any(${ids}::text[])`)
-				.where(
-					sql<boolean>`coalesce(c.properties ->> 'commcare_is_related_case', '') = ''`,
-				);
+			let qb = device.qb;
 			if (args.datumOrder)
 				qb = qb.orderBy(sql`array_position(${ids}::text[], c.case_id)`);
 			return read({ ...device, qb }, tx, {
@@ -1337,6 +1328,36 @@ export class PostgresCaseStore implements CaseStore {
 		return transaction === undefined
 			? this.dataTransaction(resolve, true)
 			: resolve(transaction);
+	}
+
+	private buildSearchResultCaseSelect(
+		tx: Transaction<Database>,
+		args: QueryArgs,
+		request: CaseSearchRequest,
+		ids: readonly string[],
+		supporting: readonly string[],
+	) {
+		const device = this.buildCaseSelect(
+			{
+				...args,
+				...(request.offersPrimaryTypeOnly && {
+					additionalCaseTypes: undefined,
+				}),
+				reading: { filter: "results", columns: "results" },
+				predicate: request.resultCondition,
+			},
+			tx,
+			[...ids, ...supporting],
+		);
+		// The worker's datum excludes every returned case marked related.
+		// A primary hit can itself carry an author-written property of
+		// that name. Core unpacks its text and converts it to boolean.
+		const qb = device.qb
+			.where(sql<boolean>`c.case_id = any(${ids}::text[])`)
+			.where(
+				sql<boolean>`coalesce(c.properties ->> 'commcare_is_related_case', '') = ''`,
+			);
+		return { ...device, qb };
 	}
 
 	/** Resolve the exact primary hits, including the order returned to the
@@ -1534,7 +1555,25 @@ export class PostgresCaseStore implements CaseStore {
 				ids,
 				request,
 			);
-			return this.readSearchInstanceByIds(tx, args.appId, ids, supporting);
+			const instance = await this.readSearchInstanceByIds(
+				tx,
+				args.appId,
+				ids,
+				supporting,
+			);
+			if (!request?.endpointCaseIds) return instance;
+			const selectable = this.buildSearchResultCaseSelect(
+				tx,
+				args,
+				request,
+				ids,
+				supporting,
+			);
+			const rows = await selectable.qb
+				.clearSelect()
+				.select("c.case_id")
+				.execute();
+			return { ...instance, selectableIds: rows.map(({ case_id }) => case_id) };
 		}, true);
 	}
 

@@ -261,6 +261,7 @@ export function noMatchesActionAvailable(
 		state.kind === "completed" &&
 		state.matchCount === 0 &&
 		state.registeredCaseId === undefined &&
+		state.unavailableEndpointCaseId === undefined &&
 		state.rerunPastList === undefined
 	);
 }

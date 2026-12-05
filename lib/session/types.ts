@@ -313,6 +313,9 @@ export type PreviewSearchState =
 			 * reference on a screen it did not fully build
 			 * (`EntityScreen.initListSubScreen`). */
 			readonly listsNoRow?: true;
+			/** Formplayer returned to this query's empty Results when a link
+			 * could not select one of its supplied cases. */
+			readonly unavailableEndpointCaseId?: string;
 			/** The menu's default search, which the list ran as it opened:
 			 *  no answer the worker gave, so history taking it back runs the
 			 *  default search again, whatever answers were given since
