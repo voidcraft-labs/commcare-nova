@@ -3421,3 +3421,82 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         with project.released(formplayer_runner, database=data, driver=editor_driver, saves=sections,
                               label=f"result-calculation-{scenario}-reopened") as release:
             run_worker(release, "reopened", "Search calculation checked")
+
+
+@pytest.mark.parametrize("key", ["_x", "date-opened", "external-id"])
+def test_hq_search_reads_exact_stored_property_names_outside_nova_simple_fields(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, key,
+):
+    from xml.etree import ElementTree
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from lxml import etree
+
+    from proof.formplayer.test_restored_case_name_search import _republish_search
+    from proof.hq import operations
+    from proof.observe.search_address import address_default_database, save_search_prompts
+
+    document = webapps_documents["hq-search"]
+    database = address_default_database(document)
+    [seed] = database.cases
+    target = dataclasses.replace(seed, case_id="exact-search-key")
+    control = dataclasses.replace(seed, case_id="different-search-key")
+    database = dataclasses.replace(database, cases=(target, control))
+
+    def add_literal_case_property(_held):
+        cases = []
+        for record, value in ((target, "Match me"), (control, "Different")):
+            block = CaseBlock(
+                case_id=record.case_id, user_id=database.user_id,
+                update={"literal_search_property": value},
+            ).as_xml()
+            [leaf] = block.findall("{*}update/{*}literal_search_property")
+            namespace, _, _ = leaf.tag.rpartition("}")
+            leaf.tag = f"{namespace}}}{key}" if namespace else key
+            cases.append(ElementTree.tostring(block, encoding="unicode"))
+        submit_case_blocks(cases, project.unit.domain, user_id=database.user_id)
+        for record, value in ((target, "Match me"), (control, "Different")):
+            stored = CommCareCase.objects.get_case(record.case_id, project.unit.domain)
+            assert stored.get_case_property(key) == value
+
+
+    def configure(app):
+        app["cloudcare_enabled"] = True
+        app["modules"][0]["search_config"]["properties"] = [
+            {"doc_type": "CaseSearchProperty", "name": key, "label": {"en": "Reference"}}
+        ]
+
+    with webapps_hq.authored_project(document, "A") as project:
+        menu_id = save_search_prompts(project, configure)
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.get_module_by_unique_id(menu_id)
+        menu.search_config.default_properties = []
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+
+        def run_worker(release, stage, menu_name):
+            release.hq.capture_search_fixtures = True
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Client search"), *steps.choose(menu_name),
+                *steps.choose("Followup Form"), steps.SCREEN,
+                *steps.type_prompt(0, "Match me"), *steps.run_search(), steps.SCREEN,
+            ])
+            [request] = release.hq.searches
+            assert not run.page_errors and not run.dialogs, run.screens
+            assert request.values(key) == ("Match me",), request.params
+            fixture = etree.fromstring(request.fixture)
+            evidence("worker-search-exact-stored-property", {
+                "key": key, "stage": stage, "request": request.params, "fixture": request.fixture.decode(),
+                "screens": run.screens,
+            })
+            assert fixture.xpath("case/@case_id") == [target.case_id]
+
+        with project.released(formplayer_runner, database=database, change=add_literal_case_property) as release:
+            run_worker(release, "source", "Clients")
+        _republish_search(project.unit, editor_driver, project.app_id, menu, 0, "Clients by stored reference",
+                          evidence=evidence, review_prompt=key)
+        with project.released(formplayer_runner, database=database, change=add_literal_case_property) as release:
+            run_worker(release, "reopened", "Clients by stored reference")

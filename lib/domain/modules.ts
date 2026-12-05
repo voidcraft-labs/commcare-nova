@@ -2540,8 +2540,8 @@ export type ProjectParameterSearchInput =
 
 /**
  * Hidden search input — a value Nova computes when the Search screen opens
- * and carries with the completed search, never shown and never a filter.
- * Its purpose is provenance: a registration form offered after an empty
+ * and carries with the completed search, hidden in Web Apps. It only
+ * filters when `sendAnswer` is set. One use is provenance: a registration form offered after an empty
  * search reads it (the search time, say) and saves it on the new case.
  *
  * `value` resolves in the global scope (session / current-user values,
@@ -2555,8 +2555,8 @@ export type ProjectParameterSearchInput =
  * blank and sends nothing for it, and Android, which shows every hidden
  * field, shows it empty for the worker to fill in
  * (`RemoteQuerySessionManager.initUserAnswers` seeds an answer only from a
- * starting value). It is still never a filter: what the worker types there
- * reaches only a condition that reads it.
+ * starting value). If `sendAnswer` is off, what the worker types there
+ * reaches only an expression that reads it.
  */
 export const hiddenSearchInputSchema = searchInputBase
 	.extend({
@@ -2566,7 +2566,7 @@ export const hiddenSearchInputSchema = searchInputBase
 		addressReceiver: searchAddressReceiverSchema.optional(),
 		/** HQ keeps this checkbox setting even when Web Apps hides the entire row. */
 		allowBlank: z.literal(true).optional(),
-		/** Send the computed value to the search supplied by the project space. */
+		/** Send the computed value as a Search request parameter. */
 		sendAnswer: z.literal(true).optional(),
 		value: valueSchema.optional(),
 	})
@@ -3984,11 +3984,28 @@ export const calculatedSortSchema = z
 	});
 export type CalculatedSort = z.infer<typeof calculatedSortSchema>;
 
+/** An exact property key in HQ's case-search index. It is sent as a request
+ * key, so it need not satisfy Nova's case-property authoring grammar. */
+export const searchIndexPropertyNameSchema = z
+	.string()
+	.refine(
+		(key) => SEARCH_INPUT_NAME_PATTERN.test(key) && !key.includes("/"),
+		"Use one stored case-property key without a relationship path.",
+	);
+
+/** A literal request key that cannot also be represented as a Nova case property. */
+export function isLiteralSearchIndexPropertyName(name: string): boolean {
+	return (
+		!authoredCasePropertyNameSchema.safeParse(name).success &&
+		searchIndexPropertyNameSchema.safeParse(name).success
+	);
+}
+
 /** A request evaluated on the Search screen before any record is chosen. */
 export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("property"),
-		property: authoredCasePropertyNameSchema,
+		property: searchIndexPropertyNameSchema,
 		ancestors: z.tuple([relationStepSchema], relationStepSchema).optional(),
 	}),
 	z.strictObject({ kind: z.literal("record-id") }),
@@ -4521,7 +4538,7 @@ export function searchAddressReceiverProblem(
 			const ids = [event.source, ...(event.otherSources ?? [])];
 			if (
 				event.namespace &&
-				!searchAddressSubscriptionKeepsNamespace("event" + event.namespace)
+				!searchAddressSubscriptionKeepsNamespace(`event${event.namespace}`)
 			)
 				return "source-link";
 			const sources = inputs.filter(

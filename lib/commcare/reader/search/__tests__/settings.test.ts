@@ -84,6 +84,41 @@ it("reconciles renamed and moved HQ heading rows through their fields", async ()
 	);
 });
 
+describe("a Search match outside the typed case catalog", () => {
+	it.each([
+		["_x", false, false],
+		["date-opened", false, false],
+		["external-id", false, false],
+		["équipement", false, false],
+		["_x", true, false],
+		["_x", false, true],
+	])(
+		"keeps %s with exclude=%s and hidden=%s",
+		async (name, exclude, hidden) => {
+			const reading = await readLists(doc(), {
+				edit: (app) => {
+					const search = app.modules[0].search_config;
+					if (search === undefined || !Array.isArray(search.properties))
+						throw new Error("A Search is required.");
+					const [stored] = search.properties;
+					search.properties = [{ ...stored, name, exclude, hidden }];
+				},
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).searchInputs).toMatchObject([
+				hidden
+					? { name, kind: "hidden", sendAnswer: true }
+					: { name, kind: "parameter", sendAnswer: !exclude, type: "text" },
+			]);
+			expect(
+				reading.ctx.doc?.caseTypes
+					?.find(({ name }) => name === "patient")
+					?.properties.some((property) => property.name === name),
+			).toBe(false);
+		},
+	);
+});
+
 describe("a search's settings", () => {
 	it("reads a title with text, and a subtitle", async () => {
 		const reading = await readLists(

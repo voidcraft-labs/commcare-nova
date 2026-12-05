@@ -6,7 +6,11 @@ import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentif
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
-import type { SearchFilter, SearchFilterTarget } from "@/lib/domain/modules";
+import {
+	isLiteralSearchIndexPropertyName,
+	type SearchFilter,
+	type SearchFilterTarget,
+} from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 import { requestOrderText } from "./requestOrder";
 import { isReservedSearchInputName } from "./reservedInputNames";
@@ -135,9 +139,20 @@ export function readSearchFilterTarget(
 	if (property === "name") return { kind: "record-name", ...path };
 	const attribute = keyToAttribute.get(property);
 	if (attribute) return { kind: "attribute", attribute, ...path };
-	if (!authoredCasePropertyNameSchema.safeParse(property).success)
+	if (
+		!authoredCasePropertyNameSchema.safeParse(property).success &&
+		(first !== undefined || !isLiteralSearchIndexPropertyName(property))
+	)
 		return undefined;
 	return { kind: "property", property, ...path };
+}
+
+/** A bare native request key that matches stored case data outside Nova's typed catalog. */
+export function isNativeLiteralSearchProperty(key: string): boolean {
+	return (
+		isLiteralSearchIndexPropertyName(key) &&
+		readSearchFilterTarget(key)?.kind === "property"
+	);
 }
 
 /** Both exports and the HQ reader use this screen's actual scope: an input,

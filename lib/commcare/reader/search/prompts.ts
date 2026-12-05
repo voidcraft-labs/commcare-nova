@@ -79,7 +79,10 @@ import {
 	lookupReadPath,
 } from "../../lookup/readPath";
 import { isSearchChoiceFixture } from "../../queriedChoices";
-import { isBuiltInSearchSetting } from "../../suite/case-search/nativeFilters";
+import {
+	isBuiltInSearchSetting,
+	isNativeLiteralSearchProperty,
+} from "../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
 	isReservedSearchInputName,
@@ -1750,6 +1753,8 @@ function readPrompt(
 		: undefined;
 	const settingsPrompt =
 		!projectService && !exclude && isBuiltInSearchSetting(name);
+	const literalPropertyPrompt =
+		!projectService && isNativeLiteralSearchProperty(name);
 	const hintMap = hintRead.texts;
 	const requiredMap = requiredRead.texts;
 	// A key CommCare HQ reads as part of the request (a setting, a tag, an unsearched key, an
@@ -1935,7 +1940,9 @@ function readPrompt(
 	// widget, `exclude`) stands under the refusal's finding.
 	const widget = carriesWidget(prompt);
 	const hiddenArm =
-		hidden && (exclude || projectService || settingsPrompt) && !widget;
+		hidden &&
+		(exclude || projectService || settingsPrompt || literalPropertyPrompt) &&
+		!widget;
 	let hiddenRefused = false;
 	let addressRefused: Finding | undefined;
 	const allowsBlank = prompt.used("allow_blank_value");
@@ -2584,6 +2591,7 @@ function readPrompt(
 				!projectService &&
 				!exclude &&
 				!address &&
+				!literalPropertyPrompt &&
 				parentBinding === undefined &&
 				!ATTRIBUTE_PROMPT_NAMES.has(name) &&
 				!authoredCasePropertyNameSchema.safeParse(name).success
@@ -2948,7 +2956,7 @@ function readPrompt(
 			...(hint !== "" && { hint }),
 			...(addressReceiver !== undefined && { addressReceiver }),
 			...(allowBlank && { allowBlank: true as const }),
-			...((projectService || settingsPrompt) &&
+			...((projectService || settingsPrompt || literalPropertyPrompt) &&
 				!exclude && { sendAnswer: true as const }),
 			...(defaultIndex !== undefined && {
 				value: pendingPlaceholder("value"),
@@ -2997,7 +3005,7 @@ function readPrompt(
 		// A refused field reads no property: it stands in the provisional document only so the
 		// expressions that read it bind.
 		entry = (
-			projectService || settingsPrompt
+			projectService || settingsPrompt || literalPropertyPrompt
 				? { ...widget, kind: "parameter", sendAnswer: !exclude }
 				: exclude || refused
 					? {

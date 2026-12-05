@@ -1563,7 +1563,7 @@ function VisibleSearchInputEditor({
 						label="Choices"
 						hint={
 							value.kind === "parameter"
-								? "The project space uses the selected values to find matches"
+								? "Search can use the selected values as answers"
 								: takesMultipleSearchChoices(value.type)
 									? "People tick any that apply, and a case matches when it holds one of them"
 									: "People pick one, and a case matches when it holds that value"
@@ -1613,7 +1613,7 @@ function VisibleSearchInputEditor({
 				{value.kind === "parameter" ? (
 					<ToggleRow
 						label="Send this answer"
-						description="The project space receives the answer under this field’s name. With this off, other named values can still use the answer."
+						description="Search receives the answer under this field’s name. With this off, other named values can still use the answer."
 						checked={value.sendAnswer}
 						onChange={(sendAnswer) => onChange({ ...value, sendAnswer })}
 					/>
