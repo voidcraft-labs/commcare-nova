@@ -1513,6 +1513,7 @@ export class PostgresCaseStore implements CaseStore {
 		const indexed = indexedSearchCondition(
 			args.predicate,
 			args.caseTypeSchemas,
+			args.caseType,
 		);
 		const server = this.buildCaseSelect(
 			{

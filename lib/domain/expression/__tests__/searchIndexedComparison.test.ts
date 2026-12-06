@@ -77,12 +77,10 @@ describe("searchIndexedComparison", () => {
 					searchIndexedComparison(true, born, type, value, "text"),
 					type,
 				).toBe("exact-text");
-		// A whole number written as text keeps Nova's comparison of numbers,
-		// and text, a choice or a value typed as a date already compare by
-		// Nova's own rules.
+		// HQ compares the stored spelling even when the quoted value is a whole number.
 		expect(
 			searchIndexedComparison(true, born, "int", term(literal("12")), "text"),
-		).toBeUndefined();
+		).toBe("exact-text");
 		expect(
 			searchIndexedComparison(
 				true,
