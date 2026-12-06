@@ -1,5 +1,6 @@
 """Core opens the retained Survey with its real entry, which supplies no lookup count."""
 
+import pytest
 from lxml import etree
 
 from proof.core.client import load_answer_table
@@ -136,6 +137,22 @@ def test_retained_advanced_form_supplies_its_declared_fingerprint_query(hq, core
         assert submission.findtext("{*}observed_count") == declared
 
 
+def _set_selected_case_lookup_observation(author, app_id, expression, label):
+    def change(root, _form):
+        model, = root.xpath("//*[local-name()='model']")
+        data, = model.xpath("./*[local-name()='instance'][not(@id)]/*[local-name()='data']")
+        etree.SubElement(data, f"{{{etree.QName(data).namespace}}}observed_lookup")
+        if not model.xpath("./*[local-name()='instance'][@id='commcaresession']"):
+            model.insert(1, etree.Element(
+                f"{{{etree.QName(model).namespace}}}instance",
+                id="commcaresession", src="jr://instance/session",
+            ))
+        etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind",
+                         nodeset="/data/observed_lookup", calculate=expression)
+
+    ops.set_form_source(author, app_id, 0, 2, change, what=label)
+
+
 def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_entry(hq, core_runner, editor_driver, tmp_path):
     """A loaded case is independent of whether an entry supplies a lookup result."""
     from corehq import privileges
@@ -162,16 +179,7 @@ def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_en
             with unit.fork():
                 author = Authoring(unit, {}, label, editor_driver, unit.operation)
 
-                def change(root, _form):
-                    model, = root.xpath("//*[local-name()='model']")
-                    data, = model.xpath("./*[local-name()='instance'][not(@id)]/*[local-name()='data']")
-                    etree.SubElement(data, f"{{{etree.QName(data).namespace}}}observed_lookup")
-                    if not model.xpath("./*[local-name()='instance'][@id='commcaresession']"):
-                        model.insert(1, etree.Element(f"{{{etree.QName(model).namespace}}}instance", id="commcaresession", src="jr://instance/session"))
-                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind",
-                                     nodeset="/data/observed_lookup", calculate=expression)
-
-                ops.set_form_source(author, project.app_id, 0, 2, change, what=label)
+                _set_selected_case_lookup_observation(author, project.app_id, expression, label)
                 form = operations.held_app(unit, project.app_id).modules[0].forms[2]
                 opened = vellum.fresh_open_and_save(author.driver, unit, project.app_id, form.unique_id)
                 assert opened.loaded and opened.saved and not opened.page_errors, opened
@@ -202,3 +210,75 @@ def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_en
                 assert root.findtext("{*}observed_lookup") == wanted, result
         for result in observed["unguarded-scalar"]:
             assert result["end"] == "form-did-not-open" and "fingerprintquery" in str(result["step"].get("error")), result
+
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize(("label", "expression", "expected"), [
+    ("size", f"count({PATH})", "0"),
+    ("guarded", f"concat('Results: ', count({PATH}), ' / ', if(count({PATH}) = 0, 'none', string({PATH}[1])))",
+     "Results: 0 / none"),
+    ("guarded-conjunction", f"if(count({PATH}) > 0 and count({PATH}) < 2, string({PATH}[1]), 'none')", "none"),
+])
+def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, editor_driver, formplayer_runner, label, expression, expected):
+    from corehq.form_processor.models import CommCareCase
+    from proof.editors import vellum
+    from proof.formplayer import apps, hq as formplayer_hq
+    from proof.formplayer.walk import questions, screen_kind
+    from proof.hq import operations
+
+    document = corpus_document("hq-case-management")
+    with authored_project(document, "A") as project:
+        unit = project.unit
+        app_id = project.app_id
+        author = Authoring(unit, {}, label, editor_driver, unit.operation)
+        _set_selected_case_lookup_observation(author, app_id, expression, label)
+        form = operations.held_app(unit, app_id).modules[0].forms[2]
+        opened = vellum.fresh_open_and_save(author.driver, unit, app_id, form.unique_id)
+        assert opened.loaded and opened.saved and not opened.page_errors, opened
+        form_title = form.name["en"]
+        database = document_case_database(document)
+        eligible = {case.case_id for case in database.cases if case.case_type == "household"}
+        assert eligible, database
+        with formplayer_hq.serve(unit, None, app_id, runner=formplayer_runner, database=database, label=label) as served, served.run(label):
+            web = apps.web(formplayer_runner, served)
+            screen = web.navigate([])
+            selected = None
+            for _ in range(5):
+                kind = screen_kind(screen)
+                if kind == "form":
+                    break
+                path = list(map(str, screen["selections"]))
+                if kind == "entities":
+                    selected = next(item["id"] for item in screen["entities"] if item["id"] in eligible)
+                    choice = selected
+                else:
+                    assert kind == "commands", screen
+                    names = [command["displayText"] for command in screen["commands"]]
+                    choice = str(names.index(form_title)) if form_title in names else "0"
+                screen = web.navigate([*path, choice])
+            assert screen_kind(screen) == "form" and screen["title"] == form_title and selected, screen
+            session = screen["session_id"]
+            visible = {item["caption"]: item for item in questions(screen["tree"]) if item["type"] == "question"}
+            responses = {
+                "Was the household visited": "yes",
+                "Visit note": "Reviewed during this visit",
+                "New member": "Juniper",
+                "Has the new member left": "yes",
+            }
+            answers = {visible[caption]["ix"]: value for caption, value in responses.items()}
+            for index, value in answers.items():
+                answer = web.answer(session, index, value)
+                assert answer["status"] == "accepted", answer
+            submitted = web.submit(session, answers)
+            assert submitted["status"] == "success", submitted
+            [receipt] = served.hq.submissions
+            instance = etree.fromstring(receipt.instance)
+            result = instance.findtext("{*}observed_lookup")
+            held = CommCareCase.objects.get_case(selected, unit.domain)
+            write_evidence(f"formplayer-selected-case-count-{label}", {
+                "selected": selected, "calculation": result, "submission": receipt.instance.decode(),
+                "properties": held.case_json,
+            })
+            assert result == expected
+            assert held.case_json["note"] == responses["Visit note"]
