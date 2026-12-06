@@ -431,10 +431,11 @@ export async function workbookOwnerNamesMatchReview(
 			CROSS JOIN LATERAL (
 				SELECT count(*) AS candidates, bool_and(d.remote_id=n.remote_id
 					AND d.revision IS NOT DISTINCT FROM n.remote_revision) AS same
-				FROM lookup_workbook_owner_directory_snapshots d
-				WHERE d.project_id=n.project_id AND d.actor_id=${actorId}
-				AND d.table_id=${access.tableId}::uuid AND d.snapshot_id=${snapshot}::uuid
-				AND d.kind=n.kind AND d.name_hash=n.name_hash AND d.expires_at>transaction_timestamp()
+				FROM lookup_workbook_owner_directory_snapshots s
+				JOIN lookup_workbook_owner_directory_names d ON (d.project_id,d.snapshot_id)=(s.project_id,s.id)
+				WHERE s.project_id=n.project_id AND s.actor_id=${actorId}
+				AND s.table_id=${access.tableId}::uuid AND s.id=${snapshot}::uuid
+				AND d.kind=n.kind AND d.name_hash=n.name_hash AND s.expires_at>transaction_timestamp()
 			) before
 			WHERE n.project_id=${projectId} AND n.upload_id=${id} AND n.attempt_id=${attempt}
 			AND n.kind=${kind} AND (n.ambiguous OR n.remote_id IS NULL

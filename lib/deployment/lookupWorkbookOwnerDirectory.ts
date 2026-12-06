@@ -9,6 +9,8 @@ import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { lockLookupBudget } from "@/lib/lookup/generations/budget";
 import {
 	appendWorkbookOwnerDirectoryPage,
+	createWorkbookOwnerDirectory,
+	expireWorkbookOwnerDirectoryAt,
 	reclaimWorkbookOwnerDirectoryPage,
 	type WorkbookOwnerDirectoryAccess,
 } from "@/lib/lookup/workbookUpload/ownerDirectory";
@@ -21,7 +23,8 @@ export function openWorkbookOwnerDirectory(
 	authorize: (tx: Transaction<AppDatabase>) => Promise<void>,
 ) {
 	return withSourceBulkRead(async (cancel) => {
-		for (let batch = 0; batch < 8; batch++) {
+		for (;;) {
+			cancel.throwIfAborted();
 			const removed = await withAppTx(async (tx) => {
 				await authorize(tx);
 				await lockLookupBudget(tx, access.projectId);
@@ -30,28 +33,55 @@ export function openWorkbookOwnerDirectory(
 			if (!removed) break;
 		}
 		const snapshot = randomUUID();
-		const expires = new Date(Date.now() + 60 * 60_000);
-		return captureWorkbookOwnerDirectories(
-			credentials,
-			domain,
-			hqExportedCell,
-			{
+		await withAppTx(async (tx) => {
+			await authorize(tx);
+			await createWorkbookOwnerDirectory(
+				tx,
+				access,
 				snapshot,
-				cancel,
-				authorizePage: () => withAppTx(authorize),
-				stage: (kind, rows) =>
-					withAppTx(async (tx) => {
-						await authorize(tx);
-						await appendWorkbookOwnerDirectoryPage(
-							tx,
-							access,
-							snapshot,
-							expires,
-							kind,
-							rows,
-						);
-					}),
-			},
-		);
+				new Date(Date.now() + 60 * 60_000),
+			);
+		});
+		try {
+			const directories = await captureWorkbookOwnerDirectories(
+				credentials,
+				domain,
+				hqExportedCell,
+				{
+					snapshot,
+					cancel,
+					authorizePage: () => withAppTx(authorize),
+					stage: (kind, rows) =>
+						withAppTx(async (tx) => {
+							await authorize(tx);
+							await appendWorkbookOwnerDirectoryPage(
+								tx,
+								access,
+								snapshot,
+								kind,
+								rows,
+							);
+						}),
+				},
+			);
+			await withAppTx(async (tx) => {
+				await authorize(tx);
+				const expires = Object.values(directories).some(
+					(directory) => directory !== null,
+				)
+					? new Date(Date.now() + 35 * 60_000)
+					: new Date();
+				if (
+					!(await expireWorkbookOwnerDirectoryAt(tx, access, snapshot, expires))
+				)
+					throw new Error("The workbook owner snapshot expired.");
+			});
+			return directories;
+		} catch (error) {
+			await withAppTx((tx) =>
+				expireWorkbookOwnerDirectoryAt(tx, access, snapshot, new Date()),
+			);
+			throw error;
+		}
 	});
 }

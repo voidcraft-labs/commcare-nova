@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { sql } from "kysely";
 import { v7 } from "uuid";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -46,6 +47,7 @@ import {
 } from "../assignedLookupPublishReview";
 import { scopedSourceWorkbookUpload } from "../assignedSourceTransfer";
 import { canonicalLookupTable } from "../hqResourceBaseline";
+import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
 import {
 	beginLookupTakeoverWorkbookReview,
 	manageLookupTableInNova,
@@ -613,6 +615,39 @@ it.each(["record", "moved", "recover"] as const)(
 				})
 				.reply(200, nativeRestore("workbook-delta", assignmentChanged));
 			const token = await beginSourceLookupWorkbookCheck(access);
+			if (mode === "record") {
+				const prior = JSON.parse(
+					Buffer.from(token.split(".")[0], "base64url").toString("utf8"),
+				);
+				prior.directories = {
+					user: "a".repeat(64),
+					group: null,
+					location: null,
+				};
+				const payload = Buffer.from(JSON.stringify(prior)).toString(
+					"base64url",
+				);
+				const mac = createHmac("sha256", "native-lookup-source-test-secret")
+					.update("nova/assigned-source-review/v1\0")
+					.update(payload)
+					.digest("base64url");
+				const previous = `${payload}.${mac}`;
+				const expiredId = "4b644e19-652b-43b0-86f1-d2fb3069aabd";
+				await expect(
+					recordSourceLookupWorkbookCheck(access, expiredId, previous),
+				).rejects.toMatchObject({
+					name: "LookupError",
+					message: expect.stringContaining("download its current workbook"),
+				});
+				await expect(
+					appendLookupWorkbookUpload(
+						sourceWorkbookInspectionAccess(access, previous),
+						expiredId,
+						0,
+						selected,
+					),
+				).rejects.toMatchObject({ name: "LookupError" });
+			}
 			const uploadAccess = sourceWorkbookInspectionAccess(access, token);
 			const upload = await beginLookupWorkbookUpload(
 				uploadAccess,
@@ -1284,3 +1319,97 @@ it("rolls back the inline upload and its reservation when a later part is refuse
 		Buffer.from([5, 5]),
 	);
 });
+
+it.each(["expired", "interrupted"] as const)(
+	"reclaims an %s owner directory before restarting under a one-directory budget",
+	async (ended) => {
+		const { tableId } = await makeManagedCopy(h, scope, table, origin);
+		const credentials = {
+			server: "india",
+			username: "account",
+			apiKey: "fixture-key",
+		} as const;
+		const access = { ...scope, tableId };
+		const count = 1500;
+		const users = Array.from({ length: count }, (_, offset) => ({
+			user_id: `mobile-${offset}`,
+			user_name: `worker-${offset}`,
+		}));
+		await sql`UPDATE lookup_storage_budgets SET capacity_bytes=used_bytes+2097152 WHERE project_id=${scope.projectId}`.execute(
+			h.db(),
+		);
+		const capture = (interrupt = false) =>
+			withHttpPeer(async (peer) => {
+				const api = peer.get("https://india.commcarehq.org");
+				let allowed = true;
+				const root = "/a/clinic/api/domain_usernames/v1/?limit=1000";
+				api
+					.intercept({ path: root })
+					.reply(200, {
+						meta: { offset: 0, limit: 1000, next: "more", total_count: count },
+						objects: users.slice(0, 1000),
+					})
+					.times(interrupt ? 1 : 2);
+				api
+					.intercept({ path: `${root}&offset=1000` })
+					.reply(200, () => {
+						if (interrupt) allowed = false;
+						return {
+							meta: {
+								offset: 1000,
+								limit: 1000,
+								next: null,
+								total_count: count,
+							},
+							objects: users.slice(1000),
+						};
+					})
+					.times(interrupt ? 1 : 2);
+				if (!interrupt) {
+					for (const path of ["group/v1", "location/v2"]) {
+						api
+							.intercept({ path: `/a/clinic/api/${path}/?limit=100` })
+							.reply(200, { objects: [] });
+					}
+				}
+
+				return openWorkbookOwnerDirectory(
+					credentials,
+					"clinic",
+					access,
+					async () => {
+						if (!allowed) throw new Error("Review revoked after first page");
+					},
+				);
+			});
+		if (ended === "interrupted") {
+			await expect(capture(true)).rejects.toThrow(
+				"Review revoked after first page",
+			);
+			const partial = await sql<{
+				held: number;
+				expired: boolean;
+			}>`SELECT count(*)::int AS held,
+			bool_and(s.expires_at<=now()) AS expired FROM lookup_workbook_owner_directory_snapshots s
+			JOIN lookup_workbook_owner_directory_names n ON (n.project_id,n.snapshot_id)=(s.project_id,s.id)
+			WHERE s.project_id=${scope.projectId}`.execute(h.db());
+			expect(partial.rows).toEqual([{ held: 1000, expired: true }]);
+		} else {
+			const before = await capture();
+			expect(before.user).not.toBeNull();
+			await sql`UPDATE lookup_workbook_owner_directory_snapshots SET expires_at=now()-interval '1 minute' WHERE id=${before.user}::uuid`.execute(
+				h.db(),
+			);
+		}
+		const after = await capture();
+		expect(after.user).not.toBeNull();
+		const rows = await sql<{
+			count: number;
+			snapshots: number;
+		}>`SELECT count(*)::int AS count, count(DISTINCT snapshot_id)::int AS snapshots
+		FROM lookup_workbook_owner_directory_names WHERE project_id=${scope.projectId}`.execute(
+			h.db(),
+		);
+		expect(rows.rows).toEqual([{ count, snapshots: 1 }]);
+	},
+);

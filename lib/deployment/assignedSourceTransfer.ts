@@ -333,12 +333,16 @@ function assignedSourceReview(token: string, subject: string) {
 		!timingSafeEqual(signature, expected)
 	)
 		return changed();
-	const decoded = reviewProof.parse(
+	const decoded = reviewProof.safeParse(
 		JSON.parse(Buffer.from(payload, "base64url").toString("utf8")),
 	);
-	if (decoded.subject !== subject || Date.now() >= decoded.expires)
+	if (
+		!decoded.success ||
+		decoded.data.subject !== subject ||
+		Date.now() >= decoded.data.expires
+	)
 		return changed();
-	return decoded;
+	return decoded.data;
 }
 
 export function assignedSourceReviewEvidence(token: string, subject: string) {
