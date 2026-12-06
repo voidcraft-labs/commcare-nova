@@ -38,6 +38,7 @@ export async function lookupNamedPrincipals(
 	domain: string,
 	namesByKind: Record<LookupOwnerKind, ReadonlySet<string>>,
 	cancel?: AbortSignal,
+	projectName: (name: string) => string = (name) => name,
 ) {
 	const principals: ResolvedLookupPrincipal[] = [];
 	for (const kind of lookupOwnerKinds) {
@@ -88,7 +89,8 @@ export async function lookupNamedPrincipals(
 					(raw.domain !== undefined && raw.domain !== domain)
 				)
 					return null;
-				return { id, name: names.has(name) ? name : null };
+				const projected = projectName(name);
+				return { id, name: names.has(projected) ? projected : null };
 			},
 			identity: (row) => row.id,
 		});

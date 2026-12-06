@@ -11,6 +11,7 @@ import remarkGfm from "remark-gfm";
 import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 import * as XLSX from "xlsx";
+import { selectedLookupItemSheet } from "@/lib/commcare/lookup/selectedWorkbookNames";
 import { createFigureCollector, figureMarker } from "./documentFigures";
 import { OFFICE_LIMITS } from "./officeLimits";
 
@@ -337,16 +338,11 @@ export function selectedWorkbookGrids(buffer: Buffer, tag: string) {
 		type: "buffer",
 		bookSheets: true,
 	}).SheetNames;
-	if (
-		names.length !== 2 ||
-		!names.includes("types") ||
-		!names.includes(tag) ||
-		tag.toLowerCase() === "types"
-	)
-		throw new Error("Expected a selected workbook");
+	const items = selectedLookupItemSheet(names, tag);
+	if (!items) throw new Error("Expected a selected workbook");
 	const book = XLSX.read(canonical, {
 		type: "buffer",
-		sheets: ["types", tag],
+		sheets: ["types", items],
 		sheetStubs: true,
 		cellFormula: true,
 		cellText: false,
@@ -386,5 +382,5 @@ export function selectedWorkbookGrids(buffer: Buffer, tag: string) {
 		}
 		return rows;
 	};
-	return { definition: grid("types"), items: grid(tag) };
+	return { definition: grid("types"), items: grid(items) };
 }

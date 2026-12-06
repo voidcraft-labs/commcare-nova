@@ -25,7 +25,12 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
 import type { LookupScope } from "@/lib/lookup/types";
+import { readLookupWorkbookUpload } from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import {
+	observeLargeLookupAssignments,
+	workbookAssignmentIdentity,
+} from "./largeLookupWorkbookObservation";
 import { withObservedSelectedWorkbook } from "./managedLookupObservation";
 import { sessionManagementGrant } from "./sessionManagementGrant";
 
@@ -318,7 +323,7 @@ export async function inspectAssignedWorkbookReview(
 	tableId: LookupTableId,
 	selection: WorkbookReviewSelection,
 	sessionId: string,
-	bytes: Buffer,
+	workbook: Buffer | { uploadId: string },
 ) {
 	if (!roleAllowsApp(scope.role, "edit")) return unavailable;
 	const db = await getAppDb();
@@ -363,62 +368,87 @@ export async function inspectAssignedWorkbookReview(
 		return unavailable;
 	const lease = processMemoryMeter().open();
 	try {
-		return await runInLease(lease, () =>
-			withObservedSelectedWorkbook(
-				bytes,
+		return await runInLease(lease, async () => {
+			const hq = {
+				credentials: grant.creds,
+				domain: target.domain,
+				tag: target.tag,
+				remoteId: target.remoteId,
+				binding: selection.reviewId,
+				signal: lease.signal,
+			};
+			const accept = async (
+				table: Awaited<
+					ReturnType<typeof observeLargeLookupAssignments>
+				>["table"],
+				observation: NonNullable<Evidence["observation"]>,
+			) => {
+				if (table.isGlobal) return unavailable;
+				const revision = await readAssignedLookupRevision(
+					grant.creds,
+					target.domain,
+					table,
+					{
+						binding: assignedLookupRevisionBinding(table),
+						since: evidence.cursor,
+						cancel: lease.signal,
+					},
+				);
+				if ("success" in revision || revision.changed) return unavailable;
+				const saved = await updateAssignedReview(
+					scope,
+					tableId,
+					selection,
+					evidence,
+					{
+						...evidence,
+						cursor: revision.cursor,
+						observation,
+						confirmed: false,
+					},
+					authorize,
+				);
+				return saved ? ({ ok: true, ...observation } as const) : unavailable;
+			};
+			if (Buffer.isBuffer(workbook)) {
+				return withObservedSelectedWorkbook(
+					workbook,
+					hq,
+					({ receipt, owners, table }) =>
+						accept(table, {
+							digest: receipt.workbookDigest,
+							assignmentDigest: canonicalJsonDigest(
+								owners.map(workbookAssignmentIdentity),
+							),
+							rows: receipt.rows,
+							assignedRows: receipt.assignedRows,
+							indexedFields: receipt.indexedFields,
+						}),
+				);
+			}
+			const source = await readLookupWorkbookUpload(
 				{
-					credentials: grant.creds,
-					domain: target.domain,
-					tag: target.tag,
-					remoteId: target.remoteId,
-					binding: selection.reviewId,
-					signal: lease.signal,
+					scope,
+					tableId,
+					grant: { kind: "session", sessionId },
+					purpose: "publish",
+					review: selection.reviewId,
 				},
-				async ({ receipt, owners, table }) => {
-					if (table.isGlobal) return unavailable;
-					const revision = await readAssignedLookupRevision(
-						grant.creds,
-						target.domain,
-						table,
-						{
-							binding: assignedLookupRevisionBinding(table),
-							since: evidence.cursor,
-							cancel: lease.signal,
-						},
-					);
-					if ("success" in revision || revision.changed) return unavailable;
-					const observation = {
-						digest: receipt.workbookDigest,
-						assignmentDigest: canonicalJsonDigest(
-							owners.map(({ rowId, owners }) => [
-								rowId,
-								Object.entries(owners).map(([kind, entries]) => [
-									kind,
-									entries.map(({ id }) => id).sort(),
-								]),
-							]),
-						),
-						rows: receipt.rows,
-						assignedRows: receipt.assignedRows,
-						indexedFields: receipt.indexedFields,
-					};
-					const saved = await updateAssignedReview(
-						scope,
-						tableId,
-						selection,
-						evidence,
-						{
-							...evidence,
-							cursor: revision.cursor,
-							observation,
-							confirmed: false,
-						},
-						authorize,
-					);
-					return saved ? ({ ok: true, ...observation } as const) : unavailable;
+				workbook.uploadId,
+			);
+			const verified = await observeLargeLookupAssignments(source, {
+				...hq,
+				async authorizePage() {
+					const current = await withAppTx(authorize);
+					if (
+						current?.definitionRevision !== evidence.definitionRevision ||
+						current.rowsRevision !== evidence.rowsRevision
+					)
+						throw new Error("Assignment review changed.");
 				},
-			),
-		);
+			});
+			return accept(verified.table, verified.observation);
+		});
 	} finally {
 		lease.end();
 	}

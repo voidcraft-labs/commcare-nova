@@ -2970,6 +2970,22 @@ Workbook carriers and existing downloads still use their usual paths.
 
 ### Lookup workbooks, media receipts and device downloads
 
+An assignment review accepts the selected workbook HQ produced for one table.
+The browser sends large files in bounded parts. PostgreSQL keeps those parts
+under the Project storage budget and the actor's current review and connection
+grant. A retry may repeat an acknowledged part with identical bytes. Only a
+complete archive can be read. Expired uploads are reclaimed in bounded batches
+by `scripts/reclaim-lookup-storage.ts`.
+
+The large workbook observer walks the fields, values and row IDs in order
+against two independent reads of HQ's administrative inventory. It resolves
+worker, group and place identities before computing the assignment digest.
+Excel's shortened sheet label and cell spelling belong to that evidence.
+The table's full tag and its authoritative values still come from HQ's
+definition and inventory. The assignment review remains private to that
+publisher and must still observe an unchanged source before it authorizes a
+publish.
+
 A direct workbook publish compares the actual target definition and ordered
 row content with its admitted Project snapshot. Paged tables have the same
 canonical row spelling as the ordinary workbook. The verified parts of a

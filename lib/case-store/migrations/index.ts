@@ -169,6 +169,7 @@ import * as lookupJsonComparison from "./20261211002000_lookup_json_comparison";
 import * as lookupJsonDefinitionWrites from "./20261211004000_lookup_json_definition_writes";
 import * as lookupRewriteCoordination from "./20261211005000_lookup_rewrite_coordination";
 import * as assignedLookupPublishReviews from "./20261211006000_assigned_lookup_publish_reviews";
+import * as lookupWorkbookUploads from "./20261211007000_lookup_workbook_uploads";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -347,6 +348,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211005000_lookup_rewrite_coordination": lookupRewriteCoordination,
 	"20261211006000_assigned_lookup_publish_reviews":
 		assignedLookupPublishReviews,
+	"20261211007000_lookup_workbook_uploads": lookupWorkbookUploads,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

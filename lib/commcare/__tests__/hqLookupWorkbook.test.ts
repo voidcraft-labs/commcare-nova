@@ -5,6 +5,7 @@ import {
 	bindWorkbookOwners,
 	lookupWorkbookCandidates,
 	observeLookupWorkbook,
+	observeOrderedLookupWorkbookRows,
 	selectedLookupSheets,
 } from "../hq/lookupWorkbook";
 
@@ -136,6 +137,73 @@ it("pads native repeated values row by row and checks the final widest occurrenc
 		}),
 	).toThrow();
 });
+
+it("keeps the inline receipt for sparse workbook rows and preserves ordered assignments across source pages", async () => {
+	const shortId = "3".repeat(32);
+	const shortRow = {
+		...row,
+		id: shortId,
+		fields: { code: "short", name: [] },
+	};
+	const [headers, wide] = items;
+	const short = [shortId, "N", "short", "", "", "", "", "north"];
+	const inline = observeLookupWorkbook(table, [shortRow, row], {
+		definition: def,
+		items: [headers, [...short, ""], wide],
+	});
+	const staged: unknown[] = [];
+	const observed = await observeOrderedLookupWorkbookRows(
+		table,
+		{
+			definition: def,
+			items: (async function* () {
+				yield headers;
+				yield short;
+				yield wide;
+			})(),
+		},
+		async (verifyPage) => {
+			await verifyPage([shortRow]);
+			expect(staged).toEqual([[0, inline.owners[0]]]);
+			await verifyPage([row]);
+			return "verified inventory";
+		},
+		async (owner, ordinal) => {
+			staged.push([ordinal, owner]);
+		},
+	);
+	expect(staged).toEqual(inline.owners.map((owner, i) => [i, owner]));
+	expect(observed).toEqual({
+		count: 2,
+		indexedFields: inline.indexedFields,
+		workbookDigest: inline.workbookDigest,
+		inventory: "verified inventory",
+	});
+});
+
+it.each(["unverified inventory", "trailing row", "missing row"] as const)(
+	"issues no streamed receipt with %s",
+	async (fault) => {
+		await expect(
+			observeOrderedLookupWorkbookRows(
+				table,
+				{
+					definition: def,
+					items: (async function* () {
+						yield items[0];
+						if (fault !== "missing row") yield items[1];
+						if (fault === "trailing row") yield items[1];
+					})(),
+				},
+				async (verifyPage) => {
+					await verifyPage([row]);
+					if (fault === "unverified inventory") throw new Error(fault);
+				},
+				async () => {},
+			),
+		).rejects.toThrow();
+	},
+);
 
 it.each([
 	"extra-sheet",

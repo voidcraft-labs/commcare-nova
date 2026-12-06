@@ -10,7 +10,13 @@ import {
 } from "@/lib/db/appAccess";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { log } from "@/lib/logger";
+import { LookupError } from "@/lib/lookup/errors";
 import type { LookupScope } from "@/lib/lookup/types";
+import { lookupWorkbookPartBytes } from "@/lib/lookup/workbookUpload/limits";
+import {
+	appendLookupWorkbookUpload,
+	beginLookupWorkbookUpload,
+} from "@/lib/lookup/workbookUpload/store";
 import { OrganizationError } from "@/lib/organization/errors";
 import type { OrganizationScope } from "@/lib/organization/types";
 import {
@@ -505,6 +511,84 @@ export async function beginAssignedWorkbookReviewAction(
 	}
 }
 
+const workbookUploadReview = z.strictObject({
+	purpose: z.enum(["source", "takeover", "publish"]),
+	review: z.string().min(1).max(2048),
+});
+const workbookUploadUnavailable = {
+	ok: false as const,
+	message:
+		"This workbook is no longer available for this review. You can reopen the review and choose the file again.",
+};
+
+export async function beginLookupWorkbookUploadAction(
+	projectId: string,
+	tableId: string,
+	review: unknown,
+	size: number,
+) {
+	const selection = workbookUploadReview.safeParse(review);
+	const scope = selection.success && (await lookupScopeFor(projectId, tableId));
+	if (!scope || !selection.success) return workbookUploadUnavailable;
+	try {
+		return {
+			ok: true as const,
+			...(await beginLookupWorkbookUpload(
+				{
+					...selection.data,
+					scope: scope.scope,
+					tableId: scope.tableId,
+					grant: { kind: "session", sessionId: scope.sessionId },
+				},
+				size,
+			)),
+		};
+	} catch (error) {
+		if (error instanceof LookupError && error.code === "storage_limit")
+			return { ok: false as const, message: error.message };
+		return workbookUploadUnavailable;
+	}
+}
+
+export async function appendLookupWorkbookUploadAction(
+	projectId: string,
+	tableId: string,
+	review: unknown,
+	uploadId: string,
+	offset: number,
+	data: FormData,
+) {
+	const part = data.get("part");
+	if (
+		!(part instanceof File) ||
+		part.size < 1 ||
+		part.size > lookupWorkbookPartBytes
+	)
+		return workbookUploadUnavailable;
+	const selection = workbookUploadReview.safeParse(review);
+	const scope = selection.success && (await lookupScopeFor(projectId, tableId));
+	if (!scope || !selection.success || !z.uuid().safeParse(uploadId).success)
+		return workbookUploadUnavailable;
+	try {
+		return {
+			ok: true as const,
+			...(await appendLookupWorkbookUpload(
+				{
+					...selection.data,
+					scope: scope.scope,
+					tableId: scope.tableId,
+					grant: { kind: "session", sessionId: scope.sessionId },
+				},
+				uploadId,
+				offset,
+				Buffer.from(await part.arrayBuffer()),
+			)),
+		};
+	} catch {
+		return workbookUploadUnavailable;
+	}
+}
+
 export async function inspectAssignedWorkbookReviewAction(
 	projectId: string,
 	tableId: string,
@@ -515,11 +599,10 @@ export async function inspectAssignedWorkbookReviewAction(
 		return { ok: false as const, message: HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED };
 	const parsed = assignmentReviewSelectionSchema.safeParse(selection);
 	const file = data.get("workbook");
-	if (!(file instanceof File) || !file.size || file.size > sourceWorkbookBytes)
-		return {
-			ok: false as const,
-			message: "You can choose a selected-table workbook up to 768 KiB.",
-		};
+	const uploaded = z.uuid().safeParse(data.get("uploadId"));
+	const inline =
+		file instanceof File && file.size > 0 && file.size <= sourceWorkbookBytes;
+	if (inline === uploaded.success) return workbookUploadUnavailable;
 	const scope = parsed.success && (await lookupScopeFor(projectId, tableId));
 	if (!scope || !parsed.success) return assignmentReviewUnavailable;
 	try {
@@ -528,7 +611,9 @@ export async function inspectAssignedWorkbookReviewAction(
 			scope.tableId,
 			parsed.data,
 			scope.sessionId,
-			Buffer.from(await file.arrayBuffer()),
+			uploaded.success
+				? { uploadId: uploaded.data }
+				: Buffer.from(await (file as File).arrayBuffer()),
 		);
 	} catch (error) {
 		if (error instanceof DeploymentSessionEndedError)
