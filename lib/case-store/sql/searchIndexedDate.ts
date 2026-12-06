@@ -20,7 +20,9 @@ const legacy = `^([0-5]?[0-9])/([0-9]{1,2})/([+-]?[0-9]+) (${time})$`;
 const normalizedYear = "^([+-]?[0-9]{1,9})-";
 const millisPerCycle = 12622780800000;
 const earliestIndexedMillis = "-9223372036854775808";
-const latestIndexedMillis = "9223372036854775807";
+const indexedMillisCycle = "18446744073709551616";
+const earliestJodaYear = -292275055;
+const latestJodaYear = 292278994;
 
 export function indexedSearchDate(value: Expression<unknown>) {
 	const { raw, slash, year, clock, zone, days, wall, offsetMillis, epoch } = {
@@ -53,10 +55,12 @@ export function indexedSearchDate(value: Expression<unknown>) {
 	const yearText = sql<string>`substring(${local} from ${normalizedYear})`;
 	// A Gregorian calendar repeats every 400 years. Parse an equivalent
 	// wall date inside PostgreSQL's range, then restore the cycle in epoch
-	// milliseconds to retain the complete Java-long range of the HQ index.
+	// milliseconds. The pinned index allows the endpoint years and uses signed
+	// Java long overflow within them, so wrap before casting to bigint.
 	const millis = sql<number>`(
-		select case when ${epoch} between ${earliestIndexedMillis}::numeric and ${latestIndexedMillis}::numeric
-			then ${epoch}::bigint end
+		select (mod(mod(${epoch} - ${earliestIndexedMillis}::numeric, ${indexedMillisCycle}::numeric)
+			+ ${indexedMillisCycle}::numeric, ${indexedMillisCycle}::numeric)
+			+ ${earliestIndexedMillis}::numeric)::bigint
 		from (select (${value})::text as raw offset 0) as source
 		cross join lateral (select regexp_match(${raw} collate "C", ${legacy}) as slash offset 0) as matched
 		cross join lateral (select ${written} as text offset 0) as spelling
@@ -82,6 +86,7 @@ export function indexedSearchDate(value: Expression<unknown>) {
 					+ ${days} * ${millisPerCycle}::numeric - ${offsetMillis} end as epoch
 			offset 0
 		) as normalized
+		where ${year} between ${earliestJodaYear} and ${latestJodaYear}
 	)`;
 	const uncertain = sql<boolean>`coalesce((
 		select ${pivot} and ${slash}[2]::int between 1 and 31
