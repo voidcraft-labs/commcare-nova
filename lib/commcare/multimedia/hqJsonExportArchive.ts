@@ -356,6 +356,7 @@ export function hqImportFileGuide(input: {
 				 * one goes but the project space that manages its tables. */
 				lookupTables:
 					input.lookupWorkbook !== undefined ||
+					(input.extraWorkbooks?.length ?? 0) > 0 ||
 					input.managedLookupWorkbooks.length > 0,
 				places: false,
 			},
