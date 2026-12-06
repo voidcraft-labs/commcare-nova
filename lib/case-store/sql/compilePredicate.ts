@@ -1488,12 +1488,7 @@ function compileMultiSelectContains(
 	if (ctx.reading === "search" && pred.property.kind === "prop") {
 		const entries = compileSearchIndexTexts(pred.property, ctx);
 		const hits = stringValues.map((query) => {
-			if (query === "")
-				return eb.and(
-					entries.map(
-						(entry) => sql<boolean>`coalesce((${entry})::text, '') = ''`,
-					),
-				);
+			if (query === "") return searchIndexPropertyMissing(entries);
 			const wanted = indexTokens(sql.val(query));
 			return eb.or(
 				entries.map((entry) => {
