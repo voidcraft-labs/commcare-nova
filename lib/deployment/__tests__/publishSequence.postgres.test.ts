@@ -3408,6 +3408,18 @@ describe("a publish over an app Nova brought in", () => {
 			serve(peer, SOURCE, "source-live");
 			mediaTaken(peer, `commcare/${hash}.png`);
 			expect((await publish(doc)).landed).toBe(true);
+			const firstKey = await h
+				.db()
+				.selectFrom("app_hq_case_key_aliases")
+				.select(["wire_prefix", "local_prefix"])
+				.executeTakeFirstOrThrow();
+			expect(firstKey).toEqual({
+				wire_prefix: derivedPrefix,
+				local_prefix: derivedPrefix,
+			});
+			expect(
+				zips.map((zip) => zip.getEntries().map((entry) => entry.entryName)),
+			).toEqual([[`commcare/${hash}.png`]]);
 			await bringIn(
 				peer,
 				doc,
