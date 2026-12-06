@@ -15,7 +15,7 @@ import {
 	formFieldPath,
 	formStructure,
 } from "@/lib/domain/expression/formStructure";
-import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
+import { isSearchPromptDeviceExpression } from "@/lib/domain/expression/profiles";
 import {
 	readsSearchConstraintCaseQuery,
 	searchSessionContextPairOrder,
@@ -3470,7 +3470,7 @@ export function nameGrammarEntry(
 			if (term.kind === "case-index") {
 				if (
 					slot === undefined ||
-					!isSearchPromptConstraint(slot) ||
+					!isSearchPromptDeviceExpression(slot) ||
 					!isAdvancedCaseIndexIdentifier(term.identifier)
 				)
 					index(term.identifier);

@@ -112,6 +112,15 @@ export function isSearchPromptConstraint(slot: string): boolean {
 	);
 }
 
+/** Expressions the device evaluates on a Search prompt against its current restore. */
+export function isSearchPromptDeviceExpression(slot: string): boolean {
+	return (
+		isSearchPromptConstraint(slot) ||
+		slot === "search_input_default" ||
+		slot === "search_input_hidden_value"
+	);
+}
+
 /** A slot only CommCare's server search and Postgres read, which no device
  * evaluates: today an advanced search input's condition. */
 export function serverOnlySearchSlot(profile: SlotProfile): boolean {

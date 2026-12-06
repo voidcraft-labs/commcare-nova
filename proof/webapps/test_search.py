@@ -1061,8 +1061,8 @@ def test_a_stored_search_choice_reads_open_cases_from_the_worker_restore(
 @pytest.mark.parametrize("kind", [
     "all-cases", "filtered-case-type", "case-exists", "first-case",
     "first-case-required", "filtered-second-case-required", "count-positioned-case-names",
-    "first-case-field-default", "first-case-hidden-default",
-    "fractional-case-position", "zero-case-position", "calculated-case-position",
+    "first-case-field-default", "first-case-hidden-default", "first-case-system-default",
+    "count-restored-default", "fractional-case-position", "zero-case-position", "calculated-case-position",
 ])
 def test_search_required_and_default_values_read_the_current_case_restore(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind,
@@ -1095,8 +1095,12 @@ def test_search_required_and_default_values_read_the_current_case_restore(
         "calculated-case-position": f"count({rows}[position() mod 2][1]/case_name) = 1",
     }
     default = f"""concat("case_name = '", {rows}[1]/case_name, "'")"""
-    prompt_default = f"{rows}[1]/case_name"
-    defaults_on_prompt = kind in ("first-case-field-default", "first-case-hidden-default")
+    prompt_default = (f"count({rows}[1]/case_name)"
+                      if kind == "count-restored-default" else f"{rows}[1]/case_name")
+    defaults_on_prompt = kind in (
+        "first-case-field-default", "first-case-hidden-default",
+        "first-case-system-default", "count-restored-default",
+    )
 
     def configure(app):
         app["cloudcare_enabled"] = True
@@ -1106,7 +1110,8 @@ def test_search_required_and_default_values_read_the_current_case_restore(
         first.pop("required", None)
         if defaults_on_prompt:
             first["default_value"] = prompt_default
-            first["hidden"] = kind == "first-case-hidden-default"
+            first["hidden"] = kind in ("first-case-hidden-default", "first-case-system-default")
+            first["exclude"] = kind == "first-case-system-default"
         if kind in required:
             first["required"] = {"doc_type": "Assertion", "test": required[kind],
                                  "text": {"en": "A restored case requires a name."}}
@@ -1147,7 +1152,9 @@ def test_search_required_and_default_values_read_the_current_case_restore(
                             for request in _menu_requests(run) if request["searched"]
                             for entry in request["queryData"].values()
                             if isinstance(entry, dict) and entry.get("execute")]
-                    if configured:
+                    if kind == "count-restored-default":
+                        assert sent == ["1" if configured else "0"], observations[str(configured)]
+                    elif configured:
                         assert sent == ["Amina"], observations[str(configured)]
                     else:
                         assert all(value in (None, "") for value in sent), observations[str(configured)]

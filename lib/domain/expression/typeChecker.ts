@@ -92,7 +92,10 @@ import {
 } from "./instantOperand";
 import { numericAnswerText } from "./numberLiteral";
 import { repeatHasAtMostOneRow } from "./openingRepeat";
-import { isSearchPromptConstraint, serverOnlySearchSlot } from "./profiles";
+import {
+	isSearchPromptDeviceExpression,
+	serverOnlySearchSlot,
+} from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import {
 	ANY_TYPE,
@@ -1133,7 +1136,7 @@ export function checkExpression(
 				ctx.slot.slot === "search_input_hidden_value") &&
 			expectation.type === "text" &&
 			expression.kind === "count" &&
-			searchStartingValueReadsFixture(expression);
+			searchStartingValueReadsCollection(expression);
 		if (
 			data !== undefined &&
 			!castsCaseText &&
@@ -1350,7 +1353,7 @@ function admission(
 		restoredCasePosition(expression) !== undefined &&
 		!(expression.source === "casedb"
 			? ctx.slot.slot === "case_search_filter" ||
-				isSearchPromptConstraint(ctx.slot.slot)
+				isSearchPromptDeviceExpression(ctx.slot.slot)
 			: ctx.slot.slot === "case_list_column_expression" &&
 				ctx.slot.member.branch === "search-result")
 	)
@@ -1640,7 +1643,7 @@ function admission(
 			)
 				return undefined;
 		}
-		if (isSearchPromptConstraint(ctx.slot.slot)) {
+		if (isSearchPromptDeviceExpression(ctx.slot.slot)) {
 			const collection =
 				expression.kind === "count" && !isRelationPath(expression.via)
 					? expression.via
@@ -1653,7 +1656,7 @@ function admission(
 				return undefined;
 		}
 		if (
-			isSearchPromptConstraint(ctx.slot.slot) &&
+			isSearchPromptDeviceExpression(ctx.slot.slot) &&
 			expression.kind === "call" &&
 			expression.fn === "position"
 		) {
@@ -1676,7 +1679,7 @@ function admission(
 		const searchStartingValue =
 			ctx.slot.slot === "search_input_default" ||
 			ctx.slot.slot === "search_input_hidden_value";
-		if (searchStartingValue && searchStartingValueReadsFixture(expression))
+		if (searchStartingValue && searchStartingValueReadsCollection(expression))
 			return undefined;
 		// A server search reads a query of the device's data in a value the
 		// device works out before the search runs: held for import, and
@@ -1844,17 +1847,17 @@ function admission(
 	if (expression.kind === "term") return termAdmission(expression.term, ctx);
 	return undefined;
 }
-function searchStartingValueReadsFixture(expression: Expression): boolean {
-	const collection =
+function searchStartingValueReadsCollection(expression: Expression): boolean {
+	const value =
 		expression.kind === "count" && !isRelationPath(expression.via)
 			? expression.via
-			: expression.kind === "project"
-				? expression.of
-				: expression;
+			: expression;
+	const collection = value.kind === "project" ? value.of : value;
 	return (
 		collection.kind === "worker-groups" ||
 		collection.kind === "locations" ||
-		collection.kind === "table-rows"
+		collection.kind === "table-rows" ||
+		isWorkerRestoredCaseQuery(collection)
 	);
 }
 
@@ -2103,15 +2106,15 @@ function termAdmission(
 	}
 
 	const row = activeRowScope(ctx);
-	const requiredIndex =
+	const restoredIndex =
 		term.kind === "case-index" &&
-		(isSearchPromptConstraint(ctx.slot.slot) ||
+		(isSearchPromptDeviceExpression(ctx.slot.slot) ||
 			serverOnlySearchSlot(profile)) &&
 		row?.kind === "case" &&
 		row.root === "casedb" &&
 		term.caseType === row.caseType;
 	if (
-		requiredIndex &&
+		restoredIndex &&
 		ctx.slot.slot === "search_input_required_when" &&
 		hasInterpolatedNamePeriod(term.identifier)
 	)
@@ -2130,7 +2133,7 @@ function termAdmission(
 				"location-level",
 				"worker-group-field",
 			].includes(term.kind) ||
-			(term.kind === "case-index" && !requiredIndex) ||
+			(term.kind === "case-index" && !restoredIndex) ||
 			(term.kind === "location-field" &&
 				!(
 					activeRowScope(ctx)?.kind === "location" &&
@@ -2172,14 +2175,14 @@ function termAdmission(
 			"form-answer-unavailable",
 			"Form answers are not available in this setting. Save the answer to the case and read it there.",
 		);
-	const constraintCaseRow = isSearchPromptConstraint(ctx.slot.slot)
+	const promptCaseRow = isSearchPromptDeviceExpression(ctx.slot.slot)
 		? ctx.rows.at(-1)
 		: undefined;
 	if (
 		term.kind === "prop" &&
 		!profile.caseData &&
 		!(ctx.slot.slot === "search_button_display_condition" && caseScope(ctx)) &&
-		!(constraintCaseRow?.kind === "case" && constraintCaseRow.root === "casedb")
+		!(promptCaseRow?.kind === "case" && promptCaseRow.root === "casedb")
 	)
 		return refusal(
 			"case-data-unavailable",
@@ -3453,7 +3456,7 @@ function inferNode(
 						: rebind(ctx, row as RowScope);
 			const workerCasePredicates =
 				"profile" in ctx &&
-				isSearchPromptConstraint(ctx.slot.slot) &&
+				isSearchPromptDeviceExpression(ctx.slot.slot) &&
 				isWorkerRestoredCaseQuery(expression);
 			const whereTypes = expression.where.map((where, index) => {
 				const path = [expression.kind, "where", index] as const;
@@ -4626,7 +4629,7 @@ function inferTerm(
 				row.root === "casedb" &&
 				"slot" in ctx &&
 				(isQueriedChoiceSlot(ctx.slot.slot) ||
-					isSearchPromptConstraint(ctx.slot.slot) ||
+					isSearchPromptDeviceExpression(ctx.slot.slot) ||
 					serverOnlySearchSlot(ctx.profile))
 				? nodes("text", "string")
 				: fail(

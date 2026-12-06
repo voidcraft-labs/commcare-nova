@@ -14,7 +14,7 @@ import {
 	withProjectedNode,
 } from "@/lib/domain/expression/context";
 import {
-	isSearchPromptConstraint,
+	isSearchPromptDeviceExpression,
 	serverOnlySearchSlot,
 } from "@/lib/domain/expression/profiles";
 import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
@@ -337,7 +337,7 @@ function rowValue(
 			!tail.length &&
 			((restoredCaseAttribute(named.name) &&
 				(isQueriedChoiceSlot(context.slot.slot) ||
-					isSearchPromptConstraint(context.slot.slot))) ||
+					isSearchPromptDeviceExpression(context.slot.slot))) ||
 				(isQueriedChoiceSlot(context.slot.slot) &&
 					!CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) &&
 					choiceRowsAlwaysEmpty(context)))
@@ -406,7 +406,7 @@ function rowValue(
 		if (
 			row.root === "casedb" &&
 			row.caseType === undefined &&
-			(isSearchPromptConstraint(context.slot.slot) ||
+			(isSearchPromptDeviceExpression(context.slot.slot) ||
 				serverOnlySearchSlot(context.profile))
 		)
 			return {
@@ -960,11 +960,11 @@ function instancePath(
 			id !== "casedb" &&
 			context.slot.slot === "case_list_column_expression" &&
 			context.slot.member.branch === "search-result";
-		const constraintCaseQuery =
-			id === "casedb" && isSearchPromptConstraint(context.slot.slot);
+		const promptCaseQuery =
+			id === "casedb" && isSearchPromptDeviceExpression(context.slot.slot);
 		const position =
 			(inResultColumn ||
-				constraintCaseQuery ||
+				promptCaseQuery ||
 				(id === "casedb" &&
 					context.ruleSet === "record" &&
 					(serverOnlySearchSlot(context.profile) ||
@@ -974,7 +974,7 @@ function instancePath(
 			Number.isInteger(last.value) &&
 			last.value >= 1 &&
 			last.value <= 2_147_483_647 &&
-			(inResultColumn || constraintCaseQuery || steps.length === consumed + 1)
+			(inResultColumn || promptCaseQuery || steps.length === consumed + 1)
 				? last.value
 				: undefined;
 		if (position !== undefined) predicates = predicates.slice(0, -1);
