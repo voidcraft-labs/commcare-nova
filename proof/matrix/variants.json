@@ -18916,7 +18916,7 @@
 	{
 		"id": "hq-case-management/child-case-invalid-index-appears-on-editor-save",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/subcases-ineffective-reference-id-invalid-xml-name",
+		"entry": "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open",
 		"standing": "fix-in-hq",
 		"place": {
 			"kind": "form",
@@ -18927,7 +18927,151 @@
 		},
 		"change": {
 			"op": "named",
-			"name": "basic_unparented_child_with_invalid_connection"
+			"name": "basic_unparented_child_with_inert_connection"
+		},
+		"second": {
+			"entry": "forms-and-case-writes/subcases-ineffective-reference-id-invalid-xml-name",
+			"standing": "fix-in-hq",
+			"place": {
+				"kind": "form",
+				"menu": 0,
+				"form": 0,
+				"menuName": "Households",
+				"name": "Registration Form"
+			},
+			"change": {
+				"op": "set-json",
+				"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+				"value": "parent/region"
+			}
+		}
+	},
+	{
+		"id": "hq-case-management/child-case-index-zero-is-not-a-string",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-invalid-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": 0
+		},
+		"hqNeverServes": {
+			"raised": "BadValueError"
+		}
+	},
+	{
+		"id": "hq-case-management/child-case-index-positive-number-is-not-a-string",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-invalid-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": 42
+		},
+		"hqNeverServes": {
+			"raised": "BadValueError"
+		}
+	},
+	{
+		"id": "hq-case-management/child-case-index-false-is-not-a-string",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-invalid-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": false
+		},
+		"hqNeverServes": {
+			"raised": "BadValueError"
+		}
+	},
+	{
+		"id": "hq-case-management/child-case-index-true-is-not-a-string",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-invalid-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": true
+		},
+		"hqNeverServes": {
+			"raised": "BadValueError"
+		}
+	},
+	{
+		"id": "hq-case-management/child-case-index-list-is-not-a-string",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-invalid-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": ["parent"]
+		},
+		"hqNeverServes": {
+			"raised": "BadValueError"
+		}
+	},
+	{
+		"id": "hq-case-management/child-case-index-object-is-not-a-string",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-invalid-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": {
+				"name": "parent"
+			}
+		},
+		"hqNeverServes": {
+			"raised": "BadValueError"
 		}
 	},
 	{
