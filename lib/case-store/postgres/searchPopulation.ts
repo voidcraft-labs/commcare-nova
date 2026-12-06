@@ -249,15 +249,9 @@ export async function searchPopulationIds(
 				);
 				break;
 			}
-			case "date": {
-				const date = indexedSearchDate(value);
-				indexed = date.millis;
-				uncertainIndexValues.push({ index, key: sort.key });
-				projections.push(
-					sql`, ${date.uncertain} as ${sql.ref(`unknown_key_${index}`)}`,
-				);
+			case "date":
+				indexed = indexedSearchDate(value);
 				break;
-			}
 		}
 		projections.push(sql`, ${indexed} as ${key(index)}`);
 	}
