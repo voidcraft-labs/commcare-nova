@@ -1086,24 +1086,6 @@ export function checkExpression(
 			},
 		});
 
-	if (isSearchPromptConstraint(slot.slot)) {
-		walkExpression(expression, {
-			visitExpression(node, path) {
-				if (
-					isRestoredCaseCountSource(node) &&
-					(path.at(-2) !== "count" || path.at(-1) !== "via")
-				) {
-					errors.push({
-						path,
-						code: "arm-unavailable",
-						message:
-							"You can count the worker’s restored cases in this Search rule.",
-						reason: "search-required-cases-count-only",
-					});
-				}
-			},
-		});
-	}
 	if (slot.entity === "module" && slot.slot === "case_detail_tab_rows") {
 		const row = expressionRowScope(expression, ctx);
 		if (
@@ -1758,6 +1740,7 @@ function admission(
 					expression.kind === "call" &&
 					workerSearchValue(ctx.slot.slot) &&
 					(expression.fn === "number" ||
+						expression.fn === "boolean" ||
 						expression.fn === "string-length" ||
 						expression.fn === "normalize-space")
 				) &&

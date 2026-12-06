@@ -260,8 +260,12 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
                         run = session.run([*start, *steps.arrive(any_screen=True), steps.SCREEN], worker_language=lang, deadline=50)
                         assert not session.hq.submissions, run.screens
                         assert run.screens[-1].get("form") is None, run.screens[-1]
-                        assert any(f"'{TAG}' lookup table" in alert and "accessible to the current user" in alert
-                                   for alert in run.screens[-1]["alerts"]), run.screens[-1]
+                        lookup_alerts = {
+                            f"Make sure the '{name}' lookup table is available, "
+                            "and that its contents are accessible to the current user."
+                            for name in (TAG, f"item-list:{TAG}")
+                        }
+                        assert lookup_alerts.intersection(run.screens[-1]["alerts"]), run.screens[-1]
                     else:
                         entered = [*start, *steps.arrive(form=True), steps.SCREEN]
                         run = session.run([

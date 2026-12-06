@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
 import type { SearchInputDef } from "@/lib/domain";
@@ -31,6 +32,7 @@ import { toBoolean } from "../../xpath/coerce";
 import type { PreviewSearchSessionValues } from "../identity";
 import type { SearchScreenXPath } from "../searchExpressionEvaluation";
 import {
+	readSearchScreenConditionsAtOpen,
 	searchInputConstraintErrors,
 	searchInputConstraintErrorsOnDevice,
 	searchInputRequiredMarks,
@@ -168,6 +170,49 @@ it.each(["any type", "one type", "matching text"] as const)(
 		).toBe(0);
 	},
 );
+
+it("casts zero or one restored case node as false and reports a plural cast at Search entry", () => {
+	const fields: SearchInputDef[] = [
+		{
+			...name,
+			required: {
+				when: {
+					kind: "call",
+					fn: "boolean",
+					args: [
+						{ kind: "cases" as const, source: "casedb" as const, where: [] },
+					],
+				},
+			},
+		},
+	];
+	const environment = constraintEnvironment(fields);
+	const values = new Map<string, string>();
+	const withRows = (rows: CaseRow[]) => ({
+		...environment,
+		caseDatabase: { rows, indices: [] },
+	});
+	const first = choiceRow("a", "person", "Amina");
+	const other = choiceRow("b", "person", "Other");
+	for (const rows of [[], [first]])
+		expect(
+			searchInputRequiredMarks(
+				WEB_APPS_RULES,
+				fields,
+				values,
+				SESSION,
+				withRows(rows),
+			).get("name"),
+		).toBe(false);
+	expect(() =>
+		readSearchScreenConditionsAtOpen(
+			fields,
+			values,
+			SESSION,
+			withRows([first, other]),
+		),
+	).toThrow("XPath nodeset has more than one node");
+});
 
 it("checks a nonblank answer against a filtered restore across types", () => {
 	const answer = simpleSearchInputDef(
