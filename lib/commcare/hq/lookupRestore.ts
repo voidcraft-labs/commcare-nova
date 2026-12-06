@@ -85,13 +85,45 @@ export function cleanLookupFixtureField(name: string) {
 	return escaped.startsWith("xml") ? `_${escaped.slice(3)}` : escaped;
 }
 
-/** Project a streamed OpenRosaResponse onto the selected worker, tag and schema.
+interface RestoreFixtureTarget {
+	readonly table: HqLookupTable | null;
+	readonly observeRow?: (row: WorkerLookupRow) => void;
+}
+
+function restoreFixtureState(target: RestoreFixtureTarget) {
+	const fieldNames = new Map(
+		(target.table?.fields ?? []).map((field, index) => [
+			cleanLookupFixtureField(field),
+			index,
+		]),
+	);
+	if (fieldNames.size !== (target.table?.fields.length ?? 0))
+		throw new RestoreReadError();
+	return {
+		...target,
+		fieldNames,
+		id: undefined as string | undefined,
+		indexed: false,
+		containerSeen: false,
+		indexContainerSeen: false,
+		schemaSeen: false,
+		indices: [] as string[],
+		rows: [] as WorkerLookupRow[],
+		rowCount: 0,
+	};
+}
+
+/** Project a streamed OpenRosaResponse onto the selected worker, tables and schemas.
  * Cases, passwords, unrelated fixtures and other registration data are never retained. */
-function lookupRestoreReader(
-	table: HqLookupTable | null,
-	observeRow?: (row: WorkerLookupRow) => void,
-) {
-	const id = table ? FIXTURE_PREFIX + table.tag : "user-groups";
+function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
+	const fixtures = new Map(
+		targets.map((target) => [
+			target.table ? FIXTURE_PREFIX + target.table.tag : "user-groups",
+			restoreFixtureState(target),
+		]),
+	);
+	if (fixtures.size !== targets.length) throw new RestoreReadError();
+	let active: ReturnType<typeof restoreFixtureState> | undefined;
 	const parser = new SaxesParser({
 		xmlns: true,
 		defaultXMLVersion: "1.0",
@@ -112,12 +144,6 @@ function lookupRestoreReader(
 	let registrationCount = 0,
 		syncCount = 0,
 		successSeen = false;
-	let fixtureId: string | undefined,
-		fixtureIndexed = false,
-		containerSeen = false,
-		indexContainerSeen = false,
-		schemaSeen = false;
-	const indices: string[] = [];
 	const metadata = new Map<string, string>();
 	let scalar: { key: string; depth: number; value: string } | undefined;
 	let row:
@@ -130,8 +156,6 @@ function lookupRestoreReader(
 				}[];
 		  }
 		| undefined;
-	const rows: WorkerLookupRow[] = [];
-	let rowCount = 0;
 	const groups: WorkerGroupRow[] = [];
 	let group:
 		| {
@@ -148,14 +172,6 @@ function lookupRestoreReader(
 		if (selectedBytes > HQ_LOOKUP_PROJECTION_BYTES)
 			throw new RestoreReadError("too-large");
 	}
-	const fieldNames = new Map(
-		(table?.fields ?? []).map((field, index) => [
-			cleanLookupFixtureField(field),
-			index,
-		]),
-	);
-	if (fieldNames.size !== (table?.fields.length ?? 0))
-		throw new RestoreReadError();
 	let lastFieldIndex = -1;
 	parser.on("doctype", () => {
 		throw new RestoreReadError();
@@ -185,6 +201,8 @@ function lookupRestoreReader(
 			if (tag.local !== "OpenRosaResponse" || tag.uri !== RESPONSE)
 				throw new RestoreReadError();
 		} else if (depth === 2) {
+			const named = tag.attributes.id?.value;
+			const fixture = named === undefined ? undefined : fixtures.get(named);
 			if (tag.uri === SYNC && tag.local === "Sync") {
 				if (++syncCount !== 1) throw new RestoreReadError();
 				block = "sync";
@@ -200,26 +218,28 @@ function lookupRestoreReader(
 			} else if (
 				tag.uri === RESPONSE &&
 				tag.local === "fixture" &&
-				tag.attributes.id?.value === id
+				fixture !== undefined
 			) {
-				if (fixtureId !== undefined || !tag.attributes.user_id?.value)
+				if (fixture.id !== undefined || !tag.attributes.user_id?.value)
 					throw new RestoreReadError();
-				fixtureId = tag.attributes.user_id.value;
+				fixture.id = tag.attributes.user_id.value;
 				if (tag.attributes.indexed && tag.attributes.indexed.value !== "true")
 					throw new RestoreReadError();
-				fixtureIndexed = tag.attributes.indexed?.value === "true";
-				block = table ? "fixture" : "groups";
+				fixture.indexed = tag.attributes.indexed?.value === "true";
+				active = fixture;
+				block = fixture.table ? "fixture" : "groups";
 			} else if (
 				tag.uri === RESPONSE &&
 				tag.local === "schema" &&
-				tag.attributes.id?.value === id
+				fixture !== undefined
 			) {
-				if (schemaSeen || fixtureId !== undefined || !table)
+				if (fixture.schemaSeen || fixture.id !== undefined || !fixture.table)
 					throw new RestoreReadError();
-				schemaSeen = true;
+				fixture.schemaSeen = true;
+				active = fixture;
 				block = "schema";
 			}
-		} else if (block === "groups") {
+		} else if (block === "groups" && active) {
 			if (tag.uri !== RESPONSE) throw new RestoreReadError();
 			const attributes = plainAttributes(tag),
 				keys = Object.keys(attributes);
@@ -229,13 +249,13 @@ function lookupRestoreReader(
 				depth === 3 &&
 				tag.local === "groups" &&
 				!keys.length &&
-				!containerSeen
+				!active.containerSeen
 			)
-				containerSeen = true;
+				active.containerSeen = true;
 			else if (
 				depth === 4 &&
 				tag.local === "group" &&
-				containerSeen &&
+				active.containerSeen &&
 				keys.length === 1 &&
 				attributes.id
 			)
@@ -269,13 +289,18 @@ function lookupRestoreReader(
 				detailKey = attributes.key;
 				scalar = { key: "group-detail", depth, value: "" };
 			} else throw new RestoreReadError();
-		} else if (block === "fixture" && table) {
+		} else if (block === "fixture" && active?.table) {
+			const { table, fieldNames } = active;
 			if (tag.uri !== RESPONSE) throw new RestoreReadError();
 			countBytes(tag.name);
 			for (const attr of attrs) countBytes(attr.name + attr.value);
-			if (depth === 3 && tag.local === `${table.tag}_list` && !containerSeen)
-				containerSeen = true;
-			else if (depth === 4 && tag.local === table.tag && containerSeen) {
+			if (
+				depth === 3 &&
+				tag.local === `${table.tag}_list` &&
+				!active.containerSeen
+			)
+				active.containerSeen = true;
+			else if (depth === 4 && tag.local === table.tag && active.containerSeen) {
 				const attributes = plainAttributes(tag);
 				if (
 					Object.keys(attributes).length !== table.itemAttributes.length ||
@@ -295,11 +320,15 @@ function lookupRestoreReader(
 				});
 				scalar = { key: "field", depth, value: "" };
 			} else throw new RestoreReadError();
-		} else if (block === "schema") {
+		} else if (block === "schema" && active) {
 			if (tag.uri !== RESPONSE) throw new RestoreReadError();
-			if (depth === 3 && tag.local === "indices" && !indexContainerSeen)
-				indexContainerSeen = true;
-			else if (depth === 4 && tag.local === "index" && indexContainerSeen)
+			if (depth === 3 && tag.local === "indices" && !active.indexContainerSeen)
+				active.indexContainerSeen = true;
+			else if (
+				depth === 4 &&
+				tag.local === "index" &&
+				active.indexContainerSeen
+			)
 				scalar = { key: "index", depth, value: "" };
 			else throw new RestoreReadError();
 		} else if (
@@ -349,9 +378,12 @@ function lookupRestoreReader(
 			} else if (scalar.key === "field" && row)
 				row.fields[row.fields.length - 1].text = scalar.value;
 			else if (scalar.key === "index") {
-				if (indices.length >= (table?.fields.length ?? 0))
+				if (
+					!active?.table ||
+					active.indices.length >= active.table.fields.length
+				)
 					throw new RestoreReadError();
-				indices.push(scalar.value);
+				active.indices.push(scalar.value);
 			} else {
 				if (metadata.has(scalar.key)) throw new RestoreReadError();
 				metadata.set(scalar.key, scalar.value);
@@ -363,16 +395,19 @@ function lookupRestoreReader(
 			groups.push({ id: group.id, name: group.name, details: group.details });
 			group = undefined;
 		}
-		if (block === "fixture" && depth === 4 && row) {
-			rowCount++;
-			if (observeRow) {
-				observeRow(row);
+		if (block === "fixture" && depth === 4 && row && active) {
+			active.rowCount++;
+			if (active.observeRow) {
+				active.observeRow(row);
 				selectedBytes = 0;
 				selectedNodes = 0;
-			} else rows.push(row);
+			} else active.rows.push(row);
 			row = undefined;
 		}
-		if (depth === 2) block = "ignored";
+		if (depth === 2) {
+			block = "ignored";
+			active = undefined;
+		}
 		names.pop();
 		declarations -= scopeDeclarations.pop() ?? 0;
 	});
@@ -398,33 +433,34 @@ function lookupRestoreReader(
 				(principal !== "web" && principal !== "commcare")
 			)
 				throw new RestoreReadError();
-			if (
-				fixtureId !== undefined &&
-				(fixtureId !== workerId ||
-					!containerSeen ||
-					fixtureIndexed !== schemaSeen)
-			)
-				throw new RestoreReadError();
-			if (
-				schemaSeen &&
-				(!fixtureId ||
-					!indexContainerSeen ||
-					!indices.length ||
-					new Set(indices).size !== indices.length ||
-					indices.some((field) => !table?.fields.includes(field)))
-			)
-				throw new RestoreReadError();
+			for (const fixture of fixtures.values()) {
+				if (
+					fixture.id !== undefined &&
+					(fixture.id !== workerId ||
+						!fixture.containerSeen ||
+						fixture.indexed !== fixture.schemaSeen)
+				)
+					throw new RestoreReadError();
+				if (
+					fixture.schemaSeen &&
+					(!fixture.id ||
+						!fixture.indexContainerSeen ||
+						!fixture.indices.length ||
+						new Set(fixture.indices).size !== fixture.indices.length ||
+						fixture.indices.some(
+							(field) => !fixture.table?.fields.includes(field),
+						))
+				)
+					throw new RestoreReadError();
+			}
 			return {
 				token,
 				workerId,
 				workerName,
 				domain,
 				principal: principal as "web" | "commcare",
-				hasFixture: fixtureId !== undefined,
-				rowCount,
+				fixtures,
 				groups,
-				rows,
-				indices,
 			};
 		},
 	};
@@ -435,19 +471,22 @@ function lookupRestoreReader(
  * recover historical state but cannot attest current assignments. */
 let restoresInFlight = 0;
 
-async function readRestore(
+async function readSelectedRestore(
 	creds: CommCareCredentials,
 	domain: string,
-	table: HqLookupTable | null,
+	targets: readonly RestoreFixtureTarget[],
 	worker: LookupWorker,
 	options: {
 		cancel?: AbortSignal;
 		previous?: LookupWorkerProjection;
 		binding: string;
 	},
-	observeRow?: (row: WorkerLookupRow) => void,
 ): Promise<
-	| (LookupWorkerProjection & { groups: readonly WorkerGroupRow[] })
+	| (Omit<LookupWorkerProjection, "rows" | "indexedFields"> & {
+			groups: readonly WorkerGroupRow[];
+			fixtures: ReadonlyMap<string, ReturnType<typeof restoreFixtureState>>;
+			previous?: LookupWorkerProjection;
+	  })
 	| CommCareApiError
 > {
 	if (
@@ -463,7 +502,7 @@ async function readRestore(
 		creds.server,
 		domain,
 		creds.username,
-		table,
+		targets.length === 1 ? targets[0].table : targets.map(({ table }) => table),
 		worker,
 	]);
 	const previous =
@@ -505,7 +544,7 @@ async function readRestore(
 					ReturnType<typeof lookupRestoreReader>["finish"]
 				>;
 				try {
-					const reader = lookupRestoreReader(table, observeRow);
+					const reader = lookupRestoreReader(targets);
 					const result = await answer.consume(
 						HQ_LOOKUP_RESTORE_WORK_BYTES,
 						reader.chunk,
@@ -523,27 +562,29 @@ async function readRestore(
 						? ({ success: false, status: 502, cause: "too-large" } as const)
 						: HQ_MALFORMED_ANSWER;
 				}
-				const { token, workerId, workerName, principal, hasFixture } = parsed;
+				const { token, workerId, workerName, principal, fixtures } = parsed;
 				const expectedName =
 					principal === "web" ? worker.username : worker.username.split("@")[0];
 				if (
 					parsed.domain !== domain ||
 					workerName !== expectedName ||
 					(worker.userId !== undefined && worker.userId !== workerId) ||
-					(principal === "web" &&
-						(creds.username !== worker.username ||
-							(table && !table.isGlobal && parsed.rowCount > 0)))
+					(principal === "web" && creds.username !== worker.username)
 				)
 					return HQ_MALFORMED_ANSWER;
-				if (!hasFixture && !previous) return HQ_MALFORMED_ANSWER;
-				const invalid = parsed.indices.find(
-					(name) => !nativeFixtureIndexName(name),
-				);
-				if (invalid !== undefined && table)
-					return {
-						...HQ_MALFORMED_ANSWER,
-						invalidFixtureIndex: { table: table.tag, field: invalid },
-					};
+				for (const { table, indices, id, rowCount } of fixtures.values()) {
+					if (
+						(id === undefined && !previous) ||
+						(principal === "web" && table && !table.isGlobal && rowCount > 0)
+					)
+						return HQ_MALFORMED_ANSWER;
+					const invalid = indices.find((name) => !nativeFixtureIndexName(name));
+					if (invalid !== undefined && table)
+						return {
+							...HQ_MALFORMED_ANSWER,
+							invalidFixtureIndex: { table: table.tag, field: invalid },
+						};
+				}
 				if (
 					previous &&
 					(previous.workerId !== workerId ||
@@ -560,10 +601,8 @@ async function readRestore(
 					continuationToken: token,
 					read: previous ? ("continuous-delta" as const) : ("full" as const),
 					groups: parsed.groups,
-					rows: hasFixture ? parsed.rows : (previous?.rows ?? []),
-					indexedFields: hasFixture
-						? parsed.indices
-						: (previous?.indexedFields ?? []),
+					fixtures,
+					previous,
 				};
 			},
 			60_000,
@@ -572,6 +611,38 @@ async function readRestore(
 	} finally {
 		restoresInFlight--;
 	}
+}
+
+async function readRestore(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable | null,
+	worker: LookupWorker,
+	options: Parameters<typeof readSelectedRestore>[4],
+	observeRow?: (row: WorkerLookupRow) => void,
+): Promise<
+	| (LookupWorkerProjection & { groups: readonly WorkerGroupRow[] })
+	| CommCareApiError
+> {
+	const result = await readSelectedRestore(
+		creds,
+		domain,
+		[{ table, observeRow }],
+		worker,
+		options,
+	);
+	if ("success" in result) return result;
+	const { fixtures, previous, ...common } = result;
+	const fixture = fixtures.get(
+		table ? FIXTURE_PREFIX + table.tag : "user-groups",
+	);
+	return {
+		...common,
+		rows: fixture?.id ? fixture.rows : (previous?.rows ?? []),
+		indexedFields: fixture?.id
+			? fixture.indices
+			: (previous?.indexedFields ?? []),
+	};
 }
 
 export function readLookupWorkerRestore(
@@ -624,6 +695,56 @@ export async function stageFullWorkerLookupRows(
 	if (failed) throw failed.error;
 	const { groups: _, rows: _rows, ...observation } = result;
 	return observation;
+}
+
+/** Observe the selected tables and, when requested, the worker's groups in
+ * the same native restore. No staged row is usable until its worker and all
+ * requested fixtures have verified. */
+export async function stageFullWorkerLookupTables(
+	creds: CommCareCredentials,
+	domain: string,
+	worker: LookupWorker,
+	tables: readonly {
+		table: HqLookupTable;
+		stage: (row: WorkerLookupRow) => void;
+	}[],
+	options: { binding: string; groups?: boolean; cancel?: AbortSignal },
+) {
+	let failed: { error: unknown } | undefined;
+	const fixtures = tables.map(
+		({ table, stage }): RestoreFixtureTarget => ({
+			table,
+			observeRow(row) {
+				if (failed) return;
+				try {
+					stage(row);
+				} catch (error) {
+					failed = { error };
+				}
+			},
+		}),
+	);
+	if (options.groups) fixtures.push({ table: null });
+	if (fixtures.length === 0) return HQ_MALFORMED_ANSWER;
+	const result = await readSelectedRestore(
+		creds,
+		domain,
+		fixtures,
+		worker,
+		options,
+	);
+	if ("success" in result) return result;
+	if (failed) throw failed.error;
+	return {
+		workerId: result.workerId,
+		principal: result.principal,
+		groups: result.groups,
+		indexFieldsByTag: new Map(
+			[...result.fixtures.values()].flatMap(({ table, indices }) =>
+				table ? [[table.tag, indices] as const] : [],
+			),
+		),
+	};
 }
 
 /** Ordered length-framed hashes of complete rows. Row counts alone cannot distinguish
