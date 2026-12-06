@@ -143,6 +143,7 @@ import {
 } from "@/scripts/lib/translationFoldRepair";
 import { DeploymentEndedError } from "../errors";
 import { bringInHqChanges } from "../hqChanges/bringIn";
+import { readRetainedKeyNamespaces } from "../hqChanges/keyedCaseHistory";
 import { reviewHqChanges } from "../hqChanges/review";
 import type { HqChangesReview } from "../hqChanges/types";
 import type { HqMediaRecord } from "../hqMedia";
@@ -7950,7 +7951,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			appId,
 			formUuid: localForm,
 			operationUuid: localWriter,
-			caseType: second.caseType,
+			caseType: "",
 		});
 		const addSampleWriter = () =>
 			applyBlueprintChangeProposal({
@@ -7991,7 +7992,8 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 									uuid: localWriter,
 									id: "local_sample",
 									action: "create",
-									caseType: second.caseType,
+									caseType: "",
+									typeExpression: term(formField(localField)),
 									target: { kind: "new", idFrom: localField },
 									name: term(formField(localField)),
 								},
@@ -8017,6 +8019,30 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		);
 		expect(localPush.outcome).toMatchObject({ landed: true });
 		expect(prefixes(localPush.imported[0])).toContain(localKey);
+
+		const otherDeployment = await h
+			.db()
+			.selectFrom("app_deployments")
+			.select("id")
+			.where("app_id", "=", appId)
+			.where("domain", "=", other.domain)
+			.executeTakeFirstOrThrow();
+		const savedHead = await loadApp(appId);
+		if (!savedHead) throw new Error("Missing the published app.");
+		const history = await h
+			.db()
+			.transaction()
+			.execute((tx) =>
+				readRetainedKeyNamespaces(tx, appId, savedHead.mutation_seq, {
+					deploymentId: otherDeployment.id,
+					remoteAppId: other.appId,
+				}),
+			);
+		expect(history.anchors.get(localKey)).toEqual({
+			formUuid: localForm,
+			operationUuid: localWriter,
+			caseType: "",
+		});
 
 		const originalAtFour = originalPeer.snapshot().source;
 		if (!originalAtFour)

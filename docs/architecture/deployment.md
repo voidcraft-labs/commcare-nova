@@ -481,6 +481,23 @@ The source can supply only the case changes this HQ target held. A Nova
 edit made after the target's last possible read does not supply evidence
 for the target.
 
+A source comparison can span a form addition, removal, a renamed
+submitted data root, or a switch from an answer-based key to generated
+UUIDs. Recovery matches the older key using the last revision published
+to that target and the saved binding and create type. A valid generated
+UUID at the old path clears the current keyed binding. An unreadable or
+ambiguous binding still needs earlier evidence.
+
+When the worker's answers determine a new case's type, the key ledger
+records the empty type declaration from the saved Case Management block.
+The existing case-ID derivation uses that declaration, so a case's
+concrete type never changes its already-published namespace. The
+schema-first rollout accepts both fixed declarations and calculated
+ones. Once a publication records a calculated declaration, keep that
+schema during forward recovery. A database rollback that restores the
+older constraint requires restoring its matching checkpoint.
+
+
 After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
 <private-plan> --digest <reviewed-digest> --execute` with the candidate’s
 migration connection. Each app’s original revision and HQ evidence must
