@@ -4323,6 +4323,9 @@ export class PostgresCaseStore implements CaseStore {
 							case_name: a.seed.caseName,
 							external_id: a.seed.externalId ?? null,
 							location_id: a.seed.locationId ?? null,
+							...(a.seed.openedOn !== undefined && {
+								opened_on: a.seed.openedOn,
+							}),
 							status: "open",
 							properties: a.seed.properties,
 							...(a.seed.parentCaseId === undefined
@@ -7972,11 +7975,20 @@ function devicePatch(
 					Object.hasOwn(row.properties, "userid"));
 			return {
 				...row,
-				...(locallyOpened && {
-					opened_on:
-						deviceTime(times?.openedByCreate?.at, submittedOn) ?? row.opened_on,
-					deviceLocalOpenedOn: true as const,
-				}),
+				...(times?.openedByWrite !== undefined
+					? {
+							opened_on:
+								times.openedByWrite === null
+									? null
+									: new Date(times.openedByWrite),
+							deviceLocalOpenedOn: undefined,
+						}
+					: locallyOpened && {
+							opened_on:
+								deviceTime(times?.openedByCreate?.at, submittedOn) ??
+								row.opened_on,
+							deviceLocalOpenedOn: true as const,
+						}),
 				...(modifiedOn !== undefined && { modified_on: modifiedOn }),
 				...(times !== undefined &&
 					modifiedOn !== undefined && {

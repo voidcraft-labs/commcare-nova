@@ -146,10 +146,20 @@ function placesOf(
 	return [...places].sort();
 }
 
+it("carries a Save to Case write to the case’s opening date", async () => {
+	const result = await readWith("date_opened");
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	expect(
+		result.doc.forms[FORM].caseOperations?.flatMap(
+			(operation) => operation.writes ?? [],
+		),
+	).toContainEqual(expect.objectContaining({ property: "date_opened" }));
+});
+
 describe("a Save to Case block's update key Nova holds as no write", () => {
 	for (const [key, entry] of [
 		["status", RESERVED],
-		["date_opened", RESERVED],
 		["closed", RESERVED],
 		["user_id", RESERVED],
 		["name", RESERVED],
@@ -169,9 +179,9 @@ describe("a Save to Case block's update key Nova holds as no write", () => {
 		});
 
 	it("records the refusal at the row whose key is reserved, and not at the block or its guard", async () => {
-		const outcome = await readWith("date_opened");
+		const outcome = await readWith("status");
 		expect(placesOf(outcome, RESERVED)).toEqual([
-			"xform:model/instance//* date_opened[1]",
+			"xform:model/instance//* status[1]",
 		]);
 	});
 
@@ -188,7 +198,7 @@ describe("a Save to Case block's update key Nova holds as no write", () => {
 	});
 
 	it("records nothing of a refused block's reach (its binds, setvalues and wrapper) under the refusal's key, which names none of them", async () => {
-		const outcome = await readWith("date_opened");
+		const outcome = await readWith("status");
 		expect(outcome.defects).toEqual([]);
 		const recorded = [
 			...new Set(
@@ -203,7 +213,7 @@ describe("a Save to Case block's update key Nova holds as no write", () => {
 		// The block's binds, its id's setvalue and its `nova_operations` wrapper are part of the
 		// refusal, and the lane names each by a key the refusal's entry does not name
 		// (`xform:model/bind`, `xform:setvalue`, `xform:model/instance/*/*`).
-		expect(recorded).toEqual(["xform:model/instance//* date_opened[1]"]);
+		expect(recorded).toEqual(["xform:model/instance//* status[1]"]);
 	});
 
 	it("records a case block with no Save to Case role at its case, and not at the node around it or its guard", async () => {

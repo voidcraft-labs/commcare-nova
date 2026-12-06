@@ -1056,6 +1056,33 @@ describe("each privilege's reasons", () => {
 		]);
 	});
 
+	it("asks for the worker’s record when a form links another case to it", () => {
+		const { doc } = advancedFixture({
+			formType: "followup",
+			operations: () => [
+				{
+					uuid: OP("create"),
+					id: "create_visit",
+					action: "create",
+					caseType: "household",
+					target: { kind: "new" },
+					name: read("name"),
+					links: [
+						{
+							identifier: "worker_record",
+							relationship: "child",
+							targetType: "commcare-user",
+							target: { kind: "worker-record" },
+						},
+					],
+				},
+			],
+		});
+		expect(reasonsOf(doc, "user_case")).toEqual([
+			"Under test reads worker information.",
+		]);
+	});
+
 	it("asks Save to Case of an advanced form whose plan holds a block, and the worker's record of its worker's load", () => {
 		const { doc } = advancedFixture({
 			formType: "followup",

@@ -370,7 +370,7 @@ export function formLinkEntries(
  * by a form field through Nova's stable namespaced-id derivation); later
  * operations may name an earlier create, the loaded
  * session case, a runtime expression, or the submitting worker's own record
- * (`worker-record`, the target of an `update` of `commcare-user` only). The
+ * (`worker-record`, the target of an `update` of `commcare-user` or a case link). The
  * validator owns the contextual rules (earlier-create order, repeat
  * correlation, session type, text expression result, and the worker record's
  * one operation per form) because those require the containing
