@@ -680,6 +680,44 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             assert observed[query] == (True, expected, None), (query, observed[query])
 
 
+def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
+    from datetime import datetime, timezone
+
+    from corehq.apps.es.case_search import case_search_adapter
+    from proof.editors.conftest import write_evidence as retain
+    from proof.hq import operations
+    from proof.hq.test_case_processing import _case, _create, _submission
+
+    moment_by_case = {
+        "before": "2026-04-07T06:59:59Z",
+        "first": "2026-04-07T07:00:00Z",
+        "last": "2026-04-08T06:59:59Z",
+        "after": "2026-04-08T07:00:00Z",
+    }
+    with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
+        _project_zone(state, "America/Los_Angeles")
+        seeded = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("event", case_id)) for case_id in moment_by_case
+        )))
+        assert seeded.refusal is None
+        for case_id, moment in moment_by_case.items():
+            case = seeded.touched[case_id].case
+            instant = datetime.fromisoformat(moment).astimezone(timezone.utc)
+            # Search indexes the three timestamps from the same stored case.
+            case.opened_on = case.closed_on = case.modified_on = instant
+        case_search_adapter.bulk_index([item.case for item in seeded.touched.values()], refresh=True)
+        queries = {
+            f"{name} {operator} '{day}'": expected
+            for name in ("date_opened", "closed_on", "last_modified")
+            for day in ("2026-04-07", "2026-4-7", "2026-W15-2", "20260407")
+            for operator, expected in (("=", ["first", "last"]), (">", ["after"]))
+        }
+        observed = {query: _search(state, ["event"], (query,)) for query in queries}
+        retain("system-date-project-calendar-spellings", observed)
+        for query, expected in queries.items():
+            assert observed[query] == (True, expected, None), (query, observed[query])
+
+
 def test_hqs_search_finds_each_scenarios_meant_cases(native):
     family = native.family("csql")
     scenarios = [json.loads(line) for line in (family / "scenarios.jsonl").read_text().splitlines() if line]
