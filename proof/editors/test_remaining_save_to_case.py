@@ -3283,3 +3283,66 @@ def test_basic_editor_index_name_reaches_the_build_only_if_it_has_a_parent(
             "saved": invalid, "caseId": case.case.case_id, "requiresBefore": current.requires,
             "requiresAfter": edited.requires, "buildAfter": str(problem.value),
         })
+
+
+@pytest.mark.parametrize("mode", ["conflicting", "equal", "separate"])
+def test_case_name_written_before_a_repeat_create_depends_on_native_order(
+    hq, core_runner, editor_driver, tmp_path, mode,
+):
+    """Case creation and an earlier name change can differ for an existing shared key."""
+    from dataclasses import replace
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+
+    create_name = "Repeat name"
+    update_name = create_name if mode == "equal" else "Root name"
+    keyed = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{create_name}"
+    root_id = "existing-other-visit" if mode == "separate" else keyed
+    existing = [keyed, root_id] if root_id != keyed else [keyed]
+    initial_xml = [_case(case_id, _create("visit", "Before the form")) for case_id in existing]
+    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+    restore.extend(etree.fromstring(raw.encode()) for raw in initial_xml)
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_beside_root_close")
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def edit(root, _form):
+            [block] = root.xpath("//*[local-name()='shut']/*[local-name()='case']")
+            block.clear(keep_tail=True)
+            for attr in ("case_id", "date_modified", "user_id"):
+                block.set(attr, "")
+            etree.SubElement(etree.SubElement(block, f"{CASE}update"), f"{CASE}case_name")
+            [bind] = root.xpath("//*[local-name()='bind'][@nodeset='/data/nova_operations/shut/case/close']")
+            bind.attrib.clear()
+            bind.set("nodeset", "/data/nova_operations/shut/case/update/case_name")
+            bind.set("calculate", f"'{update_name}'")
+
+        ops.set_form_source(author, app_id, 0, 0, edit, what="write the name instead of closing")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            run = _survey_run(core_runner, application["app"], form, {
+                "/data/full_name": root_id, "/data/weight": "2.5",
+                "/data/household_size": "1", "/data/members/member_name": create_name,
+            }, restore=etree.tostring(restore), repeat_rows=1)
+        assert run["end"] == "submitted", run
+        payload, _ = unmarked_submission(run)
+        blocks = list(etree.fromstring(payload).iter(f"{CASE}case"))
+        assert [block.get("case_id") for block in blocks] == [root_id, keyed, keyed]
+        assert blocks[0].findtext(f"{CASE}update/{CASE}case_name") == update_name
+        assert blocks[1].findtext(f"{CASE}create/{CASE}case_name") == create_name
+        initial = operations.process_case_blocks(state, _submission(*initial_xml))
+        assert initial.refusal is None, initial.refusal
+        updated = operations.process_case_blocks(state, payload, cases=[r.case for r in initial.touched.values()])
+        assert updated.refusal is None, updated.refusal
+        device = etree.fromstring(form_step(run)["caseDb"].encode())
+        local = {case_id: device.xpath("string(case[@case_id=$id]/case_name)", id=case_id) for case_id in existing}
+        remote = {case_id: updated.touched[case_id].case.name for case_id in existing}
+        expected = {keyed: create_name, root_id: update_name} if mode == "separate" else {keyed: update_name}
+        assert remote == expected
+        assert local == ({keyed: create_name} if mode == "conflicting" else expected)
+        write_evidence("case-name-before-keyed-create", {"mode": mode, "deviceNames": local, "hqNames": remote})
