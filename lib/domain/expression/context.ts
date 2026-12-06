@@ -73,6 +73,7 @@ import {
 	type FormReferenceSlot,
 } from "../referenceSlots";
 import {
+	CASE_OPENED_DAY_PROPERTY,
 	isFacetWriteThroughIndex,
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 	standardCasePropertyDisplayLabel,
@@ -1369,7 +1370,12 @@ export function slotContext(
 					operation.typeExpression !== undefined) ||
 				operation.retypeExpression !== undefined;
 			const destinations = new Set<CasePropertyDataType>();
+			const openingDate =
+				property === CASE_OPENED_DAY_PROPERTY && write !== undefined;
+			const sourceOpeningDate =
+				openingDate && operation.placement?.kind === "save-to-case";
 			if (facetText) destinations.add("text");
+			else if (openingDate) destinations.add("date");
 			else if (destinationTypes === undefined && calculatesType)
 				destinations.add("text");
 			else if (property !== undefined) {
@@ -1393,7 +1399,7 @@ export function slotContext(
 				["XF", "PG"],
 				condition
 					? { kind: "condition" }
-					: slot.slot === "case_operation_modified_at"
+					: slot.slot === "case_operation_modified_at" || sourceOpeningDate
 						? { kind: "value" }
 						: slot.slot === "case_operation_type_expression" ||
 								slot.slot === "case_operation_retype_expression"

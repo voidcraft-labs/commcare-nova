@@ -199,8 +199,16 @@ def test_existing_case_can_receive_an_unguarded_raw_owner_after_another_write(
         write_evidence("update-owner-native-spelling-and-order", {"kept": kept, "changed": changed})
 
 
+@pytest.mark.parametrize(("id_xpath", "prefixes"), [
+    pytest.param("uuid()", ("", "", ""), id="bare-uuid"),
+    pytest.param("concat('visit-', uuid())", ("visit-",) * 3, id="prefixed-uuid"),
+    pytest.param("concat(/data/decision, '-', uuid(), '-visit')",
+                 ("-",) * 3, id="answer-before-it-is-entered-and-uuid"),
+    pytest.param("if(/data/decision = 'transfer', concat(uuid(), '-visit'), concat('visit-', uuid()))",
+                 ("visit-",) * 3, id="two-fresh-branches"),
+])
 def test_fresh_create_applies_the_initial_owner_before_a_guarded_effect_in_the_same_block(
-    hq, core_runner, editor_driver, tmp_path
+    hq, core_runner, editor_driver, tmp_path, id_xpath, prefixes,
 ):
     from corehq.apps.users.models import CommCareUser
     from corehq.apps.users.util import format_username
@@ -236,7 +244,12 @@ def test_fresh_create_applies_the_initial_owner_before_a_guarded_effect_in_the_s
         app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
         form = operations.held_app(state, app_id).modules[0].forms[0]
         authored = _form_source(form.xmlns, "create", owners=(initial._id, next_owner._id))
-        _patched(state, app_id, form.unique_id, authored, "fresh create and guarded owner update")
+        authored = authored.replace('value="uuid()"', f'value="{id_xpath}"').replace(
+            f'nodeset="{PATH}/create/owner_id" calculate="\'{initial._id}\'"',
+            f'nodeset="{PATH}/create/owner_id" calculate="\'{initial._id}\'"'
+            ' relevant="/data/decision != &apos;no-owner&apos;"',
+        )
+        _patched(state, app_id, form.unique_id, authored, "fresh create and guarded owner updates")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal)
         model = etree.fromstring(saved.stored_source.encode())
@@ -244,31 +257,40 @@ def test_fresh_create_applies_the_initial_owner_before_a_guarded_effect_in_the_s
             bind.get("nodeset"): (bind.get("calculate"), bind.get("relevant"))
             for bind in model.iter(f"{{{XFORMS}}}bind")
         }
-        assert binds[f"{PATH}/create/owner_id"] == (f"'{initial._id}'", None)
+        assert binds[f"{PATH}/create/owner_id"] == (f"'{initial._id}'", "/data/decision != 'no-owner'")
         assert binds[f"{PATH}/update/owner_id"] == (f"'{next_owner._id}'", CONDITION)
         allocation, = [node for node in model.iter(f"{{{XFORMS}}}setvalue") if node.get("ref") == f"{PATH}/@case_id"]
-        assert (allocation.get("event"), allocation.get("value")) == ("xforms-ready", "uuid()")
+        assert (allocation.get("event"), allocation.get("value")) == ("xforms-ready", id_xpath)
 
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
             assert admission["admitted"], admission["problems"]
-            for decision, updated_owner in (("keep", None), ("transfer", next_owner._id)):
+            for decision, updated_owner, prefix in zip(
+                ("keep", "transfer", "no-owner"), (None, next_owner._id, None), prefixes, strict=True,
+            ):
+                initial_owner = None if decision == "no-owner" else initial._id
                 run, step = _submitted(core_runner, admission["app"], form, decision, restore_xml)
                 # Match the marked case ID in the device's recorded store, then
                 # hand HQ the unmarked XML containing the actual generated ID.
                 marked, = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
                 case_mark = marked.get("case_id")
                 device, = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{case_mark}']")
-                assert device.get("owner_id") == (updated_owner or initial._id)
+                assert device.get("owner_id") == (updated_owner or initial_owner or submitter._id)
                 assert device.findtext("visits") == "2"
                 submission, tokens = unmarked_submission(run)
                 transaction, = etree.fromstring(submission).iter(f"{{{CASE}}}case")
                 case_id = transaction.get("case_id")
-                assert tokens[case_mark] == case_id and str(UUID(case_id)) == case_id
+                allocated = case_id.removeprefix(prefix).removesuffix("-visit")
+                assert case_id.startswith(prefix)
+                assert str(UUID(allocated)) == allocated
+                actual_mark = case_mark
+                for token, actual in sorted(tokens.items(), key=lambda entry: -len(entry[0])):
+                    actual_mark = actual_mark.replace(token, actual)
+                assert actual_mark == case_id
                 assert transaction.get("user_id") == submitter._id
                 assert [etree.QName(action).localname for action in transaction] == ["create", "update"]
-                assert transaction.findtext(f"{{{CASE}}}create/{{{CASE}}}owner_id") == initial._id
+                assert transaction.findtext(f"{{{CASE}}}create/{{{CASE}}}owner_id") == initial_owner
                 assert transaction.findtext(f"{{{CASE}}}update/{{{CASE}}}owner_id") == updated_owner
                 assert transaction.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == "2"
 
@@ -277,5 +299,5 @@ def test_fresh_create_applies_the_initial_owner_before_a_guarded_effect_in_the_s
                 assert list(applied.touched) == [case_id]
                 effect = applied.touched[case_id]
                 assert effect.is_creation
-                assert effect.case.owner_id == (updated_owner or initial._id)
+                assert effect.case.owner_id == (updated_owner or initial_owner or submitter._id)
                 assert effect.case.case_json["visits"] == "2"

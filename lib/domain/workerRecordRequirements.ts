@@ -81,8 +81,8 @@ function savesToWorkerRecord(form: Form, menuCaseType?: string): boolean {
  * form order. A form's XPath and prose read it, in any language's
  * translation that shows values of its own as well, its form links' conditions
  * and link datums among them; an update of the worker's record among its case
- * operations saves to it. A property explicitly read from the worker's record also counts in a
- * navigation expression.
+ * operations saves to it. Linking an ordinary case to the worker's own
+ * record reads that record. Navigation expressions count as reads too.
  */
 export function workerRecordRequirements(
 	doc: BlueprintDoc,
@@ -124,6 +124,13 @@ export function workerRecordRequirements(
 					// A second entry runs its parent's starting values.
 					(parent || form).openingAssignments?.some(
 						(row) => row.source.kind === "worker-record",
+					),
+				) ||
+				Boolean(
+					(parent || form).caseOperations?.some((operation) =>
+						operation.links?.some(
+							(link) => link.target?.kind === "worker-record",
+						),
 					),
 				) ||
 				module.caseType === USERCASE_CASE_TYPE ||
