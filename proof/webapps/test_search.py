@@ -1147,7 +1147,7 @@ def test_search_required_and_default_values_read_the_current_case_restore(
         for configured, names in cases:
             dates = [sample.opened_on] * len(names)
             if kind == "timestamps-swapped-on-same-restore-order":
-                dates = ["2025-10-03T09:00:00Z", "2025-10-04T09:00:00Z"]
+                dates = ["2025-10-03T09:00:00.000Z", "2025-10-04T09:00:00.000Z"]
                 if configured == "swap-timestamps":
                     dates.reverse()
             present = tuple(dataclasses.replace(sample, case_id=f"restore-{index}", name=name,
