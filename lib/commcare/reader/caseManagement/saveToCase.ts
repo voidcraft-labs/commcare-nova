@@ -2139,7 +2139,7 @@ function readBlock(
 		} else if (
 			rootSetvalue === undefined &&
 			idCalculate !== undefined &&
-			!standsInRepeat(xform, block)
+			repeatedBlockScope(xform, block) === undefined
 		)
 			return fail(SAVE_TO_CASE_CLAIMS.liveCreateId);
 		else if (rootSetvalue !== undefined && rootSetvalue.value !== undefined) {
@@ -3067,17 +3067,18 @@ function keptName(
 	return undefined;
 }
 
-/** Whether a block stands in any repeat's row, an authored repeat's or one Nova's scaffolding
- *  makes (a keyed create's, the selected cases'): a node above it is a repeat's template or a
- *  model-iteration wrapper. */
-function standsInRepeat(xform: ReadXForm, block: ReadSaveToCaseBlock): boolean {
+/** The innermost repeat around a block, including a keyed or selected-case row. */
+function repeatedBlockScope(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+): readonly string[] | undefined {
 	for (
 		let at = xform.nodes.get(block.path.join("/"))?.parent ?? null;
 		at !== null;
 		at = at.parent
 	)
-		if (at.template || at.role === "Repeat") return true;
-	return false;
+		if (at.template || at.role === "Repeat") return at.path;
+	return undefined;
 }
 
 /** The refusal of a sibling node the form stage refused whole that a guard named `name` guards,
@@ -3421,6 +3422,17 @@ function keyedRetypeWithoutGuardTarget(
 	});
 }
 
+/** A draft block can see creates and type effects from its enclosing row. */
+function enclosingCaseEffect(
+	producer: ReadSaveToCaseBlock,
+	consumer: ReadSaveToCaseBlock,
+): boolean {
+	if (producer.repeat === null) return true;
+	for (let scope = consumer.repeat; scope !== null; scope = scope.dataParent)
+		if (scope === producer.repeat) return true;
+	return false;
+}
+
 /** Follow a create's physical ID through the operations that write its type.
  * A root create is visible inside a repeat. A fixed unconditional later
  * write establishes the type even when an earlier calculation was open. */
@@ -3431,14 +3443,12 @@ function createdTargetTypes(
 	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
 ): readonly string[] {
 	const root = xform.parsed.dataRoot.name;
-	const appliesInScope = (one: NonNullable<BlockRead["proposal"]>) =>
-		one.block.repeat === null || one.block.repeat.uuid === block.repeat?.uuid;
 	const made = earlier.find(
 		({ read: one }) =>
 			one.kind === "create" &&
 			`/${root}/${[...one.block.path, "case", "@case_id"].join("/")}` === path,
 	)?.read;
-	if (made === undefined || !appliesInScope(made)) return [];
+	if (made === undefined || !enclosingCaseEffect(made.block, block)) return [];
 
 	const changes = earlier
 		.map(({ read }) => read)
@@ -3554,8 +3564,7 @@ function caseTypesAfterChanges(
 							: [];
 		// This pass precedes field identity minting. The draft repeat node
 		// already identifies the same iteration without conflating it with root.
-		const inScope =
-			change.block.repeat === null || change.block.repeat === block.repeat;
+		const inScope = enclosingCaseEffect(change.block, block);
 		const alwaysRetypes =
 			inScope &&
 			(change.kind === "create" ||
@@ -5823,7 +5832,7 @@ function earlierSpelling(
 				? [
 						[
 							[...one.block.path, "case", "@case_id"].join("/"),
-							standsInRepeat(xform, one.block),
+							repeatedBlockScope(xform, one.block) ?? [],
 						] as const,
 					]
 				: [],
@@ -5848,18 +5857,17 @@ function earlierSpelling(
 					})?.join("/");
 				if (source && output) {
 					const sourcePath = resolve(source);
-					const repeated =
+					const producerScope =
 						sourcePath === undefined ? undefined : createIds.get(sourcePath);
-					if (repeated !== undefined && resolve(output) === sourcePath) {
-						// Absolute and relative reads can agree on the template yet
-						// select different live rows. For repeated creates only the
-						// same relative steps name the same case in each row.
+					if (producerScope !== undefined && resolve(output) === sourcePath) {
+						// Core contextualizes an absolute path to the active row
+						// along its common prefix with this calculate's context.
+						// All repeats enclosing the producer must supply that row.
+						if (producerScope.every((step, index) => path[index] === step))
+							return true;
 						const fromSource = relativeContextPathSteps(source);
 						const fromOutput = relativeContextPathSteps(output);
-						if (
-							!repeated ||
-							(fromSource && fromOutput && sameJson(fromSource, fromOutput))
-						)
+						if (fromSource && fromOutput && sameJson(fromSource, fromOutput))
 							return true;
 					}
 				}
