@@ -12,7 +12,10 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { literal, term } from "@/lib/domain/expression/builders";
-import type { FormCaseSelection } from "@/lib/domain/formEntryCases";
+import {
+	type FormCaseSelection,
+	replacementFormSelection,
+} from "@/lib/domain/formEntryCases";
 import { diffDocsToMutations } from "../diffDocsToMutations";
 import type { FormEntryChange } from "../formEntryMutations";
 import { withIdentityMoves } from "../identityMoves";
@@ -151,6 +154,65 @@ describe("editing a form's incoming records and values", () => {
 		expect(apply(edited, [add]).forms[formUuid].caseSelections).toEqual(
 			edited.forms[formUuid].caseSelections,
 		);
+	});
+
+	it("keeps an automatic shared choice's saved details menu through edits and restores it through undo", () => {
+		const { doc, formUuid } = advancedFixture({ formType: "followup" });
+		const entry = testUuid("shared-automatic-details");
+		const [primary, ...other] = formCaseSelections(doc, formUuid);
+		const calculated: FormCaseSelection = {
+			...primary,
+			source: { kind: "expression", value: term(literal("chosen-household")) },
+			automaticDetailsMenu: { kind: "menu", module: HOUSEHOLDS },
+		};
+		const held = produce(doc, (draft) => {
+			const menu = draft.moduleOrder.find((one) =>
+				draft.formOrder[one].includes(formUuid),
+			);
+			if (!menu) throw new Error("The test needs the form’s menu.");
+			draft.forms[entry] = {
+				uuid: entry,
+				type: "followup",
+				name: "Shared visit",
+				shadowOf: {
+					form: formUuid,
+					selections: [calculated, ...other].map(replacementFormSelection),
+				},
+			};
+			draft.formOrder[menu].push(entry);
+			draft.fieldOrder[entry] = [];
+		});
+		const edited = apply(held, [
+			supply(entry, {
+				operation: "edit-choice",
+				uuid: primary.uuid,
+				patch: {
+					source: { kind: "expression", value: term(literal("new-household")) },
+				},
+			}),
+		]);
+		expect(formCaseSelections(edited, entry)[0]?.automaticDetailsMenu).toEqual(
+			calculated.automaticDetailsMenu,
+		);
+		const cleared = apply(edited, [
+			supply(entry, {
+				operation: "edit-choice",
+				uuid: primary.uuid,
+				patch: { automaticDetailsMenu: null },
+			}),
+		]);
+		expect(
+			formCaseSelections(cleared, entry)[0]?.automaticDetailsMenu,
+		).toBeUndefined();
+		for (const [from, to] of [
+			[cleared, edited],
+			[edited, cleared],
+		] as const) {
+			const projected = apply(from, diffDocsToMutations(from, to));
+			expect(projected.forms[entry]?.shadowOf).toEqual(
+				to.forms[entry]?.shadowOf,
+			);
+		}
 	});
 
 	it("round trips a simultaneous arrival, reorder and changed source through the same granular history used for adoption and undo", () => {

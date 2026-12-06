@@ -50,7 +50,10 @@ import {
 } from "@/lib/domain/advancedEntryDatums";
 import { possibleCaseOperationWriteTypes } from "@/lib/domain/caseTypeFormula";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
-import { sharedEntryValues } from "@/lib/domain/formEntryCases";
+import {
+	replacementFormSelection,
+	sharedEntryValues,
+} from "@/lib/domain/formEntryCases";
 import { addModuleMutation } from "./addModuleMutation";
 import type { CaseTypeRetirement } from "./caseTypeRetirement";
 import { orderedFormUuids } from "./fieldWalk";
@@ -857,12 +860,9 @@ export function sharedFormMutations(
 		...(computedDatums?.length && { computedDatums }),
 		shadowOf: {
 			form: parent.uuid,
-			selections: formCaseSelections(doc, parentUuid).map((row) => ({
-				kind: "replace",
-				selection: row.uuid,
-				caseType: row.caseType,
-				source: row.source,
-			})),
+			selections: formCaseSelections(doc, parentUuid).map(
+				replacementFormSelection,
+			),
 		},
 	};
 	const after = anchorForIndex(doc.formOrder[menu] ?? [], options.index);

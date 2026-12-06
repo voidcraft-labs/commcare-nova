@@ -4656,11 +4656,22 @@ it("binds an Android Search companion receipt to its Advanced opening and choice
 	});
 });
 
-it.each(["manual", "calculated"] as const)(
+it.each([
+	"manual",
+	"calculated",
+	"calculated across types",
+	"calculated on an unlisted type",
+] as const)(
 	"opens a shared Advanced form on its %s replacement of the primary record",
 	async (source) => {
 		const shared = testUuid("shared-primary-replacement");
 		const replacement = "visitor-replacement";
+		const actualType =
+			source === "calculated on an unlisted type"
+				? "outreach_external"
+				: source === "calculated across types"
+					? "outreach"
+					: "visitor";
 		const { app, pool, request, device, doc } = await openPracticeForm(
 			2,
 			(blueprint) => {
@@ -4677,6 +4688,8 @@ it.each(["manual", "calculated"] as const)(
 					{ field: "case_name", header: "Visitor" },
 				]);
 				blueprint.caseTypes?.push({ name: "visitor", properties: [] });
+				if (actualType === "outreach")
+					blueprint.caseTypes?.push({ name: actualType, properties: [] });
 				blueprint.forms[shared] = {
 					uuid: shared,
 					id: "shared_primary_replacement",
@@ -4705,8 +4718,8 @@ it.each(["manual", "calculated"] as const)(
 			(pool, app) =>
 				pool.query(
 					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-				 VALUES ($1,$2,$3,'visitor','Replacement visitor','open',$4,'{}')`,
-					[app, project, replacement, member.id],
+					 VALUES ($1,$2,$3,$4,'Replacement visitor','open',$5,'{}')`,
+					[app, project, replacement, actualType, member.id],
 				),
 		);
 		const launch = {
