@@ -63,6 +63,7 @@ import {
 	languageWireCodeSchema,
 	localizedValueSchema,
 	locationPropertySchema,
+	lookupHeadingSourcesSchema,
 	mediaAssetIdSchema,
 	mediaSchema,
 	moduleSchema,
@@ -1967,6 +1968,7 @@ function createMutationSchema({
 				selectButtonText: caseListWordingSchema.nullable().optional(),
 				optimizations: z.literal(true).nullable().optional(),
 				deviceLookup: caseListDeviceLookupSchema.nullable().optional(),
+				lookupHeadingSources: lookupHeadingSourcesSchema.nullable().optional(),
 			}),
 		}),
 		// The module's case list as its own menu entry, set whole as

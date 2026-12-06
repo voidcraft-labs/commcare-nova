@@ -103,11 +103,14 @@ export function projectWorkerModule(
 	}
 	const lookup = mod.caseListConfig?.deviceLookup;
 	if (lookup?.resultHeading !== undefined)
-		lookup.resultHeading = word(
-			uuid,
-			"lookupResultHeading",
-			lookup.resultHeading,
-		);
+		lookup.resultHeading =
+			workerWording(
+				doc,
+				language,
+				generatedWordingId(uuid, "lookupResultHeading"),
+				true,
+				profileUuid,
+			) ?? lookup.resultHeading;
 	for (const group of mod.caseListConfig?.searchInputGroups ?? [])
 		group.label =
 			workerWording(

@@ -13,6 +13,10 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { mutationSchema } from "@/lib/doc/types";
 import type { BlueprintDoc, LanguageTag } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
@@ -26,6 +30,7 @@ import {
 	plainColumn,
 } from "@/lib/domain/modules";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
+import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { expandDoc } from "../../../expander";
 import { shownText } from "../../hqText";
 import { withReadTexts } from "../readTexts";
@@ -566,7 +571,8 @@ it.each([
 		stored: { en: "Confidence" },
 		englishText: "Confidence",
 		frenchText: "Confidence",
-		rewrites: true,
+		sparse: true,
+		rewrites: false,
 	},
 	{
 		stored: { en: "Confidence", fr: "Confiance" },
@@ -578,7 +584,8 @@ it.each([
 		stored: { en: "Confidence", fr: "" },
 		englishText: "Confidence",
 		frenchText: "Confidence",
-		rewrites: true,
+		sparse: true,
+		rewrites: false,
 	},
 	{
 		stored: { en: "Confidence", fr: "  " },
@@ -600,7 +607,7 @@ it.each([
 	},
 ])(
 	"holds the confidence headings [$englishText] and [$frenchText]",
-	async ({ stored, englishText, frenchText, rewrites }) => {
+	async ({ stored, englishText, frenchText, sparse, rewrites }) => {
 		const reading = await readBilingual(village(), (app) => {
 			Object.assign(shortOf(app), {
 				lookup_enabled: true,
@@ -615,7 +622,55 @@ it.each([
 		});
 		expect(closedCodes(reading)).toEqual([]);
 		const heading = shortOf(await readingExport(reading)).lookup_field_header;
-		expect(heading).toEqual({ en: englishText, fr: frenchText });
+		expect(heading).toEqual(
+			sparse ? stored : { en: englishText, fr: frenchText },
+		);
 		expect(respelled(reading).includes("/lookup_field_header")).toBe(rewrites);
+		const bound = reading.ctx.doc;
+		if (!bound) throw new Error("Expected the retained app");
+		const doc = withReadTexts(bound, reading.ctx.translations);
+		const moduleUuid = doc.moduleOrder[0];
+		if (sparse) {
+			const previous = structuredClone(doc);
+			const priorList = previous.modules[moduleUuid]?.caseListConfig;
+			if (!priorList) throw new Error("Expected the case list");
+			delete priorList.lookupHeadingSources;
+			const changes = diffDocsToMutations(previous, doc);
+			const persisted = changes.map((change) =>
+				mutationSchema.parse(JSON.parse(JSON.stringify(change))),
+			);
+			const replay = mutationCommitVerdict(
+				previous,
+				persisted,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(replay.ok ? [] : replay.findings).toEqual([]);
+			expect(
+				replay.nextDoc.modules[moduleUuid]?.caseListConfig?.lookupHeadingSources
+					?.texts,
+			).toEqual(stored);
+		}
+		const profile = testUuid("only-french-lookup");
+		const profiled = {
+			...doc,
+			appSettings: {
+				...doc.appSettings,
+				installationProfiles: {
+					[profile]: {
+						uuid: profile,
+						name: "French only",
+						languages: [fra],
+						requiresPracticeWorker: false,
+					},
+				},
+			},
+		};
+		const runtimeHeading = (profileUuid?: typeof profile) =>
+			projectWorkerModule(profiled, fra, moduleUuid, profileUuid)
+				?.caseListConfig?.deviceLookup?.resultHeading;
+		expect(runtimeHeading()?.trim()).toBe(frenchText.trim());
+		expect(runtimeHeading(profile)?.trim()).toBe(
+			"fr" in stored && stored.fr === "" ? "" : frenchText.trim(),
+		);
 	},
 );
