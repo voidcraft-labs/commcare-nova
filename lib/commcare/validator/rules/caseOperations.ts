@@ -109,7 +109,6 @@ import {
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
 import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
-import { isMatchAll } from "@/lib/domain/expression/builders";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -1138,68 +1137,6 @@ function validateOperation(
 	validateLinks(ctx, operation, priorCreates, errors);
 }
 
-/** A required answer can supply either or both native relationship tokens. */
-function guardedRelationshipAnswer(
-	expression: Expression | undefined,
-	field: Uuid,
-): boolean {
-	const source = (term: Term) =>
-		term.kind === "field" &&
-		term.uuid === field &&
-		term.filters === undefined &&
-		term.role === undefined;
-	const allowed = (term: Term) =>
-		term.kind === "literal" &&
-		(term.value === "child" || term.value === "extension");
-	if (expression === undefined) return false;
-	switch (expression.kind) {
-		case "in":
-			return (
-				expression.left.kind === "term" &&
-				source(expression.left.term) &&
-				expression.values.length > 0 &&
-				expression.values.every(allowed)
-			);
-		case "and":
-			return expression.clauses.some((clause) =>
-				guardedRelationshipAnswer(clause, field),
-			);
-		case "or":
-			return (
-				expression.clauses.length > 0 &&
-				expression.clauses.every((clause) =>
-					guardedRelationshipAnswer(clause, field),
-				)
-			);
-		case "eq": {
-			const { left, right } = expression;
-			return (
-				left.kind === "term" &&
-				right.kind === "term" &&
-				((source(left.term) && allowed(right.term)) ||
-					(source(right.term) && allowed(left.term)))
-			);
-		}
-		default:
-			return false;
-	}
-}
-
-/** Static choices arrive as the selected value. Text arrives verbatim. */
-function fieldSuppliesRelationship(
-	field: BlueprintDoc["fields"][Uuid] | undefined,
-): boolean {
-	if (field?.kind === "text")
-		return guardedRelationshipAnswer(field.validate, field.uuid);
-	return (
-		field?.kind === "single_select" &&
-		field.optionsSource.kind === "inline" &&
-		field.optionsSource.options.every(
-			({ value }) => value === "child" || value === "extension",
-		)
-	);
-}
-
 function validateLinks(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -1214,12 +1151,14 @@ function validateLinks(
 	const placementsOfForm = () =>
 		(plan ??= planPlacements(ctx.doc, ctx.formUuid));
 	let advancedOpen: boolean | undefined;
+	let followsEarlierOpen = false;
 	for (const link of links) {
 		if (link.relationshipQuestion !== undefined) {
 			const field = ctx.doc.fields[link.relationshipQuestion];
+			const question = formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(
+				link.relationshipQuestion,
+			);
 			const allowed =
-				links.length === 1 &&
-				link.identifier === "parent" &&
 				link.relationship === "child" &&
 				operation.action === "create" &&
 				operation.target.kind === "new" &&
@@ -1228,29 +1167,23 @@ function validateLinks(
 				operation.owner === undefined &&
 				operation.ownerCondition === undefined &&
 				operation.ownerAfterCreate === undefined &&
-				operation.condition === undefined &&
 				operation.forEach === undefined &&
-				operation.closeCondition === undefined &&
-				!operation.closeAfter &&
 				!ctx.doc.appSettings.caseSharing &&
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) &&
-				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) === 0 &&
+				!followsEarlierOpen &&
+				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
 				(field?.kind === "text" || field?.kind === "single_select") &&
-				field.relevant === undefined &&
-				ctx.doc.fieldParent[field.uuid] === ctx.formUuid &&
-				field.submissionPlacement === undefined &&
-				(caseWriteValueField(operation.name)?.field === field.uuid ||
-					(field.required !== undefined && isMatchAll(field.required))) &&
-				fieldSuppliesRelationship(field);
+				question?.repeats.length === 0 &&
+				field.submissionPlacement === undefined;
 			if (!allowed)
 				errors.push(
 					opError(
 						ctx,
 						operation,
 						"CASE_OPERATION_LINK_INVALID",
-						"This case change needs a required question that gives the relationship as child or extension.",
+						"Choose a Text or single-choice question outside a repeat to set the relationship to a selected case. Keep this connection before any connection to a case opened by the form.",
 						{
 							reason: "relationship-question" satisfies LinkInvalidReason,
 							linkIdentifier: link.identifier,
@@ -1258,6 +1191,7 @@ function validateLinks(
 					),
 				);
 		}
+		followsEarlierOpen ||= link.target?.kind === "op";
 		const standardName = isCaseOperationLinkIdentifier(link.identifier);
 		const advancedName =
 			!standardName && isAdvancedCaseIndexIdentifier(link.identifier);

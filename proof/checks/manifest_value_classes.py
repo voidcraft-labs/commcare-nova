@@ -3863,11 +3863,16 @@ def _open_relationship_from_unrestricted_text(at, form, loads, opens, action, in
     chosen = {load.get("case_tag") for load in loads if not _auto_selected(load)}
     opened = {other.get("case_tag") for other in opens}
     earlier_open = False
-    for candidate in _indices(action, loads):
+    indices = _indices(action, loads)
+    for candidate in indices:
         tag = candidate.get("tag")
-        if (index is None or candidate is index) and not earlier_open and tag in chosen:
+        if ((index is None or candidate is index) and not earlier_open and tag in chosen
+                and loads and not _auto_selected(loads[0]) and tag == loads[0].get("case_tag")
+                and len(indices) == 1 and candidate.get("reference_id", "parent") in ("", "parent")
+                and (action.get("open_condition") or {}).get("type") == "always"):
             path = candidate.get("relationship_question") or ""
-            if candidate.get("relationship") == "question" and path.startswith("/data/") and path.count("/") == 2:
+            if (candidate.get("relationship") == "question" and path.startswith("/data/") and path.count("/") == 2
+                    and path == (action.get("name_update") or {}).get("question_path")):
                 bind = xform.bind(path)
                 controls = xform.question_controls(path)
                 if (bind is not None and _vellum_type(bind.get("type") or "string") == "string"
@@ -3940,6 +3945,35 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
     )
 
 open_relationship_from_constrained_text = _advanced_reader(_open_relationship_from_constrained_text)
+
+
+def _question_relationship_to_chosen_load(at, form, loads, opens, action, index):
+    if (_is_load(action, loads) or action.get("repeat_context") or at.app.doc.get("case_sharing")
+            or "owner_id" in (action.get("case_properties") or {})):
+        return False
+    xform = at.app.xform(form)
+    if xform is None:
+        return None
+    chosen = {load.get("case_tag") for load in loads if not _auto_selected(load) and not _from_fixture(load)}
+    opened = {other.get("case_tag") for other in opens}
+    earlier_open = False
+    for candidate in _indices(action, loads):
+        target = candidate.get("tag")
+        if earlier_open:
+            return False
+        earlier_open = target in opened
+        if (index is not None and candidate is not index) or target not in chosen or candidate.get("relationship") != "question":
+            continue
+        path = candidate.get("relationship_question") or ""
+        controls = xform.question_controls(path)
+        if (not xform.in_repeat(path) and len(controls) == 1 and _local(controls[0]) in ("input", "select1")
+                and not _open_relationship_from_unrestricted_text(at, form, loads, opens, action, candidate)
+                and not _open_relationship_from_constrained_text(at, form, loads, opens, action, candidate)):
+            return True
+    return False
+
+
+question_relationship_to_chosen_load = _advanced_reader(_question_relationship_to_chosen_load)
 
 
 def _question_relationship_to_open_action(at, form, loads, opens, action, index):
@@ -16113,9 +16147,6 @@ VALUE_CLASSES = {
         shadow_parent_tag_not_repeated
     ),
     "forms-and-case-writes/shadow-parent-form-id-naming-a-basic-form-or-another-shadowform": basic_or_shadow_parent,
-    "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
-        open_relationship_from_unrestricted_text
-    ),
     "forms-and-case-writes/caseindex-relationship-question-inside-a-repeat": relationship_question_in_repeat,
     "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-an": (
         question_relationship_to_open_action
@@ -16422,6 +16453,8 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text
     ),
+    "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": open_relationship_from_unrestricted_text,
+    "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case": question_relationship_to_chosen_load,
     "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": lookup_with_native_integer_sum,
     "menus-and-case-lists/lookup-extras-explicit-evaluation": lookup_with_forced_extras,
     "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text": direct_host_text_filter,

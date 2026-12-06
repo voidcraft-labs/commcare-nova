@@ -26,6 +26,7 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { CaseTypePicker } from "@/components/builder/shared/CaseTypePicker";
 import type { ExpressionCardEditor } from "@/components/builder/shared/ExpressionCardEditor";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
+import { formFieldDisplayLabel } from "@/components/builder/shared/formFieldPresentation";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
@@ -444,9 +445,17 @@ function LinkRow({
 						onChange={(relationship) => onChange({ ...link, relationship })}
 					/>
 				) : (
-					<p className="text-[14px] text-nova-text">
-						From the question that names this case
-					</p>
+					<div className="space-y-1 text-nova-text">
+						<p className="text-[14px]">
+							{formFieldDisplayLabel(
+								link.relationshipQuestion,
+								editorScope.formFields ?? [],
+							) ?? "From a form answer"}
+						</p>
+						<p className="text-[13px] text-nova-text-muted">
+							The answer gives the connection kind as child or extension.
+						</p>
+					</div>
 				)}
 			</div>
 		</div>

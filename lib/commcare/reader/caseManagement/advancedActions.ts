@@ -631,9 +631,21 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${F}/an-advanced-open-action-s-parent-index-against-a-menu-s-parent-selection`,
 		"schema:AdvancedOpenCaseAction.case_indices",
 	),
-	questionToLoadFromFreeText: refuse(
+	questionToLoadFromFreeText: take(
 		`${F}/advanced-open-relationship-from-unrestricted-text`,
 		"schema:CaseIndex.relationship",
+	),
+	freeTextQuestionPath: take(
+		`${F}/advanced-open-relationship-from-unrestricted-text`,
+		"schema:CaseIndex.relationship_question",
+	),
+	questionToChosenLoad: take(
+		`${F}/advanced-open-relationship-from-a-question-on-a-chosen-case`,
+		"schema:CaseIndex.relationship",
+	),
+	chosenLoadQuestionPath: take(
+		`${F}/advanced-open-relationship-from-a-question-on-a-chosen-case`,
+		"schema:CaseIndex.relationship_question",
 	),
 	constrainedQuestionToLoad: take(
 		`${F}/advanced-open-relationship-from-constrained-text`,
@@ -2707,6 +2719,8 @@ function readOrdinaryAdvancedActions(
 					return;
 				}
 				let relationshipQuestion: DraftField | undefined;
+				let relationshipClaim = ADVANCED_CLAIMS.constrainedQuestionToLoad;
+				let questionPathClaim = ADVANCED_CLAIMS.constrainedQuestionPath;
 				if (index.relationship === "question") {
 					const question =
 						typeof index.relationship_question === "string"
@@ -2721,7 +2735,7 @@ function readOrdinaryAdvancedActions(
 					const validation = field?.expressions.find(
 						(slot) => slot.slot === "validate",
 					)?.text;
-					if (
+					const constrainedCaseName =
 						((field?.kind === "text" && validation !== undefined) ||
 							(field?.kind === "single_select" && field.items?.length)) &&
 						field.parent === null &&
@@ -2741,13 +2755,38 @@ function readOrdinaryAdvancedActions(
 						!closes &&
 						properties.owner === undefined &&
 						properties.ownerNode === undefined &&
-						!ctx.input.source.raw.case_sharing
-					)
-						relationshipQuestion = field;
+						!ctx.input.source.raw.case_sharing;
 					const freeText =
 						field?.kind === "text" &&
+						field === name?.field &&
+						identifier === "parent" &&
+						loadIndex === 0 &&
+						indices.length === 1 &&
+						conditionType(openStored) === "always" &&
 						field.node.path.length === 1 &&
 						!form.xform?.binds.get(field.node)?.logic.constraint?.trim();
+					if (
+						(field?.kind === "text" || field?.kind === "single_select") &&
+						repeatOfField(field) === undefined &&
+						!own &&
+						context === "" &&
+						!namesOpen &&
+						!earlierOpenIndex &&
+						loadIndex !== undefined &&
+						loadUuids.has(loadIndex) &&
+						properties.owner === undefined &&
+						properties.ownerNode === undefined &&
+						!ctx.input.source.raw.case_sharing
+					) {
+						relationshipQuestion = field;
+						if (freeText) {
+							relationshipClaim = ADVANCED_CLAIMS.questionToLoadFromFreeText;
+							questionPathClaim = ADVANCED_CLAIMS.freeTextQuestionPath;
+						} else if (!constrainedCaseName) {
+							relationshipClaim = ADVANCED_CLAIMS.questionToChosenLoad;
+							questionPathClaim = ADVANCED_CLAIMS.chosenLoadQuestionPath;
+						}
+					}
 					const claim =
 						question === ""
 							? ADVANCED_CLAIMS.openIndexQuestion
@@ -2758,9 +2797,7 @@ function readOrdinaryAdvancedActions(
 									: loadIndex !== undefined && earlierOpenIndex
 										? ADVANCED_CLAIMS.questionAfterOpenIndex
 										: loadIndex !== undefined && loadUuids.has(loadIndex)
-											? freeText
-												? ADVANCED_CLAIMS.questionToLoadFromFreeText
-												: ADVANCED_CLAIMS.questionToLoad
+											? ADVANCED_CLAIMS.questionToLoad
 											: undefined;
 					if (claim !== undefined && relationshipQuestion === undefined) {
 						I.refuseWhole(claim);
@@ -2866,7 +2903,7 @@ function readOrdinaryAdvancedActions(
 							"relationship",
 							relationshipQuestion === undefined
 								? ADVANCED_CLAIMS.openIndices
-								: ADVANCED_CLAIMS.constrainedQuestionToLoad,
+								: relationshipClaim,
 							(value) => value,
 						),
 					);
@@ -2874,7 +2911,7 @@ function readOrdinaryAdvancedActions(
 					consume(
 						I.take(
 							"relationship_question",
-							ADVANCED_CLAIMS.constrainedQuestionPath,
+							questionPathClaim,
 							(value) => value,
 						),
 					);
