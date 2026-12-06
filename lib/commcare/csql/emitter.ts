@@ -638,14 +638,13 @@ function membership(
 		operandPath(expression, "left", path),
 		emission,
 	);
-	const ranged = readsInstantByRange(expression.left, emission);
 	const equalities = expression.values.map((entry, index) => {
 		const entryPath = itemPath(expression, "values", index, path);
 		const entryExpression: Expression = { kind: "term", term: entry };
 		const entryValue = isSubcaseCount(expression.left)
 			? subcaseCountBound(entryExpression, entryPath, emission)
 			: value(entryExpression, entryPath, emission);
-		return ranged
+		return readsInstantByRange(expression.left, emission, entryExpression)
 			? c.group(instantEquality(left, entryValue))
 			: c.cmp("=", left, entryValue);
 	});

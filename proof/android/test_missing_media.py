@@ -335,6 +335,55 @@ def test_translated_menu_icon_reference_mount_in_installed_android(
     assert item["image"] == {"uri": address, "held": held}, item
 
 
+@pytest.mark.parametrize("packaged", [True, False], ids=["installed", "missing"])
+def test_translated_case_image_mount_uses_the_installed_file(
+    hq, android_documents, android_walk_evidence, packaged,
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.rules.conftest import published
+
+    path = "jr://file/commcare/media/site/visit-status.png"
+    address = "jr://media/site/visit-status.png"
+    key = "m2.case_short.case_care_status_2.enum.kactive"
+    document = android_documents[DOCUMENT]
+    with published(document, None) as app:
+        def change(stored):
+            native = operations.held_app(app.unit, app.app_id)
+            if packaged:
+                menu = native.get_module(0)
+                native.multimedia_map[path] = native.multimedia_map[menu.media_image["en"]]
+                menu.forms[0].media_image["en"] = path
+                native.save()
+            author = Authoring(app.unit, {}, document.id, operation=app.unit.operation)
+            _pages.save_ui_translations(author, app.app_id, {"en": {key: address}})
+            saved = operations.held_app(app.unit, app.app_id)
+            assert saved.translations["en"][key] == address
+            stored.clear()
+            stored.update(saved.to_json())
+
+        with formplayer_hq.serve(app.unit, document, app.app_id, change=change) as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as files:
+                assert f"{key}={address}" in files.read("en/app_strings.txt").decode().splitlines()
+                assert ("commcare/media/site/visit-status.png" in files.namelist()) is packaged
+            answer = _app(served, archive, "translated-case-image-mount", commands=[REVIEW], views=True)
+        android_walk_evidence(answer)
+        assert answer["install"] == "Installed", answer
+        walk = answer["walks"][REVIEW]
+        assert "raised" not in walk, walk
+        shown = [item["drawable"] for step in walk["steps"] if step.get("list")
+                 for row in step["list"]["rows"] for item in _shown(row) if "drawable" in item]
+        assert "BitmapDrawable" in shown, shown  # The ordinary closed value still resolves.
+        assert (ARCHIVE_ICON not in shown) is packaged, shown
+
+
 @pytest.mark.parametrize(("address", "installed"), [
     ("jr://media/site/visit.mp3", "jr://file/commcare/media/site/visit.mp3"),
     ("JR://FILE/commcare/audio/visit.mp3", "jr://file/commcare/audio/visit.mp3"),

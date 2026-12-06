@@ -428,7 +428,8 @@ export function exportCarrierFindings(
 				fixtureData,
 				referenced.filter(
 					(t) =>
-						!fixtureData.streamedTables?.has(t.id) &&
+						(!fixtureData.streamedTables?.has(t.id) ||
+							t.workerAccess === "assigned") &&
 						!(
 							mode === "hq-upload" &&
 							assignedLookupStaysAtSource(t, input.lookupTarget)

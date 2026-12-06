@@ -220,6 +220,7 @@ function carriedUnread(local: string): boolean {
 export type HashtagBindings = Map<string, FormSyntax>;
 
 type Expansion =
+	| { readonly kind: "editor-case"; readonly steps: readonly string[] }
 	| { readonly kind: "tree"; readonly tree: FormSyntax }
 	| { readonly kind: "null"; readonly hashtag: string }
 	| { readonly kind: "none" };
@@ -286,6 +287,8 @@ function expand(
 		return tree === undefined ? { kind: "none" } : { kind: "tree", tree };
 	}
 	if (mapped === null) return { kind: "null", hashtag: text };
+	if (node.namespace === "case" && node.segments.length === 1)
+		return { kind: "editor-case", steps: node.segments };
 	return { kind: "none" };
 }
 
@@ -400,6 +403,16 @@ export function shadowAgrees(
 			const expansion = expand(a, metadata.head, metadata.root);
 			if (expansion.kind === "none") return false;
 			if (expansion.kind === "tree") return same(expansion.tree, b);
+			if (expansion.kind === "editor-case") {
+				// Vellum form.js infers unmapped #case properties from the ordinary
+				// selected-case path. The current datasource also emits /casedb.
+				return ["cases", "casedb"].some((root) => {
+					const expected = parsed(
+						`instance('casedb')/${root}/case[@case_id = instance('commcaresession')/session/data/case_id]/${expansion.steps[0]}`,
+					);
+					return expected !== undefined && same(expected, b);
+				});
+			}
 			const bound =
 				metadata.bindings.get(expansion.hashtag) ??
 				pending.get(expansion.hashtag);
