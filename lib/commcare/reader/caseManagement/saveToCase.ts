@@ -864,6 +864,38 @@ type ProposedTarget =
 			readonly site: ClaimSite;
 	  };
 
+/** Match the identity-preserving ID expressions before a block has bound
+ * its form paths to domain expressions. */
+function freshIdSyntax(node: FormSyntax | undefined): boolean {
+	if (node?.kind === "group") return freshIdSyntax(node.value);
+	if (node?.kind !== "call") return false;
+	switch (node.name) {
+		case "uuid":
+			return node.args.length === 0;
+		case "concat":
+			return node.args.some(freshIdSyntax);
+		case "if":
+			return (
+				node.args.length === 3 &&
+				freshIdSyntax(node.args[1]) &&
+				freshIdSyntax(node.args[2])
+			);
+		case "cond":
+			return (
+				node.args.length >= 3 &&
+				node.args.length % 2 === 1 &&
+				node.args.every(
+					(value, i) =>
+						(i % 2 === 0 && i < node.args.length - 1) || freshIdSyntax(value),
+				)
+			);
+		case "coalesce":
+			return freshIdSyntax(node.args[0]);
+		default:
+			return false;
+	}
+}
+
 function targetsWorkerRecord(target: ProposedTarget): boolean {
 	return (
 		target.kind === "worker-record" ||
@@ -922,6 +954,7 @@ interface ProposedLink {
 		| null
 		| { readonly kind: "op"; readonly path: string }
 		| { readonly kind: "session"; readonly text: string }
+		| { readonly kind: "worker-record" }
 		| {
 				readonly kind: "expression";
 				readonly text: string;
@@ -2145,7 +2178,6 @@ function readBlock(
 		declaredType === "" &&
 		typeBind !== undefined &&
 		createTypeText !== undefined &&
-		syntax?.kind !== "string" &&
 		typeCalculation === undefined &&
 		choiceType === undefined &&
 		syntax !== undefined
@@ -2481,7 +2513,8 @@ function readBlock(
 				!isCall(ownerBind.attribs.relevant, "true") &&
 				(target.kind !== "new" ||
 					target.idFrom !== undefined ||
-					target.authoredId !== undefined)
+					(target.authoredId !== undefined &&
+						!freshIdSyntax(parse(target.authoredId.text))))
 			)
 				return {
 					ok: false,
@@ -2892,8 +2925,6 @@ function readBlock(
 				(relationship !== "child" && relationship !== "extension")
 			)
 				return { ok: false };
-			if (targetType === "commcare-user")
-				return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: targetType });
 			if (caseOperationCaseTypeNameProblem(targetType) !== undefined)
 				return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 			const key = `case/index/${identifier}`;
@@ -2926,8 +2957,8 @@ function readBlock(
 					earlierCreates,
 					site(key, "calculate"),
 				);
-				if (read.kind === "worker-record" || read.kind === "new")
-					return { ok: false };
+				if (read.kind === "new") return { ok: false };
+				if (read.kind === "worker-record") keepTargetId = true;
 				const selection =
 					read.kind === "session" ? selectionForId(text) : undefined;
 				// HQ uses the form's own Advanced load, even when it aligns
@@ -3582,6 +3613,31 @@ function readGuardTargetPath(
 	return path?.at(-2) === "case" && path.at(-1) === "@case_id"
 		? path
 		: undefined;
+}
+
+function textGuardReadsRename(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	guards: readonly ReadSaveToCaseBlock[],
+): boolean {
+	const guard = guardBeside(xform, block, guards, "text");
+	if (!guard) return false;
+	const condition = parse(
+		bindsUnder(xform, guard.path).get("case/@case_id")?.attribs.calculate,
+	);
+	if (!condition) return false;
+	const path = [...block.path, "case", "update", "case_name"].join("/");
+	let readsRename = false;
+	visitSyntax(condition, (part) => {
+		if (!readsRename)
+			readsRename =
+				resolveContextPath(
+					part,
+					[...guard.path, "case", "@case_id"],
+					xform.parsed.dataRoot.name,
+				)?.join("/") === path;
+	});
+	return readsRename;
 }
 
 function guardKindsBeside(
@@ -4312,15 +4368,11 @@ export function readSaveToCaseBlocks(
 			candidate.read = read;
 		}
 		const binds = bindsUnder(xform, read.block.path);
-		if (
-			read.rename !== undefined &&
-			read.shared === undefined &&
-			read.kind !== "create"
-		) {
+		if (read.rename !== undefined && read.shared === undefined) {
 			const calculate = binds.get("case/update/case_name")?.attribs.calculate;
 			const rawRename =
 				calculate !== undefined && !untrimmed(calculate).trimmed;
-			const noRenameGuard = !guardKinds.includes("text");
+			const noRenameGuard = !textGuardReadsRename(xform, read.block, guards);
 			if (rawRename || noRenameGuard)
 				read = {
 					...read,
@@ -5842,8 +5894,9 @@ function operationOf(
 								opUuid: byPath.get(link.target.path) as Uuid,
 							}
 						: undefined
-					: link.target.kind === "session"
-						? { kind: "session" as const }
+					: link.target.kind === "session" ||
+							link.target.kind === "worker-record"
+						? { kind: link.target.kind }
 						: { kind: "expression" as const, expr: placeholder("value") };
 		if (target === undefined) return undefined;
 		links.push({
