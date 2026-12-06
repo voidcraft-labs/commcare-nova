@@ -1796,6 +1796,15 @@ export function planReferenceIndexMaintenance(
 			carriers.add(mut.uuid);
 			addRoutesOf(mut.uuid);
 			addParentMenuDependents(mut.uuid);
+			for (const form of Object.values(doc.forms))
+				if (
+					(entrySelectionSettings(form) ?? []).some(
+						({ automaticDetailsMenu }) =>
+							automaticDetailsMenu?.kind === "menu" &&
+							automaticDetailsMenu.module === mut.uuid,
+					)
+				)
+					carriers.add(form.uuid);
 			for (const formUuid of ownRecordValue(doc.formOrder, mut.uuid) ?? []) {
 				carriers.add(formUuid);
 				addRegistrationHosts(formUuid);
