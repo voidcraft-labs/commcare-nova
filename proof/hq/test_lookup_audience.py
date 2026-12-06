@@ -202,16 +202,29 @@ def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
         })
 
 
-def test_selected_workbook_keeps_the_code_of_an_archived_place(hq):
+def test_selected_workbook_keeps_the_code_of_an_archived_place(hq, editor_driver):
     from dataclasses import replace
 
     from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import LookupTable, LookupTableRowOwner
     from corehq.apps.fixtures.upload.run_upload import load_owner_ids
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.apps.users.models import CommCareUser
+    from corehq.apps.users.util import normalize_username
+    from corehq.const import USER_CHANGE_VIA_API
+    from lxml import etree
     from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.hq.test_lookup_upload import workbook
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages, lookups, shared_table_journey
+    from proof.observe import casedata
 
-    configuration = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {"LOCATIONS"})
+    configuration = replace(
+        CONFIGURATION,
+        privileges=CONFIGURATION.privileges | {"LOCATIONS", "LOOKUP_TABLES", "CLOUDCARE"},
+    )
     with (hq_check(configuration) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state)):
         tag = "place_assignment"
         with state.operation("assign lookup row to a place", b"place owner"):
@@ -223,6 +236,23 @@ def test_selected_workbook_keeps_the_code_of_an_archived_place(hq):
             ]), replace=True)
             assert not initial.errors, initial.errors
             table = LookupTable.objects.get(domain=state.domain, tag=tag)
+
+        author = Authoring(state, {}, shared_table_journey.BASE.id, editor_driver, operation=state.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Visits at a remote clinic")
+        _pages.turn_web_apps_on(author, app_id)
+        _pages.new_survey_module(author, app_id, name="Visits")
+
+        def source(name):
+            form = XFormBuilder(name)
+            lookups.lookup_select(form, "site", "Clinic", tag, label_field="code", value_field="code")
+            lookups.declare_instance(form, f"item-list:{tag}", f"jr://fixture/item-list:{tag}")
+            form.new_question("note", "Visit note", "string")
+            return form.tostring(xml_declaration=True).decode()
+
+        ops.upload_form_source(author, app_id, 0, 0, source, "Visit at the remote clinic")
+        saved = ops.builder_save(author, app_id, 0, 0)
+        assert not saved.question_errors(), saved.question_errors()
 
         def request(phase, suffix):
             path = f"/a/{state.domain}/api/location/v2/{suffix}"
@@ -248,11 +278,33 @@ def test_selected_workbook_keeps_the_code_of_an_archived_place(hq):
         assert all(row["location_id"] != place.location_id for row in json.loads(directory.body)["objects"])
         assert selected() == rows
         assert load_owner_ids({"group": [], "user": [], "location": ["remote-office"]}, state.domain)["location"] == {}
+        republish_linked_form(
+            author, replace(shared_table_journey.BASE, configuration=configuration), app_id,
+            0, 0, "/data/note", "archived-place-assignment",
+            capture_source=lambda value: write_evidence("archived-place-same-app-source", value),
+        )
+        assert selected() == rows
         with state.operation("reactivate place", b"original place identity"):
             place.unarchive()
+            def create_worker(username):
+                return CommCareUser.create(
+                    state.domain, normalize_username(username, state.domain),
+                    "proof-worker-password", None, USER_CHANGE_VIA_API,
+                )
+            permitted = create_worker("remote-collector")
+            permitted.set_location(place)
+            other = create_worker("unassigned-collector")
         after = request("reactivated place detail", f"{place.location_id}/")
         assert after.status == 200 and json.loads(after.body)["site_code"] == "remote-office", after.retained()
         [remaining] = list(LookupTableRowOwner.objects.filter(row__table_id=table.id))
         assert (remaining.row_id, remaining.owner_id) == (assignment.row_id, assignment.owner_id)
+        restores = {}
+        for worker, expected in [(permitted, ["assigned"]), (other, [])]:
+            [fixture] = [
+                fixture for fixture in casedata.served_fixtures(state, worker.user_id, username=worker.raw_username)
+                if f'item-list:{tag}'.encode() in fixture
+            ]
+            restores[worker.raw_username] = etree.fromstring(fixture).xpath(f"./{tag}_list/{tag}/code/text()")
+            assert restores[worker.raw_username] == expected
         write_evidence("archived-place-lookup-assignment", {"rows": rows, "owner": assignment.owner_id,
-            "archivedDetail": archived.retained(), "placeAfterReactivation": after.retained()})
+            "archivedDetail": archived.retained(), "placeAfterReactivation": after.retained(), "restores": restores})
