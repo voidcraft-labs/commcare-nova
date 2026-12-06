@@ -4825,8 +4825,9 @@ def vellum_case_references(xform):
     ``handleMugParseFinish`` and ``getCaseSaveData``), by each block's data path, ``doc_type`` aside:
 
     1. one entry per data element carrying ``vellum:role="SaveToCase"``, in document order;
-    2. ``case_type`` from the ``create/case_type`` bind: its text without its quotes where it is one quoted
-       literal, ``""`` where it holds another non-empty expression, else the element's ``vellum:case_type``;
+    2. the type selected by the editor, or an explicitly empty type when
+       the editor saved the create using expression mode. The formula can
+       be a quoted literal on that first save;
     3. ``create`` and ``close`` where a ``create`` or a ``close`` lies anywhere below one of the block's children;
     4. each bind of ``<block>/case/create/<name>`` or ``<block>/case/update/<name>``, in document order, its
        ``case_type``, ``case_name`` and ``owner_id`` create binds read apart;
@@ -4841,7 +4842,8 @@ def vellum_case_references(xform):
         # saveToCase.js::parseDataNode reads both as $node.children().find(...): anywhere below a child.
         creates = node.find(f"*//{{{CASE}}}create") is not None
         closes = node.find(f"*//{{{CASE}}}close") is not None
-        case_type = node.get(f"{{{VELLUM}}}case_type") or ""
+        declared_type = node.get(f"{{{VELLUM}}}case_type")
+        case_type = declared_type or ""
         type_expression = False
         named = {"create": [], "update": []}
         case_name = owner_id = None
@@ -4856,7 +4858,7 @@ def vellum_case_references(xform):
                 if action == "create" and name == "case_type":
                     text = calculate or ""
                     stripped = _quoted(text)
-                    if stripped and stripped == text:
+                    if stripped and (declared_type == "" or stripped == text):
                         type_expression, case_type = True, ""
                     elif stripped:
                         case_type = stripped
@@ -14177,15 +14179,35 @@ def conditioned_aliased_create_owner(use, manifest):
         ("QNAME", "true"), ("LPAREN", "("), ("RPAREN", ")"),
     ]:
         return False
+    from proof.checks.xpath_tree import tree
+
+    def fresh(node):
+        match node:
+            case ("call", "uuid", ()):
+                return True
+            case ("call", "concat", parts):
+                return any(fresh(part) for part in parts)
+            case ("call", "if", (_, then, otherwise)):
+                return fresh(then) and fresh(otherwise)
+            case ("call", "cond", parts) if len(parts) >= 3 and len(parts) % 2:
+                return all(fresh(part) for part in (*parts[1:-1:2], parts[-1]))
+            case ("call", "coalesce", (first, *_)):
+                return fresh(first)
+            case _:
+                return False
+
+    def aliases(value):
+        return bool(value and value not in ("''", '""') and not fresh(tree(value)))
+
     id_path = f"{form.paths[holder]}/case/@case_id"
     id_bind = form.bind(id_path)
     if id_bind is not None:
         value = (id_bind.get("calculate") or "").strip()
-        return form.in_repeat(form.paths[holder]) and value not in ("", "''", '""', "uuid()")
+        return form.in_repeat(form.paths[holder]) and aliases(value)
     return any(
         step.get("ref") == id_path
         and step.get("event") == "xforms-ready"
-        and (step.get("value") or "").strip() not in ("", "''", '""', "uuid()")
+        and aliases((step.get("value") or "").strip())
         for step in form.model.findall(f"{{{XFORMS}}}setvalue")
     )
 

@@ -277,6 +277,298 @@ def test_literal_concat_and_literal_write_the_same_case_but_report_different_typ
     assert catalog_keys == [{""}, {"household"}]
 
 
+def _publish_one_form_app(state):
+    import json
+    from proof.editors.conftest import HQ_TEST_DATA
+    from proof.hq.conftest import nova_shaped_upload
+
+    source = json.loads((HQ_TEST_DATA / TWO_LANGUAGE_APP).read_text())
+    source["modules"] = source["modules"][:1]
+    source["modules"][0]["forms"] = source["modules"][0]["forms"][:1]
+    app_id, _ = operations.publish(state, [nova_shaped_upload(source, "Case write combinations")])
+    operations.held_app(state, app_id).ensure_module_unique_ids(should_save=True)
+    return app_id
+
+
+def test_first_saved_quoted_type_can_be_published_and_reopened(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_questions import BASE
+
+    config = replace(CONFIGURATION, flags=BASE.configuration.flags)
+    base = replace(BASE, configuration=config, declaration=None)
+    expression = "'household'"
+    with hq_check(config) as (state, record):
+        app_id = _publish_one_form_app(state)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        calculated = _source(form.xmlns, "concat('house', 'hold')").replace(
+            'vellum:case_type="visit"', 'vellum:case_type=""',
+        )
+        _patched(state, app_id, form.unique_id, calculated, "start with a case type expression")
+        first_save = vellum.fresh_open_and_save(
+            editor_driver, state, app_id, form.unique_id,
+            edit={"way": "builder-model", "path": "/data/make_case",
+                  "property": "caseTypeXPath", "value": expression},
+        )
+        assert first_save.loaded and first_save.saved and first_save.stored_source, first_save
+        tree = etree.fromstring(first_save.stored_source.encode())
+        [held] = tree.xpath("//*[local-name()='make_case']")
+        assert held.get(f"{{{VELLUM}}}case_type") == ""
+        assert tree.xpath("//*[local-name()='bind' and @nodeset='/data/make_case/case/create/case_type']/@calculate") == [
+            expression,
+        ]
+
+        def checked(stage):
+            current = operations.held_app(state, app_id).get_form(form.unique_id)
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                assert _observe(state, core_runner, admission["app"], current, "visit")[:3] == ("household",) * 3
+
+        original = operations.held_app(state, app_id).get_form(form.unique_id)
+        assert set(original.get_save_to_case_updates()) == {""}
+        checked("first-save")
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        review = republish_linked_form(author, base, app_id, 0, 0, "/data/selection", "first-quoted-type")
+        reopened = operations.held_app(state, app_id).get_form(form.unique_id)
+        assert set(reopened.get_save_to_case_updates()) == {"household"}
+        checked("reopened")
+        review()
+
+
+def test_raw_create_name_and_rename_keep_their_placement_beside_a_link(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from copy import deepcopy
+    from dataclasses import replace
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_questions import BASE
+
+    config = replace(CONFIGURATION, flags=BASE.configuration.flags)
+    base = replace(BASE, configuration=config, declaration=None)
+    with hq_check(config) as (state, record):
+        app_id = _publish_one_form_app(state)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = etree.fromstring(_source(form.xmlns, "'visit'").encode())
+        [model] = source.xpath("//*[local-name()='model']")
+        [data] = model.xpath("./*[local-name()='instance']/*")
+        [child] = data.xpath("./*[local-name()='make_case']")
+        parent = deepcopy(child)
+        parent.tag = f"{{{form.xmlns}}}open_household"
+        parent.set(f"{{{VELLUM}}}case_type", "household")
+        child.addprevious(parent)
+        for node in list(model):
+            if not any(value.startswith("/data/make_case/") for value in node.attrib.values()):
+                continue
+            parent_node = deepcopy(node)
+            for name, value in node.attrib.items():
+                parent_node.set(name, value.replace("/data/make_case/", "/data/open_household/"))
+            if parent_node.get("nodeset", "").endswith("/case_type"):
+                parent_node.set("calculate", "'household'")
+            node.addprevious(parent_node)
+
+        [case] = child
+        changes = etree.SubElement(case, f"{{{CASE}}}update")
+        etree.SubElement(changes, f"{{{CASE}}}case_name")
+        index = etree.SubElement(case, f"{{{CASE}}}index")
+        etree.SubElement(index, f"{{{CASE}}}parent", case_type="household", relationship="child")
+        path = "/data/make_case/case"
+        [initial_name] = model.xpath("./*[@nodeset=$path]", path=f"{path}/create/case_name")
+        initial_name.set("calculate", "/data/selection")
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"{path}/update/case_name",
+                         calculate="/data/nickname", relevant="/data/selection = 'Rename'")
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"{path}/index/parent",
+                         calculate="/data/open_household/case/@case_id")
+        data.insert(1, etree.Element(f"{{{form.xmlns}}}nickname"))
+        [body] = source.xpath("//*[local-name()='body']")
+        nickname = etree.SubElement(body, f"{{{XFORMS}}}input", ref="/data/nickname")
+        etree.SubElement(nickname, f"{{{XFORMS}}}label").text = "Nickname"
+        _patched(state, app_id, form.unique_id, etree.tostring(source, encoding="unicode"), "linked raw case names")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors
+
+        def checked(stage):
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for original, alias, final in (("  North  ", "ignored", "  North  "),
+                                               ("Rename", "  Clinic  ", "  Clinic  "), ("Rename", "", "")):
+                    table = load_answer_table()
+                    table["novaKinds"]["raw-name"] = [original]
+                    table["novaKinds"]["new-name"] = [alias]
+                    trace = core_runner.session(
+                        admission["app"], restore=TEMPLATE_RESTORE.read_bytes(), answer_table=table,
+                        question_kinds={"/data/selection": "raw-name", "/data/nickname": "new-name"},
+                    )
+                    [run] = [run for run in trace["runs"]
+                             if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                    assert run["end"] == "submitted", run
+                    submission, _ = unmarked_submission(run)
+                    applied = operations.process_case_blocks(state, submission)
+                    assert applied.refusal is None, applied.refusal
+                    [child_record] = [one.case for one in applied.touched.values() if one.case.type == "visit"]
+                    [parent_record] = [one.case for one in applied.touched.values() if one.case.type == "household"]
+                    [link] = child_record.indices
+                    assert (link.referenced_id, link.relationship) == (parent_record.case_id, "child")
+                    assert child_record.name == final, (original, alias, child_record.name)
+                    device_case = etree.fromstring(form_step(run)["caseDb"].encode()).xpath(
+                        "./*[local-name()='case' and @case_type='visit']"
+                    )
+                    assert len(device_case) == 1, device_case
+                    assert (device_case[0].findtext("{*}case_name") or "") == final.strip(" ")
+
+        checked("original")
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        review = republish_linked_form(author, base, app_id, 0, 0, "/data/selection", "linked-raw-case-name")
+        checked("reopened")
+        review()
+
+
+def test_a_regular_case_can_link_to_the_workers_record(hq, core_runner, editor_driver, tmp_path):
+    from dataclasses import replace
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.editors.test_save_to_case_worker_condition import (
+        CASE_MANAGEMENT, TARGET, WORKER, WORKER_CASE, _initial, _new_worker_survey,
+    )
+    from proof.hq.test_case_processing import _submission
+
+    config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
+    base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
+    with hq_check(config) as (state, record):
+        author, app_id = _new_worker_survey(state, editor_driver, base)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _source(form.xmlns, "'visit'").replace(
+            "</create>",
+            '</create><index><worker_record case_type="commcare-user" relationship="child"/></index>',
+            1,
+        ).replace(
+            '<bind nodeset="/data/selection"',
+            '<instance src="jr://instance/casedb" id="casedb"/>'
+            '<instance src="jr://instance/session" id="commcaresession"/>'
+            '<bind nodeset="/data/selection"',
+            1,
+        ).replace(
+            "</model>",
+            '<bind nodeset="/data/make_case/case/index/worker_record" calculate="' + TARGET + '"/></model>',
+            1,
+        )
+        _patched(state, app_id, form.unique_id, source, "link a visit to its worker record")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+
+        def checked(stage):
+            observations = []
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for held_worker in (False, True):
+                    other_source = _initial().replace(WORKER_CASE, "unrelated-worker-record").replace(WORKER, "other-worker")
+                    source_cases = [_initial(), other_source] if held_worker else [other_source]
+                    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                    for item in source_cases:
+                        restore.append(etree.fromstring(item.encode()))
+                    seed = operations.process_case_blocks(state, _submission(*source_cases))
+                    assert seed.refusal is None
+                    trace = core_runner.session(admission["app"], restore=etree.tostring(restore))
+                    [run] = [run for run in trace["runs"]
+                             if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                    assert run["end"] == "submitted", run
+                    submission, _ = unmarked_submission(run)
+                    applied = operations.process_case_blocks(
+                        state, submission, cases=[item.case for item in seed.touched.values()],
+                    )
+                    assert applied.refusal is None, applied.refusal
+                    [visit] = [item.case for item in applied.touched.values() if item.case.type == "visit"]
+                    assert WORKER_CASE not in applied.touched
+                    [device] = etree.fromstring(form_step(run)["caseDb"].encode()).xpath("case[@case_type='visit']")
+                    expected = WORKER_CASE if held_worker else ""
+                    assert (device.findtext("index/worker_record") or "") == expected
+                    assert [(index.referenced_type, index.referenced_id) for index in visit.indices] == (
+                        [("commcare-user", expected)] if held_worker else []
+                    )
+                    observations.append({"workerPresent": held_worker, "device": expected,
+                                         "submission": submission.decode()})
+            write_evidence(f"regular-case-worker-link-{stage}", observations)
+
+        checked("source")
+        later_review = republish_linked_form(author, base, app_id, 0, 0, "/data/selection", "worker-case-link")
+        checked("reopened")
+        later_review()
+
+
+def test_saved_opened_on_update_keeps_native_worker_and_server_date_rules(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from datetime import datetime, timezone
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = _publish_one_form_app(state)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _source(form.xmlns, "'visit'").replace(
+            "</create>", "</create><update><date_opened/><note/></update><close/>", 1,
+        ).replace(
+            "</model>",
+            '<bind nodeset="/data/make_case/case/update/date_opened" calculate="/data/selection"/>'
+            '<bind nodeset="/data/make_case/case/update/note" calculate="&apos;Recorded date&apos;"/>'
+            "</model>",
+            1,
+        )
+        _patched(state, app_id, form.unique_id, source, "date opened beside a write and close")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
+        assert "/data/make_case/case/update/date_opened" in saved.stored_source
+        cases = [
+            ("2024-02-29", "2024-02-29", datetime(2024, 2, 29, tzinfo=timezone.utc)),
+            ("2024-02-29T00:10:15+05:30", None, datetime(2024, 2, 28, 18, 40, 15, tzinfo=timezone.utc)),
+            ("", None, None),
+            ("invalid", None, None),
+        ]
+        observations = []
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / "open-date")) as admission:
+            assert admission["admitted"], admission["problems"]
+            for value, worker_date, server_date in cases:
+                table = load_answer_table()
+                table["novaKinds"]["opened-date"] = [value]
+                trace = core_runner.session(
+                    admission["app"], restore=TEMPLATE_RESTORE.read_bytes(), answer_table=table,
+                    question_kinds={"/data/selection": "opened-date"},
+                )
+                [run] = [run for run in trace["runs"]
+                         if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                step = form_step(run)
+                observation = {"given": value, "end": run["end"], "worker": step}
+                observations.append(observation)
+                write_evidence("saved-date-opened-update", observations)
+                submission, ids = unmarked_submission(run)
+                payload = etree.fromstring(step["submission"].encode())
+                [block] = payload.findall(f".//{{{CASE}}}case")
+                case_id = block.get("case_id")
+                assert (block.findtext(f"{{{CASE}}}update/{{{CASE}}}date_opened") or "") == value
+                applied = operations.process_case_blocks(state, submission)
+                observation["serverRefusal"] = str(applied.refusal) if applied.refusal else None
+                observation["serverDates"] = {key: case.case.opened_on for key, case in applied.touched.items()}
+                write_evidence("saved-date-opened-update", observations)
+                if worker_date is None:
+                    assert run["end"] == "end-of-form-navigation-failed", observation
+                    assert step["error"]["class"] == "java.lang.NullPointerException"
+                    assert "IAnswerData" in step["error"]["message"]
+                else:
+                    assert run["end"] == "submitted", observation
+                    [device] = etree.fromstring(step["caseDb"].encode()).xpath(
+                        "case[@case_id=$id]", id=case_id,
+                    )
+                    assert device.findtext("date_opened") == worker_date
+                    assert device.get("status") == "closed"
+                if server_date is not None:
+                    assert applied.refusal is None
+                    server = applied.touched[ids.get(case_id, case_id)].case
+                    assert server.opened_on == server_date
+                    assert server.closed and server.case_json["note"] == "Recorded date"
+
+
 def test_a_following_guard_keeps_the_resolved_create_type_on_device_and_hq(
     hq, core_runner, editor_driver, tmp_path
 ):
