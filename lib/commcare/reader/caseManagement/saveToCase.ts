@@ -365,6 +365,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-managed-case-write-after-an-authored-update-or-close`,
 		MUG,
 	),
+	beforeManagedCreate: refuse(
+		`${Q}/savetocase-reaches-registration-case-before-managed-create`,
+		MUG,
+	),
 	ownCaseBeside: refuse(
 		`${Q}/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`,
 		MUG,
@@ -1904,6 +1908,36 @@ function readBlock(
 	const bindAt = (key: string) => binds.get(key);
 	const calc = (key: string) => bindAt(key)?.attribs.calculate;
 	const creates = parts.has("create");
+	const basic = basicCaseReading(form);
+	const targetText = calc("case/@case_id");
+	if (
+		!creates &&
+		(parts.has("update") || parts.has("close")) &&
+		basic?.type === "registration" &&
+		targetText !== undefined &&
+		sameXPathText(
+			targetText,
+			serializeForm(sessionDataRef(`case_id_new_${basic.caseType}_0`)),
+			{ ruleSet: "form" },
+		) &&
+		!isCall(bindAt("case")?.attribs.relevant, "false") &&
+		!block.wrappers.some((wrapper) =>
+			isCall(xform.binds.get(wrapper)?.logic.relevant, "false"),
+		) &&
+		!xform.saveToCaseBlocks
+			.slice(0, xform.saveToCaseBlocks.indexOf(block))
+			.some((earlier) =>
+				children(earlier.element).some(
+					(child) =>
+						localName(child) === "case" &&
+						children(child).some((part) => localName(part) === "create"),
+				),
+			)
+	) {
+		// HQ appends the Basic create after the authored case changes. This
+		// entry supplies a new UUID, and Core cannot apply the earlier block.
+		return fail(SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
+	}
 	const createTypeText = creates ? calc("case/create/case_type") : undefined;
 	const literalType = literalOf(createTypeText);
 	const declaredType = block.element.attribs["vellum:case_type"];
