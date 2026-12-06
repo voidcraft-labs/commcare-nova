@@ -63,7 +63,7 @@ const call = (name: string, ...args: string[]) => `${name}(${args.join(", ")})`;
 const numeric = formatNumeric;
 function literal(value: Literal): string {
 	if (
-		(value.searchJsonNumber || value.searchJsonComposite) &&
+		(value.searchJsonNumber || value.searchJsonData) &&
 		typeof value.value === "string"
 	)
 		return call("search-json", quote(value.value));
@@ -459,6 +459,14 @@ export function queryPrinter(context: QueryPrintContext) {
 				);
 			}
 			case "value-list":
+				if (value.jsonParts)
+					return call(
+						"search-template",
+						...value.jsonParts.flatMap((part, index) => [
+							quote(part),
+							...(value.items[index] ? [expression(value.items[index])] : []),
+						]),
+					);
 				return call(
 					value.nativeJson === "array"
 						? "search-terms"

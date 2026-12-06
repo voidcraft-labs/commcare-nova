@@ -1,6 +1,17 @@
 // Execute predicate semantics, boundary values, and composed expressions.
 import { describe } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { emitCsqlTree } from "@/lib/commcare/csql/emitter";
+import { csqlRuntimeRow, foldCsqlRuntime } from "@/lib/commcare/csql/fold";
+import {
+	csqlRow,
+	csqlVectorDoc,
+	rowContext,
+	rowEnv,
+} from "@/lib/commcare/reader/expressions/__tests__/csqlVectors";
+import { readSearchFilterRow } from "@/lib/commcare/reader/expressions/csqlRead";
+import { searchWireShape } from "@/lib/commcare/suite/case-search/searchWireShape";
+import { searchInputInstanceId } from "@/lib/commcare/suite/case-search/types";
 import type { CaseType } from "@/lib/domain";
 import {
 	dateRangeSearchPredicate,
@@ -1516,6 +1527,77 @@ async function matchedIds(
 		.sort();
 }
 
+test("reads and runs native Search JSON with fixed and device-supplied values", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["one", { village: "1" }],
+		["decimal", { village: "1.0" }],
+		["two", { village: "2" }],
+		["word", { village: "blue" }],
+		["compound", { village: "prefix-blue" }],
+	]);
+	const doc = csqlVectorDoc();
+	const env = rowEnv(doc);
+	const filter = rowContext(doc);
+	const ctx = makeCtx(db, {
+		caseTypeSchemas: new Map(
+			(doc.caseTypes ?? []).map((type) => [type.name, type]),
+		),
+	});
+	for (const [query, ids] of [
+		[`village = unwrap-list('[1, 2]')`, ["one", "two"]],
+		[`village = unwrap-list('[1.0, "blue"]')`, ["decimal", "word"]],
+		[`village = unwrap-list('{"value":"blue"}')`, ["word"]],
+		[`fuzzy-match(village, (unwrap-list('"blue"')))`, ["word"]],
+		[`village = double(unwrap-list('1'))`, ["decimal"]],
+		[
+			`@status = unwrap-list('1e400')`,
+			["compound", "decimal", "one", "two", "word"],
+		],
+		[
+			`@status = unwrap-list('NaN')`,
+			["compound", "decimal", "one", "two", "word"],
+		],
+	] as const) {
+		const read = readSearchFilterRow(csqlRow(query), filter, env);
+		if (!read.ok) throw new Error(JSON.stringify({ query, read }));
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{ segments: {}, choices: {} },
+			{ types: filter },
+		);
+		expect(await matchedIds(db, folded, ctx), query).toEqual(ids);
+	}
+	const answer =
+		"instance('search-input:results')/input/field[@name = 'region']";
+	const wrapper = `concat("village = unwrap-list('", '["prefix-', ${answer}, '"]', "')")`;
+	const condition = rowContext(doc, "search_input_predicate");
+	const read = readSearchFilterRow(wrapper, condition, env);
+	if (!read.ok) throw new Error(JSON.stringify({ wrapper, read }));
+	const config = doc.modules[condition.slot.uuid]?.caseSearchConfig;
+	if (!config) throw new Error("The Search fixture needs a menu.");
+	const tree = emitCsqlTree(read.predicate, {
+		types: condition,
+		bindings: {
+			searchInputInstanceId: searchInputInstanceId(searchWireShape(config)),
+		},
+	});
+	const { reads } = csqlRuntimeRow(tree);
+	expect(reads.segments).toHaveLength(1);
+	const folded = foldCsqlRuntime(
+		read.predicate,
+		{
+			segments: Object.fromEntries(
+				reads.segments.map(({ key }) => [key, "blue"]),
+			),
+			choices: {},
+		},
+		{ types: condition },
+	);
+	expect(await matchedIds(db, folded, ctx)).toEqual(["compound"]);
+});
+
 test("boolean operators and self quantifiers preserve grouping, and a negation keeps the row that lacks the property", async ({
 	db,
 }) => {
@@ -2307,7 +2389,7 @@ test("a decoded Search list keeps native scalar and member spellings", async ({
 		await matchedIds(db, eq(key, json("scalar", term(literal(false))))),
 	).toEqual(["false"]);
 	const object = (value: string) =>
-		term({ kind: "literal", value, searchJsonComposite: true });
+		term({ kind: "literal", value, searchJsonData: true });
 	expect(
 		await matchedIds(db, eq(key, json("array", object('{"code":1}')))),
 	).toEqual(["object-end", "object-key", "object-start", "one"]);

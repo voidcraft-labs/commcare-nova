@@ -8,7 +8,10 @@ import {
 	DISTANCE_UNITS,
 	type DistanceUnit,
 } from "@/lib/domain/expression/distance";
-import { parseSearchJson } from "@/lib/domain/expression/searchJson";
+import {
+	parseSearchJson,
+	searchJsonLiteral,
+} from "@/lib/domain/expression/searchJson";
 import {
 	expressionRowScope,
 	scalarDataType,
@@ -356,16 +359,7 @@ function compiler(bindings: QueryBindings) {
 			if (name === "search-json") {
 				const value = string(args[0]);
 				try {
-					const parsed = parseSearchJson(value);
-					return parsed !== null && typeof parsed === "object"
-						? termSchema.parse({
-								kind: "literal",
-								value,
-								...(parsed.kind === "number"
-									? { searchJsonNumber: true }
-									: { searchJsonComposite: true }),
-							})
-						: { kind: "literal", value: parsed };
+					return termSchema.parse(searchJsonLiteral(parseSearchJson(value)));
 				} catch {
 					throw new AuthoringInputError("Enter a valid Search JSON value.");
 				}
@@ -726,6 +720,20 @@ function compiler(bindings: QueryBindings) {
 				kind: name,
 				[name === "concat" ? "parts" : "values"]: args.map(value),
 			};
+		}
+		if (name === "search-template") {
+			arity(name, args);
+			if (args.length % 2 === 0)
+				throw new AuthoringInputError(
+					"End the Search JSON template with fixed text.",
+				);
+			const jsonParts: string[] = [];
+			const items: ObjectValue[] = [];
+			for (const [index, arg] of args.entries()) {
+				if (index % 2 === 0) jsonParts.push(string(arg));
+				else items.push(value(arg));
+			}
+			return { kind: "value-list", items, jsonParts };
 		}
 		if (name === "list" || name === "search-terms" || name === "search-value") {
 			arity(name, args);

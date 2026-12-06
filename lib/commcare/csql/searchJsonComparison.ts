@@ -1,9 +1,15 @@
 import {
+	searchJsonNumberIsInteger,
+	searchJsonNumberKeyword,
+} from "@/lib/domain/expression/numberLiteral";
+import {
 	searchesTopLevelCaseKeyword,
+	searchIndexedTemporalValue,
 	searchIndexedValueKind,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	parseSearchJson,
+	type SearchJson,
 	searchJsonTermObject,
 	searchJsonTerms,
 	searchJsonTruthy,
@@ -12,6 +18,59 @@ import type { ComparisonKind, Expression } from "@/lib/domain/expression/types";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 
 type ValueList = Extract<Expression, { kind: "value-list" }>;
+
+/** A fixed value passed to a native scalar function. Runtime templates
+ * are checked after the device substitutes the answers. */
+export function rejectedSearchJsonFunction(
+	operand: Expression,
+	consumer:
+		| "date"
+		| "datetime"
+		| "double"
+		| "quantity"
+		| "fuzzy"
+		| "fuzzy-date"
+		| "ancestor-id",
+): boolean {
+	if (operand.kind !== "value-list" || operand.jsonParts) return false;
+	if (operand.nativeJson !== "scalar") {
+		if (consumer !== "ancestor-id") return true;
+		return operand.items.some((item) => {
+			const value = fixedJsonOperand(item);
+			return value !== undefined && searchJsonTerms(value) === undefined;
+		});
+	}
+	const value = operand.items[0] && fixedJsonOperand(operand.items[0]);
+	if (value === undefined) return false;
+	if (consumer === "ancestor-id")
+		return (
+			typeof value !== "string" &&
+			!(value && typeof value === "object" && value.kind === "object")
+		);
+	if (value === null) return true;
+	if (typeof value === "string") return false;
+	if (consumer === "fuzzy-date") return true;
+	if (typeof value === "boolean") return false;
+	if (value.kind !== "number") return true;
+	return consumer === "date"
+		? !searchJsonNumberIsInteger(value.token)
+		: consumer === "fuzzy"
+			? searchJsonNumberKeyword(value.token) === undefined
+			: !Number.isFinite(Number(value.token));
+}
+
+function fixedJsonOperand(expression: Expression): SearchJson | undefined {
+	if (expression.kind !== "term" || expression.term.kind !== "literal")
+		return undefined;
+	const term = expression.term;
+	if (typeof term.value === "number")
+		return { kind: "number", token: JSON.stringify(term.value) };
+	if (typeof term.value === "string") {
+		if (term.searchJsonData) return parseSearchJson(term.value);
+		if (term.searchJsonNumber) return { kind: "number", token: term.value };
+	}
+	return term.value;
+}
 
 /** Check fixed JSON against the particular native query that consumes it.
  * Some shapes are legal for one property and fail with another. */
@@ -41,8 +100,14 @@ export function rejectedSearchJsonComparison(
 		if (item.kind !== "term" || item.term.kind !== "literal") return false;
 		const { term } = item;
 		const { value } = term;
-		if (term.searchJsonComposite && typeof value === "string") {
+		if (term.searchJsonData && typeof value === "string") {
 			const decoded = parseSearchJson(value);
+			if (typeof decoded === "string")
+				return dates
+					? searchIndexedTemporalValue(decoded, false) === undefined
+					: orders
+						? searchIndexedValueKind(decoded) === undefined
+						: false;
 			if (orders || dates) return true;
 			if (status) return !searchJsonTruthy(decoded);
 			if (list.nativeJson === "array")
@@ -56,7 +121,7 @@ export function rejectedSearchJsonComparison(
 			return (
 				typeof value !== "string" ||
 				!!term.searchJsonNumber ||
-				!["date", "datetime"].includes(searchIndexedValueKind(value) ?? "")
+				searchIndexedTemporalValue(value, false) === undefined
 			);
 		if (orders)
 			return typeof value === "string"
@@ -72,6 +137,8 @@ export function rejectedSearchJsonComparison(
 				value === 0 ||
 				(!!term.searchJsonNumber && Number(value) === 0)
 			);
+		if (term.searchJsonNumber && typeof value === "string")
+			return searchJsonNumberKeyword(value) === undefined;
 		return value === null && (list.nativeJson === "array" || !metadata);
 	});
 }

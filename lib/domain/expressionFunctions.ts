@@ -414,6 +414,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"search-json": [1, 1],
 		"search-terms": [0, -1],
 		"search-value": [1, 1],
+		"search-template": [3, -1],
 		"stored-search-property": [1, 2],
 		"indexed-case-name": [0, 1],
 		"indexed-case-type": [0, 1],

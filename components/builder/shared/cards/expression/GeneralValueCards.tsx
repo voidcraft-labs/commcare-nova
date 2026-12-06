@@ -175,9 +175,13 @@ export function ValueListCard({
 	const [moveAnnouncement, setMoveAnnouncement] = useState("");
 	const rowIdentity = useStableListIdentity(value.items);
 	const scalar = value.nativeJson === "scalar";
+	const template = value.jsonParts !== undefined;
 	const canRemove =
-		!scalar && (value.nativeJson === "array" || value.items.length > 1);
-	const itemConstraint = value.nativeJson ? ANY_CONSTRAINT : constraint;
+		!template &&
+		!scalar &&
+		(value.nativeJson === "array" || value.items.length > 1);
+	const itemConstraint =
+		value.nativeJson || template ? ANY_CONSTRAINT : constraint;
 
 	const apply = (
 		items: readonly Expression[],
@@ -191,6 +195,7 @@ export function ValueListCard({
 		items: value.items,
 		itemKeys: rowIdentity.keys,
 		onReorder: (next, move) => {
+			if (template) return;
 			rowIdentity.stage(next, {
 				kind: "move",
 				fromIndex: move.fromIndex,
@@ -268,7 +273,11 @@ export function ValueListCard({
 				{moveAnnouncement}
 			</p>
 			<div className="text-[13px] font-medium text-nova-text-secondary">
-				{scalar ? "Search value" : "Any of these values"}
+				{template
+					? "Values in the Search rule"
+					: scalar
+						? "Search value"
+						: "Any of these values"}
 			</div>
 			{value.items.map((item, i) => (
 				<ReorderableRow
@@ -309,8 +318,8 @@ export function ValueListCard({
 								path={appendSlotIndex(path, "items", i)}
 								constraint={itemConstraint}
 								variant="nested"
-								dragHandleRef={setHandleEl}
-								onMove={(key) => moveItem(i, key)}
+								dragHandleRef={template ? undefined : setHandleEl}
+								onMove={template ? undefined : (key) => moveItem(i, key)}
 								reorderLabel={`Move value ${i + 1} of ${value.items.length}`}
 								onRemove={canRemove ? () => removeItem(i) : undefined}
 								removeLabel={`Remove value ${i + 1}`}
@@ -320,7 +329,7 @@ export function ValueListCard({
 					)}
 				</ReorderableRow>
 			))}
-			{!scalar && (
+			{!scalar && !template && (
 				<Button
 					type="button"
 					variant="ghost"

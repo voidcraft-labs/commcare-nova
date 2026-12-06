@@ -154,6 +154,17 @@ function print(node: CsqlNode, prec: number, out: CsqlSegment[]): void {
 				throw new Error("Invalid numeric token in a server Search condition.");
 			return;
 		case "json-list":
+			if (node.template) {
+				const parts = node.template;
+				text(out, "'");
+				node.items.forEach((item, index) => {
+					text(out, (parts[index] ?? "").replaceAll("'", "\\u0027"));
+					if (item.k === "runtime") hole(item.hole, out);
+				});
+				text(out, (parts.at(-1) ?? "").replaceAll("'", "\\u0027"));
+				text(out, "'");
+				return;
+			}
 			text(out, node.scalar ? "'" : "'[");
 			node.items.forEach((item, index) => {
 				if (index > 0) text(out, ",");

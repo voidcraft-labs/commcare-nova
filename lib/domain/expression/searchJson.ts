@@ -1,4 +1,9 @@
-import { isSearchJsonNumber, searchJsonNumberKeyword } from "./numberLiteral";
+import {
+	isSearchJsonNumber,
+	searchJsonNumberIsInteger,
+	searchJsonNumberKeyword,
+} from "./numberLiteral";
+import type { Literal } from "./types";
 
 interface JsonNumber {
 	readonly kind: "number";
@@ -18,8 +23,27 @@ export type SearchJson =
 /** Preserve the integer, floating point, and nested token forms that the
  * project space passes to its Search index. */
 export function parseSearchJson(text: string): SearchJson {
+	const constants = new Map<string, string>();
+	const substitutions = new Map<string, string>();
+	// Python's JSON decoder recognizes these three IEEE constants. Give each
+	// spelling a unique numeric token for the JS parser, outside quoted text.
+	let exponent = "9999";
+	const normalized = text.replace(
+		/"(?:[^"\\]|\\[\s\S])*"|(?<![^\t\n\r ,:[{])(?:-Infinity|Infinity|NaN)(?=[\t\n\r ,}\]]|$)/g,
+		(spelling) => {
+			if (spelling.startsWith('"')) return spelling;
+			const existing = substitutions.get(spelling);
+			if (existing !== undefined) return existing;
+			while (text.includes(`1e${exponent}`)) exponent += "9";
+			const token = `1e${exponent}`;
+			constants.set(token, spelling);
+			substitutions.set(spelling, token);
+			exponent += "9";
+			return token;
+		},
+	);
 	return JSON.parse(
-		text,
+		normalized,
 		(_key, value: unknown, context?: { source?: string }) => {
 			if (
 				value === null ||
@@ -30,7 +54,10 @@ export function parseSearchJson(text: string): SearchJson {
 			if (typeof value === "number") {
 				if (!isSearchJsonNumber(context?.source))
 					throw new SyntaxError("Invalid Search number.");
-				return { kind: "number", token: context.source };
+				return {
+					kind: "number",
+					token: constants.get(context.source) ?? context.source,
+				};
 			}
 			if (Array.isArray(value))
 				return { kind: "array", items: value as SearchJson[] };
@@ -43,16 +70,35 @@ export function parseSearchJson(text: string): SearchJson {
 }
 
 /** A JSON composite is stored as data, never as part of a Search expression. */
-export function isSearchJsonComposite(text: unknown): text is string {
+export function isSearchJsonData(text: unknown): text is string {
 	if (typeof text !== "string") return false;
 	try {
 		const value = parseSearchJson(text);
-		return (
-			typeof value === "object" && value !== null && value.kind !== "number"
-		);
+		return typeof value === "string"
+			? needsEncodedSearchText(value)
+			: typeof value === "object" && value !== null && value.kind !== "number";
 	} catch {
 		return false;
 	}
+}
+
+export function needsEncodedSearchText(value: string) {
+	return value.includes("\0") || value !== value.toWellFormed();
+}
+
+export function searchJsonLiteral(value: SearchJson): Literal {
+	if (value !== null && typeof value === "object" && value.kind === "number")
+		return { kind: "literal", value: value.token, searchJsonNumber: true };
+	if (
+		(value !== null && typeof value === "object") ||
+		(typeof value === "string" && needsEncodedSearchText(value))
+	)
+		return {
+			kind: "literal",
+			value: printSearchJson(value),
+			searchJsonData: true,
+		};
+	return { kind: "literal", value };
 }
 
 export function printSearchJson(value: SearchJson): string {
@@ -66,9 +112,9 @@ export function printSearchJson(value: SearchJson): string {
 export function searchJsonTruthy(value: SearchJson): boolean {
 	if (value === null || typeof value !== "object") return Boolean(value);
 	if (value.kind === "number")
-		return /[.eE]/.test(value.token)
-			? Number(value.token) !== 0
-			: BigInt(value.token) !== BigInt(0);
+		return searchJsonNumberIsInteger(value.token)
+			? BigInt(value.token) !== BigInt(0)
+			: Number(value.token) !== 0;
 	return (value.kind === "array" ? value.items : value.entries).length > 0;
 }
 

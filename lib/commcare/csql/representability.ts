@@ -56,7 +56,10 @@ import {
 	isRepresentableSubcaseCountBound,
 } from "./runtimeCsqlNumericSafety";
 
-import { rejectedSearchJsonComparison } from "./searchJsonComparison";
+import {
+	rejectedSearchJsonComparison,
+	rejectedSearchJsonFunction,
+} from "./searchJsonComparison";
 
 export type CsqlRepresentabilityReason =
 	| "comparison-needs-case-property"
@@ -344,6 +347,16 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 		case "multi-select-contains":
 			if (
 				node.kind === "match" &&
+				(node.mode === "fuzzy" || node.mode === "fuzzy-date")
+			)
+				checkDecodedJsonFunction(
+					node.value,
+					node.mode,
+					[...path, "value"],
+					issues,
+				);
+			if (
+				node.kind === "match" &&
 				(node.mode === "starts-with" || node.mode === "phonetic") &&
 				node.value.kind === "term" &&
 				node.value.term.kind === "literal" &&
@@ -434,12 +447,14 @@ function checkComparison(
 		kind !== "eq" &&
 		kind !== "neq" &&
 		other.kind === "value-list" &&
+		!other.jsonParts &&
 		other.nativeJson !== "scalar"
 	)
 		pushValueListPlacement(valuePath, issues);
 	else if (
 		other.kind === "value-list" &&
 		!other.nativeJson &&
+		!other.jsonParts &&
 		readsMoment(anchor, walk.context)
 	)
 		pushValueListPlacement(valuePath, issues, MOMENT_LIST_MESSAGE, {
@@ -448,7 +463,7 @@ function checkComparison(
 		});
 	else if (
 		other.kind === "value-list" &&
-		!admitsValueList(anchor, other.nativeJson)
+		!admitsValueList(anchor, other.jsonParts ? "scalar" : other.nativeJson)
 	)
 		pushValueListPlacement(valuePath, issues, ANCHOR_LIST_MESSAGE, {
 			placement: "anchor",
@@ -595,12 +610,24 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 		case "term":
 			checkTermValue(node.term, path, walk);
 			return;
-		case "date-add":
-			if (
-				(node.searchResult ??
-					scalarDataType(typeOf(node.date, walk.context)?.data)) === "date"
-			)
+		case "date-add": {
+			const result =
+				node.searchResult ??
+				scalarDataType(typeOf(node.date, walk.context)?.data);
+			if (result === "date")
 				checkDateEpochDays(node.date, [...path, "date"], walk);
+			checkDecodedJsonFunction(
+				node.date,
+				result === "date" ? "date" : "datetime",
+				[...path, "date"],
+				issues,
+			);
+			checkDecodedJsonFunction(
+				node.quantity,
+				"quantity",
+				[...path, "quantity"],
+				issues,
+			);
 			if (
 				(node.interval === "months" || node.interval === "years") &&
 				!isRepresentableCalendarDateAddQuantity(node.quantity)
@@ -613,7 +640,19 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 				});
 			children(node, path, walk);
 			return;
+		}
+		case "datetime-coerce":
+		case "double":
+			checkDecodedJsonFunction(
+				node.value,
+				node.kind === "double" ? "double" : "datetime",
+				[...path, "value"],
+				issues,
+			);
+			children(node, path, walk);
+			return;
 		case "date-coerce": {
+			checkDecodedJsonFunction(node.value, "date", [...path, "value"], issues);
 			checkDateEpochDays(node.value, [...path, "value"], walk);
 			children(node, path, walk);
 			return;
@@ -625,9 +664,21 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 			// keeps the value position, and HQ's list holds no case read.
 			for (const child of expressionChildren(node, path)) {
 				if (child.kind !== "expression") continue;
-				if (positionOf(walk, child.path) === "runtime")
+				if (positionOf(walk, child.path) === "runtime") {
+					const data = typeOf(child.value, walk.context)?.data;
+					if (
+						(node.nativeJson === "scalar" || node.jsonParts) &&
+						typeof data === "object" &&
+						data !== null &&
+						data.cardinality === "many"
+					)
+						pushValueListPlacement(
+							child.path,
+							issues,
+							"Choose one value for this Search comparison. A set of results can be used in a list of values.",
+						);
 					check(child.value, child.path, walk);
-				else if (
+				} else if (
 					child.value.kind === "term" &&
 					(child.value.term.kind === "prop" ||
 						child.value.term.kind === "case-row-type")
@@ -638,6 +689,21 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 		default:
 			children(node, path, walk);
 	}
+}
+
+function checkDecodedJsonFunction(
+	value: Expression,
+	consumer: Parameters<typeof rejectedSearchJsonFunction>[1],
+	path: Path,
+	issues: CsqlRepresentabilityIssue[],
+) {
+	if (!rejectedSearchJsonFunction(value, consumer)) return;
+	pushValueListPlacement(
+		path,
+		issues,
+		"CommCare Search cannot use this JSON value as the function’s argument. You can choose a value that the function can read.",
+		{ placement: "json" },
+	);
 }
 
 /** HQ's date functions count integer days. A device-supplied number can

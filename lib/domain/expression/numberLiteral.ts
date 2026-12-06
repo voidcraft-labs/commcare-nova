@@ -22,19 +22,24 @@ export function serverNumberKeyword(value: string): string {
 /** A native Search JSON number keeps the integer or binary64 interpretation
  * Python assigns before sending it to Elasticsearch. */
 export function isSearchJsonNumber(value: unknown): value is string {
+	if (typeof value !== "string") return false;
+	if (value === "NaN" || value === "Infinity" || value === "-Infinity")
+		return true;
 	return (
-		typeof value === "string" &&
 		/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(value) &&
-		(/[.eE]/.test(value)
-			? Number.isFinite(Number(value))
-			: value.length - Number(value.startsWith("-")) <= 4_300)
+		(/[.eE]/.test(value) ||
+			value.length - Number(value.startsWith("-")) <= 4_300)
 	);
 }
 
-export function searchJsonNumberKeyword(value: string): string {
-	return /[.eE]/.test(value)
-		? openJdk17DoubleToString(Number(value))
-		: BigInt(value).toString();
+export function searchJsonNumberIsInteger(token: string): boolean {
+	return /^-?[0-9]+$/.test(token);
+}
+
+export function searchJsonNumberKeyword(value: string): string | undefined {
+	if (searchJsonNumberIsInteger(value)) return BigInt(value).toString();
+	const number = Number(value);
+	return Number.isFinite(number) ? openJdk17DoubleToString(number) : undefined;
 }
 
 /** Python 3's finite double spelling, used as the literal prefix token and

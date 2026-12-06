@@ -33,7 +33,10 @@ import {
 	expressionChildren,
 } from "@/lib/domain/expression/children";
 import { choiceValue } from "@/lib/domain/expression/choiceValue";
-import { activeRowScope } from "@/lib/domain/expression/context";
+import {
+	activeRowScope,
+	type ExpressionContext,
+} from "@/lib/domain/expression/context";
 import {
 	type CsqlPositionMap,
 	csqlPositionKey,
@@ -1106,13 +1109,13 @@ function withCaseType(
  * nothing. A literal id keeps `ancestor-exists`, where the qualifier filters;
  * so does `!=`, which HQ answers with an unbounded index query.
  */
-function flagFreeAncestorCaseId(
+export function readsSuppliedAncestorIds(
 	steps: readonly RelationStep[],
 	where: Expression | undefined,
-	wherePath: CheckPath,
-	emission: Emission,
-): CsqlNode | undefined {
-	if (where?.kind !== "eq") return undefined;
+	position: ReturnType<typeof positionAt>,
+	types: ExpressionContext,
+): boolean {
+	if (where?.kind !== "eq") return false;
 	const { left, right } = where;
 	if (
 		left.kind !== "term" ||
@@ -1121,27 +1124,51 @@ function flagFreeAncestorCaseId(
 		left.term.searchStoredKey ||
 		(left.term.via !== undefined && left.term.via.kind !== "self")
 	)
-		return undefined;
-	// A literal keeps the qualifier's filter; a row read has no row to read
-	// where HQ evaluates the value.
-	if (right.kind === "term" && right.term.kind === "literal") return undefined;
-	if (readsSearchRow(right)) return undefined;
-	const rightPath = operandPath(where, "right", wherePath);
-	const position = positionAt(emission, rightPath);
-	if (position !== "runtime" && position !== "server-value") return undefined;
-	const caseType = typeOf(right, emission.types)?.caseIdOf;
-	if (caseType === undefined) return undefined;
+		return false;
 	if (
-		steps.some(
-			(step) =>
-				step.throughCaseType !== undefined && step.throughCaseType !== caseType,
+		readsSearchRow(right) ||
+		(position !== "runtime" && position !== "server-value")
+	)
+		return false;
+	if (!left.term.searchAncestorCaseId) {
+		// Adding a qualifier to an imported direct ID test could change the
+		// cases it reaches. For new inferred tests, use the known case type.
+		if (right.kind === "term" && right.term.kind === "literal") return false;
+		const caseType = typeOf(right, types)?.caseIdOf;
+		if (
+			caseType === undefined ||
+			steps.some(
+				(step) =>
+					step.throughCaseType !== undefined &&
+					step.throughCaseType !== caseType,
+			)
+		)
+			return false;
+	}
+	return true;
+}
+
+function flagFreeAncestorCaseId(
+	steps: readonly RelationStep[],
+	where: Expression | undefined,
+	wherePath: CheckPath,
+	emission: Emission,
+): CsqlNode | undefined {
+	if (where?.kind !== "eq") return undefined;
+	const rightPath = operandPath(where, "right", wherePath);
+	if (
+		!readsSuppliedAncestorIds(
+			steps,
+			where,
+			positionAt(emission, rightPath),
+			emission.types,
 		)
 	)
 		return undefined;
 	return c.cmp(
 		"=",
 		c.step(...steps.map((step) => step.identifier), "@case_id"),
-		value(right, rightPath, emission),
+		value(where.right, rightPath, emission),
 	);
 }
 
@@ -1459,26 +1486,38 @@ function valueList(
 ): CsqlNode {
 	return {
 		k: "json-list",
+		...(expression.jsonParts && { template: expression.jsonParts }),
 		...(expression.nativeJson === "scalar" && { scalar: true }),
 		items: expression.items.map((item, index) => {
 			const entryPath = itemPath(expression, "items", index, path);
+			if (expression.jsonParts) {
+				const read = runtimeWire(item, emission);
+				return {
+					k: "runtime",
+					hole: {
+						key: csqlPositionKey(entryPath),
+						value: read,
+						quoting: "bare",
+						obligation: {
+							condition: w.call("contains", [read, w.str("'")]),
+							kind: "list-item",
+						},
+					},
+				};
+			}
 			if (positionAt(emission, entryPath) !== "runtime") {
 				if (item.kind !== "term")
 					throw new Error(
 						"csqlEmitter: a value-list item is a fixed value or one the device works out.",
 					);
 				if (expression.nativeJson && item.term.kind === "literal") {
-					const { value, searchJsonNumber, searchJsonComposite } = item.term;
-					if (
-						searchJsonNumber ||
-						searchJsonComposite ||
-						typeof value !== "string"
-					)
+					const { value, searchJsonNumber, searchJsonData } = item.term;
+					if (searchJsonNumber || searchJsonData || typeof value !== "string")
 						return {
 							k: "item" as const,
 							json: true as const,
 							value:
-								searchJsonNumber || searchJsonComposite
+								searchJsonNumber || searchJsonData
 									? String(value).replaceAll("'", "\\u0027")
 									: JSON.stringify(value),
 						};

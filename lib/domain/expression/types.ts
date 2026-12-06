@@ -26,7 +26,7 @@ import {
 	distanceValidationIssue,
 } from "./distance";
 import { isSearchJsonNumber, isServerNumberText } from "./numberLiteral";
-import { isSearchJsonComposite } from "./searchJson";
+import { isSearchJsonData } from "./searchJson";
 
 export { SESSION_USER_FIELD_PATTERN } from "../externalUserProperty";
 export type { DistanceUnit } from "./distance";
@@ -77,6 +77,8 @@ export const propertyRefSchema = z
 		readReached: z.literal(true).optional(),
 		/** Server Search can read a stored field with the same name as a case attribute. */
 		searchStoredKey: z.literal(true).optional(),
+		/** The Search request follows stored link IDs directly. */
+		searchAncestorCaseId: z.literal(true).optional(),
 		/** HQ indexes its display name under two different nested Search keys. */
 		searchNameAlias: z.literal(true).optional(),
 		/** A literal index key with the native spelling of the function subject. */
@@ -84,6 +86,13 @@ export const propertyRefSchema = z
 		/** A complete native step for a key whose canonical spelling is not a name. */
 		searchIndexSource: z.string().min(1).optional(),
 	})
+	.refine(
+		(value) => !value.searchAncestorCaseId || value.property === "case_id",
+		{
+			message: "An ancestor ID comparison needs a case ID.",
+			path: ["property"],
+		},
+	)
 	.refine(
 		(v) =>
 			v.caseType !== undefined ||
@@ -468,16 +477,16 @@ export const literalSchema = z
 		/** A Search number held as text to preserve the server's numeric token. */
 		serverNumber: z.literal(true).optional(),
 		searchJsonNumber: z.literal(true).optional(),
-		searchJsonComposite: z.literal(true).optional(),
+		searchJsonData: z.literal(true).optional(),
 	})
 	.refine(
 		(literal) => {
-			if (literal.searchJsonComposite)
+			if (literal.searchJsonData)
 				return (
 					!literal.serverNumber &&
 					!literal.searchJsonNumber &&
 					literal.data_type === undefined &&
-					isSearchJsonComposite(literal.value)
+					isSearchJsonData(literal.value)
 				);
 			if (literal.searchJsonNumber)
 				return (
@@ -846,6 +855,8 @@ export type ValueArm =
 			kind: "value-list";
 			items: Expression[];
 			nativeJson?: "array" | "scalar";
+			/** Fixed JSON text between consecutive device values. */
+			jsonParts?: string[];
 	  };
 export type InstanceArm =
 	| {
@@ -1244,11 +1255,16 @@ const valueSchemas = [
 			kind: z.literal("value-list"),
 			items: z.array(E),
 			nativeJson: z.enum(["array", "scalar"]).optional(),
+			jsonParts: z.array(z.string()).optional(),
 		})
-		.refine(({ nativeJson, items }) =>
-			nativeJson === "scalar"
-				? items.length === 1
-				: nativeJson === "array" || items.length > 0,
+		.refine(({ nativeJson, items, jsonParts }) =>
+			jsonParts
+				? !nativeJson &&
+					items.length > 0 &&
+					jsonParts.length === items.length + 1
+				: nativeJson === "scalar"
+					? items.length === 1
+					: nativeJson === "array" || items.length > 0,
 		),
 ] as const;
 const instanceSchemas = [

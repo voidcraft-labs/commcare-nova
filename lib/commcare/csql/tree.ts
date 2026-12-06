@@ -114,6 +114,7 @@ export type CsqlNode =
 	| {
 			readonly k: "json-list";
 			readonly scalar?: true;
+			readonly template?: readonly string[];
 			readonly items: readonly (
 				| { readonly k: "item"; readonly value: string; readonly json?: true }
 				| { readonly k: "runtime"; readonly hole: CsqlRuntimeHole }

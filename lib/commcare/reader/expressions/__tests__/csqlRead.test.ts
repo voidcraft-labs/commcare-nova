@@ -520,6 +520,93 @@ describe("a search filter row's CSQL", () => {
 		});
 	});
 
+	it.each([
+		`village = unwrap-list('[1, 2]')`,
+		`village = unwrap-list('["a", "b"]')`,
+		`date_opened = unwrap-list('"20261103"')`,
+		`fuzzy-match(village, (unwrap-list('"blue"')))`,
+		`fuzzy-match(village, (unwrap-list('true')))`,
+		`fuzzy-date(village, (unwrap-list('"2026-11-03"')))`,
+		`village = date(unwrap-list('1'))`,
+		`village = double(unwrap-list('2'))`,
+		`@status = unwrap-list('1e400')`,
+		`@status = unwrap-list('Infinity')`,
+		`@status = unwrap-list('NaN')`,
+	])("retains the supplied native Search value in %s", (csql) => {
+		expect(readSearchFilterRow(csqlRow(csql), filter, env)).toMatchObject({
+			ok: true,
+		});
+	});
+
+	it.each([
+		`village = date(unwrap-list('[1]'))`,
+		`village = double(unwrap-list('null'))`,
+		`fuzzy-match(village, (unwrap-list('["blue","2"]')))`,
+		`fuzzy-match(village, (unwrap-list('{"value":"blue"}')))`,
+		`fuzzy-date(village, (unwrap-list('["2026-12-06"]')))`,
+	])("reports the pinned native refusal for %s", (csql) => {
+		expect(readSearchFilterRow(csqlRow(csql), filter, env)).toMatchObject({
+			ok: false,
+		});
+	});
+
+	it("keeps a JSON escape encoded in the persisted Search condition", () => {
+		const reading = readSearchFilterRow(
+			csqlRow(String.raw`village = unwrap-list('"\u0000"')`),
+			filter,
+			env,
+		);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: {
+				right: {
+					items: [
+						{ term: { value: String.raw`"\u0000"`, searchJsonData: true } },
+					],
+				},
+			},
+		});
+	});
+
+	it.each([
+		[`village = unwrap-list('["prefix-`, `"]')`],
+		[`village = unwrap-list('{"value":"`, `"}')`],
+	])(
+		"retains a worker's Search answer in its written JSON position",
+		(before, after) => {
+			const source = serializeWire(
+				{
+					k: "call",
+					fn: "concat",
+					args: [
+						{ k: "str", value: before },
+						{
+							k: "path",
+							root: {
+								k: "instance",
+								decl: {
+									id: "search-input:results",
+									src: "jr://instance/search-input:results",
+								},
+							},
+							steps: [],
+						},
+						{ k: "str", value: after },
+					],
+				},
+				{ target: "hq-json", interpolation: "none" },
+			)
+				.text.replace("instance('search-input:results')", ANSWER)
+				.replace('instance("search-input:results")', ANSWER);
+			expect(readSearchFilterRow(source, condition, env)).toMatchObject({
+				ok: true,
+				predicate: {
+					right: { jsonParts: expect.any(Array), items: [term(input(REGION))] },
+				},
+			});
+		},
+	);
+
 	it("leaves text no CSQL reading holds unrecognized", () => {
 		expect(readSearchFilterRow("'village ='", filter, env)).toEqual({
 			ok: false,

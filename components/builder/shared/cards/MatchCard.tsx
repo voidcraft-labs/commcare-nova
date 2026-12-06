@@ -188,8 +188,9 @@ function EditableMatchCard({
 	// immediately fail validation. Picks one of the two module-
 	// level filters so render-time identity stays stable for the
 	// downstream `useMemo` in `PropertyPicker`.
-	const propertyFilter =
-		value.mode === "fuzzy-date"
+	const propertyFilter = searchOnly
+		? undefined
+		: value.mode === "fuzzy-date"
 			? MATCH_FUZZY_DATE_FILTER
 			: MATCH_TEXT_SHAPED_FILTER;
 

@@ -82,6 +82,7 @@ import {
 import {
 	formatNumeric,
 	pythonDoubleText,
+	searchJsonNumberKeyword,
 	serverNumberKeyword,
 } from "@/lib/domain/expression/numberLiteral";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
@@ -101,6 +102,7 @@ import {
 	searchIndexedValueKind,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
+	needsEncodedSearchText,
 	parseSearchJson,
 	searchJsonTermObject,
 	searchJsonTerms,
@@ -615,6 +617,17 @@ function compileComparison(
 			pred.right,
 			ctx,
 		);
+	if (pred.left.kind === "value-list" && pred.left.nativeJson === "scalar")
+		return compileSearchJsonRange(
+			pred.right,
+			ORDERING_OPS[
+				{ gt: "lt", gte: "lte", lt: "gt", lte: "gte" }[
+					pred.kind
+				] as typeof pred.kind
+			],
+			pred.left,
+			ctx,
+		);
 	return compileOrderedComparison(
 		pred.left,
 		ORDERING_OPS[pred.kind],
@@ -947,7 +960,7 @@ function compileSearchJsonRange(
 	if (!leaf || !item || item.kind !== "term" || item.term.kind !== "literal")
 		throw invalid();
 	const { term } = item;
-	if (term.searchJsonComposite) throw invalid();
+	if (term.searchJsonData) throw invalid();
 	if (
 		leaf.kind === "prop" &&
 		!leaf.searchStoredKey &&
@@ -970,9 +983,13 @@ function compileSearchJsonRange(
 		);
 	}
 	const value =
-		term.searchJsonNumber || typeof term.value === "boolean"
-			? Number(term.value)
-			: term.value;
+		term.searchJsonNumber && typeof term.value === "string"
+			? term.value === "-0"
+				? 0
+				: Number(term.value)
+			: typeof term.value === "boolean"
+				? Number(term.value)
+				: term.value;
 	if (typeof value === "number" && !Number.isFinite(value)) throw invalid();
 	return compileOrderedComparison(
 		anchor,
@@ -1023,7 +1040,7 @@ function compileValueListEquality(
 			item.term.kind !== "literal" ||
 			typeof item.term.value !== "string" ||
 			item.term.searchJsonNumber ||
-			item.term.searchJsonComposite
+			item.term.searchJsonData
 		)
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
@@ -1058,13 +1075,15 @@ function compileValueListEquality(
 				: undefined;
 		const value = decidedListItem(item, ctx);
 		const json =
-			term?.searchJsonComposite && typeof term.value === "string"
+			term?.searchJsonData && typeof term.value === "string"
 				? parseSearchJson(term.value)
 				: term?.searchJsonNumber && typeof term.value === "string"
 					? ({ kind: "number", token: term.value } as const)
 					: typeof value === "object" && value !== null
 						? undefined
-						: value;
+						: list.nativeJson && typeof value === "number"
+							? ({ kind: "number", token: JSON.stringify(value) } as const)
+							: value;
 		if (json === undefined)
 			throw new Error(
 				compilerBugMessage({
@@ -1090,16 +1109,19 @@ function compileValueListEquality(
 		const terms =
 			!list.nativeJson || typeof json === "number"
 				? [listItemText(value ?? null)]
-				: list.nativeJson === "scalar" && term?.searchJsonComposite
+				: list.nativeJson === "scalar" &&
+						term?.searchJsonData &&
+						typeof json === "object"
 					? [searchJsonTermObject(json)]
 					: searchJsonTerms(json);
 		if (!terms || terms.some((text) => text === undefined)) throw invalid();
 		for (const text of terms)
 			if (
 				text !== undefined &&
+				!text.includes("\0") &&
 				(metadata || text.length <= SEARCH_KEYWORD_MAX_UTF16)
 			)
-				texts.add(text);
+				texts.add(needsEncodedSearchText(text) ? text.toWellFormed() : text);
 	}
 	if (!texts.size) return eb.lit(false) as Expression<SqlBool>;
 	return eb.or(readings.map((reading) => eb(reading, "in", [...texts])));
@@ -1731,6 +1753,27 @@ function compileMatch(
 	pred: Extract<DomainExpression, { kind: "match" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
+	const invalidJsonArgument = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field:
+				pred.property.kind === "prop"
+					? pred.property.property
+					: "Search condition",
+		});
+	if (ctx.reading === "search" && pred.value.kind === "value-list") {
+		const item = pred.value.items[0];
+		if (
+			pred.value.nativeJson !== "scalar" ||
+			item?.kind !== "term" ||
+			item.term.kind !== "literal" ||
+			item.term.value === null ||
+			(pred.mode === "fuzzy-date" &&
+				(typeof item.term.value !== "string" || item.term.searchJsonNumber))
+		)
+			throw invalidJsonArgument();
+		pred = { ...pred, value: item };
+	}
 	const readings =
 		pred.property.kind === "prop" && ctx.reading === "search"
 			? compileSearchIndexTexts(pred.property, ctx).map((value) =>
@@ -1761,15 +1804,27 @@ function compileMatch(
 	const numberToken =
 		typeof fixed?.value === "number"
 			? formatNumeric(fixed.value)
-			: fixed?.serverNumber && typeof fixed.value === "string"
+			: (fixed?.serverNumber || fixed?.searchJsonNumber) &&
+					typeof fixed.value === "string"
 				? fixed.value
 				: undefined;
+	const keywordNumber =
+		numberToken === undefined
+			? undefined
+			: fixed?.searchJsonNumber
+				? searchJsonNumberKeyword(numberToken)
+				: serverNumberKeyword(numberToken);
 	const numberText =
 		numberToken === undefined
 			? undefined
-			: pred.mode === "phonetic" || !numberToken.includes(".")
-				? serverNumberKeyword(numberToken)
+			: pred.mode === "phonetic" || !/[.eE]/.test(numberToken)
+				? keywordNumber
 				: pythonDoubleText(Number(numberToken));
+	if (
+		fixed?.searchJsonData ||
+		(fixed?.searchJsonNumber && keywordNumber === undefined)
+	)
+		throw invalidJsonArgument();
 	const nativeDouble =
 		pred.mode === "fuzzy" &&
 		ctx.reading === "search" &&
@@ -1809,9 +1864,9 @@ function compileMatch(
 				const exactNeedle =
 					nativeDouble !== undefined
 						? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
-						: numberToken === undefined
+						: keywordNumber === undefined
 							? valueRead
-							: eb.val(serverNumberKeyword(numberToken));
+							: eb.val(keywordNumber);
 				const matched = certifiedFuzzyMatch(
 					propRead,
 					valueRead,
@@ -2373,11 +2428,80 @@ function splitNumericComponent(
 }
 
 /** Compile `exists` / `missing`. See file header for strategy + collapse cases. */
+/** An imported direct ID comparison starts with the supplied IDs, even if
+ * the terminal case is absent. Intermediate cases still have to be indexed. */
+function compileAncestorIdSearch(
+	hops: readonly string[],
+	bound: DomainExpression,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const invalid = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: "case_id",
+		});
+	const text = (item: DomainExpression) => {
+		const literal =
+			item.kind === "term" && item.term.kind === "literal"
+				? item.term
+				: undefined;
+		const value = decidedListItem(item, ctx);
+		if (literal?.searchJsonData && typeof value === "string")
+			return parseSearchJson(value);
+		if (literal?.searchJsonNumber && typeof value === "string")
+			return { kind: "number", token: value } as const;
+		return typeof value === "string" ? value : undefined;
+	};
+	let ids: string[] = [];
+	if (bound.kind === "value-list" && bound.nativeJson !== "scalar") {
+		for (const item of bound.items) {
+			const value = text(item);
+			if (value === undefined) throw invalid();
+			const terms = searchJsonTerms(value);
+			if (terms === undefined) throw invalid();
+			ids.push(...terms);
+		}
+	} else {
+		const item = bound.kind === "value-list" ? bound.items[0] : bound;
+		const value = item && text(item);
+		if (typeof value === "string") ids = [value];
+		else if (value && typeof value === "object" && value.kind === "object")
+			ids = value.entries.map(([key]) => key);
+		else throw invalid();
+	}
+	ids = ids.filter((id) => !id.includes("\0")).map((id) => id.toWellFormed());
+	if (!ids.length) return eb.lit(false) as Expression<SqlBool>;
+	let idSet: Expression<unknown> = sql`(${sql.join(ids)})`;
+	for (const [index, identifier] of [...hops].reverse().entries()) {
+		const inner = index < hops.length - 1;
+		idSet = sql`(select link.case_id from case_indices as link
+			${inner ? sql`join cases as intermediate on intermediate.case_id = link.case_id` : sql``}
+			where link.depth = 1 and link.identifier = ${identifier}
+			and link.ancestor_id in ${idSet}
+			${inner ? sql`and intermediate.app_id = ${ctx.appId} and intermediate.project_id = ${ctx.projectId}` : sql``})`;
+	}
+	return sql<boolean>`${sql.ref(`${ctx.anchorAlias}.case_id`)} in ${idSet}`;
+}
+
 function compileExistsOrMissing(
 	pred: Extract<DomainExpression, { kind: "exists" | "missing" }>,
 	ctx: PredicateCompileContext,
 	mode: "exists" | "missing",
 ): Expression<SqlBool> {
+	if (
+		ctx.reading === "search" &&
+		mode === "exists" &&
+		pred.via.kind === "ancestor" &&
+		pred.where?.kind === "eq" &&
+		pred.where.left.kind === "term" &&
+		pred.where.left.term.kind === "prop" &&
+		pred.where.left.term.searchAncestorCaseId
+	)
+		return compileAncestorIdSearch(
+			pred.via.via.map(({ identifier }) => identifier),
+			pred.where.right,
+			ctx,
+		);
 	const relation = canonicalizeRelationPath(pred.via, {
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		...(ctx.currentCaseType === undefined

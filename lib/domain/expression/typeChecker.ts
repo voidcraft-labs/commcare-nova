@@ -3610,9 +3610,7 @@ function inferTerm(
 	switch (term.kind) {
 		case "literal":
 			if (
-				(term.serverNumber ||
-					term.searchJsonNumber ||
-					term.searchJsonComposite) &&
+				(term.serverNumber || term.searchJsonNumber || term.searchJsonData) &&
 				"profile" in ctx &&
 				!serverOnlySearchSlot(ctx.profile)
 			)
@@ -5106,7 +5104,7 @@ function csqlFindings(
 			node.term.kind === "literal" &&
 			(node.term.serverNumber ||
 				node.term.searchJsonNumber ||
-				node.term.searchJsonComposite)
+				node.term.searchJsonData)
 		)
 			found.push({
 				...refusal(

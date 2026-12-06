@@ -40,6 +40,7 @@ import {
 	parseSearchJson,
 	printSearchJson,
 	type SearchJson,
+	searchJsonLiteral,
 } from "@/lib/domain/expression/searchJson";
 import {
 	type CheckError,
@@ -76,7 +77,10 @@ import {
 } from "../../csql/emitter";
 import { csqlClauseWrapper, printCsql } from "../../csql/print";
 import { checkCsqlRepresentability } from "../../csql/representability";
-import { rejectedSearchJsonComparison } from "../../csql/searchJsonComparison";
+import {
+	rejectedSearchJsonComparison,
+	rejectedSearchJsonFunction,
+} from "../../csql/searchJsonComparison";
 import type { CsqlNode } from "../../csql/tree";
 import {
 	EMISSION_REWRITE_IDS,
@@ -1173,6 +1177,12 @@ class CsqlBinder {
 			// (`csql/emitter.ts::flagFreeAncestorCaseId`), and the checker
 			// admits a step other than `parent` only where it names one, so
 			// each such step names `v`'s type.
+			if (rejectedSearchJsonFunction(right, "ancestor-id"))
+				refuseWith(
+					HQ_REFUSES,
+					"csql:invalid-decoded-json",
+					"csql-fn:unwrap-list",
+				);
 			const valueType = typeOf(right, this.state.context)?.caseIdOf;
 			const steps = ancestorId.map((step) =>
 				step.identifier === "parent" || valueType === undefined
@@ -1189,6 +1199,7 @@ class CsqlBinder {
 				kind: "prop",
 				...(destination === undefined ? {} : { caseType: destination }),
 				property: "case_id",
+				...(valueType === undefined && { searchAncestorCaseId: true }),
 			} as PropertyRef);
 			return {
 				kind: "exists",
@@ -1620,6 +1631,12 @@ class CsqlBinder {
 								data_type: shape.type,
 							})
 						: this.value(args[0] as FormSyntax, undefined, false, rowType);
+				if (rejectedSearchJsonFunction(inner, at.name))
+					refuseWith(
+						HQ_REFUSES,
+						"csql:invalid-decoded-json",
+						"csql-fn:unwrap-list",
+					);
 				return {
 					kind:
 						at.name === "date"
@@ -1691,39 +1708,50 @@ class CsqlBinder {
 	valueList(args: readonly FormSyntax[]): Expression {
 		const json = args.length === 1 ? stringOf(args[0]) : undefined;
 		if (json === undefined) unrecognizedRow();
+		const template = () => {
+			const jsonParts = [""];
+			const items: Expression[] = [];
+			for (const piece of this.splitMarkers(json)) {
+				if (piece.kind === "text")
+					jsonParts[jsonParts.length - 1] += piece.text;
+				else {
+					items.push(bindDevice(piece.node, this.state));
+					jsonParts.push("");
+				}
+			}
+			if (items.length === 0) unrecognizedRow();
+			return { kind: "value-list", items, jsonParts } as const;
+		};
 		let data: SearchJson;
 		try {
 			data = parseSearchJson(json);
 		} catch (error) {
 			rethrowWorkStop(error);
-			unrecognizedRow();
+			return template();
 		}
 		const array =
 			data !== null && typeof data === "object" && data.kind === "array"
 				? data
 				: undefined;
 		const items = array?.items ?? [data];
+		for (const item of items) {
+			if (item === null || typeof item === "boolean") continue;
+			const string = typeof item === "string" ? item : printSearchJson(item);
+			const pieces = this.splitMarkers(string);
+			if (
+				pieces.some(({ kind }) => kind === "hole") &&
+				(typeof item !== "string" || pieces.length !== 1)
+			)
+				return template();
+		}
 		const values = items.map((item) => {
-			if (item === null || typeof item === "boolean")
-				return term({ kind: "literal", value: item });
-			if (typeof item === "object") {
-				if (item.kind === "number")
-					return term({
-						kind: "literal",
-						value: item.token,
-						searchJsonNumber: true,
-					});
-				const value = printSearchJson(item);
-				if (this.splitMarkers(value).some((piece) => piece.kind === "hole"))
-					unrecognizedRow();
-				return term({ kind: "literal", value, searchJsonComposite: true });
-			}
+			if (typeof item !== "string") return term(searchJsonLiteral(item));
 			const pieces = this.splitMarkers(item);
 			if (pieces.length === 1 && pieces[0]?.kind === "hole")
 				return bindDevice(pieces[0].node, this.state);
 			if (pieces.some((piece) => piece.kind === "hole"))
 				return this.stringValue(item, undefined, false);
-			return term({ kind: "literal", value: item });
+			return term(searchJsonLiteral(item));
 		});
 		const nativeJson = !array
 			? "scalar"
@@ -1795,15 +1823,28 @@ class CsqlBinder {
 				)
 					refuseWith(HQ_REFUSES, "csql:negative-raw-match-value");
 				const property = this.propertyArgument(args[0] as FormSyntax, rowType);
+				const value = this.value(
+					args[1] as FormSyntax,
+					term(property),
+					false,
+					rowType,
+				);
+				if (
+					(at.name === "fuzzy-match" || at.name === "fuzzy-date") &&
+					rejectedSearchJsonFunction(
+						value,
+						at.name === "fuzzy-match" ? "fuzzy" : "fuzzy-date",
+					)
+				)
+					refuseWith(
+						HQ_REFUSES,
+						"csql:invalid-decoded-json",
+						"csql-fn:unwrap-list",
+					);
 				return {
 					kind: "match",
 					property,
-					value: this.value(
-						args[1] as FormSyntax,
-						term(property),
-						false,
-						rowType,
-					),
+					value,
 					mode: MATCH_MODES.get(at.name) as Extract<
 						Expression,
 						{ kind: "match" }
@@ -2542,6 +2583,24 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 					? arg
 					: within(arg),
 			);
+			if (node.name === "unwrap-list" && args.length === 1) {
+				const json = bare(args[0]);
+				if (json.kind === "string") {
+					try {
+						return {
+							...node,
+							args: [
+								{
+									...json,
+									value: printSearchJson(parseSearchJson(json.value)),
+								},
+							],
+						};
+					} catch (error) {
+						rethrowWorkStop(error);
+					}
+				}
+			}
 			const [property, value] = args;
 			const literal =
 				args.length === 2 && value !== undefined ? bare(value) : undefined;
@@ -2625,7 +2684,8 @@ function guards(
 	const right = readFormSyntax(candidate.text, "hq-search");
 	if (!right.ok || right.node === undefined) return undefined;
 	const same = sameNode(left.node, right.node);
-	const respelled = !same && sameNode(respelling, right.node);
+	const respelled =
+		!same && sameNode(respelling, hqSelectionSpelling(right.node, prefix));
 	if (!same && !respelled) return undefined;
 	const sameHoles = source.holes.every((node, index) => {
 		if (unprinted.has(node)) return true;

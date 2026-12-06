@@ -27,6 +27,7 @@ import {
 	type CsqlRuntimeValues,
 	csqlRuntimeRow,
 	foldCsqlRuntime,
+	InvalidSearchJsonError,
 } from "@/lib/commcare/csql/fold";
 import {
 	isSilentRuntimeCsqlRejection,
@@ -645,7 +646,7 @@ export interface SearchCsqlQuery {
 	 * cases, chosen cases, places, a query's projection) because no value
 	 * arrived for it: the store can't compile one, so the read refuses. */
 	readonly unfoldedDeviceRead: boolean;
-	readonly nativeRefusal?: SearchRuntimeValidationKind;
+	readonly nativeRefusal?: SearchRuntimeValidationKind | "json";
 }
 
 /** A search no row restricts: HQ is sent no `_xpath_query`, so it finds
@@ -680,12 +681,18 @@ export function foldSearchCsql(
 		lookupNaming,
 	);
 	if (clauses === undefined) return UNRESTRICTED_SEARCH_CSQL;
-	const rows = clauses.map((clause, row) => ({
-		readsAnswers: expressionReferencesAnySearchInput(clause.expression),
-		folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
-			types: clause.context,
-		}),
-	}));
+	let rows: { readsAnswers: boolean; folded: Expression }[];
+	try {
+		rows = clauses.map((clause, row) => ({
+			readsAnswers: expressionReferencesAnySearchInput(clause.expression),
+			folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
+				types: clause.context,
+			}),
+		}));
+	} catch (error) {
+		if (!(error instanceof InvalidSearchJsonError)) throw error;
+		return { ...UNRESTRICTED_SEARCH_CSQL, nativeRefusal: "json" };
+	}
 	const query = conjunction(rows.map((row) => row.folded)) ?? {
 		kind: "match-all",
 	};

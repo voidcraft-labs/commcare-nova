@@ -220,18 +220,26 @@ export function compileExpression(
 			return compileBoundValue(ctx.bindings.actingUserId, "the acting user id");
 		case "unowned":
 			return compileTerm({ kind: "literal", value: "-" }, ctx);
-		case "date-add":
-			return compileDateAdd(expr, ctx);
-		case "date-coerce":
-			if (isNumericOperand(expr.value, ctx))
+		case "date-add": {
+			const date = decodedSearchOperand(
+				expr.date,
+				ctx,
+				expr.searchResult === "datetime" ? "datetime" : "date",
+			);
+			const quantity = decodedSearchOperand(expr.quantity, ctx, "quantity");
+			return compileDateAdd({ ...expr, date, quantity }, ctx);
+		}
+		case "date-coerce": {
+			const value = decodedSearchOperand(expr.value, ctx, "date");
+			if (isNumericOperand(value, ctx))
 				return compileCoreDayNumber(
-					compileExpression(expr.value, ctx),
+					compileExpression(value, ctx),
 					ctx.reading,
 					ctx.bindings.viewerTimeZone,
 				);
 			if (
 				ctx.reading === "search" &&
-				readingTemporalType(expr.value, ctx) === "datetime"
+				readingTemporalType(value, ctx) === "datetime"
 			)
 				throw new CaseSearchUnavailableError({
 					kind: "query-value-invalid",
@@ -239,20 +247,23 @@ export function compileExpression(
 				});
 			if (
 				ctx.reading !== "search" &&
-				readingTemporalType(expr.value, ctx) === "datetime"
+				readingTemporalType(value, ctx) === "datetime"
 			)
-				return compileDeviceDay(expr.value, ctx);
+				return compileDeviceDay(value, ctx);
 			return (
-				searchTemporalInput(expr.value, "date", ctx) ??
-				compileCast(expr.value, "date", ctx)
+				searchTemporalInput(value, "date", ctx) ??
+				compileCast(value, "date", ctx)
 			);
-		case "datetime-coerce":
-			if (isNumericOperand(expr.value, ctx))
-				return compileEpochDayInstant(compileExpression(expr.value, ctx));
-			return compileDatetimeCoerce(expr.value, ctx);
+		}
+		case "datetime-coerce": {
+			const value = decodedSearchOperand(expr.value, ctx, "datetime");
+			if (isNumericOperand(value, ctx))
+				return compileEpochDayInstant(compileExpression(value, ctx));
+			return compileDatetimeCoerce(value, ctx);
+		}
 		case "double":
 			return ctx.reading === "search"
-				? compileSearchDouble(expr.value, ctx)
+				? compileSearchDouble(decodedSearchOperand(expr.value, ctx), ctx)
 				: compileCast(expr.value, "numeric", ctx);
 		case "negate":
 			return eb(
@@ -313,6 +324,8 @@ export function compileExpression(
 			);
 		}
 		case "value-list":
+			if (ctx.reading === "search" && expr.nativeJson === "scalar")
+				return compileExpression(decodedSearchOperand(expr, ctx), ctx);
 			throw new Error(
 				compilerBugMessage({
 					where: "compileExpression",
@@ -594,6 +607,44 @@ function compileDeviceDay(
 		),
 		"date",
 	);
+}
+
+/** Once the Search request is folded, every decoded scalar stands for
+ * its server value. Keep the wrapper in the document and emitted CSQL. */
+function decodedSearchOperand(
+	expression: DomainExpression,
+	ctx: ExpressionCompileContext,
+	as?: "date" | "datetime" | "quantity",
+): DomainExpression {
+	if (ctx.reading !== "search" || expression.kind !== "value-list")
+		return expression;
+	const invalid = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const item = expression.items[0];
+	if (
+		expression.nativeJson !== "scalar" ||
+		item?.kind !== "term" ||
+		item.term.kind !== "literal" ||
+		item.term.searchJsonData
+	)
+		throw invalid();
+	const literal = item.term;
+	if (literal.searchJsonNumber && typeof literal.value === "string") {
+		if (as === "date" && !/^-?[0-9]+$/.test(literal.value)) throw invalid();
+		const value = literal.value === "-0" ? 0 : Number(literal.value);
+		if (!Number.isFinite(value)) throw invalid();
+		return { kind: "term", term: { kind: "literal", value } };
+	}
+	if (as && typeof literal.value === "boolean")
+		return {
+			kind: "term",
+			term: { kind: "literal", value: Number(literal.value) },
+		};
+	if (as && literal.value === null) throw invalid();
+	return item;
 }
 
 /** HQ's double() unwraps any nested server function, accepts date strings
