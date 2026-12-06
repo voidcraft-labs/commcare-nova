@@ -242,7 +242,7 @@ def test_shared_advanced_entry_uses_a_primary_case_of_another_type(
                     ]
                     trace = core_runner.session(
                         app["app"], restore=etree.tostring(restore, encoding="UTF-8"),
-                        script=script, answer_table=table,
+                        script=[script], answer_table=table,
                         question_kinds={"/data/notes": "shared-visit-note"},
                     )
                     [run] = trace["runs"]
