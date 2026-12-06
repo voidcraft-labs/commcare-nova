@@ -430,6 +430,25 @@ describe("case-operation canonical author boundary", () => {
 		);
 	});
 
+	it("accepts a connection to the worker’s record without treating it as a write there", () => {
+		const link = {
+			identifier: "worker_record",
+			relationship: "child",
+			targetType: "commcare-user",
+			target: { kind: "worker-record" },
+		};
+		expect(
+			caseOperationInputSchema.safeParse({ ...createVisit, links: [link] })
+				.success,
+		).toBe(true);
+		expect(
+			caseOperationInputSchema.safeParse({
+				...createVisit,
+				target: link.target,
+			}).success,
+		).toBe(false);
+	});
+
 	it("accepts UUID anchors and rejects numeric placement on add and move", () => {
 		const { moduleUuid, formUuid } = fixture();
 		expect(

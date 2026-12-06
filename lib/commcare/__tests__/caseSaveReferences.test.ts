@@ -264,6 +264,20 @@ describe("caseSaveReferences over hand-built trees", () => {
 		});
 	});
 
+	it("keeps a first saved literal formula in the editor’s expression mode", () => {
+		const tree = handBuilt(
+			[createLeaves()],
+			{
+				"/data/visit/case/create/case_type": '"household"',
+				"/data/visit/case/create/case_name": "/data/note",
+			},
+			"",
+		);
+		expect(caseSaveReferences(tree)).toEqual({
+			"/data/visit": ref("", ["case_type", "case_name"], true),
+		});
+	});
+
 	it("reads an empty case type, still listing case_type, from an expression create/case_type bind", () => {
 		const tree = handBuilt([createLeaves()], {
 			"/data/visit/case/create/case_type": "/data/note",

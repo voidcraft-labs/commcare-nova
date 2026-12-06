@@ -1140,6 +1140,105 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it.each([
+		["2024-02-29", "2024-02-29T00:00:00.000Z", "2024-02-29T00:00:00.000Z"],
+		["2024-02-29T00:10:15+05:30", "2024-02-28T18:40:15.000Z", null],
+	] as const)(
+		"keeps the server and local opened dates of a signed update (%s)",
+		async (answer, serverDate, deviceDate) => {
+			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+				{
+					action: "close",
+					uuid: OP_ROOT,
+					id: "record_date",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_date"],
+					},
+					writes: [
+						{ property: "date_opened", value: term(formField(note)) },
+						{ property: "op_status", value: term(literal("Reviewed")) },
+					],
+				},
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form: formUuid,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic signed opening date key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device },
+			);
+			engine.setValue("/data/note", answer);
+			const result = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				"Asia/Kolkata",
+				await verifyFormOpening(secret, audience, signed),
+			);
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			const saved = await db
+				.selectFrom("cases")
+				.select(["opened_on", "status", "properties"])
+				.where("case_id", "=", SESSION_CASE)
+				.executeTakeFirstOrThrow();
+			expect(saved.opened_on?.toISOString()).toBe(serverDate);
+			expect(saved.status).toBe("closed");
+			expect(saved.properties).toEqual({ op_status: "Reviewed" });
+			const local = result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			);
+			expect(local?.opened_on?.toISOString() ?? null).toBe(deviceDate);
+			expect(local?.deviceLocalOpenedOn).toBeUndefined();
+		},
+	);
+
 	it("applies an authored worker value before the signed Basic answer, including blank", async () => {
 		const form = testUuid("ordered-worker-followup");
 		const answer = testUuid("ordered-worker-answer");

@@ -75,6 +75,7 @@ import {
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
 	isStandardCaseListProperty,
+	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
@@ -111,6 +112,7 @@ import {
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
+import { createsFreshCaseId } from "@/lib/domain/caseIdentityCalculation";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
@@ -925,7 +927,14 @@ function validateOperation(
 
 	if (operation.action === "create" && operation.typeChoice !== undefined)
 		validateCreateTypeChoice(ctx, operation, errors);
-	if (operation.action === "create" && operation.keepNameText) {
+	if (
+		operation.action === "create" &&
+		operation.keepNameText &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.createScalars?.rawName
+		)
+	) {
 		const calculation = operation.name;
 		const nameParts =
 			calculation?.kind === "concat" && calculation.parts.length === 2
@@ -1142,7 +1151,7 @@ function validateOperation(
 			operation.ownerCondition.kind !== "match-all" &&
 			(operation.target.kind !== "new" ||
 				operation.target.idFrom !== undefined ||
-				operation.target.expr !== undefined)
+				!createsFreshCaseId(operation.target.expr))
 				? "fresh-id"
 				: operation.action === "update" && operation.owner === undefined
 					? "missing-owner"
@@ -1726,7 +1735,7 @@ function validateWrites(
 				field?.kind !== "hidden" ||
 				field.answerType !== "datetime" ||
 				field.calculate === undefined ||
-				isWritableStandardCaseProperty(write.property) ||
+				isWritableStandardCaseOperationProperty(write.property) ||
 				isFacetWriteThroughIndex(write)
 			)
 				errors.push(
@@ -1780,7 +1789,7 @@ function validateWrites(
 		}
 		if (
 			read?.link === true &&
-			(isWritableStandardCaseProperty(write.property) ||
+			(isWritableStandardCaseOperationProperty(write.property) ||
 				isFacetWriteThroughIndex(write))
 		)
 			errors.push(
@@ -1889,7 +1898,7 @@ function validateWriteProperty(
 	}
 	if (
 		!invalidPropertyFormat &&
-		(declared === true || isWritableStandardCaseProperty(property))
+		(declared === true || isWritableStandardCaseOperationProperty(property))
 	)
 		return;
 	errors.push(
@@ -2064,7 +2073,7 @@ function validateVia(
 			!answerType ||
 			answerType === "datetime" ||
 			(isStandardCaseListProperty(write.property) &&
-				!isWritableStandardCaseProperty(write.property) &&
+				!isWritableStandardCaseOperationProperty(write.property) &&
 				!isFacetWriteThroughIndex(write))
 		)
 			return refuse(

@@ -1460,6 +1460,11 @@ case change can save attachments.
 | `move_case_operation` | Move `operationUuid` after `afterOperationUuid`, or pass `null` to make it first. This form's own case stays first, so it never moves and `null` is refused where the form has one, and a change stays after every change it depends on. |
 | `remove_case_operation` | Remove one case change by `operationUuid`. Refuses this form's own case, and refuses while another change still depends on it and names the dependents. |
 
+To connect a case to the submitting worker’s record, set the link’s
+`target` to `{"kind":"worker-record"}` and its `targetType` to
+`commcare-user`. This changes the connection on the case the operation
+saves. The target comes from the form’s opening.
+
 ## Working on fields (questions)
 
 A field is a single question on a form: text input, dropdown, date, number, repeat group, label, and so on. Most fields also save to a case property; some (on survey forms, or label-only fields) don't.

@@ -48,6 +48,7 @@ import {
 	type CaseOperation,
 	type CaseOperationLink,
 	RESERVED_CASE_OPERATION_TYPES,
+	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { type Expression, literal, term } from "@/lib/domain/expression";
 import { useRemovedRowFocus } from "@/lib/ui/hooks/useRemovedRowFocus";
@@ -57,6 +58,12 @@ import {
 	RUNTIME_TARGET_OPERATION_SCOPE,
 } from "./editorScope";
 import { nextLinkIdentifier, seedCaseOperationLink } from "./seeds";
+
+const unavailableConnectionTypes = new Set(
+	[...RESERVED_CASE_OPERATION_TYPES].filter(
+		(type) => type !== USERCASE_CASE_TYPE,
+	),
+);
 
 /** What a LINK's target picker needs: everything but the two axes the link
  *  itself fixes (never a new case, always able to unlink). */
@@ -315,7 +322,12 @@ function LinkRow({
 					value={link.target}
 					ariaLabel="Connect to"
 					disabled={!canEdit}
-					context={{ ...targetContext, newOnly: false, allowsNone: true }}
+					context={{
+						...targetContext,
+						newOnly: false,
+						allowsNone: true,
+						offerWorkerRecord: true,
+					}}
 					choiceVerdict={(target) => linkVerdict(retarget(target))}
 					onRequestExpression={() => setTargetDraft(term(literal("")))}
 					onChange={(target) => {
@@ -426,7 +438,8 @@ function LinkRow({
 				<CaseTypePicker
 					value={link.targetType}
 					disabled={!canEdit}
-					exclude={RESERVED_CASE_OPERATION_TYPES}
+					exclude={unavailableConnectionTypes}
+					offerWorkerRecord
 					ariaLabel={
 						link.keepTargetId
 							? "Saved case type label"
