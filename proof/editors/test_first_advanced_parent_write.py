@@ -88,7 +88,8 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
 
 def republish_linked_form(
     authoring, base, app_id, menu, form, question, journey,
-    *, capture_source=None, extra_mutations=None, module_order=None, first_edit=None,
+    *, capture_source=None, capture_application=None, capture_later_source=None,
+    extra_mutations=None, module_order=None, first_edit=None,
 ):
     from corehq import privileges
     from proof.editors import vellum
@@ -118,6 +119,8 @@ def republish_linked_form(
         source = retain.reading_input(answers, project, media, base, claims="full")
         if stage == "source" and capture_source:
             capture_source(source)
+        if stage == "later-HQ-edit" and capture_later_source:
+            capture_later_source(source)
         [result] = retain.run_bundle([{
             "id": f"linked-case-{journey}-{stage}", "mode": "first-read", "input": source,
             "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
@@ -143,6 +146,8 @@ def republish_linked_form(
         }, *(extra_mutations(source) if extra_mutations else ())],
     })
     application = edited["application"]
+    if capture_application:
+        capture_application(application)
     with authoring.step("linked-write-first-publish"):
         result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
     assert result.status == 200 and result.response["success"], result
