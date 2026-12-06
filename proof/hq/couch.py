@@ -298,6 +298,21 @@ def _map_users_by_domain(doc):
             yield [active, _js_key(doc, "domain"), _js_key(doc, "doc_type"), _js_key(doc, "username")], None
 
 
+def _map_usernames_by_domain(doc):
+    # corehq/couchapps/users_by_domain/views/view/map.js (reduce: _count)
+    if doc.get("base_doc") != "CouchUser":
+        return
+    doc_type, username = _js_key(doc, "doc_type"), _js_key(doc, "username")
+    active = bool(doc.get("is_active"))
+    if doc_type == "WebUser":
+        for membership in doc.get("domain_memberships") or []:
+            flag = "active" if active and membership.get("is_active") is not False else "inactive"
+            yield [flag, _js_key(membership, "domain"), doc_type, username], None
+    elif doc_type == "CommCareUser":
+        flag = "active" if active else "inactive"
+        yield [flag, _js_key(doc, "domain"), doc_type, username], None
+
+
 def _map_users_by_location_id(doc):
     # corehq/couchapps/users_extra/views/users_by_location_id/map.js (reduce: _count)
     if doc.get("base_doc") == "CouchUser":
@@ -497,6 +512,7 @@ VIEWS = {
     "domain/by_status": (_map_domains_by_status, "_count"),
     "users/by_username": (_map_users_by_username, "_count"),
     "users/by_domain": (_map_users_by_domain, "_count"),
+    "users_by_domain/view": (_map_usernames_by_domain, "_count"),
     "users_extra/users_by_location_id": (_map_users_by_location_id, "_count"),
     "groups/by_name": (_map_groups_by_name, None),
     "groups/by_user": (_map_groups_by_user, None),
