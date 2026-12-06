@@ -522,6 +522,67 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     evidence("tile-grouping-locator-syntax", observed)
 
 
+def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
+    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    document = webapps_documents[GROUP_FILTER]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    selectors = {
+        "case-property": "parent[../../case_name = 'Ada']",
+        "connection-property": "parent[@relationship = 'child']",
+    }
+    observed = {}
+    with webapps_hq.project(document, "maximum") as project:
+        for shape, selector in selectors.items():
+            _edit_tile_group_identifier(project, editor_driver, selector)
+            with project.released(formplayer_runner, database=database) as release:
+                group = release.doc["modules"][0]["case_details"]["short"]["case_tile_group"]
+                assert group["index_identifier"] == selector
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+                ])
+                assert not run.page_errors, run.page_errors
+                [screen] = run.screens
+                assert screen["list"]["tiles"] is True, screen
+                observed[shape] = screen
+    evidence("tile-connection-setting-and-raw-xpath", observed)
+    assert [row["id"] for row in observed["case-property"]["list"]["rows"]] == [
+        "row-targeted-ada-visit", "row-targeted-ben-visit",
+    ]
+
+
+@pytest.mark.parametrize("identifier", ["parent[", "parent[@relationship = 'child'", "parent//)"],
+                         ids=["open-predicate", "unfinished-predicate", "unfinished-descendant"])
+def test_malformed_tile_group_xpaths_stop_the_worker_list(
+    hq, core_runner, editor_driver, webapps_documents, evidence, identifier, tmp_path,
+):
+    from lxml import etree
+
+    from proof.editors import compare
+    from proof.hq import operations
+    from proof.observe.build import admit, arrange
+
+    document = webapps_documents[GROUP_FILTER]
+    with webapps_hq.project(document, "maximum") as project:
+        _edit_tile_group_identifier(project, editor_driver, identifier)
+        setting = operations.held_app(project.unit, project.app_id).modules[0].case_details.short.case_tile_group
+        assert setting.index_identifier == identifier
+        built = compare.build(project.unit, project.app_id, project.unit.record)
+        assert not built.errors, built.errors
+        suite = etree.fromstring(built.files["suite.xml"])
+        function, = suite.xpath("//detail/group/@function")
+        assert function == f"string(./index/{identifier})"
+        parsed, = core_runner.request("xpathParse", deadline=30, expressions=[function])["results"]
+        admission = admit(core_runner, arrange(built.files, tmp_path))
+    evidence("tile-grouping-malformed-native", {
+        "identifier": identifier, "function": function, "parser": parsed, "installation": admission,
+    })
+    assert "XPathSyntaxException" in parsed.get("error", ""), parsed
+    assert not admission["admitted"], admission
+    assert any(problem["stage"] == "install" and "Invalid XPath function" in str(problem)
+               for problem in admission["problems"]), admission["problems"]
+
+
 @pytest.mark.parametrize("identifier", [
     "my-parent", "my.parent", "my.parent/@case_type", "my.parent/@relationship",
     "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship",
