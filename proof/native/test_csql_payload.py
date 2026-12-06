@@ -412,6 +412,11 @@ def test_hq_indexes_legacy_case_numbers_and_timestamp_ranges(hq):
         "next-second": ("8e0", "2026-04-07T12:00:01.000000Z"),
         "invalid-offset": ("0x1.0.0p3", "2026-04-08T12:00:01+24"),
         "early-year": ("not measured", "999-4-7"),
+        "underflow": ("1e-999", "03/12/2026 10:15:30"),
+        "hex-underflow": ("-0x1p-9999", "2026-04-07T12:00:00ZZ"),
+        "overflow": ("-1e999", "+2026-04-07"),
+        "hex-overflow": ("0x1p9999", "2/12/-001 10:15:30"),
+        "year-zero": ("not measured", "0000-04-07"),
     }
     with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
         seeded = operations.process_case_blocks(state, _submission(*(
@@ -429,12 +434,26 @@ def test_hq_indexes_legacy_case_numbers_and_timestamp_ranges(hq):
         queries = {
             "amount > 7": ["hexadecimal", "java-suffix", "next-second", "plain"],
             "amount > '٧_٠e-1'": ["hexadecimal", "java-suffix", "next-second", "plain"],
+            "amount >= -1 and amount <= 1": ["hex-underflow", "underflow"],
             "stamp > '2026-04-07T12:00:00.000Z'": ["next-second"],
             "stamp > '2026-04-07T12:00:00.100Z'": ["next-second", "plain"],
             "stamp >= '2026-04-07T12:00:00Z' and stamp <= '2026-04-07T12:00:00Z'": [
-                "hexadecimal", "java-suffix", "plain",
+                "hex-underflow", "hexadecimal", "java-suffix", "plain",
             ],
-            "stamp > '0999-04-06T23:59:59Z'": ["early-year", "hexadecimal", "java-suffix", "next-second", "plain"],
+            "stamp > '0999-04-06T23:59:59Z'": [
+                "early-year", "hex-underflow", "hexadecimal", "java-suffix", "next-second",
+                "overflow", "plain", "underflow",
+            ],
+            "stamp >= '2026-01-12T10:15:30Z' and stamp <= '2026-01-12T10:15:30Z'": ["underflow"],
+            "stamp >= '2026-04-07' and stamp <= '2026-04-07'": [
+                "hex-underflow", "hexadecimal", "java-suffix", "next-second", "overflow", "plain",
+            ],
+            "stamp > '2026-04-08 06:00:00+18:00'": ["next-second"],
+            "stamp > '2026-4-7'": [],
+            "stamp > '2026-W15-1'": [
+                "hex-underflow", "hexadecimal", "java-suffix", "next-second", "overflow", "plain",
+            ],
+            "stamp < '0001-01-01'": ["hex-overflow", "year-zero"],
         }
         observed = {query: _search(state, ["event"], (query,)) for query in queries}
         retain("legacy-indexed-case-values", {"cases": rows, "queries": observed})

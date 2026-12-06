@@ -73,6 +73,22 @@ function inSection(label: string, children: FieldSpec[]): FieldSpec {
 
 function fieldsOf(fixture: PreviewPlatformFixture): FieldSpec[] {
 	switch (fixture) {
+		case "duplicate-choice-labels":
+			return [
+				inSection("Visit", [
+					{
+						uuid: IDS.choice,
+						kind: "single_select",
+						id: "clinic",
+						label: "Clinic",
+						options: [
+							{ value: "east-clinic-a", label: "Riverside" },
+							{ value: "east-clinic-b", label: "Riverside" },
+							{ value: "shared-mobile", label: "Mobile clinic" },
+						],
+					},
+				]),
+			];
 		case "datetime-picker":
 			return [
 				{
