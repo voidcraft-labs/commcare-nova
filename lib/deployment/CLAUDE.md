@@ -2790,7 +2790,7 @@ The original source and ownership still establish the comparison's HQ standing.
 
 ### Selected lookup source observations
 
-An editor may inspect an assigned table's source separately from a worker's fixture. The Project, table, remote table identity, server, domain, current membership and original credential grant are resolved on the server. A role change, consent revocation or key replacement invalidates the observation. `managedLookupObservation.ts` stores an editor's checked selected-workbook receipt in `lookup_tables.hq_source_observation`. It contains the observation time, exact source and content digests, row identities and resolved principals. Its authorized history has no authority to distribute rows.
+An editor may inspect an assigned table's source separately from a worker's fixture. The Project, table, remote table identity, server, domain, current membership and original credential grant are resolved on the server. A role change, consent revocation or key replacement invalidates the observation. `managedLookupObservation.ts` stores an editor's checked selected-workbook receipt in `lookup_tables.hq_source_observation`. It contains the observation time and exact source, content and assignment evidence. Historical inline observations carry the ordered row identities and resolved principals. A staged check records their verified digest and counts, leaving detailed staged data under the temporary upload’s access and expiry. Its authorized history has no authority to distribute rows.
 
 For a Nova-managed assigned table, a publisher can start a replacement review
 from the table's Project data page when an earlier publisher's restore
@@ -2969,6 +2969,35 @@ only lookup resources. The separate HQ app import remains a manual step.
 Workbook carriers and existing downloads still use their usual paths.
 
 ### Lookup workbooks, media receipts and device downloads
+
+An assignment review accepts the selected workbook HQ produced for one table.
+The browser sends large files in bounded parts. PostgreSQL keeps those parts
+under the Project storage budget and the actor's current review and connection
+grant. A retry may repeat an acknowledged part with identical bytes. Only a
+complete archive can be read. Expired uploads are reclaimed in bounded batches
+by `scripts/reclaim-lookup-storage.ts`.
+
+The large workbook observer walks the fields, values and row IDs in order
+against two independent reads of HQ's administrative inventory. It resolves
+worker, group and place identities before computing the assignment digest.
+Excel's shortened sheet label and cell spelling belong to that evidence.
+The table's full tag and its authoritative values still come from HQ's
+definition and inventory. If HQ's fixture list fails to serialize a row,
+Nova uses the independently returned source count and scoped detail reads to
+verify the workbook's IDs, values and sort order. Project editors can use a
+confirmed workbook to recover an unavailable source inventory. Recovery stages
+the scoped detail rows in a private generation, checks the native revision
+again, and promotes the complete digest and receipt together. The assignment review
+remains private to that publisher and must still observe an unchanged source
+before it authorizes a publish.
+
+Taking over an assigned source or copying it to a separate table uses the
+same evidence. Private, ordered PostgreSQL pages keep row identities and
+worker projections for the operation under its upload and reviewed grant.
+Nova compares each mapped worker's native restore to the rows that worker
+will receive and checks the unchanged HQ revision and current audience again
+before installing assignments. The assignment write verifies the retained
+row order inside the same transaction that transfers or copies the table.
 
 A direct workbook publish compares the actual target definition and ordered
 row content with its admitted Project snapshot. Paged tables have the same

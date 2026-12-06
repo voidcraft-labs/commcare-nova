@@ -29,6 +29,7 @@ import {
 } from "@/lib/deployment/managedDataActions";
 import { CONFIRM_HQ_WORKBOOK_DOWNLOAD } from "@/lib/publish/managedData";
 import { useProjectCanEdit } from "@/lib/session/hooks";
+import { useSelectedWorkbookUpload } from "./uploadSelectedLookupWorkbook";
 
 type Target = Awaited<
 	ReturnType<typeof readAssignedWorkbookReviewTargetsAction>
@@ -56,6 +57,7 @@ export function AssignedLookupWorkbookReview({
 	projectId: string;
 	tableId: string;
 }) {
+	const uploadWorkbook = useSelectedWorkbookUpload(projectId, tableId);
 	const canEdit = useProjectCanEdit();
 	const [targets, setTargets] = useState<Target[]>([]);
 	const [selected, setSelected] = useState<string>();
@@ -118,8 +120,16 @@ export function AssignedLookupWorkbookReview({
 				}
 				case "upload": {
 					if (!file || !workbookConfirmed) break;
+					const uploaded = await uploadWorkbook(
+						{ purpose: "publish", review: review.reviewId },
+						file,
+					);
+					if (!uploaded.ok) {
+						setMessage(uploaded.message);
+						break;
+					}
 					const upload = new FormData();
-					upload.set("workbook", file);
+					upload.set("uploadId", uploaded.uploadId);
 					upload.set("confirmedCurrentWorkbook", "true");
 					const { server, domain } = review.target;
 					const answer = await inspectAssignedWorkbookReviewAction(

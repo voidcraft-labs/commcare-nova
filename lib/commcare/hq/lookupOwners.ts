@@ -33,11 +33,122 @@ export async function lookupWorkbookPrincipals(
 	return lookupNamedPrincipals(creds, domain, names, cancel);
 }
 
+async function selectedWorkbookUsers(
+	creds: CommCareCredentials,
+	domain: string,
+	names: readonly string[],
+	cancel?: AbortSignal,
+) {
+	cancel?.throwIfAborted();
+	if (names.some((name) => !/^[\w.+-]{1,128}$/.test(name)))
+		throw new LookupWorkbookMismatch();
+	const full = new Map(
+		names.map((name) => [`${name}@${domain}.commcarehq.org`, name]),
+	);
+	const response = await findHqMobileWorkers(creds, domain, [...full.keys()]);
+	if ("success" in response) throw new LookupWorkbookMismatch();
+	return response.flatMap((worker) => {
+		const name = full.get(worker.username);
+		return name ? [{ name, id: worker.userId }] : [];
+	});
+}
+
+async function lookupWorkbookDirectory(
+	creds: CommCareCredentials,
+	domain: string,
+	kind: "group" | "location",
+	projectName: (name: string) => string,
+	cancel?: AbortSignal,
+) {
+	return readHqCollection(creds, {
+		label: "lookup assignment directory",
+		firstUrl:
+			hqDomainPath(domain) +
+			"/api/" +
+			(kind === "group" ? "group/v1" : "location/v2") +
+			"/?limit=100",
+		maxBytes: 8 * 1024 * 1024,
+		maxRows: 50_000,
+		maxPages: 500,
+		cancel,
+		row(raw) {
+			if (!isHqObject(raw)) return null;
+			const id = kind === "group" ? raw.id : raw.location_id;
+			const name = kind === "group" ? raw.name : raw.site_code;
+			if (
+				typeof id !== "string" ||
+				!id ||
+				typeof name !== "string" ||
+				(raw.domain !== undefined && raw.domain !== domain)
+			)
+				return null;
+			return { id, name: projectName(name) };
+		},
+		identity: (row) => row.id,
+	});
+}
+
+/** Resolve the selected names in bounded slices. Group and place lists do not
+ * have a name filter, so compare their ordered directory observations once
+ * and let the receipt store match the submitted names by exact spelling. */
+export async function resolvePagedWorkbookOwners(
+	creds: CommCareCredentials,
+	domain: string,
+	options: {
+		readNames: (
+			kind: LookupOwnerKind,
+			after?: string,
+		) => Promise<readonly { name: string; cursor: string }[]>;
+		bindNames: (
+			kind: LookupOwnerKind,
+			names: readonly { name: string; id: string }[],
+		) => Promise<void>;
+		projectName: (name: string) => string;
+		cancel: AbortSignal;
+	},
+) {
+	for (const kind of lookupOwnerKinds) {
+		let page = await options.readNames(kind);
+		if (!page.length) continue;
+		if (kind === "user") {
+			while (page.length) {
+				await options.bindNames(
+					kind,
+					await selectedWorkbookUsers(
+						creds,
+						domain,
+						page.map(({ name }) => name),
+						options.cancel,
+					),
+				);
+				page = await options.readNames(kind, page.at(-1)?.cursor);
+			}
+			continue;
+		}
+		const directory = await lookupWorkbookDirectory(
+			creds,
+			domain,
+			kind,
+			options.projectName,
+			options.cancel,
+		);
+		if ("success" in directory || "kind" in directory)
+			throw new LookupWorkbookMismatch();
+		try {
+			for (let i = 0; i < directory.rows.length; i += 100)
+				await options.bindNames(kind, directory.rows.slice(i, i + 100));
+		} finally {
+			giveBackHeld("text", directory.bytes);
+		}
+	}
+}
+
 export async function lookupNamedPrincipals(
 	creds: CommCareCredentials,
 	domain: string,
 	namesByKind: Record<LookupOwnerKind, ReadonlySet<string>>,
 	cancel?: AbortSignal,
+	projectName: (name: string) => string = (name) => name,
 ) {
 	const principals: ResolvedLookupPrincipal[] = [];
 	for (const kind of lookupOwnerKinds) {
@@ -45,57 +156,29 @@ export async function lookupNamedPrincipals(
 		if (!names.size) continue;
 		if (kind === "user") {
 			const wanted = [...names];
-			if (wanted.some((name) => !/^[\w.+-]{1,128}$/.test(name)))
-				throw new LookupWorkbookMismatch();
-			for (let i = 0; i < wanted.length; i += 100) {
-				cancel?.throwIfAborted();
-				const batch = wanted.slice(i, i + 100);
-				const full = new Map(
-					batch.map((name) => [`${name}@${domain}.commcarehq.org`, name]),
-				);
-				const result = await findHqMobileWorkers(creds, domain, [
-					...full.keys(),
-				]);
-				if ("success" in result) throw new LookupWorkbookMismatch();
-				for (const worker of result) {
-					const name = full.get(worker.username);
-					if (name) principals.push({ kind, id: worker.userId, name });
-				}
-			}
+			for (let i = 0; i < wanted.length; i += 100)
+				for (const owner of await selectedWorkbookUsers(
+					creds,
+					domain,
+					wanted.slice(i, i + 100),
+					cancel,
+				))
+					principals.push({ kind, ...owner });
 			continue;
 		}
 		// Location and group responses are bounded and compared across passes. Keep
 		// the stable identity for the paging check, and only the selected name.
-		const list = await readHqCollection(creds, {
-			label: "lookup assignment directory",
-			firstUrl:
-				hqDomainPath(domain) +
-				"/api/" +
-				(kind === "group" ? "group/v1" : "location/v2") +
-				"/?limit=100",
-			maxBytes: 8 * 1024 * 1024,
-			maxRows: 50_000,
-			maxPages: 500,
+		const list = await lookupWorkbookDirectory(
+			creds,
+			domain,
+			kind,
+			projectName,
 			cancel,
-			row(raw) {
-				if (!isHqObject(raw)) return null;
-				const id = kind === "group" ? raw.id : raw.location_id;
-				const name = kind === "group" ? raw.name : raw.site_code;
-				if (
-					typeof id !== "string" ||
-					!id ||
-					typeof name !== "string" ||
-					(raw.domain !== undefined && raw.domain !== domain)
-				)
-					return null;
-				return { id, name: names.has(name) ? name : null };
-			},
-			identity: (row) => row.id,
-		});
+		);
 		if ("success" in list || "kind" in list) throw new LookupWorkbookMismatch();
 		try {
 			for (const row of list.rows)
-				if (row.name !== null)
+				if (names.has(row.name))
 					principals.push({ kind, id: row.id, name: row.name });
 		} finally {
 			giveBackHeld("text", list.bytes);

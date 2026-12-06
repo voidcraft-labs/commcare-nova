@@ -670,6 +670,7 @@ it("serves the four other bring-in tools as closed objects", () => {
 		properties: [
 			"confirmed_current_workbook",
 			"current_workbook_base64",
+			"current_workbook_upload_id",
 			"managed_by",
 			"project_id",
 			"review_digest",
@@ -693,6 +694,7 @@ it("serves the four other bring-in tools as closed objects", () => {
 			"table_id",
 			"tag",
 			"workbook_base64",
+			"workbook_upload_id",
 		],
 		required: ["project_id", "table_id"],
 		additionalProperties: false,

@@ -361,13 +361,14 @@ export interface HqAnswer {
 	/**
 	 * Stream a bounded response, each chunk handed to `consumer` and awaited
 	 * before the next is read. A media digest knows its expected file size and
-	 * a media stream writes each chunk on to storage; neither retains the
-	 * payload, so neither is held to `HQ_BODY_BOUND_CEILING`.
+	 * a media stream writes each chunk to storage. A large lookup restore
+	 * retains only bounded, selected XML while the witness streams rows.
+	 * These readers apply a total work budget independently of the heap cap.
 	 */
 	consume(
 		maxBytes: number,
 		consumer: (chunk: Uint8Array) => void | Promise<void>,
-		mode?: "media-digest" | "media-stream",
+		mode?: "media-digest" | "media-stream" | "lookup-restore",
 	): Promise<"read" | "too-long" | "unavailable">;
 	/** Let the body go unread. Never throws. */
 	discard(): Promise<void>;

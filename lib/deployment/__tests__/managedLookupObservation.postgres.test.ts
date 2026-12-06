@@ -10,31 +10,53 @@ import {
 	setupAppStateTestDb,
 } from "@/lib/db/__tests__/appStateTestDb";
 import { repairLookupReferenceEdges } from "@/lib/db/apps";
+import { withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
 import { tableLookup } from "@/lib/domain/expression/builders";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { asUuid } from "@/lib/domain/uuid";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
+import {
+	readInventoryPiece,
+	readInventoryStatus,
+} from "@/lib/lookup/generations/read";
 import { readManagedTableReview } from "@/lib/lookup/managed";
 import {
 	createLookupTable,
 	getLookupManifest,
 	getLookupTable,
 } from "@/lib/lookup/service";
+import { lookupWorkbookPartBytes } from "@/lib/lookup/workbookUpload/limits";
+import {
+	appendLookupWorkbookUpload,
+	beginLookupWorkbookUpload,
+	readLookupWorkbookUpload,
+	reclaimLookupWorkbookUpload,
+} from "@/lib/lookup/workbookUpload/store";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedWorkbookReviewTargets,
+	assignedWorkbookUploadAccess,
 	beginAssignedWorkbookReview,
 	confirmAssignedWorkbookReview,
 	inspectAssignedWorkbookReview,
 	reviewedAssignedLookupCursor,
 } from "../assignedLookupPublishReview";
+import { scopedSourceWorkbookUpload } from "../assignedSourceTransfer";
 import { canonicalLookupTable } from "../hqResourceBaseline";
 import {
 	beginLookupTakeoverWorkbookReview,
 	manageLookupTableInNova,
+	takeoverWorkbookUploadAccess,
 } from "../managedData";
+import { inspectSourceInventory } from "../managedInventory";
 import { attestSourceWorkbook } from "../managedLookupObservation";
+import {
+	beginSourceLookupWorkbookCheck,
+	recordSourceLookupWorkbookCheck,
+	sourceWorkbookInspectionAccess,
+} from "../reviewSourceLookupWorkbook";
 import { reviewSeparateTable, separateLookupTable } from "../separateTable";
 import { readWorkerLookupProjection } from "../workerLookupProjection";
 import {
@@ -65,7 +87,10 @@ const table = {
 };
 const origin = { server: "india", domain: "clinic" } as const;
 const grant = { kind: "session", sessionId: "source-session" } as const;
-const workbook = (group?: string) => {
+const workbook = (
+	group?: string,
+	options = { indexed: true, value: "North" },
+) => {
 	const book = XLSX.utils.book_new();
 	XLSX.utils.book_append_sheet(
 		book,
@@ -75,9 +100,9 @@ const workbook = (group?: string) => {
 				"table_id",
 				"is_global?",
 				"field 1",
-				"field 1: is_indexed?",
+				...(options.indexed ? ["field 1: is_indexed?"] : []),
 			],
-			["N", "district", "no", "name", "yes"],
+			["N", "district", "no", "name", ...(options.indexed ? ["yes"] : [])],
 		]),
 		"types",
 	);
@@ -85,7 +110,7 @@ const workbook = (group?: string) => {
 		book,
 		XLSX.utils.aoa_to_sheet([
 			["UID", "Delete(Y/N)", "field: name", ...(group ? ["group 1"] : [])],
-			[hqRowsOf(table)[0].id, "N", "North", ...(group ? [group] : [])],
+			[hqRowsOf(table)[0].id, "N", options.value, ...(group ? [group] : [])],
 		]),
 		"district",
 	);
@@ -196,11 +221,13 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 			serveTableList(peer, target.domain, [table]);
 			serveTableList(peer, target.domain, [table]);
 			serveRows(peer, target.domain, table);
+			if (mode === "unchanged") serveRows(peer, target.domain, table);
 			api
 				.intercept({
 					path: `/a/clinic/api/lookup_table/v1/${target.remoteId}/`,
 				})
-				.reply(200, definition);
+				.reply(200, definition)
+				.times(mode === "unchanged" ? 2 : 1);
 			api
 				.intercept({ path: "/a/clinic/api/group/v1/?limit=100" })
 				.reply(200, {
@@ -264,18 +291,41 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 				domain: target.domain,
 				reviewId: started.reviewId,
 			};
+			const native = workbook("North team");
+			let reviewed: Buffer | { uploadId: string } = native;
+			if (mode === "unchanged") {
+				const access = assignedWorkbookUploadAccess(
+					scope,
+					local.id,
+					grant.sessionId,
+					selection.reviewId,
+				);
+				const uploaded = await beginLookupWorkbookUpload(access, native.length);
+				await appendLookupWorkbookUpload(access, uploaded.id, 0, native);
+				reviewed = { uploadId: uploaded.id };
+			}
 			const inspected = await inspectAssignedWorkbookReview(
 				scope,
 				local.id,
 				selection,
 				grant.sessionId,
-				workbook("North team"),
+				reviewed,
 			);
 			expect(inspected).toMatchObject({
 				ok: true,
 				rows: 1,
 				assignedRows: 1,
 				indexedFields: ["name"],
+				assignmentDigest: canonicalJsonDigest([
+					[
+						hqRowsOf(table)[0].id,
+						[
+							["user", []],
+							["group", ["team-id"]],
+							["location", []],
+						],
+					],
+				]),
 			});
 			if (!inspected.ok) throw new Error(inspected.message);
 			expect(await cursor()).toBeUndefined();
@@ -470,6 +520,134 @@ it.each([false, true])(
 	},
 );
 
+it.each(["record", "moved", "recover"] as const)(
+	"checks a staged workbook against HQ's complete selected detail when the list cannot serialize a blank occurrence (%s)",
+	async (mode) => {
+		const assignmentChanged = mode === "moved";
+		const recover = mode === "recover";
+		const { tableId } = await makeManagedCopy(h, scope, table, origin);
+		if (recover)
+			await sql`UPDATE lookup_tables SET hq_canonical=jsonb_set(hq_canonical,'{source,inventory}','"unavailable"')
+				WHERE id=${tableId}`.execute(h.db());
+		const access = { scope, grant, tableId };
+		const selected = workbook(undefined, { indexed: false, value: "" });
+		const row = hqRowsOf(table)[0];
+		await withHttpPeer(async (peer) => {
+			serveTableList(peer, "clinic", [table]);
+			serveTableList(peer, "clinic", [table]);
+			serveTableList(peer, "clinic", [table]);
+			const api = peer.get("https://india.commcarehq.org");
+			api
+				.intercept({
+					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
+				})
+				.reply(500, { error: "An occurrence is empty." });
+			if (recover)
+				api
+					.intercept({
+						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
+					})
+					.reply(500, { error: "An occurrence is empty." });
+			api
+				.intercept({
+					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
+				})
+				.reply(200, {
+					meta: { offset: Number.MAX_SAFE_INTEGER, total_count: 1, next: null },
+					objects: [],
+				})
+				.times(recover ? 7 : 4);
+			api
+				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
+				.reply(200, {
+					id: table.id,
+					tag: table.tag,
+					is_global: false,
+					item_attributes: [],
+					fields: [{ field_name: "name", properties: [] }],
+				})
+				.persist();
+			api
+				.intercept({ path: `/a/clinic/api/lookup_table_item/v1/${row.id}/` })
+				.reply(200, {
+					id: row.id,
+					data_type_id: table.id,
+					sort_key: 7,
+					item_attributes: {},
+					fields: { name: { field_list: [] } },
+				})
+				.times(recover ? 4 : 2);
+			const nativeRestore = (id: string, fixture: boolean) =>
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response">
+					<message nature="ota_restore_success"/>
+					<Sync xmlns="http://commcarehq.org/sync"><restore_id>${id}</restore_id></Sync>
+					<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>source-worker</uuid>
+					<user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>
+					<fixture user_id="source-worker" id="user-groups"><groups/></fixture>
+					${fixture ? '<fixture user_id="source-worker" id="item-list:district"><district_list/></fixture>' : ""}
+				</OpenRosaResponse>`;
+			api
+				.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
+				.reply(200, nativeRestore("workbook-start", true));
+			api
+				.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
+				.reply(200, nativeRestore("workbook-current", true));
+			api
+				.intercept({
+					path: "/a/clinic/phone/restore/?overwrite_cache=true&since=workbook-start",
+				})
+				.reply(200, nativeRestore("workbook-delta", assignmentChanged));
+			const token = await beginSourceLookupWorkbookCheck(access);
+			const uploadAccess = sourceWorkbookInspectionAccess(access, token);
+			const upload = await beginLookupWorkbookUpload(
+				uploadAccess,
+				selected.length,
+			);
+			await appendLookupWorkbookUpload(uploadAccess, upload.id, 0, selected);
+			const observed = recordSourceLookupWorkbookCheck(
+				access,
+				upload.id,
+				token,
+				recover,
+			);
+			if (assignmentChanged) await expect(observed).rejects.toThrow("changed");
+			else
+				await expect(observed).resolves.toMatchObject({
+					rows: 1,
+					assignedRows: 0,
+					indexedFields: [],
+					source: "selected-workbook",
+				});
+			if (recover) {
+				const status = await inspectSourceInventory(
+					access,
+					(scope) => readInventoryStatus(access, scope),
+					false,
+				);
+				expect(status.active?.totalRows).toBe(1);
+				const inventory = await readInventoryPiece(access);
+				expect(inventory.item?.rowId).toMatch(/^[0-9a-f-]{36}$/);
+				expect(JSON.parse(inventory.item?.part ?? "{}")).toMatchObject({
+					sourceId: row.id,
+					fields: { name: [] },
+				});
+			}
+		});
+		const held = await h
+			.db()
+			.selectFrom("lookup_tables")
+			.select("hq_source_observation")
+			.where("id", "=", tableId)
+			.executeTakeFirstOrThrow();
+		if (assignmentChanged) expect(held.hq_source_observation).toBeNull();
+		else
+			expect(held.hq_source_observation).toMatchObject({
+				receipt: { rows: 1, assignedRows: 0 },
+				assignmentDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+			});
+	},
+);
+
 it.each([
 	"match",
 	"assignment-changed",
@@ -479,17 +657,21 @@ it.each([
 	"separate-changed",
 	"separate-global",
 	"separate-global-changed",
+	"staged-takeover",
+	"separate-staged",
 ] as const)(
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
 	async (mode) => {
 		const separates = mode.startsWith("separate");
+		const staged = mode === "staged-takeover" || mode === "separate-staged";
 		const globalRows =
 			mode === "separate-global" || mode === "separate-global-changed";
 		const changed =
 			mode === "assignment-changed" ||
 			mode === "separate-changed" ||
 			mode === "separate-global-changed";
-		const reachesFinalRevision = mode === "match" || changed || separates;
+		const reachesFinalRevision =
+			mode === "match" || changed || separates || staged;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
 		const source = {
@@ -731,6 +913,20 @@ it.each([
 				);
 				if (!separate.ok) throw new Error(separate.message);
 				expect(separate.review.sourceWorkbookRequired).toBe(true);
+				let selected: Buffer | { uploadId: string } = bytes;
+				if (staged) {
+					const token = separate.review.sourceReviewToken;
+					if (!token) throw new Error("Expected a signed workbook review");
+					const access = scopedSourceWorkbookUpload(
+						{ scope: admin, tableId, grant },
+						"read",
+						token,
+						separate.review.reviewDigest,
+					);
+					const upload = await beginLookupWorkbookUpload(access, bytes.length);
+					await appendLookupWorkbookUpload(access, upload.id, 0, bytes);
+					selected = { uploadId: upload.id };
+				}
 				return separateLookupTable(
 					admin,
 					tableId,
@@ -743,7 +939,7 @@ it.each([
 						preserveGlobalAssignments,
 					},
 					grant,
-					bytes,
+					selected,
 				);
 			}
 			const opened = await beginLookupTakeoverWorkbookReview(
@@ -753,7 +949,20 @@ it.each([
 				grant,
 			);
 			if (!opened.ok) throw new Error(opened.message);
-			const uploaded = { bytes, reviewToken: opened.token };
+			let selected: { bytes: Buffer } | { uploadId: string } = { bytes };
+			if (staged) {
+				const access = takeoverWorkbookUploadAccess(
+					admin,
+					tableId,
+					grant,
+					review.reviewDigest,
+					opened.token,
+				);
+				const upload = await beginLookupWorkbookUpload(access, bytes.length);
+				await appendLookupWorkbookUpload(access, upload.id, 0, bytes);
+				selected = { uploadId: upload.id };
+			}
+			const uploaded = { ...selected, reviewToken: opened.token };
 			expect(
 				await manageLookupTableInNova(
 					admin,
@@ -845,7 +1054,7 @@ it.each([
 			}
 			return;
 		}
-		if (mode !== "match") {
+		if (mode !== "match" && mode !== "staged-takeover") {
 			expect(outcome).toMatchObject({ ok: false });
 			expect(saved.hq_taken_over_at).toBeNull();
 			return;
@@ -886,3 +1095,73 @@ it.each([
 		expect(predicted.rowsByTable.get(tableId)).toHaveLength(1);
 	},
 );
+
+it("stages immutable selected workbook ranges for one current review and refunds abandoned storage", async () => {
+	const local = await createLookupTable(scope, {
+		name: "Districts",
+		tag: table.tag,
+		columns: [{ wireName: "name", label: "Name", dataType: "text" }],
+	});
+	const access = {
+		scope,
+		grant,
+		tableId: local.id,
+		purpose: "publish",
+		review: "selected-review",
+		requireReview: async () => true,
+	} as const;
+	const first = Buffer.alloc(lookupWorkbookPartBytes, 1);
+	const second = Buffer.alloc(lookupWorkbookPartBytes, 3);
+	const last = Buffer.from([5, 7, 9]);
+	const bytes = first.length + second.length + last.length;
+	const { id, partBytes } = await beginLookupWorkbookUpload(access, bytes);
+	expect(partBytes).toBe(first.length);
+	await expect(readLookupWorkbookUpload(access, id)).rejects.toThrow();
+	await expect(
+		appendLookupWorkbookUpload(access, id, first.length, second),
+	).rejects.toThrow();
+	await expect(
+		appendLookupWorkbookUpload(access, id, 0, first),
+	).resolves.toEqual({ nextByte: first.length });
+	await expect(
+		appendLookupWorkbookUpload(access, id, 0, first),
+	).resolves.toEqual({ nextByte: first.length });
+	await expect(
+		appendLookupWorkbookUpload(access, id, 0, second),
+	).rejects.toThrow();
+	await expect(
+		appendLookupWorkbookUpload(access, id, first.length, second),
+	).resolves.toEqual({
+		nextByte: first.length + second.length,
+	});
+	await expect(
+		appendLookupWorkbookUpload(access, id, first.length + second.length, last),
+	).resolves.toEqual({ nextByte: bytes });
+	await expect(
+		readLookupWorkbookUpload({ ...access, review: "different-review" }, id),
+	).rejects.toThrow();
+	const readable = await readLookupWorkbookUpload(access, id);
+	expect(readable.size).toBe(bytes);
+	expect(await readable.read(first.length - 2, 5)).toEqual(
+		Buffer.from([1, 1, 3, 3, 3]),
+	);
+	expect(await readable.read(bytes - 1, 4)).toEqual(Buffer.from([9]));
+	await sql`UPDATE lookup_workbook_uploads SET expires_at=clock_timestamp() WHERE id=${id}`.execute(
+		h.db(),
+	);
+	await expect(readable.read(0, 1)).rejects.toThrow();
+	await expect(
+		withAppTx((tx) => reclaimLookupWorkbookUpload(tx, scope.projectId)),
+	).resolves.toBe(true);
+	await expect(
+		withAppTx((tx) => reclaimLookupWorkbookUpload(tx, scope.projectId)),
+	).resolves.toBe(true);
+	await expect(
+		withAppTx((tx) => reclaimLookupWorkbookUpload(tx, scope.projectId)),
+	).resolves.toBe(false);
+	const remaining =
+		await sql`SELECT 1 FROM lookup_bulk_reservations WHERE object_id=${id}`.execute(
+			h.db(),
+		);
+	expect(remaining.rows).toHaveLength(0);
+});

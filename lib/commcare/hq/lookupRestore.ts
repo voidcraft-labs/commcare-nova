@@ -142,6 +142,24 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 		defaultXMLVersion: "1.0",
 		forceXMLVersion: true,
 	});
+	let lastToken = 0;
+	let tagAttributes = 0;
+	const boundary = () => {
+		if (parser.position - lastToken > HQ_LOOKUP_PROJECTION_BYTES)
+			throw new RestoreReadError("too-large");
+		lastToken = parser.position;
+	};
+	parser.on("opentagstart", () => {
+		boundary();
+		tagAttributes = 0;
+	});
+	parser.on("attribute", () => {
+		boundary();
+		if (++tagAttributes > XML_DOCUMENT_MAX_NODES)
+			throw new RestoreReadError("too-large");
+	});
+	parser.on("comment", boundary);
+	parser.on("processinginstruction", boundary);
 	const names: string[] = [];
 	const scopeDeclarations: number[] = [];
 	let selectedNodes = 0,
@@ -190,9 +208,11 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 		throw new RestoreReadError();
 	});
 	parser.on("xmldecl", (decl) => {
+		boundary();
 		if (decl.version !== "1.0") throw new RestoreReadError();
 	});
 	parser.on("opentag", (tag) => {
+		boundary();
 		names.push(tag.local);
 		const depth = names.length;
 		const attrs = Object.values(tag.attributes);
@@ -366,6 +386,7 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 		}
 	});
 	const text = (value: string) => {
+		boundary();
 		if (scalar) {
 			countBytes(value);
 			scalar.value += value;
@@ -378,6 +399,7 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 	parser.on("text", text);
 	parser.on("cdata", text);
 	parser.on("closetag", () => {
+		boundary();
 		const depth = names.length;
 		if (scalar && scalar.depth === depth) {
 			if (scalar.key === "group-name" && group) group.name = scalar.value;
@@ -427,7 +449,15 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 	const decoder = new TextDecoder("utf-8", { fatal: true });
 	return {
 		chunk(bytes: Uint8Array) {
-			parser.write(decoder.decode(bytes, { stream: true }));
+			for (let offset = 0; offset < bytes.length; offset += 128 * 1024) {
+				parser.write(
+					decoder.decode(bytes.subarray(offset, offset + 128 * 1024), {
+						stream: true,
+					}),
+				);
+				if (parser.position - lastToken > HQ_LOOKUP_PROJECTION_BYTES)
+					throw new RestoreReadError("too-large");
+			}
 		},
 		finish() {
 			parser.write(decoder.decode()).close();
@@ -484,6 +514,11 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
  * recover historical state but cannot attest current assignments. */
 let restoresInFlight = 0;
 
+interface RestoreWorkBudget {
+	readonly maxBytes: number;
+	readonly deadlineMs: number;
+}
+
 async function readSelectedRestore(
 	creds: CommCareCredentials,
 	domain: string,
@@ -493,6 +528,7 @@ async function readSelectedRestore(
 		cancel?: AbortSignal;
 		previous?: LookupWorkerProjection;
 		binding: string;
+		work?: RestoreWorkBudget;
 	},
 ): Promise<
 	| (Omit<LookupWorkerProjection, "rows" | "indexedFields"> & {
@@ -559,8 +595,9 @@ async function readSelectedRestore(
 				try {
 					const reader = lookupRestoreReader(targets);
 					const result = await answer.consume(
-						HQ_LOOKUP_RESTORE_WORK_BYTES,
+						options.work?.maxBytes ?? HQ_LOOKUP_RESTORE_WORK_BYTES,
 						reader.chunk,
+						options.work ? "lookup-restore" : undefined,
 					);
 					if (result !== "read")
 						return result === "too-long"
@@ -618,7 +655,7 @@ async function readSelectedRestore(
 					previous,
 				};
 			},
-			60_000,
+			options.work?.deadlineMs ?? 60_000,
 			options.cancel,
 		);
 	} finally {
@@ -685,6 +722,7 @@ type LookupOwnershipRevisionOptions = {
 	readonly binding: string;
 	readonly since?: LookupRestoreCursor;
 	readonly cancel?: AbortSignal;
+	readonly work?: RestoreWorkBudget;
 };
 
 /** A full global fixture can be large. The restore parser verifies its framing
@@ -709,7 +747,12 @@ export async function readLookupOwnershipRevision(
 		domain,
 		[{ table, ...(table.isGlobal && { observeRow() {} }) }, { table: null }],
 		{ username: creds.username },
-		{ binding: options.binding, cancel: options.cancel, previous },
+		{
+			binding: options.binding,
+			cancel: options.cancel,
+			previous,
+			work: options.work,
+		},
 	);
 	if ("success" in result) return result;
 	if (
@@ -763,7 +806,7 @@ export async function stageFullWorkerLookupRows(
 	domain: string,
 	table: HqLookupTable,
 	worker: LookupWorker,
-	options: { binding: string; cancel?: AbortSignal },
+	options: { binding: string; cancel?: AbortSignal; work?: RestoreWorkBudget },
 	stage: (row: WorkerLookupRow) => void,
 ) {
 	let failed: { error: unknown } | undefined;

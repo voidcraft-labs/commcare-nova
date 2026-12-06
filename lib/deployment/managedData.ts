@@ -147,6 +147,7 @@ import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import {
 	assignedSourceReviewCursor,
 	beginSourceOwnershipReview,
+	scopedSourceWorkbookUpload,
 	transferAssignedSource,
 } from "./assignedSourceTransfer";
 import { deploymentNotFound } from "./errors";
@@ -1530,11 +1531,28 @@ function takeoverWorkbookSubject(
 	});
 }
 
-type TakeoverWorkbook = {
-	readonly bytes: Buffer;
+type TakeoverWorkbook = (
+	| { readonly bytes: Buffer }
+	| { readonly uploadId: string }
+) & {
 	readonly reviewToken: string;
 	readonly downloadedDuringReview: boolean;
 };
+
+export function takeoverWorkbookUploadAccess(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	grant: ProjectDataGrant,
+	reviewDigest: string,
+	token: string,
+) {
+	return scopedSourceWorkbookUpload(
+		{ scope, tableId, grant },
+		"transfer",
+		token,
+		takeoverWorkbookSubject(scope, tableId, reviewDigest),
+	);
+}
 
 /** Capture the source revision before the builder downloads their workbook. */
 export async function beginLookupTakeoverWorkbookReview(
@@ -1615,7 +1633,18 @@ export async function manageLookupTableInNova(
 			await transferAssignedSource(
 				{ scope, tableId, grant: dataGrant },
 				review,
-				renewedWorkbook.bytes,
+				"bytes" in renewedWorkbook
+					? renewedWorkbook.bytes
+					: {
+							uploadId: renewedWorkbook.uploadId,
+							access: takeoverWorkbookUploadAccess(
+								scope,
+								tableId,
+								dataGrant,
+								reviewDigest,
+								renewedWorkbook.reviewToken,
+							),
+						},
 				assignedSourceReviewCursor(
 					renewedWorkbook.reviewToken,
 					takeoverWorkbookSubject(scope, tableId, reviewDigest),

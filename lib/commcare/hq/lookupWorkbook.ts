@@ -1,8 +1,10 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { hqWorkbookNames } from "../lookup/selectedWorkbookNames";
 import type { HqFixtureRow, HqLookupTable } from "./lookupTables";
 
 const literalSheet = z.array(z.array(z.string()));
@@ -52,8 +54,9 @@ export function lookupWorkbookCandidates(sheets: Sheets) {
 
 function readWorkbookIndexes(
 	table: HqLookupTable,
-	definition: Sheets["definition"],
+	definition: readonly (readonly string[])[],
 ) {
+	requireMatch(definition.length === 2);
 	const [headers, values] = definition;
 	requireMatch(unique(headers));
 	const definitionHeaders = [DELETE, "table_id", "is_global?"];
@@ -88,19 +91,40 @@ function readWorkbookIndexes(
 	return indexed;
 }
 
+/** HQ's legacy Excel exporter replaces characters Excel cannot hold, then
+ * Openpyxl truncates strings to its cell limit. The administrative value
+ * remains authoritative. This projection is used only for worksheet evidence. */
+export function hqExportedCell(value: string) {
+	const dirty =
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: Match the pinned HQ Excel export's explicit code points.
+		/[\x00-\x08\x0b-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufdd0-\ufddf\ufffe-\uffff]/gu;
+	const cleaned = value.replace(dirty, "?");
+	if (cleaned.length <= 32_767) return cleaned;
+	return [...cleaned].slice(0, 32_767).join("");
+}
+
 /** Compare the workbook columns with each administrative row in native order.
  * Propertyless fields contribute their first value. For repeated fields the
  * header declares the largest occurrence count, which the rows must prove. */
 function selectedLookupRowVerifier(
 	table: HqLookupTable,
 	headers: readonly string[],
+	projectCell: (value: string) => string = (value) => value,
+	nativeLabels = false,
 ) {
 	requireMatch(
-		headers[0] === "UID" && headers[1] === DELETE && unique(headers),
+		headers[0] === "UID" &&
+			headers[1] === DELETE &&
+			(nativeLabels || unique(headers)),
 	);
 	let position = 2;
+	const labels = nativeLabels ? hqWorkbookNames(2000) : undefined;
+	labels?.use("UID");
+	labels?.use(DELETE);
 	const expectColumn = (header: string) =>
-		requireMatch(headers[position++] === header);
+		requireMatch(
+			headers[position++] === projectCell(labels ? labels.use(header) : header),
+		);
 	const fields = table.fields.map((name) => {
 		const properties = ownRecordValue(table.fieldProperties, name) ?? [];
 		const start = position;
@@ -109,9 +133,10 @@ function selectedLookupRowVerifier(
 			return { name, properties, start, occurrences: 0, observed: 0 };
 		}
 		let occurrences = 0;
-		while (
-			headers[position] === `${name}: ${properties[0]} ${occurrences + 1}`
-		) {
+		for (;;) {
+			const next = `${name}: ${properties[0]} ${occurrences + 1}`;
+			if (headers[position] !== projectCell(labels ? labels.peek(next) : next))
+				break;
 			occurrences++;
 			for (const property of properties)
 				expectColumn(`${name}: ${property} ${occurrences}`);
@@ -134,7 +159,38 @@ function selectedLookupRowVerifier(
 		ownerColumns.set(kind, { start, end: position });
 	}
 	requireMatch(position === headers.length);
+	const ownerNames = (cells: readonly string[]): WorkbookRowOwners => {
+		requireMatch(
+			cells.length === headers.length &&
+				/^[0-9a-f]{32}$/.test(cells[0]) &&
+				cells[1] === "N",
+		);
+		const names = (kind: LookupOwnerKind) => {
+			const columns = ownerColumns.get(kind);
+			requireMatch(columns !== undefined);
+			const result = cells.slice(columns.start, columns.end).filter(Boolean);
+			requireMatch(
+				unique(result) &&
+					(nativeLabels ||
+						result.every(
+							(name) =>
+								name.length <= 255 &&
+								[...name].every((c) => c.charCodeAt(0) >= 32),
+						)),
+			);
+			return result;
+		};
+		return {
+			rowId: cells[0],
+			owners: {
+				user: names("user"),
+				group: names("group"),
+				location: names("location"),
+			},
+		};
+	};
 	return {
+		ownerNames,
 		read(row: HqFixtureRow, cells: readonly string[]): WorkbookRowOwners {
 			requireMatch(
 				cells.length === headers.length &&
@@ -148,7 +204,7 @@ function selectedLookupRowVerifier(
 				if (field.properties.length === 0) {
 					const first =
 						typeof value === "string" ? value : (value[0]?.value ?? "");
-					requireMatch(cells[field.start] === first);
+					requireMatch(cells[field.start] === projectCell(first));
 					continue;
 				}
 				const values =
@@ -161,37 +217,18 @@ function selectedLookupRowVerifier(
 					for (const property of field.properties)
 						requireMatch(
 							cells[cell++] ===
-								(ownRecordValue(value?.properties, property) ?? ""),
+								projectCell(ownRecordValue(value?.properties, property) ?? ""),
 						);
-					requireMatch(cells[cell++] === (value?.value ?? ""));
+					requireMatch(cells[cell++] === projectCell(value?.value ?? ""));
 				}
 			}
 			for (const { name, index } of attributes) {
 				const value = ownRecordValue(row.itemAttributes, name);
-				requireMatch(typeof value === "string" && cells[index] === value);
-			}
-			const names = (kind: LookupOwnerKind) => {
-				const columns = ownerColumns.get(kind);
-				requireMatch(columns !== undefined);
-				const result = cells.slice(columns.start, columns.end).filter(Boolean);
 				requireMatch(
-					unique(result) &&
-						result.every(
-							(name) =>
-								name.length <= 255 &&
-								[...name].every((c) => c.charCodeAt(0) >= 32),
-						),
+					typeof value === "string" && cells[index] === projectCell(value),
 				);
-				return result;
-			};
-			return {
-				rowId: row.id,
-				owners: {
-					user: names("user"),
-					group: names("group"),
-					location: names("location"),
-				},
-			};
+			}
+			return ownerNames(cells);
 		},
 		finish() {
 			requireMatch(
@@ -217,14 +254,94 @@ export function observeLookupWorkbook(
 	return { indexedFields, owners, workbookDigest: canonicalJsonDigest(sheets) };
 }
 
+function rectangular(cells: readonly string[], columns: number) {
+	requireMatch(cells.length <= columns);
+	return Array.from({ length: columns }, (_, index) => cells[index] ?? "");
+}
+
+export async function* selectedWorkbookCandidateIds(
+	items: AsyncIterable<readonly string[]>,
+) {
+	let heading = true;
+	for await (const cells of items) {
+		if (heading) {
+			requireMatch(cells[0] === "UID" && cells[1] === DELETE);
+			heading = false;
+		} else {
+			requireMatch(/^[0-9a-f]{32}$/.test(cells[0]) && cells[1] === "N");
+			yield cells[0];
+		}
+	}
+	requireMatch(!heading);
+}
+
+/** Match a streamed workbook to the same ordered administrative inventory as
+ * an inline upload. A worksheet may leave literal empty cells unwritten.
+ * Claimed owners remain staging evidence until the last cell and source row
+ * have both been verified. The receipt hashes the same grid as inline reads. */
+export async function observeOrderedLookupWorkbookRows<InventoryWitness>(
+	table: HqLookupTable,
+	workbook: {
+		readonly definition: readonly string[][];
+		readonly items: AsyncIterable<readonly string[]>;
+	},
+	readInventory: (
+		verifyPage: (rows: readonly HqFixtureRow[]) => Promise<void>,
+	) => Promise<InventoryWitness>,
+	onOwner: (
+		owner: WorkbookRowOwners,
+		ordinal: number,
+		sourceRow: HqFixtureRow,
+	) => Promise<void>,
+) {
+	const [fields, definition] = workbook.definition;
+	requireMatch(workbook.definition.length === 2 && fields && definition);
+	const normalized = [fields, rectangular(definition, fields.length)];
+	const indexedFields = readWorkbookIndexes(table, normalized);
+	const items = workbook.items[Symbol.asyncIterator]();
+	try {
+		const header = await items.next();
+		requireMatch(!header.done);
+		const verifier = selectedLookupRowVerifier(
+			table,
+			header.value,
+			hqExportedCell,
+			true,
+		);
+		const digest = createHash("sha256");
+		digest.update(
+			`{"definition":${JSON.stringify(normalized)},"items":[${JSON.stringify(header.value)}`,
+		);
+		let count = 0;
+		const inventory = await readInventory(async (rows) => {
+			for (const row of rows) {
+				const item = await items.next();
+				requireMatch(!item.done && /^[0-9a-f]{32}$/.test(row.id));
+				const cells = rectangular(item.value, header.value.length);
+				digest.update(`,${JSON.stringify(cells)}`);
+				await onOwner(verifier.read(row, cells), count++, row);
+			}
+		});
+		requireMatch((await items.next()).done);
+		verifier.finish();
+		return {
+			count,
+			indexedFields,
+			inventory,
+			workbookDigest: digest.update("]}").digest("hex"),
+		};
+	} finally {
+		await items.return?.();
+	}
+}
+
 export type ResolvedLookupPrincipal = {
 	kind: LookupOwnerKind;
 	name: string;
 	id: string;
 };
 /** A name observed more than once must resolve to one exact identity. */
-export function bindWorkbookOwners(
-	observation: ReturnType<typeof observeLookupWorkbook>,
+export function workbookOwnerBinder(
 	principals: readonly ResolvedLookupPrincipal[],
 ) {
 	const byName = new Map<string, Set<string>>();
@@ -234,7 +351,7 @@ export function bindWorkbookOwners(
 		ids.add(principal.id);
 		byName.set(key, ids);
 	}
-	return observation.owners.map((row) => ({
+	return (row: WorkbookRowOwners) => ({
 		rowId: row.rowId,
 		owners: recordFromEntries(
 			lookupOwnerKinds.map(
@@ -249,5 +366,12 @@ export function bindWorkbookOwners(
 					] as const,
 			),
 		),
-	}));
+	});
+}
+
+export function bindWorkbookOwners(
+	observation: ReturnType<typeof observeLookupWorkbook>,
+	principals: readonly ResolvedLookupPrincipal[],
+) {
+	return observation.owners.map(workbookOwnerBinder(principals));
 }

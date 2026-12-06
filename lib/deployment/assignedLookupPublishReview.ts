@@ -25,7 +25,12 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
 import type { LookupScope } from "@/lib/lookup/types";
+import type { WorkbookAccess } from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import {
+	observeUploadedLookupAssignments,
+	workbookAssignmentIdentity,
+} from "./largeLookupWorkbookObservation";
 import { withObservedSelectedWorkbook } from "./managedLookupObservation";
 import { sessionManagementGrant } from "./sessionManagementGrant";
 
@@ -313,12 +318,60 @@ function assignmentReviewSessionDigest(sessionId: string): string {
 	return canonicalJsonDigest(["assigned-lookup-workbook-review", sessionId]);
 }
 
+export function assignedWorkbookUploadAccess(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	sessionId: string,
+	reviewId: string,
+): WorkbookAccess {
+	return {
+		scope,
+		tableId,
+		grant: { kind: "session", sessionId },
+		purpose: "publish",
+		review: reviewId,
+		async requireReview(tx) {
+			const find = () =>
+				tx
+					.selectFrom("assigned_lookup_publish_reviews")
+					.select(["evidence", "expires_at"])
+					.where("project_id", "=", scope.projectId)
+					.where("table_id", "=", tableId)
+					.where("actor_id", "=", scope.actorId)
+					.where("review_id", "=", reviewId);
+			const held = await find().executeTakeFirst();
+			const parsed = evidenceSchema.safeParse(held?.evidence);
+			if (
+				!held ||
+				!parsed.success ||
+				held.expires_at.getTime() <= Date.now() ||
+				parsed.data.sessionDigest !== assignmentReviewSessionDigest(sessionId)
+			)
+				return false;
+			const evidence = parsed.data;
+			const table = await requireCurrentTarget(
+				tx,
+				scope,
+				tableId,
+				evidence.target,
+				sessionId,
+				evidence.connection,
+			);
+			return (
+				table?.definitionRevision === evidence.definitionRevision &&
+				table.rowsRevision === evidence.rowsRevision &&
+				(await find().forShare().executeTakeFirst()) !== undefined
+			);
+		},
+	};
+}
+
 export async function inspectAssignedWorkbookReview(
 	scope: LookupScope,
 	tableId: LookupTableId,
 	selection: WorkbookReviewSelection,
 	sessionId: string,
-	bytes: Buffer,
+	workbook: Buffer | { uploadId: string },
 ) {
 	if (!roleAllowsApp(scope.role, "edit")) return unavailable;
 	const db = await getAppDb();
@@ -363,62 +416,83 @@ export async function inspectAssignedWorkbookReview(
 		return unavailable;
 	const lease = processMemoryMeter().open();
 	try {
-		return await runInLease(lease, () =>
-			withObservedSelectedWorkbook(
-				bytes,
+		return await runInLease(lease, async () => {
+			const hq = {
+				credentials: grant.creds,
+				domain: target.domain,
+				tag: target.tag,
+				remoteId: target.remoteId,
+				binding: selection.reviewId,
+				signal: lease.signal,
+			};
+			const accept = async (
+				table: Awaited<
+					ReturnType<typeof observeUploadedLookupAssignments>
+				>["table"],
+				observation: NonNullable<Evidence["observation"]>,
+			) => {
+				if (table.isGlobal) return unavailable;
+				const revision = await readAssignedLookupRevision(
+					grant.creds,
+					target.domain,
+					table,
+					{
+						binding: assignedLookupRevisionBinding(table),
+						since: evidence.cursor,
+						cancel: lease.signal,
+					},
+				);
+				if ("success" in revision || revision.changed) return unavailable;
+				const saved = await updateAssignedReview(
+					scope,
+					tableId,
+					selection,
+					evidence,
+					{
+						...evidence,
+						cursor: revision.cursor,
+						observation,
+						confirmed: false,
+					},
+					authorize,
+				);
+				return saved ? ({ ok: true, ...observation } as const) : unavailable;
+			};
+			if (Buffer.isBuffer(workbook)) {
+				return withObservedSelectedWorkbook(
+					workbook,
+					hq,
+					({ receipt, owners, table }) =>
+						accept(table, {
+							digest: receipt.workbookDigest,
+							assignmentDigest: canonicalJsonDigest(
+								owners.map(workbookAssignmentIdentity),
+							),
+							rows: receipt.rows,
+							assignedRows: receipt.assignedRows,
+							indexedFields: receipt.indexedFields,
+						}),
+				);
+			}
+			const access = assignedWorkbookUploadAccess(
+				scope,
+				tableId,
+				sessionId,
+				selection.reviewId,
+			);
+			const verified = await observeUploadedLookupAssignments(
+				access,
+				workbook.uploadId,
 				{
-					credentials: grant.creds,
-					domain: target.domain,
-					tag: target.tag,
-					remoteId: target.remoteId,
-					binding: selection.reviewId,
-					signal: lease.signal,
+					...hq,
+					async authorizePage() {
+						if (!(await withAppTx(access.requireReview)))
+							throw new Error("Assignment review changed.");
+					},
 				},
-				async ({ receipt, owners, table }) => {
-					if (table.isGlobal) return unavailable;
-					const revision = await readAssignedLookupRevision(
-						grant.creds,
-						target.domain,
-						table,
-						{
-							binding: assignedLookupRevisionBinding(table),
-							since: evidence.cursor,
-							cancel: lease.signal,
-						},
-					);
-					if ("success" in revision || revision.changed) return unavailable;
-					const observation = {
-						digest: receipt.workbookDigest,
-						assignmentDigest: canonicalJsonDigest(
-							owners.map(({ rowId, owners }) => [
-								rowId,
-								Object.entries(owners).map(([kind, entries]) => [
-									kind,
-									entries.map(({ id }) => id).sort(),
-								]),
-							]),
-						),
-						rows: receipt.rows,
-						assignedRows: receipt.assignedRows,
-						indexedFields: receipt.indexedFields,
-					};
-					const saved = await updateAssignedReview(
-						scope,
-						tableId,
-						selection,
-						evidence,
-						{
-							...evidence,
-							cursor: revision.cursor,
-							observation,
-							confirmed: false,
-						},
-						authorize,
-					);
-					return saved ? ({ ok: true, ...observation } as const) : unavailable;
-				},
-			),
-		);
+			);
+			return accept(verified.table, verified.observation);
+		});
 	} finally {
 		lease.end();
 	}

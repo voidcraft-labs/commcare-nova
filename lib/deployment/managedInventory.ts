@@ -1,4 +1,6 @@
 import "server-only";
+
+import { sql } from "kysely";
 import { decrypt } from "@/lib/commcare/encryption";
 import {
 	lookupSourceDefinitionDigest,
@@ -35,7 +37,7 @@ import {
 import { lookupFieldShapeObserver } from "./reading/projectData/lookupTables";
 import { withSourceBulkRead } from "./sourceReadBudget";
 
-function inventoryRow(row: HqFixtureRow): InventoryRow {
+export function inventoryRow(row: HqFixtureRow): InventoryRow {
 	return {
 		sourceId: row.id,
 		...(row.sortKey === undefined ? {} : { sortKey: row.sortKey }),
@@ -212,6 +214,20 @@ export async function inspectSourceInventory<T>(
 		origin.remoteId,
 		table.tag,
 		expectedGlobal,
+		() =>
+			withAppTx(async (tx) => {
+				const current = await lockInventoryScope(tx, access);
+				const generation = current.table.active_generation_id;
+				if (current.scopeDigest !== scopeDigest || !generation)
+					return undefined;
+				const result = await sql<{ source_id: string }>`
+				SELECT r.source_id FROM lookup_generation_rows r
+				JOIN lookup_generations g ON (g.project_id,g.table_id,g.id)=(r.project_id,r.table_id,r.generation_id)
+				WHERE r.project_id=${access.scope.projectId} AND r.table_id=${access.tableId}
+				AND r.generation_id=${generation} AND r.ordinal=0
+				AND g.state='complete' AND g.scope_digest=${scopeDigest}`.execute(tx);
+				return result.rows[0]?.source_id;
+			}),
 	);
 	if (verified === "distribution-changed")
 		throw new LookupError(

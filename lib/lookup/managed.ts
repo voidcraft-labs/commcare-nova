@@ -58,7 +58,7 @@ import {
 } from "./schema";
 import {
 	installSourceAssignments,
-	type SourceRowAssignment,
+	type SourceAssignments,
 } from "./sourceAssignments";
 import type {
 	LookupAuthoringBatchReceipt,
@@ -1705,7 +1705,7 @@ export async function takeOverManagedLookupTableInTransaction(
 			readonly baseToken: string;
 			readonly continuationToken: string;
 		};
-		readonly assignments?: readonly SourceRowAssignment[];
+		readonly assignments?: SourceAssignments;
 		readonly generation?: {
 			access: InventoryAccess;
 			evidence: TransferGenerationEvidence;

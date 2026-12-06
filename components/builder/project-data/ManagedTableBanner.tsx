@@ -55,6 +55,7 @@ import type { ProjectDataWorkspace } from "./ProjectDataWorkspaceProvider";
 import { managedTableBannerModel } from "./projectDataModel";
 import { SourceAccessDialog } from "./SourceAccessDialog";
 import { SourceInventoryDialog } from "./SourceInventoryDialog";
+import { useSelectedWorkbookUpload } from "./uploadSelectedLookupWorkbook";
 import { useManagedLookupTableView, useManifestEntry } from "./useProjectData";
 
 const TRANSPORT_FAILURE =
@@ -67,6 +68,7 @@ export function ManagedTableBanner({
 	table: LookupTableSnapshot;
 	workspace: ProjectDataWorkspace;
 }) {
+	const uploadWorkbook = useSelectedWorkbookUpload(table.projectId, table.id);
 	const hq = useManifestEntry(table.id)?.hq ?? table.hq;
 	const view = useManagedLookupTableView(table);
 	const canEdit = useProjectCanEdit();
@@ -371,6 +373,16 @@ export function ManagedTableBanner({
 										loaded.reviewDigest,
 									)
 							: undefined
+					}
+					stageWorkbook={(token, file) =>
+						uploadWorkbook(
+							{
+								purpose: "takeover",
+								review: token,
+								reviewDigest: loaded.reviewDigest,
+							},
+							file,
+						)
 					}
 					open
 					tableName={table.name}

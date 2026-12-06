@@ -12,6 +12,7 @@ import {
 } from "@/lib/lookup/generations/read";
 import type { InventoryAccess } from "@/lib/lookup/generations/scope";
 import { cancelInventory } from "@/lib/lookup/generations/store";
+import { HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED } from "@/lib/publish/managedData";
 import { inspectManagedLookupWorker } from "./managedData";
 import { inspectSourceInventory } from "./managedInventory";
 import {
@@ -21,6 +22,10 @@ import {
 	sourceWorkbookBytes,
 	workerInspection,
 } from "./managedLookupObservation";
+import {
+	beginSourceLookupWorkbookCheck,
+	recordSourceLookupWorkbookCheck,
+} from "./reviewSourceLookupWorkbook";
 
 const cursorSchema = z.strictObject({
 	generationId: z.uuid(),
@@ -113,12 +118,44 @@ export async function inspectManagedLookupWorkerAction(
 		return { inspection: workerInspection(result.worker) };
 	});
 }
+export async function beginSourceLookupWorkbookCheckAction(
+	projectId: string,
+	tableId: string,
+) {
+	return authorized(projectId, tableId, async (access) => ({
+		token: await beginSourceLookupWorkbookCheck(access),
+	}));
+}
+
 export async function attestSourceWorkbookAction(
 	projectId: string,
 	tableId: string,
 	form: FormData,
 ) {
 	return authorized(projectId, tableId, async (access) => {
+		const uploadId = z.uuid().safeParse(form.get("uploadId"));
+		if (uploadId.success) {
+			if (form.get("confirmedCurrentWorkbook") !== "true")
+				throw new LookupError(
+					"invalid_input",
+					HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
+				);
+			const token = z
+				.string()
+				.min(1)
+				.max(2048)
+				.safeParse(form.get("sourceReviewToken"));
+			if (!token.success)
+				throw new LookupError("invalid_input", unavailable.message);
+			return {
+				receipt: await recordSourceLookupWorkbookCheck(
+					access,
+					uploadId.data,
+					token.data,
+					form.get("refreshInventory") === "true",
+				),
+			};
+		}
 		const file = form.get("workbook");
 		if (
 			!(file instanceof File) ||

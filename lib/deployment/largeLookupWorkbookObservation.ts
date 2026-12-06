@@ -1,0 +1,283 @@
+import "server-only";
+
+import { createHash } from "node:crypto";
+import type { CommCareCredentials } from "@/lib/commcare/hq/http";
+import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
+import { resolvePagedWorkbookOwners } from "@/lib/commcare/hq/lookupOwners";
+import {
+	streamHqLookupTable,
+	streamHqLookupWorkbookCandidates,
+} from "@/lib/commcare/hq/lookupSource";
+import {
+	type HqFixtureRow,
+	type HqLookupTable,
+	listHqLookupTables,
+} from "@/lib/commcare/hq/lookupTables";
+import {
+	hqExportedCell,
+	LookupWorkbookMismatch,
+	lookupOwnerKinds,
+	observeOrderedLookupWorkbookRows,
+	selectedWorkbookCandidateIds,
+	type WorkbookRowOwners,
+} from "@/lib/commcare/hq/lookupWorkbook";
+import { withSelectedLookupWorkbookArchive } from "@/lib/commcare/hq/lookupWorkbookArchive";
+import { streamingLookupRowsDigest } from "@/lib/commcare/lookup/rowsDigest";
+import { withAppTx } from "@/lib/db/pg";
+import { LookupError } from "@/lib/lookup/errors";
+import {
+	appendWorkbookOwnerObservation,
+	bindWorkbookOwnerNames,
+	type ObservedWorkbookOwnerRow,
+	openWorkbookOwnerObservation,
+	readLookupWorkbookUpload,
+	readWorkbookOwnerNamePage,
+	readWorkbookOwnerObservationPage,
+	reclaimSupersededWorkbookEvidence,
+	releaseWorkbookObservationSlot,
+	requireWorkbookOwnerNames,
+	type WorkbookAccess,
+} from "@/lib/lookup/workbookUpload/store";
+import type { RandomAccessBytes } from "@/lib/media/randomAccess";
+import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { canonicalLookupObservation } from "./hqResourceBaseline";
+import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
+
+export function workbookAssignmentIdentity({
+	rowId,
+	owners,
+}: SelectedWorkbookEvidence["owners"][number]) {
+	return [
+		rowId,
+		lookupOwnerKinds.map((kind) => [
+			kind,
+			owners[kind].map(({ id }) => id).sort(),
+		]),
+	];
+}
+
+class WorkbookFixtureListUnavailable extends LookupWorkbookMismatch {}
+
+/** An immutable upload is read twice. First compare every worksheet row
+ * with HQ's independent authoritative inventory. Then resolve its observed
+ * name set and hash the ordered owner identities without retaining the rows. */
+async function observeLargeLookupAssignments(
+	source: RandomAccessBytes,
+	target: {
+		credentials: CommCareCredentials;
+		domain: string;
+		tag: string;
+		remoteId: string;
+		signal: AbortSignal;
+		authorizePage: () => Promise<void>;
+	},
+	stage?: (item: {
+		owner: WorkbookRowOwners;
+		sourceRow: HqFixtureRow;
+		table: HqLookupTable;
+		ordinal: number;
+	}) => Promise<void>,
+	detailsOnly = false,
+) {
+	const { credentials, domain, tag, remoteId, signal, authorizePage } = target;
+	const archiveOptions = { maxDecodedBytes: 64 * 1024 ** 3, signal };
+	await authorizePage();
+	const list = await listHqLookupTables(credentials, domain, {
+		cancel: signal,
+	});
+	if ("success" in list) throw new LookupWorkbookMismatch();
+	const matches = list.filter((item) => item.tag === tag);
+	const [table] = matches;
+	if (matches.length !== 1 || !table || table.id !== remoteId)
+		throw new LookupWorkbookMismatch();
+	const sourceRows = streamingLookupRowsDigest();
+	const observation = await withSelectedLookupWorkbookArchive(
+		source,
+		tag,
+		archiveOptions,
+		(workbook) =>
+			observeOrderedLookupWorkbookRows(
+				table,
+				workbook,
+				async (verifyPage) => {
+					const limits = {
+						cancel: signal,
+						maxBytes: 64 * 1024 ** 3,
+						deadlineMs: Math.max(
+							1000,
+							(RUNTIME_CAPABILITIES.cloudRunRequestSeconds - 30) * 1000,
+						),
+						authorizePage,
+					};
+					if (detailsOnly) {
+						const pass = (observe: (row: HqFixtureRow) => Promise<void>) =>
+							withSelectedLookupWorkbookArchive(
+								source,
+								tag,
+								archiveOptions,
+								async ({ items }) => {
+									const result = await streamHqLookupWorkbookCandidates(
+										credentials,
+										domain,
+										table,
+										selectedWorkbookCandidateIds(items),
+										{ ...limits, observe },
+									);
+									if ("success" in result) throw new LookupWorkbookMismatch();
+									return result;
+								},
+							);
+						const first = await pass((row) => verifyPage([row]));
+						const second = await pass(async (row) => {
+							sourceRows.row(row);
+						});
+						if (first.throughDigest !== second.throughDigest)
+							throw new LookupWorkbookMismatch();
+						return second;
+					}
+					let listUnavailable = false;
+					const result = await streamHqLookupTable(credentials, domain, table, {
+						...limits,
+						maxRequests: 2_110_000,
+						onNativeListFailure() {
+							listUnavailable = true;
+						},
+						verifyRow: (row) => sourceRows.row(row),
+						async stage(page) {
+							await verifyPage(page.rows);
+							return true;
+						},
+					});
+					if (listUnavailable) throw new WorkbookFixtureListUnavailable();
+					if ("success" in result) throw new LookupWorkbookMismatch();
+					return result;
+				},
+				async (owner, ordinal, sourceRow) => {
+					if (stage) await stage({ owner, ordinal, sourceRow, table });
+				},
+			),
+	);
+	if (observation.count !== observation.inventory.totalCount)
+		throw new LookupWorkbookMismatch();
+	const rows = sourceRows.finish();
+	if (rows.count !== observation.count) throw new LookupWorkbookMismatch();
+	return {
+		table,
+		receipt: {
+			source: "selected-workbook" as const,
+			tag,
+			domain,
+			server: credentials.server,
+			remoteId,
+			observedAt: new Date().toISOString(),
+			rows: rows.count,
+			indexedFields: observation.indexedFields,
+			workbookDigest: observation.workbookDigest,
+			definitionDigest: observation.inventory.definitionDigest,
+			contentDigest: canonicalLookupObservation(table, rows.count, rows.digest)
+				.digest,
+		},
+	};
+}
+
+/** Unique ordered IDs and worker-row evidence live in private SQL pages.
+ * Keeping them with the staged archive lets an ownership transfer compare
+ * the worker fixtures and then install assignments without a row array. */
+export async function observeUploadedLookupAssignments(
+	access: WorkbookAccess,
+	uploadId: string,
+	target: Parameters<typeof observeLargeLookupAssignments>[1],
+) {
+	const source = await readLookupWorkbookUpload(access, uploadId);
+	const inspect = async (detailsOnly: boolean) => {
+		const { attempt, reservation } = await openWorkbookOwnerObservation(
+			access,
+			uploadId,
+		);
+		try {
+			while (await reclaimSupersededWorkbookEvidence(access, uploadId, attempt))
+				target.signal.throwIfAborted();
+			let page: ObservedWorkbookOwnerRow[] = [];
+			let bytes = 0;
+			const flush = async () => {
+				await appendWorkbookOwnerObservation(access, uploadId, attempt, page);
+				page = [];
+				bytes = 0;
+			};
+			const verified = await observeLargeLookupAssignments(
+				source,
+				target,
+				async ({ owner, sourceRow, ordinal, table }) => {
+					const worker = lookupDeviceRow(table, sourceRow);
+					if (!worker) throw new LookupWorkbookMismatch();
+					const row = {
+						...owner,
+						ordinal,
+						workerDigest: canonicalJsonDigest(worker),
+					};
+					page.push(row);
+					bytes += Buffer.byteLength(JSON.stringify(row));
+					if (page.length === 128 || bytes >= 256 * 1024) await flush();
+				},
+				detailsOnly,
+			);
+			await flush();
+			await target.authorizePage();
+			await resolvePagedWorkbookOwners(target.credentials, target.domain, {
+				cancel: target.signal,
+				projectName: hqExportedCell,
+				readNames: (kind, after) =>
+					readWorkbookOwnerNamePage(access, uploadId, attempt, kind, after),
+				bindNames: (kind, names) =>
+					bindWorkbookOwnerNames(access, uploadId, attempt, kind, names),
+			});
+			await requireWorkbookOwnerNames(access, uploadId, attempt);
+			const digest = createHash("sha256").update("[");
+			let count = 0;
+			let assignedRows = 0;
+			for (;;) {
+				const page = await withAppTx((tx) =>
+					readWorkbookOwnerObservationPage<
+						SelectedWorkbookEvidence["owners"][number]["owners"]
+					>(tx, access, uploadId, attempt, count),
+				);
+				if (!page.length) break;
+				for (const bound of page) {
+					if (bound.ordinal !== count) throw new LookupWorkbookMismatch();
+					if (lookupOwnerKinds.some((kind) => bound.owners[kind].length !== 0))
+						assignedRows++;
+					if (count++ !== 0) digest.update(",");
+					digest.update(JSON.stringify(workbookAssignmentIdentity(bound)));
+				}
+			}
+			if (count !== verified.receipt.rows) throw new LookupWorkbookMismatch();
+			return {
+				...verified,
+				attempt,
+				receipt: { ...verified.receipt, assignedRows },
+				observation: {
+					digest: verified.receipt.workbookDigest,
+					assignmentDigest: digest.update("]").digest("hex"),
+					rows: count,
+					assignedRows,
+					indexedFields: verified.receipt.indexedFields,
+				},
+			};
+		} finally {
+			await releaseWorkbookObservationSlot(reservation);
+		}
+	};
+	try {
+		try {
+			return await inspect(false);
+		} catch (error) {
+			if (!(error instanceof WorkbookFixtureListUnavailable)) throw error;
+			return await inspect(true);
+		}
+	} catch (error) {
+		if (error instanceof LookupWorkbookMismatch)
+			throw new LookupError("invalid_input", error.message);
+		throw error;
+	}
+}

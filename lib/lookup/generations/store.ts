@@ -261,6 +261,7 @@ export async function promoteInventory(
 	},
 	canonical: Readonly<Record<string, unknown>>,
 	definition?: ManagedLookupContent,
+	beforePromote?: (tx: Transaction<AppDatabase>) => Promise<void>,
 ) {
 	const { scope, tableId } = run.access;
 	return withAppTx(async (tx) => {
@@ -276,6 +277,7 @@ export async function promoteInventory(
 			witness.offset !== Number(gen.next_ordinal)
 		)
 			throw stagedConflict();
+		await beforePromote?.(tx);
 		if (
 			locked.table.active_generation_id &&
 			locked.table.hq_canonical?.digest === canonical.digest
