@@ -4,7 +4,7 @@ import {
 	SYSTEM_DATETIME_CASE_PROPERTIES,
 } from "../standardCaseProperties";
 import { isReadableTemporalValue } from "../temporalValues";
-import { canonicalIntegerText, literalShape } from "./ruleSets";
+import { literalShape } from "./ruleSets";
 import type { Expression } from "./types";
 
 /** HQ first attempts a decimal floating point number, then a date or an
@@ -65,6 +65,11 @@ export function searchIndexedComparison(
 		right.term.serverNumber === true;
 	if (equality) {
 		if (serverNumber) return "exact-text";
+		if (
+			(leftType === "int" || leftType === "decimal" || leftType === "text") &&
+			(rightType === "int" || rightType === "decimal")
+		)
+			return "exact-text";
 		// HQ sends numeric literals to the exact text index of a custom date.
 		// The wire emits a plain decimal. Preview compares its Elasticsearch
 		// keyword spelling, which can use an exponent. Calendar dates stay on
@@ -83,17 +88,18 @@ export function searchIndexedComparison(
 		if (rightType !== "text") return;
 		if (leftType === "datetime") return "exact-text";
 		if (!STORED_TEXT_EQUALITY_TYPES.has(leftType)) return;
-		// A whole number written as text keeps Nova's own comparison of the
-		// two numbers (`ruleSets.ts::coercedEquality`), which the device reads
-		// the same way.
-		if (
-			leftType === "int" &&
-			typeof value === "string" &&
-			canonicalIntegerText(value) !== undefined
-		)
-			return;
 		return "exact-text";
 	}
+	if (
+		(leftType === "int" || leftType === "decimal") &&
+		(rightType === "int" || rightType === "decimal")
+	)
+		return "number";
+	if (
+		(leftType === "date" || leftType === "datetime") &&
+		(rightType === "date" || rightType === "datetime")
+	)
+		return rightType;
 	// A literal number orders stored numeric values in HQ’s numeric index.
 	// A calendar date has no numeric index value.
 	if (

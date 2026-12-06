@@ -5,9 +5,11 @@ import {
 	ancestorPath,
 	dateLiteral,
 	datetimeLiteral,
+	eq,
 	formField,
 	gt,
 	literal,
+	neq,
 	prop,
 	relationStep,
 	selfPath,
@@ -143,6 +145,7 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 		.values(
 			[
 				["valid", "007", "22.5", "2026-04-07"],
+				["plain number", "7", "25", "2026-04-07T12:00:00.000000Z"],
 				["fraction", "3.5", "2.5e1", "2026-04-06"],
 				["old text", "not measured", "blue", "not supplied"],
 				["invalid special values", "NaN", "Infinity", "2026-02-30"],
@@ -158,22 +161,41 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 		)
 		.execute();
 	const search = makeCtx(db, { currentCaseType: "patient" });
-	for (const [property, boundary, expected] of [
-		["age", term(literal(3)), ["fraction", "valid"]],
-		["bmi", term(literal(22)), ["fraction", "valid"]],
+	const age = term(prop("patient", "age"));
+	const bmi = term(prop("patient", "bmi"));
+	const dob = term(prop("patient", "dob"));
+	for (const [reading, condition, expected] of [
+		["search", gt(age, literal(3)), ["fraction", "plain number", "valid"]],
+		["search", gt(bmi, literal(22)), ["fraction", "plain number", "valid"]],
+		["search", eq(age, literal(7)), ["plain number"]],
+		["search", eq(bmi, literal(25)), ["plain number"]],
 		[
-			"dob",
-			term(dateLiteral("2026-04-06")),
-			["calendar text in a number", "valid"],
+			"search",
+			neq(age, literal(7)),
+			[
+				"calendar text in a number",
+				"fraction",
+				"invalid special values",
+				"old text",
+				"valid",
+			],
+		],
+		[
+			"search",
+			gt(dob, term(dateLiteral("2026-04-06"))),
+			["calendar text in a number", "plain number", "valid"],
+		],
+		[
+			"results",
+			gt(age, literal(3)),
+			["calendar text in a number", "fraction", "plain number", "valid"],
 		],
 	] as const) {
 		const result = await db
 			.selectFrom("cases as c")
 			.select("c.case_id")
 			.where("c.app_id", "=", APP_ID)
-			.where(
-				compilePredicate(gt(term(prop("patient", property)), boundary), search),
-			)
+			.where(compilePredicate(condition, { ...search, reading }))
 			.orderBy("c.case_id")
 			.execute();
 		expect(result.map((row) => row.case_id)).toEqual(expected);

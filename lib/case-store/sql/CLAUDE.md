@@ -55,6 +55,12 @@ through the projection `lib/commcare/suite/case-search/xpathQuery.ts` reads for
 the wire. Calculated columns and sort keys, ordinary and grouped, compile under
 the columns half, the filter under the filter half.
 
+For a custom numeric property, Search ranges read HQ's numeric index and
+equality reads its exact saved spelling. Calendar ranges use the date index,
+which can also contain a retained timestamp. A row with incompatible text
+can coexist with the matching rows for a range. The device's Results filter
+uses Core's numeric conversion and omits nonnumeric values from comparisons.
+
 A restored case type uses Core’s boundary trim for local list membership,
 case-type expressions, related records and the signed form selection. HQ
 keeps the submitted type for Search and server processing. PostgreSQL

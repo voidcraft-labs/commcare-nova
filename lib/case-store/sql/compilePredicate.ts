@@ -629,7 +629,22 @@ function compileEquality(
 			}
 		}
 	}
-	const coerced = coercedEqualityOf(left, right, ctx);
+	const indexedEquality =
+		ctx.reading === "search" &&
+		left.kind === "term" &&
+		left.term.kind === "prop"
+			? searchIndexedComparison(
+					true,
+					left,
+					scalarDataType(typeOf(left, recordQueryContextFor(ctx))?.data),
+					right,
+					scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data),
+				)
+			: undefined;
+	const coerced =
+		indexedEquality === undefined
+			? coercedEqualityOf(left, right, ctx)
+			: undefined;
 	if (coerced?.kind === "integer-text")
 		return compileEquality(coerced.number, coerced.literal, ctx);
 	if (coerced?.kind === "text-number")
@@ -957,24 +972,13 @@ function compileOrderedComparison(
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
 		const rightType = scalarDataType(typeOf(right, typing)?.data);
-		// HQ does not attach the app's property declaration to the ES query.
-		// An authored numeric field can contain text carried across a retype.
-		const numberProperty = leftType === "int" || leftType === "decimal";
-		let mode =
-			numberProperty &&
-			(rightType === "int" ||
-				rightType === "decimal" ||
-				(rightType === "text" && operator === "="))
-				? operator === "="
-					? ("exact-text" as const)
-					: ("number" as const)
-				: searchIndexedComparison(
-						operator === "=",
-						left,
-						leftType,
-						right,
-						rightType,
-					);
+		let mode = searchIndexedComparison(
+			operator === "=",
+			left,
+			leftType,
+			right,
+			rightType,
+		);
 		if (mode === "runtime") {
 			const concrete = decidedListItem(right, ctx);
 			mode =
@@ -1001,29 +1005,24 @@ function compileOrderedComparison(
 				typeof right.term.value === "string"
 			)
 				return eb(raw, operator, eb.val(serverNumberKeyword(right.term.value)));
-			if (
-				mode === "exact-text" &&
-				(leftType === "date" || numberProperty) &&
-				right.kind === "term" &&
-				right.term.kind === "literal" &&
-				typeof right.term.value === "number"
-			) {
+			const exactValue =
+				mode === "exact-text" ? decidedListItem(right, ctx) : undefined;
+			if (typeof exactValue === "number") {
 				// Elasticsearch matches the integer's plain text or the
 				// double's JVM string against the keyword field.
 				return eb(
 					raw,
 					operator,
 					eb.val(
-						Number.isInteger(right.term.value)
-							? formatNumeric(right.term.value)
-							: openJdk17DoubleToString(right.term.value),
+						Number.isInteger(exactValue)
+							? formatNumeric(exactValue)
+							: openJdk17DoubleToString(exactValue),
 					),
 				);
 			}
 			if (mode === "exact-text" && rightType === "time") {
-				const spelling = decidedListItem(right, ctx);
-				if (typeof spelling === "string")
-					return eb(raw, operator, eb.val(spelling));
+				if (typeof exactValue === "string")
+					return eb(raw, operator, eb.val(exactValue));
 			}
 			const bound = compileExpression(right, expressionContextFor(ctx));
 			if (mode === "exact-text")
