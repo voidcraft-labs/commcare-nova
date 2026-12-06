@@ -208,7 +208,7 @@ def test_existing_case_can_receive_an_unguarded_raw_owner_after_another_write(
                  ("visit-", "", "visit-"), id="two-fresh-branches"),
 ])
 def test_fresh_create_applies_the_initial_owner_before_a_guarded_effect_in_the_same_block(
-    hq, core_runner, editor_driver, tmp_path
+    hq, core_runner, editor_driver, tmp_path, id_xpath, prefixes,
 ):
     from corehq.apps.users.models import CommCareUser
     from corehq.apps.users.util import format_username
