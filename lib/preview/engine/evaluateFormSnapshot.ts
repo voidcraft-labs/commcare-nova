@@ -254,9 +254,20 @@ async function runFormSnapshot(
 		if (pendingRecords.size === 0) break;
 		if (pendingRecords.delete(row.case_id)) rowsById.set(row.case_id, row);
 	}
+	// A shared Advanced entry can replace its owning case selection. Its
+	// launch menu still supplies the route, including the route's Search.
+	const sharedEntry = doc.forms[input.formUuid].shadowOf !== undefined;
 	for (const id of ids) {
 		const row = rowsById.get(id);
-		if (!row || !menuOffersRecordType(module, row.case_type))
+		if (
+			!row ||
+			!(sharedEntry
+				? row.case_type === record.caseType ||
+					record.menu?.caseListConfig?.additionalCaseTypes?.includes(
+						row.case_type,
+					)
+				: menuOffersRecordType(module, row.case_type))
+		)
 			throw new FormEvaluationInputError(
 				"A selected record is unavailable to this worker or has a different type.",
 			);
