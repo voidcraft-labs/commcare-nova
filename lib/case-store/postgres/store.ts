@@ -7856,6 +7856,11 @@ function projectDeviceWrites(
 			if (writes === undefined) return after;
 			const before = opening.get(after.case_id) ?? after;
 			const properties = { ...before.properties };
+			const savedProperties = { ...before.saved_case_properties };
+			for (const key of writes.savedProperties) {
+				const value = after.saved_case_properties?.[key];
+				if (value !== undefined) savedProperties[key] = value;
+			}
 			const legacyTimeTags = { ...before.legacy_time_tags };
 			for (const key of writes.properties) {
 				delete legacyTimeTags[key];
@@ -7886,6 +7891,9 @@ function projectDeviceWrites(
 					deviceLocalModifiedOn: true as const,
 				}),
 				properties,
+				...(Object.keys(savedProperties).length > 0 && {
+					saved_case_properties: savedProperties,
+				}),
 				...(before.legacy_time_tags !== undefined && {
 					legacy_time_tags: legacyTimeTags,
 				}),
@@ -7946,6 +7954,8 @@ function devicePatch(
 				location_id: submittedLocation,
 				external_id: _externalId,
 				owner_id: _ownerId,
+				status: savedStatus,
+				last_modified: savedLastModified,
 				...propertySpellings
 			} = spellings ?? {};
 			const columns = changes.get(row.case_id)?.columns;
@@ -8008,6 +8018,16 @@ function devicePatch(
 				...(external !== undefined && { external_id: external }),
 				...(typeof submittedName === "string" && { case_name: submittedName }),
 				...(typeof submittedType === "string" && { case_type: submittedType }),
+				...((typeof savedStatus === "string" ||
+					typeof savedLastModified === "string") && {
+					saved_case_properties: {
+						...row.saved_case_properties,
+						...(typeof savedStatus === "string" && { status: savedStatus }),
+						...(typeof savedLastModified === "string" && {
+							last_modified: savedLastModified,
+						}),
+					},
+				}),
 				...(typeof submittedLocation === "string" && {
 					location_id: submittedLocation,
 				}),

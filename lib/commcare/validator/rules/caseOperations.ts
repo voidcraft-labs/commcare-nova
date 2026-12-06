@@ -76,6 +76,7 @@ import {
 	isFacetWriteThroughIndex,
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
+	isSavedCasePropertySharingMetadata,
 	isSavedFormCustomCaseProperty,
 	isStandardCaseListProperty,
 	isWritableStandardCaseOperationProperty,
@@ -1914,7 +1915,8 @@ function validateWriteProperty(
 		(declared === true ||
 			isWritableStandardCaseOperationProperty(property) ||
 			(operation.placement?.kind === "save-to-case" &&
-				isDeviceOnlySavedCaseUpdateProperty(property)))
+				(isDeviceOnlySavedCaseUpdateProperty(property) ||
+					isSavedCasePropertySharingMetadata(property))))
 	)
 		return;
 	errors.push(

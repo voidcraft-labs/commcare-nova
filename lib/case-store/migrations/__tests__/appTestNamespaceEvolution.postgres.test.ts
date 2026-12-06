@@ -8,6 +8,7 @@ import type { Database } from "../../sql/database";
 import { caseStoreMigrations } from "..";
 import * as disposalConstraints from "../20260930020000_app_test_disposal_constraints";
 import * as lookupDefinitions from "../20261004000000_app_test_lookup_definitions";
+import * as savedCaseProperties from "../20261210100000_saved_case_properties";
 
 function predecessorDatabase(before: string) {
 	return setupPerTestDatabase({
@@ -160,5 +161,50 @@ describe("app-test disposal migration at its predecessor schema", () => {
 				)
 			).rows,
 		).toEqual([]);
+	});
+});
+
+describe("saved case properties alongside metadata", () => {
+	const fixture = predecessorDatabase("20261210100000_saved_case_properties");
+	it("adds independent storage to existing and newly created App Tests", async () => {
+		const before = appTestNamespace(await createNamespace(fixture.db));
+		await sql`INSERT INTO ${sql.id(before, "apps")} (id, owner, project_id, app_name, app_name_lower)
+			VALUES ('app', 'author', 'project', 'Migration', 'migration')`.execute(
+			fixture.db,
+		);
+		await sql`INSERT INTO ${sql.id(before, "cases")} (case_id, app_id, project_id, case_type, case_name, owner_id, status, properties)
+			VALUES ('case', 'app', 'project', 'equipment', 'Pump', 'worker', 'open', '{"group":"north"}')`.execute(
+			fixture.db,
+		);
+		await fixture.db.transaction().execute(savedCaseProperties.up);
+		const after = appTestNamespace(await createNamespace(fixture.db));
+		for (const schema of ["nova_case_runtime", before, after]) {
+			const result = await sql`
+				SELECT is_nullable, data_type, column_default
+				FROM information_schema.columns
+				WHERE table_schema=${schema} AND table_name='cases' AND column_name='saved_case_properties'
+			`.execute(fixture.db);
+			expect(result.rows).toEqual([
+				{
+					is_nullable: "NO",
+					data_type: "jsonb",
+					column_default: "'{}'::jsonb",
+				},
+			]);
+		}
+		expect(
+			(
+				await sql`SELECT status, properties, saved_case_properties
+			FROM ${sql.id(before, "cases")} WHERE case_id = 'case'`.execute(
+					fixture.db,
+				)
+			).rows,
+		).toEqual([
+			{
+				status: "open",
+				properties: { group: "north" },
+				saved_case_properties: {},
+			},
+		]);
 	});
 });

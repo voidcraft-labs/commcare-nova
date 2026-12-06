@@ -1332,6 +1332,11 @@ describe("engine → builder → executor acceptance", () => {
 						},
 						{ property: "user_id", value: term(literal("  Custom user  ")) },
 						{ property: "closed", value: term(formField(note)) },
+						{ property: "status", value: term(formField(note)) },
+						{
+							property: "last_modified",
+							value: term(literal("Roster updated")),
+						},
 						{ property: "op_status", value: term(literal("Reviewed")) },
 					],
 				},
@@ -1397,6 +1402,10 @@ describe("engine → builder → executor acceptance", () => {
 			expect(saved?.case_name).toBe(answer);
 			expect(saved?.case_id).toBe(SESSION_CASE);
 			expect(saved?.status).toBe("open");
+			expect(saved?.saved_case_properties).toEqual({
+				status: answer,
+				last_modified: "Roster updated",
+			});
 			expect(saved?.properties).toEqual({
 				closed: answer,
 				op_status: "Reviewed",
@@ -1405,6 +1414,11 @@ describe("engine → builder → executor acceptance", () => {
 				(row) => row.case_id === SESSION_CASE,
 			);
 			expect(local?.case_name).toBe(rename ? "Device name" : "Ada");
+			expect(local?.status).toBe("open");
+			expect(local?.saved_case_properties).toEqual({
+				status: answer,
+				last_modified: "Roster updated",
+			});
 			expect(local?.properties).toMatchObject({
 				case_id: "Custom id",
 				date_modified: "Custom date",
@@ -1413,9 +1427,17 @@ describe("engine → builder → executor acceptance", () => {
 				name: answer.trim(),
 			});
 			const afterSync = await store.readDeviceCaseDatabase(restore);
-			expect(
-				afterSync.rows.find((row) => row.case_id === SESSION_CASE)?.properties,
-			).toEqual({ closed: answer, op_status: "Reviewed" });
+			const restoredRow = afterSync.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			);
+			expect(restoredRow).toMatchObject({
+				status: "open",
+				properties: { closed: answer, op_status: "Reviewed" },
+				saved_case_properties: {
+					status: answer,
+					last_modified: "Roster updated",
+				},
+			});
 		},
 	);
 

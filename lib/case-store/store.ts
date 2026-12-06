@@ -159,11 +159,14 @@ export type CaseRow = Omit<
 	| "closed_by"
 	| "opened_by"
 	| "legacy_time_tags"
+	| "saved_case_properties"
 > & {
 	readonly location_id?: string | null;
 	readonly modified_by?: string | null;
 	readonly closed_by?: string | null;
 	readonly opened_by?: string | null;
+	/** Absent from receipts written before saved properties could share these names. */
+	readonly saved_case_properties?: Readonly<Record<string, string>>;
 	/** The migration's exact old clock spellings, optional in saved receipts. */
 	readonly legacy_time_tags?: Readonly<Record<string, string>>;
 	/** Properties holding numeric JSON that the device renders as Java decimals. */
@@ -233,6 +236,7 @@ export type CaseInsert = Omit<
 	| "opened_by"
 	| "properties"
 	| "legacy_time_tags"
+	| "saved_case_properties"
 > & {
 	properties: JsonObject | string;
 };

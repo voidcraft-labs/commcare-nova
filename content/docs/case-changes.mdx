@@ -510,6 +510,11 @@ patient. A condition can also check whether related cases exist or are missing.
 These rules travel with the exported form, including when no other question
 reads case information.
 
+A Save to Case change brought in from HQ can keep a property named
+`status` beside the case's open or closed state. It can also keep a property
+named `last_modified`. Workers still see the built-in modification date
+when a form reads that date from their restored cases.
+
 ### Let a form choose the case type
 
 On a **Create a case** change, choose a question under **Choose the case type

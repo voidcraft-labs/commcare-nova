@@ -397,9 +397,11 @@ function rowValue(
 		if (
 			!named.attribute &&
 			row.root === "casedb" &&
-			isQueriedChoiceSlot(context.slot.slot) &&
-			(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
-				["name", "date-opened", "external-id"].includes(named.name))
+			((context.ruleSet === "form" &&
+				CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name)) ||
+				(isQueriedChoiceSlot(context.slot.slot) &&
+					(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
+						["name", "date-opened", "external-id"].includes(named.name))))
 		) {
 			return { kind: "restored-property", name: named.name };
 		}

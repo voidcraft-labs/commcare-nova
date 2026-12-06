@@ -1,29 +1,7 @@
 /**
- * A Save to Case block's `update/<key>` whose key Nova holds as no write.
- *
- * Contract: HQ's form builder writes any property name its grammar takes into
- * a block (Vellum `saveToCase.js::validatePropertyNameChars`, no reserved
- * words), HQ's build checks no block's keys (`helpers/validators.py::
- * IndexedFormBaseValidator.check_case_properties` reads only the actions'), and
- * HQ's server applies the block's `<update>` as any other's
- * (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`):
- * `name` renames the HQ case and stays a custom leaf on the device.
- * Keys such as `closed` are regular properties in the form editor's block.
- * A remaining collision gets one finding at its row. A key Nova holds
- * (`external_id`, `location_id`, which becomes the
- * case's location column, `hq_user_id`, which is also copied to its external
- * id, a plain name) is read as the write it is, with no finding, into a document the commit gate admits. A
- * block of the worker's record holds its keys to the worker properties
- * instead (`workerRecordKeys.test.ts`). A block refused for one node of it (a
- * reserved row, an `<attachment>`, a `<case>` no Save to Case role marks) is
- * refused whole, its guard with it, and the refusal's record stands at that
- * node, where the lane's parity decides the class, and not at the block's
- * node or the guard's, which the lane holds.
- *
- * The plausible failure: a block writing `status` read as a
- * plain write with no finding, into a document the commit gate refuses
- * (what the reader did before); a block refused whole recorded at its own node
- * and its guard's, where the lane holds a Save to Case node.
+ * HQ's Form Designer saves ordinary case properties alongside header fields.
+ * Keep a saved leaf at its own path, and report an unsupported block structure
+ * at the precise XML node that caused the finding.
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -165,6 +143,7 @@ it.each([
 	"index",
 	"indices",
 	"initial_processing_complete",
+	"last_modified",
 	"modified_by",
 	"modified_on",
 	"opened_by",
@@ -174,6 +153,7 @@ it.each([
 	"referrals",
 	"server_modified_on",
 	"server_opened_on",
+	"status",
 	"type",
 	"user_id",
 	"userid",
@@ -212,28 +192,31 @@ it("keeps the empty relationship action Vellum saves beside a property named ind
 	});
 });
 
-describe("a Save to Case block's update key Nova holds as no write", () => {
-	for (const [key, entry] of [["status", RESERVED]] as const)
-		it(`is one finding for \`${key}\` at the block, and no operation`, async () => {
+describe("claims for Save to Case blocks", () => {
+	it.each(["status", "last_modified"])(
+		"claims the bind and the saved %s leaf without a reserved-key finding",
+		async (key) => {
 			const outcome = await readWith(key);
 			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account")
-				throw new Error(`A block writing ${key} was held.`);
-			const codes = outcome.findings.map((one) => one.code);
-			expect(codes).toEqual([entry]);
-			expect(outcome.findings[0]?.place).toMatchObject({
-				kind: "question",
-				path: "nova_operations/photo",
-			});
-			expect(outcome.findings[0]?.detail).toMatchObject({ name: key });
-		});
-
-	it("records the refusal at the row whose key is reserved, and not at the block or its guard", async () => {
-		const outcome = await readWith("status");
-		expect(placesOf(outcome, RESERVED)).toEqual([
-			"xform:model/instance//* status[1]",
-		]);
-	});
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(placesOf(outcome, RESERVED)).toEqual([]);
+			const claims = [...outcome.claims.records()];
+			expect(
+				claims.some(
+					(claim) =>
+						claim.key === "xform:model/instance//*" &&
+						claim.where.endsWith(`}${key}[1]`),
+				),
+			).toBe(true);
+			expect(
+				claims.some(
+					(claim) =>
+						claim.key === "xform:model/bind" && claim.where.includes("/bind["),
+				),
+			).toBe(true);
+		},
+	);
 
 	it("records an attachment's refusal at the attachment, and not at the block or its guard", async () => {
 		const outcome = await readWith(WRITTEN, WRITTEN, (xml) => {
@@ -245,25 +228,6 @@ describe("a Save to Case block's update key Nova holds as no write", () => {
 		expect(placesOf(outcome, ATTACHMENT)).toEqual([
 			"xform:model/instance//* attachment[1]",
 		]);
-	});
-
-	it("records nothing of a refused block's reach (its binds, setvalues and wrapper) under the refusal's key, which names none of them", async () => {
-		const outcome = await readWith("status");
-		expect(outcome.defects).toEqual([]);
-		const recorded = [
-			...new Set(
-				[...outcome.claims.records()]
-					.filter((one) => one.entry === RESERVED && one.key !== null)
-					.map((one) => {
-						const last = one.where.split("/").pop() ?? "";
-						return `${one.key} ${last.slice(last.lastIndexOf("}") + 1)}`;
-					}),
-			),
-		];
-		// The block's binds, its id's setvalue and its `nova_operations` wrapper are part of the
-		// refusal, and the lane names each by a key the refusal's entry does not name
-		// (`xform:model/bind`, `xform:setvalue`, `xform:model/instance/*/*`).
-		expect(recorded).toEqual(["xform:model/instance//* status[1]"]);
 	});
 
 	it("records a case block with no Save to Case role at its case, and not at the node around it or its guard", async () => {

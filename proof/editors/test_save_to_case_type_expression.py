@@ -677,8 +677,7 @@ def test_saved_case_keys_can_hold_properties_beside_case_metadata(
         "opened_by", "opened_on", "owner-id", "parent", "referrals", "server_modified_on",
         "server_opened_on", "type", "userid", "version", "xform_id", "xform_ids",
     )
-    if not round_trip:
-        custom += ("last_modified", "status")
+    custom += ("last_modified", "status")
     receiver_only_metadata = ("user_id",)
     receiver_drops = ("case_id", "date_modified")
     keys = (*custom, *receiver_only_metadata, *receiver_drops)
@@ -723,6 +722,14 @@ def test_saved_case_keys_can_hold_properties_beside_case_metadata(
             write_evidence(label, observed)
             assert applied.refusal is None, observed
             [case] = [item.case for item in applied.touched.values()]
+            from casexml.apps.case.xml.generator import get_generator
+            from casexml.apps.case.xml import V2
+
+            restore_update = etree.Element("update")
+            get_generator(V2, case).add_custom_properties(restore_update)
+            assert restore_update.findtext("status") == values["status"]
+            assert restore_update.findtext("last_modified") == values["last_modified"]
+            observed["restoredProperties"] = etree.tostring(restore_update, encoding="unicode")
             observed.update({"properties": case.case_json, "caseId": case.case_id, "owner": case.owner_id,
                              "modifiedBy": case.modified_by, "closed": case.closed, "type": case.type})
             write_evidence(label, observed)

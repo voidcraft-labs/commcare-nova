@@ -69,6 +69,31 @@ function context(instances: ReadonlyMap<string, XPathInstance>) {
 	};
 }
 
+it("keeps a saved status beside the lifecycle and reads the built-in modification date", () => {
+	const saved = row({
+		status: "closed",
+		saved_case_properties: {
+			status: "  Needs review  ",
+			last_modified: "Roster updated",
+		},
+	});
+	const instance = caseDatabaseXPathInstance({
+		rows: [saved, row({ case_id: "case-2" })],
+		indices: [],
+	});
+	const ctx = context(new Map([["casedb", instance]]));
+	const record = "instance('casedb')/casedb/case[@case_id='case-1']";
+	expect(evaluate(`string(${record}/@status)`, ctx)).toBe("closed");
+	expect(evaluate(`string(${record}/status)`, ctx)).toBe("Needs review");
+	expect(evaluate(`string(${record}/last_modified)`, ctx)).toBe("2026-08-02");
+	expect(
+		evaluate(
+			"count(instance('casedb')/casedb/case[@case_id='case-2']/status)",
+			ctx,
+		),
+	).toBe(0);
+});
+
 it("reads Android's completed Search results and stops only when the form reaches the missing answers", () => {
 	const results = {
 		totalMatches: 1,

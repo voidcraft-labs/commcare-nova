@@ -65,6 +65,12 @@ export type JsonObject = { [key: string]: JsonValue };
  * fields every case carries.
  */
 export interface CasesTable {
+	/** Saved ordinary properties that share names with case metadata. */
+	saved_case_properties: ColumnType<
+		Record<string, string>,
+		string | undefined,
+		string
+	>;
 	/** Exact old locally tagged clock strings by property name, for device reads. */
 	legacy_time_tags: ColumnType<
 		Record<string, string>,

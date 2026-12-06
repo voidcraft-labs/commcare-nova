@@ -296,6 +296,13 @@ export function isDeviceOnlySavedCaseUpdateProperty(property: string): boolean {
 	);
 }
 
+/** These leaves are ordinary HQ properties beside the header fields.
+ * Core exposes the status child separately from the status attribute and
+ * uses the transaction's built-in last_modified for the datetime child. */
+export function isSavedCasePropertySharingMetadata(property: string): boolean {
+	return property === "status" || property === "last_modified";
+}
+
 /**
  * A saved form's update block can carry ordinary properties with names
  * reserved by Case Management. HQ stores these keys in case_json. Core
@@ -305,7 +312,8 @@ export function isDeviceOnlySavedCaseUpdateProperty(property: string): boolean {
 export function isSavedFormCustomCaseProperty(property: string): boolean {
 	return (
 		FORBIDDEN_CASE_WRITE_PROPERTIES.has(property) &&
-		!CASE_SCALAR_PROPERTY_NAMES.has(property) &&
+		(!CASE_SCALAR_PROPERTY_NAMES.has(property) ||
+			isSavedCasePropertySharingMetadata(property)) &&
 		property !== CASE_DEVICE_NAME_PROPERTY &&
 		!isDeviceOnlySavedCaseUpdateProperty(property)
 	);

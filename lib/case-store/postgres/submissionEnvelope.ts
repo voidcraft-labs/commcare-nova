@@ -75,6 +75,7 @@ import {
 	isFacetWriteThroughIndex,
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
+	isSavedCasePropertySharingMetadata,
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
 	normalizeCaseScalarTextValue,
@@ -1077,7 +1078,7 @@ async function readOpeningValues(
 				case_id text, app_id text, case_type text, owner_id text, modified_by text, status text,
 				opened_on timestamptz, modified_on timestamptz, closed_on timestamptz,
 				case_name text, external_id text, location_id text, parent_case_id text,
-				properties jsonb, legacy_time_tags jsonb)
+				properties jsonb, legacy_time_tags jsonb, saved_case_properties jsonb)
 		), case_indices AS (
 			SELECT * FROM jsonb_to_recordset(${JSON.stringify(opening.cases.indices)}::jsonb)
 			AS opening_index(case_id text, ancestor_id text, target_case_type text, identifier text, relationship text, depth int)
@@ -1873,6 +1874,8 @@ export interface DeviceCaseWrites {
 		| "closed_on"
 		| "parent_case_id"
 	>;
+	/** The ordinary leaves stored beside columns of the same name. */
+	readonly savedProperties: Set<string>;
 	/** The dynamic leaves present in the transaction. */
 	readonly properties: Set<string>;
 	readonly indices: Set<string>;
@@ -1931,6 +1934,7 @@ export async function executeSubmissionEnvelope(
 		const writes: DeviceCaseWrites = {
 			columns: new Set(),
 			properties: new Set(),
+			savedProperties: new Set(),
 			indices: new Set(),
 		};
 		deviceWrites.set(caseId, writes);
@@ -1953,6 +1957,8 @@ export async function executeSubmissionEnvelope(
 			writes.columns.add("owner_id");
 			writes.columns.add("modified_by");
 			writes.properties.add("userid");
+		} else if (isSavedCasePropertySharingMetadata(property)) {
+			writes.savedProperties.add(property);
 		} else if (property === "case_name" || isTextScalarColumnWrite(property)) {
 			writes.columns.add(property);
 		} else {
@@ -2355,12 +2361,14 @@ function projectReceivedCaseIdentities(
 		if (!row || !projectsIndependently(caseId)) return;
 		const props = { ...row.properties };
 		const tags = { ...row.legacy_time_tags };
+		const savedProperties = { ...row.saved_case_properties };
 		const next = {
 			...row,
 			deviceLocalOpenedOn: row.deviceLocalOpenedOn,
 			deviceInvalidOpenedOn: row.deviceInvalidOpenedOn,
 			location_id: row.location_id,
 			properties: props,
+			saved_case_properties: savedProperties,
 			legacy_time_tags: tags,
 			modified_on: attribution?.deviceAt
 				? new Date(attribution.deviceAt)
@@ -2369,6 +2377,10 @@ function projectReceivedCaseIdentities(
 		};
 		for (const write of writes) {
 			const value = write.deviceValue ?? write.value;
+			if (isSavedCasePropertySharingMetadata(write.property)) {
+				savedProperties[write.property] = storedText(value);
+				continue;
+			}
 			delete tags[write.property];
 			switch (write.property) {
 				case CASE_OPENED_DAY_PROPERTY:
@@ -4607,7 +4619,10 @@ async function resolveOperationProgram(
 						"CommCare HQ could not save this case name because it is too long.",
 					);
 				value = received.value;
-			} else if (isDeviceOnlySavedCaseUpdateProperty(write.property)) {
+			} else if (
+				isDeviceOnlySavedCaseUpdateProperty(write.property) ||
+				isSavedCasePropertySharingMetadata(write.property)
+			) {
 				value = evaluatedText(evaluated);
 			} else if (isFacetWriteThroughIndex(write)) {
 				// The name or owner of the case above, prepared as the
@@ -5494,6 +5509,15 @@ async function applyOperationEffects(
 					);
 				}
 
+				await applySavedCaseProperties(
+					trx,
+					host,
+					appId,
+					entry.caseId,
+					entry.writes,
+					entry.attribution,
+				);
+
 				if (entry.closes) {
 					const newType =
 						operation.retype ??
@@ -5672,6 +5696,7 @@ async function applyOperationEffects(
 							part.copiedCaseLeaves,
 						);
 					}
+					await applySavedCaseProperties(trx, host, appId, caseId, writes);
 					if (owned !== undefined)
 						await setOwner(trx, host, appId, caseId, storedText(owned.value));
 				},
@@ -5681,6 +5706,36 @@ async function applyOperationEffects(
 	for (const [caseId, caseName] of deviceNames)
 		keepDeviceText(caseId, "case_name", normalizeCaseScalarTextValue(caseName));
 	return applyServerCaseBlocks(blocks);
+}
+
+/** Preserve HQ's ordinary properties beside the columns of the same name.
+ * The submitted block and these values commit in the same transaction. */
+async function applySavedCaseProperties(
+	trx: Transaction<Database>,
+	host: SubmissionEnvelopeHost,
+	appId: string,
+	caseId: string,
+	writes: ResolvedInstance["writes"],
+	attribution?: SubmittedCaseAttribution,
+): Promise<void> {
+	const saved = Object.fromEntries(
+		writes.flatMap((write) =>
+			isSavedCasePropertySharingMetadata(write.property)
+				? [[write.property, storedText(write.value)]]
+				: [],
+		),
+	);
+	if (Object.keys(saved).length === 0) return;
+	await trx
+		.updateTable("cases as c")
+		.set({
+			saved_case_properties: sql<string>`c.saved_case_properties || ${JSON.stringify(saved)}::jsonb`,
+			...submittedCaseStamp(host.actingUserId, attribution),
+		})
+		.where("c.app_id", "=", appId)
+		.where("c.project_id", "=", host.projectId)
+		.where("c.case_id", "=", caseId)
+		.execute();
 }
 
 /**
@@ -5719,7 +5774,11 @@ function partitionWrites(writes: ResolvedInstance["writes"]): {
 	let copied: string | undefined;
 	let externalOnDevice: string | undefined;
 	for (const write of writes) {
-		if (isDeviceOnlySavedCaseUpdateProperty(write.property)) continue;
+		if (
+			isDeviceOnlySavedCaseUpdateProperty(write.property) ||
+			isSavedCasePropertySharingMetadata(write.property)
+		)
+			continue;
 		if (isScalarColumnWrite(write.property)) {
 			if (typeof write.value !== "string") {
 				throw new Error(

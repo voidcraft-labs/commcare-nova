@@ -4646,7 +4646,10 @@ function inferTerm(
 				"slot" in ctx &&
 				(isQueriedChoiceSlot(ctx.slot.slot) ||
 					isSearchPromptDeviceExpression(ctx.slot.slot) ||
-					serverOnlySearchSlot(ctx.profile))
+					serverOnlySearchSlot(ctx.profile) ||
+					(ctx.ruleSet === "form" &&
+						!term.attribute &&
+						CASE_NODE_ATTRIBUTE_PROPERTIES.has(term.name)))
 				? nodes("text", "string")
 				: fail(
 						"row-scope",

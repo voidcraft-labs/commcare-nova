@@ -162,6 +162,7 @@ import * as deviceFloatMath from "./20261210060000_device_float_math";
 import * as deviceUtf16Text from "./20261210070000_device_utf16_text";
 import * as submittedCloseWorker from "./20261210080000_submitted_close_worker";
 import * as previewRestoreOrder from "./20261210090000_preview_restore_order";
+import * as savedCaseProperties from "./20261210100000_saved_case_properties";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -333,6 +334,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210070000_hold_target_case_namespaces": holdTargetCaseNamespaces,
 	"20261210080000_submitted_close_worker": submittedCloseWorker,
 	"20261210090000_preview_restore_order": previewRestoreOrder,
+	"20261210100000_saved_case_properties": savedCaseProperties,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {
