@@ -124,6 +124,8 @@ function formSuppliesCaseKey(expression: Expression): boolean {
 		visitTerm(term) {
 			if (term.kind === "field" && !term.filters && !term.role) return;
 			if (term.kind === "literal" || term.kind === "choice") return;
+			if (term.kind === "session-datum" && term.datum.kind === "selected-case")
+				return;
 			supplied = false;
 		},
 		visitRelation() {

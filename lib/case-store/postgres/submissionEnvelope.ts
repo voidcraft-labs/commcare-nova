@@ -4623,7 +4623,15 @@ async function resolveOperationProgram(
 				isDeviceOnlySavedCaseUpdateProperty(write.property) ||
 				isSavedCasePropertySharingMetadata(write.property)
 			) {
-				value = evaluatedText(evaluated);
+				value = storedText(
+					storageValueFromEvaluation(
+						numericAnswer,
+						sourceType === "datetime" && !write.untypedAnswer
+							? "datetime"
+							: "text",
+						program.viewerTimeZone ?? "UTC",
+					),
+				);
 			} else if (isFacetWriteThroughIndex(write)) {
 				// The name or owner of the case above, prepared as the
 				// operation's own rename and owner are: CommCare HQ writes the
@@ -6396,6 +6404,8 @@ interface StoredCaseValues {
 	readonly external_id: string | null;
 	readonly location_id?: string | null;
 	readonly opened_on?: Date | null;
+	readonly modified_on?: Date | null;
+	readonly saved_case_properties?: Readonly<Record<string, string>>;
 	readonly properties: JsonObject;
 }
 
@@ -6417,6 +6427,8 @@ async function readStoredCaseValues(
 			"c.external_id",
 			"c.location_id",
 			"c.opened_on",
+			"c.modified_on",
+			"c.saved_case_properties",
 			"c.properties",
 			"c.legacy_time_tags",
 		])

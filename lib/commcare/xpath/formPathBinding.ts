@@ -1262,7 +1262,7 @@ function instancePath(
 			);
 	}
 	if (
-		(context.slot.slot === "case_operation_write_value" ||
+		(context.profile.scope === "submission" ||
 			context.slot.slot === "calculate") &&
 		restoredCaseKey(base) &&
 		projected.length === 1 &&
