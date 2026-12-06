@@ -2112,6 +2112,27 @@ describe("an open action's index beside the form's parent selection", () => {
 				relationshipQuestion: fields.get("owner_q"),
 			},
 		]);
+		const type = held.caseTypes.find(({ name }) => name === create?.caseType);
+		expect(type?.relations).toEqual(
+			expect.arrayContaining([
+				{ identifier: "sponsor", targetType: "member", relationship: "child" },
+				{
+					identifier: "sponsor",
+					targetType: "member",
+					relationship: "extension",
+				},
+				{
+					identifier: "referrer",
+					targetType: "household",
+					relationship: "child",
+				},
+				{
+					identifier: "referrer",
+					targetType: "household",
+					relationship: "extension",
+				},
+			]),
+		);
 		expect(create?.condition).toBeDefined();
 		const wire = planFormCaseWire(held, form.uuid);
 		expect(

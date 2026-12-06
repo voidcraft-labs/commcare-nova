@@ -680,16 +680,17 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 					});
 				}
 				for (const link of op.links) {
-					if (link.relationshipQuestion !== undefined) {
-						noteType(caseTypes, link.targetType);
-						continue;
-					}
-					links.push({
-						child: caseType,
-						identifier: link.identifier,
-						parent: link.targetType,
-						relationship: link.relationship,
-					});
+					const relationships =
+						link.relationshipQuestion === undefined
+							? [link.relationship]
+							: (["child", "extension"] as const);
+					for (const relationship of relationships)
+						links.push({
+							child: caseType,
+							identifier: link.identifier,
+							parent: link.targetType,
+							relationship,
+						});
 				}
 			}
 			for (const block of saveToCaseReading(form)?.proposals ?? []) {
