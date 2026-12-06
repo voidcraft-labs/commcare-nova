@@ -58,6 +58,7 @@ import {
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { Expression } from "@/lib/domain/expression";
 import type { FieldEditorComponentProps } from "@/lib/domain/kinds";
+import { webChoiceWidgetUsesLabels } from "@/lib/domain/questionDisplay";
 import { useSelectedFormContext } from "@/lib/routing/hooks";
 import { useCanEdit } from "@/lib/session/hooks";
 import { CaseOptionsEditor } from "./CaseOptionsEditor";
@@ -262,6 +263,13 @@ export function OptionsSourceEditor<
 					</SelectContent>
 				</Select>
 			</div>
+
+			{platforms.includes("web-apps") && webChoiceWidgetUsesLabels(field) && (
+				<p className="text-[12px] leading-snug text-nova-text-muted">
+					When choices have the same label in Web Apps, selecting one saves
+					the value of the first matching choice shown.
+				</p>
+			)}
 
 			{catalog.kind === "loading" ? (
 				<p

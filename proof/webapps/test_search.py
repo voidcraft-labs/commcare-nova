@@ -1058,6 +1058,74 @@ def test_a_stored_search_choice_reads_open_cases_from_the_worker_restore(
             assert prompts.get("District") == ["Alpha", "Zebra"], observed
 
 
+@pytest.mark.parametrize("kind", ["all-cases", "filtered-case-type", "case-exists", "first-case"])
+def test_search_required_and_default_values_read_the_current_case_restore(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind,
+):
+    from proof.observe.search_address import save_search_prompts
+
+    document = webapps_documents["hq-search"]
+    seed = casedata.document_case_database(document)
+    sample = next(case for case in seed.cases if case.case_type == "client")
+    cases = [(True, "Amina"), (False, "Another client")] if kind == "filtered-case-type" else [
+        (True, "Amina"), (False, None),
+    ]
+    rows = "instance('casedb')/casedb/case"
+    required = {
+        "all-cases": f"count({rows}) > 0",
+        "filtered-case-type": f"count({rows}[@case_type = 'client'][case_name = 'Amina']) > 0",
+        "case-exists": f"boolean({rows}[@case_type = 'client'])",
+    }
+    default = f"""concat("case_name = '", {rows}[1]/case_name, "'")"""
+
+    def configure(app):
+        app["cloudcare_enabled"] = True
+        config = app["modules"][0]["search_config"]
+        first = config["properties"][0]
+        config["properties"] = [first]
+        first.pop("required", None)
+        if kind in required:
+            first["required"] = {"doc_type": "Assertion", "test": required[kind],
+                                 "text": {"en": "A restored case requires a name."}}
+        config["default_properties"] = [
+            {"doc_type": "DefaultCaseSearchProperty", "property": "_xpath_query",
+             "defaultValue": default if kind == "first-case" else "'match-all()'"},
+        ]
+
+    with webapps_hq.authored_project(document, "A") as project:
+        menu_id = save_search_prompts(project, configure)
+        opening = [
+            *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+            *steps.arrive(any_screen=True), steps.SCREEN,
+        ]
+        observations = {}
+        for configured, name in cases:
+            present = () if name is None else (dataclasses.replace(sample, name=name, indices=()),)
+            database = dataclasses.replace(seed, cases=present)
+            with project.released(
+                formplayer_runner, database=database, driver=editor_driver,
+                saves=((pages.CASE_SEARCH, menu_id),), label=f"{kind}-{configured}",
+            ) as release:
+                run = Session(release, editor_driver).run([
+                    *opening, *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                ])
+                retained = release.doc["modules"][0]["search_config"]
+                queries = [query.values("_xpath_query") for query in release.hq.searches]
+                observations[str(configured)] = {"screens": run.screens, "requests": queries, "stored": retained}
+                assert not run.page_errors, run.page_errors
+                if kind == "first-case":
+                    assert retained["default_properties"][0]["defaultValue"] == default
+                    assert (f"case_name = '{name or ''}'",) in tuple(map(tuple, queries)), queries
+                else:
+                    assert retained["properties"][0]["required"]["test"] == required[kind]
+                    if configured:
+                        assert not release.hq.searches
+                        assert run.screens[-1]["query"]["prompts"][0]["error"] == "A restored case requires a name."
+                    else:
+                        assert release.hq.searches, run.screens
+        evidence("search-reading-restored-cases", observations)
+
+
 CHECKED_REGIONS = """() => [...document.querySelectorAll("fieldset.query-field input[type=checkbox]")].map(box =>
     [box.value, box.labels[0].textContent.trim(), box.checked])"""
 

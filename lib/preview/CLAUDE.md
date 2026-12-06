@@ -33,6 +33,14 @@ accepting replacement answers. Dynamic itemsets retain their own semantics.
 A leading empty multiple-choice token fails earlier, when Core's setvalue
 uncasts it; `answerCast` reports the existing entry refusal for that case.
 
+The Web Apps radio, checkbox, and multiple-choice dropdown widgets send a
+choice's first exact label match among the currently offered rows. Lookup
+assignment, filtering, sorting and localized labels establish that order
+before the widget encodes a worker interaction. Single-choice dropdowns,
+search boxes and cycling buttons send positions. Android uses distinct
+values even when labels match. Keep the saved codes and any preloaded answer
+as authored when choosing how a new interaction is encoded.
+
 Search checkboxes read the offered lookup rows and submit their checked values in displayed order. On Android, restoring an answer checks every row with that value, including repeated rows. Web Apps indexes options by value, so duplicates share a control with the last label. It enumerates integer keys first. The Web Apps multiple-choice list and the checkbox field preserve their distinct controls.
 
 When a destination includes worker profile records, a Project viewer’s device

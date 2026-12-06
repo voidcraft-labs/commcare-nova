@@ -32,6 +32,7 @@ import {
 	updateLookupTableTag,
 } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { choiceWidgetAnswer } from "@/lib/preview/choiceWidgetAnswer";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -45,6 +46,7 @@ import {
 	restoreOpeningLookup,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { previewAsMe, previewAsPersona } from "@/lib/preview/engine/identity";
+import { previewPlatformRules } from "@/lib/preview/platform";
 import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
 import { platformOutBlock } from "@/lib/publish/bringInCopy";
 import {
@@ -2238,16 +2240,22 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 				}
 				const state = controller.store.getState();
 				expect(state[note.uuid].value).toBe(editedNote);
-				expect(
-					state[site.uuid].choices?.map(({ label, value }) => [label, value]),
-				).toEqual([
+				const choices = state[site.uuid].choices ?? [];
+				expect(choices.map(({ label, value }) => [label, value])).toEqual([
 					["Riverside", `${region}-clinic-a`],
 					["Riverside", `${region}-clinic-b`],
 					["Mobile clinic", `${region}-mobile`],
 				]);
-				expect(
-					await controller.setValueAtAsync("/data/site", `${region}-mobile`),
-				).toBe(true);
+				const secondRiverside = choices[1];
+				const answer = choiceWidgetAnswer(
+					choices,
+					[secondRiverside],
+					previewPlatformRules("web-apps").choiceWidgetsCanBindByLabel,
+				);
+				expect(answer).toBe(`${region}-clinic-a`);
+				expect(await controller.setValueAtAsync("/data/site", answer)).toBe(
+					true,
+				);
 				const ready = await controller.computeSubmissionMutationAsync(
 					{ caseIds: [selectedCaseId] },
 					request.entry,
@@ -2286,8 +2294,8 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 		{ case_id: "another-clinic-east", clinic: null },
 		{ case_id: "another-clinic-unassigned", clinic: null },
 		{ case_id: "another-clinic-west", clinic: null },
-		{ case_id: "assigned-grid-visit-east", clinic: "east-mobile" },
+		{ case_id: "assigned-grid-visit-east", clinic: "east-clinic-a" },
 		{ case_id: "assigned-grid-visit-unassigned", clinic: null },
-		{ case_id: "assigned-grid-visit-west", clinic: "west-mobile" },
+		{ case_id: "assigned-grid-visit-west", clinic: "west-clinic-a" },
 	]);
 });
