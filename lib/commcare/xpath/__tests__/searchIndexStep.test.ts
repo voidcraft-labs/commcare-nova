@@ -41,6 +41,11 @@ describe("an HQ query function's literal index key", () => {
 		expect(searchIndexStepKey(source)).toBe(key);
 	});
 
+	it("observes the pinned Python integer token boundary even with leading zeroes", () => {
+		expect(searchIndexStepKey(`status[${"0".repeat(4299)}7]`)).toBe("status[7]");
+		expect(searchIndexStepKey(`status[${"0".repeat(4300)}7]`)).toBeUndefined();
+	});
+
 	it.each([
 		"status/other",
 		"(status)[1]",

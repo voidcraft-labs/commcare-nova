@@ -837,6 +837,13 @@ async function prepareRunningCaseRead(
 			: undefined;
 	/* A device read no value arrived for: the store can't read it, and
 	 * answering without it would not be the device's search. */
+	if (searchCsql?.nativeRefusal)
+		return {
+			kind: "invalid-search",
+			message: searchRuntimeGlobalValidationMessage(searchCsql.nativeRefusal)
+				.message,
+			repair: "settings",
+		};
 	if (searchCsql?.unfoldedDeviceRead === true)
 		return {
 			kind: "invalid-search",

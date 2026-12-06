@@ -1513,3 +1513,20 @@ record values. Other database failures propagate unchanged.
 A verified linked answer can reach a type absent from the Blueprint. Its first executing save checks existing values under the schema lock, records the answer type in the canonical schema and lists the property in `linked_properties`. A schema born from an external case carries `linked_only` until a Blueprint sync adopts it. Retirement skips those external schemas. Drift and synchronization preserve learned properties until the Blueprint declares them. Linked updates preserve unrelated existing keys and validate each supplied key. The schema constraint rejects older writers that would drop a learned declaration.
 
 The additive migration leaves existing case rows and Blueprint documents untouched. Existing disposable App Test sessions detect the changed table shape and can be restarted. Before rollback, inspect imported documents for `fromLinkedRecord` and schema rows for nonempty `linked_properties`. Once either exists, keep the current data and roll forward with a corrected build. Restoring an earlier binary and database together requires a verified pre-release restore point and a decision about subsequent writes. The migration refuses downgrade while learned declarations remain.
+
+
+### HQ Search distance and numeric text
+
+Server Search reads saved geospatial values through pinned HQ’s flexible
+GeoPoint parser. Scientific coordinates use its Decimal range, exponent and
+28-digit cutoff rules. The SQL applies Lucene 7.7.3's saved-point encoding,
+floating-point distance key, radius inversion and encoded bounds. Device
+case-list filters retain their own JavaRosa distance contract. Generated
+Lucene constants and lookup tables come from the pinned JDK and Lucene jar
+with `proof/native/GenerateLuceneDistanceTables.java`.
+
+CSQL functions use the native query argument's spelling. CPython's binary64
+text can select a shortest halfway decimal that PostgreSQL's printer
+avoids. The fuzzy Search routine chooses the nearest decimal that rounds
+back to the source bits under Python's tie and exponent rules. Where HQ
+uses the Java keyword representation, that representation still applies.

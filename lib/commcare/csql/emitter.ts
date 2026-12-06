@@ -46,6 +46,7 @@ import {
 	isValidStaticGeopointCenter,
 	isValidWrittenHqGeopoint,
 	normalizeStaticGeopoint,
+	parseWrittenHqSearchRadius,
 } from "@/lib/domain/expression/geopoint";
 import { normalizeRelationEvaluationScopes } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import { normalizeRelationPropertyReads } from "@/lib/domain/expression/normalizeRelationReads";
@@ -834,18 +835,13 @@ function distance(
 	const centerPath = operandPath(expression, "center", path);
 	return c.query("within-distance", [
 		queryFunctionSubject(expression.property),
-		geopointCenter(expression.center, centerPath, emission),
-		typeof expression.distance === "number"
-			? c.number(expression.distance)
-			: obligedQuoteFree(
-					expression.distance,
-					operandPath(expression, "distance", path),
-					emission,
-					(read) => ({
-						condition: w.not(w.gt(w.call("number", [read]), w.num(0))),
-						kind: "positive-number",
-					}),
-				),
+		geopointCenter(
+			expression.center,
+			centerPath,
+			emission,
+			expression.centerSpelling,
+		),
+		distanceRadius(expression, path, emission),
 		typeof expression.unit === "string"
 			? c.literal(expression.unit)
 			: obligedQuoteFree(
@@ -860,6 +856,39 @@ function distance(
 					}),
 				),
 	]);
+}
+
+function distanceRadius(
+	expression: Extract<Expression, { kind: "within-distance" }>,
+	path: CheckPath,
+	emission: Emission,
+): CsqlNode {
+	const radius = expression.distance;
+	if (typeof radius === "number")
+		return expression.radiusSpelling
+			? c.literal(String(radius))
+			: c.number(radius);
+	const radiusPath = operandPath(expression, "distance", path);
+	if (expression.radiusSpelling === "as-written") {
+		const text =
+			radius.kind === "term" && radius.term.kind === "literal"
+				? radius.term.value
+				: undefined;
+		if (typeof text === "string") {
+			if (parseWrittenHqSearchRadius(text) === undefined)
+				throw new Error("A Search radius must be a positive number.");
+			return c.literal(text);
+		}
+		return c.runtime({
+			key: csqlPositionKey(radiusPath),
+			value: runtimeWire(radius, emission),
+			quoting: "quote-free",
+		});
+	}
+	return obligedQuoteFree(radius, radiusPath, emission, (read) => ({
+		condition: w.not(w.gt(w.call("number", [read]), w.num(0))),
+		kind: "positive-number",
+	}));
 }
 
 function obligedQuoteFree(
@@ -890,13 +919,17 @@ function geopointCenter(
 	center: Expression,
 	path: CheckPath,
 	emission: Emission,
+	spelling?: "as-written",
 ): CsqlNode {
 	if (
 		center.kind === "term" &&
 		center.term.kind === "literal" &&
 		typeof center.term.value === "string"
 	) {
-		if (isValidStaticGeopointCenter(center.term.value))
+		if (
+			spelling !== "as-written" &&
+			isValidStaticGeopointCenter(center.term.value)
+		)
 			return c.literal(normalizeStaticGeopoint(center.term.value));
 		if (!isValidWrittenHqGeopoint(center.term.value))
 			throw new Error(
@@ -905,6 +938,12 @@ function geopointCenter(
 		return c.literal(center.term.value);
 	}
 	const raw = runtimeWire(center, emission);
+	if (spelling === "as-written")
+		return c.runtime({
+			key: csqlPositionKey(path),
+			value: raw,
+			quoting: "quote-free",
+		});
 	const normalized = normalizeGeopoint(raw);
 	const inputNames = [...collectGeopointCenterInputNames(center)]
 		.map(

@@ -738,6 +738,8 @@ export type ConditionArm =
 			kind: "within-distance";
 			property: PropertyRef;
 			center: Expression;
+			centerSpelling?: "as-written";
+			radiusSpelling?: "as-written";
 			distance: number | Expression;
 			unit: DistanceUnit | Expression;
 	  }
@@ -1044,6 +1046,8 @@ const conditionSchemas = [
 			kind: z.literal("within-distance"),
 			property: propertyRefSchema,
 			center: E,
+			centerSpelling: z.literal("as-written").optional(),
+			radiusSpelling: z.literal("as-written").optional(),
 			distance: z.union([
 				persistableJsonPositiveNumberSchema,
 				E.refine(

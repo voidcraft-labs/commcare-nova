@@ -544,7 +544,10 @@ the search in another project space. A prefix or phonetic match can also
 read a numeric value. A blank phonetic search matches no cases.
 Similar-word matching can depend on which terms CommCare HQ keeps in its
 index. When that affects the records a worker could see, Preview tells you
-to try an exact word or check the search in CommCare HQ.
+to try an exact word or check the search in CommCare HQ. Distance results in
+Preview use CommCare HQ’s indexed coordinates and distance cutoff. If a
+Search brought in from HQ uses a worker’s location or distance exactly as
+entered, Preview checks the value in the form HQ expects.
 
 Use **Add search filter** when you want to send a value with every search. You
 can find it in **Results**, under **Cases available**, once you choose
