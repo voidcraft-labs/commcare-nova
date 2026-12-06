@@ -482,6 +482,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/subcases-reference-id-invalid-xml-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
+	subcaseReferenceInertInvalidXml: refuse(
+		`${F}/subcases-ineffective-reference-id-invalid-xml-name`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
 	subcaseReferenceOther: refuse(
 		`${F}/subcases-reference-id-invalid-name`,
 		"schema:OpenSubCaseAction.reference_id",
@@ -2859,12 +2863,14 @@ function readSubcases(
 				),
 			);
 		else {
-			const claim =
-				r.type !== "survey" &&
+			const invalidXml =
 				typeof reference === "string" &&
-				advancedCaseIndexNameProblem(reference) === "invalid-xml"
-					? BASIC_CLAIMS.subcaseReferenceInvalidXml
-					: BASIC_CLAIMS.subcaseReferenceOther;
+				advancedCaseIndexNameProblem(reference) === "invalid-xml";
+			const claim = invalidXml
+				? r.type === "survey"
+					? BASIC_CLAIMS.subcaseReferenceInertInvalidXml
+					: BASIC_CLAIMS.subcaseReferenceInvalidXml
+				: BASIC_CLAIMS.subcaseReferenceOther;
 			S.refuse(
 				"reference_id",
 				claim,
