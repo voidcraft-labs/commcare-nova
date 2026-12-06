@@ -29,6 +29,13 @@ references and emits the exact CommCare fixture wire.
   `role` serves reads and a boundary's early answer; it never authorizes a
   write (below).
 
+## Worker fixture capacity
+
+Preview reads the app’s authorized lookup definitions and the complete rows
+available to the worker. It charges definitions and rows against the fixture
+byte budget, including external cell values. A list of many small tables can
+fit in the same snapshot. A table count alone has no effect on admission.
+
 ## Valid writes
 
 Every mutation parses/coerces input before its lookup write, then uses this

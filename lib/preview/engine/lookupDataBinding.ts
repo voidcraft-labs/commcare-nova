@@ -14,7 +14,6 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { uuidSchema } from "@/lib/domain/uuid";
-import { DEVICE_FIXTURE_MAX_TABLES } from "@/lib/lookup/constants";
 import { LookupError } from "@/lib/lookup/errors";
 import type {
 	LookupFixtureRow,
@@ -36,9 +35,7 @@ export type LoadLookupFixtureDataResult =
 const argsSchema = z.object({
 	appId: z.string().min(1),
 	personaUuid: uuidSchema.optional(),
-	// The doc-derived referenced set — bounded far above any real doc;
-	// the byte ceiling below is the real resource bound.
-	tableIds: z.array(lookupTableIdSchema).max(DEVICE_FIXTURE_MAX_TABLES),
+	tableIds: z.array(lookupTableIdSchema),
 });
 
 export async function loadLookupFixtureDataAction(
