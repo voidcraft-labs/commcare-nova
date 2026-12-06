@@ -39,6 +39,7 @@ import {
 } from "@/lib/deployment/managedDataActions";
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
 import {
+	CONFIRM_HQ_WORKBOOK_DOWNLOAD,
 	KEEP_NOVA_TABLE,
 	KEEP_ONE_TABLE,
 	MANAGEMENT_NEEDS_ADMIN,
@@ -372,6 +373,7 @@ function SeparateTableDialog({
 					readonly suggested: { readonly name: string; readonly tag: string };
 					readonly sourceWorkbookRequired: boolean;
 					readonly sourceReviewToken?: string;
+					readonly sourceWorkbookHref?: string;
 				};
 		  }
 	>({ kind: "unread" });
@@ -380,6 +382,7 @@ function SeparateTableDialog({
 	const [apps, setApps] = useState<readonly string[]>([]);
 	const [working, setWorking] = useState(false);
 	const [workbook, setWorkbook] = useState<File | null>(null);
+	const [workbookConfirmed, setWorkbookConfirmed] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -421,6 +424,7 @@ function SeparateTableDialog({
 					appIds: apps,
 					reviewDigest: review.reviewDigest,
 					sourceReviewToken: review.sourceReviewToken,
+					sourceWorkbookConfirmed: workbookConfirmed ? true : undefined,
 				},
 				data,
 			);
@@ -436,6 +440,7 @@ function SeparateTableDialog({
 				);
 				if (again.ok) {
 					setWorkbook(null);
+					setWorkbookConfirmed(false);
 					setState({ kind: "read", review: again.review });
 					setApps((current) => appsStillListed(current, again.review.apps));
 				}
@@ -460,7 +465,8 @@ function SeparateTableDialog({
 				apps.length > 0 &&
 				name.trim() !== "" &&
 				tag.trim() !== "" &&
-				(!review?.sourceWorkbookRequired || workbook !== null)
+				(!review?.sourceWorkbookRequired ||
+					(workbook !== null && workbookConfirmed))
 			}
 			onCancel={onCancel}
 			onConfirm={() => void confirm()}
@@ -487,6 +493,16 @@ function SeparateTableDialog({
 					</div>
 					{review.sourceWorkbookRequired && (
 						<div className="space-y-1">
+							{review.sourceWorkbookHref && (
+								<a
+									className="text-sm underline"
+									href={review.sourceWorkbookHref}
+									target="_blank"
+									rel="noreferrer"
+								>
+									Open lookup tables in CommCare HQ
+								</a>
+							)}
 							<Label htmlFor="separate-source-workbook">
 								Selected workbook from CommCare HQ
 							</Label>
@@ -496,10 +512,21 @@ function SeparateTableDialog({
 								type="file"
 								accept=".xlsx"
 								disabled={working}
-								onChange={(event) =>
-									setWorkbook(event.target.files?.item(0) ?? null)
-								}
+								onChange={(event) => {
+									setWorkbook(event.target.files?.item(0) ?? null);
+									setWorkbookConfirmed(false);
+								}}
 							/>
+							<Label className="flex min-h-11 items-center gap-2 text-[13px] font-normal">
+								<Checkbox
+									checked={workbookConfirmed}
+									disabled={!workbook || working}
+									onCheckedChange={(checked) =>
+										setWorkbookConfirmed(checked === true)
+									}
+								/>
+								{CONFIRM_HQ_WORKBOOK_DOWNLOAD}
+							</Label>
 						</div>
 					)}
 					<fieldset className="space-y-2">

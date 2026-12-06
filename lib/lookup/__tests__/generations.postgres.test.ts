@@ -241,6 +241,19 @@ it("publishes only a bracketed stable inventory through Project refresh, retains
 		const api = peer.get("https://india.commcarehq.org");
 		api
 			.intercept({ path: `${scopePath}/lookup_table/v1/${remoteId}/` })
+			.reply(200, { ...raw, is_global: false });
+		expect(
+			await reviewSeparateTable(scope, access.tableId, grant),
+		).toMatchObject({
+			ok: false,
+			reason: "review-moved",
+			message: expect.stringContaining("changed who receives"),
+		});
+	});
+	await withHttpPeer(async (peer) => {
+		const api = peer.get("https://india.commcarehq.org");
+		api
+			.intercept({ path: `${scopePath}/lookup_table/v1/${remoteId}/` })
 			.reply(200, raw)
 			.times(2);
 		api

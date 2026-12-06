@@ -729,6 +729,12 @@ export function registerSeparateLookupTable(
 					.describe(
 						"The current source review token returned with the preview for an assigned HQ table.",
 					),
+				source_workbook_confirmed: z
+					.literal(true)
+					.optional()
+					.describe(
+						"The user confirmed they downloaded this workbook from HQ after opening the current review.",
+					),
 				workbook_base64: z
 					.string()
 					.max(Math.ceil(sourceWorkbookBytes / 3) * 4)
@@ -763,7 +769,8 @@ export function registerSeparateLookupTable(
 						args.tag !== undefined ||
 						args.app_ids !== undefined ||
 						args.workbook_base64 !== undefined ||
-						args.source_review_token !== undefined
+						args.source_review_token !== undefined ||
+						args.source_workbook_confirmed !== undefined
 					)
 						throw new McpInvalidInputError(
 							"Read the preview first: send `name`, `tag` and `app_ids` with the `review_digest` it returns.",
@@ -780,6 +787,7 @@ export function registerSeparateLookupTable(
 									apps: reviewed.review.apps.map(appOf),
 									source_workbook_required:
 										reviewed.review.sourceWorkbookRequired,
+									source_review_token: reviewed.review.sourceReviewToken,
 									suggested: reviewed.review.suggested,
 									review_digest: reviewed.review.reviewDigest,
 								}
@@ -815,6 +823,7 @@ export function registerSeparateLookupTable(
 						appIds: args.app_ids,
 						reviewDigest: args.review_digest,
 						sourceReviewToken: args.source_review_token,
+						sourceWorkbookConfirmed: args.source_workbook_confirmed,
 					},
 					ctx.grant,
 					workbook,

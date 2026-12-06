@@ -11,6 +11,7 @@ import {
 	AlertDialogTitle,
 } from "@/components/shadcn/alert-dialog";
 import { Button } from "@/components/shadcn/button";
+import { Checkbox } from "@/components/shadcn/checkbox";
 import { Input } from "@/components/shadcn/input";
 import { Label } from "@/components/shadcn/label";
 import {
@@ -26,6 +27,7 @@ import {
 	inspectAssignedWorkbookReviewAction,
 	readAssignedWorkbookReviewTargetsAction,
 } from "@/lib/deployment/managedDataActions";
+import { CONFIRM_HQ_WORKBOOK_DOWNLOAD } from "@/lib/publish/managedData";
 import { useProjectCanEdit } from "@/lib/session/hooks";
 
 type Target = Awaited<
@@ -59,6 +61,7 @@ export function AssignedLookupWorkbookReview({
 	const [selected, setSelected] = useState<string>();
 	const [review, setReview] = useState<Review | null>(null);
 	const [file, setFile] = useState<File | null>(null);
+	const [workbookConfirmed, setWorkbookConfirmed] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState("");
 	const inputId = useId();
@@ -102,19 +105,22 @@ export function AssignedLookupWorkbookReview({
 						tableId,
 						{ server, domain, tag, remoteId },
 					);
-					if (answer.ok)
+					if (answer.ok) {
+						setFile(null);
+						setWorkbookConfirmed(false);
 						setReview({
 							stage: "upload",
 							target: current,
 							reviewId: answer.reviewId,
 						});
-					else setMessage(answer.message);
+					} else setMessage(answer.message);
 					break;
 				}
 				case "upload": {
-					if (!file) break;
+					if (!file || !workbookConfirmed) break;
 					const upload = new FormData();
 					upload.set("workbook", file);
+					upload.set("confirmedCurrentWorkbook", "true");
 					const { server, domain } = review.target;
 					const answer = await inspectAssignedWorkbookReviewAction(
 						projectId,
@@ -236,10 +242,21 @@ export function AssignedLookupWorkbookReview({
 									type="file"
 									accept=".xlsx"
 									disabled={busy}
-									onChange={(event) =>
-										setFile(event.target.files?.item(0) ?? null)
-									}
+									onChange={(event) => {
+										setFile(event.target.files?.item(0) ?? null);
+										setWorkbookConfirmed(false);
+									}}
 								/>
+								<Label className="flex min-h-11 items-center gap-2 text-[13px] font-normal">
+									<Checkbox
+										checked={workbookConfirmed}
+										disabled={!file || busy}
+										onCheckedChange={(checked) =>
+											setWorkbookConfirmed(checked === true)
+										}
+									/>
+									{CONFIRM_HQ_WORKBOOK_DOWNLOAD}
+								</Label>
 							</>
 						)}
 						{review?.stage === "confirm" && (
@@ -267,7 +284,9 @@ export function AssignedLookupWorkbookReview({
 						<Button
 							type="button"
 							disabled={
-								busy || !current || (review?.stage === "upload" && !file)
+								busy ||
+								!current ||
+								(review?.stage === "upload" && (!file || !workbookConfirmed))
 							}
 							onClick={continueReview}
 						>

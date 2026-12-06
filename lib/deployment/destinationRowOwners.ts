@@ -19,7 +19,10 @@ import {
 	canonicalJsonDigest,
 	canonicalJsonText,
 } from "@/lib/utils/canonicalJson";
-import { groupAudienceMatches, targetGroupFacts } from "./workerGroupBinding";
+import {
+	groupLookupMembersMatch,
+	targetGroupFacts,
+} from "./workerGroupBinding";
 
 export interface DestinationOwnerAccess {
 	scope: { appId: string; projectId: string; actorUserId: string };
@@ -241,7 +244,7 @@ export async function readDestinationRowOwners(
 		if (
 			!actual ||
 			actual.name !== binding.name ||
-			!groupAudienceMatches(local, actual)
+			!groupLookupMembersMatch(local, actual)
 		)
 			return missing();
 		remoteGroups.push(actual);

@@ -605,6 +605,14 @@ const READINGS: Record<
 		kind: "sentence",
 		texts: [copy.SEPARATE_TABLE_NO_READERS],
 	},
+	CONFIRM_HQ_WORKBOOK_DOWNLOAD: {
+		kind: "sentence",
+		texts: [copy.CONFIRM_HQ_WORKBOOK_DOWNLOAD],
+	},
+	HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED: {
+		kind: "sentence",
+		texts: [copy.HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED],
+	},
 	SEPARATE_TABLE_SOURCE_WORKBOOK: {
 		kind: "sentence",
 		texts: [copy.SEPARATE_TABLE_SOURCE_WORKBOOK],

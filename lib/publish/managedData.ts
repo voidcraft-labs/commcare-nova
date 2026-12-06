@@ -340,6 +340,11 @@ export const SEPARATE_TABLE_NO_READERS =
 export const SEPARATE_TABLE_SOURCE_WORKBOOK =
 	"You can download this table’s workbook from the project space that manages it. Nova uses that workbook to verify which workers receive each row.";
 
+export const CONFIRM_HQ_WORKBOOK_DOWNLOAD =
+	"I downloaded this workbook from CommCare HQ after opening this review.";
+export const HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED =
+	"You can confirm you downloaded the workbook after opening this review.";
+
 /** A separate table of a table larger than one change copies. */
 export const SEPARATE_TABLE_TOO_LARGE =
 	"This table is larger than one change can copy. You can create a new table and import its rows in parts.";

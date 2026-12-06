@@ -106,7 +106,7 @@ export async function targetGroupFacts(
 	);
 	return { group, members };
 }
-export function groupAudienceMatches(
+export function groupLookupMembersMatch(
 	local: Awaited<ReturnType<typeof targetGroupFacts>>,
 	remote: TargetWorkerGroup,
 ) {
@@ -114,9 +114,17 @@ export function groupAudienceMatches(
 	const expected = new Set(local.members.map((row) => row.remote));
 	const actual = new Set(remote.users);
 	return (
-		actual.size === expected.size &&
-		[...actual].every((id) => expected.has(id)) &&
-		local.group.sharesCases === remote.sharesCases
+		actual.size === expected.size && [...actual].every((id) => expected.has(id))
+	);
+}
+
+export function groupAudienceMatches(
+	local: Awaited<ReturnType<typeof targetGroupFacts>>,
+	remote: TargetWorkerGroup,
+) {
+	return (
+		local.group.sharesCases === remote.sharesCases &&
+		groupLookupMembersMatch(local, remote)
 	);
 }
 

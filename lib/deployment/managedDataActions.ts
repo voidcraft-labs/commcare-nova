@@ -13,7 +13,10 @@ import { log } from "@/lib/logger";
 import type { LookupScope } from "@/lib/lookup/types";
 import { OrganizationError } from "@/lib/organization/errors";
 import type { OrganizationScope } from "@/lib/organization/types";
-import { MANAGEMENT_REVIEW_MOVED } from "@/lib/publish/managedData";
+import {
+	HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
+	MANAGEMENT_REVIEW_MOVED,
+} from "@/lib/publish/managedData";
 import {
 	assignedWorkbookReviewTargets,
 	assignmentReviewTargetSchema,
@@ -474,6 +477,8 @@ export async function inspectAssignedWorkbookReviewAction(
 	selection: unknown,
 	data: FormData,
 ) {
+	if (data.get("confirmedCurrentWorkbook") !== "true")
+		return { ok: false as const, message: HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED };
 	const parsed = assignmentReviewSelectionSchema.safeParse(selection);
 	const file = data.get("workbook");
 	if (!(file instanceof File) || !file.size || file.size > sourceWorkbookBytes)
@@ -585,6 +590,7 @@ const separateInputSchema = z.strictObject({
 	appIds: z.array(appIdSchema).max(500),
 	reviewDigest: reviewDigestSchema,
 	sourceReviewToken: z.string().max(2048).optional(),
+	sourceWorkbookConfirmed: z.literal(true).optional(),
 });
 
 export async function separateTableAction(
@@ -596,6 +602,7 @@ export async function separateTableAction(
 		readonly appIds: readonly string[];
 		readonly reviewDigest: string;
 		readonly sourceReviewToken?: string;
+		readonly sourceWorkbookConfirmed?: true;
 	},
 	form?: FormData,
 ): Promise<SeparateTableOutcome> {

@@ -741,6 +741,7 @@ export async function probeHqInventoryRead(
 	domain: string,
 	id: string,
 	tag: string,
+	expectedGlobal?: boolean,
 ) {
 	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(id)) return false;
 	const root = sourceRoot(domain);
@@ -767,6 +768,8 @@ export async function probeHqInventoryRead(
 			giveBackHeld("text", definition.bytes);
 		}
 		if (!table || table.id !== id || table.tag !== tag) return false;
+		if (expectedGlobal !== undefined && table.isGlobal !== expectedGlobal)
+			return "distribution-changed";
 		const response = await readWithinBudget(
 			creds,
 			`${root}/fixture/v1/?fixture_type_id=${id}&limit=1`,

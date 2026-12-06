@@ -46,7 +46,10 @@ import {
 	type SelectedWorkbookEvidence,
 	withFreshSelectedWorkbook,
 } from "./managedLookupObservation";
-import { groupAudienceMatches, targetGroupFacts } from "./workerGroupBinding";
+import {
+	groupLookupMembersMatch,
+	targetGroupFacts,
+} from "./workerGroupBinding";
 
 function missing(): never {
 	throw new LookupError(
@@ -314,7 +317,7 @@ export async function withVerifiedAssignedSource<T>(
 				receipt.domain,
 				group.remote,
 			);
-			if (!remote || !groupAudienceMatches(group.facts, remote))
+			if (!remote || !groupLookupMembersMatch(group.facts, remote))
 				return missing();
 		}
 		const rowDigests = evidence.rows.map((row) => {

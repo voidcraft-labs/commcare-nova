@@ -705,6 +705,7 @@ it.each([
 						appIds: [appId],
 						reviewDigest: separate.review.reviewDigest,
 						sourceReviewToken: separate.review.sourceReviewToken,
+						sourceWorkbookConfirmed: true,
 					},
 					grant,
 					bytes,

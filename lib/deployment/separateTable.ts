@@ -3,6 +3,7 @@ import "server-only";
 import type { Transaction } from "kysely";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
+import { COMMCARE_SERVERS, isCommCareServer } from "@/lib/commcare/servers";
 import {
 	appendSyntheticBatchInTransaction,
 	loadAppInTransaction,
@@ -69,6 +70,7 @@ import {
 } from "@/lib/lookup/writerTransaction";
 import {
 	appsThatReadIt,
+	HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
 	MANAGEMENT_REVIEW_MOVED,
 	REFRESH_NEEDS_EDITOR,
 	SEPARATE_TABLE_INDEXES,
@@ -128,6 +130,7 @@ export interface SeparateTableReview {
 	readonly reviewDigest: string;
 	readonly sourceWorkbookRequired: boolean;
 	readonly sourceReviewToken?: string;
+	readonly sourceWorkbookHref?: string;
 }
 
 export type SeparateTableOutcome =
@@ -256,6 +259,11 @@ export async function reviewSeparateTable(
 			throw error;
 		}
 	}
+	const origin = table.hq;
+	const sourceWorkbookHref =
+		sourceWorkbookRequired && origin && isCommCareServer(origin.server)
+			? `${COMMCARE_SERVERS[origin.server].baseUrl}/a/${encodeURIComponent(origin.domain)}/fixtures/edit_lookup_tables/`
+			: undefined;
 	const readers = appsThatReadIt(snapshot.readers);
 	if (readers !== null) lines.push(readers);
 	return {
@@ -271,6 +279,7 @@ export async function reviewSeparateTable(
 			reviewDigest,
 			sourceWorkbookRequired,
 			sourceReviewToken,
+			sourceWorkbookHref,
 		},
 	};
 }
@@ -307,24 +316,30 @@ async function copySource(
 		);
 	const access = { scope, tableId: table.id, grant };
 	try {
-		return await inspectSourceInventory(access, async (verifiedScope) => {
-			const active = paged
-				? (await readInventoryStatus(access, verifiedScope)).active
-				: undefined;
-			if (paged && !active)
-				return refused("unsupported", SEPARATE_TABLE_ROWS_UNAVAILABLE);
-			return {
-				ok: true,
-				kind: "protected",
-				access,
-				verifiedScope,
-				generationId: active?.generationId ?? null,
-				assigned,
-			};
-		});
+		return await inspectSourceInventory(
+			access,
+			async (verifiedScope) => {
+				const active = paged
+					? (await readInventoryStatus(access, verifiedScope)).active
+					: undefined;
+				if (paged && !active)
+					return refused("unsupported", SEPARATE_TABLE_ROWS_UNAVAILABLE);
+				return {
+					ok: true,
+					kind: "protected",
+					access,
+					verifiedScope,
+					generationId: active?.generationId ?? null,
+					assigned,
+				};
+			},
+			!assigned,
+		);
 	} catch (error) {
 		if (error instanceof LookupError && error.code === "not_found")
 			return refused("not-permitted", error.message);
+		if (error instanceof LookupError && error.code === "conflict")
+			return refused("review-moved", error.message);
 		throw error;
 	}
 }
@@ -642,6 +657,7 @@ export async function separateLookupTable(
 		readonly appIds: readonly string[];
 		readonly reviewDigest: string;
 		readonly sourceReviewToken?: string;
+		readonly sourceWorkbookConfirmed?: true;
 	},
 	grant?: ProjectDataGrant,
 	workbook?: Buffer,
@@ -672,6 +688,8 @@ export async function separateLookupTable(
 	const assigned = source.kind === "protected" && source.assigned;
 	if (assigned && (!workbook || !input.sourceReviewToken))
 		return refused("invalid-input", SEPARATE_TABLE_SOURCE_WORKBOOK);
+	if (assigned && input.sourceWorkbookConfirmed !== true)
+		return refused("invalid-input", HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED);
 	try {
 		const write = async (
 			tx: Transaction<AppDatabase>,

@@ -186,6 +186,7 @@ export async function refreshSourceInventory(
 export async function inspectSourceInventory<T>(
 	access: InventoryAccess,
 	read: (verifiedScope: string) => Promise<T>,
+	expectedGlobal?: boolean,
 ) {
 	const { table, origin, connectionEpoch, scopeDigest } = await withAppTx(
 		(tx) => lockInventoryScope(tx, access),
@@ -205,14 +206,19 @@ export async function inspectSourceInventory<T>(
 		username: target.username,
 		apiKey: await decrypt(target.encryptedApiKey),
 	};
-	if (
-		!(await probeHqInventoryRead(
-			creds,
-			origin.domain,
-			origin.remoteId,
-			table.tag,
-		))
-	)
+	const verified = await probeHqInventoryRead(
+		creds,
+		origin.domain,
+		origin.remoteId,
+		table.tag,
+		expectedGlobal,
+	);
+	if (verified === "distribution-changed")
+		throw new LookupError(
+			"conflict",
+			"CommCare HQ changed who receives this lookup table. You can refresh the table and review the copy again.",
+		);
+	if (!verified)
 		throw new LookupError(
 			"not_found",
 			"Nova could not verify access to the source inventory. You can check your project-space connection.",

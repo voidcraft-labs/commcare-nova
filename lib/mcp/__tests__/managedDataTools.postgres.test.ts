@@ -14,12 +14,15 @@
  */
 
 import type { Client } from "@modelcontextprotocol/client";
-import { beforeEach, expect, it, vi } from "vitest";
+import { sql } from "kysely";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
+import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	connect,
+	hqRowsOf,
 	type ManagedCopy,
 	makeManagedCopy,
 	readerOf,
@@ -55,6 +58,7 @@ import { withMcpClient } from "./client";
 import { resultContentText, resultText } from "./resultText";
 
 vi.mock("@/lib/commcare/encryption", () => ({ decrypt: vi.fn() }));
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
 	vi.mocked(decrypt).mockReset();
 	vi.mocked(decrypt).mockResolvedValue("fixture-key");
@@ -84,12 +88,12 @@ const facilities: ServedTable = {
 };
 
 /** The Project, its editor and admin (both connected on `india`), and an app reading a copy CommCare HQ manages. */
-async function seed(): Promise<ManagedCopy> {
+async function seed(source = facilities): Promise<ManagedCopy> {
 	await h.seedProjectMember(EDITOR, PROJECT, "editor");
 	await h.seedProjectMember(ADMIN, PROJECT, "admin");
 	await connect(h, EDITOR, "india", [DOMAIN]);
 	await connect(h, ADMIN, "india", [DOMAIN]);
-	const copy = await makeManagedCopy(h, EDITOR_LOOKUP, facilities, TARGET);
+	const copy = await makeManagedCopy(h, EDITOR_LOOKUP, source, TARGET);
 	await h.seedAppWithBlueprint(readerOf([copy]), {
 		id: APP,
 		owner: "creator",
@@ -103,7 +107,11 @@ async function seed(): Promise<ManagedCopy> {
 	return copy;
 }
 
-function asUser<T>(userId: string, run: (client: Client) => Promise<T>) {
+function asUser<T>(
+	userId: string,
+	run: (client: Client) => Promise<T>,
+	grant?: ProjectDataGrant,
+) {
 	return withMcpClient((server) => {
 		const ctx = {
 			userId,
@@ -115,6 +123,7 @@ function asUser<T>(userId: string, run: (client: Client) => Promise<T>) {
 				"nova.hq.import",
 			],
 			authKind: "oauth" as const,
+			grant,
 		};
 		registerRefreshManagedData(server, ctx);
 		registerSetLookupTableManagement(server, ctx);
@@ -453,4 +462,63 @@ it("makes a separate table under the preview the user read, and reads nothing of
 		.sort();
 	expect(tags).toEqual(["clinic_facilities", "facilities"]);
 	expect(await managedBy(copy)).toBe("commcare-hq");
+});
+
+it("returns the signed workbook review token through the MCP tool", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "native-lookup-source-test-secret");
+	const source = { ...facilities, isGlobal: false };
+	const { tableId } = await seed(source);
+	const grant = { kind: "session", sessionId: "fixture-session" } as const;
+	await sql`INSERT INTO auth_session(id,token,"userId","expiresAt","createdAt","updatedAt")
+		VALUES (${grant.sessionId},'fixture-token',${EDITOR},now()+interval '1 hour',now(),now())`.execute(
+		h.db(),
+	);
+	await withHttpPeer(async (peer) => {
+		const api = peer.get("https://india.commcarehq.org");
+		serveTableList(peer, DOMAIN, [source]);
+		api
+			.intercept({ path: `/a/${DOMAIN}/api/lookup_table/v1/${source.id}/` })
+			.reply(200, {
+				id: source.id,
+				tag: source.tag,
+				is_global: false,
+				item_attributes: [],
+				fields: source.fields.map((field_name) => ({
+					field_name,
+					properties: [],
+				})),
+			});
+		api
+			.intercept({
+				path: `/a/${DOMAIN}/api/fixture/v1/?fixture_type_id=${source.id}&limit=1`,
+			})
+			.reply(200, {
+				meta: { next: "more", offset: 0, total_count: source.rows.length },
+				objects: [{ ...hqRowsOf(source)[0], fixture_type: source.tag }],
+			});
+		api
+			.intercept({ path: `/a/${DOMAIN}/phone/restore/?overwrite_cache=true` })
+			.reply(
+				200,
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>fresh</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>web-account</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="web-account" id="user-groups"><groups/></fixture><fixture user_id="web-account" id="item-list:facilities"><facilities_list/></fixture></OpenRosaResponse>`,
+			);
+		await asUser(
+			EDITOR,
+			async (client) => {
+				expect(
+					await answer(client, "separate_lookup_table", {
+						project_id: PROJECT,
+						table_id: tableId,
+					}),
+				).toMatchObject({
+					ok: true,
+					source_workbook_required: true,
+					source_review_token: expect.stringMatching(
+						/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/,
+					),
+				});
+			},
+			grant,
+		);
+	});
 });
