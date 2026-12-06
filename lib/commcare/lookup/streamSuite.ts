@@ -4,8 +4,6 @@ import {
 	type LookupFixtureBudget,
 	type LookupFixtureMeasure,
 	lookupFixtureBudget,
-	MAX_LOOKUP_FIXTURE_BYTES,
-	MAX_LOOKUP_FIXTURE_CELLS,
 } from "./fixtures";
 import { type LookupTableWireNaming, lookupWireNaming } from "./naming";
 import { LookupRuntimeValueLimit } from "./runtimeStrings";
@@ -21,8 +19,8 @@ function fixtureTags(naming: LookupTableWireNaming) {
 	};
 }
 
-/** Charge the XML that the archive will stream. Counts stop at the first
- * breached runtime limit so rejecting an oversized value stays bounded. */
+/** Measure the complete XML that the archive will stream. A cell that
+ * cannot be serialized by the installed runtime stops admission. */
 export async function measureStreamedLookupFixtures(
 	planned: LookupFixtureBudget,
 	tables: readonly StreamingLookupTable[],
@@ -31,14 +29,11 @@ export async function measureStreamedLookupFixtures(
 	const measures = new Map(
 		planned.fixtures.map((item) => [item.tableId, item]),
 	);
-	let bytes = planned.totalBytes;
-	let cells = planned.totalCells;
 	for (const table of tables) {
 		const naming = lookupWireNaming([table.definition]).tableFor(
 			table.definition.id,
 		);
 		const { start, end } = fixtureTags(naming);
-		const previous = measures.get(naming.tableId);
 		const measured = {
 			tableId: naming.tableId,
 			tag: naming.tag,
@@ -47,10 +42,7 @@ export async function measureStreamedLookupFixtures(
 			cellCount: 0,
 		};
 		measures.set(naming.tableId, measured);
-		bytes += measured.bytes - (previous?.bytes ?? 0);
-		cells -= previous?.cellCount ?? 0;
 		const onCell = () => {
-			cells++;
 			measured.cellCount++;
 		};
 		try {
@@ -62,16 +54,7 @@ export async function measureStreamedLookupFixtures(
 					onCell,
 					checkRuntime,
 				)) {
-					bytes += chunk.byteLength;
 					measured.bytes += chunk.byteLength;
-					if (
-						cells > MAX_LOOKUP_FIXTURE_CELLS ||
-						bytes > MAX_LOOKUP_FIXTURE_BYTES
-					)
-						return {
-							budget: lookupFixtureBudget([...measures.values()]),
-							incomplete: true,
-						};
 				}
 			}
 		} catch (error) {

@@ -7,7 +7,6 @@ import type {
 import { planLargeWorkbooks } from "../archiveWorkbooks";
 import {
 	buildLookupFixtures,
-	lookupFixtureBudgetExcess,
 	MAX_LOOKUP_FIXTURE_BYTES,
 	MAX_LOOKUP_FIXTURE_CELLS,
 } from "../fixtures";
@@ -302,7 +301,7 @@ it("keeps assigned or indexed tables on their verified destination when the work
 	}
 });
 
-it("stops measuring streamed fixtures as soon as cells or escaped XML cross the device limit", async () => {
+it("measures streamed cells and escaped bytes across the former aggregate limits", async () => {
 	const inline = data("inline", "existing");
 	const streamed = data("paged", "placeholder");
 	const naming = lookupWireNaming([inline.definition, streamed.definition]);
@@ -330,10 +329,8 @@ it("stops measuring streamed fixtures as soon as cells or escaped XML cross the 
 		},
 		[streamed],
 	);
-	expect(cells.incomplete).toBe(true);
-	expect(lookupFixtureBudgetExcess(cells.budget)).toMatchObject([
-		{ axis: "cells", actual: MAX_LOOKUP_FIXTURE_CELLS + 1 },
-	]);
+	expect(cells.incomplete).toBe(false);
+	expect(cells.budget.totalCells).toBe(MAX_LOOKUP_FIXTURE_CELLS + 1);
 
 	let consumed = 0;
 	const chunk = Buffer.alloc(16_384, "&");
@@ -357,9 +354,7 @@ it("stops measuring streamed fixtures as soon as cells or escaped XML cross the 
 		},
 	};
 	const bytes = await measureStreamedLookupFixtures(planned, [page]);
-	expect(bytes.incomplete).toBe(true);
-	expect(lookupFixtureBudgetExcess(bytes.budget)).toMatchObject([
-		{ axis: "bytes", allowed: MAX_LOOKUP_FIXTURE_BYTES },
-	]);
-	expect(consumed).toBeLessThan(400 * chunk.byteLength);
+	expect(bytes.incomplete).toBe(false);
+	expect(bytes.budget.totalBytes).toBeGreaterThan(MAX_LOOKUP_FIXTURE_BYTES);
+	expect(consumed).toBe(400 * chunk.byteLength);
 });

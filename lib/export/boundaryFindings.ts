@@ -19,9 +19,6 @@ import {
 } from "@/lib/commcare/lookup/carrier";
 import {
 	buildLookupFixtures,
-	type CompiledLookupFixtureSet,
-	type LookupFixtureBudget,
-	lookupFixtureBudgetExcess,
 	type PreparedLookupWire,
 } from "@/lib/commcare/lookup/fixtures";
 import { lookupHqCellTextFindings } from "@/lib/commcare/lookup/hqCellText";
@@ -428,7 +425,8 @@ export function exportCarrierFindings(
 				fixtureData,
 				referenced.filter(
 					(t) =>
-						!fixtureData.streamedTables?.has(t.id) &&
+						(!fixtureData.streamedTables?.has(t.id) ||
+							t.workerAccess === "assigned") &&
 						!(
 							mode === "hq-upload" &&
 							assignedLookupStaysAtSource(t, input.lookupTarget)
@@ -436,7 +434,6 @@ export function exportCarrierFindings(
 				),
 			),
 			textFindings,
-			...(lookupWire !== undefined && { fixtures: lookupWire.fixtures }),
 			hqNamings: workbookTables
 				.filter((tables) => tables !== undefined)
 				.map((naming) => ({
@@ -739,8 +736,6 @@ interface LookupRowVerdictInput {
 		readonly ValidationError[]
 	>;
 	readonly textFindings: readonly ValidationError[];
-	/** Built for `ccz` only: the bytes the archive would embed. */
-	readonly fixtures?: CompiledLookupFixtureSet;
 	/**
 	 * The current wire identities of each HQ workbook's tables, on the two
 	 * HQ modes only, and only of tables a workbook carries. Read for the
@@ -805,9 +800,6 @@ function lookupExportFindings(
 			lookupRows.verifiedSources,
 			mode !== "ccz",
 		),
-		...(lookupRows.fixtures === undefined
-			? []
-			: lookupFixtureBudgetFindings(lookupRows.fixtures)),
 		...lookupRows.hqNamings.flatMap(lookupHqReservedTagFindings),
 		...lookupRows.workbooks.flatMap(lookupWorkbookBudgetFindings),
 	];
@@ -904,53 +896,6 @@ function lookupWorkbookBudgetFindings(
 					.map((table) => `${table.tag}:${table.rowCount}`)
 					.join(","),
 			},
-		),
-	];
-}
-
-const BUDGET_AXIS_LABELS = {
-	rows: "rows",
-	cells: "cells",
-	bytes: "bytes of fixture data",
-} as const;
-
-export function lookupFixtureBudgetFindings(
-	fixtures: LookupFixtureBudget,
-	incomplete = false,
-): ValidationError[] {
-	const excess = lookupFixtureBudgetExcess(fixtures);
-	if (excess === null) return [];
-	const axisSummaries = excess.map(
-		(axis) =>
-			`${incomplete ? "at least " : ""}${axis.actual.toLocaleString("en-US")} ${BUDGET_AXIS_LABELS[axis.axis]} (the limit is ${axis.allowed.toLocaleString("en-US")})`,
-	);
-	const largestTags = [
-		...new Set(
-			excess.flatMap((axis) => axis.largestTables.map((table) => table.tag)),
-		),
-	];
-	return [
-		validationError(
-			"LOOKUP_FIXTURE_EXPORT_TOO_LARGE",
-			"app",
-			`This app references more lookup data than a downloadable app can bundle: ${axisSummaries.join(
-				" and ",
-			)}. The largest tables are ${largestTags.join(
-				", ",
-			)}; shrink or split them, or remove some lookup references, then export again.`,
-			{},
-			Object.fromEntries(
-				excess.flatMap((axis) => [
-					[`${axis.axis}Actual`, String(axis.actual)],
-					[`${axis.axis}Allowed`, String(axis.allowed)],
-					[
-						`${axis.axis}LargestTables`,
-						axis.largestTables
-							.map((table) => `${table.tag}:${table.amount}`)
-							.join(","),
-					],
-				]),
-			),
 		),
 	];
 }

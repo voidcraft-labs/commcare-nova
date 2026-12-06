@@ -1139,7 +1139,7 @@ describe("prepareExportBoundary", () => {
 		},
 	);
 
-	it("enforces the aggregate fixture row budget across individually valid tables", async () => {
+	it("carries the complete set of individually valid tables across the former row boundary", async () => {
 		const definitions = [0, 1, 2].map((index) => ({
 			...CARRIER_SNAPSHOT.definitions[0],
 			id: lookupTableIdSchema.parse(
@@ -1224,38 +1224,24 @@ describe("prepareExportBoundary", () => {
 				values: { [last.columns[0].id]: "last", [last.columns[1].id]: "Last" },
 			},
 		]);
-		vi.mocked(resolveMediaManifest).mockClear();
 		const result = await prepareExportBoundary(input);
-		expect(result.ok).toBe(false);
-		if (result.ok) throw new Error("expected aggregate row budget rejection");
-		expect(
-			result.violations.find(
-				(finding) => finding.code === "LOOKUP_FIXTURE_EXPORT_TOO_LARGE",
-			)?.details,
-		).toMatchObject({ rowsActual: "10001", rowsAllowed: "10000" });
-		expect(resolveMediaManifest).not.toHaveBeenCalled();
+		if (!result.ok)
+			throw new Error(
+				`Unexpected findings: ${JSON.stringify(result.violations)}`,
+			);
+		expect(result.prepared.lookupWire?.fixtures.totalRows).toBe(10_001);
+		expect(result.prepared.lookupWire?.fixtures.fixtures.at(-1)?.xml).toContain(
+			">Last</",
+		);
 
-		// A paged table contributes to the same budget as inline fixtures.
 		const paged = definitions[0];
 		vi.mocked(getLookupFixtureData).mockResolvedValue({
 			...CARRIER_SNAPSHOT,
 			definitions,
-			rowsByTable: new Map(
-				[...rowsByTable].filter(([tableId]) => tableId !== paged.id),
-			),
+			rowsByTable: new Map([...rowsByTable].filter(([id]) => id !== paged.id)),
 			streamedTables: new Map([[paged.id, { rowCount: 5_001 }]]),
 		});
-		const withPagedTable = await prepareExportBoundary(input);
-		expect(withPagedTable).toMatchObject({
-			ok: false,
-			violations: [
-				{
-					code: "LOOKUP_FIXTURE_EXPORT_TOO_LARGE",
-					details: { rowsActual: "10002", rowsAllowed: "10000" },
-				},
-			],
-		});
-		expect(resolveMediaManifest).not.toHaveBeenCalled();
+		await expect(prepareExportBoundary(input)).rejects.toThrow("Sign in again");
 	});
 });
 
