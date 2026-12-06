@@ -1950,9 +1950,19 @@ runtime segment, so the device's list, HQ's search and Preview read one day.
 CommCare HQ's own `today()` in a search is the project space's day. An app
 brought in that uses it reads as Nova's `today`, and the reading reports that
 the day becomes the worker's (the rewrite `search-today-device-day`).
-Equality on a date-and-time property is sent as a closed instant range, which
-HQ answers by instant for every spelling its parser reads
-(`lib/commcare/csql/emitter.ts::readsInstantByRange`).
+Nova sends equality on a custom date-and-time property as a closed range.
+Elasticsearch reads retained timestamps at millisecond precision. HQ omits
+the fraction on whole-second bounds, so the range includes every indexed
+value within that second. A specified fractional second narrows the match
+to its millisecond. Date-only bounds fill the corresponding UTC day.
+`proof/native/test_csql_payload.py` exercises HQ's actual index over raw retained
+case values as well as values normalized by the HQ receiver.
+
+Custom property equality in HQ Search uses the indexed spelling for numeric
+or text comparisons. Numeric ranges use the double index, including supported
+legacy numeric text. An on-device filter compares a restored property against
+a quoted literal as text. A numeric ordering on the device reads a case value
+using Core's numeric rules. Neither comparison rewrites the saved property.
 
 #### Search request types and selectable records
 

@@ -1546,7 +1546,7 @@ function compileBranchValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
 	contexts: readonly ExpressionCompileContext[],
-	branch: BranchCompiler = compileBranchValue,
+	branch: BranchCompiler = compileResultBranchValue,
 ): AliasableExpression<unknown>[] {
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
@@ -1554,7 +1554,7 @@ function compileBranchValues(
 	);
 }
 
-function compileBranchValue(
+function compileResultBranchValue(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
@@ -1564,10 +1564,19 @@ function compileBranchValue(
 		value.term.kind === "prop" &&
 		isNumericOperand(value, ctx)
 	) {
-		// Case comparisons use the index or device's floating point reading.
-		// A branch result joins form arithmetic in the expression's numeric type.
-		return eb.cast(compileExpression(value, ctx), "numeric");
+		// A result branch uses the arithmetic result type. PostgreSQL's direct
+		// double-to-numeric cast rounds at 15 digits. The double's text keeps
+		// the digits needed to round-trip it into a later comparison.
+		return eb.cast(eb.cast(compileExpression(value, ctx), "text"), "numeric");
 	}
+	return compileBranchValue(value, ctx, promoteDate);
+}
+
+function compileBranchValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	promoteDate: boolean,
+): AliasableExpression<unknown> {
 	if (value.kind === "term" && value.term.kind === "field") {
 		const type = ctx.formFieldTypes?.get(value.term.uuid);
 		if (type === "int" || type === "decimal") {
@@ -1586,10 +1595,12 @@ function compileBranchValue(
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
-	branch: BranchCompiler = compileBranchValue,
+	branch: BranchCompiler = compileResultBranchValue,
 ): AliasableExpression<unknown> {
 	const promotions =
-		branch === compileBranchValue ? temporalBranchPromotions(values, ctx) : [];
+		branch === compileResultBranchValue
+			? temporalBranchPromotions(values, ctx)
+			: [];
 	const valueExprs: AliasableExpression<unknown>[] = [];
 	let valueContext = ctx;
 	let query: DynamicBranchQuery | undefined;

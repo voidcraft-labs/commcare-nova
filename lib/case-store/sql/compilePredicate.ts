@@ -88,6 +88,7 @@ import {
 } from "@/lib/domain/expression/ruleSets";
 import {
 	searchIndexedComparison,
+	searchIndexedNumericValue,
 	searchIndexedValueKind,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
@@ -606,6 +607,26 @@ function compileEquality(
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
 	if (ctx.reading !== "search") {
+		for (const [property, value] of [
+			[left, right],
+			[right, left],
+		] as const) {
+			if (
+				value.kind !== "term" ||
+				value.term.kind !== "literal" ||
+				typeof value.term.value !== "string"
+			)
+				continue;
+			const leaf = numericDeviceCaseLeaf(property, ctx);
+			if (leaf)
+				return eb(
+					eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val("")),
+					"=",
+					eb.val(value.term.value),
+				);
+		}
+	}
+	if (ctx.reading !== "search") {
 		const context = expressionContextFor(ctx);
 		if (
 			canReturnNumericCaseText(left, context) ||
@@ -985,6 +1006,11 @@ function compileOrderedComparison(
 				typeof concrete === "string"
 					? searchIndexedValueKind(concrete)
 					: undefined;
+			if (!mode)
+				throw new CaseSearchUnavailableError({
+					kind: "query-value-invalid",
+					field: left.term.property,
+				});
 		}
 		if (
 			!mode &&
@@ -1029,10 +1055,17 @@ function compileOrderedComparison(
 				return eb(raw, operator, sql`(${bound})::text`);
 			if (mode === "number") {
 				const indexed = indexedSearchNumber(raw);
+				const concrete = decidedListItem(right, ctx);
+				const number =
+					typeof concrete === "string"
+						? searchIndexedNumericValue(concrete)
+						: undefined;
 				const compare = eb(
 					indexed.number,
 					operator,
-					sql<number>`(${bound})::double precision`,
+					number === undefined
+						? sql<number>`(${bound})::double precision`
+						: eb.val(number),
 				);
 				return ctx.searchBound
 					? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
@@ -1043,17 +1076,26 @@ function compileOrderedComparison(
 				mode === "date"
 					? sql<Date>`timezone('UTC',(${bound})::date::timestamp)`
 					: sql<Date>`(${bound})::timestamptz`;
-			// Elasticsearch rounds an inclusive upper or exclusive lower
-			// date-only bound up through the last millisecond of its UTC day.
-			const rounded =
-				mode === "date" && (operator === ">" || operator === "<=");
-			const compare = rounded
-				? eb(
-						indexed.instant,
-						operator === ">" ? ">=" : "<",
-						sql<Date>`${value} + interval '24 hours'`,
-					)
-				: eb(indexed.instant, operator, value);
+			const millis = sql<Date>`date_trunc('milliseconds', ${value})`;
+			// Elasticsearch fills the missing parts of a bound for > and <=.
+			// HQ sends a whole-second datetime without a fractional part.
+			const upper =
+				mode === "date"
+					? sql<Date>`${value} + interval '23:59:59.999'`
+					: sql<Date>`case when ${value} = date_trunc('second', ${value})
+						then ${value} + interval '999 milliseconds' else ${millis} end`;
+			// Nova emits a closed range for native instant equality.
+			const compare =
+				operator === "="
+					? eb.and([
+							eb(indexed.instant, ">=", millis),
+							eb(indexed.instant, "<=", upper),
+						])
+					: eb(
+							indexed.instant,
+							operator,
+							operator === ">" || operator === "<=" ? upper : millis,
+						);
 			return ctx.searchBound
 				? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
 				: compare;
