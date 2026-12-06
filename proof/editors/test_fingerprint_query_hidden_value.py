@@ -134,3 +134,58 @@ def test_retained_advanced_form_supplies_its_declared_fingerprint_query(hq, core
         assert attempt["end"] == "submitted", attempt
         submission = etree.fromstring(attempt["step"]["submission"].encode())
         assert submission.findtext("{*}observed_count") == declared
+
+
+def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_entry(hq, core_runner, editor_driver, tmp_path):
+    """A loaded case is independent of whether an entry supplies a lookup result."""
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.core.test_session import form_step
+
+    document = corpus_document("hq-case-management")
+    with authored_project(document, "A") as project:
+        unit = project.unit
+        restore, restored = hq_restore(unit, document_case_database(document), None, "followup-without-lookup")
+        assert restore == {"served": True} and restored
+        observed = {}
+        for label, expression in (
+            ("size", f"count({PATH})"),
+            ("compound-guard", f"concat('Results: ', count({PATH}), ' / ', if(count({PATH}) = 0, 'none', string({PATH}[1])))"),
+            ("unguarded-scalar", f"string({PATH}[1])"),
+        ):
+            with unit.fork():
+                author = Authoring(unit, {}, label, editor_driver, unit.operation)
+
+                def change(root, _form):
+                    model, = root.xpath("//*[local-name()='model']")
+                    data, = model.xpath("./*[local-name()='instance'][not(@id)]/*[local-name()='data']")
+                    etree.SubElement(data, f"{{{etree.QName(data).namespace}}}observed_lookup")
+                    if not model.xpath("./*[local-name()='instance'][@id='commcaresession']"):
+                        model.insert(1, etree.Element(f"{{{etree.QName(model).namespace}}}instance", id="commcaresession", src="jr://instance/session"))
+                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind",
+                                     nodeset="/data/observed_lookup", calculate=expression)
+
+                ops.set_form_source(author, project.app_id, 0, 2, change, what=label)
+                form = operations.held_app(unit, project.app_id).modules[0].forms[2]
+                opened = vellum.fresh_open_and_save(author.driver, unit, project.app_id, form.unique_id)
+                assert opened.loaded and opened.saved and not opened.page_errors, opened
+                built = compare.build(unit, project.app_id, unit.record)
+                assert not built.errors, built.errors
+                suite = etree.fromstring(built.files["suite.xml"])
+                [entry] = suite.xpath("//entry[form=$xmlns]", xmlns=form.xmlns)
+                assert entry.xpath("session/datum[@nodeset]")
+                assert not entry.xpath("session/datum[@id='fingerprintquery'] | .//lookup")
+                with admitted(core_runner, arrange(built.files, tmp_path / label)) as installed:
+                    assert installed["admitted"], installed["problems"]
+                    trace = core_runner.session(installed["app"], restore=restored, answer_table=load_answer_table())
+                attempts = [(run, step) for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                assert attempts, trace
+                observed[label] = [{"end": run["end"], "step": step} for run, step in attempts]
+        write_evidence("lookup-count-after-case-selection", observed)
+        for label, wanted in (("size", "0"), ("compound-guard", "Results: 0 / none")):
+            for result in observed[label]:
+                assert result["end"] == "submitted", result
+                root = etree.fromstring(result["step"]["submission"].encode())
+                assert root.findtext("{*}observed_lookup") == wanted, result
+        for result in observed["unguarded-scalar"]:
+            assert result["end"] == "form-did-not-open" and "fingerprintquery" in str(result["step"].get("error")), result
