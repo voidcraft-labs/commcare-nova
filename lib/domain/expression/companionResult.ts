@@ -22,6 +22,57 @@ function truth(value: Observed): Observed {
 	return value;
 }
 
+function numberIfKnown(value: Observed): number | undefined {
+	if (typeof value === "number") return value;
+	if (typeof value === "boolean") return value ? 1 : 0;
+	if (typeof value !== "string") return undefined;
+	let start = 0;
+	let end = value.length;
+	while (start < end && value.charCodeAt(start) <= 0x20) start++;
+	while (end > start && value.charCodeAt(end - 1) <= 0x20) end--;
+	const plain = value.slice(start, end);
+	// A string that could be parsed as a date needs the worker's evaluation
+	// context, whereas Core's ordinary decimal conversion is context free.
+	if (/^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(plain)) return Number(plain);
+	return /[0-9]-[0-9]/.test(plain) ? undefined : Number.NaN;
+}
+
+function compare(
+	kind: "eq" | "neq" | "lt" | "lte" | "gt" | "gte",
+	left: Observed,
+	right: Observed,
+): Observed {
+	if (left === missingValue || right === missingValue) return missingValue;
+	if (left === unknownValue || right === unknownValue) return unknownValue;
+	if (kind === "eq" || kind === "neq") {
+		let equal: boolean;
+		if (typeof left === "boolean" || typeof right === "boolean")
+			equal = truth(left) === truth(right);
+		else if (typeof left === "string" && typeof right === "string")
+			equal = left === right;
+		else {
+			const a = numberIfKnown(left);
+			const b = numberIfKnown(right);
+			if (a === undefined || b === undefined) return unknownValue;
+			equal = Math.abs(a - b) < 1e-12;
+		}
+		return kind === "eq" ? equal : !equal;
+	}
+	const a = numberIfKnown(left);
+	const b = numberIfKnown(right);
+	if (a === undefined || b === undefined) return unknownValue;
+	switch (kind) {
+		case "lt":
+			return a < b;
+		case "lte":
+			return a <= b;
+		case "gt":
+			return a > b;
+		case "gte":
+			return a >= b;
+	}
+}
+
 /** Evaluate only the part of a formula that depends on absent result nodes.
  * A node-set count inspects cardinality without unpacking a value. Core
  * only evaluates the selected if/cond branch and short-circuits and/or. */
@@ -66,27 +117,39 @@ function withoutCompanion(node: Expression): Observed {
 		case "lt":
 		case "lte":
 		case "gt":
-		case "gte": {
+		case "gte":
+			return compare(
+				node.kind,
+				withoutCompanion(node.left),
+				withoutCompanion(node.right),
+			);
+		case "negate": {
+			const value = withoutCompanion(node.value);
+			if (value === missingValue) return missingValue;
+			const number = numberIfKnown(value);
+			return number === undefined ? unknownValue : -number;
+		}
+		case "arith": {
 			const left = withoutCompanion(node.left);
 			const right = withoutCompanion(node.right);
 			if (left === missingValue || right === missingValue) return missingValue;
-			if (typeof left !== "number" || typeof right !== "number")
-				return unknownValue;
-			switch (node.kind) {
-				case "eq":
-					return Math.abs(left - right) < 1e-12;
-				case "neq":
-					return !(Math.abs(left - right) < 1e-12);
-				case "lt":
-					return left < right;
-				case "lte":
-					return left <= right;
-				case "gt":
-					return left > right;
-				case "gte":
-					return left >= right;
+			const a = numberIfKnown(left);
+			const b = numberIfKnown(right);
+			if (a === undefined || b === undefined) return unknownValue;
+			switch (node.op) {
+				case "+":
+					return a + b;
+				case "-":
+					return a - b;
+				case "*":
+					return a * b;
+				case "div":
+					return a / b;
+				case "mod":
+					return a % b;
+				default:
+					return unknownValue;
 			}
-			break;
 		}
 		case "call":
 			if (node.fn === "cond") return choose(node.args);
