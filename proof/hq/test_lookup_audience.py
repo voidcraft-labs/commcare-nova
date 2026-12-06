@@ -129,7 +129,7 @@ def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
     from corehq import privileges
     from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import LookupTable, LookupTableRowOwner
-    from corehq.apps.users.models import CommCareUser
+    from corehq.apps.users.models import CommCareUser, WebUser
     from corehq.apps.users.util import normalize_username
     from corehq.const import USER_CHANGE_VIA_API
     from proof.editors.conftest import write_evidence
@@ -142,10 +142,11 @@ def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
         with state.operation("lookup-archived-owner", b"seed assigned lookup"):
             publisher = operations.seed_api_user(
                 state, "lookup-archive@example.invalid", edit_data=True, mobile_access=True,
-                edit_commcare_users=True,
+                edit_commcare_users=True, view_commcare_users=True,
             )
             worker = CommCareUser.create(state.domain, normalize_username("collector", state.domain),
                                          "test-collector-password", None, USER_CHANGE_VIA_API)
+            web_namesake = WebUser.create(state.domain, "collector@other.commcarehq.org", "test-web-password", None, None)
             initial = operations.upload_lookup_workbook(state, workbook([
                 ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1"), [("N", tag, "no", "code")]),
                 (tag, ("UID", "Delete(Y/N)", "field: code", "user 1"), [(None, "N", "assigned", "collector")]),
@@ -178,7 +179,9 @@ def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
         roster_response = request("read authoritative directory", "api/domain_usernames/v1/?limit=1000")
         assert roster_response.status == 200, roster_response.retained()
         roster = json.loads(roster_response.body)["objects"]
-        assert {"user_id": worker.user_id, "user_name": "collector"} in roster
+        assert {row["user_id"] for row in roster if row["user_name"] == "collector"} == {
+            worker.user_id, web_namesake.user_id,
+        }
         _, sheets = _prepare_fixture([table.id.hex], state.domain)
         assert list(sheets[tag]["rows"]) == [(original.row_id.hex, "N", "assigned", "collector")]
         archived = worker_restore("archived worker")
@@ -191,4 +194,6 @@ def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
         write_evidence("archived-lookup-assignment", {
             "row": original.row_id.hex, "owner": original.owner_id,
             "name": "collector", "archivedRestore": archived.retained(),
+            "webNamesake": web_namesake.user_id,
+            "mobileDetail": request("read exact mobile detail", f"api/user/v1/{worker.user_id}/").retained(),
         })
