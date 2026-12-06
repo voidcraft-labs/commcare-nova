@@ -601,12 +601,19 @@ export function caseScalarEquality(
 		from (select (${left}) as lhs, (${right}) as rhs offset 0) as compared_case_values)`;
 }
 
+export function orderedCaseNumber(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql<number>`(select nullif(${caseScalarNumber(sql.ref("case_value.v"), ctx)}, 'NaN'::float8)
+		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as case_value)`;
+}
+
 export function numericCaseValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ) {
-	return sql`(select nullif(${caseScalarNumber(sql.ref("case_value.v"), ctx)}, 'NaN'::float8)::numeric
-		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as case_value)`;
+	return sql<number>`(${orderedCaseNumber(expr, ctx)})::numeric`;
 }
 
 function javaIntOperand(expr: DomainExpression, ctx: ExpressionCompileContext) {

@@ -557,15 +557,39 @@ describe("a detail's two texts and a sort element's label", () => {
 });
 
 it.each([
-	{ stored: { en: "Confidence" }, frenchText: "Confidence", rewrites: true },
+	{
+		stored: { en: "Confidence" },
+		englishText: "Confidence",
+		frenchText: "Confidence",
+		rewrites: true,
+	},
 	{
 		stored: { en: "Confidence", fr: "Confiance" },
+		englishText: "Confidence",
 		frenchText: "Confiance",
 		rewrites: false,
 	},
+	{
+		stored: { en: "Confidence", fr: "" },
+		englishText: "Confidence",
+		frenchText: "Confidence",
+		rewrites: true,
+	},
+	{
+		stored: { en: "Confidence", fr: "  " },
+		englishText: "Confidence",
+		frenchText: " ",
+		rewrites: true,
+	},
+	{
+		stored: { en: "  ", fr: "Confiance" },
+		englishText: " ",
+		frenchText: "Confiance",
+		rewrites: true,
+	},
 ])(
-	"holds the confidence heading with French text $frenchText",
-	async ({ stored, frenchText, rewrites }) => {
+	"holds the confidence headings [$englishText] and [$frenchText]",
+	async ({ stored, englishText, frenchText, rewrites }) => {
 		const reading = await readBilingual(village(), (app) => {
 			Object.assign(shortOf(app), {
 				lookup_enabled: true,
@@ -580,7 +604,7 @@ it.each([
 		});
 		expect(closedCodes(reading)).toEqual([]);
 		const heading = shortOf(await readingExport(reading)).lookup_field_header;
-		expect(heading).toEqual({ en: "Confidence", fr: frenchText });
+		expect(heading).toEqual({ en: englishText, fr: frenchText });
 		expect(respelled(reading).includes("/lookup_field_header")).toBe(rewrites);
 	},
 );
