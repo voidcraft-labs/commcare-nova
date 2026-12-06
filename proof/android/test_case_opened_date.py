@@ -28,7 +28,7 @@ pytestmark = pytest.mark.reader("android")
     ),
 ])
 def test_installed_android_delivers_the_opened_date_write(
-    hq, editor_driver, evidence, value, received,
+    hq, editor_driver, android_walk_evidence, value, received,
 ):
     from corehq.form_processor.models import CommCareCase
 
@@ -51,7 +51,7 @@ def test_installed_android_delivers_the_opened_date_write(
             )
             worker = blobs.get_json(result["answer"])
             observed = {"answer": worker, "sent": [one.decode() for one in sent], "stored": stored}
-            evidence("android-opened-date-write", observed)
+            android_walk_evidence(observed)
             assert len(sent) == len(stored) == 1, observed
             assert stored[0]["form"]["normal"], observed
             [block] = etree.fromstring(sent[0]).findall(f".//{{{CASE}}}case")
