@@ -3755,8 +3755,15 @@ export async function admitAppWrite(
 			appId: scope.appId,
 			server: target.server,
 		});
-		if (!sameTargetIdentity(input.compiledIdentity, identity))
-			return { kind: "mapping-moved" };
+		// A verified import can add case-key history before its media
+		// batches. Their names depend on the target rows and the source
+		// checked above. History still participates in app import admission.
+		const identityAgrees =
+			input.writeKind === "media"
+				? targetIdentityReceiptDigest(input.compiledIdentity) ===
+					targetIdentityReceiptDigest(identity)
+				: sameTargetIdentity(input.compiledIdentity, identity);
+		if (!identityAgrees) return { kind: "mapping-moved" };
 		await scope.requireOperation?.(tx);
 		// A profile review can appear or be cleared during preflight. An attempt
 		// that saw protection retains its original grant and claim.
