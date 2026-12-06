@@ -7915,5 +7915,206 @@ it.each([
 		expect(rows).toEqual([
 			{ case_type: receivedType, properties: { notes: "Position kept" } },
 		]);
+
+		const patch = caseDatabasePatch;
+		if (!patch) throw new Error("The device did not receive its case data.");
+		const updated = await submit(store, {
+			appId: APP_ID,
+			ordinary: {
+				...followupOrdinary(),
+				caseIds: [caseId],
+				caseType: deviceType,
+			},
+			operations: {
+				...ownProgram(
+					"followup",
+					[
+						ownOp({
+							writes: literalWrites({ notes: "Followed up before sync" }),
+						}),
+					],
+					{ sessionCaseId: caseId },
+				),
+				ownCase: { formType: "followup", caseType: deviceType },
+				caseTypeSchemas: schemas,
+				openingReads: { cases: patch, currentOwnerIds: [ACTOR] },
+			},
+		});
+		expect(updated.caseDatabasePatch?.rows).toEqual([
+			expect.objectContaining({
+				case_id: caseId,
+				case_type: deviceType,
+				properties: expect.objectContaining({
+					notes: "Followed up before sync",
+				}),
+			}),
+		]);
+		expect(
+			await store.readCaseDatabasePatch({ appId: APP_ID, caseIds: [caseId] }),
+		).toMatchObject({
+			rows: [
+				{
+					case_type: receivedType,
+					properties: { notes: "Followed up before sync" },
+				},
+			],
+		});
+		if (shape !== "branch create") return;
+		const opening = await store.readFlatCloseSelection({
+			appId: APP_ID,
+			caseIds: [caseId],
+			caseType: deviceType,
+			restoreScope: { ownerIds: [ACTOR] },
+			deviceCasePatch: updated.caseDatabasePatch,
+		});
+		if (!opening)
+			throw new Error("The worker could not select the case to close.");
+		const closed = await submit(store, {
+			appId: APP_ID,
+			ordinary: {
+				kind: "close",
+				caseIds: [caseId],
+				caseType: deviceType,
+				selection: { kind: "multiple", maximum: 101 },
+			},
+			boundedFlatClose: true,
+			operations: {
+				...ownProgram("close", [ownOp()], { sessionCaseId: caseId }),
+				ownCase: { formType: "close", caseType: deviceType },
+				caseTypeSchemas: schemas,
+				openingReads: { cases: opening, currentOwnerIds: [ACTOR] },
+			},
+		});
+		expect(closed.caseDatabasePatch?.rows).toMatchObject([
+			{ case_id: caseId, case_type: deviceType, status: "closed" },
+		]);
+		expect(
+			await store.readCaseDatabasePatch({ appId: APP_ID, caseIds: [caseId] }),
+		).toMatchObject({ rows: [{ case_type: receivedType, status: "closed" }] });
 	},
 );
+
+it("keeps raw index type on the device and writes through that index before sync", async () => {
+	const deviceType = "20250102T030405Z";
+	const receivedType = "2025-01-02T03:04:05.000000Z";
+	const store = makeStore();
+	const schemas = buildCaseTypeMap(
+		buildSimpleBlueprint(
+			[...ALL_TYPES, { ...NARROW, name: deviceType }],
+			APP_ID,
+		),
+	);
+	await store.applySchemaChange({
+		appId: APP_ID,
+		caseType: deviceType,
+		caseTypeSchemas: schemas,
+	});
+	const create = rootProgram(
+		[
+			envOp(
+				operation({
+					uuid: OP_A,
+					action: "create",
+					caseType: deviceType,
+					target: { kind: "new" },
+					name: term(literal("Clinic")),
+				}),
+			),
+			envOp(
+				operation({
+					uuid: OP_B,
+					action: "create",
+					caseType: "visit",
+					target: { kind: "new" },
+					name: term(literal("Visit")),
+					links: [
+						{
+							identifier: "parent",
+							targetType: deviceType,
+							relationship: "child",
+							target: { kind: "op", opUuid: OP_A },
+						},
+					],
+				}),
+			),
+		],
+		{ sessionCaseId: null },
+	);
+	const { caseDatabasePatch: cases } = await submit(store, {
+		appId: APP_ID,
+		ordinary: { kind: "none" },
+		operations: { ...create, caseTypeSchemas: schemas },
+	});
+	const parent = cases?.rows.find((row) => row.case_type === deviceType);
+	const child = cases?.rows.find((row) => row.case_type === "visit");
+	if (!cases || !parent || !child)
+		throw new Error("Missing the device's linked cases.");
+	const edge = {
+		case_id: child.case_id,
+		ancestor_id: parent.case_id,
+		identifier: "parent",
+	};
+	expect(cases.indices).toMatchObject([
+		{ ...edge, target_case_type: deviceType },
+	]);
+	expect(
+		await store.readCaseDatabasePatch({
+			appId: APP_ID,
+			caseIds: [child.case_id, parent.case_id],
+		}),
+	).toMatchObject({ indices: [{ ...edge, target_case_type: receivedType }] });
+
+	const write = rootProgram(
+		[
+			envOp(
+				operation({
+					uuid: OP_C,
+					action: "update",
+					caseType: "visit",
+					writes: [
+						{
+							property: "notes",
+							value: term(formField(FLAG_FIELD)),
+							via: [{ identifier: "parent", throughCaseType: deviceType }],
+							fromLinkedRecord: true,
+						},
+					],
+				}),
+			),
+		],
+		{
+			sessionCaseId: child.case_id,
+			formFields: [[FLAG_FIELD, "Recorded through parent"]],
+		},
+	);
+	const updated = await submit(store, {
+		appId: APP_ID,
+		ordinary: { kind: "none" },
+		operations: {
+			...write,
+			caseTypeSchemas: schemas,
+			formFieldTypes: new Map([[FLAG_FIELD, "text"]]),
+			openingReads: { cases, currentOwnerIds: [ACTOR] },
+		},
+	});
+	expect(updated.caseDatabasePatch?.rows).toContainEqual(
+		expect.objectContaining({
+			case_id: parent.case_id,
+			case_type: deviceType,
+			properties: { notes: "Recorded through parent" },
+		}),
+	);
+	expect(
+		await store.readCaseDatabasePatch({
+			appId: APP_ID,
+			caseIds: [parent.case_id],
+		}),
+	).toMatchObject({
+		rows: [
+			{
+				case_type: receivedType,
+				properties: { notes: "Recorded through parent" },
+			},
+		],
+	});
+});

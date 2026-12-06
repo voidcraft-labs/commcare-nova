@@ -563,6 +563,57 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
             )
 
 
+def test_case_index_keeps_its_raw_type_on_core_and_its_received_type_on_hq(hq, core_runner, editor_driver, tmp_path):
+    from proof.editors.conftest import write_evidence
+    from proof.hq.test_case_processing import _case, _submission
+
+    device_type = "20250102T030405Z"
+    received_type = "2025-01-02T03:04:05.000000Z"
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = etree.fromstring(_source(form.xmlns, "'visit'").encode())
+        case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
+        model, = source.xpath("//*[local-name()='model']")
+        index = etree.SubElement(case, f"{{{CASE}}}index")
+        etree.SubElement(index, f"{{{CASE}}}parent", case_type=device_type, relationship="child")
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/index/parent",
+                         calculate="'clinic-parent'")
+        _patched(state, app_id, form.unique_id, etree.tostring(source, encoding="unicode"), "Index type spelling")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and saved.stored_source, saved
+        held = etree.fromstring(saved.stored_source.encode())
+        [saved_index] = held.xpath("//*[local-name()='index']/*[local-name()='parent']")
+        assert saved_index.get("case_type") == device_type
+
+        parent = _case("clinic-parent", f"<create><case_type>{device_type}</case_type>"
+                       "<case_name>Clinic</case_name><owner_id>test_uuid</owner_id></create>")
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(parent.encode()))
+        hq_parent = operations.process_case_blocks(state, _submission(parent))
+        assert hq_parent.refusal is None
+        assert hq_parent.touched["clinic-parent"].case.type == received_type
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            trace = core_runner.session(admission["app"], restore=etree.tostring(restore))
+        (run, step), = [(run, step) for run in trace["runs"] if run["end"] == "submitted"
+                        and (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+        [block] = list(etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case"))
+        index = block.find(f"{{{CASE}}}index/{{{CASE}}}parent")
+        assert (index.text, index.get("case_type")) == ("clinic-parent", device_type)
+        local_id = block.get("case_id")
+        [local] = etree.fromstring(step["caseDb"].encode()).xpath(
+            "case[@case_id=$id]/index/parent", id=local_id,
+        )
+        assert (local.text, local.get("case_type")) == ("clinic-parent", device_type)
+        submission, generated = unmarked_submission(run)
+        result = operations.process_case_blocks(state, submission, cases=[hq_parent.touched["clinic-parent"].case])
+        assert result.refusal is None
+        [received] = result.touched[generated.get(local_id, local_id)].case.indices
+        assert (received.referenced_id, received.referenced_type) == ("clinic-parent", received_type)
+        write_evidence("case-index-received-type", {"device": local.get("case_type"), "hq": received.referenced_type})
+
+
 @pytest.mark.parametrize("mode", [
     "create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked",
     "typed-authored-id", "typed-choice-write", "fixed-after-calculated", "outside-catalog-constant", "grouped-constant",
