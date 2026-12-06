@@ -14,13 +14,13 @@ from proof.observe import casedata, publish
 from proof.observe.sessions import admitted
 
 
-def _villages(group):
+def _villages(group, *, global_rows=False):
     return workbook(
         [
             (
                 "types",
                 ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 2", "field 3"),
-                [("N", "villages", "no", "id", "name", "district")],
+                [("N", "villages", "yes" if global_rows else "no", "id", "name", "district")],
             ),
             (
                 "villages",
@@ -140,6 +140,14 @@ def test_native_worker_distinguishes_unavailable_empty_and_filtered_assigned_cho
 
 
 def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
+    _lookup_owner_revision(global_rows=False)
+
+
+def test_global_lookup_keeps_dormant_owners_and_reports_their_edits(hq):
+    _lookup_owner_revision(global_rows=True)
+
+
+def _lookup_owner_revision(global_rows):
     import base64
     from datetime import timedelta
     from io import BytesIO
@@ -198,14 +206,15 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                 )
 
             with state.operation("first-workbook", b"first-workbook"):
-                assert operations.upload_lookup_workbook(state, _villages("first team"), replace=True).errors == []
+                assert operations.upload_lookup_workbook(state, _villages("first team", global_rows=global_rows), replace=True).errors == []
             administrative = operations.served_lookup_rows(state, "villages", details=True)
             old_revision = LookupTable.objects.get(domain=state.domain, tag="villages").last_modified
             blind, blind_rows, blind_groups = restore(1, version="1.0")
             _, blind_unchanged, blind_unchanged_groups = restore(2, blind)
             token, initial_rows, initial_groups = restore(1)
             unchanged_token, unchanged, unchanged_groups = restore(2, token)
-            assert initial_rows == [] and unchanged is None
+            visible = ["direct", "group", "place", "union", "other", "nobody"] if global_rows else []
+            assert initial_rows == visible and unchanged is None
             with clock_at(EPOCH + timedelta(minutes=2)):
                 path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true&since={token}"
                 with state.operation("successor cannot reuse the former editor's restore", b"different principal"):
@@ -221,7 +230,7 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                     )
                 assert download.status == 302, download.retained()
             successor_token, successor_rows, successor_groups = restore(2, actor=successor)
-            assert successor_rows == [] and successor_groups
+            assert successor_rows == visible and successor_groups
             with state.operation("retain the selected workbook between successor restores", b"selected workbook"):
                 tables, sheets = _prepare_fixture([table_id], state.domain)
                 titles = ["types", *(table.tag for table in tables)]
@@ -239,17 +248,17 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
             assert successor_unchanged is None and successor_unchanged_groups
             with clock_at(EPOCH + timedelta(minutes=3)):
                 with state.operation("owner-edit", b"owner-edit"):
-                    assert operations.upload_lookup_workbook(state, _villages("second team"), replace=True).errors == []
+                    assert operations.upload_lookup_workbook(state, _villages("second team", global_rows=global_rows), replace=True).errors == []
             new_revision = LookupTable.objects.get(domain=state.domain, tag="villages").last_modified
             assert new_revision > old_revision
             assert operations.served_lookup_rows(state, "villages", details=True) == administrative
             next_token, owner_change, owner_change_groups = restore(4, unchanged_token)
             _, successor_change, successor_change_groups = restore(4, successor_token, actor=successor)
-            assert successor_change == [] and successor_change_groups
+            assert successor_change == visible and successor_change_groups
             _, blind_changed, blind_changed_groups = restore(4, blind)
             _, settled, settled_groups = restore(5, next_token)
             _, skipped, skipped_groups = restore(6, next_token, skip=True)
-            write_evidence("empty-assigned-lookup-revision", {
+            write_evidence("dormant-global-lookup-revision" if global_rows else "empty-assigned-lookup-revision", {
                 "full": initial_rows, "unchanged": unchanged, "ownerEdit": owner_change, "settled": settled,
                 "userGroupsSentinel": [initial_groups, unchanged_groups, owner_change_groups, settled_groups],
                 "skipped": skipped, "skippedUserGroupsSentinel": skipped_groups,
@@ -263,12 +272,12 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                     "selectedWorkbookBase64": base64.b64encode(selected.getvalue()).decode("ascii"),
                 },
             })
-            assert owner_change == [] and settled is None
+            assert owner_change == visible and settled is None
             assert all([initial_groups, unchanged_groups, owner_change_groups, settled_groups])
             assert skipped is None and not skipped_groups
             assert blind_rows is None and not blind_groups
             assert blind_unchanged is None and blind_unchanged_groups
-            assert blind_changed == [] and blind_changed_groups
+            assert blind_changed == visible and blind_changed_groups
 
 
 def test_global_lookup_inventory_changes_a_restore_can_and_cannot_report(hq):
