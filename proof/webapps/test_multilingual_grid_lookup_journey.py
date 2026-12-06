@@ -164,7 +164,7 @@ def test_active_listed_command_keeps_its_own_submit_wording(
                     assert run.screens[-1]["form"]["submit"] == label, run.screens
 
         exercise("original")
-        _, later_review = republish_linked_form(
+        later_review = republish_linked_form(
             author, base, app_id, 0, 0, "/data/note", "listed-submit-wording",
         )
         reopened = operations.held_app(unit, app_id)
