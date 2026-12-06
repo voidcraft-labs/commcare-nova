@@ -1,6 +1,7 @@
 """Native directory and restore facts used to distinguish lookup audiences."""
 
 import json
+from urllib.parse import urlencode
 
 from proof.hq import operations, redis as hq_redis
 from proof.hq.check import hq_check
@@ -16,7 +17,7 @@ def test_mobile_lookup_directory_lists_active_workers_by_identity_and_primary_pl
     with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state):
         with state.operation("lookup-audience-users", b""):
             publisher = operations.seed_api_user(
-                state, "audience-editor@example.org", edit_commcare_users=True,
+                state, "audience-editor@example.org", edit_commcare_users=True, view_commcare_users=True,
             )
             limited = operations.seed_api_user(state, "app-editor@example.org")
             clinic = operations.seed_location(state, "Primary clinic", "primary-clinic")
@@ -53,11 +54,11 @@ def test_mobile_lookup_directory_lists_active_workers_by_identity_and_primary_pl
         archive = read("user/v1/?limit=1&archived=true")
         assert archive.status == 200 and [row["id"] for row in json.loads(archive.body)["objects"]] == [inactive.user_id]
 
+        assert read("domain_usernames/v1/?limit=20", limited).status in (401, 403)
         directory = read("domain_usernames/v1/?limit=20")
         assert directory.status == 200, directory.retained()
         people = set(row["user_id"] for row in json.loads(directory.body)["objects"])
         assert {first.user_id, second.user_id, inactive.user_id} <= people
-        from urllib.parse import urlencode
         ids = " OR ".join(f'"{key}"' for key in people)
         params = urlencode([("limit", 20), ("fields", "id"), ("fields", "username"),
                             ("q", f"doc_type:CommCareUser AND _id:({ids})")])
@@ -66,6 +67,10 @@ def test_mobile_lookup_directory_lists_active_workers_by_identity_and_primary_pl
         assert {(row["id"], row["username"]) for row in json.loads(selected.body)["objects"]} == {
             (first.user_id, first.username), (second.user_id, second.username),
         }
+        detail = read(f"user/v1/{first.user_id}/")
+        assert detail.status == 200, detail.retained()
+        assert json.loads(detail.body)["primary_location"] == clinic.location_id
+        assert json.loads(detail.body)["id"] == first.user_id
 
 def test_only_web_roles_with_canonical_app_access_get_the_web_principal_scope(hq):
     from corehq.apps.cloudcare.utils import can_user_access_web_app
