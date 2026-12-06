@@ -201,6 +201,9 @@ def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq):
         assert found("!= '-1'") == {zero, one, two}
         assert found("< '1_0'") == {zero, one, two}
         assert found("< 9007199254740993") == {zero, one, two}
+        assert found("= ' ١ '") == {one}
+        assert found("> '+٠'") == {one, two}
+        assert found("= 0001.90") == {one}
 
 
 @pytest.mark.parametrize("prop", ["date_opened", "closed_on", "last_modified"])

@@ -13,17 +13,23 @@ import {
 	searchJsonLiteral,
 } from "@/lib/domain/expression/searchJson";
 import {
+	type SearchCountSpelling,
+	searchCountThreshold,
+} from "@/lib/domain/expression/searchSubcaseCount";
+import {
 	expressionRowScope,
 	scalarDataType,
 	typeOf,
 } from "@/lib/domain/expression/typeChecker";
 import {
 	type Choice,
+	COMPARISON_KINDS,
 	caseIndexTermSchema,
 	caseTypeNameSchema,
 	conditionSchema,
 	type Expression,
 	isExpression,
+	isRelationPath,
 	type Literal,
 	locationRowFieldSchema,
 	propertyRefSchema,
@@ -1005,6 +1011,47 @@ function compiler(bindings: QueryBindings) {
 				"This slot needs a condition, such as #case/age >= 18.",
 			);
 		const { name, args } = node;
+		if (name === "search-count-compare") {
+			arity(name, args);
+			const left = value(args[0]);
+			const operation = string(args[1]);
+			const kind = COMPARISON_KINDS.find(
+				(candidate) => candidate === operation,
+			);
+			const quoting = string(args[2]);
+			if (
+				!kind ||
+				(quoting !== "quoted" && quoting !== "number") ||
+				left.kind !== "count" ||
+				!isRelationPath(left.via) ||
+				left.via.kind !== "subcase"
+			)
+				throw new AuthoringInputError(
+					"Choose a child-case count, a comparison, and either quoted or number for the threshold.",
+				);
+			if (args[4] === undefined)
+				return {
+					kind,
+					left,
+					right: { kind: "double", value: value(args[3]) },
+					searchCountRuntime: quoting,
+				};
+			const searchCountSpelling: SearchCountSpelling = {
+				kind: quoting,
+				text: string(args[3]),
+			};
+			const threshold = searchCountThreshold(searchCountSpelling);
+			if (string(args[4]) !== "saved" || threshold === undefined)
+				throw new AuthoringInputError(
+					"Use a count value that CommCare HQ can read.",
+				);
+			return {
+				kind,
+				left,
+				right: { kind: "term", term: { kind: "literal", value: threshold } },
+				searchCountSpelling,
+			};
+		}
 		if (name === "keyword-equals" || name === "keyword-not-equals") {
 			arity(name, args);
 			return {

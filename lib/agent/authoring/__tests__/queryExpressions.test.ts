@@ -720,6 +720,19 @@ it("round-trips empty, typed and scalar terms in the record editor", () => {
 	);
 });
 
+it("preserves native child-case threshold spelling and calculations in the record editor", () => {
+	for (const source of [
+		"search-count-compare(count(children()), 'gte', 'number', '1.0', 'saved')",
+		"search-count-compare(count(children()), 'lt', 'quoted', ' +١ ', 'saved')",
+		"search-count-compare(count(children()), 'eq', 'quoted', concat('+', #search/region))",
+	]) {
+		const parsed = parseQueryPredicate(source, scope);
+		expect(parseQueryPredicate(printer.predicate(parsed), scope)).toEqual(
+			parsed,
+		);
+	}
+});
+
 it("takes a value as a distance, a unit and a selected choice, and refuses a unit CommCare doesn't know", () => {
 	expect(
 		parseQueryPredicate(

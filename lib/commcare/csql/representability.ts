@@ -263,7 +263,8 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 					path,
 					[...path, swapped ? "left" : "right"],
 					walk,
-					node.searchCountSpelling !== undefined,
+					node.searchCountSpelling !== undefined ||
+						node.searchCountRuntime !== undefined,
 				)
 			)
 				return;

@@ -550,6 +550,7 @@ function comparison(
 		emission,
 		expression.searchMatch,
 		expression.searchCountSpelling,
+		expression.searchCountRuntime,
 	);
 }
 
@@ -561,6 +562,7 @@ function compare(
 	emission: Emission,
 	searchMatch?: "keyword",
 	searchCountSpelling?: SearchCountSpelling,
+	searchCountRuntime?: SearchCountSpelling["kind"],
 ): CsqlNode {
 	const left = anchor(anchorSide.expression, anchorSide.path, emission);
 	const right = isSubcaseCount(anchorSide.expression)
@@ -569,6 +571,7 @@ function compare(
 				valueSide.path,
 				emission,
 				searchCountSpelling,
+				searchCountRuntime,
 			)
 		: value(valueSide.expression, valueSide.path, emission);
 	if (
@@ -1294,11 +1297,19 @@ function subcaseCountBound(
 	path: CheckPath,
 	emission: Emission,
 	spelling?: SearchCountSpelling,
+	runtime?: SearchCountSpelling["kind"],
 ): CsqlNode {
 	if (spelling !== undefined)
 		return spelling.kind === "quoted"
 			? c.literal(spelling.text)
 			: c.number(spelling.text);
+	if (runtime !== undefined && expression.kind === "double") {
+		const hole = runtimeHole(expression.value, path, emission);
+		return c.runtime({
+			...hole,
+			quoting: runtime === "number" ? "bare" : "quoted",
+		});
+	}
 	const classification = classifySubcaseCountBound(
 		expression,
 		searchInputs(emission),

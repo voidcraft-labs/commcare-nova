@@ -502,6 +502,26 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "gte":
 			case "lt":
 			case "lte": {
+				if (value.searchCountSpelling !== undefined)
+					return call(
+						"search-count-compare",
+						expression(value.left),
+						quote(value.kind),
+						quote(value.searchCountSpelling.kind),
+						quote(value.searchCountSpelling.text),
+						quote("saved"),
+					);
+				if (
+					value.searchCountRuntime !== undefined &&
+					value.right.kind === "double"
+				)
+					return call(
+						"search-count-compare",
+						expression(value.left),
+						quote(value.kind),
+						quote(value.searchCountRuntime),
+						expression(value.right.value),
+					);
 				const length = searchChoiceLengthColumn(
 					value.kind,
 					value.left,

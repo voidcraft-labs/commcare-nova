@@ -1824,6 +1824,58 @@ test("HQ Search counts related cases with native integer coercion and zero bucke
 		);
 		expect(actual, query).toEqual(ids);
 	}
+	const condition = rowContext(doc, "search_input_predicate");
+	const config = doc.modules[condition.slot.uuid]?.caseSearchConfig;
+	if (!config) throw new Error("The Search fixture needs a menu.");
+	const answer =
+		"instance('search-input:results')/input/field[@name = 'region']";
+	for (const [wrapper, bound, ids] of [
+		[
+			`concat("subcase-count('parent') = ", ${answer})`,
+			" 1.90 ",
+			["count-one"],
+		],
+		[
+			`concat("subcase-count('parent') = '", ${answer}, "'")`,
+			" +١ ",
+			["count-one"],
+		],
+		[
+			`concat("subcase-count('parent') < '", ${answer}, "'")`,
+			"-1",
+			["count-zero"],
+		],
+		[
+			`concat("subcase-count('parent') != '", ${answer}, "'")`,
+			"1_0",
+			["count-one", "count-two", "count-zero"],
+		],
+	] as const) {
+		const read = readSearchFilterRow(wrapper, condition, env);
+		if (!read.ok) throw new Error(JSON.stringify({ wrapper, read }));
+		const tree = emitCsqlTree(read.predicate, {
+			types: condition,
+			bindings: {
+				searchInputInstanceId: searchInputInstanceId(searchWireShape(config)),
+			},
+		});
+		const { reads } = csqlRuntimeRow(tree);
+		expect(reads.segments).toHaveLength(1);
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{
+				segments: Object.fromEntries(
+					reads.segments.map(({ key }) => [key, bound]),
+				),
+				choices: {},
+			},
+			{ types: condition },
+		);
+		expect(
+			(await matchedIds(db, folded)).filter((id) => id.startsWith("count-")),
+			wrapper,
+		).toEqual(ids);
+	}
 });
 
 test("boolean operators and self quantifiers preserve grouping, and a negation keeps the row that lacks the property", async ({

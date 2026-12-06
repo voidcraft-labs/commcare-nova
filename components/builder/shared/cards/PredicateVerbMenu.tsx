@@ -453,6 +453,23 @@ export function buildComparison(
 				`Comparison transition produced '${preserved.kind}' instead of '${kind}'.`,
 			);
 		}
+		if ("searchCountRuntime" in value && value.searchCountRuntime !== undefined)
+			return {
+				kind,
+				left: preserved.left,
+				right: preserved.right,
+				searchCountRuntime: value.searchCountRuntime,
+			};
+		if (
+			"searchCountSpelling" in value &&
+			value.searchCountSpelling !== undefined
+		)
+			return {
+				kind,
+				left: preserved.left,
+				right: preserved.right,
+				searchCountSpelling: value.searchCountSpelling,
+			};
 		if (
 			comparesNumericallyOrderedSearchText(
 				ctx,

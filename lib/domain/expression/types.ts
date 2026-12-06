@@ -763,6 +763,8 @@ export type ConditionArm =
 			/** A direct HQ equality compares the resolved stored spelling. */
 			searchMatch?: "keyword";
 			searchCountSpelling?: SearchCountSpelling;
+			/** Whether the device inserts this threshold as a numeric token or as text. */
+			searchCountRuntime?: SearchCountSpelling["kind"];
 	  }
 	| {
 			kind: "in";
@@ -1084,6 +1086,7 @@ const conditionSchemas = [
 			left: E,
 			right: E,
 			searchMatch: z.literal("keyword").optional(),
+			searchCountRuntime: z.enum(["number", "quoted"]).optional(),
 			searchCountSpelling: z
 				.strictObject({
 					kind: z.enum(["number", "quoted"]),
@@ -1104,6 +1107,15 @@ const conditionSchemas = [
 				error:
 					"Use the numeric threshold represented by the HQ child-case count value.",
 			},
+		)
+		.refine(
+			({ left, right, searchCountRuntime, searchCountSpelling }) =>
+				searchCountRuntime === undefined ||
+				(searchCountSpelling === undefined &&
+					left.kind === "count" &&
+					left.via.kind === "subcase" &&
+					right.kind === "double"),
+			{ error: "Choose a calculation for the child-case count threshold." },
 		),
 	z.strictObject({
 		kind: z.literal("in"),

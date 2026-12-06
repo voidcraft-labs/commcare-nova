@@ -3509,6 +3509,17 @@ function checkConditionNode(
 		case "lt":
 		case "lte":
 			if (
+				(expression.searchCountRuntime !== undefined ||
+					expression.searchCountSpelling !== undefined) &&
+				(!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
+			)
+				errors.push({
+					path: [],
+					code: "incompatible-values",
+					message:
+						"Use a child-case count with HQ number rules in a server Search condition.",
+				});
+			if (
 				expression.searchMatch !== undefined &&
 				((expression.kind !== "eq" && expression.kind !== "neq") ||
 					!("profile" in ctx) ||

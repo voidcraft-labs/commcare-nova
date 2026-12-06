@@ -27,6 +27,7 @@ import {
 	type CsqlRuntimeValues,
 	csqlRuntimeRow,
 	foldCsqlRuntime,
+	InvalidSearchCountError,
 	InvalidSearchJsonError,
 } from "@/lib/commcare/csql/fold";
 import {
@@ -646,7 +647,7 @@ export interface SearchCsqlQuery {
 	 * cases, chosen cases, places, a query's projection) because no value
 	 * arrived for it: the store can't compile one, so the read refuses. */
 	readonly unfoldedDeviceRead: boolean;
-	readonly nativeRefusal?: SearchRuntimeValidationKind | "json";
+	readonly nativeRefusal?: SearchRuntimeValidationKind | "json" | "child-count";
 }
 
 /** A search no row restricts: HQ is sent no `_xpath_query`, so it finds
@@ -690,6 +691,8 @@ export function foldSearchCsql(
 			}),
 		}));
 	} catch (error) {
+		if (error instanceof InvalidSearchCountError)
+			return { ...UNRESTRICTED_SEARCH_CSQL, nativeRefusal: "child-count" };
 		if (!(error instanceof InvalidSearchJsonError)) throw error;
 		return { ...UNRESTRICTED_SEARCH_CSQL, nativeRefusal: "json" };
 	}

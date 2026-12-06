@@ -1788,6 +1788,13 @@ epoch days with a fraction for `datetime-add()`, and numeric text for the
 quantity. A quoted argument to `double()` is tried as a calendar value first.
 An unquoted numeric token goes directly to the numeric conversion.
 
+HQ converts a child-case count threshold with Python's integer conversion.
+A quoted value is read as integer text. An unquoted decimal is truncated
+toward zero. A runtime threshold keeps how the device places it in the
+server query. Preview uses the emitted segment value before comparing
+counts. For order comparisons, HQ builds the greater-than bucket from
+parents with qualifying children and complements it where the operator asks.
+
 #### Search request types and selectable records
 
 A case list's additional types are selectable. HQ's Settings editor offers the case types of menus in the app. If none of the saved additional types has a menu, an unchanged Settings save omits the input and keeps the saved types. If the save includes a selected available type, HQ replaces the stored list with that selection. Nova reports the types that would be lost in that case. A request-only type contributes to the server's primary population and the results instance a form reads. The server orders all requested types and applies its result limit before the device selects the visible rows. A result carries its actual case type through details, selection and submission.

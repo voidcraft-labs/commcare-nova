@@ -131,8 +131,15 @@ const GLOBAL_MESSAGES: Readonly<
 
 /** Worker-facing error for a rejected session- or computed-value binding. */
 export function searchRuntimeGlobalValidationMessage(
-	kind: SearchRuntimeValidationKind | "json",
+	kind: SearchRuntimeValidationKind | "json" | "child-count",
 ): SearchRuntimeValidationMessage {
+	if (kind === "child-count")
+		return {
+			key: "global:child-count",
+			message:
+				"CommCare HQ couldn’t read the number for the child-case count. You can check the answer and search again.",
+			description: "Invalid Search child-case count",
+		};
 	if (kind === "json")
 		return {
 			key: "global:json",

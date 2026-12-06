@@ -1165,19 +1165,25 @@ class CsqlBinder {
 						: {}),
 				};
 			}
-			if (right.kind === "negative")
-				refuseWith(HQ_REFUSES, "csql:invalid-subcase-count-bound");
-			// A Search field's answer bounds the count as the number it
-			// converts to, `double(input)`, the bound Nova's authoring writes.
-			const bound = this.value(rightNode, count, false, rowType);
-			return {
-				kind,
-				left: count,
-				right:
-					bound.kind === "term" && bound.term.kind === "input"
-						? { kind: "double", value: bound }
-						: bound,
-			};
+			const marker = markerAt(right, this.markers);
+			if (marker || right.kind === "string") {
+				const bound = this.value(rightNode, count, false, rowType);
+				// Recognize the guarded Number conversion that Nova has already published.
+				if (
+					marker?.kind === "choice" &&
+					bareZeroBound(marker.node) &&
+					bound.kind === "term" &&
+					bound.term.kind === "input"
+				)
+					return { kind, left: count, right: { kind: "double", value: bound } };
+				return {
+					kind,
+					left: count,
+					right: { kind: "double", value: bound },
+					searchCountRuntime: right.kind === "string" ? "quoted" : "number",
+				};
+			}
+			refuseWith(HQ_REFUSES, "csql:invalid-subcase-count-bound");
 		}
 		if (leftAt.kind === "call") refuseWith(HQ_REFUSES, "csql:function-on-left");
 		const rightAt = bare(rightNode);

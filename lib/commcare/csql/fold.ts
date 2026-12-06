@@ -45,6 +45,7 @@ import {
 	parseSearchJson,
 	searchJsonLiteral,
 } from "@/lib/domain/expression/searchJson";
+import { searchCountThreshold } from "@/lib/domain/expression/searchSubcaseCount";
 import {
 	expressionChildContext,
 	scalarDataType,
@@ -68,6 +69,7 @@ import type { CsqlNode } from "./tree";
 
 /** What Core gave each runtime piece of one `_xpath_query` row. */
 export class InvalidSearchJsonError extends Error {}
+export class InvalidSearchCountError extends Error {}
 
 export interface CsqlRuntimeValues {
 	/** Each runtime segment's value, as text, by segment key. */
@@ -221,6 +223,34 @@ class Fold {
 		const root = this.runtimeRoots.get(csqlPositionKey(path));
 		if (root !== undefined) return this.runtimeRoot(node, path, root, types);
 		switch (node.kind) {
+			case "eq":
+			case "neq":
+			case "gt":
+			case "gte":
+			case "lt":
+			case "lte": {
+				if (node.searchCountRuntime === undefined) break;
+				const raw = this.segment(operandPath(node, "right", path));
+				if (raw === undefined) return node;
+				const kind = node.searchCountRuntime;
+				const threshold = searchCountThreshold({
+					kind,
+					text:
+						kind === "number"
+							? raw.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "")
+							: raw,
+				});
+				if (threshold === undefined) throw new InvalidSearchCountError();
+				return {
+					kind: node.kind,
+					left: this.expression(
+						node.left,
+						operandPath(node, "left", path),
+						childTypes(node, "left", types),
+					),
+					right: { kind: "term", term: { kind: "literal", value: threshold } },
+				};
+			}
 			case "when-input-present": {
 				const present = this.choice(path);
 				const clausePath = operandPath(node, "clause", path);
