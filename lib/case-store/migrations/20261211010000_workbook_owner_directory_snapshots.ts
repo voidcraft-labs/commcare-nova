@@ -24,7 +24,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		FOREIGN KEY (project_id,snapshot_id)
 			REFERENCES public.lookup_workbook_owner_directory_snapshots(project_id,id)
 	)`.execute(db);
-	await sql`ALTER TABLE public.lookup_workbook_owner_names ADD COLUMN remote_revision text`.execute(
+	await sql`ALTER TABLE public.lookup_workbook_owner_names
+		ADD COLUMN remote_revision text, ADD COLUMN mobile_identity_checked boolean NOT NULL DEFAULT false`.execute(
 		db,
 	);
 }
@@ -46,7 +47,8 @@ export async function down(db: Kysely<unknown>): Promise<void> {
 	await sql`DROP TABLE public.lookup_workbook_owner_directory_snapshots`.execute(
 		db,
 	);
-	await sql`ALTER TABLE public.lookup_workbook_owner_names DROP COLUMN remote_revision`.execute(
+	await sql`ALTER TABLE public.lookup_workbook_owner_names
+		DROP COLUMN remote_revision, DROP COLUMN mobile_identity_checked`.execute(
 		db,
 	);
 }

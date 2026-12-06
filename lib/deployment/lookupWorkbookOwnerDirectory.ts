@@ -10,8 +10,8 @@ import { lockLookupBudget } from "@/lib/lookup/generations/budget";
 import {
 	appendWorkbookOwnerDirectoryPage,
 	createWorkbookOwnerDirectory,
-	expireWorkbookOwnerDirectoryAt,
 	reclaimWorkbookOwnerDirectoryPage,
+	setWorkbookOwnerDirectoryExpiry,
 	type WorkbookOwnerDirectoryAccess,
 } from "@/lib/lookup/workbookUpload/ownerDirectory";
 import { withSourceBulkRead } from "./sourceReadBudget";
@@ -35,12 +35,7 @@ export function openWorkbookOwnerDirectory(
 		const snapshot = randomUUID();
 		await withAppTx(async (tx) => {
 			await authorize(tx);
-			await createWorkbookOwnerDirectory(
-				tx,
-				access,
-				snapshot,
-				new Date(Date.now() + 60 * 60_000),
-			);
+			await createWorkbookOwnerDirectory(tx, access, snapshot, 60);
 		});
 		try {
 			const directories = await captureWorkbookOwnerDirectories(
@@ -66,20 +61,25 @@ export function openWorkbookOwnerDirectory(
 			);
 			await withAppTx(async (tx) => {
 				await authorize(tx);
-				const expires = Object.values(directories).some(
+				const minutes = Object.values(directories).some(
 					(directory) => directory !== null,
 				)
-					? new Date(Date.now() + 35 * 60_000)
-					: new Date();
+					? 35
+					: 0;
 				if (
-					!(await expireWorkbookOwnerDirectoryAt(tx, access, snapshot, expires))
+					!(await setWorkbookOwnerDirectoryExpiry(
+						tx,
+						access,
+						snapshot,
+						minutes,
+					))
 				)
 					throw new Error("The workbook owner snapshot expired.");
 			});
 			return directories;
 		} catch (error) {
 			await withAppTx((tx) =>
-				expireWorkbookOwnerDirectoryAt(tx, access, snapshot, new Date()),
+				setWorkbookOwnerDirectoryExpiry(tx, access, snapshot, 0),
 			);
 			throw error;
 		}

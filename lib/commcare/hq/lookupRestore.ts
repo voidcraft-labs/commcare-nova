@@ -529,6 +529,8 @@ async function readSelectedRestore(
 		previous?: LookupWorkerProjection;
 		binding: string;
 		work?: RestoreWorkBudget;
+		authorizeSend?: () => Promise<void>;
+		registrationOnly?: true;
 	},
 ): Promise<
 	| (Omit<LookupWorkerProjection, "rows" | "indexedFields"> & {
@@ -562,6 +564,7 @@ async function readSelectedRestore(
 	if (worker.username !== creds.username)
 		url.searchParams.set("as", worker.username);
 	url.searchParams.set("overwrite_cache", "true");
+	if (options.registrationOnly) url.searchParams.set("skip_fixtures", "true");
 	if (previous) url.searchParams.set("since", previous.continuationToken);
 	// Each decoder retains up to one complete selected worker projection.
 	// Concurrent full restores must also fit the process memory allowance.
@@ -570,6 +573,8 @@ async function readSelectedRestore(
 	try {
 		return await withHqRequestDeadline(
 			async (signal) => {
+				await options.authorizeSend?.();
+				signal.throwIfAborted();
 				let answer: HqAnswer;
 				try {
 					answer = await sendHq(creds, hqPathOf(url), {
@@ -661,6 +666,32 @@ async function readSelectedRestore(
 	} finally {
 		restoresInFlight--;
 	}
+}
+
+/** The native restore recognizes the canonical mobile login even when HQ's
+ * untyped username roster contains a web account with the same short name. */
+export async function readLookupMobileRegistration(
+	creds: CommCareCredentials,
+	domain: string,
+	name: string,
+	options: {
+		binding: string;
+		cancel: AbortSignal;
+		authorizeSend: () => Promise<void>;
+	},
+) {
+	if (!name || name.includes("@")) return HQ_MALFORMED_ANSWER;
+	const result = await readSelectedRestore(
+		creds,
+		domain,
+		[],
+		{ username: `${name}@${domain}.commcarehq.org` },
+		{ ...options, registrationOnly: true },
+	);
+	if ("success" in result) return result;
+	return result.principal === "commcare"
+		? { id: result.workerId, name: result.workerName }
+		: HQ_MALFORMED_ANSWER;
 }
 
 async function readRestore(

@@ -8,6 +8,7 @@ import {
 	verifyWorkbookOwnerName,
 	type WorkbookOwnerDirectoryProof,
 } from "@/lib/commcare/hq/lookupOwners";
+import { readLookupMobileRegistration } from "@/lib/commcare/hq/lookupRestore";
 import {
 	streamHqLookupTable,
 	streamHqLookupWorkbookCandidates,
@@ -30,8 +31,10 @@ import { streamingLookupRowsDigest } from "@/lib/commcare/lookup/rowsDigest";
 import { withAppTx } from "@/lib/db/pg";
 import { LookupError } from "@/lib/lookup/errors";
 import {
+	ambiguousWorkbookWorkerNames,
 	appendWorkbookOwnerObservation,
 	bindWorkbookOwnerNames,
+	bindWorkbookWorkerRegistration,
 	type ObservedWorkbookOwnerRow,
 	openWorkbookOwnerObservation,
 	readLookupWorkbookUpload,
@@ -245,14 +248,49 @@ export async function observeUploadedLookupAssignments(
 						.length > 0,
 				bindNames: (kind, names) =>
 					bindWorkbookOwnerNames(access, uploadId, attempt, kind, names),
-				matchesReview: (kind, snapshot) =>
-					workbookOwnerNamesMatchReview(
+				async matchesReview(kind, snapshot) {
+					if (kind === "user") {
+						let after = "";
+						for (;;) {
+							const page = await ambiguousWorkbookWorkerNames(
+								access,
+								uploadId,
+								attempt,
+								snapshot,
+								after,
+							);
+							if (page.length === 0) break;
+							for (const { name, cursor } of page) {
+								const registered = await readLookupMobileRegistration(
+									target.credentials,
+									target.domain,
+									name,
+									{
+										binding: snapshot,
+										cancel: target.signal,
+										authorizeSend: authorizePage,
+									},
+								);
+								if ("success" in registered) return false;
+								await bindWorkbookWorkerRegistration(
+									access,
+									uploadId,
+									attempt,
+									name,
+									registered.id,
+								);
+								after = cursor;
+							}
+						}
+					}
+					return workbookOwnerNamesMatchReview(
 						access,
 						uploadId,
 						attempt,
 						kind,
 						snapshot,
-					),
+					);
+				},
 			});
 			for (const kind of lookupOwnerKinds) {
 				if (kind === "user") continue;

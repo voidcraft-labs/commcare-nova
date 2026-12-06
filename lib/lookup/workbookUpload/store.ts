@@ -416,6 +416,57 @@ export async function bindWorkbookOwnerNames(
 	});
 }
 
+/** HQ's raw name can label a mobile worker and a web user. Recheck the
+ * mobile registration when either observation has more than one candidate. */
+export async function ambiguousWorkbookWorkerNames(
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+	snapshot: string,
+	after: string,
+) {
+	return withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "read");
+		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+		const { projectId, actorId } = access.scope;
+		const candidates = await sql<{
+			name: string;
+			cursor: string;
+		}>`SELECT n.name,n.name_hash AS cursor
+			FROM lookup_workbook_owner_names n
+			WHERE n.project_id=${projectId} AND n.upload_id=${id} AND n.attempt_id=${attempt}
+			AND n.kind='user' AND n.name_hash>${after} AND n.remote_id IS NOT NULL
+			AND (n.ambiguous OR EXISTS (
+				SELECT 1 FROM lookup_workbook_owner_directory_snapshots s
+				JOIN lookup_workbook_owner_directory_names d ON (d.project_id,d.snapshot_id)=(s.project_id,s.id)
+				WHERE s.project_id=n.project_id AND s.actor_id=${actorId} AND s.table_id=${access.tableId}::uuid
+				AND s.id=${snapshot}::uuid AND d.kind=n.kind AND d.name_hash=n.name_hash
+				AND s.expires_at>transaction_timestamp() LIMIT 1 OFFSET 1
+			)) ORDER BY n.name_hash LIMIT 100`.execute(tx);
+		return candidates.rows;
+	});
+}
+
+export async function bindWorkbookWorkerRegistration(
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+	name: string,
+	remoteId: string,
+) {
+	await withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "append");
+		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+		const updated = await sql`UPDATE lookup_workbook_owner_names SET
+			remote_id=${remoteId}, ambiguous=false, mobile_identity_checked=true
+			WHERE project_id=${access.scope.projectId} AND upload_id=${id} AND attempt_id=${attempt}
+			AND kind='user' AND name_hash=encode(sha256(convert_to(${name}, 'UTF8')), 'hex') AND name=${name}`.execute(
+			tx,
+		);
+		if (updated.numAffectedRows !== BigInt(1)) throw workbookUnavailable();
+	});
+}
+
 export async function workbookOwnerNamesMatchReview(
 	access: WorkbookAccess,
 	id: string,
@@ -429,7 +480,7 @@ export async function workbookOwnerNamesMatchReview(
 		const { projectId, actorId } = access.scope;
 		const result = await sql`SELECT 1 FROM lookup_workbook_owner_names n
 			CROSS JOIN LATERAL (
-				SELECT count(*) AS candidates, bool_and(d.remote_id=n.remote_id
+				SELECT count(*) AS candidates, bool_or(d.remote_id=n.remote_id
 					AND d.revision IS NOT DISTINCT FROM n.remote_revision) AS same
 				FROM lookup_workbook_owner_directory_snapshots s
 				JOIN lookup_workbook_owner_directory_names d ON (d.project_id,d.snapshot_id)=(s.project_id,s.id)
@@ -439,7 +490,7 @@ export async function workbookOwnerNamesMatchReview(
 			) before
 			WHERE n.project_id=${projectId} AND n.upload_id=${id} AND n.attempt_id=${attempt}
 			AND n.kind=${kind} AND (n.ambiguous OR n.remote_id IS NULL
-				OR before.candidates<>1 OR before.same IS NOT TRUE) LIMIT 1`.execute(
+				OR (NOT n.mobile_identity_checked AND before.candidates<>1) OR before.same IS NOT TRUE) LIMIT 1`.execute(
 			tx,
 		);
 		return result.rows.length === 0;

@@ -18,11 +18,11 @@ export async function createWorkbookOwnerDirectory(
 	tx: Transaction<AppDatabase>,
 	{ projectId, actorId, tableId }: WorkbookOwnerDirectoryAccess,
 	id: string,
-	expires: Date,
+	minutes: number,
 ) {
 	await lockLookupBudget(tx, projectId);
 	await sql`INSERT INTO lookup_workbook_owner_directory_snapshots (project_id,id,actor_id,table_id,expires_at)
-		VALUES (${projectId},${id}::uuid,${actorId},${tableId}::uuid,${expires})`.execute(
+		VALUES (${projectId},${id}::uuid,${actorId},${tableId}::uuid,clock_timestamp()+${minutes}::int*interval '1 minute')`.execute(
 		tx,
 	);
 	await settleLookupSqlBytes(
@@ -33,14 +33,14 @@ export async function createWorkbookOwnerDirectory(
 }
 
 /** Set the review's expiry after capturing pages, or expire a failed capture. */
-export async function expireWorkbookOwnerDirectoryAt(
+export async function setWorkbookOwnerDirectoryExpiry(
 	tx: Transaction<AppDatabase>,
 	{ projectId, actorId, tableId }: WorkbookOwnerDirectoryAccess,
 	id: string,
-	expires: Date,
+	minutes: number,
 ) {
 	const updated =
-		await sql`UPDATE lookup_workbook_owner_directory_snapshots SET expires_at=${expires}
+		await sql`UPDATE lookup_workbook_owner_directory_snapshots SET expires_at=clock_timestamp()+${minutes}::int*interval '1 minute'
 		WHERE project_id=${projectId} AND id=${id}::uuid AND actor_id=${actorId} AND table_id=${tableId}::uuid
 		AND expires_at>clock_timestamp()`.execute(tx);
 	return Boolean(updated.numAffectedRows);

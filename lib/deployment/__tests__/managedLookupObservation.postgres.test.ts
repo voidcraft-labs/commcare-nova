@@ -711,6 +711,8 @@ it.each([
 	"staged-takeover",
 	"unrelated-owner-change",
 	"selected-owner-change",
+	"web-namesake",
+	"web-namesake-replaced-worker",
 	"separate-staged",
 ] as const)(
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
@@ -726,6 +728,7 @@ it.each([
 		const takesOver =
 			mode === "match" ||
 			mode === "unrelated-owner-change" ||
+			mode === "web-namesake" ||
 			mode === "staged-takeover";
 		const reachesFinalRevision = takesOver || changed || separates;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
@@ -894,12 +897,22 @@ it.each([
 								username: users[1 - i].username,
 							}))
 						: users;
-			for (const directory of [users, currentDirectory]) {
+			const namesake = mode.startsWith("web-namesake")
+				? { id: "web-ada", username: "ada@another.commcarehq.org" }
+				: undefined;
+			const current =
+				mode === "web-namesake-replaced-worker"
+					? currentDirectory.map((user, i) =>
+							i === 0 ? { ...user, id: "replacement-ada" } : user,
+						)
+					: currentDirectory;
+			for (const directory of [users, current]) {
+				const observed = namesake ? [...directory, namesake] : directory;
 				api
 					.intercept({ path: "/a/clinic/api/domain_usernames/v1/?limit=1000" })
 					.reply(200, {
-						meta: { next: null, total_count: directory.length },
-						objects: directory.map(({ id, username }) => ({
+						meta: { next: null, total_count: observed.length },
+						objects: observed.map(({ id, username }) => ({
 							user_id: id,
 							user_name: username.split("@")[0],
 						})),
@@ -924,6 +937,19 @@ it.each([
 					: "";
 				return `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>${name}</username><uuid>${id}</uuid><user_data><data key="commcare_user_type">${mobile ? "commcare" : "web"}</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="${id}" id="user-groups"><groups/></fixture>${fixture}</OpenRosaResponse>`;
 			};
+			if (namesake) {
+				const query = new URLSearchParams({
+					as: users[0].username,
+					overwrite_cache: "true",
+					skip_fixtures: "true",
+				});
+				api
+					.intercept({ path: `/a/clinic/phone/restore/?${query}` })
+					.reply(
+						200,
+						restore("ada", current[0].id, true, [], "registration-only", false),
+					);
+			}
 			const reviewCursor = separates ? "fresh" : "review-before-download";
 			const webRows = globalRows ? source.rows.map(({ name }) => name) : [];
 			if (!separates)
@@ -936,7 +962,11 @@ it.each([
 						200,
 						restore("account", "web-account", false, webRows, reviewCursor),
 					);
-			if (mode !== "wrong-target" && mode !== "selected-owner-change")
+			if (
+				mode !== "wrong-target" &&
+				mode !== "selected-owner-change" &&
+				mode !== "web-namesake-replaced-worker"
+			)
 				api
 					.intercept({
 						method: "GET",
@@ -956,7 +986,8 @@ it.each([
 					);
 			for (const [i, u] of (globalRows ||
 			mode === "wrong-target" ||
-			mode === "selected-owner-change"
+			mode === "selected-owner-change" ||
+			mode === "web-namesake-replaced-worker"
 				? []
 				: users
 			).entries()) {
@@ -1075,14 +1106,19 @@ it.each([
 				throw new Error(
 					`The source transfer finished before contacting HQ: ${JSON.stringify({ outcome, source: review.definition.hq?.source })}`,
 				);
-			if (mode === "selected-owner-change") {
+			if (
+				mode === "selected-owner-change" ||
+				mode === "web-namesake-replaced-worker"
+			) {
 				expect(outcome).toMatchObject({
 					ok: false,
 					message: expect.stringContaining("names changed"),
 				});
 				expect(
 					requested.some(
-						({ searchParams }) => searchParams.as || searchParams.since,
+						({ searchParams }) =>
+							(searchParams.as && !searchParams.skip_fixtures) ||
+							searchParams.since,
 					),
 				).toBe(false);
 			}
@@ -1390,7 +1426,7 @@ it.each(["expired", "interrupted"] as const)(
 				held: number;
 				expired: boolean;
 			}>`SELECT count(*)::int AS held,
-			bool_and(s.expires_at<=now()) AS expired FROM lookup_workbook_owner_directory_snapshots s
+			bool_and(s.expires_at<=clock_timestamp()) AS expired FROM lookup_workbook_owner_directory_snapshots s
 			JOIN lookup_workbook_owner_directory_names n ON (n.project_id,n.snapshot_id)=(s.project_id,s.id)
 			WHERE s.project_id=${scope.projectId}`.execute(h.db());
 			expect(partial.rows).toEqual([{ held: 1000, expired: true }]);
