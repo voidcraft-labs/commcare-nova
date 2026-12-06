@@ -19329,6 +19329,23 @@
 		}
 	},
 	{
+		"id": "hq-case-management/child-case-invalid-index-appears-on-editor-save",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-ineffective-reference-id-invalid-xml-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "basic_unparented_child_with_invalid_connection"
+		}
+	},
+	{
 		"id": "hq-case-management/child-case-never",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-condition-never",

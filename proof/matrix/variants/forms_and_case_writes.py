@@ -1139,3 +1139,12 @@ def conditional_extension_with_web_only_index(authoring, app_id):
     open_member_under_a_condition(authoring, app_id)
     ops.set_json(authoring, app_id, f"{_VISIT_OPENS}/0/case_indices/0/reference_id", "აprobe")
     ops.set_json(authoring, app_id, f"{_VISIT_OPENS}/0/case_indices/0/relationship", "extension")
+
+
+def basic_unparented_child_with_invalid_connection(authoring, app_id):
+    """Set an invalid, initially unused index on the child of a form with no parent."""
+    form = "/modules/0/forms/0"
+    ops.set_json(authoring, app_id, f"{form}/requires", "none")
+    for action in ("open_case", "update_case"):
+        ops.set_json(authoring, app_id, f"{form}/actions/{action}/condition/type", "never")
+    ops.set_json(authoring, app_id, f"{form}/actions/subcases/0/reference_id", "parent/region")

@@ -5211,6 +5211,26 @@
 		]
 	},
 	{
+		"id": "forms-and-case-writes/subcases-ineffective-reference-id-invalid-xml-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A child case without a selected or opened parent has an invalid connection name",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "ineffective-subcase-index-invalid-xml-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare HQ can build the form while the child has no parent. Saving Case Management makes the form select a case and exposes the invalid name, which then prevents HQ from building the form.",
+		"subject": "child-cases",
+		"platforms": { "kind": "not-applicable", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "Saving Case Management makes the form require a case and the next build fails. Give the connection a valid XML name in HQ."
+			}
+		]
+	},
+	{
 		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
