@@ -115,7 +115,10 @@ import {
 	TIME_ORDERING_MESSAGE,
 	typesCompatible,
 } from "./ruleSets";
-import { searchIndexedComparison } from "./searchIndexedComparison";
+import {
+	searchesCustomProperty,
+	searchIndexedComparison,
+} from "./searchIndexedComparison";
 import { walkSearchRuntimeValues } from "./searchRuntimeValues";
 import {
 	type CheckPath,
@@ -2780,7 +2783,7 @@ function inferNode(
 		case "date-add": {
 			const date = readScalar(expression.date, ["date"]);
 			const quantity = readScalar(expression.quantity, ["quantity"]);
-			const search = "profile" in ctx && serverOnlySearchSlot(ctx.profile);
+			const search = !("profile" in ctx) || serverOnlySearchSlot(ctx.profile);
 			if (
 				expression.searchResult !== undefined &&
 				search &&
@@ -2828,7 +2831,8 @@ function inferNode(
 		case "double": {
 			const inner = readScalar(expression.value, ["value"]);
 			if (expression.kind === "datetime-coerce") {
-				datetimeLiteralPrecision(expression.value, ["value"], errors, true);
+				if (!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
+					datetimeLiteralPrecision(expression.value, ["value"], errors, true);
 				// A device prints the moment a literal names, which one naming
 				// none has not, a blank's coercion as `date('')`, and the
 				// coercion of a branch node as the coercion of each branch, a
@@ -3468,13 +3472,16 @@ function checkConditionNode(
 				expression.searchMatch !== undefined &&
 				((expression.kind !== "eq" && expression.kind !== "neq") ||
 					!("profile" in ctx) ||
-					!serverOnlySearchSlot(ctx.profile))
+					!serverOnlySearchSlot(ctx.profile) ||
+					expression.left.kind !== "term" ||
+					expression.left.term.kind !== "prop" ||
+					!searchesCustomProperty(expression.left.term.property))
 			)
 				errors.push({
 					path: [],
 					code: "incompatible-values",
 					message:
-						"An exact indexed comparison can only run as a Search equality.",
+						"An exact indexed comparison needs a custom case property in a Search condition.",
 				});
 			checkComparison(
 				expression.kind,
@@ -3612,7 +3619,8 @@ function inferTerm(
 			if (
 				term.data_type === "datetime" &&
 				typeof term.value === "string" &&
-				(literalShape(term.value)?.fractionDigits ?? 0) > 3
+				(literalShape(term.value)?.fractionDigits ?? 0) > 3 &&
+				(!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
 			)
 				errors.push(datetimePrecisionError(path));
 			return scalar(

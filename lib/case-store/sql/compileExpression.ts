@@ -230,6 +230,14 @@ export function compileExpression(
 					ctx.bindings.viewerTimeZone,
 				);
 			if (
+				ctx.reading === "search" &&
+				readingTemporalType(expr.value, ctx) === "datetime"
+			)
+				throw new CaseSearchUnavailableError({
+					kind: "query-value-invalid",
+					field: ctx.searchValueField ?? "Search condition",
+				});
+			if (
 				ctx.reading !== "search" &&
 				readingTemporalType(expr.value, ctx) === "datetime"
 			)
@@ -889,7 +897,12 @@ function compileDateAdd(
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);
 		return eb.cast(shiftedDate, "date");
 	}
-	return eb(eb.cast(dateExpr, "timestamptz"), "+", intervalExpr);
+	const instant = eb.cast(dateExpr, "timestamptz");
+	if (ctx.reading === "search") {
+		const utc = eb.fn("timezone", [eb.val("UTC"), instant]);
+		return eb.fn("timezone", [eb.val("UTC"), eb(utc, "+", intervalExpr)]);
+	}
+	return eb(instant, "+", intervalExpr);
 }
 
 /**

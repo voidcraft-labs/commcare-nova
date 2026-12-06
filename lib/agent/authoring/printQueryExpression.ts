@@ -325,6 +325,7 @@ export function queryPrinter(context: QueryPrintContext) {
 					expression(value.date),
 					expression(value.quantity),
 					quote(value.interval),
+					...(value.searchResult ? [quote(value.searchResult)] : []),
 				);
 			case "date-coerce":
 				return call("date", expression(value.value));
@@ -460,6 +461,12 @@ export function queryPrinter(context: QueryPrintContext) {
 					length === undefined
 						? comparand(value.right, value.left)
 						: call("string-length", term(length));
+				if (value.searchMatch === "keyword")
+					return call(
+						value.kind === "eq" ? "keyword-equals" : "keyword-not-equals",
+						comparand(value.left, value.right),
+						right,
+					);
 				return `(${comparand(value.left, value.right)} ${comparisonOperators[value.kind]} ${right})`;
 			}
 			case "match-all":

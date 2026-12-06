@@ -29,12 +29,16 @@ export type CsqlNumericValueClassification =
 	  }
 	| { readonly kind: "unsupported" };
 
+type CsqlCalendarQuantity =
+	| CsqlNumericValueClassification
+	| { readonly kind: "server-number" };
+
 /** CCHQ calendar shifts accept integral quantities only. */
 export function classifyCalendarDateAddQuantity(
 	expression: Expression,
 	knownInputs: readonly SearchInputDecl[] = [],
 	searchInputInstanceId?: SearchInputInstanceId,
-): CsqlNumericValueClassification {
+): CsqlCalendarQuantity {
 	const known = staticallyKnownDateAddQuantity(expression);
 	if (known !== undefined && Number.isInteger(known)) {
 		return { kind: "static-valid", value: known };
@@ -49,7 +53,9 @@ export function classifyCalendarDateAddQuantity(
 			inputXPath: searchInputXPath(inputName, searchInputInstanceId),
 		};
 	}
-	return { kind: "unsupported" };
+	return isServerCalculatedDateAddQuantity(expression)
+		? { kind: "server-number" }
+		: { kind: "unsupported" };
 }
 
 /** Structural admission used before a runtime-name projection is needed. */
@@ -59,7 +65,8 @@ export function isRepresentableCalendarDateAddQuantity(
 	const known = staticallyKnownDateAddQuantity(expression);
 	return (
 		(known !== undefined && Number.isInteger(known)) ||
-		numericInputUuid(expression, false) !== undefined
+		numericInputUuid(expression, false) !== undefined ||
+		isServerCalculatedDateAddQuantity(expression)
 	);
 }
 
@@ -144,6 +151,7 @@ function staticallyKnownDateAddQuantity(
 	expression: Expression,
 ): number | undefined {
 	const value = expression.kind === "double" ? expression.value : expression;
+	if (value.kind === "double") return staticallyKnownDateAddQuantity(value);
 	if (value.kind !== "term" || value.term.kind !== "literal") return undefined;
 	const literal = value.term.value;
 	if (typeof literal !== "string" || value.term.serverNumber)
@@ -151,6 +159,22 @@ function staticallyKnownDateAddQuantity(
 	return expression.kind === "double"
 		? searchServerDoubleText(literal)
 		: searchIndexedNumericValue(literal);
+}
+
+/** A native conversion can calculate its own quantity. HQ checks the
+ * integral requirement after evaluating it. A fixed failed conversion
+ * still gets the static authoring finding. */
+function isServerCalculatedDateAddQuantity(expression: Expression): boolean {
+	if (expression.kind !== "double") return false;
+	let value = expression.value;
+	while (value.kind === "double") value = value.value;
+	return (
+		value.kind === "today" ||
+		value.kind === "now" ||
+		value.kind === "date-coerce" ||
+		value.kind === "datetime-coerce" ||
+		value.kind === "date-add"
+	);
 }
 
 function finiteNumber(value: unknown): number | undefined {

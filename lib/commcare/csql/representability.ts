@@ -568,6 +568,7 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
  * print a whole number through the emitter's numeric guard. */
 function checkDateEpochDays(operand: Expression, path: Path, walk: Walk): void {
 	const data = scalarDataType(typeOf(operand, walk.context)?.data);
+	const runtime = positionOf(walk, path) === "runtime";
 	const literal =
 		operand.kind === "term" && operand.term.kind === "literal"
 			? operand.term
@@ -580,15 +581,20 @@ function checkDateEpochDays(operand: Expression, path: Path, walk: Walk): void {
 	if (
 		decimalToken ||
 		(typeof value === "number" && !Number.isInteger(value)) ||
-		(literal === undefined &&
-			data === "decimal" &&
-			positionOf(walk, path) !== "runtime")
+		(literal === undefined && data === "decimal" && !runtime)
 	)
 		walk.issues.push({
 			reason: "epoch-days-not-whole",
 			path,
 			message:
 				"CommCare's search counts days in whole numbers. Use a whole number of days.",
+		});
+	if (data === "datetime" && !runtime)
+		walk.issues.push({
+			reason: "epoch-days-not-whole",
+			path,
+			message:
+				"CommCare's search needs a calendar date or whole days for this function. To keep the time, use a date-and-time shift.",
 		});
 }
 

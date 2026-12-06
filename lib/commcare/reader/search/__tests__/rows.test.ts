@@ -1071,8 +1071,17 @@ describe("a menu whose forms do not read the search", () => {
 			["date", "born > date-add('2026-4-7', 'days', 1)"],
 			["date", "born > date-add(1, 'days', '1')"],
 			["date", "born > date-add('2022-01-01', 'months', '3')"],
+			[
+				"date",
+				"born > date-add('2022-01-01', 'months', (double(double('2'))))",
+			],
 			["datetime", "born > datetime-add('2026-04-07', 'days', 1)"],
 			["datetime", "born > datetime-add(today(), 'days', 1)"],
+			[
+				"datetime",
+				"born > datetime-add('2026-04-07T12:00:00.123456Z', 'days', 1)",
+			],
+			["datetime", "born = datetime('2026-04-07T09:00:00.123456Z')"],
 		] as const) {
 			const reading = await readLists(typed(doc(), { born: type }), {
 				edit: (app) => {
@@ -1090,6 +1099,19 @@ describe("a menu whose forms do not read the search", () => {
 			expect(
 				oneRow(reading.ctx.doc, predicate).replace(/,\s*/g, ","),
 			).toContain(expression.replace(/,\s*/g, ","));
+			expect(
+				recordDialectRoundTrip(
+					reading.ctx.doc,
+					{
+						entity: "module",
+						uuid: reading.ctx.doc.moduleOrder[0],
+						slot: "case_search_filter",
+					},
+					predicate,
+					new Map(),
+				),
+				expression,
+			).toBeUndefined();
 		}
 	});
 
