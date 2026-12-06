@@ -109,6 +109,7 @@ import {
 	isRestoredCaseCountSource,
 	isValueStorageAssignable,
 	isWorkerRestoredCaseQuery,
+	isWorkerRestoredCaseSelection,
 	isWriteAssignable,
 	literalShape,
 	literalType,
@@ -1130,17 +1131,17 @@ export function checkExpression(
 			expression.kind === "term" &&
 			expression.term.kind === "form-case" &&
 			CASTING_PROPERTY_TYPES.has(expectation.type as CasePropertyDataType);
-		const formatsFixtureCount =
+		// Query Manager converts the evaluated starting value to text before
+		// the widget reads it. This also applies to a derived number or date.
+		const formatsSearchStartingValue =
 			ctx.slot.entity === "module" &&
 			(ctx.slot.slot === "search_input_default" ||
 				ctx.slot.slot === "search_input_hidden_value") &&
-			expectation.type === "text" &&
-			expression.kind === "count" &&
-			searchStartingValueReadsCollection(expression);
+			expectation.type === "text";
 		if (
 			data !== undefined &&
 			!castsCaseText &&
-			!formatsFixtureCount &&
+			!formatsSearchStartingValue &&
 			!typesCompatible(data, expectation.type)
 		)
 			errors.push({
@@ -1648,12 +1649,7 @@ function admission(
 				expression.kind === "count" && !isRelationPath(expression.via)
 					? expression.via
 					: expression;
-			if (
-				isWorkerRestoredCaseQuery(collection) ||
-				(collection.kind === "project" &&
-					isWorkerRestoredCaseQuery(collection.of))
-			)
-				return undefined;
+			if (isWorkerRestoredCaseSelection(collection)) return undefined;
 		}
 		if (
 			isSearchPromptDeviceExpression(ctx.slot.slot) &&
@@ -1661,7 +1657,11 @@ function admission(
 			expression.fn === "position"
 		) {
 			const row = activeRowScope(ctx);
-			if (row?.kind === "case" && row.root === "casedb") return undefined;
+			if (
+				ctx.projectedRestoredCase ||
+				(row?.kind === "case" && row.root === "casedb")
+			)
+				return undefined;
 		}
 		const restoredQuery =
 			ctx.slot.slot === "case_list_column_expression" ||
@@ -1762,11 +1762,13 @@ function admission(
 				!supportedSubmissionCall &&
 				!(
 					expression.kind === "call" &&
-					workerSearchValue(ctx.slot.slot) &&
-					(expression.fn === "number" ||
-						expression.fn === "boolean" ||
-						expression.fn === "string-length" ||
-						expression.fn === "normalize-space")
+					((workerSearchValue(ctx.slot.slot) &&
+						(expression.fn === "number" ||
+							expression.fn === "boolean" ||
+							expression.fn === "string-length" ||
+							expression.fn === "normalize-space")) ||
+						(isSearchPromptDeviceExpression(ctx.slot.slot) &&
+							expression.fn === "string"))
 				) &&
 				!(
 					expression.kind === "call" &&
@@ -1789,6 +1791,7 @@ function admission(
 		if (
 			(expression.kind === "if" || expression.kind === "switch") &&
 			position === "condition" &&
+			!isSearchPromptDeviceExpression(ctx.slot.slot) &&
 			!profile.targets.has("CS")
 		)
 			return refusal(
@@ -1857,7 +1860,7 @@ function searchStartingValueReadsCollection(expression: Expression): boolean {
 		collection.kind === "worker-groups" ||
 		collection.kind === "locations" ||
 		collection.kind === "table-rows" ||
-		isWorkerRestoredCaseQuery(collection)
+		isWorkerRestoredCaseSelection(collection)
 	);
 }
 
@@ -3512,12 +3515,16 @@ function inferNode(
 			const base = read(expression.of, ["filtered-nodes", "of"]);
 			if (
 				!("profile" in ctx) ||
-				ctx.ruleSet !== "form" ||
-				(!isQueriedChoiceSlot(ctx.slot.slot) &&
-					expression.of.kind !== "selected-cases" &&
-					!["lookup-count", "lookup-value"].includes(
-						projectedNodeKind(expression.of),
-					))
+				!(
+					(isSearchPromptDeviceExpression(ctx.slot.slot) &&
+						isWorkerRestoredCaseSelection(expression.of)) ||
+					(ctx.ruleSet === "form" &&
+						(isQueriedChoiceSlot(ctx.slot.slot) ||
+							expression.of.kind === "selected-cases" ||
+							["lookup-count", "lookup-value"].includes(
+								projectedNodeKind(expression.of),
+							)))
+				)
 			) {
 				errors.push({
 					path: [],
@@ -4623,6 +4630,15 @@ function inferTerm(
 					`The worker's record has no @${term.name} attribute for this choice. You can read the property without @.`,
 				);
 			}
+			if (term.parentRow)
+				return "slot" in ctx &&
+					ctx.projectedRestoredCase &&
+					isSearchPromptDeviceExpression(ctx.slot.slot)
+					? nodes("text", "string")
+					: fail(
+							"row-scope",
+							"This read needs the case that holds the filtered property.",
+						);
 			const row = activeRowScope(ctx);
 			return row?.kind === "case" &&
 				"root" in row &&

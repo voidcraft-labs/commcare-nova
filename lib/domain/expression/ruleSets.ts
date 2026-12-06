@@ -255,6 +255,14 @@ export function isWorkerRestoredCaseQuery(
 	);
 }
 
+/** Values selected from the worker’s restore, including filters on a property node. */
+export function isWorkerRestoredCaseSelection(expression: Expression): boolean {
+	while (expression.kind === "filtered-nodes") expression = expression.of;
+	return isWorkerRestoredCaseQuery(
+		expression.kind === "project" ? expression.of : expression,
+	);
+}
+
 /** A collection whose count can be computed independently of device order. */
 export function isRestoredCaseCountSource(
 	expression: Expression,

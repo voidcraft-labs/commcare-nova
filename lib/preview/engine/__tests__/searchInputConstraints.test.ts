@@ -268,6 +268,68 @@ it("reads the worker’s eligible case order for a field requirement and validat
 	expect(check([ignored, a], "")).toBeUndefined();
 });
 
+it("filters the selected property node without creating one for a missing property", () => {
+	const fields: SearchInputDef[] = [
+		{
+			...name,
+			required: {
+				when: eq(
+					count({
+						kind: "filtered-nodes",
+						of: {
+							kind: "project",
+							of: { kind: "cases", source: "casedb", first: true, where: [] },
+							value: { kind: "restored-property", name: "phone" },
+						},
+						where: [
+							eq({ kind: "choice-row-node" }, literal("")),
+							eq(
+								{
+									kind: "restored-property",
+									name: "case_type",
+									attribute: true,
+									parentRow: true,
+								},
+								literal("person"),
+							),
+						],
+					}),
+					literal(1),
+				),
+			},
+		},
+	];
+	const environment = constraintEnvironment(fields);
+	const blank = {
+		...choiceRow("blank", "person", "Amina"),
+		properties: { phone: "" },
+	};
+	const missing = choiceRow("missing", "person", "Irene");
+	const nonblank = {
+		...blank,
+		case_id: "nonblank",
+		properties: { phone: "123" },
+	};
+	const outside = { ...blank, case_id: "outside", case_type: "outside" };
+	function required(rows: CaseRow[]) {
+		return searchInputRequiredMarks(
+			WEB_APPS_RULES,
+			fields,
+			new Map(),
+			SESSION,
+			{
+				...environment,
+				caseDatabase: { rows, indices: [] },
+			},
+		).get("name");
+	}
+	expect(required([])).toBe(false);
+	expect(required([missing, blank])).toBe(false);
+	expect(required([blank, missing])).toBe(true);
+	expect(required([nonblank, blank])).toBe(false);
+	expect(required([outside, blank])).toBe(false);
+});
+
 it("checks a nonblank answer against a filtered restore across types", () => {
 	const answer = simpleSearchInputDef(
 		NAME,

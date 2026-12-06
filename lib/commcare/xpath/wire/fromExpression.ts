@@ -534,7 +534,10 @@ function rowLeafSteps(input: Term, ctx: Context): readonly WireStep[] {
 					: []),
 			];
 		case "restored-property":
-			return [input.attribute ? w.attr(input.name) : w.step(input.name)];
+			return [
+				...(input.parentRow ? [w.parent()] : []),
+				input.attribute ? w.attr(input.name) : w.step(input.name),
+			];
 		case "search-result-field":
 			return [w.step(input.name)];
 		case "case-row-type":
@@ -659,9 +662,7 @@ function term(input: Term, ctx: Context): WireExpr {
 		case "restored-links":
 			return w.context(rowLeafSteps(input, ctx));
 		case "restored-property":
-			return w.context([
-				input.attribute ? w.attr(input.name) : w.step(input.name),
-			]);
+			return w.context(rowLeafSteps(input, ctx));
 		case "search-result-field":
 			return w.context([w.step(input.name)]);
 		case "case-row-type":

@@ -501,6 +501,7 @@ const restoredPropertySchema = z.strictObject({
 	kind: z.literal("restored-property"),
 	name: z.string().regex(XML_NCNAME_PATTERN),
 	attribute: z.literal(true).optional(),
+	parentRow: z.literal(true).optional(),
 });
 export const restoredCaseAttribute = (name: string) =>
 	["external_id", "state", "category"].includes(name);

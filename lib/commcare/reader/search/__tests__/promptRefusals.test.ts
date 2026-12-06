@@ -636,6 +636,23 @@ it.each([
 		"count(instance('casedb')/casedb/case[@case_type = 'patient'][1]/case_name)",
 		"count",
 	],
+	[false, "count(instance('casedb')/casedb/case) + 1", "arith"],
+	[false, "instance('casedb')/casedb/case[1]/case_name[1]", "filtered-nodes"],
+	[
+		false,
+		"instance('casedb')/casedb/case[1]/case_name[. = 'Amina']",
+		"filtered-nodes",
+	],
+	[
+		false,
+		"instance('casedb')/casedb/case[1]/case_name[../@case_type = 'patient']",
+		"filtered-nodes",
+	],
+	[
+		true,
+		"count(instance('casedb')/casedb/case[1]/case_name[. = 'Amina'])",
+		"count",
+	],
 ])(
 	"keeps a restored case expression as a Search starting answer (hidden: %s, %s)",
 	async (hidden, source, kind) => {
