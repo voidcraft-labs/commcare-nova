@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { searchIndexStepKey } from "../searchIndexStep";
+
+describe("an HQ query function's literal index key", () => {
+	it.each([
+		["status[1]", "status[1]"],
+		[
+			'child :: status[@id = "A B" and value = 02.0][01]',
+			"child::status[@id='A B' and value=2.0][1]",
+		],
+		["status[(a or b)[1]]", "status[(a or b)[1]]"],
+		["attribute::status", "attribute::status"],
+		["p:*[@stage = 'new']", "p:*[@stage='new']"],
+		[
+			"processing-instruction('data source')",
+			"processing-instruction('data source')",
+		],
+		[
+			"status[.//value and value = -0.00001]",
+			"status[.//value and value=-1e-05]",
+		],
+	])("converts %s to %s", (source, key) => {
+		expect(searchIndexStepKey(source)).toBe(key);
+	});
+
+	it.each([
+		"status/other",
+		"(status)[1]",
+		"status, 'ok'",
+		"starts-with(status, '')",
+		"status[#form/input]",
+	])("rejects the non-step %s", (source) =>
+		expect(searchIndexStepKey(source)).toBeUndefined(),
+	);
+});

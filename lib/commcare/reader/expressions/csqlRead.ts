@@ -87,6 +87,7 @@ import {
 	CSQL_QUERY_FUNCTIONS,
 	CSQL_VALUE_FUNCTIONS,
 } from "../../xpath/functionCapabilities";
+import { searchIndexStepKey } from "../../xpath/searchIndexStep";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
 import { sameJson } from "../jsonCursor";
@@ -1796,21 +1797,28 @@ class CsqlBinder {
 		}
 		const step = bare(node);
 		const source = this.csqlText.slice(step.from, step.to);
+		const complexStep =
+			step.kind === "filter" ||
+			step.kind === "call" ||
+			(step.kind === "axis" && step.value.kind === "call");
 		const needsExactStep =
+			complexStep ||
 			(step.kind === "name" && (step.wildcard || step.name.includes(":"))) ||
 			(step.kind === "axis" &&
 				(!source.startsWith("@") ||
 					step.value.kind !== "name" ||
 					!RESERVED_CASE_ATTRIBUTES.has(step.value.name)));
 		if (needsExactStep) {
-			const key = source.replace(/\s+/g, "");
-			if (holdsMarker(key, this.state.prefix))
+			if (holdsMarker(source, this.state.prefix))
 				refuseWith(RUNTIME_NAMES, "csql:hole-in-path");
+			const key = searchIndexStepKey(source);
+			if (key === undefined) unrecognizedRow();
 			return {
 				kind: "prop",
 				...caseType,
 				property: key,
 				searchIndexKey: "step",
+				...(complexStep && { searchIndexSource: source }),
 			};
 		}
 		const anchor = this.anchor(node, rowType);

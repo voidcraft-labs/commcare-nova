@@ -80,6 +80,8 @@ export const propertyRefSchema = z
 		searchNameAlias: z.literal(true).optional(),
 		/** A literal index key with the native spelling of the function subject. */
 		searchIndexKey: z.enum(["quoted", "step"]).optional(),
+		/** A complete native step for a key whose canonical spelling is not a name. */
+		searchIndexSource: z.string().min(1).optional(),
 	})
 	.refine(
 		(v) =>
@@ -119,7 +121,10 @@ export const propertyRefSchema = z
 		},
 	)
 	.refine(
-		(v) => v.searchIndexKey !== "step" || SEARCH_INDEX_STEP.test(v.property),
+		(v) =>
+			v.searchIndexSource === undefined
+				? v.searchIndexKey !== "step" || SEARCH_INDEX_STEP.test(v.property)
+				: v.searchIndexKey === "step",
 		{
 			message:
 				"Use one property name or attribute for an unquoted Search index key.",

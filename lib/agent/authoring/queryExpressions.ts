@@ -1,3 +1,4 @@
+import { searchIndexStepKey } from "@/lib/commcare/xpath";
 import {
 	chosenCaseId,
 	chosenCaseProperty,
@@ -351,14 +352,24 @@ function compiler(bindings: QueryBindings) {
 					value: string(args[0]),
 					serverNumber: true,
 				});
-			if (name === "search-index-key" || name === "search-index-step")
-				return propertyRefSchema.parse({
+			if (name === "search-index-key" || name === "search-index-step") {
+				const source = string(args[0]);
+				const step = name === "search-index-step";
+				const property = step ? searchIndexStepKey(source) : source;
+				if (property === undefined)
+					throw new AuthoringInputError("Use one valid Search index step.");
+				const key = {
 					kind: "prop",
 					caseType: bindings.currentCaseType,
-					property: string(args[0]),
-					searchIndexKey: name === "search-index-key" ? "quoted" : "step",
+					property,
+					searchIndexKey: step ? "step" : "quoted",
 					...(args[1] && { via: relation(args[1]) }),
-				});
+				};
+				const simple = propertyRefSchema.safeParse(key);
+				return simple.success
+					? simple.data
+					: propertyRefSchema.parse({ ...key, searchIndexSource: source });
+			}
 			if (name === "indexed-case-type")
 				return propertyRefSchema.parse({
 					kind: "prop",
