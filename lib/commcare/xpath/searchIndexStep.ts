@@ -101,14 +101,6 @@ export function searchIndexStepKey(
 				return value === undefined ? undefined : axis + value;
 			}
 			case "child": {
-				const tail = node.step;
-				if (
-					!step(tail) &&
-					tail.kind !== "self" &&
-					tail.kind !== "parent" &&
-					!(node.left === undefined && tail.kind === "child")
-				)
-					return undefined;
 				const left = node.left === undefined ? "" : print(node.left);
 				const right = print(node.step);
 				return left === undefined || right === undefined
@@ -118,9 +110,13 @@ export function searchIndexStepKey(
 			case "filter": {
 				const predicates: FormSyntax[] = [node.where];
 				let base = node.base;
-				while (base.kind === "filter") {
-					predicates.unshift(base.where);
-					base = base.base;
+				for (;;) {
+					let possibleFilter = base;
+					while (possibleFilter.kind === "group")
+						possibleFilter = possibleFilter.value;
+					if (possibleFilter.kind !== "filter") break;
+					predicates.unshift(possibleFilter.where);
+					base = possibleFilter.base;
 				}
 				if (base.kind === "self" || base.kind === "parent") return undefined;
 				const head = print(base);
