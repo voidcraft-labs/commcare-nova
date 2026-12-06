@@ -10,6 +10,7 @@ import {
 } from "./caseMappingRows";
 import { columnPropertyCaseType } from "./columnRelation";
 import { walkExpressionNodes } from "./expression/walk";
+import { menuFormUuidsOf } from "./listedForms";
 import {
 	effectiveAppLocalization,
 	makeTranslationUnitId,
@@ -85,6 +86,16 @@ export function generatedWordingId(
 	...slot: string[]
 ): TranslationUnitId {
 	return makeTranslationUnitId("generated", owner, role, ...slot);
+}
+
+/** Formplayer looks up Submit wording using the active command. A listed
+ * route has its own wording and does not inherit the source command's label. */
+export function formSubmitWordingId(formUuid: Uuid, listingMenu?: Uuid) {
+	return generatedWordingId(
+		formUuid,
+		"submitButton",
+		...(listingMenu ? [listingMenu] : []),
+	);
 }
 
 export function calculatedSortWordingId(sortUuid: Uuid, search: boolean) {
@@ -594,6 +605,18 @@ export function generatedWordingUnits(
 				);
 			}
 		}
+		if (mod.formsFromMenu)
+			for (const formUuid of menuFormUuidsOf(doc, moduleUuid))
+				add(
+					false,
+					owner,
+					formUuid,
+					"submitButton",
+					[...path, doc.forms[formUuid].name],
+					"",
+					undefined,
+					moduleUuid,
+				);
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			if (!form) continue;

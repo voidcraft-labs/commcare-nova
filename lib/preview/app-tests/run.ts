@@ -14,7 +14,9 @@ import { caseMapSources } from "@/lib/domain/caseMap";
 import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
+import { formSubmitWording } from "@/lib/domain/formSubmitLabel";
 import {
+	formSubmitWordingId,
 	type GeneratedWordingRole,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
@@ -836,15 +838,31 @@ async function observeAppTestWithEvaluation(
 							[action, runtimeMessage(context.language, "deviceHomeStart")],
 						];
 					if (screen.kind === "form" && action === "submit") {
-						return [
-							[
-								action,
-								(context.rules.submitLabel === "submit"
-									? controlText(context, screen.formUuid, "submitButton", true)
-									: undefined) ??
-									runtimeMessage(context.language, context.rules.submitLabel),
-							],
-						];
+						const fallback = runtimeMessage(
+							context.language,
+							context.rules.submitLabel,
+						);
+						if (context.rules.submitLabel !== "submit")
+							return [[action, fallback]];
+						const listing = context.doc.modules[screen.moduleUuid]
+							?.formsFromMenu
+							? screen.moduleUuid
+							: undefined;
+						const override = workerWording(
+							context.doc,
+							context.language,
+							formSubmitWordingId(screen.formUuid, listing),
+							true,
+						);
+						const ordinary =
+							listing === undefined
+								? formSubmitWording(
+										context.doc,
+										screen.formUuid,
+										context.language,
+									)
+								: undefined;
+						return [[action, override ?? ordinary ?? fallback]];
 					}
 					if (
 						screen.kind === "details" &&

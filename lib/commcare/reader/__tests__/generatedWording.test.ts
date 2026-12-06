@@ -47,6 +47,7 @@ import {
 import {
 	calculatedSortWordingId,
 	detailTabWordingId,
+	formSubmitWordingId,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import {
@@ -1056,6 +1057,46 @@ it("keeps a menu badge override separate from its ordinary badge in the editor a
 	expect(unsafe.findings.map((finding) => finding.code)).toContain(
 		"application-and-settings/name-or-label-holding-a-placeholder-a-screen-fills",
 	);
+});
+
+it("keeps Submit wording tied to the active listed form command", async () => {
+	const raw = exportedBody(twoMenus());
+	const listing = "forms.m0f1.submit_label";
+	const source = "forms.m1f1.submit_label";
+	raw.translations = {
+		en: { [listing]: "Send clinic visit", [source]: "Finish visit" },
+	};
+	const result = readHqApp(
+		await inputFor(raw, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const doc = result.draft.doc;
+	const [route, owner] = doc.moduleOrder;
+	const [, visit] = doc.formOrder[owner];
+	expect(
+		workerWording(doc, "eng", formSubmitWordingId(visit, route), true),
+	).toBe("Send clinic visit");
+	expect(workerWording(doc, "eng", formSubmitWordingId(visit), true)).toBe(
+		"Finish visit",
+	);
+	expect(expandDoc(doc).translations?.en).toMatchObject({
+		[listing]: "Send clinic visit",
+		[source]: "Finish visit",
+	});
+	const archive = new AdmZip(
+		compileCcz(expandDoc(doc), doc.appName, doc, {
+			runtimeTarget: TEST_RUNTIME_TARGET,
+		}),
+	);
+	const strings = readLocaleFileAsCore(
+		archive.readAsText("en/app_strings.txt"),
+	);
+	expect(strings.get(listing)).toBe("Send clinic visit");
+	expect(strings.get(source)).toBe("Finish visit");
+	expect(
+		localAppStringTable(twoMenus(), []).languages.en[listing],
+	).toBeUndefined();
 });
 
 it("keeps a form badge on its source command and every listed route", async () => {

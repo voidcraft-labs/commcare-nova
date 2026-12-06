@@ -17,7 +17,10 @@ import {
 	type GeneratedWordingRole,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	menuFormUuidsOf,
+	menuWithInheritedCaseSettings,
+} from "@/lib/domain/listedForms";
 import {
 	searchHeadingWordingKeys,
 	searchInputRequestKey,
@@ -207,6 +210,21 @@ export function generatedWordingKeys(
 						moduleUuid,
 						"searchGroupLookupWording",
 						key,
+					);
+		}
+		const listing = doc.modules[moduleUuid].formsFromMenu;
+		if (listing) {
+			const visible = new Set(menuFormUuidsOf(doc, moduleUuid));
+			for (const [f, formUuid] of orderedFormUuids(
+				doc,
+				listing.menuUuid,
+			).entries())
+				if (visible.has(formUuid))
+					register(
+						formSubmitLabelLocaleId(m, f),
+						formUuid,
+						"submitButton",
+						moduleUuid,
 					);
 		}
 		for (const [f, formUuid] of orderedFormUuids(doc, moduleUuid).entries()) {

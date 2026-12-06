@@ -161,6 +161,9 @@ export function classifyGeneratedTranslationKeys(
 				(reading.kind === "shows" && reading.value === one.value)
 				? { kind: "inert" }
 				: { kind: "not-yet" };
+		// A listed form command consumes this key even though HQ has no
+		// ordinary string to generate under it before a builder adds wording.
+		if (wording && one.id.endsWith(".submit_label")) return own;
 		const strings = table.languages[one.language];
 		if (strings === undefined || !Object.hasOwn(strings, one.id))
 			return { kind: "inert" };
