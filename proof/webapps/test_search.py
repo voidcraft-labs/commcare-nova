@@ -1748,3 +1748,66 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert submitted == ([submitted_value] if answer else [None]), observed
     expected = f"Entered [{submitted_value if answer else ''}]"
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
+
+
+def test_hq_case_list_editor_removes_later_validation_seen_by_web_apps(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """The later validation matters before HQ itself drops it on an editor save."""
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+
+    doc = webapps_documents["hq-search"]
+    path = "instance('search-input:results')/input/field[@name = 'client_name']"
+    first = {
+        "test": f"string-length({path}) >= 3",
+        "text": {"en": "Use three letters."},
+        "doc_type": "Assertion",
+    }
+    last = {
+        "test": f"regex({path}, '^[a-z]+$')",
+        "text": {},
+        "doc_type": "Assertion",
+    }
+    database = casedata.database_of_restore(
+        (Path(__file__).with_name("fixtures") / "restore-search-filter.xml").read_bytes(),
+    )
+    observations = {}
+    with webapps_hq.authored_project(doc, "A") as project:
+        author = Authoring(project.unit, {}, doc.id, operation=project.unit.operation)
+        ops.set_json(
+            author, project.app_id, "/modules/0/search_config/properties/0/validations",
+            [first, last],
+        )
+        app = operations.held_app(project.unit, project.app_id)
+        app.cloudcare_enabled = True
+        app.save()
+        for mode in ("before-editor-save", "after-editor-save"):
+            if mode == "after-editor-save":
+                saved = pages.fresh_section_save(
+                    editor_driver, project.unit, pages.CASE_LIST, project.app_id, project.module_id(0),
+                )
+                assert saved.save and saved.save.status == 200 and not saved.refused
+            with project.released(formplayer_runner, database=database, label=mode) as release:
+                trace = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    *steps.arrive(any_screen=True), *steps.type_prompt(0, "a"), steps.SCREEN,
+                    *steps.type_prompt(0, "AMINA"), steps.SCREEN,
+                    *steps.type_prompt(0, "A"), steps.SCREEN,
+                ])
+                assertions = release.doc["modules"][0]["search_config"]["properties"][0]["validations"]
+                assert not trace.page_errors and not trace.dialogs
+                observations[mode] = {
+                    "tests": [rule["test"] for rule in assertions],
+                    "fieldErrors": [screen["query"]["prompts"][0]["error"] for screen in trace.screens],
+                }
+    evidence("native-search-later-validation-editor-save", observations)
+    assert observations["before-editor-save"] == {
+        "tests": [first["test"], last["test"]],
+        "fieldErrors": ["", "Sorry, this response is invalid!", "Sorry, this response is invalid!"],
+    }
+    assert observations["after-editor-save"] == {
+        "tests": [first["test"]],
+        "fieldErrors": ["Use three letters.", "", "Use three letters."],
+    }
