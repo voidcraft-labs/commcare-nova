@@ -305,7 +305,6 @@ export function searchIndexedComparison(
 		// Nova emits typed instants as a closed range when the property
 		// itself is an instant. Direct wire terms retain their lexical type.
 		if (leftType === "datetime" && rightType === "datetime") return "datetime";
-		if (serverNumber) return "exact-text";
 		if (
 			number ||
 			rightType === "text" ||
