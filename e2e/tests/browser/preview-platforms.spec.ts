@@ -416,7 +416,11 @@ async function chooseRepeatedLabel(
 	await openScenario(page, scenario);
 	const options = page.getByRole("radio", { name: "Riverside", exact: true });
 	await expect(options).toHaveCount(2);
-	await page.getByText("Riverside", { exact: true }).nth(1).click();
+	await page
+		.locator("label")
+		.filter({ has: options })
+		.nth(1)
+		.click({ timeout: 10_000 });
 	await expect
 		.poll(() => answer(page, PLATFORM_IDS.choice))
 		.toBe(selected === 0 ? "east-clinic-a" : "east-clinic-b");

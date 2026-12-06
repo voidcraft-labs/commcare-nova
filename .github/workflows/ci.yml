@@ -36,7 +36,7 @@ jobs:
         env:
           SMOKE_LANE: browser
           SMOKE_WORKERS: '1'
-        run: npm run test:smoke -- --project=browser e2e/tests/browser/preview-platforms.spec.ts -g 'duplicate-choice-labels' --fail-on-flaky-tests
+        run: npm run test:smoke -- --project=browser e2e/tests/browser/preview-platforms.spec.ts -g 'duplicate-choice-labels' --retries=0 --fail-on-flaky-tests
       - uses: actions/upload-artifact@v7
         if: always()
         with:
