@@ -254,6 +254,7 @@ def test_vellum_case_label_can_differ_from_the_explicit_selected_case(
             "input": retain.reading_input(answers, tables, media, base, claims="full"),
             "holds": [{"key": "app", "pointer": "", "value": None}],
         }
+        write_evidence(f"save-to-case-catalog-label-{editor_type}-reader-input", request)
         [held] = retain.run_bundle([request])
         assert held["kind"] == "read", held.get("findings")
         doc = held["held"][0]["found"]
