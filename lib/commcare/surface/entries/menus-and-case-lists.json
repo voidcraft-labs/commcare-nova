@@ -4345,6 +4345,27 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-identifier-with-unbalanced-delimiters",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile connection selector whose brackets, parentheses or quotes do not close",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-connection-unbalanced-delimiters",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare cannot install this app because its tile group builds an invalid selector.",
+		"subject": "case-tiles",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core rejects the XPath function when reading the app suite."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

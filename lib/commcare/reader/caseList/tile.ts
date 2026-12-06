@@ -48,6 +48,7 @@ import { type JoinedDetails, persistHeldByExternalPullDown } from "./details";
 import { claimRestUnderFinding } from "./refusedWhole";
 
 import {
+	hasUnbalancedTileGroupingPath,
 	parseTileGroupSourceIdentifier,
 	tileGroupMissingAttribute,
 	tileGroupUsesLastPosition,
@@ -162,6 +163,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 	),
 	groupMissingAttribute: refuse(
 		`${A}case-tile-group-by-missing-connection-attribute`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupIdentifierUnbalanced: refuse(
+		`${A}case-tile-group-identifier-with-unbalanced-delimiters`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupIdentifierOutside: refuse(
@@ -707,9 +712,11 @@ export function readTile(
 				? T.groupIdentifierUsesLast
 				: tileGroupMissingAttribute(identifier) !== undefined
 					? T.groupMissingAttribute
-					: named
-						? T.groupIdentifierOutside
-						: customGroupIndexRefusal(identifier);
+					: hasUnbalancedTileGroupingPath(identifier)
+						? T.groupIdentifierUnbalanced
+						: named
+							? T.groupIdentifierOutside
+							: customGroupIndexRefusal(identifier);
 			cursor.refuse("index_identifier", claim, { name: identifier });
 			claimRestUnderFinding(
 				ctx,

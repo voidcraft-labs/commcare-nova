@@ -16632,6 +16632,32 @@ def tile_group_uses_last_position(use, manifest):
     return isinstance(identifier, str) and _tile_index_uses_last_position(identifier)
 
 
+def _unbalanced_tile_group_xpath(identifier):
+    endings = []
+    quote = None
+    for character in f"string(./index/{identifier})":
+        if quote is not None:
+            if character == quote:
+                quote = None
+        elif character in ("'", '"'):
+            quote = character
+        elif character in ("(", "["):
+            endings.append(")" if character == "(" else "]")
+        elif character in (")", "]") and (not endings or endings.pop() != character):
+            return True
+    return quote is not None or bool(endings)
+
+
+def tile_group_identifier_unbalanced(use, manifest):
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    identifier = tile[0].get("index_identifier")
+    return isinstance(identifier, str) and _unbalanced_tile_group_xpath(identifier)
+
+
 def tile_group_identifier_outside_supported_connections(use, manifest):
     """Residual unsupported names. An empty name disables grouping."""
     at, tile = _custom_short_tile_group(use)
@@ -16641,6 +16667,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
         return False
     identifier = tile[0].get("index_identifier")
     return (isinstance(identifier, str) and identifier != ""
+            and not _unbalanced_tile_group_xpath(identifier)
             and not _tile_group_plain_connection(identifier)
             and not _tile_group_connection_attribute(identifier)
             and not _tile_missing_attribute(identifier)
@@ -17610,6 +17637,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/case-tile-group-identifier-with-interior-space": tile_group_index_has_interior_space,
     "menus-and-case-lists/case-tile-group-path-through-a-scalar-index": tile_group_index_traverses_scalar,
     "menus-and-case-lists/case-tile-group-by-missing-connection-attribute": tile_group_by_missing_connection_attribute,
+    "menus-and-case-lists/case-tile-group-identifier-with-unbalanced-delimiters": tile_group_identifier_unbalanced,
     "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
         tile_group_identifier_outside_supported_connections
     ),
