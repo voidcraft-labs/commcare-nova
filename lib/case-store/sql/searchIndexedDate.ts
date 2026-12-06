@@ -8,7 +8,8 @@ const day = "[0-9]{4}-[0-9]{2}-[0-9]{2}";
 const time = "([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]";
 const offset = "[+-](0[0-9]|1[0-4]):?[0-5][0-9]";
 const fractionOffset = "[.][0-9]{3}[+-](0[0-9]|1[0-4]):[0-5][0-9]";
-const iso = `^${day}(T${time}([.][0-9]{6}Z?|${fractionOffset}|Z|${offset})?| ${time}([.][0-9]{6})?)?$`;
+const fraction = "[.][0-9]{1,6}";
+const iso = `^${day}(T${time}(${fraction}Z?|${fractionOffset}|Z|${offset})?| ${time}(${fraction})?)?$`;
 
 export function indexedSearchDate(value: Expression<unknown>) {
 	const supported = sql<boolean>`${value} collate "C" ~ ${iso}`;
