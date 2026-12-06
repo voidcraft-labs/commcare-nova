@@ -1906,61 +1906,37 @@ function compileDynamicFuzzyDate(
 	valueRead: AliasableExpression<string>,
 	indexed: boolean,
 ): Expression<SqlBool> {
-	const year = sql<string>`split_part(${valueRead}, '-', 1)`;
-	const month = sql<string>`split_part(${valueRead}, '-', 2)`;
-	const day = sql<string>`split_part(${valueRead}, '-', 3)`;
-	const reverseDecade = sql<string>`${sqlSubstring(year, 1, 2)} || ${sqlSubstring(year, 4, 1)} || ${sqlSubstring(year, 3, 1)}`;
-	const reverseMonth = sql<string>`reverse(${month})`;
-	const reverseDay = sql<string>`reverse(${day})`;
-	const date = (
-		yearPart: AliasableExpression<string>,
-		monthPart: AliasableExpression<string>,
-		dayPart: AliasableExpression<string>,
-	) => sql<string>`${yearPart} || '-' || ${monthPart} || '-' || ${dayPart}`;
-
-	const candidates = [
-		valueRead,
-		date(year, day, month),
-		date(year, reverseMonth, day),
-		date(year, day, reverseMonth),
-		date(year, month, reverseDay),
-		date(year, reverseDay, month),
-		date(year, reverseMonth, reverseDay),
-		date(year, reverseDay, reverseMonth),
-		date(reverseDecade, month, day),
-		date(reverseDecade, day, month),
-		date(reverseDecade, reverseMonth, day),
-		date(reverseDecade, day, reverseMonth),
-		date(reverseDecade, month, reverseDay),
-		date(reverseDecade, reverseDay, month),
-		date(reverseDecade, reverseMonth, reverseDay),
-		date(reverseDecade, reverseDay, reverseMonth),
-	];
-
-	return eb.and([
-		isValidDynamicIsoDate(valueRead),
-		eb.or([
-			...(indexed
-				? [sql<boolean>`${indexTokens(propRead)} && ${indexTokens(valueRead)}`]
-				: []),
-			...candidates.map((candidate) =>
-				eb.and([
-					isValidDynamicIsoDate(candidate),
-					indexed
-						? sql<boolean>`${candidate} = any(${indexTokens(propRead)})`
-						: eb(propRead, "=", candidate),
-				]),
-			),
-		]),
-	]);
-}
-
-function sqlSubstring(
-	value: AliasableExpression<string>,
-	start: number,
-	length: number,
-): AliasableExpression<string> {
-	return eb.fn<string>("substr", [value, eb.lit(start), eb.lit(length)]);
+	const needle = sql.ref<string>("source.needle");
+	const words = sql.ref<string[]>("source.words");
+	const candidate = sql.ref<string>("variants.day");
+	return sql<boolean>`exists (
+		with source as materialized (
+			select (${valueRead})::text as needle,
+				${indexed ? indexTokens(propRead) : sql`array[(${propRead})::text]`} as words
+		)
+		select 1 from source
+		where ${isValidDynamicIsoDate(needle)} and (
+			${indexed ? sql`${words} && ${indexTokens(needle)} or` : sql``}
+			exists (
+				select 1 from (
+					select split_part(${needle}, '-', 1) as year,
+						split_part(${needle}, '-', 2) as month,
+						split_part(${needle}, '-', 3) as day
+				) as date_parts
+				cross join lateral (values
+					(date_parts.year),
+					(left(date_parts.year, 2) || reverse(right(date_parts.year, 2)))
+				) as years(year)
+				cross join lateral (values (date_parts.month), (reverse(date_parts.month))) as months(month)
+				cross join lateral (values (date_parts.day), (reverse(date_parts.day))) as days(day)
+				cross join lateral (values
+					(years.year || '-' || months.month || '-' || days.day),
+					(years.year || '-' || days.day || '-' || months.month)
+				) as variants(day)
+				where ${isValidDynamicIsoDate(candidate)} and ${candidate} = any(${words})
+			)
+		)
+	)`;
 }
 
 const SEARCH_DATE_TEXT_PATTERN =
