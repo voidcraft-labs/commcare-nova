@@ -45,6 +45,8 @@ export interface HqCollectionSpec<T> {
 	 * pass past it answers `past-limit` by bytes.
 	 */
 	readonly maxBytes: number;
+	/** Bound one page before decoding it when the whole collection is staged. */
+	readonly maxPageBytes?: number;
 	/** One row, or null where it is not what the list serves (the read is then malformed). */
 	readonly row: (raw: unknown) => T | null;
 	/** The row's identity in the list: the same row on two pages is the list moving. */
@@ -163,6 +165,26 @@ export async function readHqCollection<T>(
 	return HQ_LIST_MOVED;
 }
 
+/**
+ * Stage each page before reading the next. The stage is private to the
+ * caller's attempt and is usable only after the complete list agrees with
+ * a second independent read. A disagreement abandons the attempt.
+ */
+export async function stageHqCollection<T>(
+	creds: CommCareCredentials,
+	spec: HqCollectionSpec<T>,
+	stage: (rows: readonly T[]) => Promise<void>,
+): Promise<{ totalCount: number } | HqPastLimit | CommCareApiError> {
+	const first = await readPass(creds, spec, false, stage);
+	if ("success" in first || first.kind === "past-limit") return first;
+	if (first.pages === 1) return { totalCount: first.totalCount };
+	const second = await readPass(creds, spec, false);
+	if ("success" in second || second.kind === "past-limit") return second;
+	return first.digest === second.digest
+		? { totalCount: first.totalCount }
+		: moved(spec.label, "staged comparison", second.pages);
+}
+
 /** Release the first pass's rows before a third pass begins. Only the
  * comparison digest survives a disagreement. */
 async function confirmFirstPass<T>(
@@ -202,15 +224,16 @@ function readPass<T>(
 	creds: CommCareCredentials,
 	spec: HqCollectionSpec<T>,
 	keep: boolean,
+	stage?: (rows: readonly T[]) => Promise<void>,
 ): Promise<Pass<T>> {
 	const { deadline } = spec;
 	if (typeof deadline === "object")
-		return readPages(creds, spec, keep, deadline);
+		return readPages(creds, spec, keep, deadline, stage);
 	return deadline === "page"
-		? readPages(creds, spec, keep, undefined)
+		? readPages(creds, spec, keep, undefined, stage)
 		: withHqRequestDeadline(
 				(signal, instant) =>
-					readPages(creds, spec, keep, { signal, deadline: instant }),
+					readPages(creds, spec, keep, { signal, deadline: instant }, stage),
 				undefined,
 				spec.cancel,
 			);
@@ -264,6 +287,7 @@ async function readPages<T>(
 	spec: HqCollectionSpec<T>,
 	keep: boolean,
 	within: HqReadDeadline | undefined,
+	stage?: (rows: readonly T[]) => Promise<void>,
 ): Promise<Pass<T>> {
 	const { label, cancel, keepRefusedBody } = spec;
 	const rows: T[] = [];
@@ -272,12 +296,16 @@ async function readPages<T>(
 	let total: number | null = null;
 	let offset = 0;
 	let bytes = 0;
+	let chargedBytes = 0;
 	let retainedBytes = 0;
 	try {
 		for (let page = 0; page < spec.maxPages; page++) {
 			if (cancel?.aborted)
 				return { success: false, status: 503, cause: "network" };
-			const remaining = spec.maxBytes - bytes;
+			const remaining = Math.min(
+				spec.maxBytes - bytes,
+				spec.maxPageBytes ?? spec.maxBytes,
+			);
 			if (remaining < 1)
 				return { kind: "past-limit", by: "bytes", totalCount: total };
 			const result = await readHqJson(
@@ -311,6 +339,7 @@ async function readPages<T>(
 				return result;
 			}
 			bytes += result.bytes;
+			chargedBytes += result.bytes;
 			const decoded = decodeHqPage(result.data, offset, label);
 			if ("success" in decoded) return decoded;
 			const { more, objects, total: named } = decoded;
@@ -324,6 +353,7 @@ async function readPages<T>(
 			} else if (named !== total) {
 				return moved(label, "total", page + 1);
 			}
+			const staged: T[] | undefined = stage && [];
 			for (const raw of objects) {
 				const row = spec.row(raw);
 				if (row === null) return malformed(label, "row");
@@ -336,6 +366,7 @@ async function readPages<T>(
 				digest.update((spec.digestRow ?? JSON.stringify)(raw));
 				digest.update("\n");
 				if (keep) rows.push(row);
+				staged?.push(row);
 			}
 			offset += objects.length;
 			if (total !== null && offset > total)
@@ -352,11 +383,18 @@ async function readPages<T>(
 					return page === 0
 						? malformed(label, "count")
 						: moved(label, "count", page + 1);
+			}
+			if (stage && staged?.length) await stage(staged);
+			if (!keep) {
+				giveBackHeld("text", result.bytes);
+				chargedBytes -= result.bytes;
+			}
+			if (!more) {
 				if (keep) retainedBytes = bytes;
 				return {
 					kind: "pass",
 					rows: keep ? rows : null,
-					totalCount: total,
+					totalCount: offset,
 					bytes,
 					pages: page + 1,
 					digest: digest.digest("hex"),
@@ -368,6 +406,6 @@ async function readPages<T>(
 		});
 		return { success: false, status: 508, cause: "malformed" };
 	} finally {
-		giveBackHeld("text", bytes - retainedBytes);
+		giveBackHeld("text", chargedBytes - retainedBytes);
 	}
 }
