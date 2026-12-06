@@ -138,11 +138,17 @@ def test_retained_advanced_form_supplies_its_declared_fingerprint_query(hq, core
 
 def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_entry(hq, core_runner, editor_driver, tmp_path):
     """A loaded case is independent of whether an entry supplies a lookup result."""
-    from proof.editors import vellum
-    from proof.hq import operations
+    from corehq import privileges
     from proof.core.test_session import form_step
+    from proof.editors import vellum
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix.author import READER
+    from proof.matrix.registry import BASES
+    from proof.matrix.retain import app_reads, project_data_reads, reading_input
 
     document = corpus_document("hq-case-management")
+    base = next(base for base in BASES if base.id == document.id)
     with authored_project(document, "A") as project:
         unit = project.unit
         restore, restored = hq_restore(unit, document_case_database(document), None, "followup-without-lookup")
@@ -169,6 +175,13 @@ def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_en
                 form = operations.held_app(unit, project.app_id).modules[0].forms[2]
                 opened = vellum.fresh_open_and_save(author.driver, unit, project.app_id, form.unique_id)
                 assert opened.loaded and opened.saved and not opened.page_errors, opened
+                if label == "compound-guard":
+                    with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                        credential = operations.seed_api_user(unit, READER)
+                        answers = app_reads(author, project.app_id, credential)
+                        project_data, media = project_data_reads(author, project.app_id, credential)
+                        source = reading_input(answers, project_data, media, base, claims="full")
+                        write_evidence("guarded-count-without-companion-source", source)
                 built = compare.build(unit, project.app_id, unit.record)
                 assert not built.errors, built.errors
                 suite = etree.fromstring(built.files["suite.xml"])
