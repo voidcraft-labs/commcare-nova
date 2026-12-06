@@ -1130,17 +1130,17 @@ export function checkExpression(
 			expression.kind === "term" &&
 			expression.term.kind === "form-case" &&
 			CASTING_PROPERTY_TYPES.has(expectation.type as CasePropertyDataType);
-		const formatsFixtureCount =
+		// Query Manager converts the evaluated starting value to text before
+		// the widget reads it. This also applies to a derived number or date.
+		const formatsSearchStartingValue =
 			ctx.slot.entity === "module" &&
 			(ctx.slot.slot === "search_input_default" ||
 				ctx.slot.slot === "search_input_hidden_value") &&
-			expectation.type === "text" &&
-			expression.kind === "count" &&
-			searchStartingValueReadsCollection(expression);
+			expectation.type === "text";
 		if (
 			data !== undefined &&
 			!castsCaseText &&
-			!formatsFixtureCount &&
+			!formatsSearchStartingValue &&
 			!typesCompatible(data, expectation.type)
 		)
 			errors.push({
@@ -1762,11 +1762,13 @@ function admission(
 				!supportedSubmissionCall &&
 				!(
 					expression.kind === "call" &&
-					workerSearchValue(ctx.slot.slot) &&
-					(expression.fn === "number" ||
-						expression.fn === "boolean" ||
-						expression.fn === "string-length" ||
-						expression.fn === "normalize-space")
+					((workerSearchValue(ctx.slot.slot) &&
+						(expression.fn === "number" ||
+							expression.fn === "boolean" ||
+							expression.fn === "string-length" ||
+							expression.fn === "normalize-space")) ||
+						(isSearchPromptDeviceExpression(ctx.slot.slot) &&
+							expression.fn === "string"))
 				) &&
 				!(
 					expression.kind === "call" &&
@@ -1789,6 +1791,7 @@ function admission(
 		if (
 			(expression.kind === "if" || expression.kind === "switch") &&
 			position === "condition" &&
+			!isSearchPromptDeviceExpression(ctx.slot.slot) &&
 			!profile.targets.has("CS")
 		)
 			return refusal(
