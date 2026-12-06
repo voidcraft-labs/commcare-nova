@@ -1122,13 +1122,17 @@ describe("a menu whose forms do not read the search", () => {
 		}
 	});
 
-	it.each(["direct", "conditional"] as const)(
+	it.each(["direct", "conditional", "calculated"] as const)(
 		"round-trips a %s Search answer as a native calendar shift quantity",
 		async (mode) => {
 			const answer =
 				"instance('search-input:results')/input/field[@name = 'phone']";
 			const quantity =
-				mode === "conditional" ? `if(${answer} = 'past', '-1', '1')` : answer;
+				mode === "conditional"
+					? `if(${answer} = 'past', '-1', '1')`
+					: mode === "calculated"
+						? `concat('-', ${answer})`
+						: answer;
 			const reading = await readLists(typed(doc(), { born: "date" }), {
 				edit: (app) => {
 					rowsOf(app).push({

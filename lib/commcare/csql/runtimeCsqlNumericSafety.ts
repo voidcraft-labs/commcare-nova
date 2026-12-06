@@ -161,9 +161,9 @@ function staticallyKnownDateAddQuantity(
 		: searchIndexedNumericValue(literal);
 }
 
-/** A native conversion can calculate its own quantity. HQ checks the
- * integral requirement after evaluating it. A fixed failed conversion
- * still gets the static authoring finding. */
+/** Keep a computed quantity for HQ to convert. The expression checker
+ * still requires an admissible scalar and the runtime checks integrality
+ * after evaluation. A fixed malformed or fractional value can fail early. */
 function isServerCalculatedDateAddQuantity(expression: Expression): boolean {
 	if (expression.kind === "if")
 		return [expression.then, expression.else].every(
@@ -174,19 +174,9 @@ function isServerCalculatedDateAddQuantity(expression: Expression): boolean {
 			...expression.cases.map((branch) => branch.then),
 			expression.fallback,
 		].every(isRepresentableCalendarDateAddQuantity);
-	if (expression.kind === "term" && expression.term.kind === "input")
-		return true;
-	if (expression.kind !== "double") return false;
-	let value = expression.value;
-	while (value.kind === "double") value = value.value;
-	return (
-		(value.kind === "term" && value.term.kind === "input") ||
-		value.kind === "today" ||
-		value.kind === "now" ||
-		value.kind === "date-coerce" ||
-		value.kind === "datetime-coerce" ||
-		value.kind === "date-add"
-	);
+	let source = expression;
+	while (source.kind === "double") source = source.value;
+	return source.kind !== "term" || source.term.kind !== "literal";
 }
 
 function finiteNumber(value: unknown): number | undefined {
