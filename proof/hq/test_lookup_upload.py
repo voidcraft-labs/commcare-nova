@@ -98,6 +98,28 @@ REPLACEMENT = [
 ]
 
 
+def test_one_workbook_and_worker_fixture_can_hold_more_than_500_small_tables(hq, core_runner, evidence):
+    from xml.etree import ElementTree
+
+    from proof.observe.casedata import served_fixtures
+
+    tags = [f"village_{index}" for index in range(501)]
+    single_workbook = workbook([
+        ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1"),
+         [("N", tag, "yes", "code") for tag in tags]),
+        *[(tag, ("UID", "Delete(Y/N)", "field: code"), [(None, "N", tag)]) for tag in tags],
+    ])
+    with hq_check(CONFIGURATION) as (state, _):
+        result = operations.upload_lookup_workbook(state, single_workbook, replace=False)
+        assert result.errors == []
+        restored = {
+            fixture.get("id"): fixture.findtext("./*/*/code")
+            for fixture in map(ElementTree.fromstring, served_fixtures(state))
+        }
+        assert restored == {f"item-list:{tag}": tag for tag in tags}
+        evidence("one-workbook-many-global-fixtures", {"tables": len(restored), "bytes": len(single_workbook)})
+
+
 def test_a_replacing_upload_recreates_the_table_and_leaves_no_owner(hq, core_runner):
     with hq_check(CONFIGURATION) as (state, _):
         from corehq.apps.fixtures.models import LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType

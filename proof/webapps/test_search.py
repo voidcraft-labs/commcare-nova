@@ -1058,6 +1058,93 @@ def test_a_stored_search_choice_reads_open_cases_from_the_worker_restore(
             assert prompts.get("District") == ["Alpha", "Zebra"], observed
 
 
+@pytest.mark.parametrize("kind", ["all-cases", "filtered-case-type", "case-exists", "first-case"])
+def test_search_required_and_default_values_read_the_current_case_restore(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind,
+):
+    from corehq.apps.app_manager.models.case_search import DefaultCaseSearchProperty
+
+    from proof.hq import operations
+    from proof.observe.search_address import save_search_prompts
+
+    document = webapps_documents["hq-search"]
+    seed = casedata.document_case_database(document)
+    sample = next(case for case in seed.cases if case.case_type == "client")
+    cases = [(True, ("Amina",)), (False, ("Another client",))] if kind == "filtered-case-type" else [
+        (True, ("Amina",)), (False, ()),
+    ]
+    if kind == "case-exists":
+        cases.append(("two", ("Amina", "Another client")))
+    rows = "instance('casedb')/casedb/case"
+    required = {
+        "all-cases": f"count({rows}) > 0",
+        "filtered-case-type": f"count({rows}[@case_type = 'client'][case_name = 'Amina']) > 0",
+        "case-exists": f"boolean({rows}[@case_type = 'client'])",
+    }
+    default = f"""concat("case_name = '", {rows}[1]/case_name, "'")"""
+
+    def configure(app):
+        app["cloudcare_enabled"] = True
+        config = app["modules"][0]["search_config"]
+        first = config["properties"][0]
+        config["properties"] = [first]
+        first.pop("required", None)
+        if kind in required:
+            first["required"] = {"doc_type": "Assertion", "test": required[kind],
+                                 "text": {"en": "A restored case requires a name."}}
+    with webapps_hq.authored_project(document, "A") as project:
+        menu_id = save_search_prompts(project, configure)
+        app = operations.held_app(project.unit, project.app_id)
+        app.get_module_by_unique_id(menu_id).search_config.default_properties = [
+            DefaultCaseSearchProperty(property="_xpath_query",
+                                      defaultValue=default if kind == "first-case" else "'match-all()'"),
+        ]
+        app.save()
+        opening = [
+            *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+            *steps.arrive(any_screen=True), steps.SCREEN,
+        ]
+        observations = {}
+        for configured, names in cases:
+            present = tuple(dataclasses.replace(sample, case_id=f"restore-{index}", name=name, indices=())
+                            for index, name in enumerate(names))
+            database = dataclasses.replace(seed, cases=present)
+            with project.released(
+                formplayer_runner, database=database, driver=editor_driver,
+                saves=((pages.CASE_SEARCH, menu_id),), label=f"{kind}-{configured}",
+            ) as release:
+                search_steps = [] if configured == "two" else [
+                    *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                ]
+                run = Session(release, editor_driver).run([*opening, *search_steps])
+                retained = release.doc["modules"][0]["search_config"]
+                queries = [query.values("_xpath_query") for query in release.hq.searches]
+                observations[str(configured)] = {"screens": run.screens, "requests": queries, "stored": retained}
+                evidence(f"search-reading-restored-cases-{configured}", observations[str(configured)])
+                assert not run.page_errors, run.page_errors
+                if kind == "first-case":
+                    assert retained["default_properties"][0]["defaultValue"] == default
+                    expected = f"case_name = '{next(iter(names), '')}'"
+                    assert any(expected in values for values in queries), queries
+                else:
+                    assert retained["properties"][0]["required"]["test"] == required[kind]
+                    if configured == "two":
+                        assert not release.hq.searches, run.screens
+                        assert any("XPath nodeset has more than one node" in alert
+                                   for alert in run.screens[-1]["alerts"]), run.screens
+                    elif kind == "case-exists":
+                        # The case container has no scalar answer. Core's boolean()
+                        # reads that empty value, not the presence of the node.
+                        assert release.hq.searches, run.screens
+                        assert not run.screens[0]["query"]["prompts"][0]["required"]
+                    elif configured:
+                        assert not release.hq.searches
+                        assert run.screens[-1]["query"]["prompts"][0]["error"] == "A restored case requires a name."
+                    else:
+                        assert release.hq.searches, run.screens
+        evidence("search-reading-restored-cases", observations)
+
+
 CHECKED_REGIONS = """() => [...document.querySelectorAll("fieldset.query-field input[type=checkbox]")].map(box =>
     [box.value, box.labels[0].textContent.trim(), box.checked])"""
 
