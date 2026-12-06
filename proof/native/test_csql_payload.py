@@ -1065,6 +1065,7 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
         "one": "1", "one-decimal": "1.0", "two": "2", "word": "blue",
         "zero": "0", "negative-zero": "-0.0", "fraction": "0.001",
         "bool-true": "true", "bool-false": "false", "empty": "",
+        "day-shift": "2026-12-07", "month-shift": "2027-02-06",
     }
     with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
         seeded = operations.process_case_blocks(state, _submission(*(
@@ -1192,3 +1193,7 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
     assert compound_results["fuzzy-object"][0:2] == (True, ERROR)
     assert compound_results["fuzzy-boolean"] == (True, ["bool-true"], None)
     assert compound_results["fuzzy-date-array"][0:2] == (False, ERROR)
+
+    assert compound_results["date-add-decoded-interval"] == (True, ["day-shift"], None)
+    assert compound_results["date-add-decoded-month-quantity"] == (True, ["month-shift"], None)
+    assert compound_results["date-add-decoded-partial-month"][0:2] == (False, ERROR)
