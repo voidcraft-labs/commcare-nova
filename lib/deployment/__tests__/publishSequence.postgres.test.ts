@@ -4965,7 +4965,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			await addColumn("district", "District", "North");
 			serve(peer, SOURCE, "source-after-create-then-update");
 			expect(refusal(await publish(doc)).failure.code).toBe(
-				"hq_lookup_publish_checkpoint",
+				"hq_lookup_coordination_needed",
 			);
 			expect(hq.writes).toEqual([]);
 			await openTypesRewriteWindow();
@@ -5612,7 +5612,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			hq.writes.length = 0;
 			serve(peer, SOURCE, "source-after-create-then-update");
 			expect(refusal(await publish(doc)).failure.code).toBe(
-				"hq_lookup_publish_checkpoint",
+				"hq_lookup_coordination_needed",
 			);
 			expect(hq.writes).toEqual([]);
 			await openTypesRewriteWindow();
@@ -5766,7 +5766,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			]);
 			current();
 			expect(refusal(await publish(doc)).failure.code).toBe(
-				"hq_lookup_publish_checkpoint",
+				"hq_lookup_coordination_needed",
 			);
 			await openTypesRewriteWindow();
 			expect(
@@ -5857,7 +5857,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			]);
 			current();
 			expect(refusal(await publish(doc)).failure.code).toBe(
-				"hq_lookup_publish_checkpoint",
+				"hq_lookup_coordination_needed",
 			);
 			await openTypesRewriteWindow();
 			fault = "edit-between";

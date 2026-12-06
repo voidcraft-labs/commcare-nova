@@ -199,6 +199,8 @@ export const DEPLOYMENT_FAILURE_CODES = [
 	"hq_resource_state_unknown",
 	/** A lookup publish saved a settled checkpoint before the app upload. */
 	"hq_lookup_publish_checkpoint",
+	/** Continue after coordinating an update window for a shared lookup table. */
+	"hq_lookup_coordination_needed",
 	/**
 	 * The target already holds a resource under a name this app needs, and
 	 * Nova did not create it. Nova never takes one over on its own.

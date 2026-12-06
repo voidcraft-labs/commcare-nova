@@ -1536,7 +1536,8 @@ export async function publishAppToHq(
 					refusal: {
 						phase,
 						failure,
-						...(failure.code === "hq_lookup_publish_checkpoint" && {
+						...((failure.code === "hq_lookup_publish_checkpoint" ||
+							failure.code === "hq_lookup_coordination_needed") && {
 							lookupContinuation,
 						}),
 						resourceConflicts: [],
@@ -4561,7 +4562,7 @@ function lookupJsonStopFailure(
 		(stop.kind === "admission" && stop.reason === "rewrite-window")
 	)
 		return {
-			code: "hq_lookup_publish_checkpoint",
+			code: "hq_lookup_coordination_needed",
 			message: `The update to “${name}” on “${domain}” needs a time when workers aren’t syncing and nobody is editing the table. Once everyone is ready, you can start that window on the table’s Project data page and ${manualInstall ? "continue installing" : "publish again"}.`,
 			details: [name],
 		};

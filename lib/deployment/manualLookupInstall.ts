@@ -370,7 +370,10 @@ export async function installManualLookupData(input: {
 		{ manualInstall: true, continuation: lookupContinuation },
 	);
 	if (result.failure) {
-		if (result.failure.code === "hq_lookup_publish_checkpoint")
+		if (
+			result.failure.code === "hq_lookup_publish_checkpoint" ||
+			result.failure.code === "hq_lookup_coordination_needed"
+		)
 			return {
 				status: "checkpoint" as const,
 				message: result.failure.message,
