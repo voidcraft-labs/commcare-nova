@@ -10,13 +10,13 @@ import {
 import { installationLanguages } from "@/lib/domain/installationProfiles";
 import {
 	activeRetainedMediaPlacements,
+	installedAndroidMedia,
 	mediaSiteKey,
 	type NavigationMediaSite,
 	navigationMediaSiteOwners,
 	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
 import {
-	androidNavigationMediaPath,
 	isNavigationIconAddress,
 	isRelativeNavigationIconAddress,
 	type NavigationMedia,
@@ -43,20 +43,12 @@ export function previewNavigationMedia(
 		placements.values(),
 		codes,
 	);
-	const placementsByPath = Map.groupBy(
+	const resolvedMedia = installedAndroidMedia(
 		placements.values(),
-		(file) => file.sourcePath,
+		isRetainedFileInstalled,
 	);
-	const androidAssetAt = (address: string | undefined) => {
-		if (platform !== "android" || address === undefined) return undefined;
-		const path = androidNavigationMediaPath(address);
-		return path === undefined || path === address
-			? undefined
-			: placementsByPath
-					.get(path)
-					?.find((file) => isRetainedFileInstalled(file.asset, path) === true)
-					?.asset;
-	};
+	const androidAssetAt = (address: string | undefined) =>
+		platform === "android" ? resolvedMedia(address)?.asset : undefined;
 	const isPlacedFileInstalled = (
 		carrier: NavigationMedia,
 		role: NavigationMediaSite["role"],

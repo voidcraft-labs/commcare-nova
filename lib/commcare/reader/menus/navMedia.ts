@@ -37,6 +37,7 @@ import {
 	recordWithValue,
 } from "@/lib/domain/records";
 import type { HqPlace } from "@/lib/publish/hqFindings";
+import { readLocaleValueAsCore } from "../../localeFile";
 import { addCaseDetailFiles } from "../../multimedia/hqFileReferences";
 import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import { uploadedLogoPaths } from "../../targetLogoRefs";
@@ -937,18 +938,23 @@ function menuFileOutsideInstallation(
 	);
 }
 
+/** HQ keeps the raw App Strings value. Only Core's read controls which
+ * physical path a worker on Android can open. */
+export function installedAndroidMediaPath(ctx: ReadContext, raw: string) {
+	const address = readLocaleValueAsCore("media", raw);
+	const path =
+		address === undefined ? undefined : androidNavigationMediaPath(address);
+	return path !== undefined && path !== raw && sourceBuildCarriesPath(ctx, path)
+		? path
+		: undefined;
+}
+
 function retainedLocalNavigationAddress(
 	ctx: ReadContext,
 	override: AcceptedOverride,
 ): Claim<"take"> {
 	const { carrierClass, role, path, local } = override;
-	const translated = androidNavigationMediaPath(path);
-	if (
-		translated &&
-		translated !== path &&
-		sourceBuildCarriesPath(ctx, translated)
-	)
-		return generatedInstalledMediaAlias;
+	if (installedAndroidMediaPath(ctx, path)) return generatedInstalledMediaAlias;
 	if (
 		carrierClass === "Module" &&
 		role === "icon" &&
@@ -1033,12 +1039,9 @@ export function withReadNavigationMediaFiles(
 	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
 		const override = acceptedOverrides.get(held);
 		const local = override?.local;
-		const translated = override && androidNavigationMediaPath(override.path);
-		if (
-			translated &&
-			translated !== override?.path &&
-			sourceBuildCarriesPath(ctx, translated)
-		) {
+		const translated =
+			override && installedAndroidMediaPath(ctx, override.path);
+		if (translated) {
 			const resolved = ctx.input.media.resolve(translated);
 			if (resolved.kind === "asset") {
 				const asset = mediaAssetIdSchema.safeParse(resolved.assetId);
@@ -1251,13 +1254,14 @@ function readOverrides(
 		const path = held.value;
 		const iconPackagedByLogo = mediaKind === "image" && logoPaths.has(path);
 		const resolution = ctx.input.media.resolve(path);
+		const installedAlias = installedAndroidMediaPath(ctx, path);
 		const retainsAddress =
 			mediaKind === "audio"
 				? isRetainedNavigationAudioAddress(path)
 				: isNavigationIconAddress(path) ||
 					isRelativeNavigationIconAddress(path) ||
 					isUnresolvedNavigationIconAddress(path);
-		if (resolution.kind === "no-entry" && retainsAddress) {
+		if (resolution.kind === "no-entry" && retainsAddress && !installedAlias) {
 			overrides.set(tag, { address: path });
 			acceptedOverrides.set(held, {
 				language: tag,
@@ -1290,6 +1294,7 @@ function readOverrides(
 			slot,
 		};
 		if (
+			installedAlias ||
 			isUnmappedNavigationRecording(path) ||
 			isMountedNavigationAddress(path)
 		) {

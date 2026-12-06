@@ -26,12 +26,12 @@ import type {
 import { caseImageView } from "@/lib/domain/caseImageFiles";
 import { slotContext } from "@/lib/domain/expression/context";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
-import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
 import {
 	type CalculatedTemporalType,
 	type ColumnDisplayContext,
 	resolveCalculatedTemporalType,
 } from "@/lib/preview/columnDisplay";
+import { workerCaseImageFile } from "@/lib/preview/engine/caseImageFile";
 import {
 	columnOutputWording,
 	projectLocalizedCaseProperties,
@@ -125,8 +125,10 @@ export function useColumnDisplayContext(
 				searchOutput,
 				detail,
 			),
-			imageFile: (row: Parameters<typeof file>[0], column: NonNullable<Parameters<typeof file>[2]>) =>
-				file(row, caseImageView(searchOutput, detail), column),
+			imageFile: (
+				row: Parameters<typeof file>[0],
+				column: NonNullable<Parameters<typeof file>[2]>,
+			) => file(row, caseImageView(searchOutput, detail), column),
 		}));
 	}, [
 		owner.doc,

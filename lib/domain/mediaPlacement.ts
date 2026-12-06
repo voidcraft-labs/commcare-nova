@@ -15,6 +15,7 @@ import {
 	storedFormMedia,
 } from "./multimedia";
 import {
+	androidNavigationMediaPath,
 	type NavigationMedia,
 	navigationMediaOverride,
 	ordinaryNavigationAudioAddress,
@@ -258,6 +259,23 @@ export function navigationMediaSiteOwners(doc: PersistableDoc) {
 	for (const form of Object.values(doc.forms))
 		owners.set(form, { kind: "form", owner: form.uuid });
 	return owners;
+}
+
+/** Resolve a worker's media mount against the files this installation carries. */
+export function installedAndroidMedia(
+	placements: Iterable<RetainedMediaPlacement>,
+	available: (asset: string, path: string) => boolean | undefined,
+) {
+	const byPath = Map.groupBy(placements, (file) => file.sourcePath);
+	return (address: string | undefined) => {
+		const path =
+			address === undefined ? undefined : androidNavigationMediaPath(address);
+		if (path === undefined) return;
+		const file = byPath
+			.get(path)
+			?.find((one) => available(one.asset, path) === true);
+		return file && { asset: file.asset, path };
+	};
 }
 
 /** An app-string substitution does not install bytes. The full build keeps

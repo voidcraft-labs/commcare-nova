@@ -33,7 +33,7 @@ import {
 } from "@/lib/domain/navigationMedia";
 import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 import { contentRunsOn } from "@/lib/domain/platformUses";
-import { workerCaseImageFile } from "@/lib/preview/caseImageFile";
+import { workerCaseImageFile } from "@/lib/preview/engine/caseImageFile";
 import { previewNavigationMedia } from "@/lib/preview/engine/navigationMedia";
 import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
@@ -1484,10 +1484,13 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
-	it.each([false, true])(
-		"keeps a translated Android mount and its separately installed file (%s)",
-		async (packaged) => {
-			const address = "jr://media/site/menu.png";
+	it.each([
+		["jr://media/site/menu.png", false],
+		["jr://media/site/menu.png", true],
+		["jr://file/commcare/media/site/menu.png ", true],
+	] as const)(
+		"keeps the translated Android address %s and its separately installed file (%s)",
+		async (address, packaged) => {
 			const installedPath = "jr://file/commcare/media/site/menu.png";
 			const outcome = await readWithMedia(
 				app(),
@@ -2357,6 +2360,100 @@ describe("an override of a generated media key in `translations`", () => {
 			removed,
 		);
 	});
+
+	it.each([
+		"jr://media/site/menu.png",
+		"jr://file/commcare/media/site/menu.png ",
+	])(
+		"keeps the case image address %s with its ordinary Android carrier",
+		async (address) => {
+			const path = "jr://file/commcare/media/site/menu.png";
+			const key = "m1.case_short.case_name_1.enum.kReady";
+			const result = await readWithMedia(
+				caseListApp(),
+				(json) => {
+					const menu = json.modules[1];
+					(menu.forms[0] as Record<string, unknown>).media_image = { en: path };
+					const details = menu.case_details as Record<
+						string,
+						Record<string, unknown>
+					>;
+					details.short.columns = [
+						{
+							model: "case",
+							field: "name",
+							format: "enum-image",
+							header: { en: "Status" },
+							enum: [{ key: "Ready", value: { en: MENU_ICON, es: MENU_ICON } }],
+						},
+					];
+					json.multimedia_map = {
+						[path]: {
+							media_type: "CommCareImage",
+							multimedia_id: "installed-image",
+						},
+					};
+					json.build_profiles = { spanish: { name: "Spanish", langs: ["es"] } };
+					json.translations = {
+						en: { [key]: address },
+						es: { [key]: address },
+					};
+				},
+				undefined,
+				{ ...ASSETS, [path]: ASSETS[OTHER_ICON] },
+			);
+			expect(findings(result)).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error("The case list did not read.");
+			const doc = result.draft.doc;
+			const [column] =
+				doc.modules[doc.moduleOrder[1]].caseListConfig?.columns ?? [];
+			if (column?.kind !== "image-map")
+				throw new Error("Expected the case image map.");
+			const [row] = column.mapping;
+			const [profile] = Object.values(
+				doc.appSettings.installationProfiles ?? {},
+			);
+			expect(
+				workerCaseImageFile(
+					doc,
+					"eng",
+					undefined,
+					"android",
+				)(row, "caseRows", column.uuid),
+			).toEqual({
+				reference: { address },
+				visible: testMediaAssetId("other-icon"),
+				sourcePath: path,
+			});
+			expect(
+				workerCaseImageFile(
+					doc,
+					"spa",
+					profile.uuid,
+					"android",
+				)(row, "caseRows", column.uuid).visible,
+			).toBeUndefined();
+			expect(
+				workerCaseImageFile(
+					doc,
+					"eng",
+					undefined,
+					"web-apps",
+				)(row, "caseRows", column.uuid).visible,
+			).toBeUndefined();
+			const expanded = expandDoc(doc, {
+				assets: manifestFor(doc),
+				runtimeTarget: {
+					server: "production",
+					domain: "separate-destination",
+					appId: doc.appId,
+				},
+			});
+			expect(expanded.translations?.en[key]).toBe(address);
+			expect(expanded.modules[1].forms[0].media_image?.en).toBe(path);
+		},
+	);
 
 	it("keeps the same image rule's independent Results and Details files", async () => {
 		const result = await readWithMedia(caseListApp(), (json) => {

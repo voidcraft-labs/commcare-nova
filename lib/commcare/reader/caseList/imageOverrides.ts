@@ -18,6 +18,7 @@ import type { ReadContext } from "../context";
 import { isJsonObject } from "../jsonCursor";
 import { recordMediaPlacementCandidate } from "../mediaPlacementCandidates";
 import {
+	installedAndroidMediaPath,
 	separateInstallationPaths,
 	sourceBuildCarriesPath,
 	withSeparateMediaPaths,
@@ -218,7 +219,17 @@ export function withReadCaseImageFiles(
 	const separate = new Set<MediaAssetId>();
 	for (const { locale, code, file, path, requiresTargetLogo } of files) {
 		const uploaded = mediaAssetIdSchema.safeParse(file);
-		if (!uploaded.success) continue;
+		if (!uploaded.success) {
+			const installed = installedAndroidMediaPath(ctx, path);
+			if (installed) {
+				const physical = ctx.input.media.resolve(installed);
+				if (physical.kind === "asset" && physical.mediaKind === "image") {
+					const id = mediaAssetIdSchema.safeParse(physical.assetId);
+					if (id.success) separate.add(id.data);
+				}
+			}
+			continue;
+		}
 		if (
 			requiresTargetLogo ||
 			separateInstallationPaths(ctx, uploaded.data, path)

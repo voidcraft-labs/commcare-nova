@@ -1,3 +1,4 @@
+import { readLocaleValueAsCore } from "@/lib/commcare/localeFile";
 import type {
 	BlueprintDoc,
 	ImageMapEntry,
@@ -13,6 +14,7 @@ import { installationLanguages } from "@/lib/domain/installationProfiles";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import {
 	activeRetainedMediaPlacements,
+	installedAndroidMedia,
 	mediaSiteKey,
 	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
@@ -20,7 +22,7 @@ import { isNavigationIconAddress } from "@/lib/domain/navigationMedia";
 import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 import type { Platform } from "@/lib/domain/platforms";
 
-import { previewPlatformRules } from "./platform";
+import { previewPlatformRules } from "../platform";
 
 /** Resolve the locale string, then the installation's ability to render it.
  * The list filter still reads the underlying locale string when a file is missing. */
@@ -42,6 +44,10 @@ export function workerCaseImageFile(
 		placements.values(),
 		profileCodes,
 	);
+	const resolveMedia = installedAndroidMedia(
+		placements.values(),
+		isRetainedFileInstalled,
+	);
 	const packageFiles = new Map<string, boolean>();
 	return (entry: ImageMapEntry, view: CaseImageView, column?: Uuid) => {
 		const read = (code: string, codes: readonly string[]) =>
@@ -56,8 +62,17 @@ export function workerCaseImageFile(
 		const file = selected?.file;
 		if (file === undefined || file === "blank") return {};
 		if (typeof file !== "string") {
-			const address = file.address.trim();
+			const address = readLocaleValueAsCore("image", file.address);
+			const installed =
+				platform === "android" ? resolveMedia(address) : undefined;
+			if (installed)
+				return {
+					reference: file,
+					visible: installed.asset,
+					sourcePath: installed.path,
+				};
 			const visible =
+				address !== undefined &&
 				isNavigationIconAddress(address) &&
 				(previewPlatformRules(platform).caseImageAddress === "http-and-https" ||
 					address.startsWith("http://"));
