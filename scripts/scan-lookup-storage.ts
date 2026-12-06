@@ -28,6 +28,7 @@ const relations = [
 	"lookup_bulk_reservations",
 	"lookup_workbook_owner_observations",
 	"lookup_workbook_owner_names",
+	"lookup_workbook_owner_directory_snapshots",
 	"export_artifacts",
 	"export_artifact_parts",
 	"lookup_cell_values",
@@ -71,6 +72,10 @@ async function main() {
 						if (relation === "lookup_workbook_owner_names")
 							return sql`SELECT project_id, sum(896::bigint + octet_length(project_id) + octet_length(name)) AS bytes
 								FROM lookup_workbook_owner_names GROUP BY project_id`;
+						if (relation === "lookup_workbook_owner_directory_snapshots")
+							return sql`SELECT project_id, sum(896::bigint + octet_length(project_id) + octet_length(actor_id)
+								+ octet_length(remote_id) + coalesce(octet_length(revision),0)) AS bytes
+								FROM lookup_workbook_owner_directory_snapshots GROUP BY project_id`;
 						const stored = sql`512::bigint + ${
 							byteRelations.has(relation)
 								? sql`octet_length(project_id)+octet_length(body)`

@@ -25,6 +25,7 @@ import {
 import type { LookupScope } from "../types";
 import { authorizeLookupWriteInTransaction } from "../writerTransaction";
 import { lookupWorkbookPartBytes } from "./limits";
+import { reclaimWorkbookOwnerDirectoryPage } from "./ownerDirectory";
 
 export type WorkbookAccess = {
 	scope: LookupScope;
@@ -376,9 +377,10 @@ export async function readWorkbookOwnerNamePage(
 		const result = await sql<{
 			name: string;
 			remoteId: string | null;
+			revision: string | null;
 			cursor: string;
 		}>`
-			SELECT name,remote_id AS "remoteId",name_hash AS cursor FROM lookup_workbook_owner_names
+			SELECT name,remote_id AS "remoteId",remote_revision AS revision,name_hash AS cursor FROM lookup_workbook_owner_names
 			WHERE project_id=${access.scope.projectId} AND upload_id=${id}
 			AND attempt_id=${attempt} AND kind=${kind} AND name_hash>${after}
 			ORDER BY name_hash LIMIT 100`.execute(tx);
@@ -391,7 +393,7 @@ export async function bindWorkbookOwnerNames(
 	id: string,
 	attempt: string,
 	kind: string,
-	observed: readonly { name: string; id: string }[],
+	observed: readonly { name: string; id: string; revision: string | null }[],
 ) {
 	if (!observed.length) return;
 	await withAppTx(async (tx) => {
@@ -400,11 +402,11 @@ export async function bindWorkbookOwnerNames(
 		// Native directory entries may project to the same Excel name. If
 		// two IDs match it, keep the ambiguity even if later pages agree.
 		await sql`WITH matches AS (
-			SELECT name,min(id) AS id, count(DISTINCT id)>1 AS ambiguous
-			FROM jsonb_to_recordset(${JSON.stringify(observed)}::jsonb) p(name text,id text)
+			SELECT name,min(id) AS id,min(revision) AS revision,count(DISTINCT id)>1 AS ambiguous
+			FROM jsonb_to_recordset(${JSON.stringify(observed)}::jsonb) p(name text,id text,revision text)
 			GROUP BY name
 		) UPDATE lookup_workbook_owner_names n SET
-			remote_id=coalesce(n.remote_id,m.id),
+			remote_id=coalesce(n.remote_id,m.id),remote_revision=coalesce(n.remote_revision,m.revision),
 			ambiguous=n.ambiguous OR m.ambiguous OR (n.remote_id IS NOT NULL AND n.remote_id<>m.id)
 			FROM matches m WHERE n.project_id=${access.scope.projectId}
 			AND n.upload_id=${id} AND n.attempt_id=${attempt} AND n.kind=${kind}
@@ -414,18 +416,32 @@ export async function bindWorkbookOwnerNames(
 	});
 }
 
-export async function requireWorkbookOwnerNames(
+export async function workbookOwnerNamesMatchReview(
 	access: WorkbookAccess,
 	id: string,
 	attempt: string,
+	kind: string,
+	snapshot: string,
 ) {
-	await withAppTx(async (tx) => {
+	return withAppTx(async (tx) => {
 		const upload = await lockedUpload(tx, access, id, "read");
 		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
-		const result = await sql`SELECT 1 FROM lookup_workbook_owner_names
-			WHERE project_id=${access.scope.projectId} AND upload_id=${id} AND attempt_id=${attempt}
-			AND (remote_id IS NULL OR ambiguous) LIMIT 1`.execute(tx);
-		if (result.rows.length) throw workbookUnavailable();
+		const { projectId, actorId } = access.scope;
+		const result = await sql`SELECT 1 FROM lookup_workbook_owner_names n
+			CROSS JOIN LATERAL (
+				SELECT count(*) AS candidates, bool_and(d.remote_id=n.remote_id
+					AND d.revision IS NOT DISTINCT FROM n.remote_revision) AS same
+				FROM lookup_workbook_owner_directory_snapshots d
+				WHERE d.project_id=n.project_id AND d.actor_id=${actorId}
+				AND d.table_id=${access.tableId}::uuid AND d.snapshot_id=${snapshot}::uuid
+				AND d.kind=n.kind AND d.name_hash=n.name_hash AND d.expires_at>transaction_timestamp()
+			) before
+			WHERE n.project_id=${projectId} AND n.upload_id=${id} AND n.attempt_id=${attempt}
+			AND n.kind=${kind} AND (n.ambiguous OR n.remote_id IS NULL
+				OR before.candidates<>1 OR before.same IS NOT TRUE) LIMIT 1`.execute(
+			tx,
+		);
+		return result.rows.length === 0;
 	});
 }
 
@@ -550,6 +566,7 @@ export async function reclaimLookupWorkbookUpload(
 		ORDER BY expires_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`.execute(tx);
 	const held = expired.rows[0];
 	if (!held) {
+		if (await reclaimWorkbookOwnerDirectoryPage(tx, projectId)) return true;
 		const released =
 			await sql`DELETE FROM lookup_bulk_reservations WHERE ctid IN (
 			SELECT ctid FROM lookup_bulk_reservations WHERE project_id=${projectId} AND kind='import'

@@ -671,6 +671,8 @@ it.each([
 	"separate-global",
 	"separate-global-changed",
 	"staged-takeover",
+	"unrelated-owner-change",
+	"selected-owner-change",
 	"separate-staged",
 ] as const)(
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
@@ -683,8 +685,11 @@ it.each([
 			mode === "assignment-changed" ||
 			mode === "separate-changed" ||
 			mode === "separate-global-changed";
-		const reachesFinalRevision =
-			mode === "match" || changed || separates || staged;
+		const takesOver =
+			mode === "match" ||
+			mode === "unrelated-owner-change" ||
+			mode === "staged-takeover";
+		const reachesFinalRevision = takesOver || changed || separates;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
 		const source = {
@@ -838,14 +843,26 @@ it.each([
 					fields: [{ field_name: "name", properties: [] }],
 				})
 				.persist();
-			api
-				.intercept({ path: "/a/clinic/api/user/v1/?limit=100" })
-				.reply(200, {
-					meta: { next: null, total_count: users.length },
-					objects: users,
-				})
-				.persist();
-			for (const user of users) {
+			const currentDirectory =
+				mode === "unrelated-owner-change"
+					? [
+							users[1],
+							{ id: "mobile-claire", username: "claire@clinic.commcarehq.org" },
+							users[0],
+						]
+					: mode === "selected-owner-change"
+						? users.map((user, i) => ({
+								...user,
+								username: users[1 - i].username,
+							}))
+						: users;
+			for (const directory of [users, currentDirectory]) {
+				api.intercept({ path: "/a/clinic/api/user/v1/?limit=100" }).reply(200, {
+					meta: { next: null, total_count: directory.length },
+					objects: directory,
+				});
+			}
+			for (const user of mode === "selected-owner-change" ? [] : users) {
 				api
 					.intercept({ path: `/a/clinic/api/user/v1/${user.id}/` })
 					.reply(200, user);
@@ -856,7 +873,11 @@ it.each([
 					objects: [],
 				});
 			}
-			if (!globalRows && mode !== "wrong-target")
+			if (
+				!globalRows &&
+				mode !== "wrong-target" &&
+				mode !== "selected-owner-change"
+			)
 				api
 					.intercept({
 						method: "GET",
@@ -889,7 +910,7 @@ it.each([
 						200,
 						restore("account", "web-account", false, webRows, reviewCursor),
 					);
-			if (mode !== "wrong-target")
+			if (mode !== "wrong-target" && mode !== "selected-owner-change")
 				api
 					.intercept({
 						method: "GET",
@@ -907,7 +928,9 @@ it.each([
 						200,
 						restore("account", "web-account", false, webRows, "after", changed),
 					);
-			for (const [i, u] of (globalRows || mode === "wrong-target"
+			for (const [i, u] of (globalRows ||
+			mode === "wrong-target" ||
+			mode === "selected-owner-change"
 				? []
 				: users
 			).entries()) {
@@ -1026,6 +1049,17 @@ it.each([
 				throw new Error(
 					`The source transfer finished before contacting HQ: ${JSON.stringify({ outcome, source: review.definition.hq?.source })}`,
 				);
+			if (mode === "selected-owner-change") {
+				expect(outcome).toMatchObject({
+					ok: false,
+					message: expect.stringContaining("names changed"),
+				});
+				expect(
+					requested.some(
+						({ searchParams }) => searchParams.as || searchParams.since,
+					),
+				).toBe(false);
+			}
 			if (mode === "worker-rows-changed") {
 				const restores = requested.filter(
 					({ path }) => path === "/a/clinic/phone/restore/",
@@ -1115,7 +1149,7 @@ it.each([
 			}
 			return;
 		}
-		if (mode !== "match" && mode !== "staged-takeover") {
+		if (!takesOver) {
 			expect(outcome).toMatchObject({ ok: false });
 			expect(saved.hq_taken_over_at).toBeNull();
 			return;

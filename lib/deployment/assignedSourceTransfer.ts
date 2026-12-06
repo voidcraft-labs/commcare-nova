@@ -2,10 +2,7 @@ import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import {
-	captureWorkbookOwnerDirectories,
-	workbookOwnerDirectoryProofSchema,
-} from "@/lib/commcare/hq/lookupOwners";
+import { workbookOwnerDirectoryProofSchema } from "@/lib/commcare/hq/lookupOwners";
 import {
 	assignedLookupRevisionBinding,
 	type LookupRestoreCursor,
@@ -17,7 +14,6 @@ import {
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
-	hqExportedCell,
 	type LookupOwnerKind,
 	lookupOwnerKinds,
 } from "@/lib/commcare/hq/lookupWorkbook";
@@ -52,6 +48,7 @@ import {
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
 import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
 import { withSourceBulkRead } from "./sourceReadBudget";
 import {
@@ -291,24 +288,19 @@ export async function beginSourceOwnershipReview(
 		},
 	);
 	if ("success" in revision) return changed();
-	const directories = await withSourceBulkRead((cancel) =>
-		captureWorkbookOwnerDirectories(
-			grant.creds,
-			origin.domain,
-			hqExportedCell,
-			{
-				cancel,
-				async authorizePage() {
-					const current = await withAppTx(read);
-					if (
-						current.scopeDigest !== initial.scopeDigest ||
-						current.revision !== initial.revision ||
-						current.readers !== initial.readers
-					)
-						return changed();
-				},
-			},
-		),
+	const directories = await openWorkbookOwnerDirectory(
+		grant.creds,
+		origin.domain,
+		{ ...access.scope, tableId: access.tableId },
+		async (tx) => {
+			const current = await read(tx);
+			if (
+				current.scopeDigest !== initial.scopeDigest ||
+				current.revision !== initial.revision ||
+				current.readers !== initial.readers
+			)
+				return changed();
+		},
 	);
 	const current = await withAppTx(read);
 	if (

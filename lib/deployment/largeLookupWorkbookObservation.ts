@@ -39,8 +39,8 @@ import {
 	readWorkbookOwnerObservationPage,
 	reclaimSupersededWorkbookEvidence,
 	releaseWorkbookObservationSlot,
-	requireWorkbookOwnerNames,
 	type WorkbookAccess,
+	workbookOwnerNamesMatchReview,
 } from "@/lib/lookup/workbookUpload/store";
 import type { RandomAccessBytes } from "@/lib/media/randomAccess";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
@@ -245,8 +245,15 @@ export async function observeUploadedLookupAssignments(
 						.length > 0,
 				bindNames: (kind, names) =>
 					bindWorkbookOwnerNames(access, uploadId, attempt, kind, names),
+				matchesReview: (kind, snapshot) =>
+					workbookOwnerNamesMatchReview(
+						access,
+						uploadId,
+						attempt,
+						kind,
+						snapshot,
+					),
 			});
-			await requireWorkbookOwnerNames(access, uploadId, attempt);
 			for (const kind of lookupOwnerKinds) {
 				let after: string | undefined;
 				for (;;) {
@@ -258,13 +265,13 @@ export async function observeUploadedLookupAssignments(
 						after,
 					);
 					if (names.length === 0) break;
-					for (const { name, remoteId, cursor } of names) {
+					for (const { name, remoteId, revision, cursor } of names) {
 						if (remoteId === null) throw new LookupWorkbookMismatch();
 						await verifyWorkbookOwnerName(
 							target.credentials,
 							target.domain,
 							kind,
-							{ id: remoteId, name },
+							{ id: remoteId, name, revision },
 							hqExportedCell,
 							{ cancel: target.signal, authorizePage },
 						);

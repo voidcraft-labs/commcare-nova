@@ -5,17 +5,13 @@ import type { Kysely, Transaction } from "kysely";
 import { z } from "zod";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
-import {
-	captureWorkbookOwnerDirectories,
-	workbookOwnerDirectoryProofSchema,
-} from "@/lib/commcare/hq/lookupOwners";
+import { workbookOwnerDirectoryProofSchema } from "@/lib/commcare/hq/lookupOwners";
 import {
 	assignedLookupRevisionBinding,
 	lookupRestoreCursorSchema,
 	readAssignedLookupRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
-import { hqExportedCell } from "@/lib/commcare/hq/lookupWorkbook";
 import { processMemoryMeter, runInLease } from "@/lib/commcare/hq/memoryMeter";
 import {
 	COMMCARE_SERVER_IDS,
@@ -36,8 +32,8 @@ import {
 } from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
 import { sessionManagementGrant } from "./sessionManagementGrant";
-import { withSourceBulkRead } from "./sourceReadBudget";
 
 export const assignmentReviewTargetSchema = z.strictObject({
 	server: z.enum(COMMCARE_SERVER_IDS),
@@ -270,23 +266,18 @@ export async function beginAssignedWorkbookReview(
 		},
 	);
 	if ("success" in revision) return unavailable;
-	const directories = await withSourceBulkRead((cancel) =>
-		captureWorkbookOwnerDirectories(
-			grant.creds,
-			target.domain,
-			hqExportedCell,
-			{
-				cancel,
-				async authorizePage() {
-					const current = await withAppTx(authorize);
-					if (
-						current?.definitionRevision !== initial.definitionRevision ||
-						current.rowsRevision !== initial.rowsRevision
-					)
-						throw new Error("Assignment review changed.");
-				},
-			},
-		),
+	const directories = await openWorkbookOwnerDirectory(
+		grant.creds,
+		target.domain,
+		{ ...scope, tableId },
+		async (tx) => {
+			const current = await authorize(tx);
+			if (
+				current?.definitionRevision !== initial.definitionRevision ||
+				current.rowsRevision !== initial.rowsRevision
+			)
+				throw new Error("Assignment review changed.");
+		},
 	);
 	return withAppTx(async (tx) => {
 		const current = await authorize(tx);
