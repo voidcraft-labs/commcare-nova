@@ -59,6 +59,77 @@ def _inactive_subcase_export_paths(form):
     return [item.path for item in group.items if item.label.startswith(prefix)]
 
 
+@pytest.mark.parametrize("name", ["parent/region", "parent:region", ".parent", "parent region"],
+                         ids=["path", "namespace", "leading-dot", "space"])
+def test_basic_case_manager_rejects_a_reference_that_cannot_name_a_built_index(hq, editor_driver, name):
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.editors.hq import EditorRunFailed
+
+    base = registry.base("hq-case-management")
+    with hq_check(base.configuration) as (state, record):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for location in base.vellum:
+            ops.builder_save(author, app_id, *location)
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", name)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        assert form.actions.subcases[0].reference_id == name
+        with pytest.raises(EditorRunFailed) as editor_failure:
+            pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        [reply] = [exchange for exchange in editor_failure.value.exchanges if exchange.status == 500]
+        assert reply.url_name == "view_form" and reply.method == "GET", reply
+        assert f"ValueError: Invalid tag name {name!r}" in str(editor_failure.value)
+        with pytest.raises(ValueError) as build_failure:
+            compare.build(state, app_id, record)
+        assert str(build_failure.value) == f"Invalid tag name {name!r}"
+        write_evidence("basic-subcase-index-build", {
+            "setting": name, "editor": str(editor_failure.value), "build": str(build_failure.value),
+        })
+
+
+
+@pytest.mark.parametrize("name", ["parent/region", "parent:region", ".parent", "parent region"],
+                         ids=["path", "namespace", "leading-dot", "space"])
+def test_basic_subcase_without_a_parent_cannot_keep_its_inert_reference_on_editor_save(hq, editor_driver, name):
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+
+    base = registry.base("hq-case-management")
+    with hq_check(base.configuration) as (state, record):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for location in base.vellum:
+            ops.builder_save(author, app_id, *location)
+        ops.set_json(author, app_id, "/modules/0/forms/0/requires", "none")
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/open_case/condition/type", "never")
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/update_case/condition/type", "never")
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", name)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        assert form.requires == "none" and "open_case" not in form.active_actions()
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        forms = [etree.fromstring(file) for path, file in built.files.items()
+                 if path.endswith(".xml") and form.xmlns.encode() in file and b"<h:html" in file]
+        [source] = forms
+        [child] = source.iter(f"{CASE}case")
+        assert child.find(f"{CASE}create") is not None and child.find(f"{CASE}index") is None
+
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        held = operations.held_app(state, app_id).get_form(form.unique_id)
+        assert held.actions.subcases[0].reference_id == name
+        assert held.requires == "case"
+        assert "open_case" not in held.active_actions()
+        with pytest.raises(ValueError) as failure:
+            compare.build(state, app_id, record)
+        assert str(failure.value) == f"Invalid tag name {name!r}"
+        write_evidence("basic-subcase-inert-index", {
+            "setting": name, "beforeSave": etree.tostring(child, encoding="unicode"),
+            "afterSave": {"requires": held.requires, "build": str(failure.value)},
+        })
+
+
 @pytest.mark.parametrize(("index_name", "same_type", "shared_id", "external_name", "blank_case_name"), [
     ("parent", False, False, False, None), ("household_ref", False, False, False, None),
     ("household.ref", False, False, False, None), ("café", False, False, False, None),
