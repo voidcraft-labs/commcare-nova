@@ -207,6 +207,8 @@ def main():
                 ),
             }
         )
+    case_bindings = result["ranges"].pop("caseBindings")
+    result["caseBindings"] = case_bindings
     ranges = result["ranges"]
     digest = hashlib.sha256(json.dumps(ranges, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
     args.output.write_text(json.dumps(dict(core=pin, rangeSha256=digest, **result), indent=2) + "\n")

@@ -1148,3 +1148,13 @@ def basic_unparented_child_with_invalid_connection(authoring, app_id):
     for action in ("open_case", "update_case"):
         ops.set_json(authoring, app_id, f"{form}/actions/{action}/condition/type", "never")
     ops.set_json(authoring, app_id, f"{form}/actions/subcases/0/reference_id", "parent/region")
+
+
+def basic_child_connection_name_on_android(authoring, app_id):
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", False)
+    ops.set_json(authoring, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", "Ωhome")
+
+
+def basic_child_connection_name_above_android_floor(authoring, app_id):
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", False)
+    ops.set_json(authoring, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", "აhome")

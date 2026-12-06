@@ -173,6 +173,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"advanced-index-name-requires-android": [
 		"forms-and-case-writes/advanced-open-connection-unicode-name",
+		"forms-and-case-writes/subcases-reference-id-android-name",
 	],
 	"answer-name-requires-android": [
 		"questions/submitted-answer-name-only-android-stores",

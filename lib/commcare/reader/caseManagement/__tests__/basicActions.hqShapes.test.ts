@@ -849,8 +849,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			expect(
 				ownWrites(reading).find((one) => one.property === "size")?.via,
 			).toEqual([{ identifier: "host", throughCaseType: "household" }]);
-			// The household's child case stores a `reference_id` Nova refuses at its own form; the
-			// visit's write through it raises nothing.
+			// The household's registration declares the link used by the visit.
 			const visitFindings = reading.findings.filter(
 				(one) =>
 					one.code.startsWith(`${F}/`) &&

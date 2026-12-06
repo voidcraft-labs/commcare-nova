@@ -18863,6 +18863,39 @@
 		]
 	},
 	{
+		"id": "hq-case-management/child-case-index-for-android",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-android-name",
+		"change": {
+			"op": "named",
+			"name": "basic_child_connection_name_on_android"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/links/0/identifier",
+				"value": "Ωhome"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/child-case-index-outside-android-floor",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-outside-android-floor",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Registration Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "basic_child_connection_name_above_android_floor"
+		}
+	},
+	{
 		"id": "hq-case-management/child-case-index-with-a-slash",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-reference-id-invalid-xml-name",

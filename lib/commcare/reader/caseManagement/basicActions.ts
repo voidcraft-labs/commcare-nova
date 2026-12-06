@@ -11,6 +11,7 @@ import { type Element, isTag } from "domhandler";
 import {
 	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
 	advancedCaseIndexNameProblem,
+	advancedCaseIndexNeedsAndroid,
 	type BlueprintDoc,
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -478,12 +479,20 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/subcases-reference-id-any-other-value`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
+	subcaseNamedReferenceAndroid: take(
+		`${F}/subcases-reference-id-android-name`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
 	subcaseReferenceInvalidXml: refuse(
 		`${F}/subcases-reference-id-invalid-xml-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseReferenceInertInvalidXml: refuse(
 		`${F}/subcases-ineffective-reference-id-invalid-xml-name`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseReferenceAndroidFloor: refuse(
+		`${F}/subcases-reference-id-outside-android-floor`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseReferenceOther: refuse(
@@ -2858,7 +2867,9 @@ function readSubcases(
 			consume(
 				S.take(
 					"reference_id",
-					BASIC_CLAIMS.subcaseNamedReference,
+					advancedCaseIndexNeedsAndroid(reference)
+						? BASIC_CLAIMS.subcaseNamedReferenceAndroid
+						: BASIC_CLAIMS.subcaseNamedReference,
 					(value) => value,
 				),
 			);
@@ -2870,7 +2881,9 @@ function readSubcases(
 				? r.type === "survey"
 					? BASIC_CLAIMS.subcaseReferenceInertInvalidXml
 					: BASIC_CLAIMS.subcaseReferenceInvalidXml
-				: BASIC_CLAIMS.subcaseReferenceOther;
+				: typeof reference === "string"
+					? BASIC_CLAIMS.subcaseReferenceAndroidFloor
+					: BASIC_CLAIMS.subcaseReferenceOther;
 			S.refuse(
 				"reference_id",
 				claim,
