@@ -383,11 +383,21 @@ function SeparateTableDialog({
 	const [working, setWorking] = useState(false);
 	const [workbook, setWorkbook] = useState<File | null>(null);
 	const [workbookConfirmed, setWorkbookConfirmed] = useState(false);
+	const [preserveGlobalAssignments, setPreserveGlobalAssignments] = useState<
+		true | undefined
+	>();
+	const canCopySavedAssignments =
+		table.hq?.managedBy === "commcare-hq" &&
+		table.hq.source?.distribution !== "assigned";
 	const [refusal, setRefusal] = useState<string | null>(null);
 
 	useEffect(() => {
 		let live = true;
-		reviewSeparateTableAction(table.projectId, table.id).then(
+		reviewSeparateTableAction(
+			table.projectId,
+			table.id,
+			preserveGlobalAssignments,
+		).then(
 			(answer) => {
 				if (!live) return;
 				if (!answer.ok) {
@@ -405,7 +415,7 @@ function SeparateTableDialog({
 		return () => {
 			live = false;
 		};
-	}, [table.projectId, table.id]);
+	}, [table.projectId, table.id, preserveGlobalAssignments]);
 
 	const review = state.kind === "read" ? state.review : null;
 	const confirm = async () => {
@@ -425,6 +435,7 @@ function SeparateTableDialog({
 					reviewDigest: review.reviewDigest,
 					sourceReviewToken: review.sourceReviewToken,
 					sourceWorkbookConfirmed: workbookConfirmed ? true : undefined,
+					preserveGlobalAssignments,
 				},
 				data,
 			);
@@ -437,6 +448,7 @@ function SeparateTableDialog({
 				const again = await reviewSeparateTableAction(
 					table.projectId,
 					table.id,
+					preserveGlobalAssignments,
 				);
 				if (again.ok) {
 					setWorkbook(null);
@@ -471,6 +483,22 @@ function SeparateTableDialog({
 			onCancel={onCancel}
 			onConfirm={() => void confirm()}
 		>
+			{canCopySavedAssignments && (
+				<Label className="flex min-h-11 items-center gap-2 text-[13px] font-normal">
+					<Checkbox
+						checked={preserveGlobalAssignments === true}
+						disabled={working}
+						onCheckedChange={(checked) => {
+							setPreserveGlobalAssignments(checked === true ? true : undefined);
+							setState({ kind: "unread" });
+							setRefusal(null);
+							setWorkbook(null);
+							setWorkbookConfirmed(false);
+						}}
+					/>
+					Keep saved worker assignments
+				</Label>
+			)}
 			{review !== null && (
 				<>
 					<div className="space-y-1">

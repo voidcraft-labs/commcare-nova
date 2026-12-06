@@ -683,6 +683,7 @@ it("serves the four other bring-in tools as closed objects", () => {
 		properties: [
 			"app_ids",
 			"name",
+			"preserve_global_assignments",
 			"project_id",
 			"review_digest",
 			"source_review_token",

@@ -722,6 +722,12 @@ export function registerSeparateLookupTable(
 					.describe(
 						"The apps, among those the preview lists, that read the new table instead. Send with `review_digest`.",
 					),
+				preserve_global_assignments: z
+					.literal(true)
+					.optional()
+					.describe(
+						"Keep saved worker assignments for a globally shared HQ table. Send this in the review and the confirmation.",
+					),
 				source_review_token: z
 					.string()
 					.max(2048)
@@ -775,7 +781,12 @@ export function registerSeparateLookupTable(
 						throw new McpInvalidInputError(
 							"Read the preview first: send `name`, `tag` and `app_ids` with the `review_digest` it returns.",
 						);
-					const reviewed = await reviewSeparateTable(scope, tableId, ctx.grant);
+					const reviewed = await reviewSeparateTable(
+						scope,
+						tableId,
+						ctx.grant,
+						args.preserve_global_assignments,
+					);
 					return jsonResult(
 						reviewed.ok
 							? {
@@ -824,6 +835,7 @@ export function registerSeparateLookupTable(
 						reviewDigest: args.review_digest,
 						sourceReviewToken: args.source_review_token,
 						sourceWorkbookConfirmed: args.source_workbook_confirmed,
+						preserveGlobalAssignments: args.preserve_global_assignments,
 					},
 					ctx.grant,
 					workbook,

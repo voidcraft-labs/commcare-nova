@@ -88,8 +88,8 @@ import {
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedSourceReviewCursor,
-	beginAssignedSourceReview,
-	withVerifiedAssignedSource,
+	beginSourceOwnershipReview,
+	withVerifiedSourceOwners,
 } from "./assignedSourceTransfer";
 import { LOOKUP_TABLE_NOT_FOUND } from "./managedData";
 import { inspectSourceInventory } from "./managedInventory";
@@ -179,6 +179,7 @@ function separateReviewDigest(
 			sourceScope: source.verifiedScope,
 			generation: source.generationId,
 			assigned: source.assigned,
+			captureAssignments: source.captureAssignments,
 		}),
 	});
 }
@@ -212,6 +213,7 @@ export async function reviewSeparateTable(
 	scope: LookupScope,
 	tableIdInput: LookupTableId,
 	grant?: ProjectDataGrant,
+	preserveGlobalAssignments?: true,
 ): Promise<
 	{ readonly ok: true; readonly review: SeparateTableReview } | Refused
 > {
@@ -227,13 +229,19 @@ export async function reviewSeparateTable(
 	if (snapshot.readers.length === 0)
 		return refused("unsupported", SEPARATE_TABLE_NO_READERS);
 	const table = snapshot.definition;
-	const source = await copySource(scope, table, grant);
+	const source = await copySource(
+		scope,
+		table,
+		grant,
+		preserveGlobalAssignments,
+	);
 	if (!source.ok) return source;
 	const manifest = await getLookupManifest(scope);
 	const tags = new Set(manifest.tables.map((one) => one.tag.toLowerCase()));
 	const names = new Set(manifest.tables.map((one) => one.name.toLowerCase()));
 	const lines = [separateTableBody(table.name)];
-	const sourceWorkbookRequired = source.kind === "protected" && source.assigned;
+	const sourceWorkbookRequired =
+		source.kind === "protected" && source.captureAssignments;
 	if (
 		!sourceWorkbookRequired &&
 		table.columns.some((column) => column.index === "unobserved")
@@ -243,12 +251,13 @@ export async function reviewSeparateTable(
 	if (sourceWorkbookRequired) lines.push(SEPARATE_TABLE_SOURCE_WORKBOOK);
 	const reviewDigest = separateReviewDigest(snapshot, source);
 	let sourceReviewToken: string | undefined;
-	if (source.kind === "protected" && source.assigned) {
+	if (source.kind === "protected" && source.captureAssignments) {
 		try {
-			sourceReviewToken = await beginAssignedSourceReview(
+			sourceReviewToken = await beginSourceOwnershipReview(
 				source.access,
 				source.verifiedScope,
 				reviewDigest,
+				!source.assigned,
 			);
 		} catch (error) {
 			if (error instanceof LookupError)
@@ -293,6 +302,7 @@ type CopySource =
 			readonly verifiedScope: string;
 			readonly generationId: string | null;
 			readonly assigned: boolean;
+			readonly captureAssignments: boolean;
 	  };
 
 /** A protected source must have a usable inventory and a current grant
@@ -301,14 +311,19 @@ async function copySource(
 	scope: LookupScope,
 	table: LookupTableDefinition,
 	grant: ProjectDataGrant | undefined,
+	preserveGlobalAssignments?: true,
 ): Promise<CopySource | Refused> {
 	const source =
 		table.hq?.managedBy === "commcare-hq" ? table.hq.source : undefined;
 	const assigned = source?.distribution === "assigned";
+	const captureAssignments =
+		assigned ||
+		(preserveGlobalAssignments === true &&
+			table.hq?.managedBy === "commcare-hq");
 	if (source?.inventory === "unavailable")
 		return refused("unsupported", SEPARATE_TABLE_ROWS_UNAVAILABLE);
 	const paged = source?.storage === "generation";
-	if (!assigned && !paged) return { ok: true, kind: "live-rows" };
+	if (!captureAssignments && !paged) return { ok: true, kind: "live-rows" };
 	if (!grant)
 		return refused(
 			"not-permitted",
@@ -331,6 +346,7 @@ async function copySource(
 					verifiedScope,
 					generationId: active?.generationId ?? null,
 					assigned,
+					captureAssignments,
 				};
 			},
 			!assigned,
@@ -658,6 +674,7 @@ export async function separateLookupTable(
 		readonly reviewDigest: string;
 		readonly sourceReviewToken?: string;
 		readonly sourceWorkbookConfirmed?: true;
+		readonly preserveGlobalAssignments?: true;
 	},
 	grant?: ProjectDataGrant,
 	workbook?: Buffer,
@@ -678,17 +695,24 @@ export async function separateLookupTable(
 	if (appIds.some((appId) => !snapshot.readerAppIds.includes(appId)))
 		return refused("review-moved", MANAGEMENT_REVIEW_MOVED);
 	const table = snapshot.definition;
-	const source = await copySource(scope, table, grant);
+	const source = await copySource(
+		scope,
+		table,
+		grant,
+		input.preserveGlobalAssignments,
+	);
 	if (!source.ok) return source;
 	if (separateReviewDigest(snapshot, source) !== input.reviewDigest)
 		return refused("review-moved", MANAGEMENT_REVIEW_MOVED);
 	const names = new Map(
 		snapshot.readers.map((app) => [app.appId, app.appName]),
 	);
+	const captureAssignments =
+		source.kind === "protected" && source.captureAssignments;
 	const assigned = source.kind === "protected" && source.assigned;
-	if (assigned && (!workbook || !input.sourceReviewToken))
+	if (captureAssignments && (!workbook || !input.sourceReviewToken))
 		return refused("invalid-input", SEPARATE_TABLE_SOURCE_WORKBOOK);
-	if (assigned && input.sourceWorkbookConfirmed !== true)
+	if (captureAssignments && input.sourceWorkbookConfirmed !== true)
 		return refused("invalid-input", HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED);
 	try {
 		const write = async (
@@ -781,8 +805,7 @@ export async function separateLookupTable(
 					source: table.id,
 					destination: created.tableId,
 					rowCount: snapshot.rowCount,
-					assigned:
-						table.workerAccess === "assigned" || assignments !== undefined,
+					assigned: table.workerAccess === "assigned" || assigned,
 					bindSourceAssignments: assignments !== undefined,
 					definitionIds: ids,
 				});
@@ -800,7 +823,7 @@ export async function separateLookupTable(
 					.where("project_id", "=", scope.projectId)
 					.where("table_id", "=", created.tableId)
 					.execute();
-				if (inventory?.table.active_generation_id)
+				if (assigned && inventory?.table.active_generation_id)
 					await tx
 						.updateTable("lookup_tables")
 						.set({ worker_access: "assigned" })
@@ -835,8 +858,8 @@ export async function separateLookupTable(
 			return created.tableId;
 		};
 		const newTableId =
-			assigned && workbook && input.sourceReviewToken
-				? await withVerifiedAssignedSource(
+			captureAssignments && workbook && input.sourceReviewToken
+				? await withVerifiedSourceOwners(
 						source.access,
 						"read",
 						workbook,
@@ -849,10 +872,13 @@ export async function separateLookupTable(
 								evidence.receipt.indexedFields,
 							);
 						},
-						assignedSourceReviewCursor(
-							input.sourceReviewToken,
-							input.reviewDigest,
-						),
+						{
+							startedAt: assignedSourceReviewCursor(
+								input.sourceReviewToken,
+								input.reviewDigest,
+							),
+							...(!assigned && { expectedGlobal: true as const }),
+						},
 					)
 				: await withAppTx((tx) => write(tx));
 		const manifest = await getLookupManifest(scope);

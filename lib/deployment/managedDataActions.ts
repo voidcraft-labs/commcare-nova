@@ -575,13 +575,16 @@ export async function reviewLookupCreateAction(
 export async function reviewSeparateTableAction(
 	projectId: string,
 	tableId: string,
+	preserveGlobalAssignments?: true,
 ): Promise<Awaited<ReturnType<typeof reviewSeparateTable>>> {
 	const resolved = await lookupScopeFor(projectId, tableId);
 	if (resolved === null) return SEPARATE_NOT_FOUND;
-	return reviewSeparateTable(resolved.scope, resolved.tableId, {
-		kind: "session",
-		sessionId: resolved.sessionId,
-	});
+	return reviewSeparateTable(
+		resolved.scope,
+		resolved.tableId,
+		{ kind: "session", sessionId: resolved.sessionId },
+		preserveGlobalAssignments,
+	);
 }
 
 const separateInputSchema = z.strictObject({
@@ -591,6 +594,7 @@ const separateInputSchema = z.strictObject({
 	reviewDigest: reviewDigestSchema,
 	sourceReviewToken: z.string().max(2048).optional(),
 	sourceWorkbookConfirmed: z.literal(true).optional(),
+	preserveGlobalAssignments: z.literal(true).optional(),
 });
 
 export async function separateTableAction(
@@ -603,6 +607,7 @@ export async function separateTableAction(
 		readonly reviewDigest: string;
 		readonly sourceReviewToken?: string;
 		readonly sourceWorkbookConfirmed?: true;
+		readonly preserveGlobalAssignments?: true;
 	},
 	form?: FormData,
 ): Promise<SeparateTableOutcome> {

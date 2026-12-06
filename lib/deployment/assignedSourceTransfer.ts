@@ -8,7 +8,7 @@ import {
 	assignedLookupRevisionBinding,
 	type LookupRestoreCursor,
 	lookupRestoreCursorSchema,
-	readAssignedLookupRevision,
+	readLookupOwnershipRevision,
 	readLookupWorkerRestore,
 } from "@/lib/commcare/hq/lookupRestore";
 import {
@@ -206,10 +206,11 @@ function reviewMac(payload: string) {
 
 /** Start observing before the builder obtains the workbook. Restores only
  * expose worker-visible values, so equal rows can hide an owner-only swap. */
-export async function beginAssignedSourceReview(
+export async function beginSourceOwnershipReview(
 	access: InventoryAccess,
 	verifiedScope: string,
 	subject: string,
+	expectedGlobal: boolean,
 ) {
 	const initial = await withAppTx((tx) => lockInventoryScope(tx, access));
 	if (initial.scopeDigest !== verifiedScope) return changed();
@@ -225,10 +226,12 @@ export async function beginAssignedSourceReview(
 	if ("success" in tables) return changed();
 	const table = tables.find(
 		({ id, tag, isGlobal }) =>
-			id === origin.remoteId && tag === initial.table.tag && !isGlobal,
+			id === origin.remoteId &&
+			tag === initial.table.tag &&
+			isGlobal === expectedGlobal,
 	);
 	if (!table) return changed();
-	const revision = await readAssignedLookupRevision(
+	const revision = await readLookupOwnershipRevision(
 		grant.creds,
 		origin.domain,
 		table,
@@ -275,7 +278,7 @@ export function assignedSourceReviewCursor(token: string, subject: string) {
 /** Reuse the native workbook, worker restore and revision checks for each
  * use of the same ownership evidence. Keep the final audience check inside
  * the caller's write transaction. */
-export async function withVerifiedAssignedSource<T>(
+export async function withVerifiedSourceOwners<T>(
 	access: InventoryAccess,
 	purpose: "read" | "transfer",
 	bytes: Buffer,
@@ -288,13 +291,16 @@ export async function withVerifiedAssignedSource<T>(
 			assignments: readonly SourceRowAssignment[];
 		},
 	) => Promise<T>,
-	startedAt?: LookupRestoreCursor,
+	options: {
+		readonly startedAt?: LookupRestoreCursor;
+		readonly expectedGlobal?: true;
+	} = {},
 ): Promise<T> {
 	return withFreshSelectedWorkbook(access, bytes, purpose, async (evidence) => {
 		const { table, receipt, credentials, signal } = evidence;
-		if (table.isGlobal) return changed();
+		if (table.isGlobal !== (options.expectedGlobal === true)) return changed();
 		const binding = assignedLookupRevisionBinding(table);
-		const initialRevision = await readAssignedLookupRevision(
+		const initialRevision = await readLookupOwnershipRevision(
 			credentials,
 			receipt.domain,
 			table,
@@ -332,7 +338,7 @@ export async function withVerifiedAssignedSource<T>(
 		);
 		// The web user's empty fixture also observes index flags when no worker owns
 		// any row. Each mapped mobile worker is checked independently, in source order.
-		const probes = before.workers;
+		const probes = table.isGlobal ? [] : before.workers;
 		for (const worker of probes) {
 			signal.throwIfAborted();
 			if (!worker.name) return missing();
@@ -406,13 +412,13 @@ export async function withVerifiedAssignedSource<T>(
 			await verifyHqLookupDefinition(credentials, receipt.domain, table, signal)
 		)
 			return changed();
-		const finalRevision = await readAssignedLookupRevision(
+		const finalRevision = await readLookupOwnershipRevision(
 			credentials,
 			receipt.domain,
 			table,
 			{
 				binding,
-				since: startedAt ?? initialRevision.cursor,
+				since: options.startedAt ?? initialRevision.cursor,
 				cancel: signal,
 			},
 		);
@@ -437,7 +443,7 @@ export async function transferAssignedSource(
 	bytes: Buffer,
 ) {
 	if (review.definition.hq?.source?.inventory !== "complete") return changed();
-	return withVerifiedAssignedSource(
+	return withVerifiedSourceOwners(
 		access,
 		"transfer",
 		bytes,

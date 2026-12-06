@@ -14,8 +14,14 @@ import { getHqCredentials } from "@/lib/db/settings";
 import { tableLookup } from "@/lib/domain/expression/builders";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { asUuid } from "@/lib/domain/uuid";
+import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { readManagedTableReview } from "@/lib/lookup/managed";
-import { createLookupTable, getLookupManifest } from "@/lib/lookup/service";
+import {
+	createLookupTable,
+	getLookupManifest,
+	getLookupTable,
+} from "@/lib/lookup/service";
+import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import {
 	assignedWorkbookReviewTargets,
 	beginAssignedWorkbookReview,
@@ -468,17 +474,24 @@ it.each([
 	"wrong-target",
 	"separate",
 	"separate-changed",
+	"separate-global",
+	"separate-global-changed",
 ] as const)(
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
 	async (mode) => {
-		const separates = mode === "separate" || mode === "separate-changed";
+		const separates = mode.startsWith("separate");
+		const globalRows =
+			mode === "separate-global" || mode === "separate-global-changed";
 		const changed =
-			mode === "assignment-changed" || mode === "separate-changed";
+			mode === "assignment-changed" ||
+			mode === "separate-changed" ||
+			mode === "separate-global-changed";
 		const reachesFinalRevision = mode === "match" || changed || separates;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
 		const source = {
 			...table,
+			isGlobal: globalRows,
 			rows: [{ name: "North" }, { name: "North" }, { name: "South" }],
 		};
 		const { tableId, columns } = await makeManagedCopy(
@@ -559,7 +572,7 @@ it.each([
 			book,
 			XLSX.utils.aoa_to_sheet([
 				["Delete(Y/N)", "table_id", "is_global?", "field 1"],
-				["N", source.tag, "no", "name"],
+				["N", source.tag, globalRows ? "yes" : "no", "name"],
 			]),
 			"types",
 		);
@@ -623,7 +636,7 @@ it.each([
 				.reply(200, {
 					id: source.id,
 					tag: source.tag,
-					is_global: false,
+					is_global: globalRows,
 					item_attributes: [],
 					fields: [{ field_name: "name", properties: [] }],
 				})
@@ -649,12 +662,13 @@ it.each([
 				return `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>${name}</username><uuid>${id}</uuid><user_data><data key="commcare_user_type">${mobile ? "commcare" : "web"}</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="${id}" id="user-groups"><groups/></fixture>${fixture}</OpenRosaResponse>`;
 			};
 			if (mode !== "wrong-target") {
+				const webRows = globalRows ? source.rows.map(({ name }) => name) : [];
 				api
 					.intercept({
 						method: "GET",
 						path: "/a/clinic/phone/restore/?overwrite_cache=true",
 					})
-					.reply(200, restore("account", "web-account", false, []))
+					.reply(200, restore("account", "web-account", false, webRows))
 					.persist();
 				if (reachesFinalRevision)
 					api
@@ -664,9 +678,16 @@ it.each([
 						})
 						.reply(
 							200,
-							restore("account", "web-account", false, [], "after", changed),
+							restore(
+								"account",
+								"web-account",
+								false,
+								webRows,
+								"after",
+								changed,
+							),
 						);
-				for (const [i, u] of users.entries()) {
+				for (const [i, u] of (globalRows ? [] : users).entries()) {
 					if (mode === "revoked" && i === 1) continue;
 					const route = new URLSearchParams({
 						as: u.username,
@@ -694,7 +715,13 @@ it.each([
 				}
 			}
 			if (separates) {
-				const separate = await reviewSeparateTable(admin, tableId, grant);
+				const preserveGlobalAssignments = globalRows ? true : undefined;
+				const separate = await reviewSeparateTable(
+					admin,
+					tableId,
+					grant,
+					preserveGlobalAssignments,
+				);
 				if (!separate.ok) throw new Error(separate.message);
 				expect(separate.review.sourceWorkbookRequired).toBe(true);
 				return separateLookupTable(
@@ -706,6 +733,7 @@ it.each([
 						reviewDigest: separate.review.reviewDigest,
 						sourceReviewToken: separate.review.sourceReviewToken,
 						sourceWorkbookConfirmed: true,
+						preserveGlobalAssignments,
 					},
 					grant,
 					bytes,
@@ -743,7 +771,10 @@ it.each([
 				.select(["worker_access", "hq_remote_id"])
 				.where("id", "=", copy)
 				.executeTakeFirstOrThrow();
-			expect(copied).toEqual({ worker_access: "assigned", hq_remote_id: null });
+			expect(copied).toEqual({
+				worker_access: globalRows ? "all" : "assigned",
+				hq_remote_id: null,
+			});
 			const actual = await sql<{ source: string | null; persona: string }>`
 				SELECT r.hq_row_id source,a.principal_id persona FROM lookup_rows r
 				JOIN lookup_row_assignments a ON (a.project_id,a.table_id,a.row_id)=(r.project_id,r.table_id,r.id)
@@ -751,19 +782,43 @@ it.each([
 			expect(actual.rows).toEqual(
 				[ada, bea, ada].map((persona) => ({ source: null, persona })),
 			);
-			const preview = await readWorkerLookupProjection(
-				{
-					scope: {
-						projectId: scope.projectId,
-						appId,
-						actorUserId: scope.actorId,
+			const preview = () =>
+				readWorkerLookupProjection(
+					{
+						scope: {
+							projectId: scope.projectId,
+							appId,
+							actorUserId: scope.actorId,
+						},
+						grant,
+						personaUuid: bea,
 					},
-					grant,
-					personaUuid: bea,
-				},
-				[copy],
+					[copy],
+				);
+			expect((await preview()).rowsByTable.get(copy)).toHaveLength(
+				globalRows ? 3 : 1,
 			);
-			expect(preview.rowsByTable.get(copy)).toHaveLength(1);
+			if (globalRows) {
+				const { tableRevision } = await getLookupTable(admin, copy);
+				const { projectRevision } = await getLookupManifest(admin);
+				await h.withTransaction(async (tx) =>
+					applyLookupAuthoringBatchInTransaction(
+						tx,
+						await authorizeLookupWriteInTransaction(tx, admin, "edit"),
+						{
+							updateTables: [
+								{
+									tableId: copy,
+									expectedTableRevision: tableRevision,
+									workerAccess: "assigned",
+									reviewed: { projectRevision, readerAppIds: [appId] },
+								},
+							],
+						},
+					),
+				);
+				expect((await preview()).rowsByTable.get(copy)).toHaveLength(1);
+			}
 			return;
 		}
 		if (mode !== "match") {

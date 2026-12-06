@@ -670,17 +670,31 @@ export function assignedLookupRevisionBinding(table: HqLookupTable): string {
 /** Observe native change presence without projecting any worker's data.
  * The authenticated web editor receives an empty fixture when an assigned
  * table has changed and no fixture when it hasn't. */
-export async function readAssignedLookupRevision(
+export function readAssignedLookupRevision(
 	creds: CommCareCredentials,
 	domain: string,
 	table: HqLookupTable,
-	options: {
-		binding: string;
-		since?: LookupRestoreCursor;
-		cancel?: AbortSignal;
-	},
+	options: LookupOwnershipRevisionOptions,
 ) {
-	if (table.isGlobal) return HQ_MALFORMED_ANSWER;
+	return table.isGlobal
+		? Promise.resolve(HQ_MALFORMED_ANSWER)
+		: readLookupOwnershipRevision(creds, domain, table, options);
+}
+
+type LookupOwnershipRevisionOptions = {
+	readonly binding: string;
+	readonly since?: LookupRestoreCursor;
+	readonly cancel?: AbortSignal;
+};
+
+/** A full global fixture can be large. The restore parser verifies its framing
+ * and record scope but keeps only index details and change presence here. */
+export async function readLookupOwnershipRevision(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	options: LookupOwnershipRevisionOptions,
+) {
 	const previous: LookupWorkerProjection | undefined = options.since && {
 		...options.since,
 		workerName: creds.username,
@@ -693,7 +707,7 @@ export async function readAssignedLookupRevision(
 	const result = await readSelectedRestore(
 		creds,
 		domain,
-		[{ table }, { table: null }],
+		[{ table, ...(table.isGlobal && { observeRow() {} }) }, { table: null }],
 		{ username: creds.username },
 		{ binding: options.binding, cancel: options.cancel, previous },
 	);
