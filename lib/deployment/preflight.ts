@@ -127,6 +127,7 @@ import {
 } from "@/lib/publish/webApps";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import { appRemoteChange } from "./appRemoteChange";
+import { reviewedAssignedLookupCursor } from "./assignedLookupPublishReview";
 import { attachmentUrlTarget } from "./attachmentTarget";
 import {
 	confirmationNeededMessage,
@@ -1374,19 +1375,40 @@ export async function runDeploymentPreflight(
 					baseline && baseline.origin !== "unread"
 						? (baseline.canonical as CanonicalLookupTable).assignmentCursor
 						: undefined;
-				const revision =
+				let revision =
 					since &&
 					(await readAssignedLookupRevision(creds, domain, table, {
 						binding: assignedLookupRevisionBinding(table),
 						since,
 					}));
 				if (!revision || "success" in revision || revision.changed) {
+					const local = authority.tables.get(push.tableId);
+					const reviewed =
+						local &&
+						(await reviewedAssignedLookupCursor(
+							{
+								projectId: input.access.projectId,
+								actorId: input.access.actorUserId,
+								role: input.access.role,
+							},
+							push.tableId,
+							{ server: creds.server, domain, remoteId, tag: table.tag },
+							authority.connectionDigest,
+							local,
+						));
+					if (reviewed)
+						revision = await readAssignedLookupRevision(creds, domain, table, {
+							binding: assignedLookupRevisionBinding(table),
+							since: reviewed,
+						});
+				}
+				if (!revision || "success" in revision || revision.changed) {
 					const name = nameByTableId.get(push.tableId) ?? push.tag;
 					const status =
 						revision && !("success" in revision) && revision.changed
 							? `CommCare HQ changed the assigned lookup table “${name}” since Nova checked it.`
 							: `Nova couldn’t verify the current assignments for “${name}” in CommCare HQ.`;
-					const detail = `${status} You can review its current workbook in Project data before publishing.`;
+					const detail = `${status} You can start an assignment review on the table’s Project data page, then add a fresh selected-table workbook from CommCare HQ.`;
 					checks.push({
 						id: "project-data",
 						title: "Project data",

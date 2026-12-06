@@ -8,15 +8,25 @@ import {
 	canonicalTestBlueprint,
 	setupAppStateTestDb,
 } from "@/lib/db/__tests__/appStateTestDb";
+import { getHqCredentials } from "@/lib/db/settings";
 import { asUuid } from "@/lib/domain/uuid";
 import { readManagedTableReview } from "@/lib/lookup/managed";
-import { getLookupManifest } from "@/lib/lookup/service";
+import { createLookupTable, getLookupManifest } from "@/lib/lookup/service";
+import {
+	assignedWorkbookReviewTargets,
+	beginAssignedWorkbookReview,
+	confirmAssignedWorkbookReview,
+	inspectAssignedWorkbookReview,
+	reviewedAssignedLookupCursor,
+} from "../assignedLookupPublishReview";
+import { canonicalLookupTable } from "../hqResourceBaseline";
 import { manageLookupTableInNova } from "../managedData";
 import { attestSourceWorkbook } from "../managedLookupObservation";
 import { readWorkerLookupProjection } from "../workerLookupProjection";
 import {
 	connect,
 	hqRowsOf,
+	hqTableOf,
 	type ManagedCopy,
 	makeManagedCopy,
 	serveRows,
@@ -41,7 +51,7 @@ const table = {
 };
 const origin = { server: "india", domain: "clinic" } as const;
 const grant = { kind: "session", sessionId: "source-session" } as const;
-const workbook = () => {
+const workbook = (group?: string) => {
 	const book = XLSX.utils.book_new();
 	XLSX.utils.book_append_sheet(
 		book,
@@ -60,8 +70,8 @@ const workbook = () => {
 	XLSX.utils.book_append_sheet(
 		book,
 		XLSX.utils.aoa_to_sheet([
-			["UID", "Delete(Y/N)", "field: name"],
-			[hqRowsOf(table)[0].id, "N", "North"],
+			["UID", "Delete(Y/N)", "field: name", ...(group ? ["group 1"] : [])],
+			[hqRowsOf(table)[0].id, "N", "North", ...(group ? [group] : [])],
 		]),
 		"district",
 	);
@@ -76,6 +86,208 @@ beforeEach(async () => {
 		h.db(),
 	);
 });
+
+it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
+	"requires a current assignment review from the new publisher (%s)",
+	async (mode) => {
+		const local = await createLookupTable(scope, {
+			name: "Districts",
+			tag: table.tag,
+			columns: [{ wireName: "name", label: "Name", dataType: "text" }],
+		});
+		const appId = "assigned-publisher-handoff";
+		await h.seedAppWithBlueprint(canonicalTestBlueprint(appId), {
+			id: appId,
+			owner: scope.actorId,
+			projectId: scope.projectId,
+		});
+		if (mode !== "becoming-global") {
+			await sql`UPDATE lookup_tables SET worker_access='assigned' WHERE id=${local.id}`.execute(
+				h.db(),
+			);
+		}
+		const target = { ...origin, remoteId: table.id, tag: table.tag };
+		const deployment = await sql<{
+			id: string;
+		}>`INSERT INTO app_deployments(app_id,project_id,server,domain,state,created_by)
+			      VALUES (${appId},${scope.projectId},'india','clinic','preflight',${scope.actorId}) RETURNING id`.execute(
+			h.db(),
+		);
+		await sql`INSERT INTO app_deployment_resources(deployment_id,kind,nova_resource_id,remote_id,pushed_identity,ownership)
+		          VALUES (${deployment.rows[0].id},'lookup-table',${local.id},${target.remoteId},${target.tag},'nova-created')`.execute(
+			h.db(),
+		);
+		const previous = canonicalLookupTable(hqTableOf(table), hqRowsOf(table));
+		await h
+			.db()
+			.insertInto("project_space_resource_baselines")
+			.values({
+				project_id: scope.projectId,
+				server: target.server,
+				domain: target.domain,
+				kind: "lookup-table",
+				remote_id: target.remoteId,
+				origin: "push",
+				canonical: JSON.stringify(previous),
+				digest: previous.digest,
+				observed_at: new Date(),
+				observed_by: "former-publisher",
+				observed_from_app_id: appId,
+				discarded_by: null,
+				discarded_digest: null,
+			})
+			.execute();
+		expect(await assignedWorkbookReviewTargets(scope, local.id)).toEqual([
+			target,
+		]);
+		const connection = await getHqCredentials(scope.actorId, target.domain);
+		if (!connection.ok) throw new Error("Expected the new publisher's own key");
+		const revisions = await h
+			.db()
+			.selectFrom("lookup_tables")
+			.select([
+				"definition_revision as definitionRevision",
+				"rows_revision as rowsRevision",
+			])
+			.where("id", "=", local.id)
+			.executeTakeFirstOrThrow();
+		const exact = {
+			definitionRevision: String(revisions.definitionRevision),
+			rowsRevision: String(revisions.rowsRevision),
+		};
+		const cursor = (actor: string = scope.actorId, version = exact) =>
+			reviewedAssignedLookupCursor(
+				{ ...scope, actorId: actor },
+				local.id,
+				target,
+				connection.connectionDigest,
+				version,
+			);
+		const definition = {
+			id: target.remoteId,
+			tag: target.tag,
+			is_global: false,
+			item_attributes: [],
+			fields: [{ field_name: "name", properties: [] }],
+		};
+		await withHttpPeer(async (peer) => {
+			const api = peer.get("https://india.commcarehq.org");
+			api
+				.intercept({ path: /^\/a\/clinic\/api\/device-log\/v1\/\?/ })
+				.reply(200, { objects: [] })
+				.times(3);
+			serveTableList(peer, target.domain, [table]);
+			serveTableList(peer, target.domain, [table]);
+			serveTableList(peer, target.domain, [table]);
+			serveRows(peer, target.domain, table);
+			api
+				.intercept({
+					path: `/a/clinic/api/lookup_table/v1/${target.remoteId}/`,
+				})
+				.reply(200, definition);
+			api
+				.intercept({ path: "/a/clinic/api/group/v1/?limit=100" })
+				.reply(200, {
+					meta: { next: null, total_count: 1 },
+					objects: [{ id: "team-id", name: "North team", domain: "clinic" }],
+				})
+				.persist();
+			const restore = (
+				token: string,
+				fixture: boolean,
+				since?: string,
+				before?: () => Promise<void>,
+			) => {
+				const query = new URLSearchParams({ overwrite_cache: "true" });
+				if (since) query.set("since", since);
+				api
+					.intercept({
+						path: `/a/clinic/phone/restore/?${query}`,
+						headers: { authorization: "ApiKey account:fixture-key" },
+					})
+					.reply(async () => {
+						await before?.();
+						return {
+							statusCode: 200,
+							data: `<OpenRosaResponse xmlns="http://openrosa.org/http/response">
+					<message nature="ota_restore_success"/>
+					<Sync xmlns="http://commcarehq.org/sync"><restore_id>${token}</restore_id></Sync>
+					<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>successor-editor</uuid>
+					<user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>
+					<fixture user_id="successor-editor" id="user-groups"><groups/></fixture>
+					${fixture ? '<fixture user_id="successor-editor" id="item-list:district"><district_list/></fixture>' : ""}
+					</OpenRosaResponse>`,
+						};
+					});
+			};
+			restore("successor-full", true);
+			restore("successor-inspect", false, "successor-full");
+			restore(
+				"successor-confirm",
+				mode === "owner-edit",
+				"successor-inspect",
+				mode === "signed-out"
+					? async () => {
+							await sql`DELETE FROM auth_session WHERE id=${grant.sessionId}`.execute(
+								h.db(),
+							);
+						}
+					: undefined,
+			);
+
+			expect(await cursor()).toBeUndefined();
+			const started = await beginAssignedWorkbookReview(
+				scope,
+				local.id,
+				target,
+				grant.sessionId,
+			);
+			if (!started.ok) throw new Error(started.message);
+			const selection = {
+				server: target.server,
+				domain: target.domain,
+				reviewId: started.reviewId,
+			};
+			const inspected = await inspectAssignedWorkbookReview(
+				scope,
+				local.id,
+				selection,
+				grant.sessionId,
+				workbook("North team"),
+			);
+			expect(inspected).toMatchObject({
+				ok: true,
+				rows: 1,
+				assignedRows: 1,
+				indexedFields: ["name"],
+			});
+			if (!inspected.ok) throw new Error(inspected.message);
+			expect(await cursor()).toBeUndefined();
+			const answer = confirmAssignedWorkbookReview(
+				scope,
+				local.id,
+				selection,
+				grant.sessionId,
+				inspected.digest,
+			);
+			const confirmed = mode === "unchanged" || mode === "becoming-global";
+			if (mode === "signed-out")
+				await expect(answer).rejects.toThrow("Your sign-in has ended");
+			else expect(await answer).toMatchObject({ ok: confirmed });
+			if (confirmed) {
+				expect(await cursor()).toMatchObject({
+					workerId: "successor-editor",
+					baseToken: "successor-full",
+					continuationToken: "successor-confirm",
+				});
+				expect(await cursor("former-publisher")).toBeUndefined();
+				expect(
+					await cursor(scope.actorId, { ...exact, rowsRevision: "999" }),
+				).toBeUndefined();
+			} else expect(await cursor()).toBeUndefined();
+		});
+	},
+);
 
 it("reads 501 assigned tables and the selected worker's groups from one named HQ restore", async () => {
 	const appId = "many-worker-tables";

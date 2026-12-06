@@ -2792,6 +2792,21 @@ The original source and ownership still establish the comparison's HQ standing.
 
 An editor may inspect an assigned table's source separately from a worker's fixture. The Project, table, remote table identity, server, domain, current membership and original credential grant are resolved on the server. A role change, consent revocation or key replacement invalidates the observation. `managedLookupObservation.ts` stores an editor's checked selected-workbook receipt in `lookup_tables.hq_source_observation`. It contains the observation time, exact source and content digests, row identities and resolved principals. Its authorized history has no authority to distribute rows.
 
+For a Nova-managed assigned table, a publisher can start a replacement review
+from the table's Project data page when an earlier publisher's restore
+checkpoint cannot verify the destination. HQ scopes checkpoints to the restore
+principal and its selected-table download to a signed-in HQ browser. Nova
+opens a full restore under the current editor's approved credential before
+the editor downloads the workbook. The workbook is the editor's attestation
+of the current owner and index facts. Nova checks the exact scoped definition
+and ordered rows, resolves the owner names, and requires an unchanged
+incremental HQ restore at inspection and confirmation. The 30-minute receipt
+is bound to this editor, destination table, credential epoch, Nova table
+revisions, and, until confirmed, the initiating browser session. Only its
+digests and matching HQ cursor are stored. The publish still compares the
+saved destination content and requires a fresh unchanged assignment delta,
+including its check immediately before writing.
+
 Global transfer obtains a full authenticated restore and independent details for every candidate. It compares cardinality, ordered device projection, complete canonical content and the locally reviewed ordered row identities, then stamps the observed index flags while holding the transfer lock. An incomplete table remains managed at its source. An assigned table can transfer with a current selected-table workbook and a complete inventory. Nova resolves its owners to confirmed principals and compares the ordered rows with fresh authenticated restores for each mapped worker. The workbook supplies assignment identity. A worker restore establishes that worker’s current visible rows. The server retains a verified reference when an inline read exceeds its capacity. An unreadable inventory has no count and its historical rows never enter a device projection.
 
 Bring-in can bind a verified HQ-managed assigned table by its definition and source link. It stores no worker projection at adoption. Preview and delivery still need and validate the projection for their worker.

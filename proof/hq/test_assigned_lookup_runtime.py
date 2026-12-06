@@ -140,12 +140,17 @@ def test_native_worker_distinguishes_unavailable_empty_and_filtered_assigned_cho
 
 
 def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
+    import base64
     from datetime import timedelta
+    from io import BytesIO
 
     from corehq import privileges
+    from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import LookupTable
     from proof.hq.determinism import EPOCH, clock_at
     from corehq.apps.groups.models import Group
+    from couchexport.export import export_raw
+    from couchexport.models import Format
     from proof.editors.conftest import write_evidence
     from proof.hq import redis as hq_redis
     from proof.hq.test_lookup_upload import CONFIGURATION
@@ -155,6 +160,9 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
         with state.committing(), hq_redis.shared(None), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             with state.operation("lookup-delta-owners", b"lookup-delta-owners"):
                 credential = operations.seed_api_user(state, "lookup-proof-editor@example.org", mobile_access=True)
+                successor = operations.seed_api_user(
+                    state, "lookup-proof-successor@example.org", edit_data=True, mobile_access=True,
+                )
                 operations.seed_mobile_worker(state, "first", "delta-first")
                 operations.seed_mobile_worker(state, "second", "delta-second")
                 operations.seed_location(state, "Region", "region")
@@ -164,7 +172,7 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                         "_id": f"delta-{name}-empty-team",
                     })
 
-            def restore(minute, since=None, skip=False, version=None):
+            def restore(minute, since=None, skip=False, version=None, *, actor=credential):
                 path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
                 if since:
                     path += f"&since={since}"
@@ -174,13 +182,13 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                     path += f"&version={version}"
                 with clock_at(EPOCH + timedelta(minutes=minute)):
                     with state.operation(f"restore-{minute}", path.encode()):
-                        result = operations.api_request(state, "GET", path, credential=credential)
+                        result = operations.api_request(state, "GET", path, credential=actor)
                 assert result.status == 200, result.retained()
                 xml = ElementTree.fromstring(result.body)
                 token = xml.findtext("{http://commcarehq.org/sync}Sync/{http://commcarehq.org/sync}restore_id")
                 assert token, xml
                 [registration] = xml.findall("{http://openrosa.org/user/registration}Registration")
-                assert registration.findtext("{http://openrosa.org/user/registration}username") == credential.username
+                assert registration.findtext("{http://openrosa.org/user/registration}username") == actor.username
                 fixtures = {node.get("id"): node for node in xml.findall("{http://openrosa.org/http/response}fixture")}
                 fixture = fixtures.get("item-list:villages")
                 return (
@@ -198,6 +206,37 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
             token, initial_rows, initial_groups = restore(1)
             unchanged_token, unchanged, unchanged_groups = restore(2, token)
             assert initial_rows == [] and unchanged is None
+            with clock_at(EPOCH + timedelta(minutes=2)):
+                path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true&since={token}"
+                with state.operation("successor cannot reuse the former editor's restore", b"different principal"):
+                    wrong_user = operations.api_request(state, "GET", path, credential=successor)
+                assert wrong_user.status == 412, wrong_user.retained()
+                table_id = LookupTable.objects.get(domain=state.domain, tag="villages").id.hex
+                with state.operation("selected workbook download requires the editor session", b"selected workbook"):
+                    download = operations.api_request(
+                        state, "POST", f"/a/{state.domain}/fixtures/edit_lookup_tables/download/",
+                        credential=successor,
+                        content_type="application/x-www-form-urlencoded",
+                        body=f"table_ids%5B%5D={table_id}".encode(),
+                    )
+                assert download.status == 302, download.retained()
+            successor_token, successor_rows, successor_groups = restore(2, actor=successor)
+            assert successor_rows == [] and successor_groups
+            with state.operation("retain the selected workbook between successor restores", b"selected workbook"):
+                tables, sheets = _prepare_fixture([table_id], state.domain)
+                titles = ["types", *(table.tag for table in tables)]
+                assert titles == ["types", "villages"]
+                group_column = sheets["villages"]["headers"].index("group 1")
+                assert any(row[group_column] == "first team" for row in sheets["villages"]["rows"])
+                selected = BytesIO()
+                export_raw(
+                    ((title, sheets[title]["headers"]) for title in titles),
+                    ((title, sheets[title]["rows"]) for title in titles),
+                    selected,
+                    Format.XLS_2007,
+                )
+            _, successor_unchanged, successor_unchanged_groups = restore(2, successor_token, actor=successor)
+            assert successor_unchanged is None and successor_unchanged_groups
             with clock_at(EPOCH + timedelta(minutes=3)):
                 with state.operation("owner-edit", b"owner-edit"):
                     assert operations.upload_lookup_workbook(state, _villages("second team"), replace=True).errors == []
@@ -205,6 +244,8 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
             assert new_revision > old_revision
             assert operations.served_lookup_rows(state, "villages", details=True) == administrative
             next_token, owner_change, owner_change_groups = restore(4, unchanged_token)
+            _, successor_change, successor_change_groups = restore(4, successor_token, actor=successor)
+            assert successor_change == [] and successor_change_groups
             _, blind_changed, blind_changed_groups = restore(4, blind)
             _, settled, settled_groups = restore(5, next_token)
             _, skipped, skipped_groups = restore(6, next_token, skip=True)
@@ -216,6 +257,11 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                 "versionTwoDeltaFromVersionOneBase": [
                     blind_unchanged, blind_unchanged_groups, blind_changed, blind_changed_groups,
                 ],
+                "secondPublisher": {
+                    "formerCursor": wrong_user.status, "apiKeyDownload": download.status,
+                    "full": successor_rows, "unchanged": successor_unchanged, "ownerEdit": successor_change,
+                    "selectedWorkbookBase64": base64.b64encode(selected.getvalue()).decode("ascii"),
+                },
             })
             assert owner_change == [] and settled is None
             assert all([initial_groups, unchanged_groups, owner_change_groups, settled_groups])

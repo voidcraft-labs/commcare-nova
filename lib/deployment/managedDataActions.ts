@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { getSession } from "@/lib/auth-utils";
-import { COMMCARE_SERVER_IDS } from "@/lib/commcare/servers";
+import { COMMCARE_SERVER_IDS, COMMCARE_SERVERS } from "@/lib/commcare/servers";
 import {
 	AppAccessError,
 	resolveAppScope,
@@ -14,6 +14,13 @@ import type { LookupScope } from "@/lib/lookup/types";
 import { OrganizationError } from "@/lib/organization/errors";
 import type { OrganizationScope } from "@/lib/organization/types";
 import { MANAGEMENT_REVIEW_MOVED } from "@/lib/publish/managedData";
+import {
+	assignedWorkbookReviewTargets,
+	assignmentReviewTargetSchema,
+	beginAssignedWorkbookReview,
+	confirmAssignedWorkbookReview,
+	inspectAssignedWorkbookReview,
+} from "./assignedLookupPublishReview";
 import {
 	type LookupRewriteTarget,
 	pendingLookupRewrites,
@@ -412,6 +419,121 @@ const lookupCreateSelectionSchema = z.strictObject({
 		.optional(),
 	reviewDigest: reviewDigestSchema.optional(),
 });
+
+export async function readAssignedWorkbookReviewTargetsAction(
+	projectId: string,
+	tableId: string,
+) {
+	const scope = await lookupScopeFor(projectId, tableId);
+	if (!scope) return [];
+	return (await assignedWorkbookReviewTargets(scope.scope, scope.tableId)).map(
+		(target) => ({
+			...target,
+			href: `${COMMCARE_SERVERS[target.server].baseUrl}/a/${encodeURIComponent(target.domain)}/fixtures/edit_lookup_tables/`,
+		}),
+	);
+}
+
+const assignmentReviewSelectionSchema = assignmentReviewTargetSchema
+	.pick({ server: true, domain: true })
+	.extend({ reviewId: z.uuid() });
+const assignmentReviewUnavailable = {
+	ok: false,
+	message: MANAGEMENT_REVIEW_MOVED,
+} as const;
+
+export async function beginAssignedWorkbookReviewAction(
+	projectId: string,
+	tableId: string,
+	target: unknown,
+) {
+	const parsed = assignmentReviewTargetSchema.safeParse(target);
+	const scope = parsed.success && (await lookupScopeFor(projectId, tableId));
+	if (!scope || !parsed.success) return assignmentReviewUnavailable;
+	try {
+		return await beginAssignedWorkbookReview(
+			scope.scope,
+			scope.tableId,
+			parsed.data,
+			scope.sessionId,
+		);
+	} catch (error) {
+		if (error instanceof DeploymentSessionEndedError)
+			return { ok: false as const, message: error.message };
+		log.warn("[deployment/managed-data] assignment review could not start", {
+			projectId,
+			tableId,
+		});
+		return assignmentReviewUnavailable;
+	}
+}
+
+export async function inspectAssignedWorkbookReviewAction(
+	projectId: string,
+	tableId: string,
+	selection: unknown,
+	data: FormData,
+) {
+	const parsed = assignmentReviewSelectionSchema.safeParse(selection);
+	const file = data.get("workbook");
+	if (!(file instanceof File) || !file.size || file.size > sourceWorkbookBytes)
+		return {
+			ok: false as const,
+			message: "You can choose a selected-table workbook up to 768 KiB.",
+		};
+	const scope = parsed.success && (await lookupScopeFor(projectId, tableId));
+	if (!scope || !parsed.success) return assignmentReviewUnavailable;
+	try {
+		return await inspectAssignedWorkbookReview(
+			scope.scope,
+			scope.tableId,
+			parsed.data,
+			scope.sessionId,
+			Buffer.from(await file.arrayBuffer()),
+		);
+	} catch (error) {
+		if (error instanceof DeploymentSessionEndedError)
+			return { ok: false as const, message: error.message };
+		log.warn(
+			"[deployment/managed-data] assignment workbook could not be verified",
+			{ projectId, tableId },
+		);
+		return assignmentReviewUnavailable;
+	}
+}
+
+export async function confirmAssignedWorkbookReviewAction(
+	projectId: string,
+	tableId: string,
+	selection: unknown,
+	digest: unknown,
+) {
+	const parsed = assignmentReviewSelectionSchema.safeParse(selection);
+	const reviewed = reviewDigestSchema.safeParse(digest);
+	const scope =
+		parsed.success &&
+		reviewed.success &&
+		(await lookupScopeFor(projectId, tableId));
+	if (!scope || !parsed.success || !reviewed.success)
+		return assignmentReviewUnavailable;
+	try {
+		return await confirmAssignedWorkbookReview(
+			scope.scope,
+			scope.tableId,
+			parsed.data,
+			scope.sessionId,
+			reviewed.data,
+		);
+	} catch (error) {
+		if (error instanceof DeploymentSessionEndedError)
+			return { ok: false as const, message: error.message };
+		log.warn(
+			"[deployment/managed-data] assignment review could not be confirmed",
+			{ projectId, tableId },
+		);
+		return assignmentReviewUnavailable;
+	}
+}
 
 export async function reviewLookupCreateAction(
 	projectId: string,

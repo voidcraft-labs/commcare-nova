@@ -2190,6 +2190,16 @@ export interface AppDatabase {
 		state: JSONColumnType<Record<string, unknown>, string, never>;
 	};
 	project_space_resource_baselines: ProjectSpaceResourceBaselinesTable;
+	assigned_lookup_publish_reviews: {
+		project_id: string;
+		table_id: LookupTableId;
+		server: string;
+		domain: string;
+		actor_id: string;
+		review_id: string;
+		expires_at: ColumnType<Date, Date, Date>;
+		evidence: JSONColumnType<Record<string, unknown>, string, string>;
+	};
 	app_migration_notices: AppMigrationNoticesTable;
 	app_migration_notice_key_readers: AppMigrationNoticeKeyReadersTable;
 	app_migration_notice_dismissals: AppMigrationNoticeDismissalsTable;

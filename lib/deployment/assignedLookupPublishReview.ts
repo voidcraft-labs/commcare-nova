@@ -1,0 +1,574 @@
+import "server-only";
+
+import { randomUUID } from "node:crypto";
+import type { Kysely, Transaction } from "kysely";
+import { z } from "zod";
+import { roleAllowsApp } from "@/lib/auth/projectRoles";
+import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
+import {
+	assignedLookupRevisionBinding,
+	lookupRestoreCursorSchema,
+	readAssignedLookupRevision,
+} from "@/lib/commcare/hq/lookupRestore";
+import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
+import { processMemoryMeter, runInLease } from "@/lib/commcare/hq/memoryMeter";
+import {
+	COMMCARE_SERVER_IDS,
+	type CommCareServer,
+} from "@/lib/commcare/servers";
+import { type AppDatabase, getAppDb, withAppTx } from "@/lib/db/pg";
+import {
+	getHqCredentials,
+	hqConnectionDigest,
+	lockedConnection,
+} from "@/lib/db/settings";
+import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
+import type { LookupScope } from "@/lib/lookup/types";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { withObservedSelectedWorkbook } from "./managedLookupObservation";
+import { sessionManagementGrant } from "./sessionManagementGrant";
+
+export const assignmentReviewTargetSchema = z.strictObject({
+	server: z.enum(COMMCARE_SERVER_IDS),
+	domain: z.string().min(1).max(255),
+	remoteId: z.string().regex(/^[a-f0-9]{32}$/),
+	tag: z.string().min(1).max(32),
+});
+type Target = z.infer<typeof assignmentReviewTargetSchema>;
+
+const evidenceSchema = z.strictObject({
+	target: assignmentReviewTargetSchema,
+	connection: z.string(),
+	sessionDigest: z.string(),
+	definitionRevision: z.string(),
+	rowsRevision: z.string(),
+	cursor: lookupRestoreCursorSchema,
+	observation: z
+		.strictObject({
+			digest: z.string(),
+			assignmentDigest: z.string(),
+			rows: z.number().int().nonnegative(),
+			assignedRows: z.number().int().nonnegative(),
+			indexedFields: z.array(z.string()),
+		})
+		.optional(),
+	confirmed: z.boolean(),
+});
+type Evidence = z.infer<typeof evidenceSchema>;
+const reviewDuration = 30 * 60_000;
+const unavailable = {
+	ok: false,
+	message:
+		"Nova couldn’t verify the current assignments. You can start a new review and download just this table from CommCare HQ.",
+} as const;
+
+export async function assignedWorkbookReviewTargets(
+	scope: LookupScope,
+	tableId: LookupTableId,
+): Promise<Target[]> {
+	if (!roleAllowsApp(scope.role, "edit")) return [];
+	const db = await getAppDb();
+	const [local, rows] = await Promise.all([
+		db
+			.selectFrom("lookup_tables")
+			.select([
+				"tag",
+				"hq_server",
+				"hq_domain",
+				"hq_remote_id",
+				"hq_taken_over_at",
+				"hq_canonical",
+				"worker_access",
+			])
+			.where("project_id", "=", scope.projectId)
+			.where("id", "=", tableId)
+			.executeTakeFirst(),
+		db
+			.selectFrom("app_deployment_resources as r")
+			.innerJoin("app_deployments as d", "d.id", "r.deployment_id")
+			.leftJoin("project_space_resource_baselines as b", (join) =>
+				join
+					.onRef("b.project_id", "=", "d.project_id")
+					.onRef("b.server", "=", "d.server")
+					.onRef("b.domain", "=", "d.domain")
+					.onRef("b.remote_id", "=", "r.remote_id")
+					.on("b.kind", "=", "lookup-table"),
+			)
+			.select([
+				"d.server",
+				"d.domain",
+				"r.remote_id",
+				"r.pushed_identity",
+				"b.canonical",
+			])
+			.where("d.project_id", "=", scope.projectId)
+			.where("d.state", "!=", "ended")
+			.where("r.kind", "=", "lookup-table")
+			.where("r.superseded_at", "is", null)
+			.where("r.nova_resource_id", "=", tableId)
+			.execute(),
+	]);
+	if (!local) return [];
+	const candidates = rows
+		.filter(
+			(row) =>
+				row.canonical?.isGlobal === false ||
+				(row.canonical == null && local.worker_access === "assigned"),
+		)
+		.map((row) => ({
+			server: row.server,
+			domain: row.domain,
+			remoteId: row.remote_id,
+			tag: row.pushed_identity,
+		}));
+	if (local.hq_taken_over_at && local.hq_canonical?.isGlobal === false)
+		candidates.push({
+			server: local.hq_server ?? "",
+			domain: local.hq_domain ?? "",
+			remoteId: local.hq_remote_id ?? "",
+			tag: local.tag,
+		});
+	const unique = new Map<string, Target>();
+	for (const raw of candidates) {
+		const parsed = assignmentReviewTargetSchema.safeParse(raw);
+		if (parsed.success)
+			unique.set(canonicalJsonDigest(parsed.data), parsed.data);
+	}
+	return [...unique.values()];
+}
+
+function receiptQuery(
+	db: Kysely<AppDatabase>,
+	scope: LookupScope,
+	tableId: LookupTableId,
+	target: Pick<Target, "server" | "domain">,
+) {
+	return db
+		.selectFrom("assigned_lookup_publish_reviews")
+		.select(["review_id", "expires_at", "evidence"])
+		.where("project_id", "=", scope.projectId)
+		.where("table_id", "=", tableId)
+		.where("server", "=", target.server)
+		.where("domain", "=", target.domain)
+		.where("actor_id", "=", scope.actorId);
+}
+
+async function requireCurrentTarget(
+	tx: Transaction<AppDatabase>,
+	scope: LookupScope,
+	tableId: LookupTableId,
+	target: Target,
+	sessionId: string,
+	connection: string,
+) {
+	await sessionManagementGrant(scope.actorId, sessionId)(tx);
+	const [table] = await lockLookupTablesForPublishInTransaction(tx, scope, [
+		tableId,
+	]);
+	if (
+		!table ||
+		(table.hqServer === target.server &&
+			table.hqDomain === target.domain &&
+			!table.takenOver)
+	)
+		return null;
+	const key = await lockedConnection(tx, scope.actorId);
+	if (
+		!key?.commcare_username ||
+		key.commcare_server !== target.server ||
+		!key.approved_domains.some(({ name }) => name === target.domain) ||
+		hqConnectionDigest(
+			key.commcare_username,
+			key.connection_epoch,
+			target.server,
+			target.domain,
+		) !== connection
+	)
+		return null;
+	const mapped = await tx
+		.selectFrom("app_deployment_resources as r")
+		.innerJoin("app_deployments as d", "d.id", "r.deployment_id")
+		.select("r.id")
+		.where("d.project_id", "=", scope.projectId)
+		.where("d.server", "=", target.server)
+		.where("d.domain", "=", target.domain)
+		.where("d.state", "!=", "ended")
+		.where("r.kind", "=", "lookup-table")
+		.where("r.superseded_at", "is", null)
+		.where("r.nova_resource_id", "=", tableId)
+		.where("r.remote_id", "=", target.remoteId)
+		.where("r.pushed_identity", "=", target.tag)
+		.executeTakeFirst();
+	if (mapped) return table;
+	const origin = await tx
+		.selectFrom("lookup_tables")
+		.select("hq_remote_id")
+		.where("project_id", "=", scope.projectId)
+		.where("id", "=", tableId)
+		.executeTakeFirst();
+	return table.takenOver &&
+		table.hqServer === target.server &&
+		table.hqDomain === target.domain &&
+		origin?.hq_remote_id === target.remoteId &&
+		table.tag === target.tag
+		? table
+		: null;
+}
+
+/** Begin before downloading the selected workbook. Only this principal can
+ * verify a continuous native observation through its own restore. */
+export async function beginAssignedWorkbookReview(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	target: Target,
+	sessionId: string,
+) {
+	if (!roleAllowsApp(scope.role, "edit")) return unavailable;
+	const grant = await getHqCredentials(scope.actorId, target.domain);
+	if (
+		!grant.ok ||
+		grant.creds.server !== target.server ||
+		(await checkHqLookupJsonWrite(grant.creds, target.domain)) !== "confirmed"
+	)
+		return unavailable;
+	const authorize = (tx: Transaction<AppDatabase>) =>
+		requireCurrentTarget(
+			tx,
+			scope,
+			tableId,
+			target,
+			sessionId,
+			grant.connectionDigest,
+		);
+	const initial = await withAppTx(authorize);
+	if (!initial) return unavailable;
+	const found = await listHqLookupTables(grant.creds, target.domain);
+	if ("success" in found) return unavailable;
+	const table = found.find(
+		({ id, tag, isGlobal }) =>
+			id === target.remoteId && tag === target.tag && !isGlobal,
+	);
+	if (!table) return unavailable;
+	const revision = await readAssignedLookupRevision(
+		grant.creds,
+		target.domain,
+		table,
+		{
+			binding: assignedLookupRevisionBinding(table),
+		},
+	);
+	if ("success" in revision) return unavailable;
+	return withAppTx(async (tx) => {
+		const current = await authorize(tx);
+		if (
+			current?.definitionRevision !== initial.definitionRevision ||
+			current.rowsRevision !== initial.rowsRevision
+		)
+			return unavailable;
+		const reviewId = randomUUID();
+		const evidence: Evidence = {
+			target,
+			connection: grant.connectionDigest,
+			sessionDigest: assignmentReviewSessionDigest(sessionId),
+			definitionRevision: current.definitionRevision,
+			rowsRevision: current.rowsRevision,
+			cursor: revision.cursor,
+			confirmed: false,
+		};
+		const expiresAt = new Date(Date.now() + reviewDuration);
+		await tx
+			.insertInto("assigned_lookup_publish_reviews")
+			.values({
+				project_id: scope.projectId,
+				table_id: tableId,
+				server: target.server,
+				domain: target.domain,
+				actor_id: scope.actorId,
+				review_id: reviewId,
+				expires_at: expiresAt,
+				evidence: JSON.stringify(evidence),
+			})
+			.onConflict((conflict) =>
+				conflict
+					.columns(["project_id", "table_id", "server", "domain", "actor_id"])
+					.doUpdateSet({
+						review_id: reviewId,
+						expires_at: expiresAt,
+						evidence: JSON.stringify(evidence),
+					}),
+			)
+			.execute();
+		return { ok: true, reviewId } as const;
+	});
+}
+
+type WorkbookReviewSelection = {
+	reviewId: string;
+	server: CommCareServer;
+	domain: string;
+};
+
+function assignmentReviewSessionDigest(sessionId: string): string {
+	return canonicalJsonDigest(["assigned-lookup-workbook-review", sessionId]);
+}
+
+export async function inspectAssignedWorkbookReview(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	selection: WorkbookReviewSelection,
+	sessionId: string,
+	bytes: Buffer,
+) {
+	if (!roleAllowsApp(scope.role, "edit")) return unavailable;
+	const db = await getAppDb();
+	const held = await receiptQuery(
+		db,
+		scope,
+		tableId,
+		selection,
+	).executeTakeFirst();
+	const entry = evidenceSchema.safeParse(held?.evidence);
+	if (
+		!entry.success ||
+		held?.review_id !== selection.reviewId ||
+		held.expires_at.getTime() <= Date.now() ||
+		entry.data.sessionDigest !== assignmentReviewSessionDigest(sessionId)
+	)
+		return unavailable;
+	const evidence = entry.data;
+	const target = evidence.target;
+	const grant = await getHqCredentials(scope.actorId, target.domain);
+	if (
+		!grant.ok ||
+		grant.creds.server !== target.server ||
+		grant.connectionDigest !== evidence.connection ||
+		(await checkHqLookupJsonWrite(grant.creds, target.domain)) !== "confirmed"
+	)
+		return unavailable;
+	const authorize = (tx: Transaction<AppDatabase>) =>
+		requireCurrentTarget(
+			tx,
+			scope,
+			tableId,
+			target,
+			sessionId,
+			grant.connectionDigest,
+		);
+	const initial = await withAppTx(authorize);
+	if (
+		initial?.definitionRevision !== evidence.definitionRevision ||
+		initial.rowsRevision !== evidence.rowsRevision
+	)
+		return unavailable;
+	const lease = processMemoryMeter().open();
+	try {
+		return await runInLease(lease, () =>
+			withObservedSelectedWorkbook(
+				bytes,
+				{
+					credentials: grant.creds,
+					domain: target.domain,
+					tag: target.tag,
+					remoteId: target.remoteId,
+					binding: selection.reviewId,
+					signal: lease.signal,
+				},
+				async ({ receipt, owners, table }) => {
+					if (table.isGlobal) return unavailable;
+					const revision = await readAssignedLookupRevision(
+						grant.creds,
+						target.domain,
+						table,
+						{
+							binding: assignedLookupRevisionBinding(table),
+							since: evidence.cursor,
+							cancel: lease.signal,
+						},
+					);
+					if ("success" in revision || revision.changed) return unavailable;
+					const observation = {
+						digest: receipt.workbookDigest,
+						assignmentDigest: canonicalJsonDigest(
+							owners.map(({ rowId, owners }) => [
+								rowId,
+								Object.entries(owners).map(([kind, entries]) => [
+									kind,
+									entries.map(({ id }) => id).sort(),
+								]),
+							]),
+						),
+						rows: receipt.rows,
+						assignedRows: receipt.assignedRows,
+						indexedFields: receipt.indexedFields,
+					};
+					const saved = await updateAssignedReview(
+						scope,
+						tableId,
+						selection,
+						evidence,
+						{
+							...evidence,
+							cursor: revision.cursor,
+							observation,
+							confirmed: false,
+						},
+						authorize,
+					);
+					return saved ? ({ ok: true, ...observation } as const) : unavailable;
+				},
+			),
+		);
+	} finally {
+		lease.end();
+	}
+}
+
+async function updateAssignedReview(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	selection: WorkbookReviewSelection,
+	prior: Evidence,
+	next: Evidence,
+	authorize: (
+		tx: Transaction<AppDatabase>,
+	) => Promise<{ definitionRevision: string; rowsRevision: string } | null>,
+): Promise<boolean> {
+	return withAppTx(async (tx) => {
+		const local = await authorize(tx);
+		if (
+			local?.definitionRevision !== prior.definitionRevision ||
+			local.rowsRevision !== prior.rowsRevision
+		)
+			return false;
+		const row = await receiptQuery(tx, scope, tableId, selection)
+			.forUpdate()
+			.executeTakeFirst();
+		const current = evidenceSchema.safeParse(row?.evidence);
+		if (
+			!current.success ||
+			row?.review_id !== selection.reviewId ||
+			row.expires_at.getTime() <= Date.now() ||
+			canonicalJsonDigest(current.data) !== canonicalJsonDigest(prior)
+		)
+			return false;
+		const update = await tx
+			.updateTable("assigned_lookup_publish_reviews")
+			.set({ evidence: JSON.stringify(next) })
+			.where("project_id", "=", scope.projectId)
+			.where("table_id", "=", tableId)
+			.where("server", "=", selection.server)
+			.where("domain", "=", selection.domain)
+			.where("actor_id", "=", scope.actorId)
+			.where("review_id", "=", selection.reviewId)
+			.executeTakeFirst();
+		return Number(update.numUpdatedRows) === 1;
+	});
+}
+
+export async function confirmAssignedWorkbookReview(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	selection: WorkbookReviewSelection,
+	sessionId: string,
+	workbookDigest: string,
+) {
+	if (!roleAllowsApp(scope.role, "edit")) return unavailable;
+	const db = await getAppDb();
+	const held = await receiptQuery(
+		db,
+		scope,
+		tableId,
+		selection,
+	).executeTakeFirst();
+	const entry = evidenceSchema.safeParse(held?.evidence);
+	if (
+		!entry.success ||
+		held?.review_id !== selection.reviewId ||
+		held.expires_at.getTime() <= Date.now() ||
+		entry.data.sessionDigest !== assignmentReviewSessionDigest(sessionId) ||
+		entry.data.observation?.digest !== workbookDigest
+	)
+		return unavailable;
+	const evidence = entry.data;
+	const target = evidence.target;
+	const grant = await getHqCredentials(scope.actorId, target.domain);
+	if (
+		!grant.ok ||
+		grant.creds.server !== target.server ||
+		grant.connectionDigest !== evidence.connection ||
+		(await checkHqLookupJsonWrite(grant.creds, target.domain)) !== "confirmed"
+	)
+		return unavailable;
+	const authorize = (tx: Transaction<AppDatabase>) =>
+		requireCurrentTarget(
+			tx,
+			scope,
+			tableId,
+			target,
+			sessionId,
+			grant.connectionDigest,
+		);
+	if (!(await withAppTx(authorize))) return unavailable;
+	const found = await listHqLookupTables(grant.creds, target.domain);
+	if ("success" in found) return unavailable;
+	const table = found.find(
+		({ id, tag, isGlobal }) =>
+			id === target.remoteId && tag === target.tag && !isGlobal,
+	);
+	if (!table) return unavailable;
+	const revision = await readAssignedLookupRevision(
+		grant.creds,
+		target.domain,
+		table,
+		{
+			binding: assignedLookupRevisionBinding(table),
+			since: evidence.cursor,
+		},
+	);
+	if ("success" in revision || revision.changed) return unavailable;
+	const saved = await updateAssignedReview(
+		scope,
+		tableId,
+		selection,
+		evidence,
+		{ ...evidence, cursor: revision.cursor, confirmed: true },
+		authorize,
+	);
+	return saved ? ({ ok: true } as const) : unavailable;
+}
+
+/** A reviewed workbook can establish this publisher's own baseline. Keep
+ * the cursor private; every use must still obtain a fresh unchanged delta. */
+export async function reviewedAssignedLookupCursor(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	target: Target,
+	connection: string,
+	revisions: {
+		readonly definitionRevision: string;
+		readonly rowsRevision: string;
+	},
+) {
+	const row = await receiptQuery(
+		await getAppDb(),
+		scope,
+		tableId,
+		target,
+	).executeTakeFirst();
+	const evidence = evidenceSchema.safeParse(row?.evidence);
+	if (!evidence.success || !row || row.expires_at.getTime() <= Date.now())
+		return;
+	const held = evidence.data;
+	if (
+		!held.confirmed ||
+		!held.observation ||
+		held.connection !== connection ||
+		held.target.remoteId !== target.remoteId ||
+		held.target.tag !== target.tag ||
+		held.definitionRevision !== revisions.definitionRevision ||
+		held.rowsRevision !== revisions.rowsRevision
+	)
+		return;
+	return held.cursor;
+}

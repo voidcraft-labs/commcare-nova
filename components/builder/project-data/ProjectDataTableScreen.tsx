@@ -30,6 +30,7 @@ import { requiresLookupProjection } from "@/lib/lookup/source";
 import type { LookupRow, LookupTableSnapshot } from "@/lib/lookup/types";
 import { COLUMN_GONE_IN_HQ } from "@/lib/publish/managedData";
 import { useNavigate } from "@/lib/routing/hooks";
+import { AssignedLookupWorkbookReview } from "./AssignedLookupWorkbookReview";
 import { LookupPublishRecovery } from "./LookupPublishRecovery";
 import { LookupRewriteWindow } from "./LookupRewriteWindow";
 import { ManagedTableBanner } from "./ManagedTableBanner";
@@ -177,6 +178,11 @@ export function ProjectDataTableScreen() {
 			/>
 			<LookupRewriteWindow
 				key={`rewrite-${table.id}`}
+				projectId={table.projectId}
+				tableId={table.id}
+			/>
+			<AssignedLookupWorkbookReview
+				key={`assignment-${table.id}`}
 				projectId={table.projectId}
 				tableId={table.id}
 			/>
