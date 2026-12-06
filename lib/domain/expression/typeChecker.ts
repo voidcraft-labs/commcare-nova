@@ -2787,6 +2787,21 @@ function inferNode(
 			const date = readScalar(expression.date, ["date"]);
 			const quantity = readScalar(expression.quantity, ["quantity"]);
 			const search = !("profile" in ctx) || serverOnlySearchSlot(ctx.profile);
+			if (typeof expression.interval !== "string") {
+				const interval = readScalar(expression.interval, ["interval"]);
+				if (
+					!search ||
+					(interval !== undefined &&
+						interval !== ANY_TYPE &&
+						!TEXT_SHAPED_TYPES.has(interval))
+				)
+					errors.push({
+						path: ["interval"],
+						code: "text-or-number-value",
+						message:
+							"A calculated interval needs text and can only run in Search.",
+					});
+			}
 			if (
 				expression.searchResult !== undefined &&
 				search &&
@@ -3556,6 +3571,24 @@ function checkConditionNode(
 						`'${expression.kind}' with 'via: self' is meaningless: every case has itself, so the predicate is identically true. Use 'self' inside a 'where' clause to express "no further traversal."`,
 					),
 				);
+				return;
+			}
+			// A native direct link comparison uses the IDs recorded on the
+			// relationship. It never reads a terminal case or its schema.
+			if (
+				expression.kind === "exists" &&
+				expression.via.kind === "ancestor" &&
+				expression.where?.kind === "eq" &&
+				expression.where.left.kind === "term" &&
+				expression.where.left.term.kind === "prop" &&
+				expression.where.left.term.searchAncestorCaseId &&
+				!("profile" in ctx && !serverOnlySearchSlot(ctx.profile))
+			) {
+				inferScalar(expression.where.right, ctx, errors, [
+					"exists",
+					"where",
+					"right",
+				]);
 				return;
 			}
 			const destination = resolveRelationDestination(

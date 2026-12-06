@@ -1197,7 +1197,8 @@ class CsqlBinder {
 				});
 			const left = term({
 				kind: "prop",
-				...(destination === undefined ? {} : { caseType: destination }),
+				...(valueType !== undefined &&
+					destination !== undefined && { caseType: destination }),
 				property: "case_id",
 				...(valueType === undefined && { searchAncestorCaseId: true }),
 			} as PropertyRef);
@@ -1650,12 +1651,27 @@ class CsqlBinder {
 			case "date-add":
 			case "datetime-add": {
 				if (args.length !== 3) unrecognizedRow();
-				const interval = stringOf(args[1]);
+				const writtenInterval = stringOf(args[1]);
+				const interval =
+					writtenInterval !== undefined &&
+					this.splitMarkers(writtenInterval).every(
+						(part) => part.kind === "text",
+					)
+						? (DATE_ADD_INTERVALS as readonly string[]).includes(
+								writtenInterval,
+							)
+							? (writtenInterval as DateAddInterval)
+							: refuseWith(HQ_REFUSES, "csql:invalid-date-shift-interval")
+						: this.value(args[1] as FormSyntax, undefined, false, rowType);
 				if (
-					interval === undefined ||
-					!(DATE_ADD_INTERVALS as readonly string[]).includes(interval)
+					typeof interval !== "string" &&
+					rejectedSearchJsonFunction(interval, "interval")
 				)
-					unrecognizedRow();
+					refuseWith(
+						HQ_REFUSES,
+						"csql:invalid-decoded-json",
+						"csql-fn:unwrap-list",
+					);
 				// A date or a date and time literal Nova stores typed prints
 				// the same text as the untyped one, and only the typed one is
 				// a date to add to.
@@ -1688,9 +1704,10 @@ class CsqlBinder {
 				return {
 					kind: "date-add",
 					date,
-					interval: interval as DateAddInterval,
+					interval,
 					quantity,
-					...(baseType !== searchResult ||
+					...(typeof interval !== "string" ||
+					baseType !== searchResult ||
 					(quantityType !== "int" && quantityType !== "decimal")
 						? { searchResult }
 						: {}),

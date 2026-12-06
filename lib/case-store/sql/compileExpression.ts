@@ -80,6 +80,7 @@ import type {
 	SwitchCase,
 } from "@/lib/domain/expression/types";
 import {
+	DATE_ADD_INTERVALS,
 	formPositionField,
 	isConditionArm,
 	isRelationPath,
@@ -224,7 +225,10 @@ export function compileExpression(
 			const date = decodedSearchOperand(
 				expr.date,
 				ctx,
-				expr.searchResult === "datetime" ? "datetime" : "date",
+				(expr.searchResult ?? resolveDateAddBaseType(expr.date, ctx)) ===
+					"datetime"
+					? "datetime"
+					: "date",
 			);
 			const quantity = decodedSearchOperand(expr.quantity, ctx, "quantity");
 			return compileDateAdd({ ...expr, date, quantity }, ctx);
@@ -918,6 +922,18 @@ function compileDateAdd(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const { date, interval, quantity, searchResult } = expression;
+	const writtenInterval =
+		typeof interval === "string"
+			? interval
+			: boundSearchValue(decodedSearchOperand(interval, ctx), ctx);
+	const effectiveInterval = DATE_ADD_INTERVALS.find(
+		(unit) => unit === writtenInterval,
+	);
+	if (effectiveInterval === undefined)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
 	const baseType = searchResult ?? resolveDateAddBaseType(date, ctx);
 	const dateExpr =
 		ctx.reading === "search"
@@ -931,19 +947,25 @@ function compileDateAdd(
 			: blankTemporalOperand(compileExpression(date, ctx));
 	const knownQuantity =
 		ctx.reading === "search" ? boundSearchValue(quantity, ctx) : undefined;
-	let quantityExpr: AliasableExpression<unknown>;
-	if (typeof knownQuantity === "string") {
-		const numeric = searchIndexedNumericValue(knownQuantity);
-		if (numeric === undefined)
-			throw new CaseSearchUnavailableError({
-				kind: "query-value-invalid",
-				field: ctx.searchValueField ?? "Search condition",
-			});
-		quantityExpr = eb.val(numeric);
-	} else {
-		quantityExpr = compileExpression(quantity, ctx);
-	}
-	const intervalExpr = makeIntervalForUnit(interval, quantityExpr);
+	const numeric =
+		typeof knownQuantity === "string"
+			? searchIndexedNumericValue(knownQuantity)
+			: typeof knownQuantity === "number"
+				? knownQuantity
+				: undefined;
+	if (
+		(typeof knownQuantity === "string" && numeric === undefined) ||
+		(numeric !== undefined &&
+			(effectiveInterval === "months" || effectiveInterval === "years") &&
+			!Number.isInteger(numeric))
+	)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const quantityExpr =
+		numeric === undefined ? compileExpression(quantity, ctx) : eb.val(numeric);
+	const intervalExpr = makeIntervalForUnit(effectiveInterval, quantityExpr);
 	if (baseType === "date") {
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);
 		return eb.cast(shiftedDate, "date");

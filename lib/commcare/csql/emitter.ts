@@ -1468,7 +1468,18 @@ function dateAdd(
 	} as const;
 	return c.value(temporal === "date" ? "date-add" : "datetime-add", [
 		epochOperand(base, operandPath(expression, "date", path), emission),
-		c.literal(expression.interval),
+		typeof expression.interval === "string"
+			? c.literal(expression.interval)
+			: groupedValueFunction(
+					expression.interval,
+					operandPath(expression, "interval", path),
+					emission,
+					value(
+						expression.interval,
+						operandPath(expression, "interval", path),
+						emission,
+					),
+				),
 		quantity,
 	]);
 }

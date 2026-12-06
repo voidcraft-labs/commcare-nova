@@ -821,7 +821,7 @@ export type ValueArm =
 	| {
 			kind: "date-add";
 			date: Expression;
-			interval: DateAddInterval;
+			interval: DateAddInterval | Expression;
 			quantity: Expression;
 			/** Search can choose the result independent of the base's value type. */
 			searchResult?: "date" | "datetime";
@@ -872,6 +872,18 @@ export type InstanceArm =
 	| { kind: "worker-groups"; where: Expression[] }
 	| { kind: "selected-cases"; module: Uuid }
 	| { kind: "project"; of: Expression; value: Term };
+/** A native Search condition against the IDs stored on ancestor links. */
+export function comparesStoredAncestorIds(expression: Expression): boolean {
+	return (
+		expression.kind === "exists" &&
+		expression.via.kind === "ancestor" &&
+		expression.where?.kind === "eq" &&
+		expression.where.left.kind === "term" &&
+		expression.where.left.term.kind === "prop" &&
+		expression.where.left.term.searchAncestorCaseId === true
+	);
+}
+
 export type Expression = ConditionArm | ValueArm | InstanceArm;
 export type ExpressionOfKind<K extends Expression["kind"]> = Expression & {
 	kind: K;
@@ -1193,7 +1205,7 @@ const valueSchemas = [
 	z.strictObject({
 		kind: z.literal("date-add"),
 		date: E,
-		interval: z.enum(DATE_ADD_INTERVALS),
+		interval: z.union([z.enum(DATE_ADD_INTERVALS), E]),
 		quantity: E,
 		searchResult: z.enum(["date", "datetime"]).optional(),
 	}),

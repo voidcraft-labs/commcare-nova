@@ -79,7 +79,11 @@ import type {
 	PropertyRef,
 	RelationPath,
 } from "./types";
-import { isConditionArm, isRelationPath } from "./types";
+import {
+	comparesStoredAncestorIds,
+	isConditionArm,
+	isRelationPath,
+} from "./types";
 
 export interface RelationReadNormalizationContext {
 	/**
@@ -202,7 +206,8 @@ export function normalizeRelationPredicateSubjects(
 		}
 		case "exists":
 		case "missing": {
-			if (predicate.where === undefined) return predicate;
+			if (predicate.where === undefined || comparesStoredAncestorIds(predicate))
+				return predicate;
 			const where = normalizeRelationPredicateSubjects(
 				predicate.where,
 				relationDestinationContext(predicate.via, context),
@@ -304,7 +309,7 @@ function normalizePredicate(
 			// `subcase-exists` call at the segment emitter, which is
 			// the canonical CCHQ pattern for chained relational
 			// reads.
-			if (p.where === undefined) return p;
+			if (p.where === undefined || comparesStoredAncestorIds(p)) return p;
 			return {
 				kind: p.kind,
 				via: p.via,

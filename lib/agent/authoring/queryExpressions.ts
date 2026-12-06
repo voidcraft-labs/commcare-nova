@@ -683,7 +683,8 @@ function compiler(bindings: QueryBindings) {
 		}
 		if (name === "date-add") {
 			arity(name, args);
-			const interval = string(args[2]);
+			const interval =
+				args[2].kind === "literal" ? string(args[2]) : value(args[2]);
 			const searchResult = args[3] === undefined ? undefined : string(args[3]);
 			if (
 				searchResult !== undefined &&
@@ -697,7 +698,10 @@ function compiler(bindings: QueryBindings) {
 				kind: name,
 				date: value(args[0]),
 				quantity: value(args[1]),
-				interval: interval.endsWith("s") ? interval : `${interval}s`,
+				interval:
+					typeof interval !== "string" || interval.endsWith("s")
+						? interval
+						: `${interval}s`,
 				...(searchResult && { searchResult }),
 			};
 		}
@@ -1149,6 +1153,30 @@ function compiler(bindings: QueryBindings) {
 					"boolean() reads one form answer as a case change's condition, such as boolean(#form/member_left).",
 				);
 			return { kind: "call", fn: name, args: [{ kind: "term", term: read }] };
+		}
+		if (name === "ancestor-id") {
+			arity(name, args);
+			const via = relation(args[0]);
+			if (via.kind !== "ancestor")
+				throw new AuthoringInputError(
+					"Choose an ancestor path for the linked record IDs.",
+				);
+			return {
+				kind: "exists",
+				via,
+				where: {
+					kind: "eq",
+					left: {
+						kind: "term",
+						term: {
+							kind: "prop",
+							property: "case_id",
+							searchAncestorCaseId: true,
+						},
+					},
+					right: value(args[1]),
+				},
+			};
 		}
 		if (name === "exists" || name === "missing") {
 			arity(name, args);

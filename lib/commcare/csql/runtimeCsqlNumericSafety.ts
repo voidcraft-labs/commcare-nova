@@ -152,10 +152,24 @@ function staticallyKnownDateAddQuantity(
 ): number | undefined {
 	const value = expression.kind === "double" ? expression.value : expression;
 	if (value.kind === "double") return staticallyKnownDateAddQuantity(value);
-	if (value.kind !== "term" || value.term.kind !== "literal") return undefined;
-	const literal = value.term.value;
-	if (typeof literal !== "string" || value.term.serverNumber)
+	const literalNode =
+		value.kind === "value-list" &&
+		value.nativeJson === "scalar" &&
+		!value.jsonParts
+			? value.items[0]
+			: value;
+	if (literalNode?.kind !== "term" || literalNode.term.kind !== "literal")
+		return undefined;
+	const literal = literalNode.term.value;
+	if (value.kind === "value-list" && typeof literal === "boolean")
+		return Number(literal);
+	if (
+		typeof literal !== "string" ||
+		literalNode.term.serverNumber ||
+		literalNode.term.searchJsonNumber
+	)
 		return finiteNumber(literal);
+	if (literalNode.term.searchJsonData) return undefined;
 	return expression.kind === "double"
 		? searchServerDoubleText(literal)
 		: searchIndexedNumericValue(literal);
@@ -176,6 +190,14 @@ function isServerCalculatedDateAddQuantity(expression: Expression): boolean {
 		].every(isRepresentableCalendarDateAddQuantity);
 	let source: Expression = expression;
 	while (source.kind === "double") source = source.value;
+	if (
+		source.kind === "value-list" &&
+		!source.jsonParts &&
+		source.nativeJson === "scalar"
+	)
+		return source.items.some(
+			(item) => item.kind !== "term" || item.term.kind !== "literal",
+		);
 	return source.kind !== "term" || source.term.kind !== "literal";
 }
 

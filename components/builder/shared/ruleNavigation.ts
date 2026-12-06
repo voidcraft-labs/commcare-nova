@@ -426,6 +426,14 @@ function locateExpression(
 					"Date",
 				);
 			}
+			if (first === "interval" && typeof value.interval !== "string")
+				return descendExpression(
+					value.interval,
+					[first],
+					remaining.slice(1),
+					{ accepts: new Set(["text", "single_select"]) },
+					"Interval",
+				);
 			return first === "quantity"
 				? descendExpression(
 						value.quantity,

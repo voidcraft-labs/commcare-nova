@@ -357,7 +357,9 @@ export function queryPrinter(context: QueryPrintContext) {
 					value.kind,
 					expression(value.date),
 					expression(value.quantity),
-					quote(value.interval),
+					typeof value.interval === "string"
+						? quote(value.interval)
+						: expression(value.interval),
 					...(value.searchResult ? [quote(value.searchResult)] : []),
 				);
 			case "date-coerce":
@@ -632,6 +634,19 @@ export function queryPrinter(context: QueryPrintContext) {
 				);
 			case "exists":
 			case "missing":
+				if (
+					value.kind === "exists" &&
+					value.via.kind === "ancestor" &&
+					value.where?.kind === "eq" &&
+					value.where.left.kind === "term" &&
+					value.where.left.term.kind === "prop" &&
+					value.where.left.term.searchAncestorCaseId
+				)
+					return call(
+						"ancestor-id",
+						relation(value.via),
+						expression(value.where.right),
+					);
 				return call(
 					value.kind,
 					relation(value.via),

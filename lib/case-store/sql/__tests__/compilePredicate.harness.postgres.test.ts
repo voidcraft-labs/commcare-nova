@@ -1536,6 +1536,8 @@ test("reads and runs native Search JSON with fixed and device-supplied values", 
 		["two", { village: "2" }],
 		["word", { village: "blue" }],
 		["compound", { village: "prefix-blue" }],
+		["day-shift", { village: "2026-12-07" }],
+		["month-shift", { village: "2027-02-06" }],
 	]);
 	const doc = csqlVectorDoc();
 	const env = rowEnv(doc);
@@ -1552,12 +1554,20 @@ test("reads and runs native Search JSON with fixed and device-supplied values", 
 		[`fuzzy-match(village, (unwrap-list('"blue"')))`, ["word"]],
 		[`village = double(unwrap-list('1'))`, ["decimal"]],
 		[
+			`village = date-add('2026-12-06', (unwrap-list('"days"')), 1)`,
+			["day-shift"],
+		],
+		[
+			`village = date-add('2026-12-06', 'months', (unwrap-list('2')))`,
+			["month-shift"],
+		],
+		[
 			`@status = unwrap-list('1e400')`,
-			["compound", "decimal", "one", "two", "word"],
+			["compound", "day-shift", "decimal", "month-shift", "one", "two", "word"],
 		],
 		[
 			`@status = unwrap-list('NaN')`,
-			["compound", "decimal", "one", "two", "word"],
+			["compound", "day-shift", "decimal", "month-shift", "one", "two", "word"],
 		],
 	] as const) {
 		const read = readSearchFilterRow(csqlRow(query), filter, env);
@@ -1596,6 +1606,74 @@ test("reads and runs native Search JSON with fixed and device-supplied values", 
 		{ types: condition },
 	);
 	expect(await matchedIds(db, folded, ctx)).toEqual(["compound"]);
+});
+
+test("a native ancestor ID filter follows stored references without an indexed terminal case", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["member", {}],
+		["visitor", {}],
+		["unrelated", {}],
+	]);
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				case_id: "house",
+				case_type: "household",
+				app_id: APP_ID,
+				project_id: OWNER_ID,
+			}),
+		)
+		.execute();
+	await db
+		.insertInto("case_indices")
+		.values([
+			{
+				case_id: "member",
+				ancestor_id: "house",
+				target_case_type: "household",
+				identifier: "parent",
+				relationship: "child",
+				depth: 1,
+			},
+			{
+				case_id: "house",
+				ancestor_id: "one",
+				target_case_type: "region",
+				identifier: "district",
+				relationship: "child",
+				depth: 1,
+			},
+			{
+				case_id: "visitor",
+				ancestor_id: "two",
+				target_case_type: "region",
+				identifier: "parent",
+				relationship: "child",
+				depth: 1,
+			},
+		])
+		.execute();
+	const doc = csqlVectorDoc();
+	const env = rowEnv(doc);
+	const filter = rowContext(doc);
+	for (const [query, ids] of [
+		[`parent/district/@case_id = 'one'`, ["member"]],
+		[`parent/@case_id = unwrap-list('["one", "two"]')`, ["visitor"]],
+		[`parent/@case_id = unwrap-list('{"two":1}')`, ["visitor"]],
+		[`parent/district/@case_id = 'two'`, []],
+	] as const) {
+		const read = readSearchFilterRow(csqlRow(query), filter, env);
+		if (!read.ok) throw new Error(JSON.stringify({ query, read }));
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{ segments: {}, choices: {} },
+			{ types: filter },
+		);
+		expect(await matchedIds(db, folded), query).toEqual(ids);
+	}
 });
 
 test("boolean operators and self quantifiers preserve grouping, and a negation keeps the row that lacks the property", async ({

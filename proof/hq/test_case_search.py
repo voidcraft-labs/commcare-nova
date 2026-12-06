@@ -65,6 +65,41 @@ def test_a_related_case_filter_needs_the_flag_in_a_case_search_context(hq, core_
     assert gate_reads and not any(gate_reads)
 
 
+def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.es.case_search import case_search_adapter
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    with hq_check(Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_ADVANCED"}))) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("seed ancestor identifier search", b"ancestor ID"):
+            submit_case_blocks([
+                CaseBlock(case_id="one", create=True, case_type="region", case_name="One", owner_id="worker").as_text(),
+                CaseBlock(case_id="two", create=True, case_type="region", case_name="Two", owner_id="worker").as_text(),
+                CaseBlock(case_id="house", create=True, case_type="household", case_name="House",
+                          owner_id="worker", index={"district": ("region", "one")}).as_text(),
+                CaseBlock(case_id="member", create=True, case_type="patient", case_name="Member",
+                          owner_id="worker", index={"parent": ("household", "house")}).as_text(),
+                CaseBlock(case_id="visitor", create=True, case_type="patient", case_name="Visitor",
+                          owner_id="worker", index={"parent": ("region", "two")}).as_text(),
+            ], state.domain, user_id="worker", device_id="proof")
+            # Leave the case receiver's real edges intact. A terminal may be
+            # absent from the Search index even though the related case is.
+            case_search_adapter.bulk_index(
+                [CommCareCase.objects.get_case(case_id, state.domain)
+                 for case_id in ["house", "member", "visitor"]],
+                refresh=True,
+            )
+        def found(expression):
+            return {hit["_id"] for hit in _built_search(state, (("_xpath_query", expression),)).run().raw_hits}
+
+        assert found("parent/district/@case_id = 'one'") == {"member"}
+        assert found("""parent/@case_id = unwrap-list('["one", "two"]')""") == {"visitor"}
+        assert found("""parent/@case_id = unwrap-list('{"two":1}')""") == {"visitor"}
+        assert found("parent/district/@case_id = 'two'") == set()
+
+
 @pytest.mark.parametrize("prop", ["date_opened", "closed_on", "last_modified"])
 def test_a_blank_or_numeric_date_comparison_is_refused(hq, core_runner, prop):
     from corehq.apps.case_search.exceptions import CaseFilterError

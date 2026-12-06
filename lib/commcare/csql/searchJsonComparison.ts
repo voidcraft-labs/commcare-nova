@@ -14,7 +14,11 @@ import {
 	searchJsonTerms,
 	searchJsonTruthy,
 } from "@/lib/domain/expression/searchJson";
-import type { ComparisonKind, Expression } from "@/lib/domain/expression/types";
+import {
+	type ComparisonKind,
+	DATE_ADD_INTERVALS,
+	type Expression,
+} from "@/lib/domain/expression/types";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 
 type ValueList = Extract<Expression, { kind: "value-list" }>;
@@ -28,6 +32,7 @@ export function rejectedSearchJsonFunction(
 		| "datetime"
 		| "double"
 		| "quantity"
+		| "interval"
 		| "fuzzy"
 		| "fuzzy-date"
 		| "ancestor-id",
@@ -47,6 +52,8 @@ export function rejectedSearchJsonFunction(
 			typeof value !== "string" &&
 			!(value && typeof value === "object" && value.kind === "object")
 		);
+	if (consumer === "interval")
+		return !DATE_ADD_INTERVALS.some((interval) => interval === value);
 	if (value === null) return true;
 	if (typeof value === "string") return false;
 	if (consumer === "fuzzy-date") return true;
@@ -79,6 +86,12 @@ export function rejectedSearchJsonComparison(
 	anchor: Expression,
 	list: ValueList,
 ): boolean {
+	if (
+		anchor.kind === "term" &&
+		anchor.term.kind === "prop" &&
+		anchor.term.searchAncestorCaseId
+	)
+		return rejectedSearchJsonFunction(list, "ancestor-id");
 	if (!list.nativeJson || anchor.kind !== "term") return false;
 	const property =
 		anchor.term.kind === "prop" && !anchor.term.searchStoredKey

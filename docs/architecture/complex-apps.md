@@ -1702,6 +1702,26 @@ reads that function name as a path after a comma. Native Core-to-HQ payload
 proofs cover the conversion, calendar result and nested argument structure;
 `lib/commcare/CLAUDE.md` owns the emission detail.
 
+An imported Search condition can keep a JSON list, scalar or term object. The
+reader preserves the written numeric token, and a worker's Search answer can
+supply part of that JSON. Preview substitutes the answer in the written
+position, parses the complete value, and applies the same consumer rules as
+HQ. An empty member of a term list is an exact empty term. An empty scalar on
+an ordinary property also finds cases where the property is absent. Date
+shifts can read the interval from a calculated value. A month or year shift
+requires a whole quantity.
+
+A direct comparison with an ancestor's case ID starts from the IDs written
+in the Search request. It can match a stored link when the destination case
+is absent from the Search index. Intermediate cases in a chain still have to
+be indexed. This form needs no related-case flag. Conditions on ancestors'
+properties still read the destination and use that flag.
+
+The pinned HQ and Elasticsearch proofs live in
+`proof/native/test_csql_payload.py` and `proof/hq/test_case_search.py`.
+The real Postgres compiler harness starts with the same HQ condition strings
+and checks the reader, clause fold and matched case IDs together.
+
 A simple text Search prompt can use a comparison of two session identities to choose its starting value. Core and Preview compare the worker name, worker ID and device ID numerically.
 
 Static search-value reachability follows emitted Core equality: null literals

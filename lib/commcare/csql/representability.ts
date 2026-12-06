@@ -383,6 +383,20 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 			return;
 		case "exists":
 		case "missing":
+			if (
+				node.kind === "exists" &&
+				node.via.kind === "ancestor" &&
+				node.where?.kind === "eq" &&
+				node.where.left.kind === "term" &&
+				node.where.left.term.kind === "prop" &&
+				node.where.left.term.searchAncestorCaseId
+			)
+				checkDecodedJsonFunction(
+					node.where.right,
+					"ancestor-id",
+					[...path, "where", "right"],
+					issues,
+				);
 			if (node.via.kind === "self")
 				issues.push({
 					reason: "self-relation-not-queryable",
@@ -628,6 +642,13 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 				[...path, "quantity"],
 				issues,
 			);
+			if (typeof node.interval !== "string")
+				checkDecodedJsonFunction(
+					node.interval,
+					"interval",
+					[...path, "interval"],
+					issues,
+				);
 			if (
 				(node.interval === "months" || node.interval === "years") &&
 				!isRepresentableCalendarDateAddQuantity(node.quantity)
