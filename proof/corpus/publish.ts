@@ -1,4 +1,5 @@
 import type { InstallationProfileBinding } from "@/lib/commcare/wireIdentity";
+import { readRetainedAssignedAudience } from "./retainedAssignedAudience";
 
 /**
  * What Nova's publish sends CommCare HQ for one corpus document, captured
@@ -1011,82 +1012,96 @@ interface PreparedDocument {
  * writes to (`lookupTarget`), so a table CommCare HQ manages there is left
  * out of its workbook. A document that is not admitted at all throws.
  */
-function exportBoundary(
+async function exportBoundary(
 	source: PublishDocument,
 	mode: CaptureExportMode,
 	attachmentTarget: AttachmentUrlTarget | null,
 	lookupTarget?: LookupTarget,
 	heldMediaPaths?: ReadonlyMap<MediaAssetId, string>,
 ) {
+	const audience =
+		mode === "hq-upload" &&
+		lookupTarget?.server === PROOF_SERVER &&
+		source.retainedDirectory
+			? await readRetainedAssignedAudience(
+					source.retainedDirectory,
+					lookupTarget.domain,
+				)
+			: undefined;
 	const doc = hydrateAdmittedDocument({
 		id: source.id,
 		doc: source.doc,
 		...(source.lookup !== undefined && { lookup: source.lookup }),
 	});
-	return prepareExportBoundaryWithReads(
-		{
-			mode,
-			access: {
-				projectId: projectOf(source),
-				role: "editor",
-				actorUserId: PROOF_PROJECT,
+	const prepare = () =>
+		prepareExportBoundaryWithReads(
+			{
+				mode,
+				access: {
+					projectId: projectOf(source),
+					role: "editor",
+					actorUserId: PROOF_PROJECT,
+				},
+				doc,
+				compiledAtSeq: source.compiledAtSeq,
+				attachmentTarget,
+				...(lookupTarget !== undefined && { lookupTarget }),
+				...(audience && { assignedChoiceTarget: audience.target }),
+				...(heldMediaPaths !== undefined && { heldMediaPaths }),
 			},
-			doc,
-			compiledAtSeq: source.compiledAtSeq,
-			attachmentTarget,
-			...(lookupTarget !== undefined && { lookupTarget }),
-			...(heldMediaPaths !== undefined && { heldMediaPaths }),
-		},
-		{
-			lookupFixtureData: async (_scope, tableIds) =>
-				lookupFixtureData(source, tableIds),
-			lookupFixtureIndex: async (_scope, table) => {
-				const directory = source.retainedDirectory;
-				if (!directory)
-					throw new Error(
-						`No retained HQ table schema for ${source.id}/${table.tag}`,
+			{
+				lookupFixtureData: async (_scope, tableIds) =>
+					lookupFixtureData(source, tableIds),
+				lookupFixtureIndex: async (_scope, table) => {
+					const directory = source.retainedDirectory;
+					if (!directory)
+						throw new Error(
+							`No retained HQ table schema for ${source.id}/${table.tag}`,
+						);
+					const captured = async (name: string) =>
+						JSON.parse(await readFile(join(directory, name), "utf8"));
+					const listing = JSON.parse(
+						(await captured("lookup-tables.json")).body,
 					);
-				const captured = async (name: string) =>
-					JSON.parse(await readFile(join(directory, name), "utf8"));
-				const listing = JSON.parse((await captured("lookup-tables.json")).body);
-				const entries = listing.objects.filter(
-					(item: { tag: string }) => item.tag === table.tag,
-				);
-				const schemas = (await captured("tables.json")).filter(
-					(item: { tag: string }) => item.tag === table.tag,
-				);
-				if (
-					entries.length !== 1 ||
-					entries[0].id !== table.hq?.remoteId ||
-					schemas.length !== 1 ||
-					schemas[0].is_global !== true
-				)
-					throw new Error(
-						`No matching global HQ table for ${source.id}/${table.tag}`,
+					const entries = listing.objects.filter(
+						(item: { tag: string }) => item.tag === table.tag,
 					);
-				const fields: { name: string; is_indexed: boolean }[] =
-					schemas[0].fields;
-				if (
-					fields.length !== table.columns.length ||
-					fields.some(
-						(field, i) =>
-							field.name !== table.columns[i].wireName ||
-							typeof field.is_indexed !== "boolean",
+					const schemas = (await captured("tables.json")).filter(
+						(item: { tag: string }) => item.tag === table.tag,
+					);
+					if (
+						entries.length !== 1 ||
+						entries[0].id !== table.hq?.remoteId ||
+						schemas.length !== 1 ||
+						schemas[0].is_global !== true
 					)
-				)
-					throw new Error(
-						`Different HQ field schema for ${source.id}/${table.tag}`,
+						throw new Error(
+							`No matching global HQ table for ${source.id}/${table.tag}`,
+						);
+					const fields: { name: string; is_indexed: boolean }[] =
+						schemas[0].fields;
+					if (
+						fields.length !== table.columns.length ||
+						fields.some(
+							(field, i) =>
+								field.name !== table.columns[i].wireName ||
+								typeof field.is_indexed !== "boolean",
+						)
+					)
+						throw new Error(
+							`Different HQ field schema for ${source.id}/${table.tag}`,
+						);
+					return withFixtureIndex(
+						table,
+						new Set(fields.filter((f) => f.is_indexed).map((f) => f.name)),
 					);
-				return withFixtureIndex(
-					table,
-					new Set(fields.filter((f) => f.is_indexed).map((f) => f.name)),
-				);
+				},
+				mediaRows: async (ids) => mediaRows(source, ids),
+				mediaManifest: (manifestDoc, _projectId, held) =>
+					mediaManifest(source, manifestDoc, held),
 			},
-			mediaRows: async (ids) => mediaRows(source, ids),
-			mediaManifest: (manifestDoc, _projectId, held) =>
-				mediaManifest(source, manifestDoc, held),
-		},
-	);
+		);
+	return audience ? audience.replay(prepare) : prepare();
 }
 
 /**

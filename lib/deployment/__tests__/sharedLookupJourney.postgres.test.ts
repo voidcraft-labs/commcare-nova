@@ -2453,34 +2453,14 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 					})),
 					{ user_id: "editor-on-hq", user_name: publisherUsername },
 				]);
-			if (
-				request.method === "GET" &&
-				url.pathname === `/a/${key.domain}/api/user/v1/`
-			)
-				return roster(
-					workers
-						.filter(({ worker }) => worker !== "east")
-						.map(({ workerId, username }) => ({
-							id: workerId,
-							username,
-							primary_location: null,
-						})),
-				);
-			if (
-				request.method === "GET" &&
-				url.pathname === `/a/${key.domain}/api/user/v1/east-worker/`
-			) {
-				const head = workers.find(({ worker }) => worker === "east");
+			if (url.pathname.startsWith(`/a/${key.domain}/api/user/v1/`))
 				return {
-					status: 200,
+					status: 400,
 					contentType: "application/json",
 					body: JSON.stringify({
-						id: head?.workerId,
-						username: head?.username,
-						primary_location: null,
+						error: "The worker has an empty email attribute.",
 					}),
 				};
-			}
 			if (
 				request.method === "GET" &&
 				url.pathname === `/a/${key.domain}/api/web-user/v1/`
@@ -2620,16 +2600,6 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 				}),
 			});
 			const root = `/a/${key.domain}`;
-			serve(
-				`${root}/api/user/v1/?limit=100`,
-				roster(
-					workers.map(({ workerId, username }) => ({
-						id: workerId,
-						username,
-						primary_location: null,
-					})),
-				),
-			);
 			serve(
 				`${root}/api/domain_usernames/v1/?limit=1000`,
 				roster([

@@ -203,130 +203,126 @@ export async function readHqMobileLookupPrincipals(
 ): Promise<MobileDirectory> {
 	if (!isValidDomainSlug(domain)) return INVALID_DOMAIN_SLUG;
 	const root = `${hqDomainPath(domain)}/api`;
-	const firstUrl = `${root}/user/v1/?limit=100`;
-	// The backed search has a finite offset window. Past it this list alone
-	// cannot establish absence. The caller must establish population completeness
-	// before turning any verified individual restore into a general receipt.
-	const result = await readHqCollection(creds, {
-		label: "active mobile lookup audience",
-		firstUrl,
-		maxRows: 10_000,
-		maxPages: 100,
-		maxBytes: 32 * 1024 * 1024,
-		cancel,
-		deadline: "page",
-		row: mobileRecord,
-		identity: (row) => row.userId,
-	});
-	if ("success" in result || ("kind" in result && result.by !== "rows"))
-		return result;
-	const indexed = "kind" in result ? [] : result.rows;
+	const directory = await readCouchUserDirectory(creds, root, cancel);
+	if ("success" in directory || "kind" in directory) return directory;
 	try {
-		const directory = await readCouchUserDirectory(creds, root, cancel);
-		if ("success" in directory || "kind" in directory) return directory;
-		try {
-			const actor = creds.username.toLowerCase();
-			const checkpoint = actor.includes("@")
-				? directory.rows.findIndex(({ name }) => name === actor)
-				: -1;
-			if (checkpoint < 0) {
-				// An enterprise administrator can authenticate without a
-				// direct membership. Reconcile both indexed mobile cohorts
-				// against the live, ordered directory in that case.
-				const active =
-					"kind" in result
-						? await readMobileBeyondSearchWindow(
-								creds,
-								root,
-								result.totalCount,
-								needPlaces,
-								cancel,
-							)
-						: indexed;
-				if ("success" in active || "kind" in active) return active;
-				const archived = await readIndexedArchivedMobiles(creds, root, cancel);
-				if ("success" in archived || "kind" in archived) return archived;
-				try {
-					const byId = new Map(
-						directory.rows.map((entry, index) => [
-							entry.userId,
-							{ ...entry, index },
-						]),
-					);
-					const activeById = new Map(
-						active.map((entry) => [entry.userId, entry]),
-					);
-					const archivedById = new Map(
-						archived.rows.map((entry) => [entry.userId, entry]),
-					);
-					const firstArchived = archived.rows.reduce(
-						(first, { userId }) =>
-							Math.min(first, byId.get(userId)?.index ?? -1),
-						directory.rows.length,
-					);
-					const identityMatches = (
-						{ userId, name }: (typeof directory.rows)[number],
-						row: HqMobileLookupPrincipal | { username: string },
-					) =>
-						byId.has(userId) &&
-						row.username === `${name}@${domain}.commcarehq.org`;
-					if (
-						active.some((entry) => {
-							const row = byId.get(entry.userId);
-							return (
-								!row ||
-								row.index >= firstArchived ||
-								!identityMatches(row, entry)
-							);
-						}) ||
-						archived.rows.some((entry) => {
-							const row = byId.get(entry.userId);
-							return !row || !identityMatches(row, entry);
-						}) ||
-						directory.rows.some(
-							(entry) =>
-								!entry.name.includes("@") &&
-								!activeById.has(entry.userId) &&
-								!archivedById.has(entry.userId),
-						)
-					)
-						return HQ_LIST_MOVED;
-					return active;
-				} finally {
-					giveBackHeld("text", archived.bytes);
-				}
-			}
+		const actor = creds.username.toLowerCase();
+		if (
+			actor.includes("@") &&
+			directory.rows.some(({ name }) => name === actor)
+		) {
+			// A direct Web member anchors the active mobile segment of the live
+			// directory. The email required by HQ's User API is optional for
+			// mobile workers. Use the roster's ID and name for verified restores.
 			const firstWeb = directory.rows.findIndex(({ name }) =>
 				name.includes("@"),
 			);
 			const prefix = directory.rows.slice(0, firstWeb);
-			const indexedById = new Map(
-				indexed.map((entry) => [entry.userId, entry]),
-			);
-			const current = await mapWithConcurrency(prefix, 4, async (entry) => {
-				const prior = indexedById.get(entry.userId);
-				const expected = `${entry.name}@${domain}.commcarehq.org`;
-				if (prior?.username === expected && !needPlaces) return prior;
+			const active = await mapWithConcurrency(prefix, 4, async (entry) => {
+				const username = `${entry.name}@${domain}.commcarehq.org`;
+				if (!needPlaces)
+					return { userId: entry.userId, username, primaryLocationId: null };
 				const found = await readCurrentMobilePrincipal(
 					creds,
 					root,
 					entry,
 					cancel,
 				);
-				if ("success" in found) return found;
-				return found.username === expected ? found : HQ_LIST_MOVED;
+				return "success" in found || found.username === username
+					? found
+					: HQ_LIST_MOVED;
 			});
-			const active: HqMobileLookupPrincipal[] = [];
-			for (const member of current) {
-				if ("success" in member) return member;
-				active.push(member);
+			const result: HqMobileLookupPrincipal[] = [];
+			for (const entry of active) {
+				if ("success" in entry) return entry;
+				result.push(entry);
 			}
-			return active;
+			return result;
+		}
+		// Enterprise administrators may have no direct project membership.
+		// Reconcile both indexed worker cohorts against the live directory.
+		const firstUrl = `${root}/user/v1/?limit=100`;
+		// The backed search has a finite offset window. Past it this list alone
+		// cannot establish absence. The caller must establish population completeness
+		// before turning any verified individual restore into a general receipt.
+		const result = await readHqCollection(creds, {
+			label: "active mobile lookup audience",
+			firstUrl,
+			maxRows: 10_000,
+			maxPages: 100,
+			maxBytes: 32 * 1024 * 1024,
+			cancel,
+			deadline: "page",
+			row: mobileRecord,
+			identity: (row) => row.userId,
+		});
+		if ("success" in result || ("kind" in result && result.by !== "rows"))
+			return result;
+		try {
+			const active =
+				"kind" in result
+					? await readMobileBeyondSearchWindow(
+							creds,
+							root,
+							result.totalCount,
+							needPlaces,
+							cancel,
+						)
+					: result.rows;
+			if ("success" in active || "kind" in active) return active;
+			const archived = await readIndexedArchivedMobiles(creds, root, cancel);
+			if ("success" in archived || "kind" in archived) return archived;
+			try {
+				const byId = new Map(
+					directory.rows.map((entry, index) => [
+						entry.userId,
+						{ ...entry, index },
+					]),
+				);
+				const activeById = new Map(
+					active.map((entry) => [entry.userId, entry]),
+				);
+				const archivedById = new Map(
+					archived.rows.map((entry) => [entry.userId, entry]),
+				);
+				const firstArchived = archived.rows.reduce(
+					(first, { userId }) => Math.min(first, byId.get(userId)?.index ?? -1),
+					directory.rows.length,
+				);
+				const identityMatches = (
+					{ userId, name }: (typeof directory.rows)[number],
+					row: HqMobileLookupPrincipal | { username: string },
+				) =>
+					byId.has(userId) &&
+					row.username === `${name}@${domain}.commcarehq.org`;
+				if (
+					active.some((entry) => {
+						const row = byId.get(entry.userId);
+						return (
+							!row || row.index >= firstArchived || !identityMatches(row, entry)
+						);
+					}) ||
+					archived.rows.some((entry) => {
+						const row = byId.get(entry.userId);
+						return !row || !identityMatches(row, entry);
+					}) ||
+					directory.rows.some(
+						(entry) =>
+							!entry.name.includes("@") &&
+							!activeById.has(entry.userId) &&
+							!archivedById.has(entry.userId),
+					)
+				)
+					return HQ_LIST_MOVED;
+				return active;
+			} finally {
+				giveBackHeld("text", archived.bytes);
+			}
 		} finally {
-			giveBackHeld("text", directory.bytes);
+			if (!("kind" in result)) giveBackHeld("text", result.bytes);
 		}
 	} finally {
-		if (!("kind" in result)) giveBackHeld("text", result.bytes);
+		giveBackHeld("text", directory.bytes);
 	}
 }
 
