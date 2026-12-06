@@ -194,10 +194,21 @@ export function searchIndexedTemporalValue(
 export function searchServerDoubleText(text: string): number | undefined {
 	const temporal = searchIndexedTemporalValue(text, false);
 	if (temporal?.kind === "date") return Date.parse(temporal.value) / DAY_MS;
-	if (temporal?.kind === "datetime")
-		return temporal.zoned
-			? (temporal.epochSecond + temporal.microsecond / 1000000) / 86400
-			: undefined;
+	if (temporal?.kind === "datetime") {
+		if (!temporal.zoned) return undefined;
+		// Python's timedelta.total_seconds rounds from the signed integer
+		// number of microseconds. Adding a fraction to a negative epoch
+		// second first loses precision on either side of midnight.
+		const unit = 1000000n;
+		const microseconds =
+			BigInt(temporal.epochSecond) * unit + BigInt(temporal.microsecond);
+		const negative = microseconds < 0n;
+		const magnitude = negative ? -microseconds : microseconds;
+		const fraction = (magnitude % unit).toString().padStart(6, "0");
+		return (
+			Number(`${negative ? "-" : ""}${magnitude / unit}.${fraction}`) / 86400
+		);
+	}
 	return searchIndexedNumericValue(text);
 }
 

@@ -3,6 +3,8 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { simpleSearchInputDef } from "@/lib/domain";
 import {
 	ancestorPath,
+	arith,
+	double,
 	eq,
 	exists,
 	gte,
@@ -71,6 +73,20 @@ const choices = (reads: CsqlRuntimeReads, ...taken: boolean[]) =>
 	);
 
 describe("foldCsqlRuntime", () => {
+	it("keeps a device calculation quoted inside a server double", () => {
+		const stamp = prop("patient", "bmi");
+		const condition = eq(
+			stamp,
+			double(arith("+", term(literal(20200406)), term(literal(1)))),
+		);
+		expect(
+			fold(condition, (reads) => ({
+				segments: segments(reads, "20200407"),
+				choices: {},
+			})),
+		).toEqual(eq(stamp, double(term(literal("20200407")))));
+	});
+
 	it("makes a runtime value a literal of its node's type", () => {
 		const predicate = gte(prop("patient", "visit_date"), today());
 		expect(

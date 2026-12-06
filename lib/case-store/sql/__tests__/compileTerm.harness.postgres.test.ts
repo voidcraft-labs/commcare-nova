@@ -5,8 +5,11 @@ import type { CaseType } from "@/lib/domain";
 import {
 	ancestorPath,
 	between,
+	dateCoerce,
 	dateLiteral,
+	datetimeCoerce,
 	datetimeLiteral,
+	double,
 	eq,
 	formField,
 	gt,
@@ -240,27 +243,30 @@ test("Search keeps the native floating keyword from an explicit double", async (
 	await db
 		.insertInto("cases")
 		.values(
-			["3", "3.0", "0.0", "-0.0", "1.0"].map((value) =>
-				makeCaseRow({
-					case_id: value,
-					app_id: APP_ID,
-					project_id: PROJECT_ID,
-					properties: JSON.stringify({ registered_at: value }),
-				}),
+			["3", "3.0", "0.0", "-0.0", "1.0", "-1.1574074074074074E-11"].map(
+				(value) =>
+					makeCaseRow({
+						case_id: value,
+						app_id: APP_ID,
+						project_id: PROJECT_ID,
+						properties: JSON.stringify({ registered_at: value }),
+					}),
 			),
 		)
 		.execute();
 	const ctx = makeCtx(db, { currentCaseType: "patient" });
 	const stamp = term(prop("patient", "registered_at"));
 	for (const [input, expected] of [
-		["3", "3.0"],
-		["-0", "-0.0"],
-		["1970-01-02", "1.0"],
-	]) {
-		const condition = eq(stamp, {
-			kind: "double",
-			value: term(literal(input)),
-		});
+		[term(literal("3")), "3.0"],
+		[term(literal("-0")), "-0.0"],
+		[term(literal("1970-01-02")), "1.0"],
+		[double(term(literal("1970-01-02"))), "1.0"],
+		[double(term(literal("-0"))), "-0.0"],
+		[dateCoerce(term(literal("1970-01-02"))), "1.0"],
+		[datetimeCoerce(term(literal("1970-01-02T00:00:00Z"))), "1.0"],
+		[term(literal("1969-12-31T23:59:59.999999Z")), "-1.1574074074074074E-11"],
+	] as const) {
+		const condition = eq(stamp, double(input));
 		const matches = await db
 			.selectFrom("cases as c")
 			.select("c.case_id")
@@ -296,6 +302,8 @@ test("Search matches HQ’s exact UTC spelling for a datetime function on a text
 	for (const [input, expected] of [
 		["2026-04-07T09:00:00Z", values[0]],
 		["2026-04-07T10:00:00.123+01:00", values[1]],
+		["2026-04-07🕒09:00:00Z", values[0]],
+		["2026-W15-2T09:00:00Z", values[0]],
 	]) {
 		const condition = eq(term(prop("patient", "nickname")), {
 			kind: "datetime-coerce",
