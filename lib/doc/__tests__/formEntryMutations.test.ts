@@ -174,6 +174,7 @@ describe("editing a form's incoming records and values", () => {
 				uuid: entry,
 				type: "followup",
 				name: "Shared visit",
+				id: "shared_visit",
 				shadowOf: {
 					form: formUuid,
 					selections: [calculated, ...other].map(replacementFormSelection),

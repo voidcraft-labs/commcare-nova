@@ -269,7 +269,7 @@ describe("a form check of a form that keeps its own opening choices", () => {
 			};
 			doc.formOrder[menu].push(shared);
 			doc.fieldOrder[shared] = [];
-			const actual = {
+			const actual: CaseRow = {
 				...person("replacement", "Emergency visit"),
 				case_type: source === "worker-record" ? "commcare-user" : "visit",
 				properties: source === "worker-record" ? { hq_user_id: "member" } : {},

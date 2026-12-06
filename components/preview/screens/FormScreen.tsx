@@ -70,7 +70,10 @@ import {
 } from "@/lib/domain/entryDatumSupplies";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	formSubmitWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { LanguageTag } from "@/lib/domain/localization";
 import {
@@ -1057,9 +1060,17 @@ function ReadyFormScreen({
 		"name",
 	);
 	const localizedFormName = useLocalizedText(formNameUnitId);
-	const submitLabel = useFormSubmitWording(formUuid, language.language);
+	const listingMenu = menuSource.doc.modules[moduleUuid]?.formsFromMenu
+		? moduleUuid
+		: undefined;
+	const submitLabel = useFormSubmitWording(
+		listingMenu ? undefined : formUuid,
+		language.language,
+	);
 	const submitWording = useWorkerWordingOverride(
-		generatedWordingId(formUuid ?? "missing", "submitButton"),
+		formUuid
+			? formSubmitWordingId(formUuid, listingMenu)
+			: generatedWordingId("missing", "submitButton"),
 	);
 	const formNameEditor = useTranslationUnitEditor(formNameUnitId);
 
@@ -4498,7 +4509,8 @@ function ReadyFormScreen({
 														platformRules.submitLabel,
 													)
 												: (submitWording ??
-													(form.submitLabel !== undefined
+													(listingMenu === undefined &&
+													form.submitLabel !== undefined
 														? (submitLabel ?? "Submit")
 														: runtimeMessage(language.language, "submit")))}
 									</button>

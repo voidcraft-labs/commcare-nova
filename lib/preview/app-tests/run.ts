@@ -2,6 +2,7 @@ import { CaptureSubmissionRejectedError } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
+import { formSubmitWording } from "@/lib/domain/formSubmitLabel";
 import {
 	assignedLocationUuids,
 	caseSelectionCardinality,
@@ -16,6 +17,7 @@ import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import {
 	type GeneratedWordingRole,
+	formSubmitWordingId,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import { languageDirection } from "@/lib/domain/languageRegistry";
@@ -840,7 +842,24 @@ async function observeAppTestWithEvaluation(
 							[
 								action,
 								(context.rules.submitLabel === "submit"
-									? controlText(context, screen.formUuid, "submitButton", true)
+									? (workerWording(
+											context.doc,
+											context.language,
+											formSubmitWordingId(
+												screen.formUuid,
+												context.doc.modules[screen.moduleUuid]?.formsFromMenu
+													? screen.moduleUuid
+													: undefined,
+											),
+											true,
+										) ??
+										(context.doc.modules[screen.moduleUuid]?.formsFromMenu
+											? undefined
+											: formSubmitWording(
+													context.doc,
+													screen.formUuid,
+													context.language,
+												)))
 									: undefined) ??
 									runtimeMessage(context.language, context.rules.submitLabel),
 							],

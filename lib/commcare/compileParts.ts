@@ -1915,6 +1915,11 @@ function compileArchive(
 	const wording = generatedWordingKeys(authoredDoc, plan);
 	for (const [key, id] of Object.entries(columnWordings)) wording.set(key, id);
 	const overrides = generatedWordingOverrides(authoredDoc, wording);
+	for (const values of Object.values(overrides))
+		for (const key of Object.keys(values))
+			if (key.endsWith(".submit_label") && !Object.hasOwn(appStrings, key))
+				appStrings[key] = "";
+
 	const generatedText = (
 		language: string,
 		key: string,

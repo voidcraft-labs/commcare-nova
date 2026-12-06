@@ -113,6 +113,67 @@ def test_same_labels_bind_by_label_only_in_the_controls_that_submit_labels(
                    "multi": "clinic_a clinic_a", "search": "clinic_b", "cycle": "clinic_b"}
 
 
+def test_active_listed_command_keeps_its_own_submit_wording(
+    hq, editor_driver, formplayer_runner, evidence,
+):
+    from corehq.apps.app_manager.models import ShadowModule
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from proof.editors.conftest import save_section
+
+    config = replace(CONFIG, flags={"APP_BUILDER_SHADOW_MODULES"})
+    base = replace(BASE, configuration=config)
+    with hq_check(config) as (unit, _):
+        author = Authoring(unit, {}, base.id, editor_driver, unit.operation)
+        app_id = _pages.new_app(author)
+        app_name = "Clinic visit routes"
+        _pages.rename_app(author, app_id, app_name)
+        _pages.turn_web_apps_on(author, app_id)
+        _pages.new_survey_module(author, app_id, name="Ordinary visits")
+
+        def form_source(name):
+            form = XFormBuilder(name)
+            form.new_question("note", "Original visit note", "string")
+            return form.tostring()
+
+        ops.upload_form_source(author, app_id, 0, 0, form_source, "Record visit")
+        app = operations.held_app(unit, app_id)
+        module = app.modules[0]
+        form = module.forms[0]
+        listed = app.add_module(ShadowModule.new_module("Clinic visits", "en"))
+        listed.source_module_id = module.unique_id
+        listed.shadow_module_version = 2
+        app.save()
+        app.ensure_module_unique_ids(should_save=True)
+        saved = save_section(editor_driver, unit, pages.MODULE_SETTINGS, app_id, listed.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        labels = {"forms.m0f0.submit_label": "Finish ordinary visit", "forms.m1f0.submit_label": "Send clinic visit"}
+        _pages.save_ui_translations(author, app_id, {"en": labels})
+        database = casedata.CaseDatabase(user_id=casedata.USER_ID, username=casedata.USERNAME,
+                                         user_data=(), cases=())
+
+        def exercise(stage):
+            with formplayer_hq.serve(unit, None, app_id, runner=formplayer_runner, database=database) as release:
+                for route, label in zip(("Ordinary visits", "Clinic visits"), labels.values(), strict=True):
+                    session = Session(release, editor_driver)
+                    run = session.run([
+                        *steps.open_app(app_name), *steps.choose(route), *steps.choose(form.name["en"]),
+                        *steps.arrive(form=True), steps.SCREEN,
+                    ])
+                    evidence(f"listed-submit-wording-{stage}-{route}", {"screens": run.screens})
+                    assert not run.page_errors, run.page_errors
+                    assert run.screens[-1]["form"]["submit"] == label, run.screens
+
+        exercise("original")
+        _, later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/note", "listed-submit-wording",
+        )
+        reopened = operations.held_app(unit, app_id)
+        assert reopened.translations["en"] | labels == reopened.translations["en"]
+        assert reopened.modules[1].source_module_id == module.unique_id
+        exercise("republished")
+        later_review()
+
+
 def _source(name):
     root = etree.fromstring(shared_table_journey.form_source(name).encode())
     translations = {}

@@ -15,6 +15,7 @@ import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { plainColumn, proseText, simpleSearchInputDef } from "@/lib/domain";
 import { count, literal, term } from "@/lib/domain/expression";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import { replacementFormSelection } from "@/lib/domain/formEntryCases";
 import type { Platform } from "@/lib/domain/platforms";
 import { createEvaluationApp } from "@/lib/preview/engine/__tests__/evaluationFixture";
 import { sectionEntryDoc } from "@/lib/preview/engine/__tests__/fixtures/sectionEntry";
@@ -25,6 +26,7 @@ import {
 	platformUnavailableSentence,
 	WEB_APPS_DEVICE_ID,
 } from "@/lib/preview/platform";
+import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import { loadFormEvaluationContext } from "../evaluationContext";
 
 const h = setupAppStateTestDb("authoring_evaluation_", {
@@ -49,6 +51,103 @@ function mcpRequest<Context extends object>(
 ): Context & { dataGrant: ProjectDataGrant } {
 	return { ...ctx, dataGrant: { kind: "session", sessionId: SESSION_ID } };
 }
+
+it("checks shared opening choices against the worker's filtered lists in real and scenario data", async () => {
+	const source = independentChoicesBlueprint("opening-choices");
+	const parent = Object.values(source.forms).find(
+		(form) => form.name === "Visit with assigned contact",
+	);
+	if (!parent?.caseSelections)
+		throw new Error("The fixture needs the shared form’s opening choices.");
+	const formUuid = testUuid("evaluation-shared-opening-filter");
+	const moduleUuid = source.moduleOrder[0];
+	source.forms[formUuid] = {
+		uuid: formUuid,
+		name: "Shared visit",
+		id: "shared_visit",
+		type: parent.type,
+		shadowOf: {
+			form: parent.uuid,
+			selections: parent.caseSelections.map(replacementFormSelection),
+		},
+	};
+	source.formOrder[moduleUuid].push(formUuid);
+	source.fieldOrder[formUuid] = [];
+	const appId = await h.seedAppWithBlueprint(source, {
+		owner: actor,
+		projectId,
+	});
+	const doc = { ...source, appId };
+	const schema = await withSchemaContext();
+	await schema.applySchemaChange({
+		appId,
+		caseType: "person",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	const store = await withProjectContext(projectId, actor, actor);
+	const worker = makeToolWorkspaceHarness(doc, {
+		appId,
+		userId: actor,
+		projectId,
+	}).workspace;
+	const add = (caseName: string) =>
+		store.insert({
+			appId,
+			row: {
+				case_type: "person",
+				case_name: caseName,
+				status: "open",
+				properties: {},
+			},
+		});
+	const bo = await add("Bo");
+	const ada = await add("Ada");
+	for (const scenario of [
+		undefined,
+		{
+			records: [
+				{ id: bo.caseId, caseType: "person", name: "Bo" },
+				{ id: ada.caseId, caseType: "person", name: "Ada" },
+			],
+		},
+	]) {
+		const evaluate = (assignedContact: string) =>
+			worker.invoke({
+				toolName: "evaluateForm",
+				execute: (ctx) =>
+					evaluateFormTool.execute(
+						{
+							formUuid,
+							moduleUuid,
+							answers: [{ path: "quick_note", value: "Completed the visit" }],
+							openingRecords: [
+								{ name: "Assigned contact", caseId: assignedContact },
+								{ name: "Person to visit", caseId: bo.caseId },
+							],
+							...(scenario && { scenario }),
+						},
+						mcpRequest(ctx),
+					),
+			});
+		const accepted = await evaluate(ada.caseId);
+		expect(accepted.data).toMatchObject({
+			valid: true,
+			proposedValues: { kind: "followup", caseIds: [ada.caseId] },
+		});
+		const excluded = await evaluate(bo.caseId);
+		expect(excluded.data).toMatchObject({
+			error:
+				"The record named for “Assigned contact” is unavailable on that list for this worker.",
+		});
+	}
+	const rows = await store.query({
+		reading: SEARCH_READING,
+		appId,
+		caseType: "person",
+	});
+	expect(rows).toHaveLength(2);
+	expect(rows.map((row) => row.properties)).toEqual([{}, {}]);
+});
 
 it("uses the authorized worker's records and makes no case or blueprint writes", async () => {
 	const source = await createEvaluationApp(
