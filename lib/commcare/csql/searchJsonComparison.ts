@@ -2,10 +2,13 @@ import {
 	searchJsonNumberIsInteger,
 	searchJsonNumberKeyword,
 } from "@/lib/domain/expression/numberLiteral";
+import { generateDatePermutations } from "@/lib/domain/expression/searchFuzzyDate";
 import {
 	searchesTopLevelCaseKeyword,
+	searchIndexedNumericValue,
 	searchIndexedTemporalValue,
 	searchIndexedValueKind,
+	searchServerDoubleText,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	parseSearchJson,
@@ -17,6 +20,7 @@ import {
 import {
 	type ComparisonKind,
 	DATE_ADD_INTERVALS,
+	type DateAddInterval,
 	type Expression,
 } from "@/lib/domain/expression/types";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
@@ -55,7 +59,21 @@ export function rejectedSearchJsonFunction(
 	if (consumer === "interval")
 		return !DATE_ADD_INTERVALS.some((interval) => interval === value);
 	if (value === null) return true;
-	if (typeof value === "string") return false;
+	if (typeof value === "string") {
+		switch (consumer) {
+			case "date":
+			case "datetime":
+				return searchIndexedTemporalValue(value, false, consumer) === undefined;
+			case "fuzzy-date":
+				return !generateDatePermutations(value).length;
+			case "double":
+				return searchServerDoubleText(value) === undefined;
+			case "quantity":
+				return searchIndexedNumericValue(value) === undefined;
+			default:
+				return false;
+		}
+	}
 	if (consumer === "fuzzy-date") return true;
 	if (typeof value === "boolean") return false;
 	if (value.kind !== "number") return true;
@@ -79,6 +97,32 @@ function fixedJsonOperand(expression: Expression): SearchJson | undefined {
 	return term.value;
 }
 
+/** The pinned server decides the interval after unwrapping the argument. */
+export function fixedSearchDateShiftInterval(
+	interval: DateAddInterval | Expression,
+): DateAddInterval | undefined {
+	const value =
+		typeof interval === "string"
+			? interval
+			: interval.kind === "value-list" &&
+					interval.nativeJson === "scalar" &&
+					!interval.jsonParts
+				? interval.items[0] && fixedJsonOperand(interval.items[0])
+				: fixedJsonOperand(interval);
+	return DATE_ADD_INTERVALS.find((unit) => unit === value);
+}
+
+export function rejectedSuppliedAncestorIds(value: Expression): boolean {
+	if (value.kind === "value-list")
+		return rejectedSearchJsonFunction(value, "ancestor-id");
+	if (value.kind === "double") return true;
+	return (
+		value.kind === "term" &&
+		value.term.kind === "literal" &&
+		(typeof value.term.value !== "string" || value.term.serverNumber === true)
+	);
+}
+
 /** Check fixed JSON against the particular native query that consumes it.
  * Some shapes are legal for one property and fail with another. */
 export function rejectedSearchJsonComparison(
@@ -91,7 +135,7 @@ export function rejectedSearchJsonComparison(
 		anchor.term.kind === "prop" &&
 		anchor.term.searchAncestorCaseId
 	)
-		return rejectedSearchJsonFunction(list, "ancestor-id");
+		return rejectedSuppliedAncestorIds(list);
 	if (!list.nativeJson || anchor.kind !== "term") return false;
 	const property =
 		anchor.term.kind === "prop" && !anchor.term.searchStoredKey

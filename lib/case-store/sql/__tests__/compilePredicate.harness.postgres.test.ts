@@ -1539,10 +1539,16 @@ test("reads and runs native Search JSON with fixed and device-supplied values", 
 		["day-shift", { village: "2026-12-07" }],
 		["month-shift", { village: "2027-02-06" }],
 	]);
+	await db
+		.updateTable("cases")
+		.set({ opened_on: new Date("2026-11-03T12:00:00Z") })
+		.where("case_id", "=", "day-shift")
+		.execute();
 	const doc = csqlVectorDoc();
 	const env = rowEnv(doc);
 	const filter = rowContext(doc);
 	const ctx = makeCtx(db, {
+		bindings: { projectTimeZone: "UTC" },
 		caseTypeSchemas: new Map(
 			(doc.caseTypes ?? []).map((type) => [type.name, type]),
 		),
@@ -1567,6 +1573,10 @@ test("reads and runs native Search JSON with fixed and device-supplied values", 
 		],
 		[
 			`@status = unwrap-list('NaN')`,
+			["compound", "day-shift", "decimal", "month-shift", "one", "two", "word"],
+		],
+		[
+			`@status = double(unwrap-list('Infinity'))`,
 			["compound", "day-shift", "decimal", "month-shift", "one", "two", "word"],
 		],
 	] as const) {
@@ -1606,6 +1616,31 @@ test("reads and runs native Search JSON with fixed and device-supplied values", 
 		{ types: condition },
 	);
 	expect(await matchedIds(db, folded, ctx)).toEqual(["compound"]);
+	const dateRow = readSearchFilterRow(
+		`concat("date_opened = unwrap-list('", ${answer}, "')")`,
+		condition,
+		env,
+	);
+	if (!dateRow.ok) throw new Error(JSON.stringify(dateRow));
+	const dateReads = csqlRuntimeRow(
+		emitCsqlTree(dateRow.predicate, {
+			types: condition,
+			bindings: {
+				searchInputInstanceId: searchInputInstanceId(searchWireShape(config)),
+			},
+		}),
+	).reads;
+	const dateFilter = foldCsqlRuntime(
+		dateRow.predicate,
+		{
+			segments: Object.fromEntries(
+				dateReads.segments.map(({ key }) => [key, '"2026-11-03"']),
+			),
+			choices: {},
+		},
+		{ types: condition },
+	);
+	expect(await matchedIds(db, dateFilter, ctx)).toEqual(["day-shift"]);
 });
 
 test("a native ancestor ID filter follows stored references without an indexed terminal case", async ({
@@ -1614,6 +1649,8 @@ test("a native ancestor ID filter follows stored references without an indexed t
 	await seedProperties(db, [
 		["member", {}],
 		["visitor", {}],
+		["has-day-link", {}],
+		["has-true-link", {}],
 		["unrelated", {}],
 	]);
 	await db
@@ -1656,10 +1693,33 @@ test("a native ancestor ID filter follows stored references without an indexed t
 			},
 		])
 		.execute();
+	await db
+		.insertInto("case_indices")
+		.values([
+			{
+				case_id: "has-day-link",
+				ancestor_id: "1970-01-02",
+				target_case_type: "region",
+				identifier: "parent",
+				relationship: "child",
+				depth: 1,
+			},
+			{
+				case_id: "has-true-link",
+				ancestor_id: "true",
+				target_case_type: "region",
+				identifier: "parent",
+				relationship: "child",
+				depth: 1,
+			},
+		])
+		.execute();
 	const doc = csqlVectorDoc();
 	const env = rowEnv(doc);
 	const filter = rowContext(doc);
 	for (const [query, ids] of [
+		[`parent/@case_id = date(1)`, ["has-day-link"]],
+		[`parent/@case_id = unwrap-list('[true]')`, ["has-true-link"]],
 		[`parent/district/@case_id = 'one'`, ["member"]],
 		[`parent/@case_id = unwrap-list('["one", "two"]')`, ["visitor"]],
 		[`parent/@case_id = unwrap-list('{"two":1}')`, ["visitor"]],

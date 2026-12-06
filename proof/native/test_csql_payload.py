@@ -1129,6 +1129,12 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             "null-status": "@status = unwrap-list('null')",
             "mixed-casetype": """@case_type = unwrap-list('[1,"event"]')""",
             "array-temporal": "date_opened = unwrap-list('[1]')",
+            "nonfinite-double-status": "@status = double(unwrap-list('Infinity'))",
+            "nan-double-status": "@status = double(unwrap-list('NaN'))",
+            "invalid-composed-fuzzy-date": """fuzzy-date(term, (unwrap-list('"bogus"')))""",
+            "empty-decoded-date": """term = date(unwrap-list('""'))""",
+            "invalid-calculated-month-shift": """term = date-add('2026-12-06', (unwrap-list('"months"')), 1.5)""",
+            "escaped-text-list": r"""term = unwrap-list('["blue","\u0000"]')""",
             "overflow-status": "@status = unwrap-list('1e400')",
             "infinity-status": "@status = unwrap-list('Infinity')",
             "nan-status": "@status = unwrap-list('NaN')",
@@ -1197,3 +1203,10 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
     assert compound_results["date-add-decoded-interval"] == (True, ["day-shift"], None)
     assert compound_results["date-add-decoded-month-quantity"] == (True, ["month-shift"], None)
     assert compound_results["date-add-decoded-partial-month"][0:2] == (False, ERROR)
+
+    assert compound_results["nonfinite-double-status"] == (True, sorted([*values, "missing"]), None)
+    assert compound_results["nan-double-status"] == (True, sorted([*values, "missing"]), None)
+    assert compound_results["invalid-composed-fuzzy-date"][0:2] == (False, ERROR)
+    assert compound_results["empty-decoded-date"][0:2] == (False, ERROR)
+    assert compound_results["invalid-calculated-month-shift"][0:2] == (False, ERROR)
+    assert compound_results["escaped-text-list"] == (True, ["word"], None)

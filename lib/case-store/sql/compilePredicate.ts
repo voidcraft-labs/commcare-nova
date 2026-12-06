@@ -94,6 +94,10 @@ import {
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	generateDatePermutations,
+	SEARCH_DATE_TEXT_PATTERN,
+} from "@/lib/domain/expression/searchFuzzyDate";
+import {
 	searchesIndexedPropertyRange,
 	searchesTopLevelCaseKeyword,
 	searchIndexedComparison,
@@ -102,8 +106,10 @@ import {
 	searchIndexedValueKind,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
+	decodedSearchDoubleIsNonFinite,
 	needsEncodedSearchText,
 	parseSearchJson,
+	type SearchJson,
 	searchJsonTermObject,
 	searchJsonTerms,
 	searchJsonTruthy,
@@ -1168,6 +1174,8 @@ function compileMetadataKeywordEquality(
 	stored: AliasableExpression<unknown>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
+	if (property === "status" && decodedSearchDoubleIsNonFinite(right))
+		return eb(stored, "=", eb.val("open"));
 	const decided = decidedListItem(right, ctx);
 	const numericToken =
 		right.kind === "term" &&
@@ -1891,6 +1899,9 @@ function compileMatch(
 						propRead,
 						pred.value.term.value,
 						ctx.reading === "search",
+						pred.property.kind === "prop"
+							? pred.property.property
+							: "Search condition",
 					);
 				}
 				return compileDynamicFuzzyDate(
@@ -1954,25 +1965,14 @@ function compileLiteralFuzzyDate(
 	propRead: AliasableExpression<unknown>,
 	value: string,
 	indexed: boolean,
+	field: string,
 ): Expression<SqlBool> {
 	const permutations = generateDatePermutations(value);
-	if (permutations.length === 0) {
-		throw new Error(
-			[
-				"`compilePredicate`: `match` (mode `fuzzy-date`) requires a `YYYY-MM-DD` value.",
-				"",
-				`    expected: a string of the form 'YYYY-MM-DD' (month and day may be one or two digits)`,
-				`    got:      '${value}'`,
-				"",
-				"`fuzzy-date` splits the input on `-` and reads three numeric segments to",
-				"generate the digit-permutation set; values that do not match the",
-				"`YYYY-MM-DD` shape produce an empty permutation set, which would emit a",
-				"Postgres-syntax-invalid `<prop> IN ()`.",
-				"",
-				"Hint: use the date’s year-month-day text (e.g. `2024-03-05`).",
-			].join("\n"),
-		);
-	}
+	if (permutations.length === 0)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field,
+		});
 	return indexed
 		? sql<boolean>`${indexTokens(propRead)} && (${sql.val(permutations)}::text[] || ${indexTokens(sql.val(value))})`
 		: eb(
@@ -2035,10 +2035,6 @@ function compileDynamicFuzzyDate(
 	)`;
 }
 
-const SEARCH_DATE_TEXT_PATTERN =
-	"^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2}| [1-9])$";
-const searchDateText = new RegExp(SEARCH_DATE_TEXT_PATTERN);
-
 /** Strict Gregorian `%Y-%m-%d` check without a throwing `to_date` cast. */
 function isValidDynamicIsoDate(
 	value: AliasableExpression<string>,
@@ -2065,98 +2061,6 @@ function isValidDynamicIsoDate(
 			end
 		else false
 	end`;
-}
-
-/**
- * Generate CCHQ's 16 digit-permutation variants from a
- * `YYYY-MM-DD` string (year-decade reversals + month-string
- * reversals + day-string reversals), filtered to structurally
- * valid dates. JS's `Date.parse` is too permissive for parity
- * (accepts `2026-13-01`); the regex + range check matches CCHQ's
- * `datetime.strptime(value, '%Y-%m-%d')` strictness.
- */
-function generateDatePermutations(value: string): string[] {
-	const match = searchDateText.exec(value);
-	if (match === null) {
-		return [];
-	}
-	const [, year, month, day] = match;
-	if (!isValidDate(year, month, day)) {
-		return [];
-	}
-
-	// `reverse_decade` swaps the third and fourth year digits
-	// (`2026` → `2062`); `reverse_month` / `reverse_day` reverse
-	// two-digit strings (`12` → `21`).
-	const reverseDecade = `${year[0]}${year[1]}${year[3]}${year[2]}`;
-	const reverseMonth = [...month].reverse().join("");
-	const reverseDay = [...day].reverse().join("");
-
-	// CCHQ's literal 16-variant list. CCHQ's `boost_first=True` is
-	// an ES relevance signal; Postgres's `IN` returns a flat
-	// boolean, so list order is immaterial to the row set.
-	const candidates = [
-		value,
-		`${year}-${day}-${month}`,
-		`${year}-${reverseMonth}-${day}`,
-		`${year}-${day}-${reverseMonth}`,
-		`${year}-${month}-${reverseDay}`,
-		`${year}-${reverseDay}-${month}`,
-		`${year}-${reverseMonth}-${reverseDay}`,
-		`${year}-${reverseDay}-${reverseMonth}`,
-		`${reverseDecade}-${month}-${day}`,
-		`${reverseDecade}-${day}-${month}`,
-		`${reverseDecade}-${reverseMonth}-${day}`,
-		`${reverseDecade}-${day}-${reverseMonth}`,
-		`${reverseDecade}-${month}-${reverseDay}`,
-		`${reverseDecade}-${reverseDay}-${month}`,
-		`${reverseDecade}-${reverseMonth}-${reverseDay}`,
-		`${reverseDecade}-${reverseDay}-${reverseMonth}`,
-	];
-
-	// CCHQ filters via `[p for p in permutations if
-	// validate_date(p)]`; same filter here. The `Set` deduplicates
-	// the variants that collapse to the same string (e.g.
-	// `2026-11-11`'s many self-equal swaps).
-	return Array.from(
-		new Set(
-			candidates.filter((p) => {
-				const m = searchDateText.exec(p);
-				return m !== null && isValidDate(m[1], m[2], m[3]);
-			}),
-		),
-	);
-}
-
-/**
- * Calendar-day validation: month 1-12, day 1-(month length with
- * Gregorian leap-year). Mirrors CCHQ's
- * `datetime.strptime(s, '%Y-%m-%d')` strictness.
- */
-function isValidDate(year: string, month: string, day: string): boolean {
-	const y = Number(year);
-	const m = Number(month);
-	const d = Number(day);
-	// Python's `datetime.strptime(..., "%Y-%m-%d")` admits years 1–9999.
-	// The four-digit regex alone would otherwise let year 0000 diverge from
-	// both HQ and the dynamic SQL guard above.
-	if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1) return false;
-	const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-	const monthLengths = [
-		31,
-		isLeap ? 29 : 28,
-		31,
-		30,
-		31,
-		30,
-		31,
-		31,
-		30,
-		31,
-		30,
-		31,
-	];
-	return d <= monthLengths[m - 1];
 }
 
 /**
@@ -2440,7 +2344,7 @@ function compileAncestorIdSearch(
 			kind: "query-value-invalid",
 			field: "case_id",
 		});
-	const text = (item: DomainExpression) => {
+	const decidedId = (item: DomainExpression): SearchJson | undefined => {
 		const literal =
 			item.kind === "term" && item.term.kind === "literal"
 				? item.term
@@ -2450,28 +2354,51 @@ function compileAncestorIdSearch(
 			return parseSearchJson(value);
 		if (literal?.searchJsonNumber && typeof value === "string")
 			return { kind: "number", token: value } as const;
-		return typeof value === "string" ? value : undefined;
+		if (typeof value === "number")
+			return { kind: "number", token: JSON.stringify(value) } as const;
+		return value === null ||
+			typeof value === "string" ||
+			typeof value === "boolean"
+			? value
+			: undefined;
 	};
-	let ids: string[] = [];
+	const ids: string[] = [];
+	let calculated: AliasableExpression<string> | undefined;
+	const append = (value: string) => {
+		if (!value.includes("\0")) ids.push(value.toWellFormed());
+	};
 	if (bound.kind === "value-list" && bound.nativeJson !== "scalar") {
 		for (const item of bound.items) {
-			const value = text(item);
+			const value = decidedId(item);
 			if (value === undefined) throw invalid();
 			const terms = searchJsonTerms(value);
 			if (terms === undefined) throw invalid();
-			ids.push(...terms);
+			for (const term of terms) append(term);
 		}
 	} else {
 		const item = bound.kind === "value-list" ? bound.items[0] : bound;
-		const value = item && text(item);
-		if (typeof value === "string") ids = [value];
+		if (!item) throw invalid();
+		const value = decidedId(item);
+		if (typeof value === "string") append(value);
 		else if (value && typeof value === "object" && value.kind === "object")
-			ids = value.entries.map(([key]) => key);
-		else throw invalid();
+			for (const [key] of value.entries) append(key);
+		else {
+			const type = scalarDataType(
+				typeOf(item, recordQueryContextFor(ctx))?.data,
+			);
+			if (value !== undefined || (type !== "date" && type !== "datetime"))
+				throw invalid();
+			calculated = searchKeywordValue(
+				compileValueExprOperand(item, ctx),
+				item,
+				type,
+			);
+		}
 	}
-	ids = ids.filter((id) => !id.includes("\0")).map((id) => id.toWellFormed());
-	if (!ids.length) return eb.lit(false) as Expression<SqlBool>;
-	let idSet: Expression<unknown> = sql`(${sql.join(ids)})`;
+	if (!ids.length && !calculated) return eb.lit(false) as Expression<SqlBool>;
+	let idSet: Expression<unknown> = calculated
+		? sql`(select ${calculated})`
+		: sql`(select unnest(${ids}::text[]))`;
 	for (const [index, identifier] of [...hops].reverse().entries()) {
 		const inner = index < hops.length - 1;
 		idSet = sql`(select link.case_id from case_indices as link

@@ -33,6 +33,7 @@ import {
 import { fixedDatePattern } from "@/lib/domain/expression/datePattern";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
+import { decodedSearchDoubleIsNonFinite } from "@/lib/domain/expression/searchJson";
 import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import type {
 	ComparisonKind,
@@ -55,10 +56,11 @@ import {
 	isRepresentableCalendarDateAddQuantity,
 	isRepresentableSubcaseCountBound,
 } from "./runtimeCsqlNumericSafety";
-
 import {
+	fixedSearchDateShiftInterval,
 	rejectedSearchJsonComparison,
 	rejectedSearchJsonFunction,
+	rejectedSuppliedAncestorIds,
 } from "./searchJsonComparison";
 
 export type CsqlRepresentabilityReason =
@@ -240,6 +242,17 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 		case "gte":
 		case "lt":
 		case "lte": {
+			if (
+				(node.kind === "eq" || node.kind === "neq") &&
+				node.left.kind === "term" &&
+				node.left.term.kind === "prop" &&
+				node.left.term.property === "status" &&
+				!node.left.term.searchStoredKey &&
+				decodedSearchDoubleIsNonFinite(node.right)
+			) {
+				check(node.left, [...path, "left"], walk);
+				return;
+			}
 			const swapped =
 				!isCsqlQueryAnchor(node.left) && isCsqlQueryAnchor(node.right);
 			if (
@@ -391,12 +404,13 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 				node.where.left.term.kind === "prop" &&
 				node.where.left.term.searchAncestorCaseId
 			)
-				checkDecodedJsonFunction(
-					node.where.right,
-					"ancestor-id",
-					[...path, "where", "right"],
-					issues,
-				);
+				if (rejectedSuppliedAncestorIds(node.where.right))
+					pushValueListPlacement(
+						[...path, "where", "right"],
+						issues,
+						"Use one linked case ID or a list of linked case IDs.",
+						{ placement: "anchor" },
+					);
 			if (node.via.kind === "self")
 				issues.push({
 					reason: "self-relation-not-queryable",
@@ -649,8 +663,9 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 					[...path, "interval"],
 					issues,
 				);
+			const interval = fixedSearchDateShiftInterval(node.interval);
 			if (
-				(node.interval === "months" || node.interval === "years") &&
+				(interval === "months" || interval === "years") &&
 				!isRepresentableCalendarDateAddQuantity(node.quantity)
 			)
 				issues.push({
@@ -664,6 +679,13 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 		}
 		case "datetime-coerce":
 		case "double":
+			if (node.kind === "double" && decodedSearchDoubleIsNonFinite(node))
+				pushValueListPlacement(
+					path,
+					issues,
+					"This number can only be used where CommCare Search reads it as a case status.",
+					{ placement: "json" },
+				);
 			checkDecodedJsonFunction(
 				node.value,
 				node.kind === "double" ? "double" : "datetime",

@@ -37,6 +37,7 @@ import {
 	searchIndexWords,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
+	decodedSearchDoubleIsNonFinite,
 	parseSearchJson,
 	printSearchJson,
 	type SearchJson,
@@ -80,6 +81,7 @@ import { checkCsqlRepresentability } from "../../csql/representability";
 import {
 	rejectedSearchJsonComparison,
 	rejectedSearchJsonFunction,
+	rejectedSuppliedAncestorIds,
 } from "../../csql/searchJsonComparison";
 import type { CsqlNode } from "../../csql/tree";
 import {
@@ -1177,7 +1179,7 @@ class CsqlBinder {
 			// (`csql/emitter.ts::flagFreeAncestorCaseId`), and the checker
 			// admits a step other than `parent` only where it names one, so
 			// each such step names `v`'s type.
-			if (rejectedSearchJsonFunction(right, "ancestor-id"))
+			if (rejectedSuppliedAncestorIds(right))
 				refuseWith(
 					HQ_REFUSES,
 					"csql:invalid-decoded-json",
@@ -1265,7 +1267,7 @@ class CsqlBinder {
 		}
 		let value = this.value(rightNode, anchor, ORDERINGS.has(op), rowType);
 		const types = this.oppositeContext(anchor);
-		if (value.kind === "value-list" && !value.nativeJson) {
+		if (value.kind === "value-list" && !value.nativeJson && !value.jsonParts) {
 			const anchorType = scalarDataType(typeOf(anchor, types)?.data);
 			if (
 				(anchor.kind === "term" &&
@@ -1632,7 +1634,13 @@ class CsqlBinder {
 								data_type: shape.type,
 							})
 						: this.value(args[0] as FormSyntax, undefined, false, rowType);
-				if (rejectedSearchJsonFunction(inner, at.name))
+				if (
+					rejectedSearchJsonFunction(inner, at.name) &&
+					!(
+						at.name === "double" &&
+						decodedSearchDoubleIsNonFinite({ kind: "double", value: inner })
+					)
+				)
 					refuseWith(
 						HQ_REFUSES,
 						"csql:invalid-decoded-json",
@@ -1772,7 +1780,15 @@ class CsqlBinder {
 		});
 		const nativeJson = !array
 			? "scalar"
-			: !items.length || items.some((item) => typeof item !== "string")
+			: !items.length ||
+					values.some(
+						(item) =>
+							item.kind === "term" &&
+							item.term.kind === "literal" &&
+							(typeof item.term.value !== "string" ||
+								item.term.searchJsonData ||
+								item.term.searchJsonNumber),
+					)
 				? "array"
 				: undefined;
 		return {

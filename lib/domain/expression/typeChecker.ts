@@ -5265,7 +5265,7 @@ function valueListItems(
 	typeAt: (value: Expression, path: CheckPath) => ScalarType | undefined,
 	found: CheckError[],
 ): void {
-	if (list.nativeJson) return;
+	if (list.nativeJson || list.jsonParts) return;
 	const comparison =
 		parent?.node.kind === "eq" || parent?.node.kind === "neq"
 			? parent.node

@@ -3,7 +3,7 @@ import {
 	searchJsonNumberIsInteger,
 	searchJsonNumberKeyword,
 } from "./numberLiteral";
-import type { Literal } from "./types";
+import type { Expression, Literal } from "./types";
 
 interface JsonNumber {
 	readonly kind: "number";
@@ -166,4 +166,33 @@ export function searchJsonTermObject(value: SearchJson): string | undefined {
 			return undefined;
 	}
 	return text;
+}
+
+/** Python keeps pre-decoded nonfinite floats. A top-level status comparison
+ * consumes their truth value before Elasticsearch receives any number. */
+export function decodedSearchDoubleIsNonFinite(value: Expression): boolean {
+	if (value.kind !== "double") return false;
+	let operand = value.value;
+	while (operand.kind === "double") operand = operand.value;
+	if (
+		operand.kind === "value-list" &&
+		operand.nativeJson === "scalar" &&
+		!operand.jsonParts
+	)
+		operand = operand.items[0] ?? operand;
+	if (
+		operand.kind !== "term" ||
+		operand.term.kind !== "literal" ||
+		typeof operand.term.value !== "string" ||
+		operand.term.searchJsonData
+	)
+		return false;
+	const text = operand.term.value.trim();
+	if (/^[+-]?(?:nan|inf(?:inity)?)$/i.test(text)) return true;
+	return (
+		(operand.term.searchJsonNumber || !operand.term.serverNumber) &&
+		/[.eE]/.test(text) &&
+		!Number.isNaN(Number(text)) &&
+		!Number.isFinite(Number(text))
+	);
 }

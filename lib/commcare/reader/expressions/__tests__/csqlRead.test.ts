@@ -532,6 +532,8 @@ describe("a search filter row's CSQL", () => {
 		`@status = unwrap-list('1e400')`,
 		`@status = unwrap-list('Infinity')`,
 		`@status = unwrap-list('NaN')`,
+		`@status = double(unwrap-list('Infinity'))`,
+		`@status = double(unwrap-list('NaN'))`,
 	])("retains the supplied native Search value in %s", (csql) => {
 		expect(readSearchFilterRow(csqlRow(csql), filter, env)).toMatchObject({
 			ok: true,
@@ -540,6 +542,11 @@ describe("a search filter row's CSQL", () => {
 
 	it.each([
 		`village = date(unwrap-list('[1]'))`,
+		`village = date(unwrap-list('""'))`,
+		`village = date-add('2026-12-06', (unwrap-list('"months"')), 1.5)`,
+		`fuzzy-date(village, (unwrap-list('"bogus"')))`,
+		`parent/@case_id = 1`,
+		`parent/@case_id = double(1)`,
 		`village = double(unwrap-list('null'))`,
 		`fuzzy-match(village, (unwrap-list('["blue","2"]')))`,
 		`fuzzy-match(village, (unwrap-list('{"value":"blue"}')))`,
@@ -547,6 +554,18 @@ describe("a search filter row's CSQL", () => {
 	])("reports the pinned native refusal for %s", (csql) => {
 		expect(readSearchFilterRow(csqlRow(csql), filter, env)).toMatchObject({
 			ok: false,
+		});
+	});
+
+	it("keeps an encoded character in a native string set", () => {
+		const reading = readSearchFilterRow(
+			csqlRow(String.raw`village = unwrap-list('["\u0000"]')`),
+			filter,
+			env,
+		);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: { right: { nativeJson: "array" } },
 		});
 	});
 
@@ -571,6 +590,8 @@ describe("a search filter row's CSQL", () => {
 	it.each([
 		[`village = unwrap-list('["prefix-`, `"]')`],
 		[`village = unwrap-list('{"value":"`, `"}')`],
+		[`date_opened = unwrap-list('`, `')`],
+		[`@status = unwrap-list('`, `')`],
 	])(
 		"retains a worker's Search answer in its written JSON position",
 		(before, after) => {
@@ -598,7 +619,8 @@ describe("a search filter row's CSQL", () => {
 			)
 				.text.replace("instance('search-input:results')", ANSWER)
 				.replace('instance("search-input:results")', ANSWER);
-			expect(readSearchFilterRow(source, condition, env)).toMatchObject({
+			const read = readSearchFilterRow(source, condition, env);
+			expect(read, JSON.stringify({ source, read })).toMatchObject({
 				ok: true,
 				predicate: {
 					right: { jsonParts: expect.any(Array), items: [term(input(REGION))] },
