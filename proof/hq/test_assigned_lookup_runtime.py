@@ -486,8 +486,10 @@ def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
         assert list(sheets[table.tag]["rows"]) == [(row.id.hex, "N", "")]
         root = f"/a/{state.domain}/api"
         listing = f"{root}/fixture/v1/?fixture_type_id={table.id.hex}"
-        listed = operations.api_request(state, "GET", listing, credential=editor)
-        assert listed.status == 500, listed.status
+        # The proof adapter invokes the authorized view directly. The same
+        # uncaught exception reaches Django's 500 handler on a served request.
+        with pytest.raises(IndexError, match="list index out of range"):
+            operations.api_request(state, "GET", listing, credential=editor)
         count = operations.api_request(
             state, "GET", listing + "&offset=9007199254740991&limit=1", credential=editor,
         )
