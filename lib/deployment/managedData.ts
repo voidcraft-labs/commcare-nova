@@ -111,6 +111,7 @@ import {
 	cannotReadManagedTables,
 	HOLDS_MORE_THAN_ONE_VALUE,
 	HQ_UNAVAILABLE,
+	HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
 	holdsColumnNamed,
 	MANAGED_TABLE_NO_COLUMNS,
 	MANAGEMENT_NEEDS_ADMIN,
@@ -143,7 +144,11 @@ import {
 } from "@/lib/publish/managedData";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
-import { transferAssignedSource } from "./assignedSourceTransfer";
+import {
+	assignedSourceReviewCursor,
+	beginSourceOwnershipReview,
+	transferAssignedSource,
+} from "./assignedSourceTransfer";
 import { deploymentNotFound } from "./errors";
 import { canonicalLookupTable } from "./hqResourceBaseline";
 import { observeLargeLookup } from "./largeLookupReceipt";
@@ -151,7 +156,10 @@ import {
 	describeUnsupportedLookupContent,
 	type UnsupportedLookupContent,
 } from "./lookupResourcePlan";
-import { refreshSourceInventory } from "./managedInventory";
+import {
+	inspectSourceInventory,
+	refreshSourceInventory,
+} from "./managedInventory";
 import { transferManagedGeneration } from "./managedTransfer";
 import {
 	boundSourceFixture,
@@ -1508,6 +1516,65 @@ async function reviewStanding(
 	return { ok: true, review };
 }
 
+function takeoverWorkbookSubject(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	reviewDigest: string,
+) {
+	return canonicalJsonDigest({
+		kind: "takeover-assignment-workbook",
+		actor: scope.actorId,
+		project: scope.projectId,
+		tableId,
+		reviewDigest,
+	});
+}
+
+type TakeoverWorkbook = {
+	readonly bytes: Buffer;
+	readonly reviewToken: string;
+	readonly downloadedDuringReview: boolean;
+};
+
+/** Capture the source revision before the builder downloads their workbook. */
+export async function beginLookupTakeoverWorkbookReview(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	reviewDigest: string,
+	grant: ProjectDataGrant,
+): Promise<{ readonly ok: true; readonly token: string } | Refused> {
+	const standing = await reviewStanding(scope, tableId, reviewDigest);
+	if (!standing.ok) return standing;
+	const { review } = standing;
+	const source = review.definition.hq?.source;
+	if (review.managedBy !== "commcare-hq" || source?.distribution !== "assigned")
+		return refusedTable("review-moved", MANAGEMENT_REVIEW_MOVED);
+	if (source.inventory !== "complete")
+		return refusedTable(
+			"unsupported",
+			"You can refresh the source inventory before transferring this table.",
+		);
+	const access = { scope, tableId, grant };
+	try {
+		const token = await inspectSourceInventory(
+			access,
+			(verifiedScope) =>
+				beginSourceOwnershipReview(
+					access,
+					verifiedScope,
+					takeoverWorkbookSubject(scope, tableId, reviewDigest),
+					false,
+				),
+			false,
+		);
+		return { ok: true, token };
+	} catch (error) {
+		const refusal = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
+		if (refusal) return refusal;
+		throw error;
+	}
+}
+
 /**
  * Hand a table CommCare HQ manages to Nova: from now on it is edited in
  * Nova and each publish to its project space replaces CommCare HQ's table
@@ -1523,7 +1590,7 @@ export async function manageLookupTableInNova(
 	tableId: LookupTableId,
 	reviewDigest: string,
 	dataGrant?: ProjectDataGrant,
-	renewedWorkbook?: Buffer,
+	renewedWorkbook?: TakeoverWorkbook,
 ): Promise<ManagedTableOutcome> {
 	const standing = await reviewStanding(scope, tableId, reviewDigest);
 	if (!standing.ok) return standing;
@@ -1535,8 +1602,10 @@ export async function manageLookupTableInNova(
 		if (!dataGrant || !renewedWorkbook)
 			return refusedTable(
 				"unsupported",
-				"You can download just this table from its project space and attach that new workbook to confirm its worker assignments.",
+				"You can open a review of the worker assignments before downloading this table’s workbook.",
 			);
+		if (!renewedWorkbook.downloadedDuringReview)
+			return refusedTable("unsupported", HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED);
 		if (review.definition.hq.source.inventory !== "complete")
 			return refusedTable(
 				"unsupported",
@@ -1546,7 +1615,11 @@ export async function manageLookupTableInNova(
 			await transferAssignedSource(
 				{ scope, tableId, grant: dataGrant },
 				review,
-				renewedWorkbook,
+				renewedWorkbook.bytes,
+				assignedSourceReviewCursor(
+					renewedWorkbook.reviewToken,
+					takeoverWorkbookSubject(scope, tableId, reviewDigest),
+				),
 			);
 		} catch (error) {
 			const refused = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);

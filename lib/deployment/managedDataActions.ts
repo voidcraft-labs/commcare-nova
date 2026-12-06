@@ -35,6 +35,7 @@ import {
 	recoverLookupCreate,
 } from "./lookupJsonRecovery";
 import {
+	beginLookupTakeoverWorkbookReview,
 	LOOKUP_TABLE_NOT_FOUND,
 	letHqManageLookupTable,
 	type ManagedPlacesOutcome,
@@ -190,6 +191,27 @@ const REVIEW_NOT_READ: ManagedTableOutcome = {
 	message: MANAGEMENT_REVIEW_MOVED,
 };
 
+export async function beginLookupTakeoverWorkbookReviewAction(
+	projectId: string,
+	tableId: string,
+	reviewDigest: string,
+) {
+	const digest = parsedReviewDigest(reviewDigest);
+	if (digest === null)
+		return { ok: false as const, message: MANAGEMENT_REVIEW_MOVED };
+	const resolved = await lookupScopeFor(projectId, tableId);
+	if (!resolved) return { ok: false as const, message: LOOKUP_TABLE_NOT_FOUND };
+	return beginLookupTakeoverWorkbookReview(
+		resolved.scope,
+		resolved.tableId,
+		digest,
+		{
+			kind: "session",
+			sessionId: resolved.sessionId,
+		},
+	);
+}
+
 export async function manageLookupTableInNovaAction(
 	projectId: string,
 	tableId: string,
@@ -203,9 +225,10 @@ export async function manageLookupTableInNovaAction(
 		projectId,
 		tableId,
 		async (scope, id, sessionId) => {
-			let workbook: Buffer | undefined;
+			let workbook: Parameters<typeof manageLookupTableInNova>[4];
 			if (form) {
 				const file = form.get("workbook");
+				const token = form.get("sourceReviewToken");
 				if (
 					!(file instanceof File) ||
 					!file.size ||
@@ -216,7 +239,18 @@ export async function manageLookupTableInNovaAction(
 						reason: "unsupported",
 						message: "You can choose a selected-table workbook up to 768 KiB.",
 					} as const;
-				workbook = Buffer.from(await file.arrayBuffer());
+				if (typeof token !== "string" || token.length > 2048)
+					return {
+						ok: false,
+						reason: "review-moved",
+						message: MANAGEMENT_REVIEW_MOVED,
+					} as const;
+				workbook = {
+					bytes: Buffer.from(await file.arrayBuffer()),
+					reviewToken: token,
+					downloadedDuringReview:
+						form.get("confirmedCurrentWorkbook") === "true",
+				};
 			}
 			return manageLookupTableInNova(
 				scope,

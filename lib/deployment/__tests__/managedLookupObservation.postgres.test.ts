@@ -30,7 +30,10 @@ import {
 	reviewedAssignedLookupCursor,
 } from "../assignedLookupPublishReview";
 import { canonicalLookupTable } from "../hqResourceBaseline";
-import { manageLookupTableInNova } from "../managedData";
+import {
+	beginLookupTakeoverWorkbookReview,
+	manageLookupTableInNova,
+} from "../managedData";
 import { attestSourceWorkbook } from "../managedLookupObservation";
 import { reviewSeparateTable, separateLookupTable } from "../separateTable";
 import { readWorkerLookupProjection } from "../workerLookupProjection";
@@ -607,27 +610,26 @@ it.each([
 		const outcome = await withHttpPeer(async (peer) => {
 			const host = "https://india.commcarehq.org";
 			serveTableList(peer, "clinic", [source]);
-			if (separates) serveTableList(peer, "clinic", [source]);
+			serveTableList(peer, "clinic", [source]);
 			serveRows(peer, "clinic", source);
 			if (reachesFinalRevision) serveRows(peer, "clinic", source);
 			const api = peer.get(host);
-			if (separates)
-				api
-					.intercept({
-						method: "GET",
-						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${source.id}&limit=1`,
-					})
-					.reply(200, {
-						meta: { offset: 0, next: "more", total_count: source.rows.length },
-						objects: [
-							{
-								id: hqRowsOf(source)[0].id,
-								fixture_type: source.tag,
-								fields: source.rows[0],
-							},
-						],
-					})
-					.persist();
+			api
+				.intercept({
+					method: "GET",
+					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${source.id}&limit=1`,
+				})
+				.reply(200, {
+					meta: { offset: 0, next: "more", total_count: source.rows.length },
+					objects: [
+						{
+							id: hqRowsOf(source)[0].id,
+							fixture_type: source.tag,
+							fields: source.rows[0],
+						},
+					],
+				})
+				.persist();
 			api
 				.intercept({
 					method: "GET",
@@ -661,58 +663,63 @@ it.each([
 					: "";
 				return `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>${name}</username><uuid>${id}</uuid><user_data><data key="commcare_user_type">${mobile ? "commcare" : "web"}</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="${id}" id="user-groups"><groups/></fixture>${fixture}</OpenRosaResponse>`;
 			};
-			if (mode !== "wrong-target") {
-				const webRows = globalRows ? source.rows.map(({ name }) => name) : [];
+			const reviewCursor = separates ? "fresh" : "review-before-download";
+			const webRows = globalRows ? source.rows.map(({ name }) => name) : [];
+			if (!separates)
 				api
 					.intercept({
 						method: "GET",
 						path: "/a/clinic/phone/restore/?overwrite_cache=true",
 					})
-					.reply(200, restore("account", "web-account", false, webRows))
-					.persist();
-				if (reachesFinalRevision)
-					api
-						.intercept({
-							method: "GET",
-							path: "/a/clinic/phone/restore/?overwrite_cache=true&since=fresh",
-						})
-						.reply(
-							200,
-							restore(
-								"account",
-								"web-account",
-								false,
-								webRows,
-								"after",
-								changed,
-							),
-						);
-				for (const [i, u] of (globalRows ? [] : users).entries()) {
-					if (mode === "revoked" && i === 1) continue;
-					const route = new URLSearchParams({
-						as: u.username,
-						overwrite_cache: "true",
-					});
-					api
-						.intercept({
-							method: "GET",
-							path: `/a/clinic/phone/restore/?${route}`,
-						})
-						.reply(
-							200,
-							restore(
-								u.username.split("@")[0],
-								u.id,
-								true,
-								i === 1
+					.reply(
+						200,
+						restore("account", "web-account", false, webRows, reviewCursor),
+					);
+			api
+				.intercept({
+					method: "GET",
+					path: "/a/clinic/phone/restore/?overwrite_cache=true",
+				})
+				.reply(200, restore("account", "web-account", false, webRows))
+				.persist();
+			if (reachesFinalRevision)
+				api
+					.intercept({
+						method: "GET",
+						path: `/a/clinic/phone/restore/?overwrite_cache=true&since=${reviewCursor}`,
+					})
+					.reply(
+						200,
+						restore("account", "web-account", false, webRows, "after", changed),
+					);
+			for (const [i, u] of (globalRows || mode === "wrong-target"
+				? []
+				: users
+			).entries()) {
+				if (mode === "revoked" && i === 1) continue;
+				const route = new URLSearchParams({
+					as: u.username,
+					overwrite_cache: "true",
+				});
+				api
+					.intercept({
+						method: "GET",
+						path: `/a/clinic/phone/restore/?${route}`,
+					})
+					.reply(
+						200,
+						restore(
+							u.username.split("@")[0],
+							u.id,
+							true,
+							i === 1
+								? ["North"]
+								: mode === "revoked"
 									? ["North"]
-									: mode === "revoked"
-										? ["North"]
-										: ["North", "South"],
-							),
-						)
-						.persist();
-				}
+									: ["North", "South"],
+						),
+					)
+					.persist();
 			}
 			if (separates) {
 				const preserveGlobalAssignments = globalRows ? true : undefined;
@@ -739,12 +746,29 @@ it.each([
 					bytes,
 				);
 			}
+			const opened = await beginLookupTakeoverWorkbookReview(
+				admin,
+				tableId,
+				review.reviewDigest,
+				grant,
+			);
+			if (!opened.ok) throw new Error(opened.message);
+			const uploaded = { bytes, reviewToken: opened.token };
+			expect(
+				await manageLookupTableInNova(
+					admin,
+					tableId,
+					review.reviewDigest,
+					grant,
+					{ ...uploaded, downloadedDuringReview: false },
+				),
+			).toMatchObject({ ok: false, reason: "unsupported" });
 			const outcome = await manageLookupTableInNova(
 				admin,
 				tableId,
 				review.reviewDigest,
 				grant,
-				bytes,
+				{ ...uploaded, downloadedDuringReview: true },
 			);
 			if (!peer.getCallHistory()?.calls().length)
 				throw new Error(
@@ -830,7 +854,7 @@ it.each([
 		expect(saved.worker_access).toBe("assigned");
 		expect(saved.hq_canonical).toMatchObject({
 			assignmentCursor: {
-				baseToken: "fresh",
+				baseToken: "review-before-download",
 				continuationToken: "after",
 				workerId: "web-account",
 			},

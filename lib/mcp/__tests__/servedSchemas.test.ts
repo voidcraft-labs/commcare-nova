@@ -668,11 +668,13 @@ it("serves the four other bring-in tools as closed objects", () => {
 	});
 	expect(inputShape("set_lookup_table_management")).toEqual({
 		properties: [
+			"confirmed_current_workbook",
 			"current_workbook_base64",
 			"managed_by",
 			"project_id",
 			"review_digest",
 			"source_domain",
+			"source_review_token",
 			"source_server",
 			"table_id",
 		],
