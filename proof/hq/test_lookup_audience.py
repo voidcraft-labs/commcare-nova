@@ -52,3 +52,53 @@ def test_mobile_lookup_directory_lists_active_workers_by_identity_and_primary_pl
         assert second_row["primary_location"] in (None, "")
         archive = read("user/v1/?limit=1&archived=true")
         assert archive.status == 200 and [row["id"] for row in json.loads(archive.body)["objects"]] == [inactive.user_id]
+
+        directory = read("domain_usernames/v1/?limit=20")
+        assert directory.status == 200, directory.retained()
+        people = set(row["user_id"] for row in json.loads(directory.body)["objects"])
+        assert {first.user_id, second.user_id, inactive.user_id} <= people
+        from urllib.parse import urlencode
+        ids = " OR ".join(f'"{key}"' for key in people)
+        params = urlencode([("limit", 20), ("fields", "id"), ("fields", "username"),
+                            ("q", f"doc_type:CommCareUser AND _id:({ids})")])
+        selected = read(f"bulk-user/v1/?{params}")
+        assert selected.status == 200, selected.retained()
+        assert {(row["id"], row["username"]) for row in json.loads(selected.body)["objects"]} == {
+            (first.user_id, first.username), (second.user_id, second.username),
+        }
+
+def test_only_web_roles_with_canonical_app_access_get_the_web_principal_scope(hq):
+    from corehq.apps.cloudcare.utils import can_user_access_web_app
+    from corehq.apps.users.models import HqPermissions, WebUser
+    from corehq.apps.users.models_role import UserRole
+
+    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state):
+        app_id = "canonical-lookup-app"
+        with state.operation("lookup-audience-web-users", b""):
+            admin = operations.seed_api_user(
+                state, "web-audience-editor@example.org", edit_web_users=True,
+            )
+
+            def create(name, **permissions):
+                role = UserRole.create(state.domain, name, permissions=HqPermissions(**permissions))
+                return WebUser.create(
+                    state.domain, f"{name}@example.org", "synthetic-password", None, None,
+                    role_id=role.get_id,
+                )
+
+            all_apps = create("all-apps", access_web_apps=True)
+            one_app = create("one-app", web_apps_list=[app_id])
+            another_app = create("another-app", web_apps_list=["other-app"])
+            editor = create("editor-actor", edit_apps=True)
+
+        with state.operation("web-lookup-audience-directory", b""):
+            answer = operations.api_request(state, "GET", f"/a/{state.domain}/api/web-user/v1/?limit=20", credential=admin)
+        assert answer.status == 200, answer.retained()
+        rows = {row["id"]: row for row in json.loads(answer.body)["objects"]}
+        for user, expected in [(all_apps, True), (one_app, True), (another_app, False), (editor, False)]:
+            assert can_user_access_web_app(state.domain, user, app_id) == expected
+            raw = rows[user.user_id]
+            assert raw["username"] == user.username
+            assert raw["is_active_in_domain"] and not raw["is_admin"]
+            perms = raw["permissions"]
+            assert (perms["access_web_apps"] or app_id in perms["web_apps_list"]) == expected
