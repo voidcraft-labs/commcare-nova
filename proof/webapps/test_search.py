@@ -1063,6 +1063,11 @@ def test_a_stored_search_choice_reads_open_cases_from_the_worker_restore(
     "first-case-required", "filtered-second-case-required", "count-positioned-case-names",
     "first-case-field-default", "first-case-hidden-default", "first-case-system-default",
     "count-restored-default", "fractional-case-position", "zero-case-position", "calculated-case-position",
+    "numeric-restored-default", "decimal-restored-default", "explicit-text-restored-default",
+    "date-restored-hidden-default", "guarded-case-name-required",
+    "timestamps-swapped-on-same-restore-order",
+    "first-property-position", "first-property-value", "first-property-parent",
+    "count-filtered-property",
 ])
 def test_search_required_and_default_values_read_the_current_case_restore(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind,
@@ -1080,6 +1085,10 @@ def test_search_required_and_default_values_read_the_current_case_restore(
     ]
     if kind == "case-exists":
         cases.append(("two", ("Amina", "Another client")))
+    elif kind == "timestamps-swapped-on-same-restore-order":
+        cases = [(True, ("Amina", "Zuri")), ("swap-timestamps", ("Amina", "Zuri"))]
+    elif kind == "guarded-case-name-required":
+        cases.append(("many-without-conversion", ("Amina", "Another client")))
     elif kind == "filtered-second-case-required":
         cases = [(True, ("Other", "Amina", "Skip me")), (False, ("Other", "Skip me"))]
     rows = "instance('casedb')/casedb/case"
@@ -1093,14 +1102,27 @@ def test_search_required_and_default_values_read_the_current_case_restore(
         "fractional-case-position": f"count({rows}[1.9][1]/case_name) = 1",
         "zero-case-position": f"count({rows}) > 0 and count({rows}[0]/case_name) = 0",
         "calculated-case-position": f"count({rows}[position() mod 2][1]/case_name) = 1",
+        "guarded-case-name-required": f"if(count({rows}) = 1, {rows}/case_name = 'Amina', false())",
     }
     default = f"""concat("case_name = '", {rows}[1]/case_name, "'")"""
-    prompt_default = (f"count({rows}[1]/case_name)"
-                      if kind == "count-restored-default" else f"{rows}[1]/case_name")
+    scalar_defaults = {
+        "count-restored-default": (f"count({rows}[1]/case_name)", ("1", "0")),
+        "first-property-position": (f"{rows}[1]/case_name[1]", ("Amina", "")),
+        "first-property-value": (f"{rows}[1]/case_name[. = 'Amina']", ("Amina", "")),
+        "first-property-parent": (f"{rows}[1]/case_name[../@case_type = 'client']", ("Amina", "")),
+        "count-filtered-property": (f"count({rows}[1]/case_name[. = 'Amina'])", ("1", "0")),
+        "numeric-restored-default": (f"count({rows}) + 1", ("2", "1")),
+        "decimal-restored-default": (f"count({rows}) + 1.5", ("2.5", "1.5")),
+        "explicit-text-restored-default": (f"string(count({rows}) + 1)", ("2", "1")),
+        "date-restored-hidden-default": (
+            f"if(count({rows}) > 0, date('2025-10-03'), date('2025-10-04'))", ("2025-10-03", "2025-10-04"),
+        ),
+    }
+    prompt_default = scalar_defaults.get(kind, (f"{rows}[1]/case_name", None))[0]
     defaults_on_prompt = kind in (
         "first-case-field-default", "first-case-hidden-default",
-        "first-case-system-default", "count-restored-default",
-    )
+        "first-case-system-default", "timestamps-swapped-on-same-restore-order",
+    ) or kind in scalar_defaults
 
     def configure(app):
         app["cloudcare_enabled"] = True
@@ -1110,7 +1132,7 @@ def test_search_required_and_default_values_read_the_current_case_restore(
         first.pop("required", None)
         if defaults_on_prompt:
             first["default_value"] = prompt_default
-            first["hidden"] = kind in ("first-case-hidden-default", "first-case-system-default")
+            first["hidden"] = kind in ("first-case-hidden-default", "first-case-system-default", "date-restored-hidden-default")
             first["exclude"] = kind == "first-case-system-default"
         if kind in required:
             first["required"] = {"doc_type": "Assertion", "test": required[kind],
@@ -1129,8 +1151,14 @@ def test_search_required_and_default_values_read_the_current_case_restore(
         ]
         observations = {}
         for configured, names in cases:
-            present = tuple(dataclasses.replace(sample, case_id=f"restore-{index}", name=name, indices=())
-                            for index, name in enumerate(names))
+            dates = [sample.opened_on] * len(names)
+            if kind == "timestamps-swapped-on-same-restore-order":
+                dates = ["2025-10-03T09:00:00.000Z", "2025-10-04T09:00:00.000Z"]
+                if configured == "swap-timestamps":
+                    dates.reverse()
+            present = tuple(dataclasses.replace(sample, case_id=f"restore-{index}", name=name,
+                                                indices=(), opened_on=opened)
+                            for index, (name, opened) in enumerate(zip(names, dates, strict=True)))
             database = dataclasses.replace(seed, cases=present)
             with project.released(
                 formplayer_runner, database=database, driver=editor_driver,
@@ -1152,12 +1180,14 @@ def test_search_required_and_default_values_read_the_current_case_restore(
                             for request in _menu_requests(run) if request["searched"]
                             for entry in request["queryData"].values()
                             if isinstance(entry, dict) and entry.get("execute")]
-                    if kind == "count-restored-default":
-                        assert sent == ["1" if configured else "0"], observations[str(configured)]
+                    assert queries, observations[str(configured)]
+                    if kind in scalar_defaults:
+                        expected = scalar_defaults[kind][1][0 if configured else 1]
+                        assert len(sent) == 1 and (sent[0] or "") == expected, observations[str(configured)]
                     elif configured:
                         assert sent == ["Amina"], observations[str(configured)]
                     else:
-                        assert all(value in (None, "") for value in sent), observations[str(configured)]
+                        assert len(sent) == 1 and sent[0] in (None, ""), observations[str(configured)]
                 elif kind == "first-case":
                     assert retained["default_properties"][0]["defaultValue"] == default
                     expected = f"case_name = '{next(iter(names), '')}'"
@@ -1173,7 +1203,7 @@ def test_search_required_and_default_values_read_the_current_case_restore(
                         # reads that empty value, not the presence of the node.
                         assert release.hq.searches, run.screens
                         assert not run.screens[0]["query"]["prompts"][0]["required"]
-                    elif configured:
+                    elif configured is True:
                         assert not release.hq.searches
                         assert run.screens[-1]["query"]["prompts"][0]["error"] == "A restored case requires a name."
                     else:
