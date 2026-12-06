@@ -1245,8 +1245,9 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
 @pytest.mark.parametrize("inline, held, prompt_read", [
     (False, True, None), (True, True, None), (True, False, None),
     (True, True, "guarded"), (True, True, "reached"), (True, True, "short-column"),
+    (True, True, "guarded-short-column"), (True, True, "guarded-long-column"),
 ], ids=["standalone", "inline-held", "inline-unheld", "inline-form-guards-prompt", "inline-form-needs-prompt",
-        "inline-short-column-needs-prompt"])
+        "inline-short-column-needs-prompt", "inline-short-column-guards-prompt", "inline-long-column-guards-prompt"])
 def test_android_result_columns_read_the_returned_cases_without_search_answers(
     android_documents, hq, editor_driver, android_walk_evidence, inline, held, prompt_read,
 ):
@@ -1320,6 +1321,15 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             ops.builder_save(author, project.app_id, 0, 1)
         prompt_column = "instance('search-input:results:inline')/input/field[@name = 'client_name']"
         short = prompt_column if prompt_read == "short-column" else count
+        if prompt_read in ("guarded-short-column", "guarded-long-column"):
+            def guard_answer(value):
+                return (f"if(count(current()/../../results) > 0,"
+                        f"if(count({roster}[true()]) > 0, {value}, {prompt_column}),"
+                        "concat('Local ', case_name))")
+            if prompt_read == "guarded-short-column":
+                short = guard_answer(short)
+            else:
+                own = guard_answer(own_result)
         for side, title, formula in [("short", "Returned matches", short), ("long", "Result record name", own)]:
             detail = getattr(menu.case_details, side)
             rows = [column.to_json() for column in detail.columns]
@@ -1407,8 +1417,6 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         from proof.editors.conftest import write_evidence
         case_scope = prompt_read or ("held" if held else "unheld")
         write_evidence(f"android-search-roster-{storage.replace(':', '-')}-{case_scope}-hq-source", source)
-        if prompt_read == "reached":
-            return
         [reading] = retain.run_bundle([request])
         if prompt_read == "short-column":
             assert reading["kind"] == "declaration-not-offered", reading
@@ -1434,6 +1442,10 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         assert uploaded.status == 200 and uploaded.response["success"], uploaded
         after = operations.held_app(unit, project.app_id)
         assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in after.modules] == identities
+        if prompt_read in ("guarded", "reached"):
+            reopened = ops.builder_save(author, project.app_id, 0, 1)
+            assert not reopened.question_errors(), reopened.question_errors()
+            assert "search-input:results:inline" in reopened.stored_source
         with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
             run_worker(release, "nova-reopened")
 
