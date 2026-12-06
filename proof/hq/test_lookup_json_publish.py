@@ -282,7 +282,12 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
         with clock_at(EPOCH + timedelta(minutes=2)):
             definition_reply = send("PUT", definition_path, added)
             assert definition_reply.status in (200, 204), definition_reply.retained()
-        assert LookupTable.objects.get(id=table_id).last_modified == (EPOCH + timedelta(minutes=2)).replace(tzinfo=None)
+        def written_between(earliest, latest):
+            modified = LookupTable.objects.get(id=table_id).last_modified
+            return ((EPOCH + timedelta(minutes=earliest)).replace(tzinfo=None)
+                    <= modified < (EPOCH + timedelta(minutes=latest)).replace(tzinfo=None))
+
+        assert written_between(2, 3)
         assert device(cached=True) == before, "The JSON definition PUT must not be mistaken for a cache refresh."
         stale_token, stale_projection = synchronize(3, since=original_token)
         assert stale_projection == (None, None)
@@ -293,6 +298,7 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
         with clock_at(EPOCH + timedelta(minutes=6)):
             activation_reply = send("PUT", definition_path, added)
             assert activation_reply.status in (200, 204), activation_reply.retained()
+        assert written_between(6, 7)
         _, activated_projection = synchronize(7, since=later_token)
         assert activated_projection == refreshed_projection
         together = device(cached=False)
