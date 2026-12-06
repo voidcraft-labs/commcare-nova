@@ -1140,6 +1140,10 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             "fuzzy-date-array": """fuzzy-date(term, (unwrap-list('["2026-12-06"]')))""",
             "double-scalar": "term = double(unwrap-list('2'))",
             "double-null": "term = double(unwrap-list('null'))",
+            "date-add-decoded-interval": """term = date-add('2026-12-06', (unwrap-list('"days"')), 1)""",
+            "date-add-decoded-month-quantity": """term = date-add('2026-12-06', 'months', (unwrap-list('2')))""",
+            "date-add-decoded-partial-month": """term = date-add('2026-12-06', 'months', (unwrap-list('1.5')))""",
+
         }
         compound_results = {
             label: _search(state, ["event"], (query,))
@@ -1183,3 +1187,8 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
     assert compound_results["date-scalar"] == (True, [], None)
     assert compound_results["double-scalar"] == (True, [], None)
     assert compound_results["double-null"][0:2] == (False, ERROR)
+
+    assert compound_results["fuzzy-array"][0:2] == (True, ERROR)
+    assert compound_results["fuzzy-object"][0:2] == (True, ERROR)
+    assert compound_results["fuzzy-boolean"] == (True, ["bool-true"], None)
+    assert compound_results["fuzzy-date-array"][0:2] == (False, ERROR)

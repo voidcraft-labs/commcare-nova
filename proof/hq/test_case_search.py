@@ -69,6 +69,7 @@ def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(
     from casexml.apps.case.mock import CaseBlock
     from corehq.apps.es.case_search import case_search_adapter
     from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
     from proof.hq import redis as hq_redis
 
     with hq_check(Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_ADVANCED"}))) as (state, _):
@@ -85,8 +86,11 @@ def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(
             ], state.domain, user_id="worker", device_id="proof")
             # Leave the case receiver's real edges intact. A terminal may be
             # absent from the Search index even though the related case is.
-            case_search_adapter.delete("one", refresh=True)
-            case_search_adapter.delete("two", refresh=True)
+            case_search_adapter.bulk_index(
+                [CommCareCase.objects.get_case(case_id, state.domain)
+                 for case_id in ["house", "member", "visitor"]],
+                refresh=True,
+            )
         def found(expression):
             return {hit["_id"] for hit in _built_search(state, (("_xpath_query", expression),)).run().raw_hits}
 
