@@ -851,7 +851,12 @@ export function planCaseOperationUpdate(
 			? {
 					...desired,
 					ownerAfterCreate: {
-						...current.ownerAfterCreate,
+						...(current.ownerAfterCreate.nativeUpdate !== undefined && {
+							nativeUpdate: current.ownerAfterCreate.nativeUpdate,
+						}),
+						...(current.ownerAfterCreate.keepOwnerTextAfterWrites && {
+							keepOwnerTextAfterWrites: true,
+						}),
 						...desired.ownerAfterCreate,
 					},
 				}

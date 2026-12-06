@@ -752,6 +752,16 @@ describe("shared case-operation tools", () => {
 		expect(h.currentDoc().forms[formUuid].caseOperations).toEqual([
 			expect.objectContaining({ uuid: CREATE_UUID, ownerAfterCreate }),
 		]);
+		const immediateOwner = { value: ownerAfterCreate.value };
+		const removeCondition = await h.runTool(updateCaseOperationTool, {
+			...at,
+			operationUuid: CREATE_UUID,
+			operation: { ...createVisit, ownerAfterCreate: immediateOwner },
+		});
+		expect(removeCondition.result).toMatchObject({ ok: true });
+		expect(
+			h.currentDoc().forms[formUuid].caseOperations?.[0]?.ownerAfterCreate,
+		).toEqual(immediateOwner);
 
 		const update = await h.runTool(updateCaseOperationTool, {
 			...at,
