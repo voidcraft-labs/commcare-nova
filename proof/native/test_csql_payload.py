@@ -1084,6 +1084,14 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             "null": "[null]",
             "nested-array": "[[1]]",
             "nested-object": '[{"x":1}]',
+            "object-many": '[{"x":1,"y":2},"blue"]',
+            "object-before": '["blue",{"x":1}]',
+            "object-empty": '[{}, "blue"]',
+            "object-nested": '[{"x":{"y":2}},"blue"]',
+            "object-array": '[{"x":[1,2]},"blue"]',
+            "scalar-object": '{"value":"blue"}',
+            "scalar-object-term": '{"term":"blue","boost":2}',
+            "scalar-object-invalid": '{"x":"blue"}',
             "scalar-string": '"blue"',
             "scalar-blank": '""',
             "scalar-integer": "1",
@@ -1097,9 +1105,35 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             label: _search(state, ["event"], (f"term = unwrap-list('{payload}')",))
             for label, payload in payloads.items()
         }
+        compound = {
+            "range-number": "term > unwrap-list('1')",
+            "range-boolean": "term > unwrap-list('false')",
+            "range-null": "term > unwrap-list('null')",
+            "range-array": "term > unwrap-list('[1]')",
+            "before-integer": "unwrap-list('1') < term",
+            "array-not": "term != unwrap-list('[1]')",
+            "array-status": "@status = unwrap-list('[1]')",
+            "empty-status": "@status = unwrap-list('[]')",
+            "null-status": "@status = unwrap-list('null')",
+            "mixed-casetype": """@case_type = unwrap-list('[1,"event"]')""",
+            "array-temporal": "date_opened = unwrap-list('[1]')",
+        }
+        compound_results = {
+            label: _search(state, ["event"], (query,))
+            for label, query in compound.items()
+        }
         retain("unwrap-list-json-value", results)
+        retain("unwrap-list-json-combinations", compound_results)
         assert results["typed"] == (True, ["one", "two"], None)
         assert results["mixed"] == (True, ["one-decimal", "word"], None)
         assert results["empty"] == (True, [], None)
         assert results["blank"] == (True, ["empty"], None)
         assert results["exp"] == (True, ["fraction", "negative-zero", "zero"], None)
+    assert results["booleans"] == (True, ["bool-false", "bool-true"], None)
+    assert results["nested-object"] == (True, ["one"], None)
+    assert results["scalar-blank"] == (True, ["empty", "missing"], None)
+    assert results["scalar-large-integer"] == (True, [], None)
+    assert results["scalar-null"][0:2] == (False, ERROR)
+    assert results["null"][0:2] == (True, ERROR)
+    assert results["nested-array"][0:2] == (True, ERROR)
+    assert results["non-finite"][0:2] == (True, ERROR)
