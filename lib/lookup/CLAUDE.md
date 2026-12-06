@@ -526,8 +526,14 @@ table's complete rows in authored `(order_key, id)` order, from one read-only
 `REPEATABLE READ` transaction (`fixtureSnapshot.ts`). Its consumers must not
 loop `getLookupTable`, whose per-call snapshots could mix generations: EVERY
 export mode validates and emits one generation. The `.ccz` embeds fixtures.
-HQ delivery uses fixapi workbooks where they keep the values. A direct publish
-or an editor's explicit manual installer sends eligible global unindexed data
+HQ delivery uses fixapi workbooks where they keep the values. A workbook for
+an assigned table pages the editor inventory in authored order under the app,
+table and destination grant. It carries the verified user, group and place
+names for each row. The publisher and download redemption recheck the
+assignment witness before delivering the workbook. Each worker still receives
+only the rows that their authenticated restore grants.
+
+A direct publish or an editor's explicit manual installer sends eligible global unindexed data
 as bounded JSON with durable row identities when the workbook would change it.
 The installer reviews the exact generation and destination before writing.
 Direct publish leaves out a table managed by the destination. The HQ app file

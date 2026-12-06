@@ -93,6 +93,89 @@ it("emits complete text-only workbook sheets and a suite fixture read by indepen
 	expect(JSON.parse(parse.stdout.toString())).toEqual(["<007>", "李 & María"]);
 });
 
+it("streams a single assigned workbook larger than a worker fixture", async () => {
+	const definition = {
+		...wireTable("clinics", [{ name: "name", type: "text" }]),
+		workerAccess: "assigned" as const,
+	};
+	const count = 1100;
+	const payload = "x".repeat(31_995);
+	const rows = Array.from({ length: count }, (_, index) => {
+		const suffix = String(index).padStart(5, "0");
+		return wireRow(definition, `clinic-${index}`, { name: payload + suffix });
+	});
+	const rowAt = (index: number): ArchiveRow => ({
+		row: rows[index],
+		external: new Map(),
+		read: () => undefined,
+	});
+	const table: StreamingLookupTable = {
+		definition,
+		count,
+		reader: {
+			check: async () => {},
+			async *rows() {
+				for (let index = 0; index < count; index++) yield rowAt(index);
+			},
+			reopenRow: async (position) => rowAt(position - 1),
+		},
+	};
+	const owners = new Map(
+		rows.map(({ id }, i) => [
+			id,
+			{
+				users: [i < count / 2 ? "north" : "south"],
+				groups: [],
+				locations: [],
+			},
+		]),
+	);
+	const plan = await planLargeWorkbooks(
+		[table],
+		new Map([[definition.id, owners]]),
+	);
+	expect(plan.alternatives).toEqual([]);
+	expect(plan.files).toHaveLength(1);
+	const [file] = plan.files;
+	expect(file.totalWorkbookRows).toBe(1103);
+	expect(file.expected.get(definition.id)).toMatchObject({
+		count,
+		isGlobal: false,
+	});
+	const chunks = [];
+	for await (const chunk of file.open()) chunks.push(chunk);
+	const parsed = spawnSync(
+		"python3",
+		[
+			"-c",
+			`
+import io, json, sys, zipfile, xml.etree.ElementTree as ET
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as book:
+    assert book.testzip() is None
+    ns = {'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    with book.open('xl/worksheets/sheet2.xml') as data:
+        observed = {}
+        for _, row in ET.iterparse(data, events=['end']):
+            if row.tag != '{' + ns['s'] + '}row' or row.attrib['r'] == '1':
+                continue
+            _, _, value, user = [text.text or '' for text in row.findall('s:c/s:is/s:t', ns)]
+            assert len(value) == 32000
+            witness = observed.setdefault(user, [0, value[-5:], value[-5:]])
+            witness[0] += 1
+            witness[2] = value[-5:]
+            row.clear()
+    print(json.dumps(observed))
+`,
+		],
+		{ input: Buffer.concat(chunks) },
+	);
+	expect(parsed.status, parsed.stderr.toString()).toBe(0);
+	expect(JSON.parse(parsed.stdout.toString())).toEqual({
+		north: [550, "00000", "00549"],
+		south: [550, "00550", "01099"],
+	});
+}, 30_000);
+
 it("keeps the native string limit separate from aggregate fixture and workbook limits", async () => {
 	const accepted = data("valid", `${"s".repeat(65_535)} `);
 	// This cell fits Excel, but its Java modified UTF-8 representation does not.

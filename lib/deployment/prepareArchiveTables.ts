@@ -3,9 +3,11 @@ import {
 	lookupRuntimeValueFinding,
 } from "@/lib/commcare/lookup/runtimeStrings";
 import "server-only";
+import type { Transaction } from "kysely";
 import { ApiError } from "@/lib/apiError";
 import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
 import type { ValidationError } from "@/lib/commcare/validator/errors";
+import type { AppDatabase } from "@/lib/db/pg";
 import {
 	verifyWorkerChoices,
 	workerChoiceFindings,
@@ -26,6 +28,7 @@ export async function prepareArchiveTables(
 	snapshot: LookupFixtureDataSnapshot,
 	authority: ArchiveLookupAccess | undefined,
 	mode: ExportMode,
+	assignedWorkbook?: (tx: Transaction<AppDatabase>) => Promise<unknown>,
 ) {
 	const forDirectPublish = mode === "hq-upload";
 	const tables = new Map<LookupTableId, StreamingLookupTable>();
@@ -55,6 +58,23 @@ export async function prepareArchiveTables(
 						},
 					}
 				: authority;
+		if (definition.workerAccess === "assigned") {
+			if (mode === "ccz" || !assignedWorkbook)
+				throw new ApiError(
+					"This workbook needs verified destination row assignments.",
+					403,
+				);
+			const reader = archiveTableReader(
+				actor,
+				definition.id,
+				size.rowCount,
+				assignedWorkbook,
+			);
+			// The workbook transports the authorized editor inventory. Its union
+			// cannot stand in for any individual worker's restored choices.
+			tables.set(definition.id, { definition, reader, count: size.rowCount });
+			continue;
+		}
 		const reader = archiveTableReader(actor, definition.id, size.rowCount);
 		let checked: Awaited<ReturnType<typeof verifyWorkerChoices>>;
 		try {

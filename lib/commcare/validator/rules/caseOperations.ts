@@ -1942,7 +1942,12 @@ function validateWorkerRecordProperty(
 	errors: ValidationError[],
 ): void {
 	const location = { property: write.property, caseType: USERCASE_CASE_TYPE };
-	if (workerRecordWriteNameAllowed(write.property)) return;
+	if (
+		workerRecordWriteNameAllowed(write.property) ||
+		(operation.placement?.kind === "save-to-case" &&
+			isSavedCasePropertySharingMetadata(write.property))
+	)
+		return;
 	errors.push(
 		opError(
 			ctx,
