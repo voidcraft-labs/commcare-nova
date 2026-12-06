@@ -1085,7 +1085,14 @@ because of the copy above. A root close of an existing case can precede
 a keyed create that replaces the case’s type. The create preserves the
 closed status. A separate close in each repeat row can also address the
 case under the shared key. A direct property written only by the close
-survives either arrangement.
+survives either arrangement. When repeat rows and a root update share an
+existing keyed case, Android and Formplayer apply the submitted block order
+in the worker's current case data. HQ applies the create first for that ID.
+The opened Preview carries the worker's resulting row until sync, while
+Postgres records HQ's order. A later fresh read gets HQ's row. The same case
+ID and all disjoint saved values survive in both views. The pinned Android
+and Formplayer witnesses use an existing record, submit through HQ's case
+processor, and check the unrelated selection remains available.
 A form can write `hq_user_id` on the worker's record. Its effect on the
 external ID follows the same HQ rule, so a later profile save can create
 a replacement worker case. A worker detail named `location_id` is the

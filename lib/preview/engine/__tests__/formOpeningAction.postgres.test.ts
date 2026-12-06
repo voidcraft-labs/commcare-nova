@@ -1226,7 +1226,15 @@ it.each([
 	},
 );
 
-it("keeps HQ's case block order and the device's physical order over a repeated key", async () => {
+it.each([
+	["Android", androidDevice],
+	["Web Apps", webAppsDevice],
+])(
+	"keeps HQ's case order and %s's form order over a repeated key",
+	(_platform, makeDevice) => checkRepeatedCaseBlockOrder(makeDevice),
+);
+
+async function checkRepeatedCaseBlockOrder(makeDevice: typeof androidDevice) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case block order opening");
 	const fixture = JSON.parse(
 		readFileSync(
@@ -1289,17 +1297,17 @@ it("keeps HQ's case block order and the device's physical order over a repeated 
 	const pool = h.pool();
 	await pool.query(
 		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
-		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+	 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 		[member.session, member.id],
 	);
 	await pool.query(
 		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
-		 VALUES ($1,$2,$3,'case','Before the keyed create','open',$4,now(),'{"retained_text":"Kept from the previous type"}'),
-			($1,$2,$5,'case','Selected anchor','open',$4,now(),'{}'),
-			($1,$2,'untouched','case','Independent record','open',$4,now(),'{}')`,
+	 VALUES ($1,$2,$3,'case','Before the keyed create','open',$4,now(),'{"retained_text":"Kept from the previous type"}'),
+		($1,$2,$5,'case','Selected anchor','open',$4,now(),'{}'),
+		($1,$2,'untouched','case','Independent record','open',$4,now(),'{}')`,
 		[app, project, caseId, member.id, anchor],
 	);
-	const device = androidDevice();
+	const device = makeDevice();
 	const context = await resolveAuthorizedPreviewContext({
 		appId: app,
 		required: "edit",
@@ -1435,7 +1443,7 @@ it("keeps HQ's case block order and the device's physical order over a repeated 
 		engine.dispose();
 		await engine.awaitSettled();
 	}
-});
+}
 
 it.each(["family", "member"])(
 	"runs the retained HQ clock-ID journey in signed Preview (second type %s)",
