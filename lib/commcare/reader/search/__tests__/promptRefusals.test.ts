@@ -649,24 +649,53 @@ it("reads a Search requirement that counts restored cases of a declared type", a
 it.each([
 	"count(instance('casedb')/casedb/case) > 0",
 	"count(instance('casedb')/casedb/case[@case_type = 'patient'][case_name = 'Amina']) > 0",
-	"boolean(instance('casedb')/casedb/case[@case_type = 'patient'])",
 ])(
-	"keeps other restored case reads out of Search requirements (%s)",
+	"keeps a Search requirement that counts exactly its restored cases (%s)",
 	async (test) => {
-		const findings = await account((body) => {
+		const { doc } = await documentOf((body) => {
 			first(body).required = {
 				test,
 				text: { en: "Give a name." },
 				doc_type: "Assertion",
 			};
 		});
-		expect(findings).toContainEqual([
-			`${S}required-or-validation-test-outside-what-nova-types`,
-			"search",
-			String(first(exportedBody(PROMPTS)).name),
-		]);
+		expect(
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0],
+		).toMatchObject({
+			required: {
+				when: {
+					kind: "gt",
+					left: { kind: "count", via: { kind: "cases", source: "casedb" } },
+				},
+			},
+		});
+		expect(first(exportedBody(doc))).toHaveProperty("required.test", test);
 	},
 );
+
+it("keeps a scalar cast of restored cases in a Search requirement", async () => {
+	const test =
+		"boolean(instance('casedb')/casedb/case[@case_type = 'patient'])";
+	const { doc } = await documentOf((body) => {
+		first(body).required = {
+			test,
+			text: { en: "Give a name." },
+			doc_type: "Assertion",
+		};
+	});
+	expect(
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0],
+	).toMatchObject({
+		required: {
+			when: {
+				kind: "call",
+				fn: "boolean",
+				args: [{ kind: "cases", source: "casedb" }],
+			},
+		},
+	});
+	expect(first(exportedBody(doc))).toHaveProperty("required.test", test);
+});
 
 it("keeps an address default when enabling automatic Search or connecting a receiver", async () => {
 	const { doc } = await documentOf(addStoredAddressDefault);
@@ -796,17 +825,6 @@ const CASES: readonly Case[] = [
 			],
 		}),
 	),
-	{
-		title: "a bare Search key that cannot name a stored property",
-		edit: (body) => renameFirst(body, "1st"),
-		findings: [[`${S}prompt-key-outside-nova-s-name-grammar`, "search", "1st"]],
-	},
-	{
-		title:
-			"a name outside Nova's property grammar on a field that matches its property",
-		edit: (body) => renameFirst(body, "_x"),
-		findings: [[`${S}prompt-key-outside-nova-s-name-grammar`, "search", "_x"]],
-	},
 
 	{
 		// HQ reads a shown owner_id prompt as the owner filter, which refuses the blank sent
@@ -1016,7 +1034,7 @@ async function documentOf(edit: (body: JsonObject) => void) {
 	expect(outcome.defects).toEqual([]);
 	if (outcome.kind !== "read")
 		throw new Error(
-			`The edited app read to an account: ${outcome.findings.map((one) => `${one.code} ${one.detail.name ?? ""}`).join(", ")}.`,
+			`The edited app read to an account: ${JSON.stringify(outcome.findings)}`,
 		);
 	return {
 		doc: outcome.draft.doc,
@@ -1057,6 +1075,25 @@ it("uses the exact saved Search keys for excluded worker fields", async () => {
 		),
 	);
 });
+
+it.each(["1st", "_x"])(
+	"keeps the exact literal Search request key %s and a sibling that reads it",
+	async (name) => {
+		const { doc } = await documentOf((body) => renameFirst(body, name));
+		const inputs = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs;
+		expect(inputs?.[0]).toMatchObject({
+			kind: "parameter",
+			name,
+			sendAnswer: true,
+		});
+		const published = promptsOf(exportedBody(doc));
+		expect(published[0]).toMatchObject({ name });
+		expect(published[0].exclude).not.toBe(true);
+		expect(published[1].required).toMatchObject({
+			test: expect.stringContaining(`[@name = '${name}']`),
+		});
+	},
+);
 
 it("keeps a worker case type field when a sibling condition reads its answer", async () => {
 	const { doc } = await documentOf((body) => renameFirst(body, "case_type"));
@@ -2368,24 +2405,32 @@ describe("a Search field Nova cannot hold", () => {
 			);
 		});
 
-		it("reports a case query without a declared type as one finding", async () => {
-			const outcome = await readDeviceFilterValue(
-				"instance('casedb')/casedb/case[1]/case_name",
-			);
-			if (outcome.kind !== "account") throw new Error("read with no finding");
-			expect(
-				outcome.findings.map((one) => [
-					one.code,
-					one.place.kind,
-					one.detail.name,
+		it("keeps the first restored case name across types as a Search filter value", async () => {
+			const read = "instance('casedb')/casedb/case[1]/case_name";
+			const outcome = await readDeviceFilterValue(read);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const { doc, facts } = outcome.draft;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			expect(menu.caseListConfig?.searchCondition).toMatchObject({
+				kind: "eq",
+				right: { kind: "project", of: { kind: "cases", source: "casedb" } },
+			});
+			const config = (exportedBody(doc).modules as JsonObject[])[0]
+				?.search_config as JsonObject;
+			expect(config.default_properties).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						property: "_xpath_query",
+						defaultValue: expect.stringContaining(read),
+					}),
 				]),
-			).toEqual([
-				[
-					`${S}a-search-value-that-queries-cases-a-table-or-places`,
-					"search",
-					"_xpath_query",
-				],
-			]);
+			);
+			expect(facts.rewrites).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ id: "search-value-guards" }),
+				]),
+			);
 		});
 
 		// Neither runtime reads `instance_id`: HQ's build writes the nodeset alone and declares each

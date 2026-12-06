@@ -280,6 +280,13 @@ def test_a_request_key_hq_reads_never_searches_the_case_property_it_names(hq, co
             assert not queried(state, name)
 
 
+@pytest.mark.parametrize("key", ["1st", "_x", "région", "office.name", "zone code"])
+def test_native_search_matches_nonreserved_request_keys_as_literal_properties(hq, key):
+    with hq_check(Configuration(case_search_enabled=True)) as (state, _):
+        query = _built_search(state, [(key, "North")]).raw_query
+        assert _queries_property(query, key), query
+
+
 @pytest.mark.parametrize("increased,limit", [(False, 500), (True, 1500)])
 def test_project_space_search_limit_and_literal_matchers(hq, increased, limit):
     """The cap and optional native matching come from the selected project space,
