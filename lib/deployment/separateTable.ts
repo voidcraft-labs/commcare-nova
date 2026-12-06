@@ -62,6 +62,7 @@ import type {
 	LookupTableDefinition,
 	LookupTableManifestEntry,
 } from "@/lib/lookup/types";
+import { stageInlineLookupWorkbook } from "@/lib/lookup/workbookUpload/store";
 import {
 	authorizeLookupWriteInTransaction,
 	LookupAuthorityError,
@@ -858,40 +859,40 @@ export async function separateLookupTable(
 			}
 			return created.tableId;
 		};
-		const newTableId =
-			captureAssignments && workbook && input.sourceReviewToken
-				? await withVerifiedSourceOwners(
-						source.access,
-						"read",
-						Buffer.isBuffer(workbook)
-							? workbook
-							: {
-									uploadId: workbook.uploadId,
-									access: scopedSourceWorkbookUpload(
-										source.access,
-										"read",
-										input.sourceReviewToken,
-										input.reviewDigest,
-									),
-								},
-						(tx, evidence) => {
-							if (evidence.locked.scopeDigest !== source.verifiedScope)
-								throw new LookupError("conflict", MANAGEMENT_REVIEW_MOVED);
-							return write(
-								tx,
-								evidence.assignments,
-								evidence.receipt.indexedFields,
-							);
-						},
-						{
-							startedAt: assignedSourceReviewCursor(
-								input.sourceReviewToken,
-								input.reviewDigest,
-							),
-							...(!assigned && { expectedGlobal: true as const }),
-						},
-					)
-				: await withAppTx((tx) => write(tx));
+		let newTableId: LookupTableId;
+		if (captureAssignments && workbook && input.sourceReviewToken) {
+			const cursor = assignedSourceReviewCursor(
+				input.sourceReviewToken,
+				input.reviewDigest,
+			);
+			const access = scopedSourceWorkbookUpload(
+				source.access,
+				"read",
+				input.sourceReviewToken,
+				input.reviewDigest,
+			);
+			const uploadId = Buffer.isBuffer(workbook)
+				? await stageInlineLookupWorkbook(access, workbook)
+				: workbook.uploadId;
+			newTableId = await withVerifiedSourceOwners(
+				source.access,
+				"read",
+				{ uploadId, access },
+				(tx, evidence) => {
+					if (evidence.locked.scopeDigest !== source.verifiedScope)
+						throw new LookupError("conflict", MANAGEMENT_REVIEW_MOVED);
+					return write(
+						tx,
+						evidence.assignments,
+						evidence.receipt.indexedFields,
+					);
+				},
+				{
+					startedAt: cursor,
+					...(!assigned && { expectedGlobal: true as const }),
+				},
+			);
+		} else newTableId = await withAppTx((tx) => write(tx));
 		const manifest = await getLookupManifest(scope);
 		const entry = manifest.tables.find((one) => one.id === newTableId);
 		if (entry === undefined)

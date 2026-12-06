@@ -89,6 +89,7 @@ import type {
 	LookupTableDefinition,
 	LookupTableManifestEntry,
 } from "@/lib/lookup/types";
+import { stageInlineLookupWorkbook } from "@/lib/lookup/workbookUpload/store";
 import {
 	authorizeLookupWriteInTransaction,
 	LookupAuthorityError,
@@ -1630,25 +1631,26 @@ export async function manageLookupTableInNova(
 				"You can refresh the source inventory before transferring this table.",
 			);
 		try {
+			const cursor = assignedSourceReviewCursor(
+				renewedWorkbook.reviewToken,
+				takeoverWorkbookSubject(scope, tableId, reviewDigest),
+			);
+			const access = takeoverWorkbookUploadAccess(
+				scope,
+				tableId,
+				dataGrant,
+				reviewDigest,
+				renewedWorkbook.reviewToken,
+			);
+			const uploadId =
+				"bytes" in renewedWorkbook
+					? await stageInlineLookupWorkbook(access, renewedWorkbook.bytes)
+					: renewedWorkbook.uploadId;
 			await transferAssignedSource(
 				{ scope, tableId, grant: dataGrant },
 				review,
-				"bytes" in renewedWorkbook
-					? renewedWorkbook.bytes
-					: {
-							uploadId: renewedWorkbook.uploadId,
-							access: takeoverWorkbookUploadAccess(
-								scope,
-								tableId,
-								dataGrant,
-								reviewDigest,
-								renewedWorkbook.reviewToken,
-							),
-						},
-				assignedSourceReviewCursor(
-					renewedWorkbook.reviewToken,
-					takeoverWorkbookSubject(scope, tableId, reviewDigest),
-				),
+				{ uploadId, access },
+				cursor,
 			);
 		} catch (error) {
 			const refused = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);

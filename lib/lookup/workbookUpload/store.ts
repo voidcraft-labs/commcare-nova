@@ -129,6 +129,26 @@ export async function beginLookupWorkbookUpload(
 	});
 }
 
+/** Feed a complete small upload through the same scoped verification as a
+ * multipart upload. The total is known before allocating any storage. */
+export async function stageInlineLookupWorkbook(
+	access: WorkbookAccess,
+	workbook: Buffer,
+) {
+	const { id, partBytes } = await beginLookupWorkbookUpload(
+		access,
+		workbook.length,
+	);
+	for (let offset = 0; offset < workbook.length; offset += partBytes)
+		await appendLookupWorkbookUpload(
+			access,
+			id,
+			offset,
+			workbook.subarray(offset, offset + partBytes),
+		);
+	return id;
+}
+
 export async function appendLookupWorkbookUpload(
 	access: WorkbookAccess,
 	id: string,

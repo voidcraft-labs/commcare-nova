@@ -68,6 +68,7 @@ import { lookupWorkbookPartBytes } from "@/lib/lookup/workbookUpload/limits";
 import {
 	appendLookupWorkbookUpload,
 	beginLookupWorkbookUpload,
+	stageInlineLookupWorkbook,
 } from "@/lib/lookup/workbookUpload/store";
 import { REFRESH_MANAGED_DATA_TARGET_MESSAGE } from "@/lib/publish/bringInCopy";
 import {
@@ -267,7 +268,10 @@ export function registerRefreshManagedData(
 					throw new McpInvalidInputError(
 						"An inventory row position belongs to the inventory-row operation.",
 					);
-				if (args.refresh_inventory && !args.workbook_upload_id)
+				if (
+					args.refresh_inventory &&
+					(!args.source_review_token || !args.confirmed_current_workbook)
+				)
 					throw new McpInvalidInputError(
 						"Refresh using a workbook uploaded for the current source check.",
 					);
@@ -276,11 +280,16 @@ export function registerRefreshManagedData(
 						source_review_token: await beginSourceLookupWorkbookCheck(access),
 					});
 				if (args.operation === "workbook") {
-					if (args.workbook_upload_id) {
-						if (!args.source_review_token || !args.confirmed_current_workbook)
-							throw new McpInvalidInputError(
-								"Send the review token and the user's confirmation that the workbook was downloaded during that review.",
-							);
+					if (
+						(args.workbook_upload_id ||
+							args.source_review_token ||
+							args.confirmed_current_workbook) &&
+						(!args.source_review_token || !args.confirmed_current_workbook)
+					)
+						throw new McpInvalidInputError(
+							"Send the review token and the user's confirmation that the workbook was downloaded during that review.",
+						);
+					if (args.workbook_upload_id && args.source_review_token)
 						return jsonResult({
 							receipt: await recordSourceLookupWorkbookCheck(
 								access,
@@ -289,13 +298,27 @@ export function registerRefreshManagedData(
 								args.refresh_inventory ?? false,
 							),
 						});
-					}
 					const encoded = args.workbook_base64 ?? "";
 					const bytes = Buffer.from(encoded, "base64");
 					if (!bytes.length || bytes.toString("base64") !== encoded)
 						throw new McpInvalidInputError(
 							"Use the base64 bytes of the selected-table workbook.",
 						);
+					if (args.source_review_token) {
+						const token = args.source_review_token;
+						const uploadId = await stageInlineLookupWorkbook(
+							sourceWorkbookInspectionAccess(access, token),
+							bytes,
+						);
+						return jsonResult({
+							receipt: await recordSourceLookupWorkbookCheck(
+								access,
+								uploadId,
+								token,
+								args.refresh_inventory ?? false,
+							),
+						});
+					}
 					return jsonResult({
 						receipt: await attestSourceWorkbook(access, bytes),
 					});
