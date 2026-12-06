@@ -1,12 +1,12 @@
 import {
 	XPATH_WORKER_BUILD_ID,
 	XPATH_WORKER_PROTOCOL_VERSION,
-	type XPathEmptyInstanceRefusal,
 	type XPathRuntimeError,
 	type XPathRuntimeErrorCode,
 	type XPathRuntimeFailureReason,
 	type XPathRuntimeRequest,
 	type XPathRuntimeResult,
+	type XPathWorkerDataRefusal,
 	type XPathWorkerEvaluateRequest,
 	type XPathWorkerRequest,
 	type XPathWorkerResponse,
@@ -68,7 +68,7 @@ function failure(
 	request: Pick<XPathRuntimeRequest, "entryKey" | "revision" | "profile">,
 	code: XPathRuntimeErrorCode,
 	reason?: XPathRuntimeFailureReason,
-	refusal?: XPathEmptyInstanceRefusal,
+	refusal?: XPathWorkerDataRefusal,
 ): XPathRuntimeResult {
 	const error: XPathRuntimeError = {
 		code,

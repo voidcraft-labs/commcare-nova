@@ -38,6 +38,7 @@ import {
 } from "@/lib/doc/caseOperationOrder";
 import {
 	type BlueprintDoc,
+	CASE_DEVICE_NAME_PROPERTY,
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	CASE_LOADING_FORM_TYPES,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
@@ -71,10 +72,13 @@ import {
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
+	isDeviceOnlySavedCaseUpdateProperty,
 	isFacetWriteThroughIndex,
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
+	isSavedFormCustomCaseProperty,
 	isStandardCaseListProperty,
+	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
@@ -1716,7 +1720,17 @@ function validateWrites(
 		// The name and owner of a case above are writes through `via`
 		// (`standardCaseProperties.ts::CASE_FACETS_THROUGH_INDEX`); the own
 		// case's are the operation's facets.
-		if (!workerRecord && isReservedCaseOperationWrite(write)) {
+		if (
+			!workerRecord &&
+			((isReservedCaseOperationWrite(write) &&
+				!(
+					operation.placement?.kind === "save-to-case" &&
+					(isSavedFormCustomCaseProperty(write.property) ||
+						isDeviceOnlySavedCaseUpdateProperty(write.property))
+				)) ||
+				(write.property === CASE_DEVICE_NAME_PROPERTY &&
+					operation.placement?.kind !== "save-to-case"))
+		) {
 			errors.push(
 				opError(
 					ctx,
@@ -1734,7 +1748,7 @@ function validateWrites(
 				field?.kind !== "hidden" ||
 				field.answerType !== "datetime" ||
 				field.calculate === undefined ||
-				isWritableStandardCaseProperty(write.property) ||
+				isWritableStandardCaseOperationProperty(write.property) ||
 				isFacetWriteThroughIndex(write)
 			)
 				errors.push(
@@ -1788,7 +1802,7 @@ function validateWrites(
 		}
 		if (
 			read?.link === true &&
-			(isWritableStandardCaseProperty(write.property) ||
+			(isWritableStandardCaseOperationProperty(write.property) ||
 				isFacetWriteThroughIndex(write))
 		)
 			errors.push(
@@ -1897,7 +1911,10 @@ function validateWriteProperty(
 	}
 	if (
 		!invalidPropertyFormat &&
-		(declared === true || isWritableStandardCaseProperty(property))
+		(declared === true ||
+			isWritableStandardCaseOperationProperty(property) ||
+			(operation.placement?.kind === "save-to-case" &&
+				isDeviceOnlySavedCaseUpdateProperty(property)))
 	)
 		return;
 	errors.push(
@@ -2072,7 +2089,7 @@ function validateVia(
 			!answerType ||
 			answerType === "datetime" ||
 			(isStandardCaseListProperty(write.property) &&
-				!isWritableStandardCaseProperty(write.property) &&
+				!isWritableStandardCaseOperationProperty(write.property) &&
 				!isFacetWriteThroughIndex(write))
 		)
 			return refuse(

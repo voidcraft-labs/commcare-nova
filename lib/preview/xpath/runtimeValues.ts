@@ -15,6 +15,7 @@ export interface XPathNode {
 	/** Element held in Core’s plain XML TreeElement. */
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
+	readonly invalidCaseOpenedDate?: true;
 	value(): XPathValue;
 	parent(): XPathNode | undefined;
 	children(name?: string): readonly XPathNode[];
@@ -171,6 +172,14 @@ export class XPathInvalidPathError extends Error {
 		super("XPath references a path that does not exist in the instance.");
 		this.name = "XPathInvalidPathError";
 		this.missedIn = missedIn;
+	}
+}
+
+/** Core cannot construct DateData for a case's locally invalid opening day. */
+export class XPathInvalidCaseOpenedDateError extends Error {
+	constructor() {
+		super("CommCare cannot read this case’s opening date.");
+		this.name = "XPathInvalidCaseOpenedDateError";
 	}
 }
 

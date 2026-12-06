@@ -42,6 +42,7 @@ function snapshotNode(node: XPathNode): XPathWorkerNodeSnapshot {
 	);
 	return {
 		name: node.name,
+		...(node.invalidCaseOpenedDate && { invalidCaseOpenedDate: true }),
 		...(node.fixtureSourceIndex !== undefined && {
 			fixtureSourceIndex: node.fixtureSourceIndex,
 		}),

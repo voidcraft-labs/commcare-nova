@@ -1594,10 +1594,14 @@ test("blank and empty equality are one absence check over absent, empty and JSON
 				eq(literal(null), literal(null)),
 				["Alice", "Bob", "Carol", "absent", "blank", "null"],
 			],
-			[gt(prop("patient", "age"), literal(null)), []],
-			// HQ's search reads no number or date from a blank, so its range query fails
-			// (`comparison.py::_case_property_range_query`); a device orders nothing.
-			...(reading === "search" ? [] : [[lt(name, literal(null)), []] as const]),
+			// HQ's search refuses a static blank range on any custom
+			// property. Device and result-list expressions order nothing.
+			...(reading === "search"
+				? []
+				: ([
+						[lt(name, literal(null)), []],
+						[gt(prop("patient", "age"), literal(null)), []],
+					] as const)),
 			[isIn(name, literal("Alice")), ["Alice"]],
 			[
 				isIn(name, literal("Alice"), literal("Bob"), literal(null)),
@@ -1608,11 +1612,15 @@ test("blank and empty equality are one absence check over absent, empty and JSON
 				await matchedIds(db, predicate, makeCtx(db, { reading })),
 				`${reading} ${JSON.stringify(predicate)}`,
 			).toEqual(expected);
-	await expect(
-		matchedIds(db, lt(name, literal(null)), makeCtx(db, { reading: "search" })),
-	).rejects.toMatchObject({
-		reason: { kind: "query-value-invalid", field: "nickname" },
-	});
+	for (const field of ["nickname", "age"]) {
+		await expect(
+			matchedIds(
+				db,
+				lt(prop("patient", field), literal(null)),
+				makeCtx(db, { reading: "search" }),
+			),
+		).rejects.toMatchObject({ reason: { kind: "query-value-invalid", field } });
+	}
 });
 
 test("negated atoms, inequality and blank comparisons keep the rows a device and HQ keep", async ({

@@ -6,11 +6,10 @@ import { submittedElementNameNeedsAndroid } from "./submittedAnswerName";
  * The one accepted Nova vocabulary for an authored case-property name.
  *
  * The pattern is the portable CommCare property identifier grammar. HQ’s
- * Data Dictionary limits the names it catalogs to 255 characters. The three
- * rejected spellings are pre-cutover CommCare detail aliases, not alternate
- * Nova names. Runtime code never normalizes them: frozen migration code may
- * recognize its own historical inputs, while every live authoring and storage
- * boundary accepts only the final spelling.
+ * Data Dictionary limits the names it catalogs to 255 characters. The old
+ * detail aliases use Nova's standard property names. The saved `name`
+ * leaf is also readable separately because a device can hold it as a
+ * custom property even though HQ treats a write to it as a rename.
  */
 export const BASIC_CASE_PROPERTY_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 // This shape is representable in exported JSON Schema as well. The worker's
@@ -58,15 +57,14 @@ export const readCasePropertyNameSchema = z
 		isReadableCasePropertyName,
 		"Use a case property name that CommCare can read.",
 	)
-	.refine(
-		(value) =>
-			value !== "name" && value !== "date-opened" && value !== "external-id",
-		{
-			error:
-				"Use Nova's canonical standard property name: case_name, date_opened, or external_id.",
-		},
-	);
-export const authoredCasePropertyNameSchema = readCasePropertyNameSchema;
+	.refine((value) => value !== "date-opened" && value !== "external-id", {
+		error:
+			"Use Nova's canonical standard property name: date_opened or external_id.",
+	});
+export const authoredCasePropertyNameSchema = readCasePropertyNameSchema.refine(
+	(value) => value !== "name",
+	{ error: "Use case_name to refer to the case’s display name." },
+);
 
 export type AuthoredCasePropertyName = z.infer<
 	typeof authoredCasePropertyNameSchema

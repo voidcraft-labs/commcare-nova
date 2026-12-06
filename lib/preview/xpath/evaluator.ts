@@ -17,6 +17,7 @@ import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
 	XPathFixtureIndexTypeError,
+	XPathInvalidCaseOpenedDateError,
 	XPathInvalidPathError,
 	type XPathNode,
 	XPathNodeSet,
@@ -715,6 +716,10 @@ function selectParents(base: XPathNodeSet): XPathNodeSet {
 }
 
 function selectChildren(base: XPathNodeSet, name: string): XPathNodeSet {
+	// Core materializes a case's children together. Checking the schema or a
+	// case's id through an indexed predicate does not read the opening date.
+	if (base.candidates.some((node) => node.invalidCaseOpenedDate))
+		throw new XPathInvalidCaseOpenedDateError();
 	const nodes = base.candidates.flatMap((node) => [...node.children(name)]);
 	const schemaNodes = base.schemaNodes.flatMap((node) => [
 		...(node.templateChildren?.(name) ?? node.children(name)),

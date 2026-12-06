@@ -97,7 +97,7 @@ describe("XPath worker runtime", () => {
 			operation: "evaluate",
 			requestId: 1,
 		} as unknown as XPathWorkerRequest);
-		expect(XPATH_WORKER_PROTOCOL_VERSION).toBe(11);
+		expect(XPATH_WORKER_PROTOCOL_VERSION).toBe(12);
 		expect(responses).toMatchObject([
 			{ ok: false, requestId: 1, error: { code: "protocol-mismatch" } },
 		]);
@@ -349,6 +349,63 @@ describe("XPath worker runtime", () => {
 			runtime.request(request({ source: `count(${caseRead})`, instances })),
 		).resolves.toMatchObject({ ok: true, value: 1 });
 		runtime.dispose();
+	});
+
+	it("only refuses an invalid opening date when evaluation reaches that case", async () => {
+		const runtime = ownedRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
+		const valid = {
+			case_id: "valid",
+			app_id: "app",
+			case_type: "patient",
+			owner_id: "worker",
+			status: "open",
+			opened_on: new Date("2026-08-01T00:00:00.000Z"),
+			modified_on: new Date("2026-08-02T00:00:00.000Z"),
+			closed_on: null,
+			case_name: "Known case",
+			external_id: null,
+			parent_case_id: null,
+			properties: {},
+		};
+		const casedb = caseDatabaseXPathInstance({
+			rows: [
+				valid,
+				{
+					...valid,
+					case_id: "invalid",
+					opened_on: null,
+					deviceInvalidOpenedOn: true,
+				},
+			],
+			indices: [],
+		});
+		const instances = {
+			main: mainInstance(),
+			secondary: [snapshotXPathWorkerInstance(casedb)],
+			contextPath: "/data/age",
+		};
+		const cases = "instance('casedb')/casedb/case";
+		await expect(
+			runtime.request(
+				request({
+					source: `${cases}[@case_id='valid']/case_name`,
+					instances,
+				}),
+			),
+		).resolves.toMatchObject({ ok: true, value: "Known case" });
+		await expect(
+			runtime.request(
+				request({
+					source: `${cases}[@case_id='invalid']/case_name`,
+					instances,
+				}),
+			),
+		).resolves.toMatchObject({
+			ok: false,
+			refusal: { kind: "invalid-case-opened-date" },
+		});
 	});
 
 	it("contextualizes async absolute paths to the active repeat", async () => {

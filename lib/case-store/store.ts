@@ -170,6 +170,8 @@ export type CaseRow = Omit<
 	readonly decimalProperties?: readonly string[];
 	/** The device created this row and has yet to receive HQ's calendar-date restore. */
 	readonly deviceLocalOpenedOn?: true;
+	/** An update saved in HQ whose date Core couldn't read before the device syncs. */
+	readonly deviceInvalidOpenedOn?: true;
 	/** The last modification still uses the device transaction date. */
 	readonly deviceLocalModifiedOn?: true;
 	/** The device still holds a scalar leaf that HQ's fresh restore omits when empty. */
