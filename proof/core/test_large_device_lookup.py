@@ -25,7 +25,7 @@ def test_core_installs_a_lookup_beyond_the_former_nova_aggregate_limits(core_run
         name, = [name for name in zipped.namelist() if name.endswith("/forms-0.xml")]
         xmlns = form_xmlns(zipped.read(name))
 
-    rows = "instance('item-list:regions')/regions_list/regions"
+    rows = "instance('regions')/regions_list/regions"
     expressions = [
         f"count({rows})",
         f"count({rows}/*)",
@@ -37,7 +37,12 @@ def test_core_installs_a_lookup_beyond_the_former_nova_aggregate_limits(core_run
         worker = core_runner.evaluate(
             app=installed["app"], xmlns=xmlns, restoreBase64=restore64(),
             expressions=expressions,
+            answers=[{"path": "/data/region", "value": "1"}],
         )
     assert [value.get("value") for value in worker["values"]] == [
         "10001", "110011", "Last region", "available",
     ], worker["values"]
+    [question] = worker["answers"]
+    assert question["result"] == "ok" and question["choices"] == [
+        {"label": "Last region", "value": "r10001"},
+    ], question

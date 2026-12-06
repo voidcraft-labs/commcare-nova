@@ -1,9 +1,9 @@
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
-	wireUuid,
+	wireTable,
 } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import { buildLookupFixtures } from "@/lib/commcare/lookup/fixtures";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
@@ -12,26 +12,63 @@ import {
 	extractLookupReferenceTargets,
 	PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
 } from "@/lib/doc/lookupReferences";
-import { lookupColumnIdSchema } from "@/lib/domain/lookupIds";
+import { eq, literal, tableColumn } from "@/lib/domain/expression/builders";
+import { proseText } from "@/lib/domain/prose";
 import { streamLocalArchive } from "@/lib/export/localArchive";
 import type {
 	ArchiveRow,
 	StreamingLookupTable,
 } from "@/lib/lookup/archiveRows";
+import { parseLookupRevision } from "@/lib/lookup/schema";
 import { NATIVE_RUNTIME_TARGET } from "./runtimeTarget";
 
 async function writeArchive(path: string) {
-	const { doc, table, context } = lookupAppFixture();
+	const table = wireTable(
+		"regions",
+		[
+			"value",
+			"label",
+			"province",
+			...Array.from({ length: 8 }, (_, index) => `extra${index}`),
+		].map((name) => ({ name, type: "text" })),
+	);
+	const [value, label, province] = table.columns;
+	const doc = buildDoc({
+		appName: "Large device lookup",
+		modules: [
+			{
+				name: "Regions",
+				forms: [
+					{
+						name: "Find a region",
+						type: "survey",
+						fields: [
+							f({
+								kind: "single_select",
+								id: "region",
+								label: proseText("Region"),
+								optionsSource: {
+									kind: "lookup",
+									tableId: table.id,
+									valueColumnId: value.id,
+									labelColumnId: label.id,
+									filter: eq(tableColumn(table.id, province.id), literal("p1")),
+								},
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const context = {
+		kind: "available",
+		projectId: "large-device-lookup",
+		projectRevision: parseLookupRevision("1"),
+		definitions: [table],
+	} as const;
 	const count = 10_001;
 	const payload = "a".repeat(1792);
-	for (let index = 0; index < 8; index++) {
-		table.columns.push({
-			...table.columns[0],
-			id: lookupColumnIdSchema.parse(wireUuid(`large-table-extra-${index}`)),
-			wireName: `extra${index}`,
-			label: `Extra ${index}`,
-		});
-	}
 	const padding = Object.fromEntries(
 		table.columns.slice(3).map((column) => [column.wireName, "available"]),
 	);
