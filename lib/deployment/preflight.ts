@@ -1583,7 +1583,8 @@ export async function runDeploymentPreflight(
 					: listed.find((candidate) => candidate.id === ledger.remoteTableId);
 			/* A table create an earlier publish sent under this tag whose answer
 			 * never came back: the table under the tag may be the one it made,
-			 * which the push settles by the tag before it sends anything. */
+			 * which the push verifies against the selected exact ID before
+			 * it sends anything. */
 			const pendingCreate =
 				destination.open?.kind === "create-table" &&
 				destination.open.tag === table.tag;

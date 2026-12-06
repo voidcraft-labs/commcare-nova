@@ -30,6 +30,7 @@ import { requiresLookupProjection } from "@/lib/lookup/source";
 import type { LookupRow, LookupTableSnapshot } from "@/lib/lookup/types";
 import { COLUMN_GONE_IN_HQ } from "@/lib/publish/managedData";
 import { useNavigate } from "@/lib/routing/hooks";
+import { LookupPublishRecovery } from "./LookupPublishRecovery";
 import { ManagedTableBanner } from "./ManagedTableBanner";
 import { ProjectDataFailure, ProjectDataLoading } from "./ProjectDataReadState";
 import { useProjectDataWorkspace } from "./ProjectDataWorkspaceLazyProvider";
@@ -168,6 +169,11 @@ export function ProjectDataTableScreen() {
 			{workspace !== null && (
 				<TableSourceActions table={table} workspace={workspace} />
 			)}
+			<LookupPublishRecovery
+				key={table.id}
+				projectId={table.projectId}
+				tableId={table.id}
+			/>
 			{workspace !== null && (
 				<TableActions table={table} workspace={workspace} />
 			)}

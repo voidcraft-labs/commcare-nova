@@ -81,6 +81,7 @@ export type LookupJsonOpenOperation = LookupJsonJournalEntry & {
 	readonly id: string;
 	readonly state: "admitted" | "uncertain" | "review";
 	readonly admittedAt: Date;
+	readonly selectedRemoteId?: string;
 };
 
 /** A checked prefix of HQ's ordered inventory at a specific ledger revision. */
@@ -461,8 +462,44 @@ export async function readLookupJsonDestination(
 						id: open.id,
 						state: open.state as LookupJsonOpenOperation["state"],
 						admittedAt: new Date(open.admitted_at),
+						...(typeof open.intended.selectedRemoteId === "string" && {
+							selectedRemoteId: open.intended.selectedRemoteId,
+						}),
 					},
 	};
+}
+
+/** Hold a person's exact selection with this one interrupted request. The
+ * executor still reads the whole target before mapping the selected ID. */
+export async function selectLookupJsonCreateInTransaction(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	operationId: string,
+	remoteId: string,
+	actorId: string,
+): Promise<boolean> {
+	const held = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
+	if (
+		held.open?.id !== operationId ||
+		held.open.state !== "review" ||
+		(held.open.kind !== "create-table" && held.open.kind !== "create-row")
+	)
+		return false;
+	const updated = await tx
+		.updateTable("lookup_json_operations")
+		.set({
+			intended: sql<string>`intended || jsonb_build_object(
+				'selectedRemoteId', ${remoteId}::text,
+				'selectedBy', ${actorId}::text,
+				'selectedAt', current_timestamp
+			)`,
+		})
+		.where("id", "=", operationId)
+		.executeTakeFirst();
+	return Number(updated.numUpdatedRows) === 1;
 }
 
 /** Every Nova table that has a destination on this project space. */
@@ -720,6 +757,14 @@ export async function settleLookupJsonOperationInTransaction(
 	if (held.revision === null || open === null || open.id !== operationId)
 		throw new Error(
 			"A lookup table's JSON operation was settled after another took its place.",
+		);
+	if (
+		settlement.kind === "applied" &&
+		open.selectedRemoteId !== undefined &&
+		settlement.remoteId !== open.selectedRemoteId
+	)
+		throw new Error(
+			"The selected CommCare HQ resource changed during verification.",
 		);
 	const now = new Date();
 	if (settlement.kind === "uncertain" || settlement.kind === "review") {

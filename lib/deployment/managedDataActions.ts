@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { getSession } from "@/lib/auth-utils";
+import { COMMCARE_SERVER_IDS } from "@/lib/commcare/servers";
 import {
 	AppAccessError,
 	resolveAppScope,
@@ -13,6 +14,11 @@ import type { LookupScope } from "@/lib/lookup/types";
 import { OrganizationError } from "@/lib/organization/errors";
 import type { OrganizationScope } from "@/lib/organization/types";
 import { MANAGEMENT_REVIEW_MOVED } from "@/lib/publish/managedData";
+import {
+	interruptedLookupCreates,
+	type LookupCreateSelection,
+	recoverLookupCreate,
+} from "./lookupJsonRecovery";
 import {
 	LOOKUP_TABLE_NOT_FOUND,
 	letHqManageLookupTable,
@@ -328,6 +334,54 @@ const SEPARATE_NOT_FOUND = {
 	reason: "not-found",
 	message: LOOKUP_TABLE_NOT_FOUND,
 } as const satisfies SeparateTableOutcome;
+
+export async function readInterruptedLookupCreatesAction(
+	projectId: string,
+	tableId: string,
+) {
+	const resolved = await lookupScopeFor(projectId, tableId);
+	return resolved
+		? interruptedLookupCreates(resolved.scope, resolved.tableId)
+		: [];
+}
+
+const lookupCreateSelectionSchema = z.strictObject({
+	server: z.enum(COMMCARE_SERVER_IDS),
+	domain: z.string().min(1).max(255),
+	remoteId: z
+		.string()
+		.regex(/^[a-f0-9]{32}$/)
+		.optional(),
+	reviewDigest: reviewDigestSchema.optional(),
+});
+
+export async function reviewLookupCreateAction(
+	projectId: string,
+	tableId: string,
+	input: LookupCreateSelection,
+): Promise<Awaited<ReturnType<typeof recoverLookupCreate>>> {
+	const parsed = lookupCreateSelectionSchema.safeParse(input);
+	const resolved = parsed.success && (await lookupScopeFor(projectId, tableId));
+	if (!resolved || !parsed.success)
+		return { ok: false, message: LOOKUP_TABLE_NOT_FOUND };
+	try {
+		return await recoverLookupCreate(
+			resolved.scope,
+			resolved.tableId,
+			parsed.data,
+		);
+	} catch (error) {
+		log.error(
+			"[deployment/managed-data] interrupted lookup review failed",
+			error,
+			{
+				projectId: resolved.scope.projectId,
+				tableId: resolved.tableId,
+			},
+		);
+		return { ok: false, message: MANAGEMENT_REVIEW_MOVED };
+	}
+}
 
 /** What Create a separate table would do with the table. */
 export async function reviewSeparateTableAction(

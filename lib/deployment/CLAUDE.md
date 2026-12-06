@@ -2866,19 +2866,18 @@ lifecycle, with the peer's answers, is held to HQ's own resources by
 a change to what the executor sends or reads moves that fixture
 (`WRITE_LOOKUP_JSON_PUBLISH_FIXTURE=1`) and is run again there.
 
-An operation whose outcome is unknown is settled by reading what it named
-before anything else goes to that table: an update or delete by its row id,
-a table create by its tag (unique in a project space; the 201 names no
-id), a row create by any row the ledger does not know. The intended state
-advances the ledger; the state before, once the write's hold has passed
-(`LOOKUP_JSON_HOLD_MS`), lets it be sent again; anything else, and every
-row create that left a row Nova did not see acknowledged, stays open in
-`review`. Preflight never decides an open operation: each later publish's
-push reads it again first, which releases it once CommCare HQ holds the
-intended state or the state before (the stranger row removed), and
-otherwise stops before sending anything. A table create still open counts
-the table under its tag as Nova's own pending create, not a stranger's. No
-row is ever identified by its values or rank. A compatible definition
+An operation whose outcome is unknown is settled before any further write
+to the table. Nova checks an update or a delete by its row ID. The intended
+state advances the ledger. The state before the write permits a retry after
+`LOOKUP_JSON_HOLD_MS`. An unacknowledged create stays open in `review` if
+HQ holds a possible result. In Project data, an editor with current HQ
+data permissions can select the exact table or row ID. Nova checks the
+candidate again, binds the choice to the journal and current connection,
+and stores the actor with the selection. On resume, the executor verifies
+the empty, unindexed table or the complete ordered inventory including the
+selected row, then records the mapping in the same transaction as the
+journal settlement. The previous table and its mappings stay available until
+this verification finishes. A compatible definition
 addition requires the current worker fixture to verify that the table is
 unindexed. A table Nova put there through a workbook keeps that carrier.
 A new export tag is a new destination: preflight wants the tag free, the

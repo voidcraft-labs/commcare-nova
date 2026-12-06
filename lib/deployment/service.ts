@@ -4560,8 +4560,14 @@ function lookupJsonStopFailure(
 				message: `Nova couldn’t verify the lookup table “${name}” on “${domain}”, ${stopped} It checks what CommCare HQ holds before sending any further changes. You can ${retry} in a few minutes.`,
 				details: [name],
 			};
-		case "unexpected-outcome":
 		case "unnamed-row":
+		case "unnamed-table":
+			return {
+				code: "hq_resource_state_unknown",
+				message: `CommCare HQ did not confirm the new ${stop.kind === "unnamed-row" ? "row" : "table"} for “${name}” on “${domain}”, ${stopped} You can review the interrupted publish on the table’s Project data page, then ${retry}.`,
+				details: [name],
+			};
+		case "unexpected-outcome":
 		case "not-verified":
 			return {
 				code: "hq_resource_state_unknown",

@@ -16,9 +16,8 @@ import "server-only";
  *
  * Nothing is retried blind. A request whose outcome is unknown is settled by
  * reading the exact resource it named: a row update or delete by its id, a
- * table create by its tag (CommCare HQ holds a tag unique in a project space
- * and refuses a create at a held one), and a row create, whose id only its
- * acknowledgement carries, by looking for a row the ledger does not know. A
+ * table or row create by its exact ID when a person has selected the
+ * unacknowledged resource from the current inventory. A
  * read that finds the intended result advances the ledger; one that finds the
  * state before the request, once the request can no longer land
  * (`holdMs`), lets it be sent again; anything else stops for a person. An
@@ -186,6 +185,8 @@ export type LookupJsonStop =
 	| { readonly kind: "unexpected-outcome" }
 	/** A row create left a row Nova cannot name. */
 	| { readonly kind: "unnamed-row" }
+	/** A table create received no acknowledgement from CommCare HQ. */
+	| { readonly kind: "unnamed-table" }
 	| { readonly kind: "read-failed"; readonly error: CommCareApiError }
 	/** Another publish of this table is writing. */
 	| { readonly kind: "busy" }
@@ -256,6 +257,69 @@ function definitionOf(table: HqLookupTable): HqLookupJsonDefinition {
 	};
 }
 
+/** Verify the named candidate's own identity and content for the review.
+ * The publisher still checks the enclosing inventory before taking it over. */
+export async function inspectLookupJsonCreateChoice(
+	hq: LookupJsonHq,
+	destination: LookupJsonDestination,
+	selectedId?: string,
+) {
+	const { open, ledger } = destination;
+	if (open?.state !== "review") return null;
+	const tables = await hq.listTables();
+	if ("success" in tables) return null;
+	if (open.kind === "create-table") {
+		const matches = tables.filter((entry) => entry.tag === open.tag);
+		const [table] = matches;
+		if (
+			matches.length !== 1 ||
+			!table?.isGlobal ||
+			(selectedId !== undefined && table.id !== selectedId) ||
+			lookupJsonDefinitionDigest(definitionOf(table)) !== open.definitionDigest
+		)
+			return null;
+		const rows = await hq.readRows(table, 0);
+		if ("success" in rows || rows.length !== 0) return null;
+		return { remoteId: table.id, tag: table.tag, kind: "table" } as const;
+	}
+	if (open.kind !== "create-row" || !ledger) return null;
+	const table = tables.find((entry) => entry.id === ledger.remoteTableId);
+	if (
+		!table?.isGlobal ||
+		lookupJsonDefinitionDigest(definitionOf(table)) !== ledger.definitionDigest
+	)
+		return null;
+	const known = new Set(ledger.rows.map((entry) => entry.remoteId));
+	let remoteId = selectedId;
+	if (
+		remoteId === undefined &&
+		ledger.rows.length <= RESUMABLE_INVENTORY_ROWS
+	) {
+		const rows = await hq.readRows(table, ledger.rows.length);
+		if ("success" in rows) return null;
+		const candidates = rows.filter((row) => !known.has(row.id));
+		if (candidates.length !== 1) return null;
+		remoteId = candidates[0].id;
+	}
+	if (remoteId === undefined || known.has(remoteId)) return null;
+	const row = await hq.readRow(table, remoteId);
+	const last = ledger.rows.at(-1);
+	if (
+		row === "missing" ||
+		"success" in row ||
+		row.id !== remoteId ||
+		row.digest !== open.digest ||
+		row.sortKey !== (last === undefined ? 0 : last.sortKey + 1)
+	)
+		return null;
+	return {
+		remoteId,
+		tag: table.tag,
+		kind: "row",
+		sortKey: row.sortKey,
+	} as const;
+}
+
 /** Check the destination's definition before either publisher can start writing. */
 export async function checkLookupJsonDefinitionForWrite(
 	creds: CommCareCredentials,
@@ -316,6 +380,7 @@ async function compareInventory(
 		table.id,
 		definitionOf(table),
 		destination.open?.id ?? null,
+		destination.open?.selectedRemoteId ?? null,
 	]);
 	const previous = destination.comparison;
 	const resumed =
@@ -1181,8 +1246,25 @@ async function settleOpen(
 			found.isGlobal &&
 			lookupJsonDefinitionDigest(definitionOf(found)) === open.definitionDigest
 		) {
-			await settle({ kind: "applied", remoteId: found.id });
-			return null;
+			if (
+				open.selectedRemoteId === found.id &&
+				landedNoLonger &&
+				hq.readFixture
+			) {
+				const rows = await hq.readRows(found, 0);
+				if ("success" in rows) return { kind: "read-failed", error: rows };
+				if (rows.length !== 0)
+					return { kind: "review", reason: "rows-changed" };
+				const fixture = await hq.readFixture(found);
+				if ("success" in fixture)
+					return { kind: "read-failed", error: fixture };
+				if (fixture.count !== 0 || fixture.indexedFields.length !== 0)
+					return { kind: "review", reason: "schema-change" };
+				await settle({ kind: "applied", remoteId: found.id });
+				return null;
+			}
+			await settle({ kind: "review" });
+			return { kind: "unnamed-table" };
 		}
 		await settle({ kind: "review" });
 		return { kind: "unexpected-outcome" };
@@ -1239,9 +1321,55 @@ async function settleOpen(
 				reason: table.isGlobal ? "definition-changed" : "not-global",
 			};
 		}
+		if (open.selectedRemoteId && landedNoLonger) {
+			const row = await hq.readRow(table, open.selectedRemoteId);
+			if (row !== "missing" && "success" in row)
+				return { kind: "read-failed", error: row };
+			const last = ledger.rows.at(-1);
+			if (
+				row === "missing" ||
+				row.id !== open.selectedRemoteId ||
+				row.digest !== open.digest ||
+				row.sortKey !== (last === undefined ? 0 : last.sortKey + 1) ||
+				ledger.rows.some((known) => known.remoteId === row.id)
+			)
+				return { kind: "unnamed-row" };
+			const rows = [
+				...ledger.rows,
+				{
+					novaRowId: open.rowId,
+					remoteId: row.id,
+					sortKey: row.sortKey,
+					digest: row.digest,
+				},
+			];
+			const inventory = await compareInventory(
+				input,
+				{ ...destination, ledger: { ...ledger, rows } },
+				table,
+			);
+			if (inventory.kind === "stopped") return inventory.stop;
+			if (
+				inventory.rows.length !== rows.length ||
+				rows.some((expected, i) => {
+					const held = inventory.rows[i];
+					return (
+						held.id !== expected.remoteId ||
+						held.sortKey !== expected.sortKey ||
+						held.digest !== expected.digest
+					);
+				})
+			)
+				return { kind: "review", reason: "rows-changed" };
+			await settle({ kind: "applied", remoteId: row.id, sortKey: row.sortKey });
+			return null;
+		}
 		const inventory = await compareInventory(input, destination, table);
 		if (inventory.kind === "stopped") {
-			if (inventory.stop.kind === "review") await settle({ kind: "review" });
+			if (inventory.stop.kind === "review") {
+				await settle({ kind: "review" });
+				return { kind: "unnamed-row" };
+			}
 			return inventory.stop;
 		}
 		const known = new Set(ledger.rows.map((row) => row.remoteId));
