@@ -404,6 +404,22 @@ The preceding capture and pending-upload rules stay in effect. For rollback
 use `--action restore` with the verified post-update metageneration. A change
 by another operator requires a fresh inspection.
 
+### Preview device restore order
+
+The schema job creates `preview_restore_order` and its expiry index before
+the candidate serves Preview. The table starts empty. The first restore of
+each device records that device's delivered case IDs. Existing case and
+submission data require no scan or backfill.
+
+After rollout, open a Search that uses a positional case read, then add a
+backdated case for the same worker. A second restore on the same device
+keeps the first case and appends the new one. A new tab starts a fresh
+restore. If a device needs a fresh restore, reopen Preview in a new tab.
+Rows expire after seven days without use and are eligible for bounded cleanup
+on new restores. Deleting the app or moving it to another Project removes
+its old device order. The previous runtime can serve against the additive
+schema during rollback.
+
 ### Imported Search headings
 
 Existing documents need no conversion. A new HQ import or change review can

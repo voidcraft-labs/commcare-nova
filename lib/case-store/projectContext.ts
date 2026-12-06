@@ -60,12 +60,14 @@ export async function withProjectContext(
 	projectId: string,
 	actorUserId: string,
 	ownerId: string,
+	deviceRestoreKey?: string,
 ): Promise<CaseStore> {
 	const db = await getCaseStoreDatabase();
 	return new PostgresCaseStore({
 		projectId,
 		actorUserId,
 		ownerId,
+		deviceRestoreKey,
 		db,
 		sampleGenerator: new HeuristicCaseGenerator(),
 		authorizeMutation: authorizeCaseMutationInTransaction,

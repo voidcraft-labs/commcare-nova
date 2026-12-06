@@ -1,5 +1,6 @@
 import { uuidSchema as workerUuidSchema } from "@/lib/domain/uuid";
 import "server-only";
+import { createHash } from "node:crypto";
 import {
 	assertAndroidPreviewProject,
 	getPreviewSession,
@@ -237,11 +238,31 @@ export async function resolveAuthorizedPreviewContext(args: {
 	if (admitted.kind !== "device") return admitted;
 	const device = admitted.device;
 
+	// Keep the order of the same authenticated worker's device across opens and
+	// syncs. A tab's install ID also distinguishes separate Web Apps sessions.
+	const deviceRestoreKey =
+		session?.session?.id && suppliedDevice !== undefined
+			? createHash("sha256")
+					.update(
+						JSON.stringify([
+							"preview-restore-v1",
+							session.session.id,
+							identity.actorUserId,
+							identity.ownerId,
+							identity.personaUuid ?? null,
+							device.platform,
+							device.androidDeviceId,
+							device.searchConfiguration?.withoutWorkerProfileRecords === true,
+						]),
+					)
+					.digest("hex")
+			: undefined;
 	const store = schemaHealingCaseStore(
 		await withProjectContext(
 			access.projectId,
 			identity.actorUserId,
 			identity.ownerId,
+			deviceRestoreKey,
 		),
 		{ appId: args.appId },
 	);
