@@ -58,7 +58,7 @@ const JAVA_17_UPPERCASE =
 	`${String.fromCodePoint(0x10d50)}-${String.fromCodePoint(0x10d65)}`;
 
 /** Unicode simple case mapping, as Java's `Character.toLowerCase(int)`. */
-function javaLower(text: Text) {
+export function searchIndexLowercase(text: Text) {
 	return sql<string>`case
 		when (${text})::text collate "C" ~ ${`[${JAVA_17_UPPERCASE}]`} then (
 			select string_agg(coalesce(part[1], lower(part[2] collate "pg_c_utf8")), '' order by position)
@@ -83,7 +83,7 @@ function pythonLower(text: Text) {
  * fixed-width path, and only long mixed-width words need a recursive cut. */
 export function indexTokens(text: Text) {
 	return sql<string[]>`array(
-		select ${javaLower(sql.ref("token"))}
+		select ${searchIndexLowercase(sql.ref("token"))}
 		from unnest(regexp_split_to_array((${text})::text, ${TOKEN_BREAK})) as piece
 		cross join lateral (
 			select substr(piece, 1 + 255 * cut, 255) as token
