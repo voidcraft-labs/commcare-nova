@@ -420,13 +420,15 @@ another project space stops and says the table needs a verified table there.
 **Create a separate table** makes a new Project table from the columns and
 rows a table has now, under its own name and export name, and points the apps
 you choose at it instead. The old table and every other app stay as they are.
-The new table is Nova's and each publish of those apps sends it. It keeps any
-verified indexes and Nova-managed row assignments from the original. If
-CommCare HQ still manages the assignments, verify them and choose **Manage in
-Nova** before making the separate table.
-Tables that open in pages can be copied when the Project has room for the
-new table. Long values keep their full text. To copy a paged global table
-managed in CommCare HQ, use a connection that can read its source inventory.
+The next publish sends the new table. It keeps verified indexes and worker row
+assignments. For an assigned table managed in CommCare HQ, open the copy review
+in Nova first, then download just that table's workbook from HQ and attach it
+to the review. Nova verifies the assignments and checks that the HQ table stayed
+stable while you downloaded the workbook. HQ continues to manage the original.
+
+Paged rows and long values can travel to a separate table when your Project has
+room. To copy a paged table managed in CommCare HQ, connect to its source project
+space with access to the inventory.
 
 ## Choosing who receives rows
 

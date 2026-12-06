@@ -55,7 +55,6 @@ import {
 	MANAGEMENT_NEEDS_ADMIN,
 	MANAGEMENT_REVIEW_MOVED,
 	REFRESH_NEEDS_EDITOR,
-	SEPARATE_TABLE_ASSIGNED,
 	SEPARATE_TABLE_INDEXES,
 	SEPARATE_TABLE_NO_ROOM,
 	SEPARATE_TABLE_ROWS_UNAVAILABLE,
@@ -1379,7 +1378,7 @@ describe("Create a separate table", () => {
 		expect(tables.map((table) => table.tag)).toEqual(["facilities"]);
 	});
 
-	it("refuses a table whose rows go to certain workers", async () => {
+	it("requires current source access before reviewing an assigned HQ table", async () => {
 		await members();
 		const copy = await makeManagedCopy(
 			h,
@@ -1391,8 +1390,9 @@ describe("Create a separate table", () => {
 		const review = await reviewSeparateTable(EDITOR_LOOKUP, copy.tableId);
 		expect(review).toEqual({
 			ok: false,
-			reason: "unsupported",
-			message: SEPARATE_TABLE_ASSIGNED,
+			reason: "not-permitted",
+			message:
+				"You can connect to the project space that manages this inventory to make a separate table.",
 		});
 	});
 });

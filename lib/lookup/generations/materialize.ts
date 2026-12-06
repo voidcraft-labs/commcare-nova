@@ -204,6 +204,7 @@ export function copyInventoryRows(
 	actorId: string,
 	definition: LookupTableDefinition,
 	count: number,
+	bindSourceAssignments = false,
 ) {
 	if (source.tableId === destination) throw moved();
 	return writeInventoryRows(
@@ -213,6 +214,7 @@ export function copyInventoryRows(
 		actorId,
 		definition,
 		count,
+		bindSourceAssignments,
 	);
 }
 
@@ -223,9 +225,11 @@ async function writeInventoryRows(
 	actorId: string,
 	definition: LookupTableDefinition,
 	count: number,
+	bindSourceAssignments = false,
 ) {
 	const { projectId } = source;
 	const retainIdentities = source.tableId === tableId;
+	const useSourceAssignmentIds = retainIdentities || bindSourceAssignments;
 	const order = iterateBalancedKeys(null, null, count);
 	const inserts: ReturnType<typeof sql>[] = [];
 	const external: { rowId: string; part: ExternalSlot }[] = [];
@@ -257,7 +261,7 @@ async function writeInventoryRows(
 			details = JSON.stringify(content);
 		inserts.push(
 			sql`(${projectId},${tableId},${rowId},${key.value},${fields}::jsonb,${details}::jsonb,
-				${retainIdentities ? row.sourceId : null},${retainIdentities ? (row.sortKey ?? null) : null},${actorId},${actorId})`,
+				${useSourceAssignmentIds ? row.sourceId : null},${retainIdentities ? (row.sortKey ?? null) : null},${actorId},${actorId})`,
 		);
 		for (const part of large) external.push({ rowId, part });
 		bytes += Buffer.byteLength(fields) + Buffer.byteLength(details);

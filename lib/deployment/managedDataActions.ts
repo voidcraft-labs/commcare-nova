@@ -584,6 +584,7 @@ const separateInputSchema = z.strictObject({
 	tag: z.string().max(500),
 	appIds: z.array(appIdSchema).max(500),
 	reviewDigest: reviewDigestSchema,
+	sourceReviewToken: z.string().max(2048).optional(),
 });
 
 export async function separateTableAction(
@@ -594,7 +595,9 @@ export async function separateTableAction(
 		readonly tag: string;
 		readonly appIds: readonly string[];
 		readonly reviewDigest: string;
+		readonly sourceReviewToken?: string;
 	},
+	form?: FormData,
 ): Promise<SeparateTableOutcome> {
 	const parsed = separateInputSchema.safeParse(input);
 	if (!parsed.success)
@@ -606,11 +609,27 @@ export async function separateTableAction(
 	const resolved = await lookupScopeFor(projectId, tableId);
 	if (resolved === null) return SEPARATE_NOT_FOUND;
 	try {
+		let workbook: Buffer | undefined;
+		if (form) {
+			const file = form.get("workbook");
+			if (
+				!(file instanceof File) ||
+				!file.size ||
+				file.size > sourceWorkbookBytes
+			)
+				return {
+					ok: false,
+					reason: "invalid-input",
+					message: "You can choose a selected-table workbook up to 768 KiB.",
+				};
+			workbook = Buffer.from(await file.arrayBuffer());
+		}
 		return await separateLookupTable(
 			resolved.scope,
 			resolved.tableId,
 			parsed.data,
 			{ kind: "session", sessionId: resolved.sessionId },
+			workbook,
 		);
 	} catch (error) {
 		log.error("[deployment/managed-data] separate table failed", error, {

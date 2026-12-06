@@ -79,11 +79,7 @@ export function TableSourceActions({
 	const canDelete = useCanDelete();
 	const [dialog, setDialog] = useState<"use" | "separate" | null>(null);
 	const loaded = sources.state.kind === "data" ? sources.state.value : null;
-	const sourceManagedAssignments =
-		hq?.managedBy === "commcare-hq" && hq.source?.distribution === "assigned";
 	const offerUse = hq === undefined && (loaded?.sources.length ?? 0) > 0;
-	const offerSeparate = !sourceManagedAssignments;
-	if (!offerUse && !offerSeparate) return null;
 
 	const landed = async () => {
 		setDialog(null);
@@ -110,23 +106,21 @@ export function TableSourceActions({
 						{USE_HQ_TABLE}
 					</Button>
 				)}
-				{offerSeparate && (
-					<Button
-						type="button"
-						variant="outline"
-						disabled={!canEdit}
-						onClick={() => setDialog("separate")}
-					>
-						{SEPARATE_TABLE}
-					</Button>
-				)}
+				<Button
+					type="button"
+					variant="outline"
+					disabled={!canEdit}
+					onClick={() => setDialog("separate")}
+				>
+					{SEPARATE_TABLE}
+				</Button>
 			</div>
 			{offerUse && !canDelete && (
 				<p className="text-[12px] leading-snug text-nova-text-muted">
 					{MANAGEMENT_NEEDS_ADMIN}
 				</p>
 			)}
-			{offerSeparate && !canEdit && (
+			{!canEdit && (
 				<p className="text-[12px] leading-snug text-nova-text-muted">
 					{REFRESH_NEEDS_EDITOR}
 				</p>
@@ -376,6 +370,8 @@ function SeparateTableDialog({
 						readonly deleted: boolean;
 					}[];
 					readonly suggested: { readonly name: string; readonly tag: string };
+					readonly sourceWorkbookRequired: boolean;
+					readonly sourceReviewToken?: string;
 				};
 		  }
 	>({ kind: "unread" });
@@ -383,6 +379,7 @@ function SeparateTableDialog({
 	const [tag, setTag] = useState("");
 	const [apps, setApps] = useState<readonly string[]>([]);
 	const [working, setWorking] = useState(false);
+	const [workbook, setWorkbook] = useState<File | null>(null);
 	const [refusal, setRefusal] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -413,12 +410,20 @@ function SeparateTableDialog({
 		setWorking(true);
 		setRefusal(null);
 		try {
-			const answer = await separateTableAction(table.projectId, table.id, {
-				name,
-				tag,
-				appIds: apps,
-				reviewDigest: review.reviewDigest,
-			});
+			const data = workbook ? new FormData() : undefined;
+			if (data && workbook) data.set("workbook", workbook);
+			const answer = await separateTableAction(
+				table.projectId,
+				table.id,
+				{
+					name,
+					tag,
+					appIds: apps,
+					reviewDigest: review.reviewDigest,
+					sourceReviewToken: review.sourceReviewToken,
+				},
+				data,
+			);
 			if (answer.ok) {
 				await onLanded();
 				return;
@@ -430,6 +435,7 @@ function SeparateTableDialog({
 					table.id,
 				);
 				if (again.ok) {
+					setWorkbook(null);
 					setState({ kind: "read", review: again.review });
 					setApps((current) => appsStillListed(current, again.review.apps));
 				}
@@ -450,7 +456,12 @@ function SeparateTableDialog({
 			cancelLabel={KEEP_ONE_TABLE}
 			working={working}
 			refusal={refusal}
-			canConfirm={apps.length > 0 && name.trim() !== "" && tag.trim() !== ""}
+			canConfirm={
+				apps.length > 0 &&
+				name.trim() !== "" &&
+				tag.trim() !== "" &&
+				(!review?.sourceWorkbookRequired || workbook !== null)
+			}
 			onCancel={onCancel}
 			onConfirm={() => void confirm()}
 		>
@@ -474,6 +485,23 @@ function SeparateTableDialog({
 							onChange={(event) => setTag(event.target.value)}
 						/>
 					</div>
+					{review.sourceWorkbookRequired && (
+						<div className="space-y-1">
+							<Label htmlFor="separate-source-workbook">
+								Selected workbook from CommCare HQ
+							</Label>
+							<Input
+								key={review.sourceReviewToken ?? review.reviewDigest}
+								id="separate-source-workbook"
+								type="file"
+								accept=".xlsx"
+								disabled={working}
+								onChange={(event) =>
+									setWorkbook(event.target.files?.item(0) ?? null)
+								}
+							/>
+						</div>
+					)}
 					<fieldset className="space-y-2">
 						<legend className="text-[13px] font-medium text-nova-text">
 							Apps that read the new table

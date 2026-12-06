@@ -605,9 +605,9 @@ const READINGS: Record<
 		kind: "sentence",
 		texts: [copy.SEPARATE_TABLE_NO_READERS],
 	},
-	SEPARATE_TABLE_ASSIGNED: {
+	SEPARATE_TABLE_SOURCE_WORKBOOK: {
 		kind: "sentence",
-		texts: [copy.SEPARATE_TABLE_ASSIGNED],
+		texts: [copy.SEPARATE_TABLE_SOURCE_WORKBOOK],
 	},
 	SEPARATE_TABLE_TOO_LARGE: {
 		kind: "sentence",

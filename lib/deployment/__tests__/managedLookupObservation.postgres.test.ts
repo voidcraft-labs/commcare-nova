@@ -1,14 +1,18 @@
 import { sql } from "kysely";
 import { v7 } from "uuid";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import {
 	canonicalTestBlueprint,
 	setupAppStateTestDb,
 } from "@/lib/db/__tests__/appStateTestDb";
+import { repairLookupReferenceEdges } from "@/lib/db/apps";
 import { getHqCredentials } from "@/lib/db/settings";
+import { tableLookup } from "@/lib/domain/expression/builders";
+import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { asUuid } from "@/lib/domain/uuid";
 import { readManagedTableReview } from "@/lib/lookup/managed";
 import { createLookupTable, getLookupManifest } from "@/lib/lookup/service";
@@ -22,6 +26,7 @@ import {
 import { canonicalLookupTable } from "../hqResourceBaseline";
 import { manageLookupTableInNova } from "../managedData";
 import { attestSourceWorkbook } from "../managedLookupObservation";
+import { reviewSeparateTable, separateLookupTable } from "../separateTable";
 import { readWorkerLookupProjection } from "../workerLookupProjection";
 import {
 	connect,
@@ -77,7 +82,9 @@ const workbook = (group?: string) => {
 	);
 	return XLSX.write(book, { bookType: "xlsx", type: "buffer" }) as Buffer;
 };
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "native-lookup-source-test-secret");
 	vi.mocked(decrypt).mockResolvedValue("fixture-key");
 	await h.seedProjectMember(scope.actorId, scope.projectId, "editor");
 	await connect(h, scope.actorId, "india", ["clinic"]);
@@ -454,29 +461,84 @@ it.each([false, true])(
 	},
 );
 
-it.each(["match", "assignment-changed", "revoked", "wrong-target"] as const)(
-	"transfers the selected assigned source only with its current scoped principals and worker restores (%s)",
+it.each([
+	"match",
+	"assignment-changed",
+	"revoked",
+	"wrong-target",
+	"separate",
+	"separate-changed",
+] as const)(
+	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
 	async (mode) => {
-		const admin = { ...scope, role: "owner" } as const;
+		const separates = mode === "separate" || mode === "separate-changed";
+		const changed =
+			mode === "assignment-changed" || mode === "separate-changed";
+		const reachesFinalRevision = mode === "match" || changed || separates;
+		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
 		const source = {
 			...table,
 			rows: [{ name: "North" }, { name: "North" }, { name: "South" }],
 		};
-		const { tableId } = await makeManagedCopy(h, admin, source, origin);
+		const { tableId, columns } = await makeManagedCopy(
+			h,
+			admin,
+			source,
+			origin,
+		);
 		const [ada, bea] = [asUuid(v7()), asUuid(v7())];
 		const appId = "source-assignments";
+		const blueprint = separates
+			? buildDoc({
+					appName: "Assigned districts",
+					modules: [
+						{
+							name: "Visits",
+							forms: [
+								{
+									name: "Survey",
+									type: "survey",
+									fields: [{ kind: "text", id: "note" }],
+								},
+							],
+						},
+					],
+				})
+			: canonicalTestBlueprint(appId);
+		if (separates) {
+			const prompt = Object.values(blueprint.fields).find(
+				(field) => field.kind === "text",
+			);
+			if (!prompt)
+				throw new Error("Expected a field that reads the assigned table");
+			prompt.label = {
+				parts: [
+					{
+						kind: "value",
+						expression: tableLookup(tableId, columns.name, {
+							kind: "match-all",
+						}),
+					},
+				],
+			};
+		}
 		await h.seedAppWithBlueprint(
 			{
-				...canonicalTestBlueprint(appId),
+				...blueprint,
 				personas: {
-					[ada]: { uuid: ada, name: "Worker" },
-					[bea]: { uuid: bea, name: "Worker" },
+					[ada]: { uuid: ada, name: separates ? "Ada" : "Worker" },
+					[bea]: { uuid: bea, name: separates ? "Bea" : "Worker" },
 				},
 				personaOrder: [ada, bea],
 			},
-			{ id: appId, owner: scope.actorId, projectId: scope.projectId },
+			{
+				id: appId,
+				owner: separates ? "copy-app-owner" : scope.actorId,
+				projectId: scope.projectId,
+			},
 		);
+		if (separates) await repairLookupReferenceEdges(appId);
 		const users = [
 			{ id: "mobile-ada", username: "ada@clinic.commcarehq.org", uuid: ada },
 			{ id: "mobile-bea", username: "bea@clinic.commcarehq.org", uuid: bea },
@@ -520,16 +582,39 @@ it.each(["match", "assignment-changed", "revoked", "wrong-target"] as const)(
 		}) as Buffer;
 		const review = await readManagedTableReview(scope.projectId, tableId);
 		if (!review) throw new Error("Expected a source table");
-		expect(
-			await manageLookupTableInNova(admin, tableId, review.reviewDigest, grant),
-		).toMatchObject({ ok: false, reason: "unsupported" });
+		if (!separates)
+			expect(
+				await manageLookupTableInNova(
+					admin,
+					tableId,
+					review.reviewDigest,
+					grant,
+				),
+			).toMatchObject({ ok: false, reason: "unsupported" });
 		const outcome = await withHttpPeer(async (peer) => {
 			const host = "https://india.commcarehq.org";
 			serveTableList(peer, "clinic", [source]);
+			if (separates) serveTableList(peer, "clinic", [source]);
 			serveRows(peer, "clinic", source);
-			if (mode === "match" || mode === "assignment-changed")
-				serveRows(peer, "clinic", source);
+			if (reachesFinalRevision) serveRows(peer, "clinic", source);
 			const api = peer.get(host);
+			if (separates)
+				api
+					.intercept({
+						method: "GET",
+						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${source.id}&limit=1`,
+					})
+					.reply(200, {
+						meta: { offset: 0, next: "more", total_count: source.rows.length },
+						objects: [
+							{
+								id: hqRowsOf(source)[0].id,
+								fixture_type: source.tag,
+								fields: source.rows[0],
+							},
+						],
+					})
+					.persist();
 			api
 				.intercept({
 					method: "GET",
@@ -569,8 +654,9 @@ it.each(["match", "assignment-changed", "revoked", "wrong-target"] as const)(
 						method: "GET",
 						path: "/a/clinic/phone/restore/?overwrite_cache=true",
 					})
-					.reply(200, restore("account", "web-account", false, []));
-				if (mode === "match" || mode === "assignment-changed")
+					.reply(200, restore("account", "web-account", false, []))
+					.persist();
+				if (reachesFinalRevision)
 					api
 						.intercept({
 							method: "GET",
@@ -578,14 +664,7 @@ it.each(["match", "assignment-changed", "revoked", "wrong-target"] as const)(
 						})
 						.reply(
 							200,
-							restore(
-								"account",
-								"web-account",
-								false,
-								[],
-								"after",
-								mode === "assignment-changed",
-							),
+							restore("account", "web-account", false, [], "after", changed),
 						);
 				for (const [i, u] of users.entries()) {
 					if (mode === "revoked" && i === 1) continue;
@@ -614,6 +693,23 @@ it.each(["match", "assignment-changed", "revoked", "wrong-target"] as const)(
 						.persist();
 				}
 			}
+			if (separates) {
+				const separate = await reviewSeparateTable(admin, tableId, grant);
+				if (!separate.ok) throw new Error(separate.message);
+				expect(separate.review.sourceWorkbookRequired).toBe(true);
+				return separateLookupTable(
+					admin,
+					tableId,
+					{
+						...separate.review.suggested,
+						appIds: [appId],
+						reviewDigest: separate.review.reviewDigest,
+						sourceReviewToken: separate.review.sourceReviewToken,
+					},
+					grant,
+					bytes,
+				);
+			}
 			const outcome = await manageLookupTableInNova(
 				admin,
 				tableId,
@@ -633,6 +729,42 @@ it.each(["match", "assignment-changed", "revoked", "wrong-target"] as const)(
 			.select(["hq_taken_over_at", "worker_access", "hq_canonical"])
 			.where("id", "=", tableId)
 			.executeTakeFirstOrThrow();
+		if (separates && !changed) {
+			expect(outcome).toMatchObject({ ok: true });
+			if (!outcome.ok || !("table" in outcome) || !outcome.table)
+				throw new Error(JSON.stringify(outcome));
+			expect(saved.hq_taken_over_at).toBeNull();
+			const copy = lookupTableIdSchema.parse(outcome.table.id);
+			expect(copy).not.toBe(tableId);
+			const copied = await h
+				.db()
+				.selectFrom("lookup_tables")
+				.select(["worker_access", "hq_remote_id"])
+				.where("id", "=", copy)
+				.executeTakeFirstOrThrow();
+			expect(copied).toEqual({ worker_access: "assigned", hq_remote_id: null });
+			const actual = await sql<{ source: string | null; persona: string }>`
+				SELECT r.hq_row_id source,a.principal_id persona FROM lookup_rows r
+				JOIN lookup_row_assignments a ON (a.project_id,a.table_id,a.row_id)=(r.project_id,r.table_id,r.id)
+				WHERE r.table_id=${copy} ORDER BY r.order_key`.execute(h.db());
+			expect(actual.rows).toEqual(
+				[ada, bea, ada].map((persona) => ({ source: null, persona })),
+			);
+			const preview = await readWorkerLookupProjection(
+				{
+					scope: {
+						projectId: scope.projectId,
+						appId,
+						actorUserId: scope.actorId,
+					},
+					grant,
+					personaUuid: bea,
+				},
+				[copy],
+			);
+			expect(preview.rowsByTable.get(copy)).toHaveLength(1);
+			return;
+		}
 		if (mode !== "match") {
 			expect(outcome).toMatchObject({ ok: false });
 			expect(saved.hq_taken_over_at).toBeNull();

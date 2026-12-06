@@ -337,8 +337,8 @@ export const SEPARATE_TABLE_NO_READERS =
 	"No app reads this table, so there is no app to point at a separate one. You can create a new table instead.";
 
 /** An assigned source whose complete assignments CommCare HQ still manages. */
-export const SEPARATE_TABLE_ASSIGNED =
-	"CommCare HQ still manages who receives these rows. You can verify the complete assignments and choose Manage in Nova before making a separate table.";
+export const SEPARATE_TABLE_SOURCE_WORKBOOK =
+	"You can download this table’s workbook from the project space that manages it. Nova uses that workbook to verify which workers receive each row.";
 
 /** A separate table of a table larger than one change copies. */
 export const SEPARATE_TABLE_TOO_LARGE =

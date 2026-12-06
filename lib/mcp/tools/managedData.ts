@@ -695,7 +695,7 @@ export function registerSeparateLookupTable(
 		"separate_lookup_table",
 		{
 			description:
-				"Make a new Nova-managed lookup table from a Project table and point the chosen apps at it. The copy carries ordered rows, verified indexes and Nova-managed row assignments. A large inventory managed in CommCare HQ needs current source access and the HQ import permission. A source-managed assigned table needs verified management transfer before this tool can copy its assignments. Leave out `review_digest` to get the affected apps, a suggested name and tag, and the review digest. After the user chooses the apps and names, send `name`, `tag`, `app_ids` and that `review_digest`. If the table or its readers change, run the review again.",
+				"Make a new Nova-managed lookup table from a Project table and point the chosen apps at it. The copy carries ordered rows, verified indexes and Nova-managed row assignments. A large inventory managed in CommCare HQ needs current source access and the HQ import permission. For an assigned table managed in CommCare HQ, bring its current selected workbook with the confirmation. Leave out `review_digest` to get the affected apps, a suggested name and tag, and the review digest. After the user chooses the apps and names, send `name`, `tag`, `app_ids` and that `review_digest`. If the table or its readers change, run the review again.",
 			inputSchema: z.strictObject({
 				project_id: projectIdSchema,
 				table_id: z
@@ -722,6 +722,20 @@ export function registerSeparateLookupTable(
 					.describe(
 						"The apps, among those the preview lists, that read the new table instead. Send with `review_digest`.",
 					),
+				source_review_token: z
+					.string()
+					.max(2048)
+					.optional()
+					.describe(
+						"The current source review token returned with the preview for an assigned HQ table.",
+					),
+				workbook_base64: z
+					.string()
+					.max(Math.ceil(sourceWorkbookBytes / 3) * 4)
+					.optional()
+					.describe(
+						"The current selected-table workbook from CommCare HQ, as base64, when the review asks for it.",
+					),
 				review_digest: z
 					.string()
 					.regex(/^[0-9a-f]{64}$/)
@@ -747,7 +761,9 @@ export function registerSeparateLookupTable(
 					if (
 						args.name !== undefined ||
 						args.tag !== undefined ||
-						args.app_ids !== undefined
+						args.app_ids !== undefined ||
+						args.workbook_base64 !== undefined ||
+						args.source_review_token !== undefined
 					)
 						throw new McpInvalidInputError(
 							"Read the preview first: send `name`, `tag` and `app_ids` with the `review_digest` it returns.",
@@ -762,6 +778,8 @@ export function registerSeparateLookupTable(
 									title: reviewed.review.title,
 									lines: reviewed.review.lines,
 									apps: reviewed.review.apps.map(appOf),
+									source_workbook_required:
+										reviewed.review.sourceWorkbookRequired,
 									suggested: reviewed.review.suggested,
 									review_digest: reviewed.review.reviewDigest,
 								}
@@ -776,6 +794,18 @@ export function registerSeparateLookupTable(
 					throw new McpInvalidInputError(
 						"Send `name`, `tag` and `app_ids` with the `review_digest`.",
 					);
+				const encoded = args.workbook_base64;
+				const workbook =
+					encoded === undefined ? undefined : Buffer.from(encoded, "base64");
+				if (
+					workbook &&
+					(!workbook.length ||
+						workbook.length > sourceWorkbookBytes ||
+						workbook.toString("base64") !== encoded)
+				)
+					throw new McpInvalidInputError(
+						"Choose a current selected-table workbook and send its base64 bytes.",
+					);
 				const outcome = await separateLookupTable(
 					scope,
 					tableId,
@@ -784,8 +814,10 @@ export function registerSeparateLookupTable(
 						tag: args.tag,
 						appIds: args.app_ids,
 						reviewDigest: args.review_digest,
+						sourceReviewToken: args.source_review_token,
 					},
 					ctx.grant,
+					workbook,
 				);
 				return jsonResult(
 					outcome.ok

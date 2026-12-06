@@ -17,6 +17,7 @@ export async function copyLookupTableRows(
 		readonly destination: LookupTableId;
 		readonly rowCount: number;
 		readonly assigned: boolean;
+		readonly bindSourceAssignments?: boolean;
 		readonly definitionIds: ReadonlyMap<string, string>;
 	},
 ) {
@@ -34,7 +35,7 @@ export async function copyLookupTableRows(
 		CREATE UNIQUE INDEX ON pg_temp.nova_separate_lookup_rows(source_id)
 	`.execute(tx);
 	const rows = await sql`
-		INSERT INTO lookup_rows(project_id,table_id,id,order_key,"values",content,created_by,updated_by)
+		INSERT INTO lookup_rows(project_id,table_id,id,order_key,"values",content,hq_row_id,created_by,updated_by)
 		SELECT r.project_id,${destination},copy.destination_id,copy.order_key,
 			(SELECT coalesce(jsonb_object_agg(ids.map->>cell.key,cell.value),'{}'::jsonb) FROM jsonb_each(r."values") cell),
 			CASE WHEN r.content ? 'attributes' THEN jsonb_build_object('attributes',
@@ -50,7 +51,7 @@ export async function copyLookupTableRows(
 					) ORDER BY item.position),'[]'::jsonb)
 					FROM jsonb_array_elements(col.value) WITH ORDINALITY AS item(value,position))
 				),'{}'::jsonb) FROM jsonb_each(r.content->'occurrences') col)) ELSE '{}'::jsonb END,
-			${actorId},${actorId}
+			${input.bindSourceAssignments ? sql`r.hq_row_id` : null},${actorId},${actorId}
 		FROM lookup_rows r
 		JOIN pg_temp.nova_separate_lookup_rows copy ON copy.source_id=r.id
 		CROSS JOIN (SELECT ${definitionIds}::jsonb AS map) ids

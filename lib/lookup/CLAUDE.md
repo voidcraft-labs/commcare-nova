@@ -456,15 +456,18 @@ in Nova, which a publish of the Project's apps put in a project space, Nova's
 copy of the table there, with that origin, held to the same reviewed revisions
 and readers (`readLookupTableReviewSnapshot` reads them for any table, plain or
 not). The table keeps its id, so no app changes. **Create a separate table**
-(`lib/deployment/separateTable.ts`) writes the reviewed definition through
-`applyLookupAuthoringBatchInTransaction`. Postgres copies the locked live
-rows, including paged rows and individual values stored in segments. The
-copy has new row identities and a separate storage charge for each row
-and value reference. It carries verified indexes and
-copies Nova's row assignments to the new row identities in the same
-transaction. The guarded app writer rebinds lookup references in the chosen
-apps by identity, preserving literal text and every other app. The source
-table keeps its identities, management and revisions.
+(`lib/deployment/separateTable.ts`) writes the reviewed definition and rows in
+one transaction. Postgres copies live rows and segment references, and decodes
+a protected source generation after proving current access and binding the
+exact generation to the review. The copy gets new row identities and a
+separate storage charge. It retains saved Nova assignments even in global
+delivery mode. An assigned HQ source starts a signed review before the editor
+downloads the selected workbook. The same user must prove a continuous HQ
+restore, source definition, workbook content, owner identities, and mapped
+worker restores. The assignment write binds the native row identities only
+inside the copy transaction. The guarded app writer rebinds selected apps'
+lookup references, including saved translated wording and form entry
+selections, by identity. The source keeps its management and row identities.
 
 **A change of who manages a table is held to what was reviewed.** An adoption
 (`adopt`) and a takeover take `ManagedTableReviewed`, the table's
