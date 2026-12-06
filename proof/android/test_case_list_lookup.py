@@ -45,8 +45,9 @@ def _view_texts(value):
     return ([value["text"]] if value.get("text") else []) + _view_texts(value.get("children", []))
 
 
-def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_driver):
-    """A computed session value and the companion count coexist in native order."""
+@pytest.mark.parametrize("companion", [True, False], ids=["shared-entry", "opening-value-only"])
+def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_driver, companion):
+    """A computed value keeps its predicates and can coexist with companion counts."""
     import json
 
     from proof.android.test_form_reads import _app, _child, _completed_walk
@@ -82,6 +83,8 @@ def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_dri
         form.new_question("observed", None, None, calculate=(
             f"concat(count({path}), ':', string({path}[1]), ':', string({path}[2]))"
         ))
+        form.new_question("chosen_opening", None, None,
+                          calculate=f"count({path}[. = 'Clinic A'][1])")
         lookups.declare_instance(form, "commcaresession", "jr://instance/session")
         return form.tostring(xml_declaration=True).decode()
 
@@ -98,7 +101,7 @@ def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_dri
             ("short", json.dumps([{
                 "header": {"en": "Name"}, "model": "case", "field": "name", "format": "plain",
             }])),
-            ("case_list_lookup", json.dumps(LOOKUP)),
+            ("case_list_lookup", json.dumps(LOOKUP if companion else {})),
         ])
         ops.upload_form_source(author, app_id, 1, 0, source, "companion-count-named-datum")
         ops.set_json(author, app_id, "/modules/1/forms/0/arbitrary_datums", [{
@@ -113,10 +116,15 @@ def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_dri
                     for menu in operations.held_app(state, app_id).modules]
 
         original_ids = identities()
-        read_app = _label_app_reader(state, author, app_id, "companion-values-with-computed-opening")
+        route = "shared-entry" if companion else "opening-only"
+        read_app = _label_app_reader(state, author, app_id, f"companion-values-with-computed-opening-{route}")
         doc, _ = read_app("source")
         [calculated] = [field for field in doc["fields"].values() if field["id"] == "observed"]
-        assert '"includesOpeningValue": true' in json.dumps(calculated["calculate"]), calculated
+        if companion:
+            assert '"includesOpeningValue": true' in json.dumps(calculated["calculate"]), calculated
+        else:
+            assert '"kind": "entry-value"' in json.dumps(calculated["calculate"]), calculated
+            assert '"kind": "filtered-nodes"' in json.dumps(calculated["calculate"]), calculated
         [question] = [field for field in doc["fields"].values() if field["id"] == "notes"]
         _, edited = read_app("nova-edit", emitApplication={
             "appId": app_id, "domain": state.domain,
@@ -138,13 +146,16 @@ def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_dri
             archive = observe.release_archive(served)
             with ZipFile(BytesIO(archive)) as files:
                 suite = etree.fromstring(files.read("suite.xml"))
-            [detail] = suite.xpath(".//detail[lookup]/@id")
+            details = suite.xpath(".//detail[lookup]/@id")
+            assert len(details) == int(companion), details
             assert suite.xpath(".//datum[@id='fingerprintquery']/@function") == ["'Clinic A'"]
             observed = {}
-            for label, instructions, expected in (
-                ("ordinary", {}, "1:Clinic A:"),
-                ("companion", {detail: [{"identifyKeys": [household.case_id, "other"]}]}, "2:Clinic A:2"),
-            ):
+            scenarios = [("ordinary", {}, "1:Clinic A:")]
+            if companion:
+                scenarios.append(("companion", {details[0]: [
+                    {"identifyKeys": [household.case_id, "other"]},
+                ]}, "2:Clinic A:2"))
+            for label, instructions, expected in scenarios:
                 installed, sent = _app(
                     served, archive, f"named-datum-{label}", commands=["m1-f0"],
                     case_lookup_returns_by_detail=instructions, questions={"/data/notes": "Checked"},
@@ -152,9 +163,11 @@ def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_dri
                 assert installed["install"] == "Installed", installed
                 _completed_walk(installed, "m1-f0")
                 [submission] = sent
-                observed[label] = _child(etree.fromstring(submission), "observed").text
+                submitted = etree.fromstring(submission)
+                observed[label] = _child(submitted, "observed").text
                 assert observed[label] == expected, installed["walks"]
-            write_evidence("computed-datum-and-companion-count", observed)
+                assert _child(submitted, "chosen_opening").text == "1", installed["walks"]
+            write_evidence(f"computed-datum-and-companion-count-{route}", observed)
 
 
 def test_case_list_lookup_reads_the_companions_native_result(hq, editor_driver):

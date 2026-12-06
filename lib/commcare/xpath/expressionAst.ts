@@ -397,13 +397,21 @@ export function bindFormSyntax(
 		) {
 			const includesOpeningValue = node.name === "case-list-lookup-values";
 			const form = ctx.form;
-			const sharesOpeningSlot =
+			const hasOpeningValue =
 				form !== undefined &&
-				hasCompanionOpeningValue(scope.doc, form.formUuid) &&
+				hasCompanionOpeningValue(scope.doc, form.formUuid);
+			const sharesOpeningSlot =
+				hasOpeningValue &&
 				companionOpeningCanHaveResults(
 					scope.doc,
 					form.moduleUuid,
 					form.formUuid,
+				);
+			if (hasOpeningValue && !sharesOpeningSlot && !includesOpeningValue)
+				refuse(
+					"unknown-datum",
+					node,
+					"This form's opening value holds this entry. You can choose the opening value by name.",
 				);
 			if (includesOpeningValue !== sharesOpeningSlot)
 				refuse(
@@ -877,10 +885,13 @@ export function bindFormSyntax(
 				if (
 					root.kind === "call" &&
 					(root.name === "case-list-lookup-counts" ||
-						root.name === "case-list-lookup-values")
+						root.name === "case-list-lookup-values" ||
+						root.name === "opening-value")
 				) {
 					const of = bind(node.base, ctx);
 					const where = bind(node.where, withProjectedNode(ctx, of));
+					if (root.name === "opening-value" && of.kind === "filtered-nodes")
+						return remember({ ...of, where: [...of.where, where] }, node);
 					return remember({ kind: "filtered-nodes", of, where: [where] }, node);
 				}
 				return bindFormPath(binder, node, ctx);

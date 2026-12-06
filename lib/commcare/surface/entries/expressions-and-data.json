@@ -271,6 +271,28 @@
 		"gates": []
 	},
 	{
+		"id": "expressions-and-data/fingerprintquery-as-an-opening-value",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "An opening value named fingerprintquery on an entry with no companion result supplier",
+		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
+		"valueClass": "named-opening-fingerprint-value",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a reference to the named opening value, with its filter or position. The reference follows the opening value if it is renamed.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The opening value's current session path with the same predicates.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "expressions-and-data/bare-fingerprint-query-without-a-supplier",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",

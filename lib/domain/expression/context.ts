@@ -246,6 +246,15 @@ function projectedRestoredCase(source: Expression): boolean {
 	);
 }
 
+export function isOpeningValueRead(expression: Expression): boolean {
+	while (expression.kind === "filtered-nodes") expression = expression.of;
+	return (
+		expression.kind === "term" &&
+		expression.term.kind === "session-datum" &&
+		expression.term.datum.kind === "entry-value"
+	);
+}
+
 export function withProjectedNode(
 	ctx: ExpressionContext,
 	source: Expression,

@@ -3,7 +3,10 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { readingAppStrings } from "@/lib/deployment/reading/appStrings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
+import {
+	parseFormExpressionForSlot,
+	projectFormExpression,
+} from "@/lib/doc/expressionText";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
@@ -395,4 +398,61 @@ it("keeps the ordered result sequence without attributing a position to a list",
 	);
 	engine.evaluatePathsInto(engine.getAllPaths());
 	expect(engine.getState("/data/lookup_count")?.value).toBe("0:-");
+});
+
+it("keeps the identity of an opening value read through XPath predicates", () => {
+	const doc = document();
+	const config = doc.modules[MENU].caseListConfig;
+	if (!config) throw new Error("Expected a case list.");
+	delete config.deviceLookup;
+	const opening = testUuid("companion-slot-used-by-opening-value");
+	doc.forms[FORM].computedDatums = [
+		{
+			uuid: opening,
+			key: "fingerprintquery",
+			value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
+		},
+	];
+	const formula = `count(${node}[. = 'Clinic A'][1])`;
+	const reading = readExpression(doc, registration(doc, slot, formula), {
+		...readEnv(),
+		computedDatums: new Map([[FORM, new Set(["fingerprintquery"])]]),
+	});
+	expect(reading).toMatchObject({ kind: "bound", equal: true });
+	const authored = parseFormExpressionForSlot(
+		doc,
+		slot,
+		`count(opening-value('fingerprintquery')[. = 'Clinic A'][1])`,
+		new Map(),
+	);
+	if (reading.kind !== "bound" || !authored.ok)
+		throw new Error(JSON.stringify({ reading, authored }));
+	expect(authored.expression).toEqual(reading.candidate);
+	expect(reading.candidate).toMatchObject({
+		kind: "count",
+		via: {
+			kind: "filtered-nodes",
+			of: {
+				kind: "term",
+				term: {
+					kind: "session-datum",
+					datum: { kind: "entry-value", datum: opening },
+				},
+			},
+		},
+	});
+	expect(
+		parseFormExpressionForSlot(
+			doc,
+			slot,
+			"count(case-list-lookup-counts())",
+			new Map(),
+		),
+	).toMatchObject({ ok: false });
+	const saved = doc.forms[FORM].computedDatums?.[0];
+	if (!saved) throw new Error("Missing opening value.");
+	saved.key = "clinic";
+	expect(
+		projectFormExpression(doc, slot, reading.candidate, "unavailable").text,
+	).toBe("count(opening-value('clinic')[. = 'Clinic A'][1])");
 });

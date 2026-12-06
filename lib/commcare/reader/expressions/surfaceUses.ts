@@ -253,7 +253,7 @@ function sessionUse(
 	steps: readonly string[],
 	context: ExpressionContext,
 	facts: SurfaceUseFacts,
-	lookupCount: "scalar" | "ordered" | "mixed" | undefined,
+	lookupCount: "scalar" | "ordered" | "mixed" | "opening-value" | undefined,
 ): { readonly key: string; readonly valueClass?: string } | undefined {
 	const [root, group, next, field] = steps;
 	if (root !== "session" || next === undefined) return undefined;
@@ -272,9 +272,11 @@ function sessionUse(
 								? "ordered-lookup-counts"
 								: lookupCount === "scalar"
 									? "guarded-numeric-lookup-count-from-one-supplier"
-									: facts.bareLookupCountWithoutSupplier
-										? "bare-fingerprint-query-without-a-supplier"
-										: "count-outside-a-guarded-single-supplier",
+									: lookupCount === "opening-value"
+										? "named-opening-fingerprint-value"
+										: facts.bareLookupCountWithoutSupplier
+											? "bare-fingerprint-query-without-a-supplier"
+											: "count-outside-a-guarded-single-supplier",
 			};
 		return {
 			key: "session-path:session/data/*",
@@ -493,19 +495,31 @@ function xpathUses(
 	const expression = (name: string, valueClass?: string) =>
 		uses.add(`xpath-expr:${name}`, valueClass ?? OPERAND_CLASS);
 	const staticChoices = new Set<string>();
-	let lookupCount: "scalar" | "ordered" | "mixed" | undefined;
+	let lookupCount: "scalar" | "ordered" | "mixed" | "opening-value" | undefined;
 	if (candidate !== undefined)
 		walkExpression(candidate, {
 			visitExpression(node) {
 				if (node.kind === "case-list-lookup-counts" && lookupCount !== "mixed")
 					lookupCount = node.includesOpeningValue ? "mixed" : "ordered";
-				if (node.kind === "case-list-lookup-count" && lookupCount === undefined)
+				if (
+					node.kind === "case-list-lookup-count" &&
+					(lookupCount === undefined || lookupCount === "opening-value")
+				)
 					lookupCount = "scalar";
 				if (
 					node.kind === "choice-name" &&
 					context.facts.options.has(node.field)
 				)
 					staticChoices.add(node.field);
+			},
+			visitTerm(term) {
+				if (
+					lookupCount === undefined &&
+					facts.computedDatums.has("fingerprintquery") &&
+					term.kind === "session-datum" &&
+					term.datum.kind === "entry-value"
+				)
+					lookupCount = "opening-value";
 			},
 		});
 	const visit = (node: FormSyntax, parent: FormSyntax | undefined): void => {

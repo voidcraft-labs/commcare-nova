@@ -12003,10 +12003,7 @@ def _opens_with_value_and_companion(form):
     return False
 
 
-def opening_value_and_ordered_lookup_counts(use, manifest):
-    form, text = _expression_at(use)
-    if text is None or not isinstance(form, Form):
-        return None
+def _reads_fingerprint_query(text):
     path = expression_tree("instance('commcaresession')/session/data/fingerprintquery")
 
     def reads_slot(node):
@@ -12016,9 +12013,31 @@ def opening_value_and_ordered_lookup_counts(use, manifest):
             or any(reads_slot(child) for child in node)
         )
 
-    if not reads_slot(expression_tree(text)):
+    return reads_slot(expression_tree(text))
+
+
+def opening_value_and_ordered_lookup_counts(use, manifest):
+    form, text = _expression_at(use)
+    if text is None or not isinstance(form, Form):
+        return None
+    if not _reads_fingerprint_query(text):
         return False
     return _opens_with_value_and_companion(form)
+
+
+def fingerprintquery_as_opening_value(use, manifest):
+    form, text = _expression_at(use)
+    if text is None or not isinstance(form, Form):
+        return None
+    if not _reads_fingerprint_query(text):
+        return False
+    entries = _form_entries(form)
+    if not entries:
+        return None
+    return _opens_with_value_and_companion(form) is False and all(
+        any(key == "fingerprintquery" and datum.get("function") for key, datum in _session_ids(entry))
+        for entry in entries
+    )
 
 
 def ordered_lookup_counts(use, manifest):
@@ -12032,6 +12051,7 @@ def ordered_lookup_counts(use, manifest):
     if not isinstance(document, Form):
         return False
     if (_opens_with_value_and_companion(document) is True
+            or fingerprintquery_as_opening_value(use, manifest) is True
             or guarded_lookup_count_in_one_frame(use, manifest) is True):
         return False
     path = expression_tree("instance('commcaresession')/session/data/fingerprintquery")
@@ -17886,6 +17906,7 @@ POSITIVE_VALUE_CLASSES = {
     "expressions-and-data/companion-lookup-count": guarded_lookup_count_in_one_frame,
     "expressions-and-data/companion-lookup-counts": ordered_lookup_counts,
     "expressions-and-data/companion-lookup-values": opening_value_and_ordered_lookup_counts,
+    "expressions-and-data/fingerprintquery-as-an-opening-value": fingerprintquery_as_opening_value,
     "expressions-and-data/guarded-fingerprint-query-without-a-supplier": guarded_fingerprint_query_without_supplier,
     "questions/android-app-callout-input-appearance-intent-id-bind-type-intent": held_android_app_payload,
 }

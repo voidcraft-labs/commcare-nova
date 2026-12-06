@@ -692,10 +692,16 @@ function instancePath(
 			`This form has no matching list of chosen records at instance('${localId}') on this path.`,
 		);
 	if (id === "commcaresession") {
+		const predicates = steps.at(-1)?.where ?? [];
+		const filteredOpeningValue =
+			context.ruleSet === "form" &&
+			steps.length === 3 &&
+			plain(steps[1], "data");
 		if (
 			!plain(steps[0], "session") ||
 			steps.length < 3 ||
-			steps.some((step) => step.where.length > 0)
+			steps.slice(0, -1).some((step) => step.where.length > 0) ||
+			(predicates.length > 0 && !filteredOpeningValue)
 		)
 			refuse(
 				"unknown-datum",
@@ -775,7 +781,22 @@ function instancePath(
 							(ref) =>
 								ref.kind === "new-child-case" && ref.operation !== undefined,
 						) ?? refs[0]);
-			return binder.term({ kind: "session-datum", datum: ref }, whole);
+			const value = binder.term({ kind: "session-datum", datum: ref }, whole);
+			if (predicates.length === 0) return value;
+			if (ref.kind !== "entry-value")
+				refuse(
+					"unknown-datum",
+					whole,
+					"This filter needs a named opening value.",
+				);
+			const projected = withProjectedNode(context, value);
+			const [first, ...rest] = predicates.map((predicate) =>
+				binder.bind(predicate, projected),
+			);
+			return binder.remember(
+				{ kind: "filtered-nodes", of: value, where: [first, ...rest] },
+				whole,
+			);
 		}
 		refuse(
 			"unknown-datum",

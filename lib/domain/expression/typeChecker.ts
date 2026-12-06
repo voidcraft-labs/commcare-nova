@@ -59,6 +59,7 @@ import {
 	choiceRowsAlwaysEmpty,
 	type ExpressionContext,
 	type FormExpressionFacts,
+	isOpeningValueRead,
 	projectedNodeKind,
 	pushRowScope,
 	type RecordQueryContext,
@@ -3615,6 +3616,7 @@ function inferNode(
 					(ctx.ruleSet === "form" &&
 						(isQueriedChoiceSlot(ctx.slot.slot) ||
 							expression.of.kind === "selected-cases" ||
+							isOpeningValueRead(expression.of) ||
 							["lookup-count", "lookup-value"].includes(
 								projectedNodeKind(expression.of),
 							)))
@@ -3624,7 +3626,7 @@ function inferNode(
 					path: [],
 					code: "arm-unavailable",
 					message:
-						"This filter needs a choice query or a companion lookup result.",
+						"This filter needs a choice query, an opening value or a companion lookup result.",
 				});
 				return undefined;
 			}
