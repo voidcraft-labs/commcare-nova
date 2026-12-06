@@ -1212,6 +1212,22 @@ A failed Android request retains its complete JVM output under
 includes the context before JUnit's assertion, where the upstream test
 application prints a background thread's original exception.
 
+### Matching signed Preview to a native HQ round trip
+
+The signed Postgres journey imports the recorded HQ source through Nova's
+bring-in service, edits it, submits Preview as a worker, and passes the
+result through the production publisher. The recorded native journey sends
+the same app file to pinned HQ, reopens it in the editor, and observes the
+worker and server effects. The signed test compares the entire app file it
+sent and uses the recorded later HQ edit to exercise review and acceptance.
+For service visits and the assigned multilingual grid, these boundaries
+meet in `lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts` and
+the synthetic receipts under `proof/hq-reads/worker-choice-journeys/`.
+The grid's pinned editor and Web Apps observations are in
+`proof/webapps/test_multilingual_grid_lookup_journey.py`. The source file
+download can renumber forms. The proof compares the live application
+resource's identities and checks that the update targets its original app.
+
 ### Replaying one operation on a republished app
 
 An interrupted corpus group can leave an input digest for the operation that was active.
