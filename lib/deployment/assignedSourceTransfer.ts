@@ -2,27 +2,20 @@ import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { HQ_LOOKUP_TABLE_ROWS_MAX_BYTES } from "@/lib/commcare/hq/bounds";
-import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	assignedLookupRevisionBinding,
 	type LookupRestoreCursor,
 	lookupDeviceWitness,
 	lookupRestoreCursorSchema,
 	readLookupOwnershipRevision,
-	readLookupWorkerRestore,
 	stageFullWorkerLookupRows,
 } from "@/lib/commcare/hq/lookupRestore";
-import {
-	readSelectedHqLookupRows,
-	verifyHqLookupDefinition,
-} from "@/lib/commcare/hq/lookupSource";
+import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	type LookupOwnerKind,
 	lookupOwnerKinds,
 } from "@/lib/commcare/hq/lookupWorkbook";
-import { giveBackHeld } from "@/lib/commcare/hq/memoryMeter";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
 import { findHqMobileWorkers } from "@/lib/commcare/hq/workers";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
@@ -53,12 +46,8 @@ import {
 } from "@/lib/lookup/workbookUpload/store";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { canonicalLookupTable } from "./hqResourceBaseline";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
-import {
-	type SelectedWorkbookEvidence,
-	withFreshSelectedWorkbook,
-} from "./managedLookupObservation";
+import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
 import { withSourceBulkRead } from "./sourceReadBudget";
 import {
 	groupLookupMembersMatch,
@@ -90,15 +79,6 @@ type SourceIdentityEvidence = Pick<
 >;
 
 type SourcePrincipal = { kind: LookupOwnerKind; id: string };
-
-function workbookPrincipals(owners: SelectedWorkbookEvidence["owners"]) {
-	const wanted = new Map<string, SourcePrincipal>();
-	for (const row of owners)
-		for (const kind of lookupOwnerKinds)
-			for (const { id } of row.owners[kind])
-				wanted.set(key(kind, id), { kind, id });
-	return wanted;
-}
 
 /** A name is never a reverse lookup key. Each source principal resolves to exactly
  * one live local principal through this same space's own immutable source IDs. */
@@ -336,179 +316,6 @@ export function assignedSourceReviewCursor(token: string, subject: string) {
 	return assignedSourceReview(token, subject).cursor;
 }
 
-/** Reuse the native workbook, worker restore and revision checks for each
- * use of the same ownership evidence. Keep the final audience check inside
- * the caller's write transaction. */
-export async function withVerifiedSourceOwners<T>(
-	access: InventoryAccess,
-	purpose: "read" | "transfer",
-	bytes: Buffer | UploadedSourceWorkbook,
-	use: (
-		tx: Transaction<AppDatabase>,
-		latest: {
-			locked: Awaited<ReturnType<typeof lockInventoryScope>>;
-			receipt: SelectedWorkbookEvidence["receipt"];
-			assignmentCursor: LookupRestoreCursor;
-			assignments: SourceAssignments;
-		},
-	) => Promise<T>,
-	options: {
-		readonly startedAt: LookupRestoreCursor;
-		readonly expectedGlobal?: true;
-	},
-): Promise<T> {
-	if (!Buffer.isBuffer(bytes))
-		return withVerifiedUploadedSourceOwners(
-			access,
-			purpose,
-			bytes,
-			use,
-			options,
-		);
-	return withFreshSelectedWorkbook(access, bytes, purpose, async (evidence) => {
-		const { table, receipt, credentials, signal } = evidence;
-		if (table.isGlobal !== (options.expectedGlobal === true)) return changed();
-		const binding = assignedLookupRevisionBinding(table);
-		const initialRevision = await readLookupOwnershipRevision(
-			credentials,
-			receipt.domain,
-			table,
-			{ binding, cancel: signal },
-		);
-		if (
-			"success" in initialRevision ||
-			canonicalJsonDigest(initialRevision.indexedFields) !==
-				canonicalJsonDigest(receipt.indexedFields)
-		)
-			return changed();
-		const wanted = workbookPrincipals(evidence.owners);
-		const before = await withAppTx(
-			(tx) => mappedAudience(tx, access, evidence, purpose, wanted),
-			{ isolationLevel: "repeatable read" },
-		);
-		for (const group of before.groups) {
-			signal.throwIfAborted();
-			const remote = await readTargetWorkerGroup(
-				credentials,
-				receipt.domain,
-				group.remote,
-			);
-			if (!remote || !groupLookupMembersMatch(group.facts, remote))
-				return missing();
-		}
-		const rowDigests = evidence.rows.map((row) => {
-			const value = lookupDeviceRow(table, row);
-			if (!value) return changed();
-			return canonicalJsonDigest(value);
-		});
-		const ownerKeys = evidence.owners
-			.map(before.assignment)
-			.map((row) =>
-				row.principals.map((p) =>
-					JSON.stringify([p.kind, p.kind === "group" ? null : p.appId, p.id]),
-				),
-			);
-		// The web user's empty fixture also observes index flags when no worker owns
-		// any row. Each mapped mobile worker is checked independently, in source order.
-		const probes = table.isGlobal ? [] : before.workers;
-		for (const worker of probes) {
-			signal.throwIfAborted();
-			if (!worker.name) return missing();
-			if (worker.remote) {
-				const current = await findHqMobileWorkers(credentials, receipt.domain, [
-					worker.name,
-				]);
-				if (
-					"success" in current ||
-					current.length !== 1 ||
-					current[0].userId !== worker.remote ||
-					current[0].username !== worker.name
-				)
-					return missing();
-			}
-			const observed = await readLookupWorkerRestore(
-				credentials,
-				receipt.domain,
-				table,
-				{
-					username: worker.name,
-					...(worker.remote ? { userId: worker.remote } : {}),
-				},
-				{ binding: before.digest, cancel: signal },
-			);
-			if (
-				"success" in observed ||
-				observed.read !== "full" ||
-				observed.principal !== (worker.remote ? "commcare" : "web") ||
-				(worker.remote && observed.workerId !== worker.remote) ||
-				canonicalJsonDigest(observed.indexedFields) !==
-					canonicalJsonDigest(receipt.indexedFields)
-			)
-				return changed();
-			const granted = new Set(
-				worker.grants.map((g) => JSON.stringify(JSON.parse(g))),
-			);
-			const expected = rowDigests.filter((_, i) =>
-				ownerKeys[i].some((k) => granted.has(k)),
-			);
-			if (
-				expected.length !== observed.rows.length ||
-				expected.some(
-					(digest, i) => digest !== canonicalJsonDigest(observed.rows[i]),
-				)
-			)
-				return changed();
-		}
-		const ended = await readSelectedHqLookupRows(
-			credentials,
-			receipt.domain,
-			table,
-			{
-				maxBytes: HQ_LOOKUP_TABLE_ROWS_MAX_BYTES,
-				maxRows: evidence.rows.length,
-				cancel: signal,
-			},
-		);
-		if ("success" in ended || "kind" in ended) return changed();
-		try {
-			if (
-				canonicalLookupTable(table, ended.rows).digest !==
-					receipt.contentDigest ||
-				ended.rows.some((row, i) => row.id !== evidence.rows[i]?.id)
-			)
-				return changed();
-		} finally {
-			giveBackHeld("text", ended.bytes);
-		}
-		if (
-			await verifyHqLookupDefinition(credentials, receipt.domain, table, signal)
-		)
-			return changed();
-		const finalRevision = await readLookupOwnershipRevision(
-			credentials,
-			receipt.domain,
-			table,
-			{
-				binding,
-				since: options.startedAt,
-				cancel: signal,
-			},
-		);
-		if ("success" in finalRevision || finalRevision.changed) return changed();
-		return withAppTx(async (tx) => {
-			const after = await mappedAudience(tx, access, evidence, purpose, wanted);
-			if (after.digest !== before.digest) return changed();
-			const locked = await lockInventoryScope(tx, access, purpose);
-			return use(tx, {
-				locked,
-				receipt,
-				assignmentCursor: finalRevision.cursor,
-				assignments: evidence.owners.map(after.assignment),
-			});
-		});
-	});
-}
-
 export function scopedSourceWorkbookUpload(
 	access: InventoryAccess,
 	purpose: "read" | "transfer",
@@ -537,7 +344,9 @@ type UploadedSourceWorkbook = {
 	access: WorkbookAccess;
 };
 
-async function withVerifiedUploadedSourceOwners<T>(
+/** Verify assignments for every byte-delivery path with the same selected
+ * workbook and worker restores. Recheck the audience in the write transaction. */
+export async function withVerifiedSourceOwners<T>(
 	access: InventoryAccess,
 	purpose: "read" | "transfer",
 	workbook: UploadedSourceWorkbook,
@@ -765,14 +574,14 @@ async function withVerifiedUploadedSourceOwners<T>(
 export async function transferAssignedSource(
 	access: InventoryAccess,
 	review: ManagedTableReview,
-	bytes: Buffer | UploadedSourceWorkbook,
+	workbook: UploadedSourceWorkbook,
 	startedAt: LookupRestoreCursor,
 ) {
 	if (review.definition.hq?.source?.inventory !== "complete") return changed();
 	return withVerifiedSourceOwners(
 		access,
 		"transfer",
-		bytes,
+		workbook,
 		async (tx, { locked, receipt, assignmentCursor, assignments }) => {
 			const generation = locked.table.active_generation_id
 				? await transferGeneration(tx, access, "assigned")

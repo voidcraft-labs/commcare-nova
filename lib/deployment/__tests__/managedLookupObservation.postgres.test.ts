@@ -652,6 +652,7 @@ it.each([
 	"match",
 	"assignment-changed",
 	"revoked",
+	"worker-rows-changed",
 	"wrong-target",
 	"separate",
 	"separate-changed",
@@ -794,7 +795,7 @@ it.each([
 			serveTableList(peer, "clinic", [source]);
 			serveTableList(peer, "clinic", [source]);
 			serveRows(peer, "clinic", source);
-			if (reachesFinalRevision) serveRows(peer, "clinic", source);
+			serveRows(peer, "clinic", source);
 			const api = peer.get(host);
 			api
 				.intercept({
@@ -857,13 +858,14 @@ it.each([
 						200,
 						restore("account", "web-account", false, webRows, reviewCursor),
 					);
-			api
-				.intercept({
-					method: "GET",
-					path: "/a/clinic/phone/restore/?overwrite_cache=true",
-				})
-				.reply(200, restore("account", "web-account", false, webRows))
-				.persist();
+			if (mode !== "wrong-target")
+				api
+					.intercept({
+						method: "GET",
+						path: "/a/clinic/phone/restore/?overwrite_cache=true",
+					})
+					.reply(200, restore("account", "web-account", false, webRows))
+					.persist();
 			if (reachesFinalRevision)
 				api
 					.intercept({
@@ -878,11 +880,20 @@ it.each([
 				? []
 				: users
 			).entries()) {
-				if (mode === "revoked" && i === 1) continue;
 				const route = new URLSearchParams({
 					as: u.username,
 					overwrite_cache: "true",
 				});
+				if (mode === "worker-rows-changed" && i === 1) continue;
+				if (mode === "revoked" && i === 1) {
+					api
+						.intercept({
+							method: "GET",
+							path: `/a/clinic/phone/restore/?${route}`,
+						})
+						.reply(403, "This worker's restore is unavailable.");
+					continue;
+				}
 				api
 					.intercept({
 						method: "GET",
@@ -896,7 +907,7 @@ it.each([
 							true,
 							i === 1
 								? ["North"]
-								: mode === "revoked"
+								: mode === "worker-rows-changed"
 									? ["North"]
 									: ["North", "South"],
 						),
