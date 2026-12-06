@@ -240,6 +240,14 @@ missing custom key. A blank set item matches only a present blank. The pinned
 native proof also covers object members, term objects, and rejected shapes
 such as null members and array range bounds.
 
+In server Search, a saved child-case count can follow an index across case
+types when its filter has no type test. HQ converts a fixed count bound with
+Python's `int()`, including truncation of a decimal numeric token and signed
+integer text. Its strict greater-than bucket contains only parents of qualifying
+children. As a result, `>= 0` finds parents with a qualifying child and
+`< 0` is its complement. Preview compiles those same buckets. The saved
+bound spelling stays with the condition so publishing does not retokenize it.
+
 ## Case-list sort keys
 
 A Results read orders by the case list's order plan

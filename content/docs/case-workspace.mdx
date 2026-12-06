@@ -783,6 +783,11 @@ field, the canvas says the menu opens on the cases the search finds, and
 condition is false, a menu whose forms don't read the search opens on its case
 list.
 
+A condition that counts child cases in online Search follows the relationship
+and child filter saved in CommCare HQ. To find records that have no qualifying
+child, compare the count with **Equals 0**. CommCare treats **At least 0** as
+requiring a qualifying child, and Preview follows that rule.
+
 A Search button condition can count the cases the worker has on their device.
 Choose a record type and add conditions to count only the cases that fit. The
 count uses cases available on that device. It does not count online matches.

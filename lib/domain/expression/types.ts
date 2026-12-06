@@ -27,6 +27,10 @@ import {
 } from "./distance";
 import { isSearchJsonNumber, isServerNumberText } from "./numberLiteral";
 import { isSearchJsonData } from "./searchJson";
+import {
+	type SearchCountSpelling,
+	searchCountThreshold,
+} from "./searchSubcaseCount";
 
 export { SESSION_USER_FIELD_PATTERN } from "../externalUserProperty";
 export type { DistanceUnit } from "./distance";
@@ -55,6 +59,7 @@ export const relationPathSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("subcase"),
 		identifier: caseIndexNameSchema,
 		ofCaseType: caseTypeNameSchema.optional(),
+		searchUnqualified: z.literal(true).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("any-relation"),
@@ -757,6 +762,7 @@ export type ConditionArm =
 			right: Expression;
 			/** A direct HQ equality compares the resolved stored spelling. */
 			searchMatch?: "keyword";
+			searchCountSpelling?: SearchCountSpelling;
 	  }
 	| {
 			kind: "in";
@@ -1072,12 +1078,33 @@ export const tableLookupExpressionSchema = z.strictObject({
 	where: E,
 });
 const conditionSchemas = [
-	z.strictObject({
-		kind: z.enum(COMPARISON_KINDS),
-		left: E,
-		right: E,
-		searchMatch: z.literal("keyword").optional(),
-	}),
+	z
+		.strictObject({
+			kind: z.enum(COMPARISON_KINDS),
+			left: E,
+			right: E,
+			searchMatch: z.literal("keyword").optional(),
+			searchCountSpelling: z
+				.strictObject({
+					kind: z.enum(["number", "quoted"]),
+					text: z.string(),
+				})
+				.optional(),
+		})
+		.refine(
+			({ left, right, searchCountSpelling }) =>
+				searchCountSpelling === undefined ||
+				(left.kind === "count" &&
+					left.via.kind === "subcase" &&
+					right.kind === "term" &&
+					right.term.kind === "literal" &&
+					typeof right.term.value === "number" &&
+					searchCountThreshold(searchCountSpelling) === right.term.value),
+			{
+				error:
+					"Use the numeric threshold represented by the HQ child-case count value.",
+			},
+		),
 	z.strictObject({
 		kind: z.literal("in"),
 		left: E,

@@ -83,6 +83,16 @@ vi.mock("@/lib/db/pg", async (importOriginal) => ({
 	getAppDb: vi.fn(async () => ({})),
 }));
 vi.mock("@/lib/db/settings", () => ({ getHqCredentials: vi.fn() }));
+vi.mock("../keyedCaseHistory", () => ({
+	readRetainedKeyNamespaces: vi.fn(async () => ({
+		aliases: new Map(),
+		occupied: new Set(),
+		scopes: new Map(),
+		anchors: new Map(),
+		memberships: new Map(),
+		fresh: new Set(),
+	})),
+}));
 vi.mock("@/lib/organization/service", () => ({
 	readOrganizationAuthoringSnapshot: vi.fn(),
 }));

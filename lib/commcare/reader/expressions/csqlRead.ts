@@ -43,6 +43,7 @@ import {
 	type SearchJson,
 	searchJsonLiteral,
 } from "@/lib/domain/expression/searchJson";
+import { searchCountThreshold } from "@/lib/domain/expression/searchSubcaseCount";
 import {
 	type CheckError,
 	checkExpression,
@@ -1135,25 +1136,47 @@ class CsqlBinder {
 		if (markerAt(leftAt, this.markers) !== undefined)
 			refuseWith(RUNTIME_NAMES, "csql:hole-as-property");
 		if (leftAt.kind === "call" && leftAt.name === "subcase-count") {
-			const count = this.subcaseCount(leftAt, rowType);
+			const count = this.subcaseCount(leftAt);
 			const right = bare(rightNode);
-			if (right.kind !== "number") {
-				// A Search field's answer bounds the count as the number it
-				// converts to, `double(input)`, the bound Nova's authoring writes.
-				const bound = this.value(rightNode, count, false, rowType);
+			const spelling =
+				right.kind === "number"
+					? {
+							kind: "number" as const,
+							text: hqSearchNumberText(
+								this.csqlText.slice(right.from, right.to),
+							),
+						}
+					: right.kind === "string" &&
+							this.splitMarkers(right.value).every(
+								({ kind }) => kind === "text",
+							)
+						? { kind: "quoted" as const, text: right.value }
+						: undefined;
+			if (spelling !== undefined) {
+				const threshold = searchCountThreshold(spelling);
+				if (threshold === undefined)
+					refuseWith(HQ_REFUSES, "csql:invalid-subcase-count-bound");
 				return {
 					kind,
 					left: count,
-					right:
-						bound.kind === "term" && bound.term.kind === "input"
-							? { kind: "double", value: bound }
-							: bound,
+					right: term({ kind: "literal", value: threshold }),
+					...(spelling.kind === "quoted" || String(threshold) !== spelling.text
+						? { searchCountSpelling: spelling }
+						: {}),
 				};
 			}
+			if (right.kind === "negative")
+				refuseWith(HQ_REFUSES, "csql:invalid-subcase-count-bound");
+			// A Search field's answer bounds the count as the number it
+			// converts to, `double(input)`, the bound Nova's authoring writes.
+			const bound = this.value(rightNode, count, false, rowType);
 			return {
 				kind,
 				left: count,
-				right: term({ kind: "literal", value: right.value }),
+				right:
+					bound.kind === "term" && bound.term.kind === "input"
+						? { kind: "double", value: bound }
+						: bound,
 			};
 		}
 		if (leftAt.kind === "call") refuseWith(HQ_REFUSES, "csql:function-on-left");
@@ -1962,7 +1985,7 @@ class CsqlBinder {
 				};
 			}
 			case "subcase-exists":
-				return this.subcaseExists(args, rowType);
+				return this.subcaseExists(args);
 			case "ancestor-exists":
 				return this.ancestorExists(args, rowType);
 			case "subcase-count":
@@ -2180,27 +2203,20 @@ class CsqlBinder {
 		return where.kind === "match-all" ? undefined : where;
 	}
 
-	subcaseExists(
-		args: readonly FormSyntax[],
-		rowType: string | undefined,
-	): Expression {
+	subcaseExists(args: readonly FormSyntax[]): Expression {
 		if (args.length !== 1 && args.length !== 2) unrecognizedRow();
 		const identifier = stringOf(args[0]);
 		if (identifier === undefined) unrecognizedRow();
 		const { caseType, filter } = this.typedFilter(args[1]);
-		const destination =
-			caseType ??
-			relationDestination(this.state.env.doc, rowType, {
-				kind: "subcase",
-				identifier,
-			});
-		const where = this.relationWhere(filter, destination);
+		const where = this.relationWhere(filter, caseType);
 		return {
 			kind: "exists",
 			via: {
 				kind: "subcase",
 				identifier,
-				...(caseType === undefined ? {} : { ofCaseType: caseType }),
+				...(caseType === undefined
+					? { searchUnqualified: true }
+					: { ofCaseType: caseType }),
 			},
 			...(where === undefined ? {} : { where }),
 		};
@@ -2253,33 +2269,28 @@ class CsqlBinder {
 			via: {
 				kind: "ancestor",
 				via: steps as [RelationStep, ...RelationStep[]],
-				...(caseType === undefined && { searchUnqualified: true }),
+				...((caseType === undefined || steps.length > 1) && {
+					searchUnqualified: true,
+				}),
 			},
 			...(where === undefined ? {} : { where }),
 		};
 	}
 
-	subcaseCount(
-		at: Extract<FormSyntax, { kind: "call" }>,
-		rowType: string | undefined,
-	): Expression {
+	subcaseCount(at: Extract<FormSyntax, { kind: "call" }>): Expression {
 		if (at.args.length !== 1 && at.args.length !== 2) unrecognizedRow();
 		const identifier = stringOf(at.args[0]);
 		if (identifier === undefined) unrecognizedRow();
 		const { caseType, filter } = this.typedFilter(at.args[1]);
-		const destination =
-			caseType ??
-			relationDestination(this.state.env.doc, rowType, {
-				kind: "subcase",
-				identifier,
-			});
-		const where = this.relationWhere(filter, destination);
+		const where = this.relationWhere(filter, caseType);
 		return {
 			kind: "count",
 			via: {
 				kind: "subcase",
 				identifier,
-				...(caseType === undefined ? {} : { ofCaseType: caseType }),
+				...(caseType === undefined
+					? { searchUnqualified: true }
+					: { ofCaseType: caseType }),
 			},
 			...(where === undefined ? {} : { where }),
 		};

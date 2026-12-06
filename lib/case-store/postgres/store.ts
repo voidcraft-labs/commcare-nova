@@ -180,6 +180,7 @@ import {
 	withSubmittedDeviceCases,
 } from "./deviceCaseRead";
 import { caseSchemaIndexLockScope } from "./indexIdentity";
+import { checkSearchAncestorWindows } from "./nativeSearchMatching";
 import { retireCaseTypeSchemasInTransaction } from "./schemaRetirement";
 import {
 	indexedSearchCondition,
@@ -1347,6 +1348,7 @@ export class PostgresCaseStore implements CaseStore {
 			},
 			tx,
 		);
+		await checkSearchAncestorWindows(args.predicate, server.ctx);
 		return searchPopulationIds(
 			tx,
 			server.qb.clearSelect().selectAll("c"),

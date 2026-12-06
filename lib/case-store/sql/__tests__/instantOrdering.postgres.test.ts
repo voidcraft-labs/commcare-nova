@@ -23,7 +23,9 @@
 //   operand of such a pair keeps its distance from the fixed clock.
 //
 // A device parses case XML before evaluating a custom property. A padded
-// UTC timestamp becomes a valid instant there. HQ search reads its stored spelling.
+// UTC timestamp becomes a valid instant there. HQ Search takes one indexed
+// property and a request value, whose native timestamp windows have their own
+// coverage in compileTerm.harness.postgres.test.ts and test_csql_payload.py.
 import { sql } from "kysely";
 import { describe } from "vitest";
 import {
@@ -92,7 +94,7 @@ const ZONES = [
 	["Asia/Kolkata", "UTC"],
 	["Pacific/Kiritimati", "America/New_York"],
 ] as const;
-const READINGS: readonly CaseReading[] = ["casedb", "results", "search"];
+const READINGS: readonly CaseReading[] = ["casedb", "results"];
 
 const COMPARE: Record<
 	InstantOperator,
@@ -336,7 +338,7 @@ async function seedPairs(
 
 describe("instant ordering over the shared operand table", () => {
 	test.for(ZONES)(
-		"viewer %s, session %s: every pair orders and equates by its instants under every reading",
+		"viewer %s, session %s: every pair orders and equates by its instants on restored and returned rows",
 		// About 4,200 pairs, seeded once per zone, then 12 statements.
 		{ timeout: 60_000 },
 		async ([viewerZone, sessionZone], { db }) => {

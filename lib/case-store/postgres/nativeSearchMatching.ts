@@ -1,4 +1,6 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
+import type { Expression as DomainExpression } from "@/lib/domain/expression";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import {
 	type CaseSearchCriterion,
 	CaseSearchUnavailableError,
@@ -8,6 +10,10 @@ import {
 	certifiedFuzzyMatch,
 	type FuzzyScope,
 } from "../sql/certifiedFuzzyMatch";
+import {
+	compilePredicate,
+	searchAncestorIdBase,
+} from "../sql/compilePredicate";
 import {
 	caseHasNoUndismissedParkedValues,
 	compileRelationPath,
@@ -123,6 +129,105 @@ export async function checkParentPathLookupLimit(
 			throw new CaseSearchUnavailableError({
 				kind: "parent-lookup-limit",
 				field,
+			});
+	}
+}
+
+/** Search resolves each ancestor predicate before the main query. HQ caps
+ * terminal case matches, then takes only the index's first million matches
+ * at each intermediate reverse hop. Preview has no copy of that hit order. */
+export async function checkSearchAncestorWindows(
+	expression: DomainExpression | undefined,
+	ctx: PredicateCompileContext,
+	windows = { terminal: 500_000, intermediate: 1_000_000 },
+): Promise<void> {
+	if (!expression) return;
+	const candidates: Extract<
+		DomainExpression,
+		{ kind: "exists" | "missing" }
+	>[] = [];
+	walkExpressionNodes(expression, (node) => {
+		if (
+			(node.kind === "exists" || node.kind === "missing") &&
+			node.via.kind === "ancestor"
+		)
+			candidates.push(node);
+	});
+	for (const node of candidates) {
+		if (node.via.kind !== "ancestor") continue;
+		const terminalType = node.via.via.at(-1)?.throughCaseType;
+		const directBound =
+			node.where?.kind === "eq" &&
+			node.where.left.kind === "term" &&
+			node.where.left.term.kind === "prop" &&
+			node.where.left.term.searchAncestorCaseId
+				? node.where.right
+				: undefined;
+		const intermediates = node.via.via.slice(1).reverse();
+		if (directBound !== undefined && !intermediates.length) continue;
+		const steps: {
+			name: string;
+			limit: number | undefined;
+			query: Expression<unknown>;
+		}[] = [];
+		if (directBound !== undefined)
+			steps.push({
+				name: "ancestor_terminal",
+				limit: undefined,
+				query: sql`select case_id from ${searchAncestorIdBase(directBound, ctx)} as ids(case_id)`,
+			});
+		else {
+			const terminalContext = {
+				...ctx,
+				currentCaseType: terminalType,
+				anchorAlias: "ancestor_terminal_case",
+				searchBound: "possible" as const,
+			};
+			const keep = node.where
+				? compilePredicate(node.where, terminalContext)
+				: sql`true`;
+			steps.push({
+				name: "ancestor_terminal",
+				limit: windows.terminal,
+				query: sql`select case_id from cases as ancestor_terminal_case
+					where app_id = ${ctx.appId} and project_id = ${ctx.projectId}
+					and ${keep}
+					and ${terminalType === undefined ? sql`true` : sql`case_type = ${terminalType}`}`,
+			});
+		}
+		for (const [index, step] of intermediates.entries()) {
+			const prior = steps[steps.length - 1];
+			const previous = sql.id(prior.name);
+			const within =
+				prior.limit === undefined
+					? sql`true`
+					: sql`not exists (select 1 from ${previous} offset ${prior.limit} limit 1)`;
+			steps.push({
+				name: `ancestor_hop_${index}`,
+				limit: windows.intermediate,
+				query: sql`select child.case_id from cases as child
+					where child.app_id = ${ctx.appId} and child.project_id = ${ctx.projectId}
+					and ${within}
+					and exists (select 1 from case_indices as edge join ${previous} as prior on prior.case_id = edge.ancestor_id
+						where edge.case_id = child.case_id and edge.depth = 1 and edge.identifier = ${step.identifier}
+						and edge.ancestor_id <> '')`,
+			});
+		}
+		const ctes = steps.map(
+			({ name, limit, query }) =>
+				sql`${sql.id(name)} as materialized (${query} ${limit === undefined ? sql`` : sql`limit ${limit + 1}`})`,
+		);
+		const exceeded = steps.flatMap(({ name, limit }) =>
+			limit === undefined
+				? []
+				: [sql`exists (select 1 from ${sql.id(name)} offset ${limit} limit 1)`],
+		);
+		const check = sql<{ exceeded: boolean }>`with ${sql.join(ctes)}
+			select (${sql.join(exceeded, sql` or `)}) as exceeded`;
+		if ((await check.execute(ctx.db)).rows[0]?.exceeded)
+			throw new CaseSearchUnavailableError({
+				kind: "parent-lookup-limit",
+				field: "Search condition",
 			});
 	}
 }

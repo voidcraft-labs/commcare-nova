@@ -76,6 +76,7 @@ export type NativeSearchUnavailableReason =
 				| "indexed-value-unavailable"
 				| "search-range-unavailable"
 				| "query-value-invalid"
+				| "fuzzy-date-invalid"
 				| "parent-value-unavailable"
 				| "parent-fuzzy-unavailable"
 				| "parent-lookup-limit";
@@ -180,6 +181,8 @@ export function searchUnavailableMessage(
 			return `Only CommCare HQ can match similar words for the parent property “${reason.field}” in this search.`;
 		case "parent-lookup-limit":
 			return `“${reason.field}” matches too many related records. Try a more specific search.`;
+		case "fuzzy-date-invalid":
+			return `“${reason.field}” needs a valid date in YYYY-MM-DD format.`;
 		case "query-value-invalid":
 			return `The project space cannot search with this combination of values for “${reason.field}”.`;
 		case "project-zone-unavailable":

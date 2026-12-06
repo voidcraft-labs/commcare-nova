@@ -19,6 +19,7 @@ import {
 	formatNumeric,
 	isServerNumberText,
 } from "@/lib/domain/expression/numberLiteral";
+import { searchCountThreshold } from "@/lib/domain/expression/searchSubcaseCount";
 import { w } from "../xpath/wire/builders";
 import type { WireExpr } from "../xpath/wire/tree";
 import {
@@ -149,7 +150,11 @@ function print(node: CsqlNode, prec: number, out: CsqlSegment[]): void {
 			return;
 		case "number":
 			if (typeof node.value === "number") text(out, formatNumeric(node.value));
-			else if (isServerNumberText(node.value)) text(out, node.value);
+			else if (
+				isServerNumberText(node.value) ||
+				searchCountThreshold({ kind: "number", text: node.value }) !== undefined
+			)
+				text(out, node.value);
 			else
 				throw new Error("Invalid numeric token in a server Search condition.");
 			return;

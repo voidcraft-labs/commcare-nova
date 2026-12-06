@@ -1,6 +1,8 @@
 // Execute predicate semantics, boundary values, and composed expressions.
+
 import { describe } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { checkSearchAncestorWindows } from "@/lib/case-store/postgres/nativeSearchMatching";
 import { emitCsqlTree } from "@/lib/commcare/csql/emitter";
 import { csqlRuntimeRow, foldCsqlRuntime } from "@/lib/commcare/csql/fold";
 import {
@@ -1743,6 +1745,84 @@ test("a native ancestor ID filter follows stored references without an indexed t
 			{ types: filter },
 		);
 		expect(await matchedIds(db, folded), query).toEqual(ids);
+		const limitProbe =
+			query === `parent/district/@case_id = 'one'`
+				? { terminal: 0, intermediate: 0 }
+				: query === `ancestor-exists(parent, (match-all()))`
+					? { terminal: 1, intermediate: 1 }
+					: undefined;
+		if (limitProbe) {
+			await expect(
+				checkSearchAncestorWindows(folded, makeCtx(db), limitProbe),
+			).rejects.toMatchObject({ reason: { kind: "parent-lookup-limit" } });
+			await expect(
+				checkSearchAncestorWindows(folded, makeCtx(db), {
+					terminal: 10,
+					intermediate: 1,
+				}),
+			).resolves.toBeUndefined();
+		}
+	}
+});
+
+test("HQ Search counts related cases with native integer coercion and zero buckets", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["count-zero", {}],
+		["count-one", {}],
+		["count-two", {}],
+		["child-1", {}],
+		["child-2", {}],
+		["child-3", {}],
+	]);
+	await db
+		.insertInto("case_indices")
+		.values(
+			[
+				["child-1", "count-one"],
+				["child-2", "count-two"],
+				["child-3", "count-two"],
+			].map(([caseId, parentId]) => ({
+				case_id: caseId,
+				ancestor_id: parentId,
+				target_case_type: "patient",
+				identifier: "parent",
+				relationship: "child" as const,
+				depth: 1,
+			})),
+		)
+		.execute();
+	const doc = csqlVectorDoc();
+	const env = rowEnv(doc);
+	const filter = rowContext(doc);
+	for (const [comparison, ids] of [
+		[">= 0", ["count-one", "count-two"]],
+		["< 0", ["count-zero"]],
+		["<= 0", ["count-zero"]],
+		["= 0", ["count-zero"]],
+		["!= 0", ["count-one", "count-two"]],
+		["= 1.9", ["count-one"]],
+		[">= .9", ["count-one", "count-two"]],
+		["= '+١'", ["count-one"]],
+		["> '-1'", ["count-one", "count-two"]],
+		["< '-1'", ["count-zero"]],
+		["!= '-1'", ["count-one", "count-two", "count-zero"]],
+		["< '1_0'", ["count-one", "count-two", "count-zero"]],
+		["< 9007199254740993", ["count-one", "count-two", "count-zero"]],
+	] as const) {
+		const query = `subcase-count('parent') ${comparison}`;
+		const read = readSearchFilterRow(csqlRow(query), filter, env);
+		if (!read.ok) throw new Error(JSON.stringify({ query, read }));
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{ segments: {}, choices: {} },
+			{ types: filter },
+		);
+		const actual = (await matchedIds(db, folded)).filter((id) =>
+			id.startsWith("count-"),
+		);
+		expect(actual, query).toEqual(ids);
 	}
 });
 

@@ -263,6 +263,7 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 					path,
 					[...path, swapped ? "left" : "right"],
 					walk,
+					node.searchCountSpelling !== undefined,
 				)
 			)
 				return;
@@ -453,6 +454,7 @@ function checkComparison(
 	path: Path,
 	valuePath: Path,
 	walk: Walk,
+	savedCountBound = false,
 ): boolean {
 	const { issues } = walk;
 	if (hasMultiplePropertyScopes([anchor, other])) {
@@ -466,6 +468,7 @@ function checkComparison(
 	}
 	checkSystemDatetimeValue(anchor, [other], path, issues);
 	if (
+		!savedCountBound &&
 		anchor.kind === "count" &&
 		isRelationPath(anchor.via) &&
 		anchor.via.kind === "subcase"

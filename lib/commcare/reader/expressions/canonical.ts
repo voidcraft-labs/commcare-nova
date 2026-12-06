@@ -141,6 +141,20 @@ type Comparison = Extract<
 	Expression,
 	{ kind: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" }
 >;
+function withoutSystemDateType(node: Comparison): Expression | undefined {
+	// Equality can be Nova's deliberate two-comparison instant bucket.
+	if (node.kind === "eq" || node.kind === "neq") return undefined;
+	const right = node.right;
+	if (
+		right.kind !== "term" ||
+		right.term.kind !== "literal" ||
+		(right.term.data_type !== "date" && right.term.data_type !== "datetime")
+	)
+		return undefined;
+	const { data_type: _, ...term } = right.term;
+	return { ...node, right: { ...right, term } };
+}
+
 function isComparison(node: Expression): node is Comparison {
 	return COMPARISON_KINDS.has(node.kind);
 }
@@ -1568,7 +1582,7 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 					!printsOnDevice(context, at) &&
 					usesWrittenSystemDateBound(node.left)
 				)
-					return undefined;
+					return withoutSystemDateType(node);
 				const ordering = node.kind !== "eq" && node.kind !== "neq";
 				const left = termOf(node.left);
 				const right = termOf(node.right);

@@ -1613,9 +1613,7 @@ function compileCount(
 		...ctx,
 		anchorAlias: compiledPath.leafAlias,
 		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
-		...(relation.destinationCaseType === undefined
-			? {}
-			: { currentCaseType: relation.destinationCaseType }),
+		currentCaseType: relation.destinationCaseType,
 	});
 	return baseQuery
 		.where(whereExpr)

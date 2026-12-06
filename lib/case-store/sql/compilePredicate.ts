@@ -1264,6 +1264,25 @@ function compileOrderedComparison(
 ): Expression<SqlBool> {
 	if (
 		ctx.reading === "search" &&
+		left.kind === "count" &&
+		left.via.kind === "subcase" &&
+		(operator === ">" ||
+			operator === ">=" ||
+			operator === "<" ||
+			operator === "<=")
+	) {
+		const threshold = compileValueExprOperand(right, ctx);
+		const count = compileValueExprOperand(left, ctx);
+		// HQ normalizes to a strict greater-than bucket and its complement.
+		// That bucket is built only from parents present in the matching children.
+		const minimum = operator === ">=" || operator === "<" ? 1 : 0;
+		return sql<SqlBool>`${count} ${sql.raw(operator)} case
+			when ${threshold} is null then null
+			else greatest(${threshold}, ${sql.lit(minimum)})
+			end`;
+	}
+	if (
+		ctx.reading === "search" &&
 		left.kind === "term" &&
 		(left.term.kind === "prop" || left.term.kind === "case-row-type")
 	) {
@@ -1974,7 +1993,7 @@ function compileLiteralFuzzyDate(
 	const permutations = generateDatePermutations(value);
 	if (permutations.length === 0)
 		throw new CaseSearchUnavailableError({
-			kind: "query-value-invalid",
+			kind: "fuzzy-date-invalid",
 			field,
 		});
 	return indexed
@@ -2335,14 +2354,12 @@ function splitNumericComponent(
 	return eb.cast<number>(part, "numeric");
 }
 
-/** Compile `exists` / `missing`. See file header for strategy + collapse cases. */
 /** An imported direct ID comparison starts with the supplied IDs, even if
  * the terminal case is absent. Intermediate cases still have to be indexed. */
-function compileAncestorIdSearch(
-	hops: readonly string[],
+export function searchAncestorIdBase(
 	bound: DomainExpression,
 	ctx: PredicateCompileContext,
-): Expression<SqlBool> {
+): Expression<unknown> {
 	const invalid = () =>
 		new CaseSearchUnavailableError({
 			kind: "query-value-invalid",
@@ -2399,10 +2416,20 @@ function compileAncestorIdSearch(
 			);
 		}
 	}
-	if (!ids.length && !calculated) return eb.lit(false) as Expression<SqlBool>;
-	let idSet: Expression<unknown> = calculated
+	return calculated
 		? sql`(select ${calculated})`
 		: sql`(select unnest(${ids}::text[]))`;
+}
+
+/** The terminal IDs can be absent from the indexed case table. Every
+ * intermediate hop still uses the project's indexed cases. */
+function compileAncestorIdSearch(
+	hops: readonly string[],
+	bound: DomainExpression,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	let idSet = searchAncestorIdBase(bound, ctx);
+
 	for (const [index, identifier] of [...hops].reverse().entries()) {
 		const inner = index < hops.length - 1;
 		idSet = sql`(select link.case_id from case_indices as link

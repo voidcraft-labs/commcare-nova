@@ -22,16 +22,31 @@ const hqFloat = new RegExp(
 	`^[+-]?(?:${decimalDigit}(?:[.](?:${decimalDigit})?)?|[.]${decimalDigit})(?:[eE][+-]?${decimalDigit})?$`,
 );
 
-/** CPython float accepts non-ASCII Unicode spaces and the C ASCII spaces. */
-export function hqFiniteFloat(value: string): number | undefined {
+/** CPython accepts non-ASCII Unicode spaces and the C ASCII spaces. */
+function hqDecimalSpelling(value: string): string {
 	const text = [...value]
 		.map((char) =>
 			char > "\x7f" && hqDecimalWhitespace.has(char) ? " " : char,
 		)
 		.join("")
 		.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, "");
-	const spelling = hqAsciiDecimalDigits(text);
+	return hqAsciiDecimalDigits(text);
+}
+
+export function hqFiniteFloat(value: string): number | undefined {
+	const spelling = hqDecimalSpelling(value);
 	if (!hqFloat.test(spelling)) return;
 	const number = Number(spelling.replaceAll("_", ""));
 	return Number.isFinite(number) ? number : undefined;
+}
+
+const hqInteger = /^[+-]?[0-9](?:_?[0-9])*$/;
+
+/** Python's int() text grammar for the right side of child-case counts. */
+export function hqIntegerText(value: string): bigint | undefined {
+	const text = hqDecimalSpelling(value);
+	if (!hqInteger.test(text)) return;
+	const spelling = text.replaceAll("_", "");
+	if (spelling.replace(/^[+-]/, "").length > 4300) return;
+	return BigInt(spelling);
 }

@@ -318,7 +318,14 @@ export function searchIndexedComparison(
 	| "runtime"
 	| undefined {
 	const property = searchComparisonPropertyName(left);
-	if (property === undefined || !leftType) return;
+	// HQ compares an indexed property to a request value. Two record-row
+	// reads do not select an indexing rule based on the right declaration.
+	if (
+		property === undefined ||
+		!leftType ||
+		searchComparisonPropertyName(right) !== undefined
+	)
+		return;
 	const storedKey =
 		left.kind === "term" &&
 		left.term.kind === "prop" &&

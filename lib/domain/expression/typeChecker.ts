@@ -2849,7 +2849,11 @@ function inferNode(
 		case "double": {
 			const inner = readScalar(expression.value, ["value"]);
 			if (expression.kind === "datetime-coerce") {
-				if (!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
+				if (
+					!("profile" in ctx) ||
+					!serverOnlySearchSlot(ctx.profile) ||
+					onDeviceContext(ctx) !== undefined
+				)
 					datetimeLiteralPrecision(expression.value, ["value"], errors, true);
 				// A device prints the moment a literal names, which one naming
 				// none has not, a blank's coercion as `date('')`, and the
@@ -3091,6 +3095,24 @@ function inferNode(
 		case "count": {
 			if (!isRelationPath(expression.via)) {
 				read(expression.via, ["count", "via"]);
+				return scalar("int");
+			}
+			if (
+				expression.via.kind === "subcase" &&
+				expression.via.searchUnqualified
+			) {
+				if ("profile" in ctx && !serverOnlySearchSlot(ctx.profile))
+					errors.push(
+						refusal(
+							"arm-unavailable",
+							"These links can be counted across record types in a server Search condition.",
+						),
+					);
+				else if (expression.where !== undefined)
+					inferCondition(expression.where, withCase(ctx, undefined), errors, [
+						"count",
+						"where",
+					]);
 				return scalar("int");
 			}
 			const origin = caseScope(ctx)?.caseType;
@@ -3555,15 +3577,6 @@ function checkConditionNode(
 		case "exists":
 		case "missing": {
 			const origin = caseScope(ctx)?.caseType;
-			if (origin === undefined) {
-				errors.push(
-					refusal(
-						"relation-origin",
-						`'${expression.kind}' requires an originating case type to anchor the relation walk; supply 'currentCaseType' on the type-checker context.`,
-					),
-				);
-				return;
-			}
 			if (expression.via.kind === "self") {
 				errors.push(
 					refusal(
@@ -3574,7 +3587,8 @@ function checkConditionNode(
 				return;
 			}
 			if (
-				expression.via.kind === "ancestor" &&
+				(expression.via.kind === "ancestor" ||
+					expression.via.kind === "subcase") &&
 				expression.via.searchUnqualified &&
 				"profile" in ctx &&
 				!serverOnlySearchSlot(ctx.profile)
@@ -3606,14 +3620,31 @@ function checkConditionNode(
 				return;
 			}
 			if (
-				expression.via.kind === "ancestor" &&
+				(expression.via.kind === "ancestor" ||
+					expression.via.kind === "subcase") &&
 				expression.via.searchUnqualified
 			) {
 				if (expression.where !== undefined)
-					inferCondition(expression.where, withCase(ctx, undefined), errors, [
-						expression.kind,
-						"where",
-					]);
+					inferCondition(
+						expression.where,
+						withCase(
+							ctx,
+							expression.via.kind === "ancestor"
+								? expression.via.via.at(-1)?.throughCaseType
+								: expression.via.ofCaseType,
+						),
+						errors,
+						[expression.kind, "where"],
+					);
+				return;
+			}
+			if (origin === undefined) {
+				errors.push(
+					refusal(
+						"relation-origin",
+						`'${expression.kind}' requires an originating case type to anchor the relation walk; supply 'currentCaseType' on the type-checker context.`,
+					),
+				);
 				return;
 			}
 			const destination = resolveRelationDestination(
@@ -3681,7 +3712,9 @@ function inferTerm(
 				term.data_type === "datetime" &&
 				typeof term.value === "string" &&
 				(literalShape(term.value)?.fractionDigits ?? 0) > 3 &&
-				(!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
+				(!("profile" in ctx) ||
+					!serverOnlySearchSlot(ctx.profile) ||
+					onDeviceContext(ctx) !== undefined)
 			)
 				errors.push(datetimePrecisionError(path));
 			return scalar(
@@ -4637,7 +4670,8 @@ function checkComparison(
 	const serverCompares =
 		"profile" in ctx &&
 		ctx.ruleSet === "record" &&
-		serverOnlySearchSlot(ctx.profile);
+		serverOnlySearchSlot(ctx.profile) &&
+		onDeviceContext(ctx) === undefined;
 	if (!serverCompares) checkCaseStatusComparison(left, right, errors, path);
 	const leftNode = inferAt(left, ctx, errors, [...path, "left"], "value");
 	const leftType = scalarDataType(leftNode?.data);

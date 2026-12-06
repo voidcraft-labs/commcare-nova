@@ -61,6 +61,7 @@ import {
 	isSearchSystemDateText,
 	searchIndexedComparison,
 } from "@/lib/domain/expression/searchIndexedComparison";
+import type { SearchCountSpelling } from "@/lib/domain/expression/searchSubcaseCount";
 import { asTemporalType } from "@/lib/domain/expression/temporalType";
 import {
 	expressionChildContext,
@@ -548,6 +549,7 @@ function comparison(
 		},
 		emission,
 		expression.searchMatch,
+		expression.searchCountSpelling,
 	);
 }
 
@@ -558,10 +560,16 @@ function compare(
 	valueSide: { readonly expression: Expression; readonly path: CheckPath },
 	emission: Emission,
 	searchMatch?: "keyword",
+	searchCountSpelling?: SearchCountSpelling,
 ): CsqlNode {
 	const left = anchor(anchorSide.expression, anchorSide.path, emission);
 	const right = isSubcaseCount(anchorSide.expression)
-		? subcaseCountBound(valueSide.expression, valueSide.path, emission)
+		? subcaseCountBound(
+				valueSide.expression,
+				valueSide.path,
+				emission,
+				searchCountSpelling,
+			)
 		: value(valueSide.expression, valueSide.path, emission);
 	if (
 		(kind === "eq" || kind === "neq") &&
@@ -997,9 +1005,16 @@ function relation(
 				"csqlEmitter: an 'exists' or 'missing' over 'this case' reached CSQL emission, which has no form for it. The case-list validator refuses this relationship when it is authored.",
 			);
 		case "ancestor":
+			if (via.searchUnqualified) {
+				writeRelatedCaseQuery("ancestor-exists");
+				node = c.query("ancestor-exists", [
+					c.step(...via.via.map(({ identifier }) => identifier)),
+					c.group(withCaseType(via.via.at(-1)?.throughCaseType, filter())),
+				]);
+				break;
+			}
 			node =
-				(!via.searchUnqualified &&
-					expression.kind === "exists" &&
+				(expression.kind === "exists" &&
 					flagFreeAncestorCaseId(
 						via.via,
 						expression.where,
@@ -1271,15 +1286,19 @@ function subcaseCount(
 }
 
 /**
- * HQ parses a `subcase-count` bound with Python's `int(...)`: a quoted prompt
- * or `double(prompt)` is refused and a fraction truncated, so the bound is
- * one bare nonnegative integer token, a prompt's held to it on the device.
+ * HQ parses a `subcase-count` bound with Python's `int(...)`. Retain a
+ * saved literal's spelling. New count prompts write a guarded bare integer.
  */
 function subcaseCountBound(
 	expression: Expression,
 	path: CheckPath,
 	emission: Emission,
+	spelling?: SearchCountSpelling,
 ): CsqlNode {
+	if (spelling !== undefined)
+		return spelling.kind === "quoted"
+			? c.literal(spelling.text)
+			: c.number(spelling.text);
 	const classification = classifySubcaseCountBound(
 		expression,
 		searchInputs(emission),
