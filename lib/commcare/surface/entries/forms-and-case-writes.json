@@ -5265,7 +5265,7 @@
 		"dispositionCell": "**REFUSED**: not loadable by HQ: its app schema raises `BadValueError` on a non-string connection value.",
 		"subject": "child-cases",
 		"platforms": {
-			"kind": "not-applicable",
+			"kind": "none",
 			"cell": "—"
 		},
 		"emission": {
