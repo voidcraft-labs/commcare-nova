@@ -18,7 +18,6 @@ import {
 	lookupOwnerKinds,
 } from "@/lib/commcare/hq/lookupWorkbook";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
-import { findHqMobileWorkers } from "@/lib/commcare/hq/workers";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
@@ -521,16 +520,8 @@ export async function withVerifiedSourceOwners<T>(
 				signal.throwIfAborted();
 				const worker = expected.worker;
 				if (!worker.name || !worker.remote) return missing();
-				const current = await findHqMobileWorkers(credentials, origin.domain, [
-					worker.name,
-				]);
-				if (
-					"success" in current ||
-					current.length !== 1 ||
-					current[0].userId !== worker.remote ||
-					current[0].username !== worker.name
-				)
-					return missing();
+				// The restore authenticates the bound worker ID and name. The indexed
+				// directory only lists active workers and can fail on a blank email.
 				const witness = lookupDeviceWitness();
 				const observed = await stageFullWorkerLookupRows(
 					credentials,

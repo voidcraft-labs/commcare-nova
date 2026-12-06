@@ -876,18 +876,6 @@ it.each([
 					objects: [],
 				});
 			}
-			if (
-				!globalRows &&
-				mode !== "wrong-target" &&
-				mode !== "selected-owner-change"
-			)
-				api
-					.intercept({
-						method: "GET",
-						path: /^\/a\/clinic\/api\/bulk-user\/v1\//,
-					})
-					.reply(200, { objects: users })
-					.persist();
 			const restore = (
 				name: string,
 				id: string,
