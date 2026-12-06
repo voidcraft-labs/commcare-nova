@@ -36,6 +36,10 @@ import {
 } from "@/lib/commcare/hq/locations";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import {
+	assignedLookupRevisionBinding,
+	readAssignedLookupRevision,
+} from "@/lib/commcare/hq/lookupRestore";
+import {
 	FIXTURE_UPLOAD_PARTIAL_CODE,
 	type FixtureUploadRefusal,
 	LOOKUP_ROWS_READ_CONCURRENCY,
@@ -175,6 +179,7 @@ import {
 	publishLookupTableJson,
 } from "./lookupJsonExecutor";
 import {
+	beginLookupJsonWriteBatch,
 	discardLookupJsonComparison,
 	type LookupJsonDestinationKey,
 	readLookupJsonDestination,
@@ -3829,6 +3834,30 @@ async function pushLookupTables(
 	 * preflight is CommCare HQ's again, and writing it would replace what a
 	 * person chose to leave there, so nothing is sent; otherwise a hand-back
 	 * of any table the workbook carries waits until the upload has settled. */
+	for (const push of plan.pushes) {
+		const before = plan.assignedTargets.get(push.tableId);
+		if (!before) continue;
+		const current = await readAssignedLookupRevision(
+			creds,
+			domain,
+			before.table,
+			{
+				binding: assignedLookupRevisionBinding(before.table),
+				since: before.cursor,
+			},
+		);
+		if ("success" in current || current.changed)
+			return {
+				failure: {
+					code: "hq_resource_state_unknown",
+					message: `The assigned lookup table “${plan.names.get(push.tableId) ?? push.tag}” changed or could not be verified before sending. You can review it in CommCare HQ and publish again.`,
+					details: [],
+				},
+				recorded: null,
+				readBackFailed: false,
+				warnings: [],
+			};
+	}
 	const admission = await checkWorkbookHandoff(
 		scope,
 		target,
@@ -3996,7 +4025,17 @@ async function pushLookupTables(
 				lookupTableMadeAgainWarning(plan.names.get(push.tableId) ?? push.tag),
 			);
 		}
-		const canonical = rows.canonical;
+		const revision = landed.isGlobal
+			? undefined
+			: await readAssignedLookupRevision(creds, domain, landed, {
+					binding: assignedLookupRevisionBinding(landed),
+				});
+		const canonical =
+			revision && !("success" in revision)
+				? { ...rows.canonical, assignmentCursor: revision.cursor }
+				: rows.canonical;
+		if (!landed.isGlobal && canonical.assignmentCursor === undefined)
+			readBackFailed = true;
 		baselines.push({
 			origin: "push",
 			kind: "lookup-table",
@@ -4169,6 +4208,14 @@ export async function pushLookupTablesJson(
 			domain,
 			tableId: table.tableId,
 		};
+		const writeBatchBinding = canonicalJsonDigest([
+			scope.appId,
+			scope.actorUserId,
+			plan.authority.connectionDigest,
+			plan.authority.grantBinding,
+			plan.authority.tables.get(table.tableId),
+			fence.expectedEndings,
+		]);
 		const admitted: string[] = [];
 		let result: LookupJsonPublishResult;
 		try {
@@ -4182,7 +4229,7 @@ export async function pushLookupTablesJson(
 				),
 				journal: {
 					read: () => readLookupJsonDestination(db, key),
-					admit: async (entry, expectedRevision) => {
+					admit: async (entry, expectedRevision, batchBinding) => {
 						const admission = await admitLookupJsonWrite(scope, target, {
 							...fence,
 							...(letOut.length === 0 && {
@@ -4193,6 +4240,7 @@ export async function pushLookupTablesJson(
 							authority: plan.authority,
 							entry,
 							expectedRevision,
+							writeBatchBinding: batchBinding,
 						});
 						if (admission.kind === "admitted") {
 							letOut.push(...admission.writeIds);
@@ -4207,17 +4255,23 @@ export async function pushLookupTablesJson(
 				rows: table.rows,
 				holdMs: LOOKUP_JSON_HOLD_MS,
 				comparison: {
-					binding: canonicalJsonDigest([
-						scope.appId,
-						scope.actorUserId,
-						plan.authority.connectionDigest,
-						plan.authority.grantBinding,
-						plan.authority.tables.get(table.tableId),
-						fence.expectedEndings,
-					]),
+					binding: canonicalJsonDigest([scope.projectId, target.server, domain, table.tableId]),
 					until: comparisonUntil,
 					save: (progress) => saveLookupJsonComparison(db, key, progress),
 					discard: (progress) => discardLookupJsonComparison(db, key, progress),
+				},
+				writeBatch: {
+					binding: writeBatchBinding,
+					begin: (revision) => db.transaction().execute((tx) =>
+						beginLookupJsonWriteBatch(tx, key, revision, writeBatchBinding),
+					),
+					async end() {
+						const held = await readLookupJsonDestination(db, key, { includeRows: false });
+						if (held.revision !== null)
+							await db.transaction().execute((tx) =>
+								beginLookupJsonWriteBatch(tx, key, held.revision as string, null, writeBatchBinding),
+							);
+					},
 				},
 				...(bounded && { writeBudget: pagedWave }),
 			});

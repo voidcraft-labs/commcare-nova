@@ -305,11 +305,12 @@ function sortedAfter(
 }
 
 /**
- * Read one contiguous section of a selected fixture inventory and check its
- * rich rows. A caller assembling sections must also establish continuity on
- * a native lookup revision. An offset alone cannot prove earlier rows held.
+ * Read one page of an exact table's ordered row identities. A caller must
+ * check every selected detail independently for rank and rich content.
+ * Keep this as a separate pass from details: HQ materializes the whole
+ * selected table before Tastypie slices a page.
  */
-export async function readHqLookupInventorySection(
+export async function readHqLookupInventoryPage(
 	creds: CommCareCredentials,
 	domain: string,
 	table: HqLookupTable,
@@ -317,8 +318,7 @@ export async function readHqLookupInventorySection(
 	options: {
 		limit: number;
 		cancel?: AbortSignal;
-		/** Receives rows only when every detail in the section has been checked. */
-		matches: (row: DetailedRow, absoluteIndex: number) => boolean;
+		matches: (id: string, absoluteIndex: number) => boolean;
 		expectedCount: number;
 	},
 ): Promise<{ offset: number } | CommCareApiError> {
@@ -328,9 +328,8 @@ export async function readHqLookupInventorySection(
 		async (signal) => {
 			const root = sourceRoot(domain);
 			const budget: ReadBudget = {
-				remaining:
-					HQ_LOOKUP_PAGE_MAX_BYTES + options.limit * HQ_LOOKUP_DETAIL_MAX_BYTES,
-				requests: options.limit + 10,
+				remaining: HQ_LOOKUP_PAGE_MAX_BYTES,
+				requests: 12,
 				signal,
 			};
 			let limit = options.limit;
@@ -365,23 +364,8 @@ export async function readHqLookupInventorySection(
 						const listed = toHqFixtureRow(raw, table.tag);
 						if (listed === null || !REMOTE_ID.test(listed.id))
 							return HQ_MALFORMED_ANSWER;
-						const read = await readDetail(
-							creds,
-							root,
-							table,
-							listed.id,
-							budget,
-						);
-						if ("success" in read) return read;
-						try {
-							if (
-								!agreesWithInventory(listed.fields, read.row.fields) ||
-								!options.matches(read.row, offset + index)
-							)
-								return HQ_LIST_MOVED;
-						} finally {
-							giveBackHeld("text", read.bytes);
-						}
+						if (!options.matches(listed.id, offset + index))
+							return HQ_LIST_MOVED;
 					}
 					return { offset: end };
 				} finally {

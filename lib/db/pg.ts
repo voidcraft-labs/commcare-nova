@@ -950,6 +950,8 @@ export interface LookupJsonDestinationsTable {
 		string | null | undefined,
 		string | null
 	>;
+	/** Authorization to continue one already compared write batch. */
+	write_batch_binding: string | null;
 	created_by: string;
 	created_at: Timestamp;
 	updated_at: Timestamp;

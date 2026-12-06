@@ -21,7 +21,6 @@ import type {
 	HqLookupJsonRow,
 	HqLookupJsonWrite,
 } from "@/lib/commcare/hq/lookupJson";
-import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
@@ -414,46 +413,36 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 				.execute();
 
 		let tick = 0;
-		let revision = "native-first";
 		const offsets: number[] = [];
-		const cursor = (version: string): LookupRestoreCursor => ({
-			sourceDigest: "synthetic-scope",
-			workerId: "editor",
-			baseToken: version,
-			continuationToken: version,
-		});
+		const details: string[] = [];
+		const positions = new Map(remote.map(({ id }, index) => [id, index]));
 		const never = async (): Promise<never> => {
 			throw new Error("An unverified inventory must send nothing");
 		};
 		const boundedPeer: LookupJsonHq = {
 			listTables: async () => [table],
 			readRows: never,
-			readRow: never,
+			readRow: async (_, id) => {
+				details.push(id);
+				const index = positions.get(id);
+				return index === undefined || remote[index].id !== id ? "missing" : remote[index];
+			},
 			createTable: never,
 			createRow: never,
 			updateRow: never,
 			deleteRow: never,
 			inventory: {
 				verifyDefinition: async () => null,
-				anchor: async (_, since) =>
-					since && since.baseToken !== revision
-						? { success: false, status: 503, cause: "moved" }
-						: cursor(revision),
-				async read(_, expected, offset) {
+				async readIds(_, expected, offset) {
 					offsets.push(offset);
 					tick++;
 					// Simulate a native inventory endpoint yielding one ordered section.
 					const end = Math.min(offset + 1000, remote.length);
-					for (let index = offset; index < end; index++)
-						expect([
-							expected[index].remoteId,
-							expected[index].sortKey,
-							expected[index].digest,
-						]).toEqual([
-							remote[index].id,
-							remote[index].sortKey,
-							remote[index].digest,
-						]);
+					for (let index = offset; index < end; index++) {
+						const original = expected[index], observed = remote[index];
+						if (original.remoteId !== observed.id)
+							return { success: false, status: 503, cause: "moved" };
+					}
 					return { offset: end };
 				},
 			},
@@ -481,32 +470,33 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		};
 		await expect(nextRequest()).resolves.toMatchObject(checkpoint);
 		expect((await journal.read()).comparison?.offset).toBe(3000);
-		revision = "native-changed";
-		await expect(nextRequest()).resolves.toMatchObject({
-			kind: "stopped",
-			writes: 0,
-			stop: { kind: "review", reason: "rows-changed" },
-		});
-		expect((await journal.read()).comparison).toBeUndefined();
-
-		// After the review has established the destination is usable again,
-		// compare from row zero under the new revision and resume exactly.
+		for (let wave = 0; wave < 3; wave++)
+			await expect(nextRequest()).resolves.toMatchObject(checkpoint);
+		expect(details).toEqual(remote.map(({ id }) => id));
+		const oldDigest = remote[5].digest;
+		remote[5] = { ...remote[5], digest: "f".repeat(64) };
 		for (let wave = 0; wave < 3; wave++)
 			await expect(nextRequest()).resolves.toMatchObject(checkpoint);
 		await expect(nextRequest()).resolves.toMatchObject({
-			kind: "published",
-			writes: 0,
-			remoteTableId: table.id,
+			kind: "stopped", writes: 0, stop: { kind: "review", reason: "rows-changed" },
 		});
-		expect(offsets).toEqual([
-			0, 1000, 2000, 0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000,
-			10000,
-		]);
+		expect((await journal.read()).comparison).toBeUndefined();
+
+		// After review and recovery, check two full observations.
+		remote[5] = { ...remote[5], digest: oldDigest };
+		const expectedOffsets = Array.from({ length: 11 }, (_, index) => index * 1000);
+		expect(offsets).toEqual([...expectedOffsets, ...expectedOffsets]);
+		offsets.length = 0;
+		details.length = 0;
+		for (let wave = 0; wave < 7; wave++)
+			await expect(nextRequest()).resolves.toMatchObject(checkpoint);
 		await expect(nextRequest()).resolves.toMatchObject({
-			kind: "published",
-			writes: 0,
+			kind: "published", writes: 0, remoteTableId: table.id,
 		});
-		expect(offsets.at(-1)).toBe(10000);
+		expect(offsets).toEqual([...expectedOffsets, ...expectedOffsets]);
+		const ids = remote.map(({ id }) => id);
+		expect(details).toEqual([...ids, ...ids]);
+		expect((await journal.read()).comparison).toBeUndefined();
 	});
 
 	it("reopens only a changed paged row and retains its remote identity", async () => {

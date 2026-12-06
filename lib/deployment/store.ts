@@ -4082,6 +4082,7 @@ export async function admitLookupJsonWrite(
 		readonly tableId: LookupTableId;
 		readonly authority: WorkbookAuthority;
 		readonly entry: LookupJsonJournalEntry;
+		readonly writeBatchBinding?: string;
 		readonly expectedRevision: string | null;
 	},
 ): Promise<
@@ -4148,6 +4149,7 @@ export async function admitLookupJsonWrite(
 					appId: scope.appId,
 					actorUserId: scope.actorUserId,
 					entry: input.entry,
+					writeBatchBinding: input.writeBatchBinding,
 				},
 			);
 			if (journaled.kind !== "journaled") return journaled;

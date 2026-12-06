@@ -44,11 +44,7 @@ import {
 	updateHqLookupRowJson,
 } from "@/lib/commcare/hq/lookupJson";
 import {
-	type LookupRestoreCursor,
-	readLookupComparisonRevision,
-} from "@/lib/commcare/hq/lookupRestore";
-import {
-	readHqLookupInventorySection,
+	readHqLookupInventoryPage,
 	readSelectedLookupDetails,
 	streamHqLookupTable,
 	verifyHqLookupDefinition,
@@ -58,6 +54,8 @@ import {
 	type HqLookupTable,
 	listHqLookupTables,
 } from "@/lib/commcare/hq/lookupTables";
+import { giveBackHeld } from "@/lib/commcare/hq/memoryMeter";
+import { HQ_LIST_MOVED } from "@/lib/commcare/hq/readCollection";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -93,12 +91,8 @@ export interface LookupJsonRemoteRow {
 export interface LookupJsonHq {
 	/** Production's scoped inventory and native change witness. */
 	readonly inventory?: {
-		anchor(
-			table: HqLookupTable,
-			since?: LookupRestoreCursor,
-		): Promise<LookupRestoreCursor | CommCareApiError>;
 		verifyDefinition(table: HqLookupTable): Promise<null | CommCareApiError>;
-		read(
+		readIds(
 			table: HqLookupTable,
 			expected: readonly LookupJsonLedgerRow[],
 			offset: number,
@@ -149,6 +143,7 @@ export interface LookupJsonJournal {
 	admit(
 		entry: LookupJsonJournalEntry,
 		expectedRevision: string | null,
+		writeBatchBinding?: string,
 	): Promise<
 		| {
 				readonly kind: "admitted";
@@ -221,6 +216,13 @@ export interface LookupJsonPublishInput {
 		save(comparison: LookupJsonComparison): Promise<boolean>;
 		discard(comparison: LookupJsonComparison): Promise<void>;
 	};
+	/** Keep the initial complete comparison across our own acknowledged
+	 * writes. A different plan must observe the whole table again. */
+	readonly writeBatch?: {
+		readonly binding: string;
+		begin(revision: string): Promise<boolean>;
+		end(): Promise<void>;
+	};
 }
 
 /** How many times a plan is made again because another publisher moved the ledger. */
@@ -245,7 +247,8 @@ function stopped(
 	return { kind: "stopped", stop, remoteTableId, writes };
 }
 
-const INVENTORY_SECTION_ROWS = 32;
+const INVENTORY_LIST_PAGE_ROWS = 1_000;
+const INVENTORY_DETAIL_BATCH = 32;
 // Below one ordinary HQ page the established whole-inventory observation
 // can finish within a request and needs no restore credential.
 const RESUMABLE_INVENTORY_ROWS = 1_000;
@@ -254,7 +257,8 @@ type InventoryComparison =
 	| { readonly kind: "stopped"; readonly stop: LookupJsonStop };
 
 /** The same ordered ID, rank and content comparison as a full read. Progress
- * is valid only across a continuous native revision for the selected table. */
+ * holds the expected UUIDs, ranks and content on each of two independent
+ * observations. HQ's restore delta does not cover every inventory change. */
 async function compareInventory(
 	input: LookupJsonPublishInput,
 	destination: LookupJsonDestination,
@@ -290,59 +294,82 @@ async function compareInventory(
 				? { kind: "review", reason: "rows-changed" }
 				: { kind: "read-failed", error },
 	});
-	const start = await hq.inventory.anchor(table, resumed?.cursor);
-	if ("success" in start) {
-		if (resumed && (start.cause === "moved" || start.status === 412))
-			await comparison.discard(resumed);
-		return failure(start);
-	}
 	let progress: LookupJsonComparison = resumed ?? {
 		binding,
 		revision: destination.revision,
 		offset: 0,
-		cursor: start,
 	};
+	// Each independent observation confirms the ordered IDs through the
+	// selected fixture, then reads rich details for only those IDs.
+	const required = expected.length * 4;
 	const now = input.now ?? Date.now;
-	while (progress.offset < expected.length && now() < comparison.until) {
-		const checked = await hq.inventory.read(table, expected, progress.offset);
-		if ("success" in checked) {
-			if (checked.cause === "moved") await comparison.discard(progress);
-			return failure(checked);
+	const save = async (checked: number) => {
+		const next = { ...progress, offset: checked };
+		if (next.offset < required) {
+			if (!(await comparison.save(next))) return false;
+		} else {
+			// A complete comparison is evidence for this request.
+			// A later publish must observe HQ again before deciding readiness.
+			await comparison.discard(progress);
 		}
-		const held = await hq.inventory.anchor(table, progress.cursor);
-		if ("success" in held) {
-			if (held.cause === "moved" || held.status === 412)
-				await comparison.discard(progress);
-			return failure(held);
-		}
-		// Keep the original token. A change committed during a native
-		// check must still be observed on the following check.
-		const next = { ...progress, offset: checked.offset };
-		if (!(await comparison.save(next)))
-			return { kind: "stopped", stop: { kind: "checkpoint" } };
 		progress = next;
+		return true;
+	};
+	while (progress.offset < required && now() < comparison.until) {
+		const index = progress.offset % expected.length;
+		const first = progress.offset - index;
+		const details = (first / expected.length) % 2 === 1;
+		if (!details) {
+			const checked = await hq.inventory.readIds(table, expected, index);
+			if ("success" in checked) {
+				if (checked.cause === "moved") await comparison.discard(progress);
+				return failure(checked);
+			}
+			if (!(await save(first + checked.offset)))
+				return { kind: "stopped", stop: { kind: "checkpoint" } };
+			continue;
+		}
+		const limit = Math.min(index + INVENTORY_DETAIL_BATCH, expected.length);
+		let checked = index;
+		for (; checked < limit && now() < comparison.until; checked++) {
+			const held = expected[checked];
+			const current = await hq.readRow(table, held.remoteId);
+			if (current === "missing" ||
+				(!("success" in current) && (current.digest !== held.digest || current.sortKey !== held.sortKey))) {
+				await comparison.discard(progress);
+				return failure(HQ_LIST_MOVED);
+			}
+			if ("success" in current) {
+				if (current.cause === "moved") await comparison.discard(progress);
+				else if (checked > index) await save(first + checked);
+				return failure(current);
+			}
+		}
+		if (checked === index || !(await save(first + checked)))
+			return { kind: "stopped", stop: { kind: "checkpoint" } };
 	}
-	if (progress.offset < expected.length)
+	if (progress.offset < required)
 		return { kind: "stopped", stop: { kind: "checkpoint" } };
-	// Deleted tables emit no changed fixture. Recheck the exact definition
-	// before using a completed prefix as a publish baseline or final receipt.
+	// Recheck the exact definition, including existence, before
+	// using the complete inventory as a publish baseline or final receipt.
 	const definition = await hq.inventory.verifyDefinition(table);
 	if (definition) return failure(definition);
-	return {
-		kind: "matched",
-		rows: expected.map((row) => ({
-			id: row.remoteId,
-			sortKey: row.sortKey,
-			digest: row.digest,
-		})),
-	};
+	return { kind: "matched", rows: remoteLedgerRows(expected) };
+}
+
+function remoteLedgerRows(rows: readonly LookupJsonLedgerRow[]): LookupJsonRemoteRow[] {
+	return rows.map((row) => ({
+		id: row.remoteId,
+		sortKey: row.sortKey,
+		digest: row.digest,
+	}));
 }
 
 /** Make CommCare HQ's table the one Nova holds, or say exactly why not. */
 export async function publishLookupTableJson(
 	input: LookupJsonPublishInput,
 ): Promise<LookupJsonPublishResult> {
-	const { hq, journal, definition, rows } = input;
+	const { hq, journal, definition, rows, writeBatch } = input;
 	const now = input.now ?? Date.now;
 	const definitionDigest = lookupJsonDefinitionDigest(definition);
 	let writes = 0;
@@ -383,6 +410,8 @@ export async function publishLookupTableJson(
 				? tables.find((table) => table.tag === definition.tag)
 				: (tables.find((table) => table.id === ledger.remoteTableId) ??
 					tables.find((table) => table.tag === definition.tag));
+		const sameBatch = writeBatch !== undefined &&
+			destination.writeBatchBinding === writeBatch.binding;
 		let remote: LookupJsonRemote | null = null;
 		if (held !== undefined) {
 			/* With no ledger the tag alone decides (`tag-held-elsewhere`), and
@@ -394,7 +423,9 @@ export async function publishLookupTableJson(
 				lookupJsonDefinitionDigest(definitionOf(held)) ===
 					ledger.definitionDigest;
 			const inventory = verifyingRows
-				? await compareInventory(input, destination, held)
+				? sameBatch
+					? { kind: "matched" as const, rows: remoteLedgerRows(ledger.rows) }
+					: await compareInventory(input, destination, held)
 				: null;
 			if (inventory?.kind === "stopped")
 				return stopped(inventory.stop, remoteTableId, writes);
@@ -414,11 +445,22 @@ export async function publishLookupTableJson(
 				remoteTableId,
 				writes,
 			);
-		if (plan.operations.length === 0 && ledger !== null)
-			return { kind: "published", remoteTableId: ledger.remoteTableId, writes };
+		if (plan.operations.length === 0 && ledger !== null) {
+			if (!sameBatch) return { kind: "published", remoteTableId: ledger.remoteTableId, writes };
+			const verified = await verify(input);
+			if (verified.kind !== "verified")
+				return stopped(verified.stop, verified.remoteTableId, writes);
+			await writeBatch.end();
+			return { kind: "published", remoteTableId: verified.remoteTableId, writes };
+		}
+		const needsWriteBatch = writeBatch !== undefined && ledger !== null &&
+			(ledger.rows.length > RESUMABLE_INVENTORY_ROWS || rows.length > RESUMABLE_INVENTORY_ROWS);
+		if (needsWriteBatch && !sameBatch &&
+			(!destination.revision || !(await writeBatch.begin(destination.revision)))) continue;
 
 		const ran = await runOperations({
 			publish: input,
+			writeBatchBinding: needsWriteBatch || sameBatch ? writeBatch?.binding : undefined,
 			definitionDigest,
 			operations: plan.operations,
 			revision: destination.revision,
@@ -443,6 +485,7 @@ export async function publishLookupTableJson(
 		const verified = await verify(input);
 		if (verified.kind !== "verified")
 			return stopped(verified.stop, verified.remoteTableId, writes);
+		if (needsWriteBatch || sameBatch) await writeBatch?.end();
 		return { kind: "published", remoteTableId: verified.remoteTableId, writes };
 	}
 	return stopped({ kind: "busy" }, remoteTableId, writes);
@@ -460,6 +503,7 @@ type RunResult =
 
 async function runOperations(input: {
 	readonly publish: LookupJsonPublishInput;
+	readonly writeBatchBinding?: string;
 	readonly definitionDigest: string;
 	readonly operations: readonly LookupJsonOperation[];
 	readonly revision: string | null;
@@ -502,7 +546,7 @@ async function runOperations(input: {
 			plannedRowDigest,
 			input.definitionDigest,
 		);
-		const admission = await journal.admit(entry, revision);
+		const admission = await journal.admit(entry, revision, input.writeBatchBinding);
 		if (admission.kind === "stale")
 			return { kind: "replan", writes, remoteTableId };
 		if (admission.kind === "busy")
@@ -974,24 +1018,14 @@ export function hqLookupJsonPort(
 		);
 	return {
 		inventory: {
-			anchor: (table, since) =>
-				readLookupComparisonRevision(creds, domain, table, { since, cancel }),
 			verifyDefinition: (table) =>
 				verifyHqLookupDefinition(creds, domain, table, cancel),
-			read: (table, expected, offset) =>
-				readHqLookupInventorySection(creds, domain, table, offset, {
-					limit: INVENTORY_SECTION_ROWS,
+			readIds: (table, expected, offset) =>
+				readHqLookupInventoryPage(creds, domain, table, offset, {
+					limit: INVENTORY_LIST_PAGE_ROWS,
 					expectedCount: expected.length,
 					cancel,
-					matches(row, index) {
-						const held = expected[index];
-						const remote = remoteRowOf(row);
-						return (
-							remote?.id === held?.remoteId &&
-							remote?.sortKey === held?.sortKey &&
-							remote?.digest === held?.digest
-						);
-					},
+					matches: (id, index) => id === expected[index]?.remoteId,
 				}),
 		},
 		listTables: () => listHqLookupTables(creds, domain, { cancel }),
@@ -1036,9 +1070,13 @@ export function hqLookupJsonPort(
 			);
 			if ("success" in read)
 				return read.status === 404 && !read.edgeRefusal ? "missing" : read;
-			const [row] = read.rows;
-			const remote = row === undefined ? null : remoteRowOf(row);
-			return remote ?? { success: false, status: 502, cause: "malformed" };
+			try {
+				const [row] = read.rows;
+				const remote = row === undefined ? null : remoteRowOf(row);
+				return remote ?? { success: false, status: 502, cause: "malformed" };
+			} finally {
+				giveBackHeld("text", read.bytes);
+			}
 		},
 		createTable: (definition) =>
 			write((signal) =>

@@ -24,7 +24,6 @@ import "server-only";
  */
 
 import { type Kysely, sql, type Transaction } from "kysely";
-import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import type { LookupJsonLedger, LookupJsonOperation } from "./lookupJsonPlan";
@@ -79,8 +78,8 @@ export type LookupJsonOpenOperation = LookupJsonJournalEntry & {
 export interface LookupJsonComparison {
 	readonly binding: string;
 	readonly revision: string;
+	/** Total rows checked across the required observations. */
 	readonly offset: number;
-	readonly cursor: LookupRestoreCursor;
 }
 
 /** Acknowledge the checked prefix only while the journal is still at the
@@ -126,6 +125,32 @@ export async function discardLookupJsonComparison(
 		.execute();
 }
 
+/** Pin the complete observation before the first write in a multi-request
+ * batch. The ledger's revision and the open-operation lock serialize it
+ * with both writers and crash recovery. */
+export async function beginLookupJsonWriteBatch(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	revision: string,
+	binding: string | null,
+	endingBinding?: string,
+): Promise<boolean> {
+	const held = await readLookupJsonDestination(tx, key, { lock: true, includeRows: false });
+	if (held.open !== null || held.revision !== revision ||
+		(endingBinding !== undefined && held.writeBatchBinding !== endingBinding))
+		return false;
+	const result = await tx
+		.updateTable("lookup_json_destinations")
+		.set({ write_batch_binding: binding })
+		.where("project_id", "=", key.projectId)
+		.where("server", "=", key.server)
+		.where("domain", "=", key.domain)
+		.where("table_id", "=", key.tableId)
+		.where("revision", "=", revision)
+		.executeTakeFirst();
+	return Number(result.numUpdatedRows) === 1;
+}
+
 /** The destination as the ledger holds it. */
 export interface LookupJsonDestination {
 	/** Null where no destination row exists. */
@@ -136,6 +161,7 @@ export interface LookupJsonDestination {
 	readonly pendingTag: string | null;
 	readonly open: LookupJsonOpenOperation | null;
 	readonly comparison?: LookupJsonComparison;
+	readonly writeBatchBinding?: string;
 }
 
 /** How a sent request ended, as the journal settles it. */
@@ -280,6 +306,7 @@ export async function readLookupJsonDestination(
 						})),
 					},
 		pendingTag: destination.remote_table_id === null ? destination.tag : null,
+		...(destination.write_batch_binding && { writeBatchBinding: destination.write_batch_binding }),
 		...(destination.inventory_comparison && {
 			comparison: destination.inventory_comparison,
 		}),
@@ -369,6 +396,7 @@ export async function journalLookupJsonOperation(
 		readonly appId: string;
 		readonly actorUserId: string;
 		readonly entry: LookupJsonJournalEntry;
+		readonly writeBatchBinding?: string;
 	},
 ): Promise<
 	| { readonly kind: "journaled"; readonly operationId: string }
@@ -428,6 +456,17 @@ export async function journalLookupJsonOperation(
 			.execute();
 	} else if (held.ledger === null || expected !== held.revision)
 		return { kind: "stale" };
+	if (input.writeBatchBinding !== undefined && input.writeBatchBinding !== held.writeBatchBinding)
+		return { kind: "stale" };
+	if (input.writeBatchBinding === undefined && held.writeBatchBinding !== undefined)
+		await tx
+			.updateTable("lookup_json_destinations")
+			.set({ write_batch_binding: null })
+			.where("project_id", "=", key.projectId)
+			.where("server", "=", key.server)
+			.where("domain", "=", key.domain)
+			.where("table_id", "=", key.tableId)
+			.execute();
 	const inserted = await tx
 		.insertInto("lookup_json_operations")
 		.values({
