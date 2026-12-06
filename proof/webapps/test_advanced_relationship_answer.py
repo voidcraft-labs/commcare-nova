@@ -62,7 +62,7 @@ def test_an_advanced_index_forwards_the_unrestricted_relationship_answer(
 
 @pytest.mark.parametrize("scenario", [
     "named-link-to-selected-member", "two-question-links", "earlier-open",
-    "question-before-open-index", "question-after-open-index",
+    "question-before-open-index", "question-after-open-index", "question-link-and-explicit-owner",
 ])
 def test_advanced_case_management_keeps_question_links_outside_the_first_default_parent(
     hq, core_runner, webapps_documents, editor_driver, tmp_path, evidence, scenario,
@@ -85,7 +85,10 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
             [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
             [body] = root.xpath("//*[local-name()='body']")
             xforms = etree.QName(model).namespace
-            for node in ("first_relationship", "second_relationship"):
+            fields = ["first_relationship", "second_relationship"]
+            if scenario == "question-link-and-explicit-owner":
+                fields.append("distinct_owner")
+            for node in fields:
                 etree.SubElement(data, f"{{{etree.QName(data).namespace}}}{node}")
                 path = f"/data/{node}"
                 bind = etree.SubElement(model, f"{{{xforms}}}bind", nodeset=path, type="xsd:string")
@@ -108,6 +111,11 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
             links.reverse()
         child = _open("open_member_1", "member", "/data/notes", links)
         child["open_condition"] = _condition("if", "/data/visit_outcome", "new")
+        has_explicit_owner = scenario == "question-link-and-explicit-owner"
+        if has_explicit_owner:
+            child["case_properties"]["owner_id"] = {
+                "doc_type": "ConditionalCaseUpdate", "question_path": "/data/distinct_owner", "update_mode": "always",
+            }
         opens = [_open("open_household_0", "household", "/data/notes", [])] if opens_earlier_case else []
         ops.set_json(author, app_id, "/modules/1/forms/0/actions/open_cases", [*opens, child])
         form = operations.held_app(state, app_id).modules[1].forms[0]
@@ -135,6 +143,8 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                     if first_answer is not None:
                         answers["/data/first_relationship"] = first_answer
                         answers["/data/second_relationship"] = second_answer
+                        if has_explicit_owner:
+                            answers["/data/distinct_owner"] = " assigned-owner "
                     run = _survey_run(core_runner, app["app"], form, answers, restore=_restore())
                     assert run["end"] == "submitted", run
                     payload, _ = unmarked_submission(run)
@@ -165,12 +175,17 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                     final_answer = second_answer if scenario == "two-question-links" else first_answer
                     create_owner = raw_child.findtext(f"{{{transaction_ns}}}create/{{{transaction_ns}}}owner_id")
                     assert create_owner == ("-" if final_answer == "extension" else raw_child.get("user_id"))
-                    assert the_child.owner_id == create_owner
+                    if has_explicit_owner:
+                        updated_owner = raw_child.findtext(f"{{{transaction_ns}}}update/{{{transaction_ns}}}owner_id")
+                        assert updated_owner == " assigned-owner "
+                        assert the_child.owner_id == updated_owner
+                    else:
+                        assert the_child.owner_id == create_owner
                     findings[str(index)] = {"owner": the_child.owner_id, "links": sorted(expected), "submission": payload.decode()}
             evidence(f"advanced-relationship-{scenario}-{stage}", findings)
 
         observe(form, "hq-authored")
-        if scenario in ("earlier-open", "question-after-open-index"):
+        if scenario in ("earlier-open", "question-after-open-index", "question-link-and-explicit-owner"):
             return
 
         from corehq import privileges
