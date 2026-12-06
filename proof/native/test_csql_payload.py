@@ -567,7 +567,7 @@ def test_hq_keeps_search_keyword_and_date_boundaries(hq):
             "amount = double(date('1970-01-02'))": ["one-day-text"],
             "amount = double(datetime('1970-01-02T00:00:00Z'))": ["one-day-text"],
             "amount = double(date-add('1970-01-01','days',1))": ["one-day-text"],
-            "measure = date-add('2026-04-07','days',double('1970-01-02'))": ["one-day-after-literal"],
+            "measure = date-add('2026-04-07','days',(double('1970-01-02')))": ["one-day-after-literal"],
             "amount = double('1969-12-31T23:59:59.999999Z')": ["double-before-epoch"],
             "amount = double('20200407')": ["iso-digits-epoch"],
             "amount = double(20200407)": ["iso-digits-decimal"],
@@ -586,7 +586,11 @@ def test_hq_keeps_search_keyword_and_date_boundaries(hq):
             "dob > '9999-01-01'": ["date-overflow-past"],
         }
         fractional_zone = "stamp > '2026-04-07T12:00:00+00:00:01.500'"
-        invalid_bounds = ["color > 'abc'", "amount > ''"]
+        invalid_bounds = [
+            "color > 'abc'",
+            "amount > ''",
+            "measure = date-add('2026-04-07','days',double('1970-01-02'))",
+        ]
         observed = {query: _search(state, ["event"], (query,))
                     for query in [*queries, fractional_zone, *invalid_bounds]}
         retain("legacy-native-query-boundaries", {"cases": list(rows), "queries": observed})
