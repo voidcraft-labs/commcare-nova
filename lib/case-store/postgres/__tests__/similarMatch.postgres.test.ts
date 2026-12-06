@@ -41,9 +41,7 @@ interface Vectors {
 		readonly searches: readonly {
 			readonly query: string;
 			readonly matches: readonly string[];
-			readonly preview?:
-				| "fuzzy-expansion-unavailable"
-				| "fuzzy-text-unavailable";
+			readonly preview?: "fuzzy-expansion-unavailable";
 		}[];
 	}[];
 }
@@ -54,6 +52,27 @@ const VECTORS = JSON.parse(
 		"utf8",
 	),
 ) as Vectors;
+
+it("applies HQ's Python casing across ignored, cased and supplementary characters", async () => {
+	const samples = [
+		["AΣ", "aς"],
+		["AΣς", "aσς"],
+		["AΣʼΜ İ", "aσʼμ i̇"],
+		["A\u0301Σ\u0345 B", "a\u0301ς\u0345 b"],
+		["\u0345Σ", "\u0345σ"],
+		["Α.Σ.Μ", "α.σ.μ"],
+		["𐐀Σ", "𐐨ς"],
+		["ᲉꟋ", "ᲉꟋ"],
+	];
+	const result = await sql<{ lowered: string }>`
+		select nova_hq_python_lower(value) as lowered
+		from unnest(${samples.map(([value]) => value)}::text[])
+		with ordinality as sample(value, ordinal) order by ordinal
+	`.execute(dbHandle.db);
+	expect(result.rows.map(({ lowered }) => lowered)).toEqual(
+		samples.map(([, target]) => target),
+	);
+});
 
 const APP_ID = "app-similar-match";
 const PROJECT = "project-similar-match";

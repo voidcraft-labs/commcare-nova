@@ -1,5 +1,3 @@
-import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
-
 // components/builder/shared/cards/MatchCard.tsx
 //
 // Renders the `match` predicate. The subject is a property dropdown
@@ -9,7 +7,7 @@ import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
 // type the mode reads (`matchSubjectModel.ts`). Then the value input and the
 // mode dropdown (fuzzy / phonetic / fuzzy-date / starts-with).
 
-("use client");
+"use client";
 
 import { useMemo } from "react";
 import { type CaseProperty, isDateTyped, isTextShaped } from "@/lib/domain";
@@ -25,6 +23,7 @@ import {
 	sessionContext,
 	term,
 } from "@/lib/domain/expression";
+import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
 import { useEditorErrorsAt, usePredicateEditContext } from "../editorContext";
 import type { PredicateEditContext } from "../editorSchemas";
 import {

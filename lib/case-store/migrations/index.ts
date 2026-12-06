@@ -157,6 +157,7 @@ import * as restoredCaseTypeIndex from "./20261210030000_restored_case_type_inde
 import * as deviceReceiptOrder from "./20261210040000_device_receipt_order";
 
 import * as hqPhoneticSearch from "./20261211000000_hq_phonetic_search";
+import * as hqFuzzySearchText from "./20261211001000_hq_fuzzy_search_text";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -321,6 +322,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210060000_keep_recovered_case_keys": keepRecoveredCaseKeys,
 	"20261210070000_hold_target_case_namespaces": holdTargetCaseNamespaces,
 	"20261211000000_hq_phonetic_search": hqPhoneticSearch,
+	"20261211001000_hq_fuzzy_search_text": hqFuzzySearchText,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

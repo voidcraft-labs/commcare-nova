@@ -782,11 +782,15 @@ function selection(
 		if (entry.kind === "literal" || entry.kind === "choice")
 			return c.query(expression.searchGrouped ? "selected-all" : "selected", [
 				property,
-				c.literal(
-					entry.kind === "literal"
-						? stringifyLiteral(entry.value)
-						: choiceValue(entry, emission.types.facts.options),
-				),
+				entry.kind === "literal" &&
+				entry.serverNumber &&
+				typeof entry.value === "string"
+					? c.number(entry.value)
+					: c.literal(
+							entry.kind === "literal"
+								? stringifyLiteral(entry.value)
+								: choiceValue(entry, emission.types.facts.options),
+						),
 			]);
 		const hole = runtimeHole(entry, entryPath, emission);
 		return guardBlank(
