@@ -1213,10 +1213,20 @@ class CsqlBinder {
 					right: term({ kind: "literal", value: rightAt.value }),
 				};
 		}
+		const value = this.value(rightNode, anchor, ORDERINGS.has(op), rowType);
+		const types = this.oppositeContext(anchor);
+		const keyword =
+			(kind === "eq" || kind === "neq") &&
+			anchor.kind === "term" &&
+			anchor.term.kind === "prop" &&
+			!SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property) &&
+			scalarDataType(typeOf(anchor, types)?.data) === "datetime" &&
+			scalarDataType(typeOf(value, types)?.data) === "datetime";
 		return {
 			kind,
 			left: anchor,
-			right: this.value(rightNode, anchor, ORDERINGS.has(op), rowType),
+			right: value,
+			...(keyword && { searchMatch: "keyword" }),
 		};
 	}
 
@@ -1546,24 +1556,35 @@ class CsqlBinder {
 					this.splitMarkers(base.value).every((one) => one.kind === "text")
 						? literalShape(base.value)
 						: undefined;
+				const date =
+					base.kind === "string" &&
+					(baseShape?.type === "date" || baseShape?.type === "datetime")
+						? term({
+								kind: "literal",
+								value: base.value,
+								data_type: baseShape.type,
+							})
+						: this.value(args[0] as FormSyntax, undefined, false, rowType);
+				const quantity = this.value(
+					args[2] as FormSyntax,
+					undefined,
+					false,
+					rowType,
+				);
+				const searchResult = at.name === "date-add" ? "date" : "datetime";
+				const baseType = scalarDataType(typeOf(date, this.state.context)?.data);
+				const quantityType = scalarDataType(
+					typeOf(quantity, this.state.context)?.data,
+				);
 				return {
 					kind: "date-add",
-					date:
-						base.kind === "string" &&
-						(baseShape?.type === "date" || baseShape?.type === "datetime")
-							? term({
-									kind: "literal",
-									value: base.value,
-									data_type: baseShape.type,
-								})
-							: this.value(args[0] as FormSyntax, undefined, false, rowType),
+					date,
 					interval: interval as DateAddInterval,
-					quantity: this.value(
-						args[2] as FormSyntax,
-						undefined,
-						false,
-						rowType,
-					),
+					quantity,
+					...(baseType !== searchResult ||
+					(quantityType !== "int" && quantityType !== "decimal")
+						? { searchResult }
+						: {}),
 				};
 			}
 			case "unwrap-list":

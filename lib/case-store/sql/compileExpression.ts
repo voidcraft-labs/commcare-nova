@@ -57,6 +57,7 @@ import {
 	restoredColumnCountMatch,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	searchIndexedNumericValue,
 	searchIndexedTemporalValue,
 	searchServerDoubleText,
 } from "@/lib/domain/expression/searchIndexedComparison";
@@ -220,7 +221,7 @@ export function compileExpression(
 		case "unowned":
 			return compileTerm({ kind: "literal", value: "-" }, ctx);
 		case "date-add":
-			return compileDateAdd(expr.date, expr.interval, expr.quantity, ctx);
+			return compileDateAdd(expr, ctx);
 		case "date-coerce":
 			if (isNumericOperand(expr.value, ctx))
 				return compileCoreDayNumber(
@@ -595,12 +596,20 @@ function compileSearchDouble(
 ): AliasableExpression<unknown> {
 	const concrete = boundSearchValue(value, ctx);
 	if (concrete !== undefined) {
+		const numericToken =
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			value.term.serverNumber === true;
 		const number =
-			typeof concrete === "string"
-				? searchServerDoubleText(concrete)
-				: typeof concrete === "number" || typeof concrete === "boolean"
+			numericToken && typeof concrete === "string"
+				? concrete.includes(".")
 					? Number(concrete)
-					: undefined;
+					: Number(BigInt(concrete))
+				: typeof concrete === "string"
+					? searchServerDoubleText(concrete)
+					: typeof concrete === "number" || typeof concrete === "boolean"
+						? Number(concrete)
+						: undefined;
 		if (number === undefined || !Number.isFinite(number))
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
@@ -770,7 +779,7 @@ function searchTemporalInput(
 	if (ctx.reading !== "search") return undefined;
 	const text = boundSearchValue(value, ctx);
 	if (typeof text !== "string" || text === "") return undefined;
-	const parsed = searchIndexedTemporalValue(text, false);
+	const parsed = searchIndexedTemporalValue(text, false, expected === "date");
 	if (parsed?.kind === "date")
 		return expected === "date"
 			? sql<Date>`${parsed.value}::date`
@@ -846,16 +855,35 @@ const DATE_ADD_INTERVAL_SLOT_INDEX: Readonly<Record<DateAddInterval, number>> =
  * parity, especially when a sub-day or fractional interval crosses midnight.
  */
 function compileDateAdd(
-	date: DomainExpression,
-	interval: DateAddInterval,
-	quantity: DomainExpression,
+	expression: Extract<DomainExpression, { kind: "date-add" }>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const baseType = resolveDateAddBaseType(date, ctx);
+	const { date, interval, quantity, searchResult } = expression;
+	const baseType = searchResult ?? resolveDateAddBaseType(date, ctx);
 	const dateExpr =
-		searchTemporalInput(date, baseType, ctx) ??
-		blankTemporalOperand(compileExpression(date, ctx));
-	const quantityExpr = compileExpression(quantity, ctx);
+		ctx.reading === "search"
+			? compileExpression(
+					{
+						kind: baseType === "date" ? "date-coerce" : "datetime-coerce",
+						value: date,
+					},
+					ctx,
+				)
+			: blankTemporalOperand(compileExpression(date, ctx));
+	const knownQuantity =
+		ctx.reading === "search" ? boundSearchValue(quantity, ctx) : undefined;
+	let quantityExpr: AliasableExpression<unknown>;
+	if (typeof knownQuantity === "string") {
+		const numeric = searchIndexedNumericValue(knownQuantity);
+		if (numeric === undefined)
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: ctx.searchValueField ?? "Search condition",
+			});
+		quantityExpr = eb.val(numeric);
+	} else {
+		quantityExpr = compileExpression(quantity, ctx);
+	}
 	const intervalExpr = makeIntervalForUnit(interval, quantityExpr);
 	if (baseType === "date") {
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);

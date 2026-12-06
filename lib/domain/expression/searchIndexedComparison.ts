@@ -161,11 +161,12 @@ function timestampValue(
 export function searchIndexedTemporalValue(
 	text: string,
 	indexBound = true,
+	looseCalendarDay = true,
 ): SearchTemporalValue | undefined {
 	const fallbackText = asciiDecimalDigits(text);
 	const day =
 		calendarValue(text) ??
-		(LOOSE_DAY.test(fallbackText)
+		(looseCalendarDay && LOOSE_DAY.test(fallbackText)
 			? calendarValue(fallbackText, true)
 			: undefined);
 	if (day !== undefined)

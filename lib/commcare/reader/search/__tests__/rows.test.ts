@@ -1063,6 +1063,36 @@ describe("a menu whose forms do not read the search", () => {
 		}
 	});
 
+	it("holds direct datetime equality and native date shifts on their original Search paths", async () => {
+		for (const [type, expression] of [
+			["datetime", "born = datetime('2026-04-07T09:00:00Z')"],
+			["datetime", "born = now()"],
+			["datetime", "born != datetime-add(now(), 'days', 1)"],
+			["date", "born > date-add('2026-4-7', 'days', 1)"],
+			["date", "born > date-add(1, 'days', '1')"],
+			["date", "born > date-add('2022-01-01', 'months', '3')"],
+			["datetime", "born > datetime-add('2026-04-07', 'days', 1)"],
+			["datetime", "born > datetime-add(today(), 'days', 1)"],
+		] as const) {
+			const reading = await readLists(typed(doc(), { born: type }), {
+				edit: (app) => {
+					rowsOf(app).push({
+						property: "_xpath_query",
+						doc_type: "DefaultCaseSearchProperty",
+						defaultValue: `"${expression}"`,
+					});
+				},
+			});
+			expect(closedCodes(reading), expression).toEqual([]);
+			const predicate = listOf(reading).searchCondition;
+			if (predicate === undefined || reading.ctx.doc === undefined)
+				throw new Error(`Reader lost ${expression}.`);
+			expect(
+				oneRow(reading.ctx.doc, predicate).replace(/,\s*/g, ","),
+			).toContain(expression.replace(/,\s*/g, ","));
+		}
+	});
+
 	it("holds a date or a number tested for equality with text HQ's search does not convert as a comparison on the stored text", async () => {
 		const converted =
 			"case-search/xpath-query-condition-outside-what-nova-types";

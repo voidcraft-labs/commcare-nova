@@ -537,6 +537,7 @@ function comparison(
 			path: operandPath(expression, "right", path),
 		},
 		emission,
+		expression.searchMatch,
 	);
 }
 
@@ -546,6 +547,7 @@ function compare(
 	anchorSide: { readonly expression: Expression; readonly path: CheckPath },
 	valueSide: { readonly expression: Expression; readonly path: CheckPath },
 	emission: Emission,
+	searchMatch?: "keyword",
 ): CsqlNode {
 	const left = anchor(anchorSide.expression, anchorSide.path, emission);
 	const right = isSubcaseCount(anchorSide.expression)
@@ -553,6 +555,7 @@ function compare(
 		: value(valueSide.expression, valueSide.path, emission);
 	if (
 		(kind === "eq" || kind === "neq") &&
+		searchMatch !== "keyword" &&
 		readsInstantByRange(anchorSide.expression, emission, valueSide.expression)
 	) {
 		const equal = instantEquality(left, right);
@@ -1313,9 +1316,11 @@ function dateAdd(
 	path: CheckPath,
 	emission: Emission,
 ): CsqlNode {
-	const temporal = asTemporalType(
-		scalarDataType(typeOf(expression.date, emission.types)?.data),
-	);
+	const temporal =
+		expression.searchResult ??
+		asTemporalType(
+			scalarDataType(typeOf(expression.date, emission.types)?.data),
+		);
 	if (temporal === undefined)
 		throw new Error(
 			"csqlExpressionEmitter: cannot choose between CCHQ's date-add() and datetime-add() for this date-add expression. The wire functions have different result semantics, so the emitter will not guess from a property name, input name, interval, or runtime string. The actual slot context did not resolve the date operand to date or datetime. Validation should reject this expression before wire compilation.",
@@ -1345,8 +1350,12 @@ function dateAdd(
 		emission,
 		quantity,
 	);
+	const base = {
+		kind: temporal === "date" ? "date-coerce" : "datetime-coerce",
+		value: expression.date,
+	} as const;
 	return c.value(temporal === "date" ? "date-add" : "datetime-add", [
-		value(expression.date, operandPath(expression, "date", path), emission),
+		epochOperand(base, operandPath(expression, "date", path), emission),
 		c.literal(expression.interval),
 		quantity,
 	]);

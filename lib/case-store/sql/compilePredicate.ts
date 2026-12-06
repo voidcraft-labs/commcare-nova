@@ -592,10 +592,16 @@ function compileComparison(
 	pred: Extract<DomainExpression, { kind: ComparisonKind }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	if (pred.kind === "eq") return compileEquality(pred.left, pred.right, ctx);
+	if (pred.kind === "eq")
+		return compileEquality(pred.left, pred.right, ctx, pred.searchMatch);
 	if (pred.kind === "neq")
 		return negateTwoValued(
-			compileEquality(pred.left, pred.right, negatedSearchBound(ctx)),
+			compileEquality(
+				pred.left,
+				pred.right,
+				negatedSearchBound(ctx),
+				pred.searchMatch,
+			),
 		);
 	return compileOrderedComparison(
 		pred.left,
@@ -624,7 +630,10 @@ function compileEquality(
 	left: DomainExpression,
 	right: DomainExpression,
 	ctx: PredicateCompileContext,
+	searchMatch?: "keyword",
 ): Expression<SqlBool> {
+	if (ctx.reading === "search" && searchMatch === "keyword")
+		return compileOrderedComparison(left, "=", right, ctx, searchMatch);
 	if (right.kind === "value-list")
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
@@ -983,6 +992,7 @@ function compileOrderedComparison(
 	operator: ComparisonOperator,
 	right: DomainExpression,
 	ctx: PredicateCompileContext,
+	searchMatch?: "keyword",
 ): Expression<SqlBool> {
 	if (
 		ctx.reading === "search" &&
@@ -992,13 +1002,16 @@ function compileOrderedComparison(
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
 		const rightType = scalarDataType(typeOf(right, typing)?.data);
-		let mode = searchIndexedComparison(
-			operator === "=",
-			left,
-			leftType,
-			right,
-			rightType,
-		);
+		let mode =
+			searchMatch === "keyword"
+				? "exact-text"
+				: searchIndexedComparison(
+						operator === "=",
+						left,
+						leftType,
+						right,
+						rightType,
+					);
 		if (
 			operator !== "=" &&
 			decidedListItem(right, ctx) !== undefined &&

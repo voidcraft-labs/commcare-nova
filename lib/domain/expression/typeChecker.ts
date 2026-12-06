@@ -2780,6 +2780,27 @@ function inferNode(
 		case "date-add": {
 			const date = readScalar(expression.date, ["date"]);
 			const quantity = readScalar(expression.quantity, ["quantity"]);
+			const search = "profile" in ctx && serverOnlySearchSlot(ctx.profile);
+			if (
+				expression.searchResult !== undefined &&
+				search &&
+				(date === undefined ||
+					date === ANY_TYPE ||
+					isDateOrDatetime(date) ||
+					TEXT_SHAPED_TYPES.has(date) ||
+					isNumeric(date)) &&
+				(quantity === undefined ||
+					quantity === ANY_TYPE ||
+					TEXT_SHAPED_TYPES.has(quantity) ||
+					isNumeric(quantity))
+			)
+				return scalar(expression.searchResult);
+			if (expression.searchResult !== undefined && !search)
+				errors.push({
+					path: ["date"],
+					code: "date-value",
+					message: "An explicit Search date shift can only run in Search.",
+				});
 			if (
 				ctx.ruleSet === "record" &&
 				date !== undefined &&
@@ -3443,6 +3464,18 @@ function checkConditionNode(
 		case "gte":
 		case "lt":
 		case "lte":
+			if (
+				expression.searchMatch !== undefined &&
+				((expression.kind !== "eq" && expression.kind !== "neq") ||
+					!("profile" in ctx) ||
+					!serverOnlySearchSlot(ctx.profile))
+			)
+				errors.push({
+					path: [],
+					code: "incompatible-values",
+					message:
+						"An exact indexed comparison can only run as a Search equality.",
+				});
 			checkComparison(
 				expression.kind,
 				expression.left,

@@ -1737,6 +1737,16 @@ legacy numeric text. An on-device filter compares a restored property against
 a quoted literal as text. A numeric ordering on the device reads a case value
 using Core's numeric rules. Neither comparison rewrites the saved property.
 
+When an imported Search uses a direct equality with a calculated timestamp on
+a custom property, Nova keeps HQ's exact match on the stored text. That includes
+the UTC spelling returned by `datetime()`, `now()` and `datetime-add()`.
+An authored instant-range match still uses the existing pair of ordered bounds.
+In imported date shifts, the function determines whether to return a day or
+a timestamp. HQ accepts whole numeric epoch days for `date-add()`, numeric
+epoch days with a fraction for `datetime-add()`, and numeric text for the
+quantity. A quoted argument to `double()` is tried as a calendar value first.
+An unquoted numeric token goes directly to the numeric conversion.
+
 #### Search request types and selectable records
 
 A case list's additional types are selectable. HQ's Settings editor offers the case types of menus in the app. If none of the saved additional types has a menu, an unchanged Settings save omits the input and keeps the saved types. If the save includes a selected available type, HQ replaces the stored list with that selection. Nova reports the types that would be lost in that case. A request-only type contributes to the server's primary population and the results instance a form reads. The server orders all requested types and applies its result limit before the device selects the visible rows. A result carries its actual case type through details, selection and submission.

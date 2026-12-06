@@ -664,7 +664,13 @@ export const CALL_FUNCTIONS = [
 export type CallFunction = (typeof CALL_FUNCTIONS)[number];
 export type SwitchCase = { when: Literal | Choice; then: Expression };
 export type ConditionArm =
-	| { kind: ComparisonKind; left: Expression; right: Expression }
+	| {
+			kind: ComparisonKind;
+			left: Expression;
+			right: Expression;
+			/** A direct HQ equality compares the resolved stored spelling. */
+			searchMatch?: "keyword";
+	  }
 	| {
 			kind: "in";
 			left: Expression;
@@ -728,6 +734,8 @@ export type ValueArm =
 			date: Expression;
 			interval: DateAddInterval;
 			quantity: Expression;
+			/** Search can choose the result independent of the base's value type. */
+			searchResult?: "date" | "datetime";
 	  }
 	| { kind: "date-coerce"; value: Expression }
 	| { kind: "datetime-coerce"; value: Expression }
@@ -955,7 +963,12 @@ export const tableLookupExpressionSchema = z.strictObject({
 	where: E,
 });
 const conditionSchemas = [
-	z.strictObject({ kind: z.enum(COMPARISON_KINDS), left: E, right: E }),
+	z.strictObject({
+		kind: z.enum(COMPARISON_KINDS),
+		left: E,
+		right: E,
+		searchMatch: z.literal("keyword").optional(),
+	}),
 	z.strictObject({
 		kind: z.literal("in"),
 		left: E,
@@ -1079,6 +1092,7 @@ const valueSchemas = [
 		date: E,
 		interval: z.enum(DATE_ADD_INTERVALS),
 		quantity: E,
+		searchResult: z.enum(["date", "datetime"]).optional(),
 	}),
 	z.strictObject({ kind: z.literal("date-coerce"), value: E }),
 	z.strictObject({ kind: z.literal("datetime-coerce"), value: E }),

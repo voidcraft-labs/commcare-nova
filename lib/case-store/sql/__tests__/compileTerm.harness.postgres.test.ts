@@ -23,6 +23,7 @@ import {
 	timeLiteral,
 	valueList,
 } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { compileIntervalText } from "../compileIntervalText";
 import { compilePredicate } from "../compilePredicate";
@@ -243,14 +244,21 @@ test("Search keeps the native floating keyword from an explicit double", async (
 	await db
 		.insertInto("cases")
 		.values(
-			["3", "3.0", "0.0", "-0.0", "1.0", "-1.1574074074074074E-11"].map(
-				(value) =>
-					makeCaseRow({
-						case_id: value,
-						app_id: APP_ID,
-						project_id: PROJECT_ID,
-						properties: JSON.stringify({ registered_at: value }),
-					}),
+			[
+				"3",
+				"3.0",
+				"0.0",
+				"-0.0",
+				"1.0",
+				"2.0260407E7",
+				"-1.1574074074074074E-11",
+			].map((value) =>
+				makeCaseRow({
+					case_id: value,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ registered_at: value }),
+				}),
 			),
 		)
 		.execute();
@@ -259,6 +267,9 @@ test("Search keeps the native floating keyword from an explicit double", async (
 	for (const [input, expected] of [
 		[term(literal("3")), "3.0"],
 		[term(literal("-0")), "-0.0"],
+		[term({ ...literal("-0"), serverNumber: true }), "0.0"],
+		[term({ ...literal("-0.0"), serverNumber: true }), "-0.0"],
+		[term({ ...literal("20260407.00"), serverNumber: true }), "2.0260407E7"],
 		[term(literal("1970-01-02")), "1.0"],
 		[double(term(literal("1970-01-02"))), "1.0"],
 		[double(term(literal("-0"))), "-0.0"],
@@ -316,6 +327,80 @@ test("Search matches HQ’s exact UTC spelling for a datetime function on a text
 			.where(compilePredicate(condition, ctx))
 			.execute();
 		expect(matches.map((row) => row.case_id)).toEqual([expected]);
+	}
+	const computed = datetimeCoerce(term(literal("2026-04-07T09:00:00Z")));
+	await db
+		.updateTable("cases")
+		.set({
+			properties: sql`jsonb_build_object('registered_at', properties->>'nickname')`,
+		})
+		.where("app_id", "=", APP_ID)
+		.execute();
+	const condition = {
+		...eq(term(prop("patient", "registered_at")), computed),
+		searchMatch: "keyword" as const,
+	};
+	const rows = await db
+		.selectFrom("cases as c")
+		.select("c.case_id")
+		.where("c.app_id", "=", APP_ID)
+		.where(compilePredicate(condition, ctx))
+		.execute();
+	expect(rows.map((row) => row.case_id)).toEqual([values[0]]);
+	expect(() =>
+		compilePredicate(
+			{
+				...condition,
+				right: datetimeCoerce(term(literal("2026-4-7"))),
+			},
+			ctx,
+		),
+	).toThrow("The project space cannot search");
+});
+
+test("Search date shifts keep the chosen result type and native argument forms", async ({
+	db,
+}) => {
+	const cases = [
+		"2026-04-08",
+		"1970-01-03",
+		"2022-04-01",
+		"2026-04-08T00:00:00+00:00",
+	];
+	await db
+		.insertInto("cases")
+		.values(
+			cases.map((value) =>
+				makeCaseRow({
+					case_id: value,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ nickname: value }),
+				}),
+			),
+		)
+		.execute();
+	const ctx = makeCtx(db, { currentCaseType: "patient" });
+	for (const [date, interval, quantity, searchResult, expected] of [
+		["2026-4-7", "days", 1, "date", cases[0]],
+		[1, "days", "1", "date", cases[1]],
+		["2022-01-01", "months", "3", "date", cases[2]],
+		["2026-04-07", "days", 1, "datetime", cases[3]],
+	] as const) {
+		const shift: Expression = {
+			kind: "date-add",
+			date: term(literal(date)),
+			interval,
+			quantity: term(literal(quantity)),
+			searchResult,
+		};
+		const rows = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(compilePredicate(eq(prop("patient", "nickname"), shift), ctx))
+			.execute();
+		expect(rows.map((row) => row.case_id)).toEqual([expected]);
 	}
 });
 
