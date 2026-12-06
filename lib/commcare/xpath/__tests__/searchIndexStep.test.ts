@@ -4,6 +4,13 @@ import { searchIndexStepKey } from "../searchIndexStep";
 describe("an HQ query function's literal index key", () => {
 	it.each([
 		["status[1]", "status[1]"],
+		["status[١٩]", "status[19]"],
+		["status[$ pref : row]", "status[$pref:row]"],
+		["status[🫩='🫩']", String.raw`status[🫩='\U0001fae9']`],
+		[`status[@id = "O'Neil"]`, `status[@id="O'Neil"]`],
+		["status[2 mod 3]", "status[2 mod 3]"],
+		["status[concat('x', n:f())]", "status[concat('x',n:f())]"],
+		["status[/a/b[1][2]]", "status[/a/b[1][2]]"],
 		["status[/]", "status[/None]"],
 		["status[a/b[1]]", "status[a/b[1]]"],
 		["foo::status[1]", "foo::status[1]"],
@@ -37,6 +44,11 @@ describe("an HQ query function's literal index key", () => {
 		"status[a/f()]",
 		"status[. [1]]",
 		"status[node(2)]",
+		"status[État]",
+		"status[2mod3]",
+		"status[a/.[1]]",
+		"status[a/..[1]]",
+		"status[concat('x', f())]",
 	])("rejects the non-step %s", (source) =>
 		expect(searchIndexStepKey(source)).toBeUndefined(),
 	);

@@ -537,7 +537,10 @@ expression, `stored-search-property('status')` reads the saved field, and
 applies to `case_id`, `case_type`, and `owner_id`. When a saved Search
 uses a step such as `status[1]` as the first argument to a match function,
 HQ looks for an index entry named `status[1]`. Nova keeps that key when you
-edit the rule and publish it again. A prefix or phonetic match can also
+edit the rule and publish it again. A distance search on a saved key like
+`home_location[1]` depends on the HQ project space keeping that exact key
+as its case-location property. Check the geospatial settings before using
+the search in another project space. A prefix or phonetic match can also
 read a numeric value. A blank phonetic search matches no cases.
 
 Use **Add search filter** when you want to send a value with every search. You

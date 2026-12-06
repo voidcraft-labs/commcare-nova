@@ -1,4 +1,5 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
+import { caseLeafJsonText } from "./restoredCaseText";
 
 // CommCare HQ's similar-match search (`apps/es/case_search.py::
 // case_property_query(fuzzy=True)`) ORs two Elasticsearch queries on the
@@ -74,7 +75,7 @@ function indexedValues(alias: string) {
 	>`(array[${column("case_id")}, ${column("case_type")}, ${column("owner_id")},
 		case when ${column("status")} = 'closed' then 'closed' else 'open' end,
 		${column("case_name")}, ${column("external_id")}, ${stamp("opened_on")}, ${stamp("closed_on")}, ${stamp("modified_on")}]::text[]
-		|| coalesce(array(select entry.value from jsonb_each_text(${column("properties")}) as entry), '{}'::text[]))`;
+		|| coalesce(array(select ${caseLeafJsonText(sql.ref("entry.value"))} from jsonb_each(${column("properties")}) as entry), '{}'::text[]))`;
 }
 
 export interface FuzzyScope {

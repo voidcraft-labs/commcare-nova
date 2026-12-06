@@ -733,6 +733,11 @@ const HQ_SEARCH_ROUTINES = [
 	{ name: "nova_hq_python_lower", identityArguments: "value text" },
 	{ name: "nova_hq_java_lower", identityArguments: "value text" },
 	{ name: "nova_hq_index_words", identityArguments: "value text" },
+	{ name: "nova_hq_geo_point", identityArguments: "value text" },
+	{
+		name: "nova_hq_python_double",
+		identityArguments: "value double precision",
+	},
 ] as const;
 
 const EXPECTED_PUBLIC_ROUTINES = [

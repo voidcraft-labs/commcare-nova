@@ -88,6 +88,7 @@ import {
 	CSQL_QUERY_FUNCTIONS,
 	CSQL_VALUE_FUNCTIONS,
 } from "../../xpath/functionCapabilities";
+import { hqSearchNumberText } from "../../xpath/hqSearchSyntax";
 import { searchIndexStepKey } from "../../xpath/searchIndexStep";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
@@ -1415,7 +1416,9 @@ class CsqlBinder {
 		token: Extract<FormSyntax, { kind: "number" }>,
 		negative = false,
 	) {
-		const spelling = this.csqlText.slice(token.from, token.to);
+		const spelling = hqSearchNumberText(
+			this.csqlText.slice(token.from, token.to),
+		);
 		const value = negative ? -token.value : token.value;
 		if (
 			isPersistableJsonNumber(value) &&
@@ -1860,7 +1863,9 @@ class CsqlBinder {
 		if (rawValue.kind === "negative")
 			refuseWith(HQ_REFUSES, "csql:negative-raw-selection");
 		if (rawValue.kind === "number") {
-			const source = this.csqlText.slice(rawValue.from, rawValue.to);
+			const source = hqSearchNumberText(
+				this.csqlText.slice(rawValue.from, rawValue.to),
+			);
 			return {
 				kind: "multi-select-contains",
 				property,
