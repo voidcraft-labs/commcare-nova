@@ -88,6 +88,21 @@ def test_hq_normalizes_datetime_case_ids_and_link_targets_together(hq, core_runn
     assert link.referenced_id == received_id
 
 
+def test_hq_preserves_case_text_with_out_of_range_datetime_offsets(hq, core_runner):
+    texts = ("2025-04-06T00:24+2400", "2025-04-06T00:24-24:00",
+             "2025-04-06T00:24+2500", "2025-04-06T00:24-2500")
+    with hq_check(CONFIGURATION) as (state, _):
+        result = operations.process_case_blocks(state, _submission(*(
+            _case(text, _create("person", text)) for text in texts
+        ), _visit("linked-visitor", texts[0])))
+
+    assert result.refusal is None
+    assert [row["@case_id"] for row in result.case_blocks] == [*texts, "linked-visitor"]
+    assert {text: result.touched[text].case.name for text in texts} == {text: text for text in texts}
+    [link] = result.touched["linked-visitor"].case.indices
+    assert link.referenced_id == texts[0]
+
+
 def test_an_empty_case_id_is_refused_as_hq_refuses_it(hq, core_runner):
     from casexml.apps.case.exceptions import IllegalCaseId
 

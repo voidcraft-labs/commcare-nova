@@ -64,6 +64,12 @@ export function receivedCaseDatetimeSpelling(
 	] = parsed;
 	const date = `${year}-${month}-${day}`;
 	const offset = zone.endsWith(":") ? zone.slice(0, -1) : zone;
+	if (offset !== "Z") {
+		const digits = offset.slice(1).replace(":", "");
+		const minutes = Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2));
+		// HQ's Python timezone constructor rejects offsets of 24 hours or more.
+		if (minutes >= 24 * 60) return value;
+	}
 	const clock = `${hour}:${minute}:${second.padStart(2, "0")}`;
 	const normalized = literalStoredInstantText(
 		`${date}T${clock}${fraction ? `.${fraction}` : ""}${offset}`,
