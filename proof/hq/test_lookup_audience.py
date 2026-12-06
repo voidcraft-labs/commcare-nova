@@ -10,6 +10,7 @@ from proof.hq.test_lookup_json_publish import CONFIGURATION
 
 
 def test_mobile_lookup_directory_lists_active_workers_by_identity_and_primary_place(hq):
+    from corehq.apps.es.users import user_adapter
     from corehq.apps.users.models import CommCareUser
     from corehq.apps.users.util import normalize_username
     from corehq.const import USER_CHANGE_VIA_API
@@ -57,8 +58,10 @@ def test_mobile_lookup_directory_lists_active_workers_by_identity_and_primary_pl
         assert read("domain_usernames/v1/?limit=20", limited).status in (401, 403)
         directory = read("domain_usernames/v1/?limit=20")
         assert directory.status == 200, directory.retained()
-        people = set(row["user_id"] for row in json.loads(directory.body)["objects"])
-        assert {first.user_id, second.user_id, inactive.user_id} <= people
+        people = [row["user_id"] for row in json.loads(directory.body)["objects"]]
+        assert {first.user_id, second.user_id, inactive.user_id} <= set(people)
+        assert people[:2] == [first.user_id, second.user_id]
+        assert people.index(inactive.user_id) > 2
         ids = " OR ".join(f'"{key}"' for key in people)
         params = urlencode([("limit", 20), ("fields", "id"), ("fields", "username"),
                             ("q", f"doc_type:CommCareUser AND _id:({ids})")])
@@ -71,6 +74,17 @@ def test_mobile_lookup_directory_lists_active_workers_by_identity_and_primary_pl
         assert detail.status == 200, detail.retained()
         assert json.loads(detail.body)["primary_location"] == clinic.location_id
         assert json.loads(detail.body)["id"] == first.user_id
+
+        # The saved user is valid through the live endpoint before the
+        # asynchronous index is available to the published list.
+        with state.operation("simulate lagging mobile index", b"one missing active worker"):
+            user_adapter.delete(first.user_id, refresh=True)
+        lagging = read("user/v1/?limit=20")
+        live = read("domain_usernames/v1/?limit=20")
+        assert lagging.status == live.status == 200
+        assert first.user_id not in {row["id"] for row in json.loads(lagging.body)["objects"]}
+        assert json.loads(live.body)["objects"][0] == {"user_id": first.user_id, "user_name": "first"}
+        assert read(f"user/v1/{first.user_id}/").status == 200
 
 def test_only_web_roles_with_canonical_app_access_get_the_web_principal_scope(hq):
     from corehq.apps.cloudcare.utils import can_user_access_web_app
