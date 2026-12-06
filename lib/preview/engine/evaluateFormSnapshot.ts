@@ -254,24 +254,6 @@ async function runFormSnapshot(
 		if (pendingRecords.size === 0) break;
 		if (pendingRecords.delete(row.case_id)) rowsById.set(row.case_id, row);
 	}
-	// A shared Advanced entry can replace its owning case selection. Its
-	// launch menu still supplies the route, including the route's Search.
-	const sharedEntry = doc.forms[input.formUuid].shadowOf !== undefined;
-	for (const id of ids) {
-		const row = rowsById.get(id);
-		if (
-			!row ||
-			!(sharedEntry
-				? row.case_type === record.caseType ||
-					record.menu?.caseListConfig?.additionalCaseTypes?.includes(
-						row.case_type,
-					)
-				: menuOffersRecordType(module, row.case_type))
-		)
-			throw new FormEvaluationInputError(
-				"A selected record is unavailable to this worker or has a different type.",
-			);
-	}
 	/* A device reaches a form that reads what its search found only through
 	 * that search, so without the search's snapshot the form cannot open. */
 	const needed = formSearchReads(doc, input.formUuid, module.uuid);
@@ -332,6 +314,28 @@ async function runFormSnapshot(
 		throw new FormEvaluationInputError(
 			`This form opens with “${session.nextSelection.name}”, a record the worker chooses from a list. Name a record for it in openingRecords.`,
 		);
+	// A shared Advanced entry can replace the form's primary record. A
+	// calculated ID is checked for existence in the worker's restore. The
+	// expected type describes the field in the editor, so the resolved datum
+	// can legitimately supply a record of another type.
+	const selection = record.selection;
+	for (const id of ids) {
+		const row = rowsById.get(id);
+		if (
+			!row ||
+			!(selection
+				? row.case_type === record.caseType ||
+					record.menu?.caseListConfig?.additionalCaseTypes?.includes(
+						row.case_type,
+					) ||
+					(record.calculatedId &&
+						session.reachedCaseIds.get(selection.uuid) === id)
+				: menuOffersRecordType(module, row.case_type))
+		)
+			throw new FormEvaluationInputError(
+				"A selected record is unavailable to this worker or has a different type.",
+			);
+	}
 	/* The engine refuses a form as it opens where Core does (a case block
 	 * reading worker information the worker lacks, an owner moved to no
 	 * place), so that refusal is the form's, worded as Preview words it. */

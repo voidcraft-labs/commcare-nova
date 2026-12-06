@@ -17,6 +17,7 @@ import type { Platform } from "@/lib/domain/platforms";
 
 export type PreviewPlatformFixture =
 	| "face-photo"
+	| "duplicate-choice-labels"
 	| "question-display"
 	| "datetime-picker"
 	| "android-app"
@@ -37,6 +38,16 @@ export interface PreviewPlatformScenario {
 }
 
 export const PREVIEW_PLATFORM_SCENARIOS = {
+	"duplicate-choice-labels-web-apps": {
+		platform: "web-apps",
+		fixture: "duplicate-choice-labels",
+		describe: "saves the first code for a repeated radio label",
+	},
+	"duplicate-choice-labels-android": {
+		platform: "android",
+		fixture: "duplicate-choice-labels",
+		describe: "saves the tapped row's code when two radio labels match",
+	},
 	"android-menu-icons": {
 		platform: "android",
 		fixture: "menu-icons",

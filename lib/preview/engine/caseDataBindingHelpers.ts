@@ -3259,17 +3259,27 @@ export function buildCaseOperationProgramFromDoc(args: {
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const firstMenuRows =
-		args.opening?.firstMenuSupplier || args.opening?.recordSelection
-			? args.opening.cases.rows
-			: args.testOpening?.firstMenuSupplier
-				? args.testOpening.reads.cases.rows
-				: undefined;
+	const actualTypes = record.calculatedId === true;
+	const opening = args.opening;
+	let openingRows:
+		| readonly { case_id: string; case_type: string }[]
+		| undefined;
+	if (opening && actualTypes) {
+		const ids = new Set(opening.primaryCaseIds);
+		openingRows = opening.cases.rows.filter(({ case_id }) => ids.has(case_id));
+	} else if (opening?.firstMenuSupplier || opening?.recordSelection) {
+		openingRows = opening.cases.rows;
+	} else if (
+		args.testOpening &&
+		(args.testOpening.firstMenuSupplier || actualTypes)
+	) {
+		openingRows = args.testOpening.reads.cases.rows;
+	}
 	const ordinaryAction = committedSelection(
 		form,
 		record,
 		mutation,
-		firstMenuRows,
+		openingRows,
 	);
 	const sites = connectActivitySites(doc, formUuid);
 	const openingReads: OpeningReadSet | undefined = args.opening
@@ -3410,7 +3420,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 		),
 	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
-	const ownCaseType = record.caseType;
+	const ownCaseType =
+		(actualTypes &&
+		(ordinaryAction.kind === "followup" || ordinaryAction.kind === "close")
+			? ordinaryAction.openedRecordTypes?.get(ordinaryAction.caseIds[0])
+			: undefined) ?? record.caseType;
 	const ownCase =
 		own === undefined || ownCaseType === undefined || form.type === "survey"
 			? undefined
@@ -3924,7 +3938,7 @@ function committedSelection(
 	form: Form,
 	record: ReturnType<typeof formEntryRecord>,
 	mutation: SubmissionMutation,
-	firstMenuRows?: readonly { case_id: string; case_type: string }[],
+	openingRows?: readonly { case_id: string; case_type: string }[],
 ): OrdinarySubmissionAction {
 	if (form.type === "survey") return { kind: "none" };
 	if (form.type === "registration") return { kind: "registration" };
@@ -3947,9 +3961,9 @@ function committedSelection(
 	return {
 		kind: form.type,
 		caseIds: mutation.caseIds,
-		...(firstMenuRows && {
-			firstMenuRecords: new Map(
-				firstMenuRows
+		...(openingRows && {
+			openedRecordTypes: new Map(
+				openingRows
 					.filter((row) => selectedIds.has(row.case_id))
 					.map((row) => [row.case_id, row.case_type]),
 			),
